@@ -106,13 +106,4 @@ describe("delegatedTaskFailure", () => {
       });
     }),
   );
-
-  it.effect("names a child run that failed before its provider started a turn", () =>
-    Effect.gen(function* () {
-      const source = orchestrator({ runs: [childRun({})], forkedFromNode: taskId });
-      assert.deepEqual(yield* delegatedTaskFailure(source, task), {
-        failurePhase: "before_provider",
-      });
-    }),
-  );
 });

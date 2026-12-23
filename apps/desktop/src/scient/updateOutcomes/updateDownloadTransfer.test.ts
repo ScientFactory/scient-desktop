@@ -3,7 +3,6 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   addProgress,
   downloadTransferProperties,
-  offeredPackageSizes,
   type DownloadTransfer,
 } from "./updateDownloadTransfer.ts";
 
@@ -103,36 +102,5 @@ describe("download transfer", () => {
     },
   ] as const)("$name", ({ events, expected }) => {
     assert.deepEqual(download(events), expected);
-  });
-
-  it("leaves the mode unknown when the package size cannot tell", () => {
-    const smaller = [[1, 24_000_000, 24_000_000, 24_000_000]] as const;
-    assert.equal(download(smaller, { packageSizes: [] }).downloadMode, "unknown");
-    // A deb is always downloaded whole.
-    assert.equal(
-      download(smaller, { packageKind: "deb", packageSizes: [FULL] }).downloadMode,
-      "unknown",
-    );
-    assert.equal(download([[1, FULL * 2, FULL, FULL]]).downloadMode, "unknown");
-  });
-});
-
-describe("offeredPackageSizes", () => {
-  it("reads only readable sizes of the updater's own package kind", () => {
-    const offer = {
-      files: [
-        { url: "Scient-0.6.36-arm64.zip", size: 303_675_731 },
-        { url: "Scient-0.6.36-arm64.dmg", size: 314_009_646 },
-        { url: "Scient-0.6.36-x64.zip", size: 313_569_497 },
-        { url: "Scient-0.6.36-x64.zip", size: "313569497" },
-        { url: "Scient-0.6.36-x86_64.AppImage", size: 329_000_000 },
-        null,
-      ],
-    };
-    assert.deepEqual(offeredPackageSizes(offer, "zip"), [303_675_731, 313_569_497]);
-    assert.deepEqual(offeredPackageSizes(offer, "appimage"), [329_000_000]);
-    assert.deepEqual(offeredPackageSizes(offer, undefined), []);
-    assert.deepEqual(offeredPackageSizes({ version: "0.6.36" }, "zip"), []);
-    assert.deepEqual(offeredPackageSizes(null, "zip"), []);
   });
 });

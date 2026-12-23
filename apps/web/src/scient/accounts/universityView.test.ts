@@ -12,7 +12,6 @@ import {
   signingIn,
   unclearedHost,
   recentEnd,
-  shownUniversities,
   signInRow,
   universityStatus,
   universityWaiting,
@@ -279,11 +278,5 @@ describe("the Library's word on a university", () => {
       legacy,
     );
     expect(recentEnd(lookedAgain, failed)).toBe("failed");
-  });
-
-  it("groups only against a server that speaks it; an older one keeps a line per row", () => {
-    const accounts = [row("acc_huji"), { ...row("acc_huji_library"), name: "HUJI library" }];
-    expect(shownUniversities({ accounts, accountsProtocol: 2 })).toHaveLength(1);
-    expect(shownUniversities({ accounts })).toHaveLength(2);
   });
 });

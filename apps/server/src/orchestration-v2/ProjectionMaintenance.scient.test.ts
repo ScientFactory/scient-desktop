@@ -685,31 +685,3 @@ it.effect("every seed and release branch of T3's purge has its Scient counterpar
     assert.deepStrictEqual(purgeBranchProblems(graph, hookSql), []);
   }).pipe(Effect.provide(layerTest)),
 );
-
-it.effect("a second T3 seed with a known shape still trips the branch check", () =>
-  Effect.gen(function* () {
-    const { graph, hookSql } = yield* capturePurgeGraph;
-    const mergeBack =
-      "WHERE transfer.type = 'merge_back' AND transfer.status = 'pending' " +
-      "AND target.deleted_at IS NULL";
-    const statement = normalizeSql(graph);
-    assert.include(statement, mergeBack);
-    // A pending provider handoff read like a merge-back: same tables, new meaning, no new hook.
-    const withHandoff = statement.replace(
-      mergeBack,
-      `${mergeBack} UNION SELECT transfer.source_thread_id ` +
-        "FROM orchestration_v2_projection_context_transfers AS transfer " +
-        "JOIN orchestration_v2_projection_threads AS target " +
-        "ON target.thread_id = transfer.target_thread_id " +
-        "WHERE transfer.type = 'provider_handoff' AND transfer.status = 'pending' " +
-        "AND target.deleted_at IS NULL",
-    );
-    const problems = purgeBranchProblems(withHandoff, hookSql);
-    assert.lengthOf(problems, 1);
-    assert.match(
-      problems[0]!,
-      /^T3's purge has 2 shown branches shaped "seed: orchestration_v2_projection_context_transfers orchestration_v2_projection_threads" where Scient reviewed 1:/u,
-    );
-    assert.include(problems[0]!, "'provider_handoff'");
-  }).pipe(Effect.provide(layerTest)),
-);

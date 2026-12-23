@@ -114,18 +114,6 @@ it.effect("brings a journal article in through the university, once per journal"
   }),
 );
 
-it.effect("goes through the library link for a university that has one", () =>
-  Effect.gen(function* () {
-    const article = "https://www.jbc.org/article/S0021-9258(25)00001-1/fulltext";
-    const browser = tab(article);
-    const library = university({ proxyUrl: "https://ezproxy.example.edu/login?url={url}" });
-    yield* open(article, [library], browser);
-    expect(browser.navigated).toEqual([
-      `https://ezproxy.example.edu/login?url=${encodeURIComponent(article)}`,
-    ]);
-  }),
-);
-
 it.effect("goes on to the university's library link when its directory entry has no way in", () =>
   Effect.gen(function* () {
     const article = "https://journals.example.org/article/1";

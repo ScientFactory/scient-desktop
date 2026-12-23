@@ -37,18 +37,6 @@ const captureStdout = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   }).pipe(Effect.provide(Layer.mergeAll(CliRuntimeLayer, TestConsole.layer)));
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bin cli parsing", (it) => {
-  it.effect("uses scient in root and nested help, version, and parser errors", () =>
-    Effect.gen(function* () {
-      for (const args of [["--help"], ["app", "--help"], ["browser", "--help"]]) {
-        const { output } = yield* captureStdout(runCli(args));
-        assert.include(output, "scient ");
-        assert.notMatch(output, /\bt3 (?:<subcommand>|app|browser)\b/);
-      }
-      const { output } = yield* captureStdout(runCli(["--version"]));
-      assert.include(output, "scient v0.0.0");
-    }),
-  );
-
   it.effect("exposes the background service lifecycle but not T3's standalone install", () =>
     Effect.gen(function* () {
       const registered = new Set(

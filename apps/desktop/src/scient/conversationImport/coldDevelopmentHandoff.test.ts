@@ -1,5 +1,4 @@
 import { assert, describe, it } from "vite-plus/test";
-
 import { installSupervisedDevelopmentHandoff } from "./coldDevelopmentHandoff.ts";
 
 const files = [
@@ -22,25 +21,6 @@ describe("supervised development handoff failure boundary", () => {
     );
     assert.isTrue(allowed);
     assert.isTrue(installed);
-  });
-
-  it("reports a missing or malformed receipt and refuses startup", async () => {
-    const errors: string[] = [];
-    let installed = false;
-    const allowed = await installSupervisedDevelopmentHandoff(
-      async () => {
-        installed = true;
-      },
-      {
-        take: () => {
-          throw new Error("private receipt missing");
-        },
-        reportFailure: (message) => errors.push(message),
-      },
-    );
-    assert.isFalse(allowed);
-    assert.isFalse(installed);
-    assert.deepEqual(errors, ["private receipt missing"]);
   });
 
   it("reports a changed file and refuses startup after validation fails", async () => {

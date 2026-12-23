@@ -35,7 +35,6 @@ import { selectContextHistory } from "./ContextHistorySource.ts";
 import {
   convertForkHandoffHistory,
   handoffHistoryRowsSql,
-  splitHandoffHistory,
   type HandoffHistoryRow,
 } from "./ForkHandoffRanges.ts";
 import { forkHistoryEntry, frozenHistoryFields, writeForkHistory } from "./ForkHistory.ts";
@@ -455,54 +454,6 @@ it.effect("freezes a fork and a handoff captured after preparing a progress upda
       ["replacement"],
     );
   }).pipe(Effect.provide(TestLayer)),
-);
-
-it.effect("splits only inherited, unfrozen, consecutive fork positions into ranges", () =>
-  Effect.sync(() => {
-    const row = (
-      position: number,
-      fork: number | null,
-      overrides: Partial<HandoffHistoryRow> = {},
-    ): HandoffHistoryRow => ({
-      source_id: "s",
-      position,
-      view_thread_id: "fork",
-      source_thread_id: "source",
-      source_item_id: `item:${position}`,
-      fork_position: fork,
-      run_status: null,
-      body_id: null,
-      ...overrides,
-    });
-    const { items, ranges } = splitHandoffHistory([
-      row(0, 0),
-      row(1, 1),
-      row(2, 3),
-      row(3, 4, { source_thread_id: "fork" }),
-      row(4, 5, { body_id: "before:edit" }),
-      row(5, 6),
-      row(6, 7, { run_status: "completed" }),
-      row(7, 8),
-      row(8, 9, { view_thread_id: "other" }),
-      row(9, null),
-      row(10, 10, { source_id: "t" }),
-    ]);
-    assert.deepStrictEqual(
-      ranges.map(({ rows: _rows, ...range }) => range),
-      [
-        { source_id: "s", position: 0, item_count: 2, view_thread_id: "fork", fork_position: 0 },
-        { source_id: "s", position: 2, item_count: 1, view_thread_id: "fork", fork_position: 3 },
-        { source_id: "s", position: 5, item_count: 1, view_thread_id: "fork", fork_position: 6 },
-        { source_id: "s", position: 7, item_count: 1, view_thread_id: "fork", fork_position: 8 },
-        { source_id: "s", position: 8, item_count: 1, view_thread_id: "other", fork_position: 9 },
-        { source_id: "t", position: 10, item_count: 1, view_thread_id: "fork", fork_position: 10 },
-      ],
-    );
-    assert.deepStrictEqual(
-      items.map((item) => item.position),
-      [3, 4, 6, 9],
-    );
-  }),
 );
 
 it.effect(

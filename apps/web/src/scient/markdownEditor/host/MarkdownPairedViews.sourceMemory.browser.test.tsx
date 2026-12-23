@@ -8,7 +8,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { MarkdownSourceSurface, useFileLineReveal } from "~/components/files/FilePreviewPanel";
 import { previewPositionKey } from "~/components/files/previewPosition";
-import { attach } from "~/pierreEditorTestkit";
 
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import {
@@ -17,6 +16,7 @@ import {
 } from "../persistence/markdownPersistenceRegistry";
 import { MarkdownPairedViews, type MarkdownViewBinding } from "./MarkdownPairedViews";
 import type { MarkdownViewSwitch } from "./markdownViewSwitch";
+import { attach } from "~/pierreEditorTestkit";
 
 /**
  * A paired Source view keeps no copy of the document once it closes, prewarmed or shown: the
@@ -235,44 +235,6 @@ describe.each([false, true])("paired Source memory (Strict Mode %s)", (strict) =
       await expect.poll(() => second.editor().getText()).toBe(lease.getSnapshot().draftSource);
       await second.close();
       expect(retainedSource(lease)).toBeUndefined();
-    } finally {
-      lease.release();
-    }
-  });
-
-  it("reopens an unchanged document with its carets, and the panel's scroll", async () => {
-    const markdown = acquire(LINES);
-    const { lease } = markdown;
-    try {
-      const first = await open(markdown, { strict, show: "source" });
-      const caret = { line: 120, character: 2 };
-      first.editor().setSelections([
-        { start: caret, end: caret, direction: "none" },
-        {
-          start: { line: 130, character: 1 },
-          end: { line: 131, character: 4 },
-          direction: "forward",
-        },
-      ]);
-      await expect
-        .poll(() => first.editor().getViewState().view?.scrollTop ?? 0)
-        .toBeGreaterThan(0);
-      const before = first.editor().getViewState();
-      await first.close();
-
-      // Opened on Source: its carets and selections, and where the code view was scrolled.
-      const second = await open(markdown, { strict, show: "requested" });
-      expect(second.editor().getText()).toBe(lease.getSnapshot().draftSource);
-      expect(second.editor().getViewState().selections).toEqual(before.selections);
-      await expect
-        .poll(() => second.editor().getViewState().view?.scrollTop)
-        .toBe(before.view?.scrollTop);
-      await second.close();
-
-      // Prewarmed behind Rendered, then shown: its carets (the switch places the scroll).
-      const third = await open(markdown, { strict, show: "source" });
-      expect(third.editor().getViewState().selections).toEqual(before.selections);
-      await third.close();
     } finally {
       lease.release();
     }

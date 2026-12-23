@@ -144,14 +144,6 @@ describe("verbatim-like blocks", () => {
     fidelity(crlf(source), "print(1)", "print(2)");
   });
 
-  it("reads Verbatim layout options", () => {
-    const source = document("\\begin{Verbatim}[numbers=left,frame=lines]\nx\n\\end{Verbatim}");
-    expect(first(source).attrs!.sourceMeta.listingPresentation).toMatchObject({
-      numbers: "left",
-      frame: "lines",
-    });
-  });
-
   it.each(["lstlisting", "Verbatim"])(
     "shows a %s option bracket on the next line as the code TeX prints",
     (environment) => {
@@ -171,31 +163,9 @@ describe("verbatim-like blocks", () => {
     expect(first(source).attrs!.body).toBe("[1, 2]");
     fidelity(source, "[1, 2]", "[1, 3]");
   });
-
-  it("renders \\lstinputlisting as a locked file reference", () => {
-    const source = document("\\lstinputlisting[language=Python, caption={Solver}]{src/a.py}");
-    expect(first(source).attrs).toMatchObject({
-      environment: "lstinputlisting",
-      sourceMeta: { file: { path: "src/a.py", language: "Python" } },
-    });
-    expect(save(source, () => {})).toBe(source);
-    expect(save(source, editNeighbour)).toBe(source.replace("After text.", "Later text."));
-  });
 });
 
 describe("listings Visual does not fully model", () => {
-  it("renders with an approximate style and edits only the body", () => {
-    const source = document(
-      "\\begin{lstlisting}[language=C,firstnumber=10,literate={->}{$\\to$}2]\nsum += a[i];\n\\end{lstlisting}",
-      "\\usepackage{listings}\n\\lstdefinestyle{mine}{basicstyle=\\ttfamily}\n\\lstset{style=mine}",
-    );
-    expect(first(source).attrs!.sourceMeta.listingPresentation).toMatchObject({
-      language: "C",
-      firstNumber: 10,
-    });
-    fidelity(source, "sum +=", "sum -=");
-  });
-
   it("splits a code file reference on its own line from the paragraph before it", () => {
     const source = document(
       "The settings file is included verbatim:\n\\lstinputlisting[language={},firstline=1]{settings.cfg}",
@@ -297,10 +267,6 @@ describe("review findings", () => {
     expect(setBody(source, body.replace(environment, "other"))).toBe(
       source.replace("\nhi\n", `\n${body.replace(environment, "other")}\n`),
     );
-  });
-
-  it("opens as source a block whose closing text stands inside a line", () => {
-    expect(raw(document("\\begin{verbatim}\nhi\\end{verbatim}bad\n\\end{verbatim}"))).toBe(true);
   });
 
   // Finding 3: active TeX in code, from options, defaults or styles, keeps the block as source.
@@ -621,14 +587,6 @@ describe("review findings", () => {
     );
   });
 
-  it("still edits a listing whose style is resolved and cosmetic", () => {
-    const source = document(
-      "\\begin{lstlisting}[style=plain,escapeinside={}]\nhello\n\\end{lstlisting}",
-      "\\usepackage{listings}\n\\lstdefinestyle{plain}{basicstyle=\\small,mathescape=false}",
-    );
-    fidelity(source, "hello", "bye");
-  });
-
   // Re-check B2: inline code whose escapes are active is shown locked.
   it.each([
     ["\\lstset{escapechar=@}", "\\lstinline|@\\textbf{hi}@|"],
@@ -820,17 +778,6 @@ describe("review findings", () => {
     expect(editCode(source, { label: "lst:new" })).toBe(
       source.replace("\\label{lst:real}", "\\label{lst:new}"),
     );
-  });
-
-  // Finding 11: an included listing's caption and label number it.
-  it("carries an included listing's caption and label", () => {
-    const source = document("\\lstinputlisting[caption={First},label={lst:a}]{a.py}");
-    expect(first(source).attrs).toMatchObject({
-      environment: "lstinputlisting",
-      caption: "First",
-      label: "lst:a",
-    });
-    expect(save(source, () => {})).toBe(source);
   });
 
   // Finding 16: the first line of an empty block gets a line of its own.

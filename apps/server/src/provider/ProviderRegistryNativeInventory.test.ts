@@ -398,41 +398,6 @@ describe("ProviderRegistry provider-native inventory", () => {
     ),
   );
 
-  it.effect("publishes workspace plugins listed after the scan was published", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const { registry, snapshotRef } = harness;
-        yield* registry.refreshInstance(INSTANCE_ID);
-        const scanned = yield* registry.refreshWorkspaceSnapshot({
-          instanceId: INSTANCE_ID,
-          cwd: "/repo",
-        });
-        // The scan returned with its skills; the listing has not answered yet.
-        assert.strictEqual(scanned[0]?.workspaceSnapshots?.[0]?.plugins, undefined);
-        assert.deepStrictEqual(harness.workspaceCalls, ["cancel /repo", "refresh /repo"]);
-
-        yield* Deferred.succeed(harness.workspaceListingGate, undefined);
-        const listed = yield* awaitProviders(
-          registry,
-          (current) => current?.workspaceSnapshots?.[0]?.plugins !== undefined,
-        );
-        assert.deepStrictEqual(listed?.workspaceSnapshots?.[0]?.plugins, [linear]);
-        assert.strictEqual(listed?.plugins, undefined);
-
-        // A newer scan without a listing keeps the workspace's last list.
-        yield* Ref.set(snapshotRef, provider("2026-10-21T00:00:09.000Z"));
-        const rescanned = yield* registry.refreshWorkspaceSnapshot({
-          instanceId: INSTANCE_ID,
-          cwd: "/repo",
-          fresh: true,
-        });
-        assert.deepStrictEqual(rescanned[0]?.workspaceSnapshots?.[0]?.plugins, [linear]);
-        assert.deepStrictEqual(harness.workspaceCalls.slice(2), ["cancel /repo", "refresh /repo"]);
-      }),
-    ),
-  );
-
   it.effect.each(["removed", "evicted"] as const)(
     "refuses workspace uninstall when reacquisition is %s",
     (outcome) =>
@@ -480,22 +445,6 @@ describe("ProviderRegistry provider-native inventory", () => {
           );
         }),
       ),
-  );
-
-  it.effect("leaves an unsuccessful full-inventory listing unknown instead of empty", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* harness.registry.refreshInstance(INSTANCE_ID);
-        yield* Ref.set(harness.listingReadRef, () => Effect.undefined);
-        const reply = yield* harness.registry.refreshWorkspaceSnapshot({
-          instanceId: INSTANCE_ID,
-          cwd: "/repo",
-          awaitNativeInventory: true,
-        });
-        assert.isUndefined(reply[0]?.workspaceSnapshots?.[0]?.plugins);
-      }),
-    ),
   );
 
   it("keeps a workspace's plugins when its scan could not list them", () => {

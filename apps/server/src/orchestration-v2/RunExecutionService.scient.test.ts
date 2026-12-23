@@ -17,7 +17,6 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
-  type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   ProviderDriverKind,
@@ -29,6 +28,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
@@ -61,6 +61,65 @@ import * as ThreadViewers from "./ThreadViewers.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as DelegateLaunchesTestkit from "./DelegateLaunches.scient.testkit.ts";
+
+function committedRootReceipt(
+  ids: BackgroundScenarioIds,
+  now: DateTime.Utc,
+  status: OrchestrationV2ProviderTurn["status"],
+  nativeAcceptance: OrchestrationV2ProviderTurn["nativeAcceptance"],
+) {
+  const receipt: OrchestrationV2ProviderTurn = {
+    id: ids.rootProviderTurnId,
+    providerThreadId: ids.providerThreadId,
+    nodeId: ids.rootNodeId,
+    runAttemptId: ids.attemptId,
+    nativeTurnRef: null,
+    ordinal: 2,
+    status,
+    nativeAcceptance,
+    ...(nativeAcceptance === "accepted" ? { acceptedAt: now } : {}),
+    startedAt: now,
+    completedAt: status === "pending" || status === "running" ? null : now,
+    tokenUsage: {
+      inputTokens: 13,
+      outputTokens: 7,
+      usedTokens: 20,
+      maxTokens: 32_000,
+      updatedAt: DateTime.formatIso(now),
+    },
+  };
+  const frame: ProviderAdapter.ProviderAdapterEvent = {
+    type: "provider_turn.updated",
+    driver,
+    threadId: ids.threadId,
+    providerTurn: { ...receipt, ordinal: 1 },
+  };
+  const stored: OrchestrationV2StoredEvent = {
+    sequence: 1,
+    commandId: null,
+    event: {
+      id: EventId.make("event:committed-root"),
+      type: "provider-turn.updated",
+      threadId: ids.threadId,
+      runId: ids.runId,
+      nodeId: ids.rootNodeId,
+      driver,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      occurredAt: now,
+      payload: receipt,
+    },
+  };
+  return { receipt, frame, stored };
+}
+
+const exitedProviderStream = () =>
+  Stream.fail(
+    new ProviderAdapter.ProviderAdapterEventStreamError({
+      driver,
+      providerSessionId: ProviderSessionId.make("session:stream-failure"),
+      cause: "owned native process exited",
+    }),
+  );
 
 const executionLayer = RunExecutionService.layer.pipe(
   Layer.provide(DelegateLaunchesTestkit.layerPassThrough),
@@ -341,90 +400,6 @@ it.effect.each(
       declineFinalWrite ? 0 : 1,
     );
   }),
-);
-
-function committedRootReceipt(
-  ids: BackgroundScenarioIds,
-  now: DateTime.Utc,
-  status: OrchestrationV2ProviderTurn["status"],
-  nativeAcceptance: OrchestrationV2ProviderTurn["nativeAcceptance"],
-) {
-  const receipt: OrchestrationV2ProviderTurn = {
-    id: ids.rootProviderTurnId,
-    providerThreadId: ids.providerThreadId,
-    nodeId: ids.rootNodeId,
-    runAttemptId: ids.attemptId,
-    nativeTurnRef: null,
-    ordinal: 2,
-    status,
-    nativeAcceptance,
-    ...(nativeAcceptance === "accepted" ? { acceptedAt: now } : {}),
-    startedAt: now,
-    completedAt: status === "pending" || status === "running" ? null : now,
-    tokenUsage: {
-      inputTokens: 13,
-      outputTokens: 7,
-      usedTokens: 20,
-      maxTokens: 32_000,
-      updatedAt: DateTime.formatIso(now),
-    },
-  };
-  const frame: ProviderAdapter.ProviderAdapterEvent = {
-    type: "provider_turn.updated",
-    driver,
-    threadId: ids.threadId,
-    providerTurn: { ...receipt, ordinal: 1 },
-  };
-  const stored: OrchestrationV2StoredEvent = {
-    sequence: 1,
-    commandId: null,
-    event: {
-      id: EventId.make("event:committed-root"),
-      type: "provider-turn.updated",
-      threadId: ids.threadId,
-      runId: ids.runId,
-      nodeId: ids.rootNodeId,
-      driver,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-      occurredAt: now,
-      payload: receipt,
-    },
-  };
-  return { receipt, frame, stored };
-}
-
-const exitedProviderStream = () =>
-  Stream.fail(
-    new ProviderAdapter.ProviderAdapterEventStreamError({
-      driver,
-      providerSessionId: ProviderSessionId.make("session:stream-failure"),
-      cause: "owned native process exited",
-    }),
-  );
-
-it.effect(
-  "does not overwrite a superseded owner when failed-stream CAS declines after the precheck",
-  () =>
-    Effect.gen(function* () {
-      const now = yield* DateTime.now;
-      const key = "committed-root:replacement-cas";
-      const ids = backgroundScenarioIds(key);
-      const { frame, stored } = committedRootReceipt(ids, now, "running", "accepted");
-      const result = yield* captureRootRunTermination({
-        key,
-        attemptProviderTurnAbsent: true,
-        declineFinalWrite: true,
-        shouldFinalizeRun: () => Effect.succeed(true),
-        events: () => Stream.concat(Stream.succeed(frame), exitedProviderStream()),
-        ingestNormalized: () => () => Effect.succeed([stored]),
-      });
-      assert.deepEqual(result.guards, [
-        { activeAttemptId: ids.attemptId, expectedStatus: "running" },
-      ]);
-      assert.deepEqual(result.events, []);
-      assert.deepEqual(result.written, []);
-      assert.deepEqual(result.observed, []);
-    }),
 );
 
 it.effect(

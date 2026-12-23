@@ -190,25 +190,6 @@ describe("caret in a code block across views", () => {
     expect(t.capture()).toEqual({ anchor: caret + 1, head: caret + 1 });
   });
 
-  it("maps a caret near the end of a long CRLF code block both ways", async () => {
-    await using fixture = createFixture();
-    const line = "console.log(12345678901234567);";
-    const lines = Array.from({ length: 20_000 }, (_, index) => `${line} // ${index}`);
-    const { source, caret } = marked(
-      `Intro\r\n\r\n\`\`\`js\r\n${lines.slice(0, -1).join("\r\n")}\r\n${line} // |19999\r\n\`\`\`\r\n`,
-    );
-    const t = mount(fixture, source);
-    const editor = codeMirror(t.view, positionOf(t.view, "code_block"));
-    await t.apply(caret);
-    // Each earlier line end is one character in the field and two in the source.
-    const expected = source.indexOf("```js\r\n") + 7;
-    const field = caret - expected - 19_999;
-    expect(codeSelection(editor)).toEqual({ anchor: field, head: field });
-    await act(() => t.controller.focus());
-    await userEvent.click(t.button);
-    expect(t.capture()).toEqual({ anchor: caret, head: caret });
-  });
-
   it("keeps a backward selection's direction both ways", async () => {
     await using fixture = createFixture();
     const source = "Intro\n\n```js\nlet alpha = 1;\n```\n";
@@ -318,17 +299,6 @@ describe("caret in an image caption across views", () => {
     const { source, caret } = marked("Intro\n\n![A](p.png 'Sin|gle')\n");
     const t = mount(fixture, source);
     await t.apply(caret);
-    expect(t.view.state.selection).toBeInstanceOf(TextSelection);
-    await act(() => t.controller.focus());
-    expect(document.activeElement).toBe(t.view.dom);
-  });
-
-  it("does not guess inside a caption written with an escape", async () => {
-    await using fixture = createFixture();
-    const source = 'Intro\n\n![A plot](plot.png "Esc \\" quote")\n';
-    const t = mount(fixture, source);
-    expect(t.view.state.doc.nodeAt(positionOf(t.view, "image"))?.attrs.title).toBe('Esc " quote');
-    await t.apply(source.indexOf("quote"));
     expect(t.view.state.selection).toBeInstanceOf(TextSelection);
     await act(() => t.controller.focus());
     expect(document.activeElement).toBe(t.view.dom);

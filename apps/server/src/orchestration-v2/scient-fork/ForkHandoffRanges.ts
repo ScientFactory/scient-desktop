@@ -36,7 +36,7 @@ const inRange = (row: HandoffHistoryRow) =>
   row.source_thread_id !== row.view_thread_id;
 
 /** Splits rows ordered by source and position into ranges and the rows that stay per item. */
-export const splitHandoffHistory = (rows: ReadonlyArray<HandoffHistoryRow>) => {
+const splitHandoffHistory = (rows: ReadonlyArray<HandoffHistoryRow>) => {
   const items: Array<HandoffHistoryRow> = [];
   const ranges: Array<{ first: HandoffHistoryRow; rows: Array<HandoffHistoryRow> }> = [];
   let open: (typeof ranges)[number] | undefined;

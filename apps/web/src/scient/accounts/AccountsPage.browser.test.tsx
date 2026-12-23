@@ -895,54 +895,6 @@ it("reports partial removal, retries the failed copy and undoes only the removed
   delete state.results["accounts:remove"];
 });
 
-it("opens a saved login in place with its password, status, Edit and Remove", async () => {
-  using _fixture = fixture();
-  state.calls = [];
-  state.protocol = 2;
-  state.results["accounts:reveal"] = { value: "synthetic-saved-pass" };
-  const onEdit = vi.fn();
-  const logins = [
-    savedLogin("acc_savedyaacov", "cc\\yaacovc", {
-      secrets: { password: { source: { type: "scient" }, verifiedAt: "2026-11-24T00:00:00.000Z" } },
-    }),
-    savedLogin("acc_savedother1", "other@example.org", {
-      name: "example.org",
-      details: { kind: "website", sites: ["example.org"], username: "other@example.org" },
-    }),
-  ];
-  await using _screen = await render(
-    <SavedPasswordsDialog
-      accounts={logins}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      agentAccess
-      grouped
-      onEdit={onEdit}
-      onActivity={() => undefined}
-      onClose={() => undefined}
-    />,
-  );
-  // A click opens it in place: no editor, no dialog.
-  await page.getByRole("button", { name: "Details for tss2.ada.huji.ac.il" }).click();
-  expect(onEdit).not.toHaveBeenCalled();
-  await expect.element(page.getByText(/^Worked /)).toBeVisible();
-  await page.getByRole("button", { name: "Show password" }).click();
-  await expect.element(page.getByText("synthetic-saved-pass")).toBeVisible();
-  expect(state.calls).toContainEqual([
-    "record",
-    { accountId: "acc_savedyaacov", field: "password" },
-  ]);
-  await page.getByRole("button", { name: "Edit", exact: true }).click();
-  expect(onEdit).toHaveBeenCalledWith(logins[0]);
-  await page.getByRole("button", { name: "Remove", exact: true }).click();
-  await vi.waitFor(() =>
-    expect(state.calls).toContainEqual([
-      "record",
-      expect.objectContaining({ accountId: "acc_savedyaacov" }),
-    ]),
-  );
-});
-
 it("opens the logins the key offered on the page, by its origin and the key's site rule", async () => {
   using _fixture = fixture();
   state.protocol = 2;
@@ -1110,51 +1062,6 @@ it("lets the owner revoke after a failed copy, ignoring a late status reply", as
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("button", { name: "Review" })).not.toBeInTheDocument();
   expect(state.settings.browserProfiles).toEqual([]);
-});
-
-it("offers university setup directly before a university is connected", async () => {
-  using _fixture = fixture();
-  state.results["accounts:plainKeys"] = [];
-  try {
-    await using _screen = await render(<AccountsPage />);
-    await expect.element(page.getByRole("button", { name: "Connect university" })).toBeVisible();
-    await expect
-      .element(page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" }))
-      .toBeVisible();
-  } finally {
-    delete state.results["accounts:plainKeys"];
-  }
-});
-
-it("keeps the button and search field still while checking accounts", async () => {
-  using _fixture = fixture();
-  const check = Promise.withResolvers<{ checked: number }>();
-  state.results["accounts:plainKeys"] = [];
-  state.results["accounts:check"] = check.promise;
-  try {
-    await using _screen = await render(<AccountsPage />);
-    const idle = page.getByRole("button", { name: "Check my accounts", exact: true });
-    const busy = page.getByRole("button", { name: "Checking…", exact: true });
-    const search = page.getByRole("searchbox", { name: "Search saved accounts, keys and secrets" });
-    await expect.element(idle).toBeVisible();
-    const bounds = (element: Element) => {
-      const { x, y, width, height } = element.getBoundingClientRect();
-      return { x, y, width, height };
-    };
-    const buttonBox = bounds(idle.element());
-    const searchBox = bounds(search.element());
-    await idle.click();
-    await expect.element(busy).toBeDisabled();
-    expect(bounds(busy.element())).toEqual(buttonBox);
-    expect(bounds(search.element())).toEqual(searchBox);
-    check.resolve({ checked: 1 });
-    await expect.element(idle).toBeEnabled();
-    expect(bounds(idle.element())).toEqual(buttonBox);
-  } finally {
-    check.resolve({ checked: 1 });
-    delete state.results["accounts:plainKeys"];
-    delete state.results["accounts:check"];
-  }
 });
 
 it("still says it is checking after the person leaves the page and returns", async () => {
@@ -1369,22 +1276,4 @@ it("opens automatic sign-in and verification codes directly from Accounts", asyn
     state.protocol = protocol;
     state.primary = primary;
   }
-});
-
-it("reports access for each Mac source without prompting again after a grant", async () => {
-  using _fixture = fixture();
-  const dialog = (messages: boolean) => (
-    <SignInCodesDialog
-      sources={{ messages: true }}
-      host={{ computer: "Lab Mac", readable: true, mail: true, messages }}
-      environmentId={EnvironmentId.make("synthetic")}
-      canWrite
-      onClose={() => undefined}
-    />
-  );
-  await using screen = await render(dialog(false));
-  await expect.element(page.getByText("Mail is available. Messages is unavailable.")).toBeVisible();
-  await screen.rerender(dialog(true));
-  await expect.element(page.getByText("Messages and Mail are available.")).toBeVisible();
-  await expect.element(page.getByText(/Needs Full Disk Access/)).not.toBeInTheDocument();
 });

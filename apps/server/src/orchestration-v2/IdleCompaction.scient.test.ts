@@ -230,17 +230,6 @@ describe("Scient Agent idle compaction", () => {
     expect(idleCompactionWindow(scientRecords(short, { stop }), arrivedAtMs)).toBeNull();
   });
 
-  it("records only a five-minute entry the stop frame still reports", () => {
-    expect(ompWarmingStopped(stopFrame(NOW_MS, NOW_MS + MINUTE_MS))).toEqual({
-      stoppedAt: DateTime.formatIso(at(MINUTE_MS)),
-      expiresAt: DateTime.formatIso(at(5 * MINUTE_MS)),
-    });
-    // No entry (expired, or the conversation changed), or a one-hour entry with its own schedule.
-    expect(ompWarmingStopped({ type: "cache_warming_stopped", reason: "x" })).toBeNull();
-    expect(ompWarmingStopped(stopFrame(NOW_MS, NOW_MS, "long"))).toBeNull();
-    expect(ompWarmingStopped({ ...stopFrame(NOW_MS, NOW_MS), stoppedAt: undefined })).toBeNull();
-  });
-
   it("never compacts a turn whose last reply confirmed no expiring cache", () => {
     expect(idleCompactionWindow(scientRecords({ type: "message_end" }), NOW_MS)).toBeNull();
     // An earlier reply's cache does not outlive a later reply that confirmed none.

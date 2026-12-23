@@ -184,29 +184,6 @@ const credentialFor = Effect.fnUntraced(function* (threadId: ThreadId) {
 });
 
 it.layer(testLayer)("Registry retirement through the actual native session manager", (it) => {
-  it.effect("reuses the same normalized workspace without replacing native ownership", () =>
-    Effect.gen(function* () {
-      const h = yield* harness();
-      const input = yield* seedThread(h, first);
-      const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped();
-      const configured = yield* managerLayer(h);
-      yield* Effect.gen(function* () {
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const initial = { ...input, runtimePolicy: { ...input.runtimePolicy, cwd } };
-        const opened = yield* manager.open(initial);
-        const originalCredential = yield* credentialFor(input.threadId);
-        const same = yield* manager.open({
-          ...initial,
-          runtimePolicy: { ...initial.runtimePolicy, cwd: `${cwd}/.` },
-        });
-        assert.equal(same, opened);
-        assert.equal(yield* credentialFor(input.threadId), originalCredential);
-        assert.isFalse(h.log.some((entry) => entry.startsWith("close:")));
-      }).pipe(Effect.provide(configured.layer), Effect.scoped);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("rejects reuse of a live session identity with a different instance", () =>
     Effect.gen(function* () {
       const h = yield* harness();

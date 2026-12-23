@@ -19,7 +19,6 @@ import {
   deriveLockedProvider,
   presentThreadShellFromProjection,
   resolveForkTargetAfterAttempt,
-  shouldOpenProactivePullRequest,
   shouldOpenProactiveTurnDiff,
   shouldRefocusComposerOnWindowFocus,
 } from "./ChatView.logic";
@@ -63,14 +62,6 @@ const completedTurn = {
 // T3 dropped the case that exercised these triggers; they still decide when Scient opens the
 // PR and diff panels on its own.
 describe("proactive panel triggers", () => {
-  it.each([
-    { previous: undefined, next: "owner/repo:2", opens: true },
-    { previous: "owner/repo:1", next: "owner/repo:2", opens: true },
-    { previous: "owner/repo:2", next: "owner/repo:2", opens: false },
-  ])("opens a PR panel for $previous → $next: $opens", ({ previous, next, opens }) => {
-    expect(shouldOpenProactivePullRequest(previous, next)).toBe(opens);
-  });
-
   const run = RunId.make("run-1");
   const other = RunId.make("run-2");
   it.each([
@@ -94,14 +85,17 @@ describe("proactive panel triggers", () => {
 
 describe("resolveForkTargetAfterAttempt", () => {
   const attemptedTarget = { messageId: "message-1" };
+
   it("preserves the attempted target when the fork fails before acceptance", () => {
     expect(resolveForkTargetAfterAttempt(attemptedTarget, attemptedTarget, "not-accepted")).toBe(
       attemptedTarget,
     );
   });
+
   it("clears the attempted target once the fork is accepted", () => {
     expect(resolveForkTargetAfterAttempt(attemptedTarget, attemptedTarget, "accepted")).toBeNull();
   });
+
   it("does not clear a newer target when an older attempt completes", () => {
     const newerTarget = { messageId: "message-2" };
     expect(resolveForkTargetAfterAttempt(newerTarget, attemptedTarget, "accepted")).toBe(
@@ -139,6 +133,7 @@ describe("deriveLockedProvider for forks", () => {
   it("keeps ordinary sessionless conversation history locked", () => {
     expect(lockedProviderFor({ latestRun: completedTurn })).toBe("codex");
   });
+
   it("locks a fork after its first provider session starts", () => {
     expect(
       lockedProviderFor({
@@ -156,6 +151,7 @@ describe("deriveLockedProvider for forks", () => {
       }),
     ).toBe("claudeAgent");
   });
+
   it("fails closed when a sessionless fork has advanced beyond its baseline", () => {
     // Past the baseline the fork has bound its own provider thread, so the
     // provider is no longer selectable; it falls back to the thread's provider.

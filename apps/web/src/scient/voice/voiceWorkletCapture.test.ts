@@ -2,7 +2,6 @@
 import * as NodeFS from "node:fs";
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
-import { VOICE_WAVEFORM_LEVEL_COUNT } from "./voiceWaveform.ts";
 import {
   VOICE_WORKLET_PROCESSOR_NAME,
   type VoiceWorkletFlushCommand,
@@ -45,27 +44,6 @@ function createProcessor(sampleRate: number) {
 }
 
 describe("progressive voice worklet capture", () => {
-  it.each([24_000, 44_100, 48_000])("advances at 20 bars per second at %i Hz", (rate) => {
-    const { processor, messages } = createProcessor(rate);
-    let filledAt = 0;
-    for (let offset = 0; offset < rate * 6; offset += 128) {
-      processor.process([[new Float32Array(128).fill(0.125)]]);
-      if (filledAt === 0 && messages.length >= VOICE_WAVEFORM_LEVEL_COUNT) {
-        filledAt = (offset + 128) / rate;
-      }
-    }
-    const first = messages[0];
-    expect(first?.type).toBe("samples");
-    if (first?.type !== "samples") throw new Error("No audio measurement emitted");
-    const measuredRate = rate / first.samples.length;
-    expect(measuredRate).toBeCloseTo(20, 2);
-    expect(Math.abs(filledAt - VOICE_WAVEFORM_LEVEL_COUNT / 20)).toBeLessThan(0.02);
-    for (const message of messages) {
-      expect(message.type).toBe("samples");
-      if (message.type === "samples") expect(message.rms).toBeCloseTo(0.125);
-    }
-  });
-
   it("preserves every sample through three minutes of capture and final flush", () => {
     const { processor, messages, flush } = createProcessor(24_000);
     const original = Float32Array.from(

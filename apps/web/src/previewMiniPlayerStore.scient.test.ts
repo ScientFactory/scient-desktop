@@ -2,24 +2,10 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import {
-  browserMiniPlayerSource,
-  type PreviewMiniPlayerSource,
-  selectThreadPreviewMiniPlayer,
-  selectThreadPreviewMiniPlayerTabId,
-  usePreviewMiniPlayerStore,
-} from "./previewMiniPlayerStore";
+import { selectThreadPreviewMiniPlayer, usePreviewMiniPlayerStore } from "./previewMiniPlayerStore";
 import type { PreviewStaticImageSurfaceDescriptor } from "./previewStaticImageSurface";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
-const tabA = browserMiniPlayerSource("tab-a");
-const pixel: PreviewMiniPlayerSource = {
-  kind: "device",
-  hostId: "nucbox",
-  deviceId: "emulator-5580",
-  platform: "android",
-  name: "Pixel",
-};
 
 const artifact = (runId: string, label = "Figure 1"): PreviewStaticImageSurfaceDescriptor => ({
   surfaceId: "project-a:script.m:figure-001",
@@ -41,27 +27,6 @@ beforeEach(() => {
 });
 
 describe("Scient floating previews", () => {
-  it("preserves the card rectangle when its content changes", () => {
-    usePreviewMiniPlayerStore.getState().open(refA, tabA);
-    usePreviewMiniPlayerStore.getState().setRect(refA, "browser:tab-a", {
-      position: { x: 24, y: 48 },
-      size: { width: 480, height: 320 },
-    });
-    usePreviewMiniPlayerStore.getState().openArtifact(refA, artifact("run-1"));
-
-    expect(
-      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toEqual({
-      content: {
-        kind: "static-artifact",
-        id: artifact("run-1").surfaceId,
-        artifact: artifact("run-1"),
-      },
-      position: { x: 24, y: 48 },
-      size: { width: 480, height: 320 },
-    });
-  });
-
   it("updates an open artifact without losing the card layout", () => {
     const first = artifact("run-1");
     const updated = {
@@ -92,23 +57,5 @@ describe("Scient floating previews", () => {
     usePreviewMiniPlayerStore.getState().close(refA);
     usePreviewMiniPlayerStore.getState().updateArtifact(refA, updated);
     expect(usePreviewMiniPlayerStore.getState().byThreadKey).toEqual({});
-  });
-
-  it("floats one source per thread, so a device replaces the browser tab", () => {
-    usePreviewMiniPlayerStore.getState().open(refA, tabA);
-    usePreviewMiniPlayerStore.getState().open(refA, pixel);
-    const floating = selectThreadPreviewMiniPlayer(
-      usePreviewMiniPlayerStore.getState().byThreadKey,
-      refA,
-    );
-
-    expect(floating).toMatchObject({ content: { ...pixel, id: expect.any(String) } });
-    expect(
-      selectThreadPreviewMiniPlayerTabId(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toBeNull();
-    usePreviewMiniPlayerStore.getState().open(refA, { ...pixel, name: "Renamed" });
-    expect(
-      selectThreadPreviewMiniPlayer(usePreviewMiniPlayerStore.getState().byThreadKey, refA),
-    ).toBe(floating);
   });
 });

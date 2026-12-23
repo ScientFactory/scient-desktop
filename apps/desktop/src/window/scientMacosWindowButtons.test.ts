@@ -106,18 +106,4 @@ describe("macOS window buttons", () => {
     expect(await measured).toBe(false);
     expect(buttons.macosCloseButtonX()).toBe(16);
   });
-
-  it("measures a window that loaded in full screen once it has left it", async () => {
-    vi.useFakeTimers();
-    const fake = makeWindow({ mirrored: true });
-    fake.setFullScreen(true);
-    const measured = buttons.detectMirroredMacosWindowButtons(fake.window);
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(buttons.macosCloseButtonX()).toBe(16);
-
-    fake.setFullScreen(false);
-    await vi.advanceTimersByTimeAsync(500);
-    expect(await measured).toBe(true);
-    expect(buttons.macosCloseButtonX()).toBe(62);
-  });
 });

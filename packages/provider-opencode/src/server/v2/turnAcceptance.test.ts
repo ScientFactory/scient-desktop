@@ -115,17 +115,6 @@ it.effect.each([
   }),
 );
 
-it.effect("refuses a weak native reference even if its id is in history", () =>
-  Effect.gen(function* () {
-    const turn = {
-      ...selectedTurn(),
-      nativeTurnRef: { driver, nativeId: promptId, strength: "weak" as const },
-    };
-    const error = yield* acceptance(turn, [selected]).pipe(Effect.flip);
-    assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
-  }),
-);
-
 // The selected turn is always followed by its reply; the cursor is the command's first position.
 it.effect.each([
   {

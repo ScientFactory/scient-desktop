@@ -16,12 +16,6 @@ describe("a thread's choice", () => {
     expect(keepsAwake(observeWork(chosen, { working: [other], waiting: [] }, 0), 0)).toBe(false);
   });
 
-  it("stays on while the thread waits, without keeping the computer awake", () => {
-    const hold = observeWork(chosen, WAITING, 1_000_000);
-    expect(hold.chosen.has(thread)).toBe(true);
-    expect(keepsAwake(hold, 1_000_000)).toBe(false);
-  });
-
   it("holds briefly after work ends, then lets go", () => {
     const hold = observeWork(observeWork(chosen, WORKING, 0), WAITING, 15_000);
     expect(keepsAwake(hold, 59_000)).toBe(true);

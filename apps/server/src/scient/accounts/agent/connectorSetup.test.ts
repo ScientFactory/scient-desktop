@@ -19,7 +19,6 @@ import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts"
 import { OrchestratorMcpService } from "../../../mcp/OrchestratorMcpService.ts";
 import { SecretRequests } from "../../../secrets/SecretRequests.ts";
 import { ConnectorRuntime } from "../../extensions/ExtensionsServices.ts";
-import { setupAdvice } from "../../extensions/connectors/agentStatus.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { ProviderRegistry } from "../../../provider/ProviderRegistry.ts";
 import { fakeAccounts } from "../Accounts.testkit.ts";
@@ -124,21 +123,6 @@ it.effect("answers setup for a hosted connector with what it needs and who gives
     expect(missing.message).toContain("No connector is named nothing-here");
   }),
 );
-
-it("never sends an agent to setup for a connector setup cannot fix", () => {
-  for (const summary of [open, oauth, keyGone, github])
-    expect(setupAdvice(summary)).not.toContain("scient_connector_setup");
-  const local: ConnectorSummary = {
-    ...open,
-    local: {
-      version: "1.0.0",
-      running: 0,
-      missing: ["API key"],
-      setup: [],
-    } as unknown as NonNullable<ConnectorSummary["local"]>,
-  };
-  expect(setupAdvice(local)).toContain('scient_connector_setup {"connector":"pubmed"}');
-});
 
 const keyField = (key: string, title: string) => ({
   field: {

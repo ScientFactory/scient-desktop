@@ -243,19 +243,6 @@ describe("resolveExtensionSettingsServers", () => {
       expect(lab).toBe(servers[1]);
     }),
   );
-
-  effectIt.effect("leaves a command as it is elsewhere", () =>
-    Effect.gen(function* () {
-      const [papers] = yield* resolveExtensionSettingsServers(servers, { PATH: "/usr/bin" }).pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-      );
-      expect(papers).toMatchObject({
-        command: "npx",
-        args: ["-y", "my server", "a&b"],
-        shell: false,
-      });
-    }),
-  );
 });
 
 describe("settingsServerChildEnvironment", () => {

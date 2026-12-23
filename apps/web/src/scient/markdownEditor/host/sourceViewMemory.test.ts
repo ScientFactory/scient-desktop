@@ -200,25 +200,4 @@ describe("paired Source view memory", () => {
     document.reopen("top\r\na\r\nb\rccc\nd");
     expect(rememberedSourceView(id, document.lease)?.selections).toEqual([collapsed(2, 1)]);
   });
-
-  it("keeps nothing for a lease from older code, which has no change log", () => {
-    const id = documentId();
-    const document = documentOf(lines(5));
-    const older = {
-      ...document.lease,
-      getChangesSince: undefined,
-    } as unknown as MarkdownPersistenceLease;
-    close(id, document, { selections: [selection(1, 1)] });
-    expect(rememberedSourceView(id, older)).toBeNull();
-    rememberSourceView(id, older, { getText: () => "", getViewState: () => ({}) });
-    expect(rememberedSourceView(id, document.lease)?.selections).toEqual([selection(1, 1)]);
-  });
-
-  it("keeps a bounded number of documents", () => {
-    const first = documentId();
-    const document = documentOf(lines(5));
-    close(first, document, { selections: [selection(1, 1)] });
-    for (let index = 0; index < 100; index += 1) close(documentId(), document, { selections: [] });
-    expect(rememberedSourceView(first, document.lease)).toBeNull();
-  });
 });

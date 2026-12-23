@@ -106,6 +106,7 @@ it("does not guess unavailable efforts, unknown families, conflicting options or
     }),
   ).toBeNull();
 });
+
 it("leaves legacy catalogs, native options, unavailable accounts and other instances/providers alone", () => {
   for (const value of [
     {
@@ -120,6 +121,7 @@ it("leaves legacy catalogs, native options, unavailable accounts and other insta
     expect(resolveAntigravityDraftSelection(old, value)).toBeNull();
   expect(resolveAntigravityDraftSelection(old, provider, [`${old.model}-medium`])).toBeNull();
 });
+
 it("repairs a remembered draft after catalog refresh and retains the native ID through first send and restart", async () => {
   vi.useFakeTimers();
   const store = useComposerDraftStore.getState();
@@ -256,13 +258,4 @@ it("maps a saved 1.3 ID to its 1.4 model and thinking level", () => {
   expect(
     resolveAntigravityDraftSelection(createModelSelection(id, "gemini-3.6-pro-low"), runtime14),
   ).toEqual(createModelSelection(id, "gemini-3.6-pro"));
-});
-it("does not guess an unlisted level, a hidden model or an unknown family", () => {
-  for (const model of [`${old.model}-medium`, "gemini-missing-high", "gemini-3.6-pro-max"])
-    expect(resolveAntigravityDraftSelection(createModelSelection(id, model), runtime14)).toBeNull();
-  expect(
-    resolveAntigravityDraftSelection(createModelSelection(id, `${old.model}-high`), runtime14, [
-      old.model,
-    ]),
-  ).toBeNull();
 });

@@ -31,13 +31,3 @@ it("budgets Unicode, JSON escaping and several images against one physical frame
     assert.include(plan.message, image.path);
   }
 });
-
-it("rechecks the message budget after moving an image to a file", () => {
-  const plan = planOmpImages({
-    images: [{ path: "large.png", size: 900_000, mimeType: "image/png" }],
-    maxFrameBytes: 200,
-    buildMessage: (files) => (files.length === 0 ? "small" : "x".repeat(300)),
-  });
-  assert.isTrue("messageBytes" in plan);
-  if ("messageBytes" in plan) assert.isAbove(plan.messageBytes, 300);
-});

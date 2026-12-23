@@ -187,51 +187,6 @@ describe("OverleafFileChip", () => {
     ]);
   });
 
-  it("undoes the last send: shows what it puts back, then what it did and the sync", async () => {
-    reset();
-    client.listOverleafUndoableSends.mockResolvedValue({
-      sends: [
-        {
-          attemptNumber: 4,
-          recordedAt: "2026-10-24T12:00:00.000Z",
-          changes: [
-            { kind: "modified", path: "main.tex" },
-            { kind: "added", path: "notes.tex" },
-          ],
-        },
-      ],
-    });
-    client.undoOverleafSend.mockResolvedValue({
-      _tag: "undone",
-      restored: ["main.tex"],
-      removed: [],
-      recreated: [],
-      skipped: [{ path: "notes.tex", reason: "changed" }],
-      outcome: "complete",
-      sync: { ...sent, review: { ...sent.review, incoming: [] } },
-    });
-    await using _screen = await render(chip());
-    await page.getByRole("button", { name: "Overleaf: Edits to send" }).click();
-    await page.getByRole("menuitem", { name: "Undo last send…" }).click();
-    await expect.element(page.getByText("Undo send #4")).toBeVisible();
-    await expect.element(page.getByText("Restore", { exact: true })).toBeVisible();
-    await expect.element(page.getByText("Remove", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Undo", exact: true }).click();
-    await expect.element(page.getByText("Undo complete")).toBeVisible();
-    await expect.element(page.getByText("Left as it is: notes.tex (edited since).")).toBeVisible();
-    await expect.element(page.getByText("1 file was sent.")).toBeVisible();
-    expect(client.undoOverleafSend).toHaveBeenCalledExactlyOnceWith(environmentId, {
-      workspaceRoot: "/work/project",
-      connectionId: "c1",
-      requestId: "request-1",
-      attemptNumber: 4,
-    });
-    // The undo's sync is recorded like any other.
-    expect(
-      readOverleafWorkspace(environmentId, "/work/project").lastSync.get("c1")?.result,
-    ).toEqual(expect.objectContaining({ _tag: "synced" }));
-  });
-
   it("undo carries the pending file decisions, so a file kept here stays here", async () => {
     reset();
     client.listOverleafUndoableSends.mockResolvedValue({

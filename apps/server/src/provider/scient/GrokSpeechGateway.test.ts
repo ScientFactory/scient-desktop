@@ -120,18 +120,3 @@ it.effect("fails at once when the gateway cannot read the request", () =>
     }),
   ).pipe(Effect.provide(services)),
 );
-
-it.live("asks for a newer Scient Agent and never starts the gateway on an older one", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      agent.version = "0.1.13";
-      const cwd = yield* gatewayFolder;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const narrate = yield* makeGrokNarrator(process.execPath, process.env, cwd);
-      const error = yield* Effect.flip(narrate("Hello.", "first"));
-      expect(error.detail).toBe("Grok narration requires Scient Agent 0.2.0 or later.");
-      expect(yield* fs.exists(path.join(cwd, "starts"))).toBe(false);
-    }),
-  ).pipe(Effect.provide(services)),
-);

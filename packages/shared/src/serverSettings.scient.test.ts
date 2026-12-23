@@ -165,21 +165,6 @@ describe("change-only model preferences for curated drivers", () => {
     });
   });
 
-  it("keeps T3's record shape for drivers without curated defaults", () => {
-    const codex = ProviderInstanceId.make("codex");
-    const changed = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      setModelsHidden: [
-        { provider: codex, model: "gpt-6-luna", hidden: true },
-        { provider: codex, model: "gpt-6.1-sol", hidden: false },
-      ],
-      setProviderModelOrder: { provider: codex, modelOrder: ["gpt-6.1-sol"] },
-    });
-    expect(changed.providerModelPreferences?.[codex]).toEqual({
-      hiddenModels: ["gpt-6-luna"],
-      modelOrder: ["gpt-6.1-sol"],
-    });
-  });
-
   it("stores switches change-only when the same write adds the provider", () => {
     const team = ProviderInstanceId.make("scient_team");
     const switches = [

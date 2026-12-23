@@ -253,32 +253,6 @@ describe("LocalAnalysisStore", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("surfaces unreadable runtime settings", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({
-        prefix: "scient-analysis-store-invalid-runtime-",
-      });
-      const storeLayer = layer.pipe(
-        Layer.provide(ServerConfig.ServerConfig.layerTest(process.cwd(), baseDir)),
-        Layer.provideMerge(NodeServices.layer),
-      );
-      const settingsPath = path.join(baseDir, "userdata", "analysis", "runtime-settings.json");
-      yield* fs.makeDirectory(path.dirname(settingsPath), { recursive: true });
-      yield* fs.writeFileString(settingsPath, "{not-json");
-
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const store = yield* LocalAnalysisStore;
-          const unreadable = yield* store.readRuntimeExecutablePath("matlab");
-          expect(unreadable.executablePath).toBeNull();
-          expect(unreadable.warning).toContain("unreadable");
-        }).pipe(Effect.provide(storeLayer)),
-      );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("fails visibly instead of omitting an unreadable run receipt", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

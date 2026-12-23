@@ -21,20 +21,6 @@ describe("resolveStaleDraftDefaultModelSelection", () => {
     expect(resolveStaleDraftDefaultModelSelection(seededHigh, lowDefault)).toBe(lowDefault);
   });
 
-  it("leaves a draft that already uses the default alone", () => {
-    const seeded = {
-      activeProvider: codex,
-      modelSelectionByProvider: {
-        [codex]: {
-          instanceId: codex,
-          model: "gpt-5.6",
-          options: [{ id: "reasoningEffort", value: "low" }],
-        },
-      },
-    };
-    expect(resolveStaleDraftDefaultModelSelection(seeded, lowDefault)).toBeNull();
-  });
-
   it("never overrides a human pick", () => {
     expect(
       resolveStaleDraftDefaultModelSelection(

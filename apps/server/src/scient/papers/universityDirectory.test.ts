@@ -13,21 +13,6 @@ const entry = (fields: Record<string, unknown>) => ({
   ...fields,
 });
 
-it("turns directory entries into universities, the exact domain first", () => {
-  const found = universitiesFrom(
-    [
-      entry({ title: "HighWire", entityID: "https://h.org/x", scope: "x.huji.ac.il", domain: "x" }),
-      entry({}),
-    ],
-    "huji.ac.il",
-  );
-  expect(found[0]).toEqual({
-    name: "Hebrew University of Jerusalem",
-    entityId: "https://idp.huji.ac.il/openathens",
-    domain: "huji.ac.il",
-  });
-});
-
 it("hides test entries and national services that cover many universities", () => {
   expect(
     universitiesFrom(

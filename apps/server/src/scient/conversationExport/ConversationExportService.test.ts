@@ -687,6 +687,7 @@ describe("ConversationExportFiles", () => {
 
 describe("conversation export delivery", () => {
   const wordConversions: Array<DocumentBundle> = [];
+
   const diagramConversions: Array<DocumentBundle> = [];
   it.effect("captures a PNG for server-selected, redacted conversation Mermaid source", () =>
     Effect.gen(function* () {
@@ -727,6 +728,7 @@ describe("conversation export delivery", () => {
       ),
     ),
   );
+
   it.effect("converts the conversation bundle to Word when Pandoc is installed", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

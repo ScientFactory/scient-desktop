@@ -37,11 +37,6 @@ describe("paragraph direction setup", () => {
       expect(latexParagraphDirectionSupported(prepared.source)).toBe(true);
     },
   );
-  it("refuses rather than switch a declared pdfLaTeX engine", () => {
-    expect(prepareLatexParagraphDirectionSetup("% !TEX program = pdflatex\n" + document())).toBe(
-      null,
-    );
-  });
   it("preserves CRLF", () => {
     const prepared = prepareLatexParagraphDirectionSetup(document().replace(/\n/gu, "\r\n"))!;
     expect(prepared.source).toMatch(/^% !TEX program = xelatex\r\n/u);

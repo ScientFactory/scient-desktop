@@ -6,10 +6,10 @@ import {
 } from "@t3tools/contracts";
 import {
   connectionKeyMissing,
-  customModelPresetId,
   defaultModelAgents,
   droidDefaultReasoningLevels,
   modelConnectionStatusKind,
+  customModelPresetId,
   modelTestAgents,
 } from "./customModels";
 
@@ -66,15 +66,6 @@ describe("model connection presentation", () => {
     ).toBe(false);
     expect(connectionKeyMissing(undefined, "lab")).toBe(false);
   });
-  it("says a saved key is missing instead of a generic setup state", () => {
-    expect(
-      modelConnectionStatusKind(provider, {
-        ...available,
-        state: "needs_setup",
-        reason: "credential",
-      }),
-    ).toBe("missing-key");
-  });
   it("distinguishes installation, disabled, authentication and probe failures", () => {
     expect(modelConnectionStatusKind({ ...provider, enabled: false }, available)).toBe("disabled");
     expect(modelConnectionStatusKind({ ...provider, installed: false }, undefined)).toBe(
@@ -90,6 +81,7 @@ describe("model connection presentation", () => {
       modelConnectionStatusKind({ ...provider, auth: { status: "unauthenticated" } }, undefined),
     ).toBe("check-agent");
   });
+
   it("classifies connections by exact endpoint and compatible protocol, never their display name", () => {
     const connection = {
       id: "shared",

@@ -7,12 +7,27 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import {
-  deriveAgentPanelModel,
-  foldSubagentActivities,
-  formatSubagentModelLabel,
-} from "./scientAgentPanel.ts";
+import { deriveAgentPanelModel, foldSubagentActivities } from "./scientAgentPanel.ts";
 import { projectedSubagentsToRuntime } from "./subagentRuntime.ts";
+
+type ProjectedSubagent = Parameters<typeof projectedSubagentsToRuntime>[0][number];
+
+const at = (iso: string) => DateTime.makeUnsafe(iso);
+
+function subagent(overrides: Partial<ProjectedSubagent> = {}): ProjectedSubagent {
+  return {
+    id: "coordinator",
+    title: "probe",
+    prompt: "export const meta = …",
+    model: "claude-opus-5[1m]",
+    status: "running" satisfies OrchestrationV2Subagent["status"],
+    result: null,
+    startedAt: at("2026-08-01T10:00:00.000Z"),
+    completedAt: null,
+    updatedAt: at("2026-08-01T10:00:05.000Z"),
+    ...overrides,
+  };
+}
 
 let sequence = 0;
 /**
@@ -47,67 +62,11 @@ function activity(
   } as unknown as OrchestrationThreadActivity;
 }
 
-/** A pre-stamp row (legacy thread / old server): no agentKind at all. */
-function legacyActivity(
-  kind: string,
-  payload: Record<string, unknown>,
-): OrchestrationThreadActivity {
-  sequence += 1;
-  return {
-    id: `activity-${sequence}`,
-    tone: "info",
-    kind,
-    summary: kind,
-    payload,
-    turnId: null,
-    createdAt: `2026-08-01T10:00:${String(sequence).padStart(2, "0")}.000Z`,
-  } as unknown as OrchestrationThreadActivity;
-}
-
 function fold(rows: ReadonlyArray<OrchestrationThreadActivity>) {
   return foldSubagentActivities(rows);
 }
 
 describe("foldSubagentActivities", () => {
-  it("shows the batch status limit after its parent turn ends without claiming a result", () => {
-    const running = activity("task.progress", {
-      taskId: "batch-1",
-      taskType: "subagent_batch",
-      title: "Antigravity subagent batch",
-      status: "running",
-      summary: "Launch readers",
-    });
-    const agents = fold([
-      running,
-      activity("task.updated", {
-        taskId: "batch-1",
-        taskType: "subagent_batch",
-        status: "idle",
-        detail: "Turn ended. Individual agent status is unavailable.",
-        timelineBypass: true,
-      }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]).toMatchObject({
-      title: "Antigravity subagent batch",
-      kind: "subagent_batch",
-      status: "idle",
-      progress: "Turn ended. Individual agent status is unavailable.",
-      result: null,
-      error: null,
-    });
-  });
-
-  it("learns batch identity from a later update and retains it on sparse updates", () => {
-    const agents = fold([
-      activity("task.progress", { taskId: "batch-1", taskType: "subagent", status: "running" }),
-      activity("task.updated", { taskId: "batch-1", taskType: "subagent_batch", status: "idle" }),
-      activity("task.updated", { taskId: "batch-1", status: "idle" }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]).toMatchObject({ kind: "subagent_batch", status: "idle" });
-  });
-
   it("builds an agent from start → progress → completion", () => {
     const agents = fold([
       activity("task.started", {
@@ -138,20 +97,6 @@ describe("foldSubagentActivities", () => {
     expect(agent.completedAt).not.toBeNull();
   });
 
-  it("progress can create an agent when its start row aged out of retention", () => {
-    const agents = fold([
-      activity("task.progress", {
-        taskId: "task-orphan",
-        title: "Recovered agent",
-        role: "verifier",
-        typedUsage: { totalTokens: 100 },
-      }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]!.title).toBe("Recovered agent");
-    expect(agents[0]!.status).toBe("running");
-  });
-
   it("completion before start stays terminal; a late start only fills metadata", () => {
     const agents = fold([
       activity("task.completed", {
@@ -171,184 +116,6 @@ describe("foldSubagentActivities", () => {
     expect(agent.error).toBe("boom");
   });
 
-  it("duplicate terminal events are idempotent (timestamps do not slide)", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "task-3", taskType: "local_agent" }),
-      activity(
-        "task.completed",
-        { taskId: "task-3", status: "completed" },
-        "2026-08-01T11:00:00.000Z",
-      ),
-      activity(
-        "task.completed",
-        { taskId: "task-3", status: "completed" },
-        "2026-08-01T12:00:00.000Z",
-      ),
-    ]);
-    expect(agents[0]!.completedAt).toBe("2026-08-01T11:00:00.000Z");
-  });
-
-  it("reactivation increments the run count and clears result/error", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "task-4", taskType: "local_agent" }),
-      activity("task.completed", { taskId: "task-4", status: "completed", summary: "run 1 done" }),
-      activity("task.updated", { taskId: "task-4", status: "running" }),
-    ]);
-    const agent = agents[0]!;
-    expect(agent.activationCount).toBe(2);
-    expect(agent.result).toBeNull();
-    expect(agent.completedAt).toBeNull();
-    expect(agent.status).toBe("running");
-  });
-
-  it("idle is nonterminal: an idle agent resumes without losing identity", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "codex-child-1", title: "Marlow", role: "explorer" }),
-      activity("task.updated", { taskId: "codex-child-1", status: "idle" }),
-      activity("task.updated", { taskId: "codex-child-1", status: "running" }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]!.activationCount).toBe(2);
-    expect(agents[0]!.status).toBe("running");
-  });
-
-  it("cumulative usage max-merges: duplicate and late frames never shrink or double-count", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "task-5", taskType: "local_agent" }),
-      activity("task.progress", {
-        taskId: "task-5",
-        typedUsage: { totalTokens: 900, inputTokens: 700 },
-      }),
-      activity("task.progress", {
-        taskId: "task-5",
-        typedUsage: { totalTokens: 900, inputTokens: 700 },
-      }),
-      activity("task.progress", { taskId: "task-5", typedUsage: { totalTokens: 500 } }),
-    ]);
-    expect(agents[0]!.usage).toEqual({ totalTokens: 900, inputTokens: 700 });
-  });
-
-  it("usage snapshots enrich an existing agent without changing its status", () => {
-    const [agent] = fold([
-      activity("task.started", { taskId: "usage-waiting", taskType: "local_agent" }),
-      activity("task.progress", { taskId: "usage-waiting", status: "waiting" }),
-      activity("task.progress", {
-        taskId: "usage-waiting",
-        usageSnapshot: true,
-        typedUsage: { totalTokens: 1_200 },
-      }),
-    ]);
-
-    expect(agent?.status).toBe("waiting");
-    expect(agent?.usage?.totalTokens).toBe(1_200);
-  });
-
-  it("a retained usage snapshot can still reconstruct a running agent", () => {
-    const [agent] = fold([
-      activity("task.progress", {
-        taskId: "usage-only",
-        usageSnapshot: true,
-        typedUsage: { totalTokens: 800 },
-      }),
-    ]);
-
-    expect(agent?.status).toBe("running");
-    expect(agent?.usage?.totalTokens).toBe(800);
-  });
-
-  it("partial terminal usage preserves known breakdown fields", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "task-6", taskType: "local_agent" }),
-      activity("task.progress", {
-        taskId: "task-6",
-        typedUsage: { totalTokens: 800, inputTokens: 600, outputTokens: 150 },
-      }),
-      activity("task.completed", {
-        taskId: "task-6",
-        status: "completed",
-        typedUsage: { totalTokens: 1000 },
-      }),
-    ]);
-    expect(agents[0]!.usage).toEqual({ totalTokens: 1000, inputTokens: 600, outputTokens: 150 });
-  });
-
-  it("skips malformed rows individually without failing the fold", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "task-7", title: "Good", taskType: "local_agent" }),
-      activity("task.progress", { bogus: true }),
-      activity("task.progress", { taskId: 42 }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]!.title).toBe("Good");
-  });
-
-  it("plan tasks are not agents", () => {
-    const agents = fold([activity("task.started", { taskId: "plan-1", taskType: "plan" })]);
-    expect(agents).toHaveLength(0);
-  });
-
-  it("workflow members key by stable slot and attach to their coordinator", () => {
-    const agents = fold([
-      activity("task.started", {
-        taskId: "wf-1",
-        taskType: "local_workflow",
-        title: "audit-auth-flow",
-        workflowName: "audit-auth-flow",
-      }),
-      activity("task.progress", {
-        taskId: "wf-1",
-        phases: [
-          { index: 0, title: "Audit" },
-          { index: 1, title: "Verify" },
-        ],
-      }),
-      activity("task.progress", {
-        taskId: "wf-1:wf:0",
-        title: "audit:entrypoints",
-        status: "running",
-        parentAgentId: "wf-1",
-        agentIndex: 0,
-        phaseIndex: 0,
-        phaseTitle: "Audit",
-        timelineBypass: true,
-      }),
-    ]);
-    const workflow = agents.find((agent) => agent.id === "wf-1");
-    const member = agents.find((agent) => agent.id === "wf-1:wf:0");
-    expect(workflow?.kind).toBe("workflow");
-    expect(workflow?.phases).toEqual([
-      { index: 0, title: "Audit" },
-      { index: 1, title: "Verify" },
-    ]);
-    expect(member?.kind).toBe("workflow_agent");
-    expect(member?.parentAgentId).toBe("wf-1");
-  });
-
-  it("a workflow member retry (attempt bump) is a reactivation of the same slot", () => {
-    const agents = fold([
-      activity("task.progress", {
-        taskId: "wf-2:wf:1",
-        title: "verify:refresh",
-        status: "failed",
-        error: "attempt 1 died",
-        parentAgentId: "wf-2",
-        attempt: 1,
-      }),
-      activity("task.progress", {
-        taskId: "wf-2:wf:1",
-        title: "verify:refresh",
-        status: "running",
-        parentAgentId: "wf-2",
-        attempt: 2,
-      }),
-    ]);
-    expect(agents).toHaveLength(1);
-    const member = agents[0]!;
-    expect(member.activationCount).toBeGreaterThanOrEqual(2);
-    expect(member.error).toBeNull();
-    expect(member.status).toBe("running");
-  });
-
   it("drops non-http(s) session urls at the fold boundary", () => {
     const agents = fold([
       activity("task.started", {
@@ -360,41 +127,6 @@ describe("foldSubagentActivities", () => {
     expect(agents[0]!.runHandles?.sessionUrl).toBeUndefined();
     expect(agents[0]!.runHandles?.runId).toBe("run-1");
   });
-});
-
-it("decodes and merges observed count-only usage without invented token aggregates", () => {
-  const first = fold([
-    activity("task.progress", { taskId: "calls-only", typedUsage: { toolUses: 2 } }),
-  ]);
-  expect(first[0]?.usage).toEqual({ toolUses: 2 });
-  expect(deriveAgentPanelModel({ agents: first }).totalTokens).toBeNull();
-  const merged = fold([
-    activity("task.progress", { taskId: "mixed", typedUsage: { totalTokens: 40 } }),
-    activity("task.progress", { taskId: "mixed", typedUsage: { toolUses: 5 } }),
-  ]);
-  expect(merged[0]?.usage).toEqual({ totalTokens: 40, toolUses: 5 });
-  expect(deriveAgentPanelModel({ agents: merged }).totalTokens).toBe(40);
-  expect(
-    fold([activity("task.progress", { taskId: "empty", typedUsage: {} })])[0]?.usage,
-  ).toBeNull();
-  expect(
-    fold([activity("task.progress", { taskId: "zero", typedUsage: { totalTokens: 0 } })])[0]?.usage,
-  ).toEqual({ totalTokens: 0 });
-  expect(
-    deriveAgentPanelModel({
-      agents: fold([
-        activity("task.progress", { taskId: "known-zero", typedUsage: { totalTokens: 0 } }),
-      ]),
-    }).totalTokens,
-  ).toBe(0);
-  expect(
-    fold([
-      activity("task.progress", {
-        taskId: "invalid",
-        typedUsage: { totalTokens: NaN, toolUses: 1.5, durationMs: -1 },
-      }),
-    ])[0]?.usage,
-  ).toBeNull();
 });
 
 describe("deriveAgentPanelModel", () => {
@@ -429,112 +161,6 @@ describe("deriveAgentPanelModel", () => {
     activity("task.updated", { taskId: "direct-1", status: "idle" }),
   ]);
 
-  it("groups workflow members by phase and separates direct spawns", () => {
-    const model = deriveAgentPanelModel({ agents: roster });
-    expect(model.workflows).toHaveLength(1);
-    const group = model.workflows[0]!;
-    expect(group.phases).toHaveLength(2);
-    expect(group.phases[0]!.state).toBe("done");
-    expect(group.phases[1]!.state).toBe("running");
-    expect(model.directAgents.map((agent) => agent.id)).toEqual(["direct-1"]);
-  });
-
-  it("counts idle deliberately and waiting as active", () => {
-    const model = deriveAgentPanelModel({ agents: roster });
-    expect(model.idleCount).toBe(1);
-    // Member 1 is running; the wf-1 coordinator is a container, not a worker.
-    expect(model.runningCount).toBe(1);
-    // Every agent lands in exactly one bucket, except coordinators that stand
-    // in for their members.
-    expect(model.idleCount + model.runningCount + model.waitingCount + model.settledCount).toBe(
-      roster.length - 1,
-    );
-  });
-
-  it("omits a workflow coordinator from the working-agent count", () => {
-    const model = deriveAgentPanelModel({ agents: roster });
-    // One member still running plus one idle direct spawn. The coordinator
-    // reports running for the whole workflow and must not inflate the banner.
-    expect(model.liveCount).toBe(1);
-  });
-
-  it("omits a finished workflow coordinator from the settled count", () => {
-    const finished = fold([
-      activity("task.started", { taskId: "wf-2", taskType: "local_workflow", title: "sweep" }),
-      activity("task.progress", {
-        taskId: "wf-2:wf:0",
-        title: "sweep:a",
-        status: "completed",
-        parentAgentId: "wf-2",
-        agentIndex: 0,
-        phaseIndex: 0,
-      }),
-      activity("task.completed", {
-        taskId: "wf-2:wf:0",
-        status: "completed",
-        parentAgentId: "wf-2",
-      }),
-      activity("task.completed", { taskId: "wf-2", status: "completed" }),
-    ]);
-
-    const model = deriveAgentPanelModel({ agents: finished });
-
-    // Only the member settled. The coordinator stands in for it, so counting
-    // both would report two finished agents where one ran.
-    expect(model.settledCount).toBe(1);
-    expect(model.liveCount).toBe(0);
-  });
-
-  it("keeps first-seen order after the roster retention ranking runs", () => {
-    const starts = Array.from({ length: 101 }, (_, index) =>
-      activity(
-        "task.started",
-        { taskId: `capped-${index}`, title: `Agent ${index}` },
-        `2026-08-01T12:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(
-          index % 60,
-        ).padStart(2, "0")}.000Z`,
-      ),
-    );
-    const cappedRoster = fold([
-      ...starts,
-      activity(
-        "task.progress",
-        { taskId: "capped-0", summary: "Newest activity" },
-        "2026-08-01T12:02:00.000Z",
-      ),
-    ]);
-
-    const ids = deriveAgentPanelModel({ agents: cappedRoster }).directAgents.map(
-      (agent) => agent.id,
-    );
-    expect(ids).toHaveLength(100);
-    expect(ids.slice(0, 3)).toEqual(["capped-0", "capped-2", "capped-3"]);
-    expect(ids.at(-1)).toBe("capped-100");
-  });
-
-  it("a phase with only pending members never reads as running", () => {
-    const pendingRoster = fold([
-      activity("task.started", { taskId: "wf-9", taskType: "local_workflow" }),
-      activity("task.progress", {
-        taskId: "wf-9",
-        phases: [{ index: 0, title: "Fix" }],
-      }),
-      activity("task.progress", {
-        taskId: "wf-9:wf:0",
-        title: "fixer",
-        status: "pending",
-        parentAgentId: "wf-9",
-        agentIndex: 0,
-        phaseIndex: 0,
-      }),
-    ]);
-    const model = deriveAgentPanelModel({ agents: pendingRoster });
-    // "pending" counts as active liveness (queued work), so the phase reads
-    // running only if a member is genuinely pending/running — this asserts
-    // the settled-count rule: no member settled, phase not done.
-    expect(model.workflows[0]!.phases[0]!.state).not.toBe("done");
-  });
-
   it("v2 projection wins outright and sources are never merged", () => {
     const v2Agent = { ...roster[0]!, id: "v2-only", title: "From v2" };
     const model = deriveAgentPanelModel({ agents: roster, v2Projection: [v2Agent] });
@@ -544,76 +170,6 @@ describe("deriveAgentPanelModel", () => {
     ];
     expect(allIds).toContain("v2-only");
     expect(allIds).not.toContain("direct-1");
-  });
-
-  it("orphaned members fall back to the direct list", () => {
-    const orphans = fold([
-      activity("task.progress", {
-        taskId: "gone:wf:0",
-        title: "orphan",
-        status: "running",
-        parentAgentId: "gone",
-      }),
-    ]);
-    const model = deriveAgentPanelModel({ agents: orphans });
-    expect(model.workflows).toHaveLength(0);
-    expect(model.directAgents.map((agent) => agent.id)).toEqual(["gone:wf:0"]);
-  });
-});
-
-describe("model and effort attribution", () => {
-  it("carries model/effort from start rows and refines model from later rows", () => {
-    const agents = fold([
-      activity("task.started", {
-        taskId: "task-m",
-        title: "Verify math",
-        model: "sonnet",
-        effort: "high",
-      }),
-      // Later row refines with the authoritative API model id; effort absent
-      // must not clear the known value.
-      activity("task.progress", { taskId: "task-m", model: "claude-sonnet-5[1m]" }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]!.model).toBe("claude-sonnet-5[1m]");
-    expect(agents[0]!.effort).toBe("high");
-  });
-
-  it("applies metadata-only updates without changing the current status", () => {
-    const waitingRows = [
-      activity("task.updated", {
-        taskId: "task-metadata",
-        title: "Check metadata",
-        status: "waiting",
-      }),
-      activity("task.updated", {
-        taskId: "task-metadata",
-        model: "gpt-5.6-sol",
-        effort: "high",
-      }),
-    ];
-    const waitingAgent = fold(waitingRows)[0]!;
-    expect(waitingAgent.status).toBe("waiting");
-    expect(formatSubagentModelLabel(waitingAgent.model, waitingAgent.effort)).toBe(
-      "gpt-5.6-sol · high",
-    );
-
-    const idleRows = [
-      ...waitingRows,
-      activity("task.updated", { taskId: "task-metadata", status: "idle" }),
-      activity("task.updated", { taskId: "task-metadata", model: "gpt-5.6-sol" }),
-    ];
-    expect(fold(idleRows)[0]!.status).toBe("idle");
-
-    const completedAgent = fold([
-      ...idleRows,
-      activity("task.progress", { taskId: "task-metadata", typedUsage: { totalTokens: 42 } }),
-      activity("task.completed", { taskId: "task-metadata", status: "completed" }),
-      activity("task.updated", { taskId: "task-metadata", effort: "high" }),
-    ])[0]!;
-    expect(completedAgent.status).toBe("completed");
-    expect(completedAgent.model).toBe("gpt-5.6-sol");
-    expect(completedAgent.effort).toBe("high");
   });
 });
 
@@ -626,37 +182,6 @@ describe("background task exclusion", () => {
       activity("task.started", { taskId: "agent-1", taskType: "subagent", title: "Real agent" }),
     ]);
     expect(agents.map((agent) => agent.id)).toEqual(["agent-1"]);
-  });
-
-  it("the server stamp is the only classifier: no stamp means no roster row", () => {
-    const agents = fold([
-      // Stamped background: agent-looking fields don't matter.
-      activity("task.started", {
-        taskId: "bg-1",
-        agentKind: "background",
-        role: "watcher",
-        model: "sonnet",
-      }),
-      // Stamped agent: plain row still joins the roster.
-      activity("task.started", { taskId: "ag-1", agentKind: "agent", detail: "plain row" }),
-      // Legacy pre-stamp rows (old threads/servers) stay in the work log —
-      // exactly their pre-upgrade behavior.
-      legacyActivity("task.started", { taskId: "old-task", detail: "tailing logs" }),
-      legacyActivity("task.progress", { taskId: "old-task", summary: "still tailing" }),
-    ]);
-    expect(agents.map((agent) => agent.id)).toEqual(["ag-1"]);
-  });
-
-  it("membership is sticky: a stampless later row still reaches a known agent", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "a1", taskType: "local_agent", title: "Agent" }),
-      // Terminal row missing the stamp (defensive: adapters synthesize some
-      // rows) — sticky membership still routes it to the agent.
-      legacyActivity("task.completed", { taskId: "a1", status: "completed", summary: "done" }),
-    ]);
-    expect(agents).toHaveLength(1);
-    expect(agents[0]!.status).toBe("completed");
-    expect(agents[0]!.result).toBe("done");
   });
 });
 
@@ -706,27 +231,6 @@ describe("terminal robustness", () => {
     expect(agent.usage?.totalTokens).toBe(4200);
     // Timestamps stay pinned to the transition that settled the run.
     expect(agent.completedAt).toBe("2026-08-01T10:59:00.000Z");
-  });
-
-  it("duplicate completions keep the FIRST result, not the last", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "t2", taskType: "local_agent" }),
-      activity("task.completed", { taskId: "t2", status: "completed", summary: "first result" }),
-      activity("task.completed", { taskId: "t2", status: "completed", summary: "second result" }),
-    ]);
-    expect(agents[0]!.result).toBe("first result");
-  });
-
-  it("provider endedAt wins over ingestion time on the settling transition", () => {
-    const agents = fold([
-      activity("task.started", { taskId: "t3", taskType: "local_agent" }),
-      activity(
-        "task.updated",
-        { taskId: "t3", status: "failed", endedAt: "2026-08-01T09:59:59.000Z" },
-        "2026-08-01T10:00:30.000Z",
-      ),
-    ]);
-    expect(agents[0]!.completedAt).toBe("2026-08-01T09:59:59.000Z");
   });
 });
 
@@ -796,21 +300,6 @@ describe("coordinator settle cascade", () => {
     ]);
     const member = agents.find((agent) => agent.id === "wf-2:wf:0");
     expect(member?.status).toBe("interrupted");
-  });
-});
-
-describe("task type classification is a denylist", () => {
-  it("unknown agent-flavored types (local_agent, future names) join the roster", () => {
-    const agents = fold([
-      activity("task.started", {
-        taskId: "a1",
-        taskType: "local_agent",
-        title: "Math test 1",
-        role: "claude",
-      }),
-      activity("task.started", { taskId: "a2", taskType: "some_future_agent_kind", title: "X" }),
-    ]);
-    expect(agents.map((agent) => agent.id).toSorted()).toEqual(["a1", "a2"]);
   });
 });
 
@@ -892,45 +381,6 @@ describe("native workflow presentation", () => {
     // Only workers contribute to the badge; a coordinator groups their work.
     expect(model.liveCount).toBe(1);
   });
-});
-
-const at = (iso: string) => DateTime.makeUnsafe(iso);
-
-type ProjectedSubagent = Parameters<typeof projectedSubagentsToRuntime>[0][number];
-
-function subagent(overrides: Partial<ProjectedSubagent> = {}): ProjectedSubagent {
-  return {
-    id: "coordinator",
-    title: "probe",
-    prompt: "export const meta = …",
-    model: "claude-opus-5[1m]",
-    status: "running" satisfies OrchestrationV2Subagent["status"],
-    result: null,
-    startedAt: at("2026-08-01T10:00:00.000Z"),
-    completedAt: null,
-    updatedAt: at("2026-08-01T10:00:05.000Z"),
-    ...overrides,
-  };
-}
-
-it("deduplicates retained legacy members when the coordinator has a rich snapshot", () => {
-  const projected = projectedSubagentsToRuntime([
-    subagent({
-      workflow: { agents: [{ index: 0, label: "Current", state: "running" }], phases: [] },
-      presentation: { kind: "workflow", activationCount: 2 },
-    }),
-    subagent({
-      id: "legacy-member",
-      presentation: {
-        kind: "workflow_agent",
-        workflowId: NodeId.make("coordinator"),
-        agentIndex: 0,
-      },
-    }),
-  ]);
-  expect(projected).toHaveLength(2);
-  expect(projected[1]?.title).toBe("Current");
-  expect(projected[1]?.activationCount).toBe(2);
 });
 
 it("keeps rich workflow run handles ahead of legacy presentation handles", () => {

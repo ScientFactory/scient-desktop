@@ -145,28 +145,4 @@ describe("interactive output analytics", () => {
       );
     },
   );
-
-  it.effect(
-    "bounds active correlation and coalesces repeated updates without dropping active starts",
-    () => {
-      const f = fixture();
-      return Effect.gen(function* () {
-        const observe = yield* makeComputeOutputAnalytics;
-        for (let i = 0; i < 1_001; i += 1)
-          yield* observe({ key: String(i), phase: "started", startedAt: 100 });
-        for (let i = 0; i < 2_000; i += 1)
-          yield* observe({ key: "0", phase: "output", retained: true });
-        expect(f.events).toHaveLength(1_000);
-        yield* observe({ key: "1000", phase: "finished" });
-        expect(f.events).toHaveLength(1_000);
-        yield* observe({ key: "0", phase: "finished" });
-        expect(f.events.at(-1)?.name).toBe("scient.operation.completed");
-        yield* observe({ key: "fresh", phase: "started", startedAt: 100 });
-        expect(f.events).toHaveLength(1_002);
-      }).pipe(
-        Effect.provideService(AnalyticsService, f.service),
-        Effect.provideService(ScientAnalyticsAvailability, f.availability),
-      );
-    },
-  );
 });

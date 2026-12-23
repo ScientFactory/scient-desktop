@@ -17,8 +17,8 @@ import { ExecutionProcess, layer, untilExited } from "./LocalExecutionProcess.ts
 import {
   descendantFixture,
   processExists,
-  successfulParentWithDescendantFixture,
   successfulParentWithResistantDescendantFixture,
+  successfulParentWithDescendantFixture,
 } from "./LocalProcessTestSupport.ts";
 
 const Live = layer.pipe(Layer.provideMerge(NodeServices.layer));

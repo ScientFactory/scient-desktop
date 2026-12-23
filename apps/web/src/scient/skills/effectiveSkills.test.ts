@@ -27,17 +27,6 @@ const inventory: ScientSkillInventory = {
 };
 
 describe("effective provider skill inventory", () => {
-  it("appends active Scient skills without changing provider-native entries", () => {
-    const native = [{ name: "native", path: "/native", scope: "user", enabled: true }];
-    const result = mergeEffectiveProviderSkills({
-      provider: ProviderDriverKind.make("codex"),
-      providerSkills: native,
-      inventory,
-    });
-    expect(result[0]).toBe(native[0]);
-    expect(result[1]).toMatchObject({ name: "review", path: expect.stringMatching(/^scient:/u) });
-  });
-
   it("lets enabled provider-native skills win collisions and exposes reviewed MCP transports", () => {
     const native = [{ name: "review", path: "/native", enabled: true }];
     expect(

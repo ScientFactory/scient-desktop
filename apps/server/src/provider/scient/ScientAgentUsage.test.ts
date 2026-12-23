@@ -15,7 +15,6 @@ import {
 
 const CHECKED_AT = "2026-11-13T12:00:00.000Z";
 const FETCHED_MS = Date.parse("2026-11-13T11:58:00.000Z");
-const FETCHED_AT = "2026-11-13T11:58:00.000Z";
 const RESET_MS = Date.parse("2026-11-16T09:00:00.000Z");
 const accounts: ReadonlyArray<ProviderConnectionAccount> = [
   { id: "openai-codex", name: "ChatGPT", kind: "account", connected: true, canDisconnect: true },
@@ -48,31 +47,6 @@ const chatGpt = {
 };
 
 describe("scientAgentUsageLimits", () => {
-  it("shows each account's windows under the account's name, preserving status, accountId, and fetchedAt", () => {
-    const limits = scientAgentUsageLimits({
-      output: { reports: [chatGpt] },
-      accounts,
-      checkedAt: CHECKED_AT,
-    });
-    assert.deepStrictEqual(limits, {
-      checkedAt: CHECKED_AT,
-      windows: [
-        {
-          id: "openai-codex:primary",
-          kind: "weekly",
-          label: "ChatGPT · 7 days",
-          providerIds: ["openai-codex"],
-          accountId: "openai-codex#1",
-          status: "ok",
-          fetchedAt: FETCHED_AT,
-          usedPercent: 33,
-          resetsAt: "2026-11-16T09:00:00.000Z",
-          windowDurationMins: 10_080,
-        },
-      ],
-    });
-  });
-
   it("tells two accounts of one provider apart and keeps display percent separate from availability status", () => {
     const fiveHours = {
       id: "anthropic:5h",

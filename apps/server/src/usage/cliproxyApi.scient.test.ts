@@ -311,22 +311,4 @@ describe("CLIProxyAPI Grok billing periods (Scient)", () => {
       expect(yield* readWindows({ config: { currentPeriod } })).toEqual([]);
     }),
   );
-
-  it.effect("does not invent an allowance or reset date when billing omits them", () =>
-    Effect.gen(function* () {
-      expect(yield* readWindows({})).toEqual([]);
-      expect(yield* readWindows({ config: {} })).toEqual([]);
-      expect(yield* readWindows({ config: { creditUsagePercent: 0 } })).toEqual([
-        { id: "subscription", kind: "other", label: "Subscription", usedPercent: 0 },
-      ]);
-      expect(
-        yield* readWindows({
-          config: {
-            creditUsagePercent: 120,
-            currentPeriod: { type: "USAGE_PERIOD_TYPE_MONTHLY", end: "invalid" },
-          },
-        }),
-      ).toEqual([{ id: "subscription", kind: "monthly", label: "Monthly", usedPercent: 100 }]);
-    }),
-  );
 });

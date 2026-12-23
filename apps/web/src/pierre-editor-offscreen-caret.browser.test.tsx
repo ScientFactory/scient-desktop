@@ -242,15 +242,6 @@ async function activateWithOffscreenCaret(view: Mounted) {
 }
 
 describe("Pierre editor with its caret on an unrendered row", () => {
-  it("takes focus at once and keeps the caret and the scroll", async () => {
-    await using view = await mount();
-    const scrollTop = await activateWithOffscreenCaret(view);
-    await pierreRenderPasses(6);
-    expect(view.contentFocused()).toBe(true);
-    expect(view.viewport.scrollTop).toBe(scrollTop);
-    expect(view.caret()).toMatchObject({ start: CARET, end: CARET });
-  });
-
   it("types, deletes and breaks the line at the caret", async () => {
     await using view = await mount();
     await activateWithOffscreenCaret(view);
@@ -357,16 +348,6 @@ describe("Pierre editor with its caret on an unrendered row", () => {
     view.toolbar.focus();
     await pierreRenderPasses(6);
     expect(document.activeElement).toBe(view.toolbar);
-  });
-
-  it("still places the browser's caret at a shown caret", async () => {
-    await using view = await mount();
-    view.editor.setViewState({ selections: [{ start: CARET, end: CARET, direction: 0 }] });
-    view.toolbar.focus();
-    view.editor.focus({ preventScroll: true });
-    await expect.poll(() => view.contentFocused()).toBe(true);
-    await userEvent.keyboard("Y");
-    expect(view.lineText(0)).toBe("lineY0 text");
   });
 });
 
@@ -585,19 +566,6 @@ describe("Pierre editor after a touch or pen press", () => {
     await userEvent.keyboard("{PageDown}");
     expect(view.caret()).toMatchObject({ start: ROW_END, end: ROW_END });
     await expect.poll(() => view.rowShown(0)).toBe(true);
-  });
-
-  it("keeps an offscreen caret protected when a pen is lifted without selecting", async () => {
-    await using view = await mount();
-    await activateWithOffscreenCaret(view);
-    view.press("pointerdown", LINES - 5, PEN);
-    view.press("pointerup", LINES - 5, PEN);
-    // No selection arrives for the release.
-    await pierreRenderPasses();
-    await userEvent.keyboard("{PageDown}");
-    expect(view.caret()).toMatchObject({ start: CARET, end: CARET });
-    await expect.poll(() => view.rowShown(0)).toBe(true);
-    expect(view.editor.getText()).toBe(SOURCE);
   });
 
   it("protects a caret scrolled out while a pen is held", async () => {

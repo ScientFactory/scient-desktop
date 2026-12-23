@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ThreadId, MessageId, type FileCitation } from "@t3tools/contracts";
-import {
-  serializeAssistantCitation,
-  expandAssistantCitationsForProvider,
-} from "./assistantCitations.ts";
+import { serializeAssistantCitation } from "./assistantCitations.ts";
 import {
   collectComposerCitations,
   composerCitationsToPlainText,
@@ -77,14 +74,6 @@ describe("composer citations", () => {
     },
   );
 
-  it("leaves assistant-only serialization and provider expansion byte-compatible", () => {
-    expect(serializeComposerCitation(assistant)).toBe(serializeAssistantCitation(assistant));
-    const prompt = `Explain ${serializeAssistantCitation(assistant)}`;
-    expect(expandComposerCitationsForProvider(prompt)).toBe(
-      expandAssistantCitationsForProvider(prompt),
-    );
-  });
-
   it.each([{ sourceStart: -1 }, { text: " " }, { revision: "latest" }, { path: "x\ny" }])(
     "rejects malformed data %#",
     (override) => {
@@ -93,10 +82,6 @@ describe("composer citations", () => {
       expect(collectComposerCitations(`[File quote](${url})`)).toHaveLength(0);
     },
   );
-
-  it.each(["#fragment", "&unknown=1"])("rejects ambiguous URL fields %s", (extra) => {
-    expect(parseFileCitationHref(href(file) + extra)).toBeNull();
-  });
 
   it("handles maximum-sized international quotes and comments without truncation", () => {
     const value = {

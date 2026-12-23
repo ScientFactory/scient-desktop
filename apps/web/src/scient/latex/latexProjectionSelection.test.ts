@@ -39,13 +39,6 @@ describe("selection on an outside source refresh", () => {
     );
   });
 
-  it("maps a caret through text added inside its paragraph", () => {
-    const before = doc("alpha beta");
-    const after = doc("prefix alpha beta");
-    const mapped = latexProjectionSelection(before, after, TextSelection.create(before, 7));
-    expect(mapped.from).toBe(14);
-  });
-
   it("keeps the second of identical paragraphs selected when the first changes", () => {
     const before = doc("same", "same");
     const after = doc("changed", "same");

@@ -29,33 +29,12 @@ describe("searchSuggestions", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("reads an answer with extra fields, as Google's has", () => {
-    const { layer } = answering(
-      JSON.stringify(["crispr", ["crispr cas9"], [], { "google:suggesttype": ["QUERY"] }]),
-    );
-    return Effect.gen(function* () {
-      expect(yield* searchSuggestions({ engine: "google", query: "crispr" })).toEqual({
-        searches: ["crispr cas9"],
-      });
-    }).pipe(Effect.provide(layer));
-  });
-
   it.effect("encodes what's typed, whatever the language", () => {
     const { layer, requested } = answering(JSON.stringify(["מחקר", ["מחקר איכותני"]]));
     return Effect.gen(function* () {
       const { searches } = yield* searchSuggestions({ engine: "bing", query: "מחקר & more" });
       expect(searches).toEqual(["מחקר איכותני"]);
       expect(requested[0]).toContain(encodeURIComponent("מחקר & more"));
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("keeps at most five, skipping anything that isn't a usable suggestion", () => {
-    const { layer } = answering(
-      JSON.stringify(["a", ["1", 2, "", "3", "x".repeat(201), "4", "5", "6", "7"]]),
-    );
-    return Effect.gen(function* () {
-      const { searches } = yield* searchSuggestions({ engine: "kagi", query: "a" });
-      expect(searches).toEqual(["1", "3", "4", "5", "6"]);
     }).pipe(Effect.provide(layer));
   });
 

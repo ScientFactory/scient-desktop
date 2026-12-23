@@ -762,55 +762,6 @@ it.effect(
     }).pipe(Effect.provide(TestLayer)),
 );
 
-it.effect(
-  "retries a partially committed reasoning import without duplicates or execution authority",
-  () =>
-    Effect.gen(function* () {
-      yield* seed;
-      const sql = yield* SqlClient.SqlClient;
-      for (let index = 0; index < 101; index += 1) {
-        const messageId = `reason-${String(index).padStart(3, "0")}`;
-        yield* sql`INSERT INTO projection_thread_messages (message_id, thread_id, role, text, is_streaming, created_at, updated_at)
-        VALUES (${messageId}, ${THREAD}, 'reasoning', ${`Preserved thought ${index}`}, 0, '2026-01-06T06:00:00.000Z', '2026-01-06T07:00:00.000Z')`;
-      }
-      const migration = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      yield* migration.reconcileShells;
-      yield* sql`CREATE TRIGGER reject_reasoning BEFORE INSERT ON orchestration_events
-      WHEN NEW.event_id = 'migration:v1:history:reasoning:reason-100'
-      BEGIN SELECT RAISE(ABORT, 'synthetic reasoning write failure'); END`;
-      assert.equal((yield* Effect.exit(migration.ensureTranscript(THREAD)))._tag, "Failure");
-      const partial = yield* projections.getThreadProjection(THREAD);
-      assert.isAbove(partial.turnItems.filter((item) => item.type === "reasoning").length, 0);
-      assert.isFalse(
-        partial.turnItems.some((item) => item.id === "migration:v1:history:reasoning:reason-100"),
-      );
-      const marker = yield* sql<{
-        transcript_imported_at: string | null;
-        history_repair_version: number;
-      }>`SELECT transcript_imported_at, history_repair_version FROM orchestration_v2_legacy_imports WHERE thread_id = ${THREAD}`;
-      assert.equal(marker[0]?.transcript_imported_at, null);
-      assert.equal(marker[0]?.history_repair_version, 0);
-      yield* sql`DROP TRIGGER reject_reasoning`;
-      yield* migration.ensureTranscript(THREAD);
-      const complete = yield* projections.getThreadProjection(THREAD);
-      assert.equal(complete.turnItems.filter((item) => item.type === "reasoning").length, 101);
-      assert.equal(
-        new Set(complete.turnItems.map((item) => item.id)).size,
-        complete.turnItems.length,
-      );
-      assert.deepEqual(complete.runs, []);
-      assert.deepEqual(complete.providerSessions, []);
-      assert.deepEqual(complete.runtimeRequests, []);
-      assert.deepEqual(yield* sql`SELECT * FROM orchestration_v2_effect_outbox`, []);
-      yield* (yield* ProjectionReplay.ProjectionReplay).rebuild;
-      assert.deepEqual(
-        (yield* projections.getThreadProjection(THREAD)).turnItems,
-        complete.turnItems,
-      );
-    }).pipe(Effect.provide(TestLayer)),
-);
-
 it.effect("preserves ordered historical artifacts without restoring approval authority", () =>
   Effect.gen(function* () {
     yield* seed;

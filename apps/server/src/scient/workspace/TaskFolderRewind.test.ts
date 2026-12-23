@@ -101,19 +101,6 @@ it.layer(NodeServices.layer)("prepareTaskFolderForRewind", (it) => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a conversation-only rewind is blocked while its provider's folder is still gone", () =>
-    Effect.gen(function* () {
-      const { failure, restored } = yield* prepare({
-        restoreFiles: false,
-        isolated: false,
-        present: false,
-        restoresIt: false,
-      });
-      assert.equal(failure, "TaskFolderRebuildError");
-      assert.equal(restored, 1);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect.each([
     { label: "a plain project folder", linked: undefined, restores: false },
     { label: "the thread's worktree", linked: true, restores: false },

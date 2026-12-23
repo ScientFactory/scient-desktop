@@ -25,7 +25,7 @@ const LETTER = /\p{L}/u;
 export type StrongDirection = "ltr" | "rtl";
 
 /** Direction of the first strong (letter) character, or null for none. */
-export function firstStrongDirection(text: string): StrongDirection | null {
+function firstStrongDirection(text: string): StrongDirection | null {
   for (const character of text) {
     if (RTL_LETTER.test(character)) return "rtl";
     if (LETTER.test(character)) return "ltr";

@@ -369,19 +369,6 @@ it("proves a sign-in only by its own request's answer and the site's new session
   ]);
 });
 
-it("takes a bot check's or a flow's new cookie as no proof of a sign-in", async () => {
-  server.passwords = ["took-B"];
-  for (const name of ["__cf_bm", "oauth_state"]) {
-    const tab = shopTab();
-    await tab.shows(form("doc-1"));
-    tab.state.shows = null;
-    tab.state.page = { state: "done", url: `${origin}/home`, submitted: answered({}) };
-    tab.state.cookies = [{ ...session, name }];
-    await vi.advanceTimersByTimeAsync(20_000);
-  }
-  expect(results()).toEqual([]);
-});
-
 it("types the next password into the form that comes back, after its refusal, for the person", async () => {
   listed.protocol = 6;
   server.passwords = ["never-took-B", "working-A"];

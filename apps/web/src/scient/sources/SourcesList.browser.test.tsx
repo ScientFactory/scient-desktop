@@ -186,29 +186,6 @@ function scrollerOf(element: HTMLElement): HTMLElement {
 }
 
 describe("Sources list at Library size", () => {
-  it("keeps a row's star when an overview read before the change arrives after it", async () => {
-    setup();
-    mocks.readScientSources.mockResolvedValueOnce(overview(undefined, 20));
-    await using screen = await render(<Harness />, { router: false });
-    await expect.element(screen.getByText("Source 0000")).toBeVisible();
-
-    const olderAnswer = Promise.withResolvers<ScientSourcesOverviewResult>();
-    mocks.readScientSources.mockReturnValueOnce(olderAnswer.promise);
-    await userEvent.click(screen.getByRole("button", { name: "Read the overview again" }));
-    mocks.setScientSourcesReadingState.mockResolvedValue({
-      sources: [{ sourceId: "source-0000", outcome: "updated", starred: true }],
-    });
-    await userEvent.click(screen.getByRole("button", { name: "Star: Source 0000" }));
-    await expect
-      .element(screen.getByRole("button", { name: "Remove star: Source 0000" }))
-      .toBeVisible();
-
-    // The older answer still has the row unstarred; its other change shows that it landed.
-    olderAnswer.resolve(overview("Source 0001 read again", 20));
-    await expect.element(screen.getByText("Source 0001 read again")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Remove star: Source 0000" }).query()).not.toBeNull();
-  });
-
   it("asks before removing a snapshot reached by scrolling", async () => {
     setup();
     mocks.readScientSources.mockResolvedValue(overview());

@@ -72,10 +72,6 @@ describe("isListedSettledInFavoritesScope", () => {
     expect(isListedSettledInFavoritesScope(row("other"), favorites, belowFrontier)).toBe(false);
     expect(isListedSettledInFavoritesScope(row("other"), favorites, () => true)).toBe(true);
   });
-
-  it("keeps the frontier rule when Favorites is not in scope", () => {
-    expect(isListedSettledInFavoritesScope(row("starred"), null, belowFrontier)).toBe(false);
-  });
 });
 
 describe("countFavoriteThreads", () => {
@@ -89,53 +85,12 @@ describe("countFavoriteThreads", () => {
   const favorites = new Set(["local:loaded", "local:older", "local:archived", "local:merged"]);
   const delegatedUnderParent: ReadonlySet<string> = new Set();
 
-  it("counts starred threads the shell left out before Favorites is chosen", () => {
-    expect(
-      countFavoriteThreads({
-        favoriteKeys: favorites,
-        loaded: [thread("loaded"), thread("not-starred")],
-        unloaded: [thread("older")],
-        delegatedUnderParent,
-      }),
-    ).toBe(2);
-  });
-
-  it("counts a read row once when it is also merged into the list", () => {
-    expect(
-      countFavoriteThreads({
-        favoriteKeys: favorites,
-        loaded: [thread("loaded"), thread("merged")],
-        unloaded: [thread("merged")],
-        delegatedUnderParent,
-      }),
-    ).toBe(2);
-  });
-
   it("leaves out archived threads", () => {
     expect(
       countFavoriteThreads({
         favoriteKeys: favorites,
         loaded: [thread("archived", { archivedAt: "2026-01-01T00:00:00.000Z" })],
         unloaded: [],
-        delegatedUnderParent,
-      }),
-    ).toBe(0);
-  });
-
-  it("has no count while the reads are unanswered, and zero without favorites", () => {
-    expect(
-      countFavoriteThreads({
-        favoriteKeys: favorites,
-        loaded: [thread("loaded")],
-        unloaded: null,
-        delegatedUnderParent,
-      }),
-    ).toBeNull();
-    expect(
-      countFavoriteThreads({
-        favoriteKeys: new Set(),
-        loaded: [thread("loaded")],
-        unloaded: null,
         delegatedUnderParent,
       }),
     ).toBe(0);

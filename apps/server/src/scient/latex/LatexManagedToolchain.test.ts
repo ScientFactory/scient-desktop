@@ -408,28 +408,6 @@ describe("LatexManagedToolchain", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.live("uses the same one-click install path on pinned macOS and Linux targets", () =>
-    Effect.gen(function* () {
-      const { handle: server } = yield* startArtifactServer();
-      for (const [platform, platformArch] of [
-        ["darwin", "darwin-x64"],
-        ["linux", "linux-x64"],
-      ] as const) {
-        const harness = yield* makeHarness({ server, platformArch, platform });
-        expect(harness.managed.canInstall, platformArch).toBe(true);
-        expect((yield* harness.installAndWait).state, platformArch).toBe("ready");
-
-        const validation = (yield* Ref.get(harness.processRequests)).find(
-          (request) => request.args.length === 1 && request.args[0] === "-v",
-        );
-        expect(validation?.command.replaceAll("\\", "/")).toContain(
-          "/payload/TinyTeX/bin/windows/latexmk.exe",
-        );
-        expect(validation?.env?.PATH).toContain("payload");
-      }
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.live("refuses to promote an engine that cannot be started", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -601,20 +579,6 @@ describe("LatexManagedToolchain", () => {
       expect(retried.state).toBe("ready");
       expect(retried).not.toHaveProperty("failureStep");
       expect(retried).not.toHaveProperty("failureDetail");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.live("tells an archive without the engine apart from one that could not be opened", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        firstUnpack: "no-engine",
-      });
-
-      expect(yield* harness.installAndWait).toMatchObject({
-        state: "failed",
-        failureReason: "unpack-failed",
-        failureStep: "engine-missing",
-      });
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });

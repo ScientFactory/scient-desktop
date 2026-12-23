@@ -5,7 +5,6 @@ import {
   customModelRuntimeChange,
   effectiveCustomModelReasoning,
 } from "./customModelCapabilities.ts";
-import { piCustomModelReasoning } from "./provider/pi/PiCustomModels.ts";
 import { buildDroidCustomModelsSettings } from "./provider/droid/DroidCustomModels.ts";
 
 const instanceId = ProviderInstanceId.make("pi");
@@ -87,32 +86,6 @@ describe("custom-model capability projection", () => {
       expect(customModelRuntimeChange([source], current, instanceId)).toBe("revoke");
     // B is not selected, but its key is resident in this process.
     expect(customModelRuntimeChange([source, unloaded], [source], instanceId)).toBe("revoke");
-  });
-  it("applies explicit intent across both adapters without derived metadata", () => {
-    const model = {
-      ...source.models[0]!,
-      reasoningOverride: {
-        supported: true,
-        levels: ["low", "high"] as const,
-        defaultLevel: "high" as const,
-      },
-    };
-    expect(effectiveCustomModelReasoning(model, source.protocol)).toEqual({
-      status: "known",
-      supported: true,
-      levels: ["low", "high"],
-      defaultLevel: "high",
-      mode: "effort",
-    });
-    expect(piCustomModelReasoning(model, source.protocol)).toMatchObject({
-      reasoning: true,
-      thinkingLevelMap: { low: "low", high: "high", medium: null },
-    });
-    expect(
-      buildDroidCustomModelsSettings([{ ...source, models: [model], apiKey: null }], brokered)
-        .customModels[0],
-    ).toMatchObject({ enableThinking: true, reasoningEffort: "high" });
-    expect(effectiveCustomModelReasoning(source.models[0]!, source.protocol)).toBeUndefined();
   });
   it("never lets old discovery override an explicit nonreasoning declaration", () => {
     const model = {

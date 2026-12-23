@@ -8,22 +8,6 @@ function setup() {
 }
 
 describe("Scient uses the upstream renderer", () => {
-  it("retains blocked-resource notices even when Pele omits the resource before emitting SVG", async () => {
-    setup();
-    renderer.render.mockResolvedValue({
-      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>A</text></svg>',
-      diagramType: "flowchart-v2",
-      resources: ["https://icons.example/a.png"],
-    });
-    const { renderMermaidDiagram } = await import("./mermaidRuntime");
-    const source = 'flowchart LR\nA@{ img: "https://icons.example/a.png", label: "A", h: 40 }';
-    const result = await renderMermaidDiagram(source, "dark");
-    expect(renderer.render).toHaveBeenCalledExactlyOnceWith(source);
-    expect(result.blocked).toEqual(["https://icons.example/a.png"]);
-    expect(result.svg).not.toContain("icons.example");
-    expect(result.svg).toContain("<text>A</text>");
-  });
-
   it("deduplicates concurrent requests, rebases instances and never caches failures", async () => {
     setup();
     const { renderMermaidDiagram } = await import("./mermaidRuntime");

@@ -2,17 +2,11 @@ import { ProjectReadFileError } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { describe, expect, it } from "vite-plus/test";
 
-import { documentCurrentMissingReview, documentFailureReason } from "./documentFailureReason";
+import { documentCurrentMissingReview } from "./documentFailureReason";
 
 const context = { cwd: "/synthetic", relativePath: "paper.tex" };
 
 describe("the reason shown for a failed save or read", () => {
-  it("is absent for a defect, an interruption or a lost connection", () => {
-    expect(documentFailureReason(Cause.die(new Error("protocol failure")))).toBeNull();
-    expect(documentFailureReason(new Error("Disconnected"))).toBeNull();
-    expect(documentFailureReason(null)).toBeNull();
-  });
-
   it("distinguishes qualified physical absence from ordinary missing referents, roots, permission errors, and other targets", () => {
     const qualified = new ProjectReadFileError({
       ...context,

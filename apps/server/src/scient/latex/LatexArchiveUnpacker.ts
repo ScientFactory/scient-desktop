@@ -93,9 +93,7 @@ function selfExtractorComplaint(result: {
 }
 
 /** How the 7-Zip console self-extractor is told to unpack into `destination` without asking. */
-export function sevenZipSelfExtractArguments(
-  input: LatexArchiveUnpackInput,
-): ReadonlyArray<string> {
+function sevenZipSelfExtractArguments(input: LatexArchiveUnpackInput): ReadonlyArray<string> {
   return ["x", "-y", `-o${input.destination}`];
 }
 

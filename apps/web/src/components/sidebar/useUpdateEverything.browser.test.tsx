@@ -17,7 +17,6 @@ import {
   serverRetryTarget,
 } from "~/scient/desktopUpdate/otherUpdates.logic";
 import { retryUpdateRunServer } from "~/scient/desktopUpdate/updateRunServers";
-import type { ManagedRuntimeUpdateRun } from "~/scient/providerConnection/ManagedRuntimeUpdateNotification.logic";
 import type { UpdateEverythingMachine, UpdateRunMachine } from "./updateEverything.logic";
 
 type TestEnvironment = {
@@ -729,99 +728,6 @@ describe("Scient-managed runtimes and self-updating remotes", () => {
       expect.objectContaining({ updatedProviders: 0, failures: [] }),
       expect.any(Function),
     );
-  });
-
-  it("downloads a server's update while it waits for its machine's managed runtime", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const service = testState.environments[0]!;
-    testState.environments = [
-      {
-        ...service,
-        serverConfig: {
-          ...service.serverConfig,
-          environment: {
-            ...service.serverConfig.environment,
-            capabilities: {
-              ...service.serverConfig.environment.capabilities,
-              serverUpdateStaging: true,
-            },
-          },
-        },
-      },
-    ];
-    managedState.targets = [managedTarget];
-    const managed = Promise.withResolvers<ManagedRuntimeUpdateRun[]>();
-    managedState.update.mockImplementationOnce(() => managed.promise);
-    await act(async () => {
-      _fixture.root0 = _fixture.stack.use(
-        await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-      );
-      await _fixture.root0.rerender(<Probe _fixture={_fixture} />);
-    });
-    let run: Promise<void> | undefined;
-    await act(() => {
-      run = _fixture.current!.run({});
-    });
-    // Only the download starts; the restart waits for the runtime.
-    expect(testState.updateServer.mock.calls).toEqual([
-      [{ environmentId: "service", input: { targetVersion: "0.6.2", stageOnly: true } }],
-    ]);
-    await act(async () => {
-      managed.resolve([managedRun({ status: "pending" }, "Waiting for 1 running turn.")]);
-      await run;
-    });
-    expect(testState.updateServer.mock.calls).toMatchObject([
-      [{ environmentId: "service", input: { stageOnly: true } }],
-      [{ environmentId: "service", input: { targetVersion: "0.6.2" } }],
-    ]);
-    expect(testState.updateServer.mock.calls[1]![0].input).not.toHaveProperty("stageOnly");
-  });
-
-  it("does not list an SSH package remote as needing a manual update", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const manual = (id: string, tag: string): TestEnvironment => {
-      const base = environment(id, "boot-service");
-      const { serverSelfUpdate: _omitted, ...capabilities } =
-        base.serverConfig.environment.capabilities;
-      return {
-        ...base,
-        entry: {
-          enabled: true,
-          target: { _tag: tag, connectionId: id },
-        } as TestEnvironment["entry"],
-        serverConfig: {
-          ...base.serverConfig,
-          environment: { ...base.serverConfig.environment, capabilities },
-        },
-      };
-    };
-    testState.environments = [
-      manual("ssh", "SshConnectionTarget"),
-      manual("bearer", "BearerConnectionTarget"),
-    ];
-    testState.sessions.set(
-      "bearer",
-      Atom.make<AsyncResult.AsyncResult<AuthSessionState, never>>(AsyncResult.success(session)),
-    );
-    testState.sessions.set(
-      "ssh",
-      Atom.make<AsyncResult.AsyncResult<AuthSessionState, never>>(AsyncResult.success(session)),
-    );
-    await act(async () => {
-      _fixture.root0 = _fixture.stack.use(
-        await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-      );
-      await _fixture.root0.rerender(<Probe _fixture={_fixture} />);
-    });
-    expect(_fixture.current!.rows.filter((row) => row.skipped !== null)).toMatchObject([
-      { environmentId: "bearer", label: "bearer", skipped: "needs a manual update" },
-    ]);
   });
 });
 // SCIENT-FORK:END

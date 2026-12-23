@@ -312,9 +312,7 @@ export interface DroidDiscoveredModel {
  * Accept only a leading Factory rate multiplier as a cost badge; prose descriptions must degrade to
  * no badge rather than an invented number.
  */
-export function droidCostMultiplierLabel(
-  description: string | null | undefined,
-): string | undefined {
+function droidCostMultiplierLabel(description: string | null | undefined): string | undefined {
   const multiplier = description?.trim().match(/^(\d+(?:\.\d+)?)x(?:\s|$)/i)?.[1];
   return multiplier ? `${multiplier}×` : undefined;
 }

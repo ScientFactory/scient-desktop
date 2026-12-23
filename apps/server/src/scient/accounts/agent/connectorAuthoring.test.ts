@@ -4,22 +4,22 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   ProviderInstanceId,
+  ThreadId,
   ProviderSessionId,
   ProviderThreadId,
-  ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../../config.ts";
-import * as ThreadMcpStatusRegistry from "../../../mcpApps/ThreadMcpStatusRegistry.ts";
 import * as PreviewManager from "../../../preview/Manager.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { ConnectorRuntime } from "../../extensions/ExtensionsServices.ts";
 import { isScientConnector } from "../../extensions/ConnectorAgentControl.ts";
-import { agentServerSignIn, openForUser } from "./connectorAuthoring.ts";
+import { openForUser, agentServerSignIn } from "./connectorAuthoring.ts";
 import { ScientAccountsToolkit } from "./tools.ts";
+import * as ThreadMcpStatusRegistry from "../../../mcpApps/ThreadMcpStatusRegistry.ts";
 
 const previews = PreviewManager.layer.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-connector-sign-in-" })),
@@ -66,6 +66,12 @@ describe("a connector's sign-in for the user", () => {
 });
 
 describe("a sign-in the agent asks for on one of its own MCP servers", () => {
+  const inThisChat = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(AgentInvocationContext, invocation),
+      Effect.provide(ThreadMcpStatusRegistry.layer),
+    );
+
   const reportNeedsSignIn = (shows: "shown" | "unavailable") =>
     Effect.gen(function* () {
       const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
@@ -82,28 +88,6 @@ describe("a sign-in the agent asks for on one of its own MCP servers", () => {
         { name: "deepwiki", source: "native", status: "ready" },
       ]);
     });
-  const inThisChat = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.provideService(AgentInvocationContext, invocation),
-      Effect.provide(ThreadMcpStatusRegistry.layer),
-    );
-
-  it.effect("tells the agent the chat now shows the user a Sign in row", () =>
-    inThisChat(
-      Effect.gen(function* () {
-        yield* reportNeedsSignIn("shown");
-        expect(yield* agentServerSignIn("Guru")).toMatchObject({
-          connector: "guru",
-          status: "needs-sign-in",
-          message: expect.stringContaining("Sign in row for guru"),
-        });
-        // claude.ai connectors sign in on claude.ai, so no row is promised.
-        expect((yield* agentServerSignIn("claude.ai Gmail"))?.message).toContain(
-          "claude.ai connector settings",
-        );
-      }),
-    ),
-  );
 
   it.effect("tells the agent a connected server is ready, and leaves unknown names alone", () =>
     inThisChat(

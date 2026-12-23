@@ -205,7 +205,7 @@ const classifyIpv4 = (address: string): ConnectorAddressKind => {
   return isPublicIpv4(address) ? "public" : "special";
 };
 
-export const classifyAddress = (address: string): ConnectorAddressKind => {
+const classifyAddress = (address: string): ConnectorAddressKind => {
   const family = NodeNet.isIP(address);
   if (family === 4) return classifyIpv4(address);
   if (family !== 6) return "special";

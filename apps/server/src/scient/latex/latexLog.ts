@@ -266,7 +266,7 @@ function isTranscriptNoise(line: string): boolean {
 }
 
 /** `latexmk`'s own collected error summary, joined, or `null` when it printed none. */
-export function latexmkErrorSummary(transcript: string): string | null {
+function latexmkErrorSummary(transcript: string): string | null {
   const lines = transcript.split(/\r?\n/u);
   const entries: string[] = [];
   let collecting = false;

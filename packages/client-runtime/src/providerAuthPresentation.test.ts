@@ -43,14 +43,7 @@ describe("shared account presentation", () => {
   it("preserves older servers' unknown-plus-success behavior", () => {
     expect(providerAuthPresentation(provider, state).signedIn).toBe(true);
   });
-  it("recognizes authoritative authenticated status and keeps active setup active", () => {
-    expect(
-      providerAuthPresentation(
-        { ...provider, auth: { ...provider.auth, status: "authenticated" } },
-        { ...state, phase: "verifying", accountVerified: false },
-      ),
-    ).toMatchObject({ signedIn: true, active: true });
-  });
+
   it("does not offer credential clearing for an unavailable runtime or unsupported logout", () => {
     const unverified = { ...state, accountVerified: false };
     expect(

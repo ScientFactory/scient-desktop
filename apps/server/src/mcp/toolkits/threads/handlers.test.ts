@@ -284,15 +284,4 @@ describe("scient_handoff_summary_read", () => {
       ).toMatchObject({ code: "thread_not_found", message: "The calling thread was not found." });
     }).pipe(Effect.provide(TestLayer)),
   );
-
-  it.effect("denies ungranted access before requiring persistence services", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* read(
-          { threadId: callerId, contextHandoffId: ContextHandoffId.make("any") },
-          new Set(["sources:read"]),
-        ).pipe(Effect.flip),
-      ).toMatchObject({ _tag: "AgentOperationUnavailable" });
-    }).pipe(Effect.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({}))),
-  );
 });

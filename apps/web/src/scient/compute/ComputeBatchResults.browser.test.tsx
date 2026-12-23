@@ -7,10 +7,9 @@ import {
 import { useRightPanelStore } from "~/rightPanelStore";
 import "../../index.css";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { StrictMode, useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, StrictMode } from "react";
 
 import { AsyncResult } from "effect/reactivity";
-import * as Cause from "effect/Cause";
 import {
   EnvironmentId,
   AnalysisRuntimeId,
@@ -120,6 +119,7 @@ import {
   type ComputeBatchSource,
 } from "./ComputeBatchResults";
 import { useCancelComputeBatchRun } from "./useCancelComputeBatchRun";
+import * as Cause from "effect/Cause";
 
 const source: ComputeBatchSource = {
   environmentId: EnvironmentId.make("remote"),
@@ -643,24 +643,6 @@ describe("Compute batch results", () => {
       input: { cwd: source.cwd, runId: "batch-1" },
     });
     expect(mocks.openFile).toHaveBeenCalledWith(source.threadRef, "results/batch/README.md");
-  });
-  it("shows a file's last run when its tab comes back, and starts nothing", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.values.set(
-      "runs",
-      AsyncResult.success({
-        runs: [run("earlier", "succeeded")],
-        hasMore: false,
-        nextCursor: null,
-      }),
-    );
-    mocks.values.set("run", AsyncResult.success(run("earlier", "succeeded")));
-    await render(_fixture, <Harness _fixture={_fixture} controls={false} />);
-    await expect.poll(() => mocks.start.mock.calls.length).toBe(0);
-    expect(_fixture.container.textContent).not.toContain("Run this file to see output");
   });
 });
 

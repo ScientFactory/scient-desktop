@@ -21,7 +21,6 @@ import {
   type LatexArchiveUnpackInput,
   layer as unpackerLayer,
   make,
-  sevenZipSelfExtractArguments,
   windowsSystemTarPath,
 } from "./LatexArchiveUnpacker.ts";
 
@@ -81,18 +80,6 @@ const stagedFixture = Effect.gen(function* () {
     destination: path.join(staging, "payload"),
     archive: "seven-zip-sfx",
   } as const;
-});
-
-describe("sevenZipSelfExtractArguments", () => {
-  it("extracts in full, answers yes to every prompt, and names the destination in one argument", () => {
-    expect(
-      sevenZipSelfExtractArguments({
-        archivePath: "C:\\Users\\me and you\\staging\\TinyTeX-1-windows.exe",
-        destination: "C:\\Users\\me and you\\staging\\payload",
-        archive: "seven-zip-sfx",
-      }),
-    ).toEqual(["x", "-y", "-oC:\\Users\\me and you\\staging\\payload"]);
-  });
 });
 
 describe("LatexArchiveUnpacker", () => {

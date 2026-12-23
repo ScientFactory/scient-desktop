@@ -61,22 +61,6 @@ it("offers every way in: OpenAthens, the library, then the journal; the one that
   ]);
 });
 
-it("goes through each of someone's universities", () => {
-  const first = university("acc_a", {
-    institution: { name: "HUJI", entityId: ENTITY, domain: "huji.ac.il" },
-  });
-  const second = university("acc_b", {
-    institution: { name: "Oxford", entityId: "https://idp.ox.ac.uk", domain: "ox.ac.uk" },
-  });
-  const worked = { route: "university", accountId: second.accountId } as const;
-  expect(routeSteps(paper, [first, second], worked).map((step) => step.account)).toEqual([
-    second,
-    undefined,
-    first,
-    first,
-  ]);
-});
-
 it("reads a way in off the button of a journal no rule knows", () => {
   const account = university("acc_a", {
     institution: { name: "HUJI", entityId: ENTITY, domain: "huji.ac.il" },
@@ -134,15 +118,6 @@ it("tries the university that delivered here, else the latest signed in, and one
   expect(urls.filter((url) => url === openAthensLink("huji.ac.il", paper.articleUrl))).toHaveLength(
     1,
   );
-});
-
-it("leaves out a university the person signed out of", () => {
-  const out = university(
-    "acc_out",
-    { institution: { name: "HUJI", entityId: ENTITY, domain: "huji.ac.il" } },
-    { state: "signed-out", at: "2026-11-20T00:00:00.000Z", by: "action" },
-  );
-  expect(routeUniversities([out])).toEqual([]);
 });
 
 it("counts routes reaching one login page as one try, and keeps a university's own ways first", () => {

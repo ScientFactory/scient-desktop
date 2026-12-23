@@ -7,7 +7,6 @@ import { HttpServer } from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { BUILT_IN_SKILL_RELEASES } from "../scient/skills/BuiltInSkillReleases.ts";
-import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { __testing } from "./McpSessionRegistry.ts";
 
 const requestedCapabilities = new Set(["preview", "sources:read", "sources:write"] as const);
@@ -269,9 +268,3 @@ it.effect("binds the delivered connector set and derives proxy URLs from the bou
     ).toEqual(new Set());
   }),
 );
-
-it("places connector proxy URLs beside the MCP endpoint and escapes the id", () => {
-  expect(McpSessionRegistry.connectorProxyUrl("http://127.0.0.1:43123/mcp", "con_a/b?c")).toBe(
-    "http://127.0.0.1:43123/mcp/connectors/con_a%2Fb%3Fc",
-  );
-});

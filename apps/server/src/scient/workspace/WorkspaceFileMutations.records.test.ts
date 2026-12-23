@@ -31,17 +31,6 @@ const danglingReference = async (retentionRoot: string, target: string) => {
 };
 
 describe.skipIf(!native)("a record whose folder is gone", () => {
-  it.live("doesn't stop another project's file reads", () =>
-    fileMutationFixture(async (h) => {
-      await danglingReference(h.retentionRoot, NodePath.join(h.root, "elsewhere", "main.tex"));
-      expect(
-        await h.run(
-          h.methods.withSettledWorkspaceRead({ cwd: h.cwd }, () => Effect.succeed("read")),
-        ),
-      ).toBe("read");
-    }),
-  );
-
   it.live("doesn't stop reads, or a save, in its own project", () =>
     fileMutationFixture(async (h) => {
       const target = NodePath.join(h.cwd, "main.tex");

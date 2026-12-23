@@ -253,7 +253,7 @@ export interface Block extends RangeAddress {
 }
 
 /** Joins adjacent cells into rectangles, so one paste covers each rectangle. */
-export function groupBlocks(
+function groupBlocks(
   cells: ReadonlyArray<{ readonly row: number; readonly col: number; readonly value: WriteValue }>,
 ): Block[] {
   const sorted = cells.toSorted((a, b) => a.row - b.row || a.col - b.col);

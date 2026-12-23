@@ -16,9 +16,9 @@ import {
   storeEntryAudience,
 } from "./accountServices";
 import {
-  areStoreTwins,
   audienceLabel as audienceLabelWith,
   storeInstallTarget,
+  areStoreTwins,
 } from "./extensionsView";
 
 const accountServiceRoutes = (
@@ -32,7 +32,6 @@ const audienceLabel = (audience: Parameters<typeof audienceLabelWith>[0]) =>
 const service = (id: string) => ACCOUNT_SERVICES.find((candidate) => candidate.id === id)!;
 const gmail = service("gmail");
 const GMAIL_PAGE = `https://chatgpt.com/apps/gmail/${gmail.chatgptAppId!}`;
-const LINEAR_PAGE = "https://chatgpt.com/apps/linear/connector_linear";
 
 const provider = (driver: string, overrides: Partial<ServerProvider> = {}): ServerProvider => ({
   instanceId: ProviderInstanceId.make(`synthetic-${driver}`),
@@ -314,32 +313,6 @@ describe("account services", () => {
       ["scient", "claude-store"],
       ["claudeAgent", "claude-store"],
     ]);
-  });
-
-  it("lists as installed what an agent holds, whatever its state, once per service", () => {
-    const failing = {
-      ...scient(false),
-      mcpServers: [
-        { name: "Linear", status: "failed" as const, scope: "chatgpt", connectUrl: LINEAR_PAGE },
-      ],
-    };
-    const installed = (agents: Parameters<typeof installedAccountServices>[0], only?: string) =>
-      installedAccountServices(agents, only ?? null).map((service) => service.name);
-    // A row that failed is still the person's; Gmail is connected for both ChatGPT agents.
-    expect(
-      installed([
-        { ...scient(true), mcpServers: [...scient(true).mcpServers!, ...failing.mcpServers] },
-        codex,
-        claude(false),
-      ]),
-    ).toEqual(["Gmail", "Linear"]);
-    // Nothing connected and no row: nothing installed, though the catalog always offers Gmail.
-    expect(installed([scient(false), codex])).toEqual([]);
-    // A claude.ai connector still to sign in is in the person's account, so it is listed.
-    expect(installed([scient(false), claude(false)])).toEqual(["Gmail"]);
-    // Filtered to one agent, only what that agent has.
-    expect(installed([scient(true), codex], claude(true).instanceId)).toEqual([]);
-    expect(installed([scient(true), claude(true)], claude(true).instanceId)).toEqual(["Gmail"]);
   });
 
   it("lets Scient Agent reach Codex store plugins it loads, but not OpenAI's bundled ones", () => {

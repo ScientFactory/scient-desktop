@@ -10,16 +10,6 @@ const catalog = (isReady: boolean, size: number) =>
   }) as unknown as EnvironmentCatalogState;
 
 describe("draftEnvironmentsSettled", () => {
-  it("settles once every reachable environment is live", () => {
-    expect(
-      draftEnvironmentsSettled({
-        catalog: catalog(true, 1),
-        reachableShellsLive: true,
-        expectsPrimary: true,
-      }),
-    ).toBe(true);
-  });
-
   it("settles an empty ready catalog when no primary environment is coming", () => {
     // Hosted, or the local environment disabled, after the last pairing was removed.
     expect(

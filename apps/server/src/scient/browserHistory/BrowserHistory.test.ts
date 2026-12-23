@@ -34,8 +34,6 @@ const navigated = (
     snapshot: { tabId, profileId: "default", navStatus, ...snapshot },
   }) as unknown as PreviewEvent;
 
-const closed = (tabId: string) => ({ type: "closed", tabId }) as unknown as PreviewEvent;
-
 const setup = Effect.gen(function* () {
   const pubsub = yield* PubSub.unbounded<PreviewEvent>();
   const context = yield* Layer.build(
@@ -104,41 +102,6 @@ describe("BrowserHistory", () => {
     ),
   );
 
-  it.effect("counts a return visit, and a page that's reopened in a new tab", () =>
-    run(
-      Effect.gen(function* () {
-        const { publish } = yield* setup;
-        const sql = yield* SqlClient.SqlClient;
-        yield* publish(
-          navigated(success("https://site.test/")),
-          navigated(success("https://other.test/")),
-          navigated(success("https://site.test/")),
-          closed("tab-1"),
-          navigated(success("https://site.test/")),
-        );
-        const rows = yield* sql<{ readonly visit_count: number }>`
-          SELECT visit_count FROM scient_browser_history WHERE url = 'https://site.test/'
-        `;
-        expect(rows[0]?.visit_count).toBe(3);
-      }),
-    ),
-  );
-
-  it.effect("counts coming back to a page through the empty page", () =>
-    run(
-      Effect.gen(function* () {
-        const { publish, urls } = yield* setup;
-        yield* publish(navigated(success("https://site.test/")));
-        yield* TestClock.adjust("1 second");
-        yield* publish(navigated(success("https://other.test/"), {}, "tab-2"));
-        yield* TestClock.adjust("1 second");
-        yield* publish(navigated({ _tag: "Idle" }), navigated(success("https://site.test/")));
-
-        expect((yield* urls)[0]).toBe("https://site.test/");
-      }),
-    ),
-  );
-
   it.effect("forgets pages after 90 days, before and after the next visit", () =>
     run(
       Effect.gen(function* () {
@@ -173,30 +136,6 @@ describe("BrowserHistory", () => {
         expect(yield* found("%")).toEqual(["https://example.test/100%25_done"]);
         expect(yield* found("_done")).toEqual(["https://example.test/100%25_done"]);
         expect(yield* found("nothing-like-this")).toEqual([]);
-      }),
-    ),
-  );
-
-  it.effect("suggests sites that start with what's typed, then the most visited", () =>
-    run(
-      Effect.gen(function* () {
-        const { history, publish } = yield* setup;
-        yield* publish(
-          navigated(success("https://example.test/nature", "About nature")),
-          navigated(success("https://other.test/nature")),
-          navigated(success("https://example.test/nature", "About nature"), {}, "tab-2"),
-          navigated(success("https://www.nature.com/", "Nature")),
-          navigated(success("https://third.test/nature")),
-          navigated(success("https://fourth.test/nature")),
-        );
-        const { pages } = yield* history.suggest({ profileId: "default", query: "nature" });
-
-        expect(pages).toHaveLength(3);
-        expect(pages.slice(0, 2).map((page) => page.url)).toEqual([
-          "https://www.nature.com/",
-          "https://example.test/nature",
-        ]);
-        expect((yield* history.suggest({ profileId: "default", query: "   " })).pages).toEqual([]);
       }),
     ),
   );

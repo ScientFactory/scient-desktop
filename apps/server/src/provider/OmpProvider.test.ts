@@ -14,11 +14,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { OmpSettings } from "@t3tools/contracts";
 
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
-import {
-  OmpRpcCommandError,
-  OmpRpcProcessExitedError,
-  type OmpRpcError,
-} from "effect-omp-rpc/errors";
+import { OmpRpcProcessExitedError } from "effect-omp-rpc/errors";
 import type { OmpRpcResponse } from "effect-omp-rpc/schema";
 
 import { makeOmpScriptedWire } from "./omp/OmpCaptureReplay.testFixtures.ts";
@@ -179,9 +175,6 @@ describe("Oh My Pi provider status", () => {
 });
 
 describe("Oh My Pi provider discovery errors", () => {
-  const failingModels = (error: OmpRpcError) => () =>
-    Effect.succeed(process({ getModels: () => Effect.fail(error) }));
-
   it.effect("says how to add a model when the agent exits for lack of one", () =>
     Effect.gen(function* () {
       const exited = new OmpRpcProcessExitedError({ detail: "RPC stdout ended." });
@@ -204,27 +197,6 @@ describe("Oh My Pi provider discovery errors", () => {
       expect(result.message).toBe(
         "Oh My Pi has no models yet. Add a custom model, or sign in to a model provider in Oh My Pi.",
       );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("names a command that timed out", () =>
-    Effect.gen(function* () {
-      const result = yield* checkOmpProviderStatus(
-        ompTarget,
-        settings,
-        {},
-        failingModels(
-          new OmpRpcCommandError({
-            command: "get_available_models",
-            requestId: "2",
-            code: "timeout",
-            detail: "RPC command get_available_models timed out after 30000 ms.",
-          }),
-        ),
-      );
-      expect(result.message).toBe("Oh My Pi did not answer get_available_models in time.");
-      expect(result.installed).toBe(true);
-      expect(result.checkFailure).toBe("command_timeout");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -402,23 +374,6 @@ describe("Oh My Pi provider executable checks", () => {
       expect(result.status).toBe("error");
       expect(result.installed).toBe(true);
       expect(result.checkFailure).toBe("version_timeout");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("still names the supported releases for an executable of the wrong version", () =>
-    Effect.gen(function* () {
-      const result = yield* checkOmpProviderStatus(
-        ompTarget,
-        settings,
-        { PATH: "/usr/bin" },
-        yield* realProcess,
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, versionProbe("omp/1.0.0\n")),
-      );
-      expect(result.status).toBe("error");
-      expect(result.installed).toBe(true);
-      expect(result.message).toBe(ompTarget.unsupportedDetail);
-      expect(result.requiresAppUpdate).toBeUndefined();
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

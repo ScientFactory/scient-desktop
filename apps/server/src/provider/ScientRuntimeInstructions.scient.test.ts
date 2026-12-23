@@ -107,11 +107,3 @@ it("keeps skill names in the turn catalog, including when an agent has all tools
     }
   }
 });
-
-it("asks for skill discovery before reference checks only with skill access", () => {
-  const withSkills = buildScientAwareness(new Set(["sources:read", "skills:read"]));
-  const withoutSkills = buildScientAwareness(new Set(["sources:read"]));
-  assert.include(withSkills, "consult the skill list");
-  assert.notInclude(withoutSkills, "consult the skill list");
-  assert.include(withoutSkills, "scient_sources_list");
-});

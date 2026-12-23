@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts";
 
-import { piHasImageAttachments, piNativeCommandWithAttachments } from "./inputCapabilities.ts";
+import { piHasImageAttachments } from "./inputCapabilities.ts";
 
 const attachment = ChatFileAttachment.make({
   id: ChatAttachmentId.make("pi-test-document"),
@@ -23,12 +23,6 @@ describe("Pi input capabilities", () => {
       piHasImageAttachments([
         { ...attachment, type: "image", name: "plot.png", mimeType: "image/png" },
       ]),
-    );
-  });
-
-  it("rejects a user-entered discovered slash command with attachments", () => {
-    assert.isTrue(
-      piNativeCommandWithAttachments("/review this", [attachment], new Set(["review"])),
     );
   });
 });

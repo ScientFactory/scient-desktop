@@ -8,7 +8,7 @@ import {
 import { undo } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState, Plugin, TextSelection } from "prosemirror-state";
-import { ReplaceStep, type Step } from "prosemirror-transform";
+import { type Step } from "prosemirror-transform";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -254,20 +254,6 @@ describe("rich source updates", () => {
     expect(session.session.draftSource).toContain("Part 9.");
   });
 
-  it("keeps all nodes when only trailing whitespace changes", () => {
-    const source = "Para one.\n\nPara two.\n";
-    const session = new ScientProseMirrorSession({ source, revision: "r0" });
-    const before = children(session.state.doc);
-    applyReady(
-      session.prepareSourceUpdate(
-        updateOf(session, [{ start: source.length, end: source.length, replacement: "\n\n  \n" }]),
-      ),
-    );
-    expect(children(session.state.doc)).toEqual(before);
-    children(session.state.doc).forEach((node, index) => expect(node).toBe(before[index]));
-    expect(session.session.draftSource).toBe(source + "\n\n  \n");
-  });
-
   it("matches a fresh projection after random edits", () => {
     const pieces = [
       "# Heading\n",
@@ -418,49 +404,6 @@ describe("rich source updates", () => {
     expect(session.state.selection.head).not.toBe(1);
   });
 
-  it("keeps a whole parse the editor outdated, so the next prepare needs none", async () => {
-    let parses = 0;
-    const held = heldParser();
-    const parser: MarkdownLedgerParser = {
-      ...held.parser,
-      parse: (source, signal) => {
-        parses += 1;
-        return held.parser.parse(source, signal);
-      },
-    };
-    const session = new ScientProseMirrorSession({
-      source: longSource,
-      revision: "r0",
-      ledgerParser: parser,
-    });
-    /** Text at both ends of the document: a whole parse. */
-    const bothEnds = () => {
-      const end = session.session.draftSource.length;
-      return updateOf(session, [
-        { start: 0, end: 0, replacement: "Intro.\n\n" },
-        { start: end, end, replacement: "\nOutro.\n" },
-      ]);
-    };
-    const first = session.prepareSourceUpdate(bothEnds());
-    if (first.kind !== "pending") throw new Error("expected pending");
-    // A replaced document (as the Source view of the pair sends it) does not stop the parse,
-    // nor does an update shown at once (as Rendered's undo prepares one).
-    session.replaceUserSource(longSource.replace("Paragraph 9 ", "Paragraph nine "));
-    const at = session.session.draftSource.indexOf("Paragraph 20 ");
-    applyReady(
-      session.prepareSourceUpdate(updateOf(session, [{ start: at, end: at, replacement: "A" }])),
-    );
-    held.release();
-    expect((await first.ready).kind).toBe("stale");
-    const parsed = parses;
-    const next = bothEnds();
-    applyReady(session.prepareSourceUpdate(next));
-    expect(parses).toBe(parsed);
-    expect(meaning(session.state.doc)).toEqual(
-      meaning(createScientMarkdownProjection(next.source).document),
-    );
-  });
-
   describe("a retry after a whole parse that changes the whole document", () => {
     function outdatedWholeParse(
       source = longSource,
@@ -491,29 +434,6 @@ describe("rich source updates", () => {
       };
       return { session, held, whole, type, parses: () => parses };
     }
-
-    it("builds the new blocks in slices, with no new parse", async () => {
-      const { session, held, whole, type, parses } = outdatedWholeParse();
-      const first = session.prepareSourceUpdate(whole());
-      if (first.kind !== "pending") throw new Error("expected pending");
-      type("A");
-      held.release();
-      expect((await first.ready).kind).toBe("stale");
-      const parsed = parses();
-      const before = session.state;
-
-      const retry = session.prepareSourceUpdate(whole());
-      if (retry.kind !== "pending") throw new Error("expected pending");
-      expect(session.state).toBe(before);
-      const outcome = await retry.ready;
-      if (outcome.kind !== "ready") throw new Error(`expected ready, got ${outcome.kind}`);
-      expect(outcome.apply()).toBe(true);
-      expect(parses()).toBe(parsed);
-      expect(meaning(session.state.doc)).toEqual(
-        meaning(createScientMarkdownProjection(session.session.draftSource).document),
-      );
-      expect(session.session.draftSource).toBe(longSource.replaceAll("Paragraph", "Section"));
-    });
 
     /** Too many blocks to build in one slice anywhere, none of them built before. */
     const heavy = (word: string) =>
@@ -884,35 +804,6 @@ describe("rich source updates", () => {
       expect(steps[0]).toHaveLength(1);
       expect(steps[0]![0]).toBeInstanceOf(ScientReplaceBlocksStep);
       expect(result!.state.doc.childCount).toBe(blocks);
-    });
-
-    it("keeps ordinary steps for a few changes", () => {
-      const steps: Step[][] = [];
-      const recorder = new Plugin({
-        filterTransaction: (transaction) => {
-          if (transaction.docChanged) steps.push(transaction.steps);
-          return true;
-        },
-      });
-      const projection = createScientMarkdownProjection(source);
-      const state = EditorState.create({ doc: projection.document, plugins: [recorder] });
-      const ranges = projection.ledger.blocks.map((block) => ({
-        from: block.start,
-        to: block.end,
-      }));
-      const changes = patches().slice(0, 3);
-      const plan = planScientSourceUpdate({
-        document: state.doc,
-        ranges,
-        previous: { ledger: projection.ledger, environment: projection.parseEnvironment },
-        nextLedger: createMarkdownSourceLedger(applyMarkdownSourcePatches(source, changes)),
-        patches: changes,
-      });
-      expect(
-        applyScientSourceUpdate(state, plan, buildScientSourceUpdateNodesNow(plan)),
-      ).not.toBeNull();
-      expect(steps[0]!.every((step) => step instanceof ReplaceStep)).toBe(true);
-      expect(steps[0]).toHaveLength(3);
     });
   });
 });

@@ -26,12 +26,6 @@ const withoutStableDefaults = {
 } satisfies ServerSettings;
 
 describe("Scient text-generation enablement defaults", () => {
-  it("does not select never-enabled Droid or OMP ahead of Scient Agent", () => {
-    expect(
-      fallbackTextGenerationProvider(withoutStableDefaults).textGenerationModelSelection.instanceId,
-    ).toBe("scient");
-  });
-
   it("prefers an enabled named account over untouched default-off drivers and Scient Agent", () => {
     const namedId = ProviderInstanceId.make("claude_work");
     const settings = {

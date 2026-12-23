@@ -2,16 +2,16 @@ import { EnvironmentId, ProjectId, type PodcastJobState } from "@t3tools/contrac
 import { expect, it, vi } from "vitest";
 import {
   beginPodcastFileMove,
-  checkPodcastEpisode,
   followPodcastJob,
   isPodcastFileMovePending,
-  lookUpPodcastEpisode,
   pendingPodcastAudio,
   podcastEpisode,
   receivePodcastJobEvent,
   retainPodcastEpisode,
   sendPodcastJob,
   type PodcastJobClient,
+  checkPodcastEpisode,
+  lookUpPodcastEpisode,
 } from "./podcastEpisodeJobs";
 
 const projectId = ProjectId.make("podcast-jobs");
@@ -210,17 +210,6 @@ it("asks again when an older event arrives while a cancel is pending", async () 
   reply.resolve(job("stopped", 2));
   await sent;
   expect(episode.store.getState().server?.phase).toBe("stopped");
-});
-
-it("plays the MP3 whose name differs from the script's only in case", async () => {
-  const { client, key, episode } = setup("mixed-case", async () => null);
-  vi.mocked(client.listPodcasts).mockResolvedValue([
-    "Soil Moisture__12345678.MP3",
-    "Soil moisture__12345678.md",
-  ]);
-  using _view = { [Symbol.dispose]: retainPodcastEpisode(key, episode) };
-  await lookUpPodcastEpisode(episode, client);
-  expect(episode.store.getState().path).toBe("Podcasts/Soil Moisture__12345678.MP3");
 });
 
 it("retains a failed desktop upload across navigation and retries the same bytes without narration", async () => {

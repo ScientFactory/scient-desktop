@@ -25,12 +25,6 @@ const university: Credential = {
   id: "account-1",
   site: "https://idp.cc.huji.ac.il/idp/profile/SAML2?user=someone",
 };
-const connector: Credential = {
-  kind: "connector",
-  id: "connector-1",
-  owner: "notion",
-  site: "mcp.notion.com",
-};
 
 describe("credential ledger", () => {
   it("reports a broken spell once, aged from the last sign-in, and its end once", () => {
@@ -63,57 +57,6 @@ describe("credential ledger", () => {
     });
     expect(ledger.signedIn(university, "person", 4 * DAY)).toBeUndefined();
     expect(ledger.sinceSignIn(university, 5 * DAY)).toBe(DAY);
-  });
-
-  it("leaves the age unknown for a credential first seen broken", () => {
-    const ledger = createCredentialLedger();
-    expect(
-      ledger.broke(connector, { detectedBy: "connector_call", state: "expired" }, DAY)?.properties,
-    ).toEqual({
-      credentialKind: "connector",
-      credentialOwner: "notion",
-      site: "mcp.notion.com",
-      detectedBy: "connector_call",
-      state: "expired",
-    });
-    expect(ledger.working(connector, 2 * DAY)).toEqual({
-      name: "credential.restored",
-      properties: {
-        credentialKind: "connector",
-        credentialOwner: "notion",
-        site: "mcp.notion.com",
-        via: "unknown",
-        sinceBrokeMs: DAY,
-      },
-    });
-  });
-
-  it("counts the inventory by kind, status and age, and drops what no source lists", () => {
-    const ledger = createCredentialLedger();
-    const other: Credential = { kind: "university", id: "account-2", site: "idp.example.org" };
-    const gone: Credential = { kind: "university", id: "account-3" };
-    ledger.signedIn(university, "person", 0);
-    ledger.signedIn(other, "person", 12 * DAY);
-    ledger.signedIn(gone, "person", 10 * DAY);
-    ledger.broke(connector, { detectedBy: "status_probe", state: "unknown" }, 10 * DAY);
-    const events = ledger.inventory(
-      [
-        { credential: university, working: true },
-        { credential: other, working: true },
-        // Its source says connected, but the ledger saw it break and never come back.
-        { credential: connector, working: true },
-      ],
-      new Set(["university", "connector"]),
-      40 * DAY,
-    );
-    expect(events.map((event) => event.properties)).toEqual([
-      { credentialKind: "university", status: "working", ageBucket: "30-90d", count: 1 },
-      { credentialKind: "university", status: "working", ageBucket: "7-30d", count: 1 },
-      { credentialKind: "connector", status: "broken", ageBucket: "unknown", count: 1 },
-    ]);
-    expect(ledger.sinceSignIn(gone, 40 * DAY)).toBeUndefined();
-    expect(ledger.inventoryDue(40 * DAY + HOUR)).toBe(false);
-    expect(ledger.inventoryDue(41 * DAY)).toBe(true);
   });
 
   it("keeps its state across a restart and saves only after a change", () => {

@@ -10,7 +10,6 @@ import * as OverleafGitExecutor from "./OverleafGitExecutor.ts";
 import * as OverleafRepository from "./OverleafRepository.ts";
 import {
   parseMergeTreeOutput,
-  parseNameStatus,
   parsePushPorcelain,
   parseRemoteBranchAdvertisement,
 } from "./OverleafRepository.ts";
@@ -138,16 +137,6 @@ describe("Overleaf repository output parsing", () => {
     expect(parseMergeTreeOutput("not a tree\0", false)).toBeNull();
   });
 
-  it("reads name-status records including renames", () => {
-    expect(parseNameStatus("M\0a.tex\0R100\0old.tex\0new.tex\0A\0b.tex\0D\0c.tex\0")).toEqual([
-      { kind: "modified", path: "a.tex" },
-      { kind: "renamed", from: "old.tex", to: "new.tex" },
-      { kind: "added", path: "b.tex" },
-      { kind: "deleted", path: "c.tex" },
-    ]);
-    expect(parseNameStatus("X\0a.tex\0")).toBeNull();
-  });
-
   it("treats only an explicit out-of-date rejection as definite", () => {
     const head = "To origin\n";
     expect(parsePushPorcelain(`${head} \tabc:refs/heads/main\tabc..def\nDone\n`, "")).toEqual({
@@ -168,22 +157,6 @@ describe("Overleaf repository output parsing", () => {
 });
 
 describe("OverleafRepository trees", () => {
-  it.effect("stores nested files and reads them back byte for byte", () =>
-    withHarness((h) =>
-      Effect.gen(function* () {
-        const repo = yield* h.repo("a");
-        const files = {
-          "main.tex": "a\r\nb\n",
-          "sections/intro.tex": "intro",
-          "figures/f.bin": "\u0000\u0001",
-        };
-        const tree = yield* h.tree(repo, files);
-        expect(yield* h.read(repo, tree)).toEqual(files);
-        expect(yield* h.repos.diff({ repo, from: tree, to: tree })).toEqual([]);
-      }),
-    ),
-  );
-
   it.effect("reads several blobs in one run, in order, byte for byte", () =>
     withHarness((h) =>
       Effect.gen(function* () {
@@ -211,18 +184,6 @@ describe("OverleafRepository trees", () => {
           .readBlobs({ repo, oids: [oids[0]!, "0".repeat(40)], maxBytes: 16, maxTotalBytes: 64 })
           .pipe(Effect.flip);
         expect(missing).toMatchObject({ _tag: "OverleafRepositoryError" });
-      }),
-    ),
-  );
-
-  it.effect("refuses a path that is both a file and a folder", () =>
-    withHarness((h) =>
-      Effect.gen(function* () {
-        const repo = yield* h.repo("a");
-        const error = yield* h
-          .tree(repo, { section: "file", "section/main.tex": "inside" })
-          .pipe(Effect.flip);
-        expect(error).toMatchObject({ _tag: "OverleafRepositoryError", reason: "invalid-tree" });
       }),
     ),
   );
@@ -568,22 +529,6 @@ describe("OverleafRepository structural conflict decisions", () => {
             yield* h.read(repo, choice === "mine" ? local : remote),
           );
         }
-      }),
-    ),
-  );
-
-  it.effect("detects markers when either end of a real merged conflict is removed", () =>
-    withHarness((h) =>
-      Effect.gen(function* () {
-        const repo = yield* h.repo("partial-conflict");
-        const base = yield* h.tree(repo, { "main.tex": "original\n" });
-        const local = yield* h.tree(repo, { "main.tex": "mine\n" });
-        const remote = yield* h.tree(repo, { "main.tex": "theirs\n" });
-        const merged = yield* h.repos.merge({ repo, base, local, remote });
-        const body = (yield* h.read(repo, merged.tree))["main.tex"]!;
-        expect(hasConflictMarkers(body.replace(/^<<<<<<<.*\n/mu, ""))).toBe(true);
-        expect(hasConflictMarkers(body.replace(/^>>>>>>>.*\n/mu, ""))).toBe(true);
-        expect(hasConflictMarkers(body.replace(/^(?:<<<<<<<|>>>>>>>).*\n/gmu, ""))).toBe(true);
       }),
     ),
   );

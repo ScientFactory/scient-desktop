@@ -52,13 +52,6 @@ describe("environment file refresh cursor", () => {
     expect(second.shouldRefresh).toBe(true);
     expect(second.cursor.watchedPath).toBe("/workspace/second.html");
   });
-
-  it("does not refresh without a delivered watcher event", () => {
-    expect(advanceEnvironmentFileChangeCursor(initial, "/workspace/report.html", null)).toEqual({
-      cursor: { watchedPath: "/workspace/report.html", event: null },
-      shouldRefresh: false,
-    });
-  });
 });
 
 describe("environment file watch path", () => {

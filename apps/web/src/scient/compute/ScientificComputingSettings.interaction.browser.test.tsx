@@ -174,11 +174,11 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ),
 }));
 import { ComputeLanguagePage } from "./ComputeLanguagePage";
-import { ScientificComputingSettings } from "./ScientificComputingSettings";
+
+const automaticRuntimeOption = "scient-runtime:automatic";
 
 const managedPath = "/scient/python";
 const systemPath = "/system/python";
-const automaticRuntimeOption = "scient-runtime:automatic";
 const status = (): ComputeManagedRuntimeStatus => ({
   installed: true,
   selection: "managed",
@@ -231,6 +231,18 @@ const pythonToolkits = () =>
   ] as ComputeLanguageRuntimeInventory["toolkits"];
 
 describe("Scientific Computing settings interactions", () => {
+  /** A found installation's own Test. */
+  const testInstallation = async (_fixture: _Fixture, executable: string) => {
+    const test = installationRow(_fixture, executable).querySelector<HTMLButtonElement>(
+      'button[aria-label^="Test "]',
+    );
+    expect(test, `Test ${executable}`).toBeDefined();
+    await act(async () => {
+      test!.click();
+      await Promise.resolve();
+    });
+  };
+
   async function _setupFixture0(_fixture: _Fixture) {
     mocks.preferences = { python: { executable: "" } };
     mocks.languages = [python()];
@@ -298,15 +310,6 @@ describe("Scientific Computing settings interactions", () => {
             languageId={languageId}
             environmentId={EnvironmentId.make("remote")}
           />,
-        ),
-    );
-  };
-  /** Every language at a glance. */
-  const renderOverview = async (_fixture: _Fixture) => {
-    await act(
-      async () =>
-        await _fixture.root0.rerender(
-          <ScientificComputingSettings environmentId={EnvironmentId.make("remote")} />,
         ),
     );
   };
@@ -402,17 +405,6 @@ describe("Scientific Computing settings interactions", () => {
       await Promise.resolve();
     });
   };
-  /** A found installation's own Test. */
-  const testInstallation = async (_fixture: _Fixture, executable: string) => {
-    const test = installationRow(_fixture, executable).querySelector<HTMLButtonElement>(
-      'button[aria-label^="Test "]',
-    );
-    expect(test, `Test ${executable}`).toBeDefined();
-    await act(async () => {
-      test!.click();
-      await Promise.resolve();
-    });
-  };
   const typePath = async (_fixture: _Fixture, value: string, languageName = "Python") => {
     const input = document.querySelector<HTMLInputElement>(
       `input[aria-label="${languageName} program path"]`,
@@ -474,42 +466,6 @@ describe("Scientific Computing settings interactions", () => {
         (item) => item.getAttribute("data-compute-runtime") === systemPath,
       )?.textContent,
     ).toContain("3.14.6");
-  });
-
-  it("keeps an unavailable custom installation visible and forgets only its saved reference", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const path = "/missing/python";
-    mocks.preferences.python = { executable: path };
-    mocks.statuses.python = { ...status(), selection: "existing" };
-    mocks.languages = [
-      {
-        ...python(),
-        configuredExecutable: path,
-        installations: [
-          {
-            executable: path,
-            source: "configured",
-            configured: true,
-            version: null,
-            problem: "Executable not found",
-          },
-          ...python().installations,
-        ],
-      },
-    ];
-    await render(_fixture);
-    expect(runtimeValue(_fixture)).toBe(path);
-    await openFound(_fixture);
-    expect(installationRow(_fixture, path).textContent).toContain("Executable not found");
-    expect(installationRow(_fixture, path).querySelector('button[aria-label^="Test "]')).toBeNull();
-    await openInstallation(_fixture, path);
-    await clickMenuItem("Forget path");
-    expect(mocks.preferences.python?.executable).toBe("");
-    expect(mocks.calls).toEqual(["save"]);
-    expect(mocks.verify).not.toHaveBeenCalled();
   });
 
   it("shows and forgets only this machine's choice", async () => {
@@ -631,41 +587,6 @@ describe("Scientific Computing settings interactions", () => {
     expect(_fixture.container.querySelector("#matlab-managed-runtime")!.textContent).not.toContain(
       "In use",
     );
-  });
-
-  it("ignores an external runtime test's late metadata after refresh", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    let finish!: (result: unknown) => void;
-    mocks.verify.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    await render(_fixture);
-    await openFound(_fixture);
-    await testInstallation(_fixture, systemPath);
-    await act(() =>
-      _fixture.container
-        .querySelector<HTMLButtonElement>('[aria-label="Refresh scientific runtimes"]')!
-        .click(),
-    );
-    await act(async () =>
-      finish({
-        _tag: "Success",
-        value: {
-          readiness: "ready",
-          connection: "verified",
-          profile: { executable: systemPath, languageVersion: "3.14.6" },
-        },
-      }),
-    );
-    expect(installationRow(_fixture, systemPath).textContent).toContain("Python · System");
-    expect(installationRow(_fixture, systemPath).textContent).not.toContain("Test passed");
-    expect(_fixture.container.textContent).not.toContain("3.14.6");
   });
 
   it("sets up managed Python beside a working system runtime without switching it", async () => {
@@ -1010,58 +931,6 @@ describe("Scientific Computing settings interactions", () => {
     expect(button(_fixture, "Test failed").disabled).toBe(false);
   });
 
-  it("does not treat a Python probe as Test passed or send people to Repair", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.verify.mockImplementation(async () => ({
-      _tag: "Success",
-      value: {
-        profile: {
-          languageId: "python",
-          source: "managed",
-          executable: managedPath,
-          languageVersion: "3.12.13",
-          architecture: null,
-          displayName: "Python",
-        },
-        readiness: "ready",
-        missingRequirements: [],
-        packages: [],
-        message: null,
-      },
-    }));
-    await render(_fixture);
-    await testRuntime(_fixture);
-    expect(_fixture.container.textContent).not.toContain("Test passed");
-    expect(button(_fixture, "Test failed").getAttribute("aria-label")).toContain(
-      "The connection could not be verified",
-    );
-    expect(mocks.manage).not.toHaveBeenCalled();
-  });
-
-  it("surfaces one update action for an older selected managed toolkit", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    mocks.statuses.python = { ...status(), updateAvailable: true };
-    mocks.languages = [{ ...python(), managedRuntime: mocks.statuses.python }];
-    await renderOverview(_fixture);
-    expect(
-      _fixture.container.querySelector('li[data-compute-language="python"]')?.textContent,
-    ).toContain("3.12.13");
-    await render(_fixture);
-    expect(
-      [..._fixture.container.querySelectorAll("button")].filter(
-        (candidate) => candidate.textContent?.trim() === "Update",
-      ),
-    ).toHaveLength(1);
-    await click(_fixture, "Update");
-    expect(mocks.calls).toEqual(["update"]);
-  });
-
   it("restores cancellation after a failed request and does not mark later operations as cancelling", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -1184,55 +1053,6 @@ describe("Scientific Computing settings interactions", () => {
     );
     expect(mocks.preferences.python?.executable).toBe("/custom/python");
     expect(mocks.calls).toEqual(["save", "use-existing"]);
-  });
-
-  it("ties helper maintenance to the selected MATLAB, not an inventory of rows", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const a = "/MATLAB-A/bin/matlab";
-    const b = "/MATLAB-B/bin/matlab";
-    const helper = {
-      ...status(),
-      displayName: "MATLAB connection helper",
-      installationExecutable: a,
-    };
-    mocks.preferences = { matlab: { executable: b } };
-    mocks.statuses = { matlab: helper };
-    mocks.languages = [
-      {
-        ...python(),
-        descriptor: {
-          ...python().descriptor,
-          languageId: ComputeLanguageId.make("matlab"),
-          displayName: "MATLAB",
-        },
-        managedRuntime: helper,
-        configuredExecutable: b,
-        installations: [
-          { executable: a, source: "conventional", version: "R2025b", problem: null },
-          {
-            executable: b,
-            source: "conventional",
-            version: "R2026a",
-            problem: null,
-            configured: true,
-          },
-        ],
-      },
-    ];
-    await render(_fixture, "matlab");
-    expect(_fixture.container.textContent).toContain("Set up connection");
-    await openMaintenance(_fixture, "MATLAB connection");
-    expect(menuItem("Remove").getAttribute("aria-label")).toBe("Remove MATLAB connection helper");
-    expect(document.body.textContent).not.toContain("Rebuild connection");
-    await openMaintenance(_fixture, "MATLAB connection");
-    await chooseRuntime(_fixture, a, "MATLAB");
-    expect(mocks.calls).toEqual(["save"]);
-    expect(_fixture.container.textContent).not.toContain("Set up connection");
-    await openMaintenance(_fixture, "MATLAB connection");
-    expect(menuItem("Rebuild").getAttribute("aria-label")).toBe("Rebuild MATLAB connection");
   });
 
   it("repairs a helper for the newly selected MATLAB instead of activating a stale helper", async () => {

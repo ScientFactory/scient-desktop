@@ -210,12 +210,6 @@ function documentDirection({ blocks, total }: DocumentCounts): FixedContentDirec
   return resolveStructuredDirectionFromCounts(blocks, total, currentInterfaceDirection());
 }
 
-export function resolveScientMarkdownDocumentDirection(
-  document: ProseMirrorNode,
-): FixedContentDirection {
-  return documentDirection(documentCounts(document));
-}
-
 export function resolveProseMirrorTableDirection(
   table: ProseMirrorNode,
   fallbackDirection: FixedContentDirection,

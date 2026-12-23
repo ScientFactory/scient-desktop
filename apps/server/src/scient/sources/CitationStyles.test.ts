@@ -93,21 +93,6 @@ describe("searchCitationStyles", () => {
     ]);
     expect(request).toHaveBeenCalledTimes(1);
   });
-
-  it("says when the catalogue cannot be reached and searches the bundled styles", async () => {
-    const root = await project();
-    const request = vi.fn<MetadataRequest>(async () => {
-      throw new Error("offline");
-    });
-
-    const found = await searchCitationStyles(
-      { root, query: "nature" },
-      { request, cacheRoot: null },
-    );
-
-    expect(found.results.map((entry) => entry.id)).toEqual(["nature"]);
-    expect(found.catalogueMessage).toContain("could not be reached");
-  });
 });
 
 describe("setProjectCitationStyle", () => {

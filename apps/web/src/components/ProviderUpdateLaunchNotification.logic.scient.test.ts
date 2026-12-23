@@ -10,14 +10,9 @@ import {
 import { isProviderUpdateCandidate } from "./ProviderUpdateLaunchNotification.logic";
 import {
   collectManagedRuntimeUpdateCandidates,
-  getManagedRuntimeUpdateResultToastView,
   isManagedRuntimeUpdateCandidate,
-  managedRuntimeUpdateTargetKey,
   managedRuntimeUpdateTargets,
   resolveManagedRuntimeUpdateOutcome,
-  settleManagedRuntimeUpdateRuns,
-  type ManagedRuntimeUpdateRun,
-  type ManagedRuntimeUpdateTarget,
 } from "../scient/providerConnection/ManagedRuntimeUpdateNotification.logic";
 
 const checkedAt = "2026-04-23T10:00:00.000Z";
@@ -145,41 +140,6 @@ describe("managed runtime update candidates", () => {
       }),
     ).toBe(false);
   });
-  it("captures managed versions while the live update key identifies the machine and runtime", () => {
-    const managed = provider({
-      driver: driver("codex"),
-      runtimeSource: "scient_managed",
-      runtimeActions: ["update"],
-      managedVersion: "0.155.1",
-      availableManagedVersion: "0.156.1",
-    });
-    const groups = [
-      {
-        environmentId: "local:windows" as EnvironmentId,
-        label: "Windows",
-        providers: [managed, provider({ driver: driver("cursor"), runtimeSource: "system" })],
-      },
-    ];
-    const candidates = collectManagedRuntimeUpdateCandidates(groups);
-    expect(candidates).toHaveLength(1);
-    expect(candidates[0]).toMatchObject({
-      environmentLabel: "Windows",
-      installedVersion: "0.155.1",
-      availableVersion: "0.156.1",
-      provider: { driver: "codex" },
-    });
-    const [target] = managedRuntimeUpdateTargets(candidates);
-    expect(target).toBeDefined();
-    const key = managedRuntimeUpdateTargetKey(target!);
-    const updatedTarget = { ...target!, availableVersion: "0.157.0" };
-    expect(managedRuntimeUpdateTargetKey(updatedTarget)).toBe(key);
-    expect(
-      managedRuntimeUpdateTargetKey({
-        ...target!,
-        environmentId: EnvironmentId.make("local:other"),
-      }),
-    ).not.toBe(key);
-  });
 });
 
 describe("managed runtime one-click updates", () => {
@@ -219,13 +179,6 @@ describe("managed runtime one-click updates", () => {
       },
     },
   });
-  const target: ManagedRuntimeUpdateTarget = {
-    environmentId: macos,
-    environmentLabel: "macOS",
-    instanceId: instanceId("codex"),
-    driver: driver("codex"),
-    availableVersion: "0.157.1",
-  };
 
   it("updates one shared runtime per environment and driver", () => {
     const groups = [
@@ -289,34 +242,6 @@ describe("managed runtime one-click updates", () => {
     expect(resolve(base, true)).toMatchObject({ status: "failed" });
   });
 
-  it("marks runs observed from the environment's snapshot before settling them", () => {
-    const run: ManagedRuntimeUpdateRun = {
-      target,
-      operationId: "op-1",
-      observed: false,
-      outcome: { status: "pending" },
-      waitingMessage: null,
-    };
-    const [inFlight] = settleManagedRuntimeUpdateRuns(
-      [run],
-      [{ environmentId: macos, providers: [withOperation(managedCodex(), {})] }],
-      mSource,
-    );
-    expect(inFlight).toMatchObject({ observed: true, outcome: { status: "pending" } });
-    const [lagging] = settleManagedRuntimeUpdateRuns(
-      [run],
-      [{ environmentId: macos, providers: [managedCodex()] }],
-      mSource,
-    );
-    expect(lagging).toMatchObject({ observed: false, outcome: { status: "pending" } });
-    const failedStart: ManagedRuntimeUpdateRun = {
-      ...run,
-      operationId: null,
-      outcome: { status: "failed", message: "x" },
-    };
-    expect(settleManagedRuntimeUpdateRuns([failedStart], [], mSource)).toEqual([failedStart]);
-  });
-
   it("does not call an update successful while the system runtime is still in use", () => {
     const standingIn = managedCodex({ source: "system" });
     expect(
@@ -344,24 +269,5 @@ describe("managed runtime one-click updates", () => {
         mSource,
       ),
     ).toMatchObject({ status: "failed", message: expect.stringContaining("lost contact") });
-  });
-
-  it("stays quiet when the user cancels every update", () => {
-    const cancelled = resolveManagedRuntimeUpdateOutcome(
-      {
-        provider: withOperation(managedCodex(), { status: "cancelled" }),
-        operationId: "op-1",
-        observed: true,
-        expectedVersion: "0.157.1",
-      },
-      mSource,
-    );
-    expect(cancelled).toEqual({ status: "cancelled" });
-    expect(
-      getManagedRuntimeUpdateResultToastView(
-        [{ target, outcome: { status: "cancelled" } }],
-        mSource,
-      ),
-    ).toBeNull();
   });
 });

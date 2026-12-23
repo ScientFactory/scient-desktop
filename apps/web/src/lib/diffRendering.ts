@@ -100,7 +100,7 @@ const SECONDARY_HASH_MULTIPLIER = 0x85ebca6b;
 export { fnv1a32 };
 
 // SCIENT-FORK:START — shared with Scient diff consumers.
-export function buildPatchCacheKey(patch: string, scope = "diff-panel"): string {
+function buildPatchCacheKey(patch: string, scope = "diff-panel"): string {
   let primary = FNV_OFFSET_BASIS_32 >>> 0;
   let secondary = SECONDARY_HASH_SEED >>> 0;
   for (let index = 0; index < patch.length; index += 1) {

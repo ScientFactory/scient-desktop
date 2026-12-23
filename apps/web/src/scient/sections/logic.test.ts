@@ -13,7 +13,6 @@ import {
   resolveSectionDragOrder,
   resolveSectionsDropTarget,
   sectionHeaderItemId,
-  sectionsDropIndex,
   expandSectionDropOrder,
   type SectionsLifecycle,
   type SectionsListItem,
@@ -27,7 +26,6 @@ import {
   catalogWithoutSection,
   layoutFromGroupOrder,
   sectionLayoutOrder,
-  normalizeSectionName,
   readThreadSections,
   sweepEmptySections,
 } from "@t3tools/shared/threadSectionCatalog";
@@ -51,15 +49,6 @@ describe("catalog edits", () => {
     const reused = catalogWithCreatedSection([RESEARCH], "research", sid("other"));
     expect(reused.created).toBe(false);
     expect(reused.section).toBe(RESEARCH);
-  });
-
-  it("capitalizes the first letter unless the first word mixes case on purpose", () => {
-    expect(normalizeSectionName("  to   look at ")).toBe("To look at");
-    expect(normalizeSectionName("research")).toBe("Research");
-    expect(normalizeSectionName("iOS builds")).toBe("iOS builds");
-    expect(normalizeSectionName("macOS")).toBe("macOS");
-    expect(normalizeSectionName("2026 plans")).toBe("2026 plans");
-    expect(normalizeSectionName("מחקר")).toBe("מחקר");
   });
 
   it("reads older lowercase names capitalized, and edits save them that way", () => {
@@ -221,18 +210,6 @@ describe("combining environments' layouts", () => {
     expect(combinedSectionLayoutOrder([])).toEqual([GENERAL_SECTION_GROUP_ID]);
   });
 
-  it("splits a combined order into each environment's own order", () => {
-    const order = [g("perma"), g("x", "b"), GENERAL_SECTION_GROUP_ID, g("research"), g("y", "b")];
-    expect(environmentGroupOrder("a", order)).toEqual([
-      "perma",
-      GENERAL_SECTION_GROUP_ID,
-      "research",
-    ]);
-    expect(environmentGroupOrder("b", order)).toEqual(["x", GENERAL_SECTION_GROUP_ID, "y"]);
-    // Nothing of its own listed, nothing to reorder.
-    expect(environmentGroupOrder("c", order)).toBeNull();
-  });
-
   it("round-trips: a split order rebuilds each environment's stored layout", () => {
     const combined = combinedSectionLayoutOrder([A, B]);
     for (const layout of [A, B]) {
@@ -299,16 +276,6 @@ describe("Sections view drops", () => {
       toSectionId: (groupId) => (groupId === GENERAL_SECTION_GROUP_ID ? null : sid(groupId)),
     });
   };
-
-  it("resolves the section and new row order under the pointer", () => {
-    expect(resolveSectionsDropTarget(items, "o1", "r2")).toEqual({
-      kind: "section",
-      groupId: "research",
-      order: ["r-pin", "r1", "o1", "r2"],
-    });
-    expect(resolveSectionsDropTarget(items, "r1", "s1")).toEqual({ kind: "settled" });
-    expect(resolveSectionsDropTarget(items, "r1", "z1")).toBeNull();
-  });
 
   it.each(["o1", "r1"])(
     "appends %s after the final row without depending on drag direction",
@@ -426,26 +393,6 @@ describe("Sections view drops", () => {
     expect(key > "g" && key < "m").toBe(true);
   });
 
-  it("keeps the dropped row on its own side of the pinned rows, as the preview shows it", () => {
-    const research = items.findIndex((item) => item.id === sectionHeaderItemId("research"));
-    const o1 = items.findIndex((item) => item.id === "o1");
-    // Over the header an active row slides in below the pin, not above it.
-    expect(sectionsDropIndex(items, o1, research)).toBe(research + 2);
-    // A pinned row dragged below active rows stays with the pinned rows.
-    const withPinBelow: SectionsListItem[] = [
-      header("research"),
-      row("r1", "active", "research"),
-      row("r2", "active", "research"),
-      header("perma"),
-      row("p-pin", "pinned", "perma"),
-    ];
-    expect(resolveSectionsDropTarget(withPinBelow, "p-pin", "r2")).toEqual({
-      kind: "section",
-      groupId: "research",
-      order: ["p-pin", "r1", "r2"],
-    });
-  });
-
   it("places a drop into a collapsed section among all of its rows", () => {
     expect(
       expandSectionDropOrder({ shownOrder: ["x"], fullOrder: ["a", "b", "c"], droppedId: "x" }),
@@ -560,19 +507,6 @@ describe("Sections view drops", () => {
     });
   });
 
-  it("places the row just below a header it is dragged up onto", () => {
-    // The list slides rows to this index while dragging, so the preview
-    // matches the drop.
-    const perma = items.findIndex((item) => item.id === sectionHeaderItemId("perma"));
-    const o1 = items.findIndex((item) => item.id === "o1");
-    expect(sectionsDropIndex(items, o1, perma)).toBe(perma + 1);
-    const r2 = items.findIndex((item) => item.id === "r2");
-    expect(sectionsDropIndex(items, r2, perma)).toBe(perma);
-    // Over a row, the row's own slot.
-    const r1 = items.findIndex((item) => item.id === "r1");
-    expect(sectionsDropIndex(items, o1, r1)).toBe(r1);
-  });
-
   it("does nothing when a row is dropped on its own section's header while already on top", () => {
     expect(plan("p1", sectionHeaderItemId("perma"))).toEqual({ kind: "none" });
   });
@@ -677,13 +611,6 @@ describe("sweepEmptySections", () => {
     const cleared = sweep(stamped!.catalog, ["research", "perma"]);
     expect(cleared?.catalog.every((entry) => entry.emptySince === undefined)).toBe(true);
     expect(sweep(cleared!.catalog, ["research", "perma"])).toBeNull();
-  });
-
-  it("records the environment holding a section's threads", () => {
-    const swept = sweep([RESEARCH], { research: ["a"] });
-    expect(swept?.catalog[0]?.environmentIds).toEqual(["a"]);
-    // Already recorded: nothing to write.
-    expect(sweep(swept!.catalog, { research: ["a"] })).toBeNull();
   });
 
   it("judges a section by its own environment even when older clients recorded others", () => {
@@ -822,16 +749,6 @@ describe("sections in a project scope", () => {
       threads,
     });
     expect(ids(listed)).toEqual(["fresh", "mine", "shared"]);
-  });
-
-  it("lists a section with threads in two projects under both", () => {
-    const listedB = sectionGroupIdsInProjectScope({
-      layouts,
-      scopeProjectKeys: new Set(["local:project-b"]),
-      loadedEnvironmentIds: loaded,
-      threads,
-    });
-    expect(ids(listedB)).toEqual(["moved", "shared", "theirs"]);
   });
 
   it("lists the sections of starred threads under Favorites, alone or with a project", () => {

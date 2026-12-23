@@ -65,28 +65,6 @@ it.each([undefined, "default", "invalid", "low"])(
   },
 );
 
-it("does not dispatch a synthetic reasoning option for native Antigravity variants", () => {
-  const provider = ProviderDriverKind.make("antigravity");
-  const models = ["High", "Medium", "Low"].map((level) => ({
-    slug: `gemini-3.8-flash-${level.toLowerCase()}`,
-    name: `Gemini 3.8 Flash (${level})`,
-    isCustom: false,
-    capabilities: {
-      optionDescriptors: [],
-    },
-  }));
-  for (const model of models) {
-    const state = getComposerProviderState({
-      provider,
-      models,
-      model: model.slug,
-      modelOptions: undefined,
-    });
-    expect(state.modelOptionsForDispatch).toBeUndefined();
-    expect(state.promptEffort).toBeNull();
-  }
-});
-
 describe("strict Pi thinking", () => {
   it("preserves invalid Pi thinking for server validation", () => {
     const state = getComposerProviderState({

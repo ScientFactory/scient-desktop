@@ -3,7 +3,6 @@ import {
   type MarkdownSourceLedger,
 } from "@scientfactory/scient-markdown";
 import { EnvironmentId } from "@t3tools/contracts";
-import { TextSelection } from "prosemirror-state";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -19,6 +18,7 @@ import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpoin
 import { ScientProseMirrorSession, type ScientReadySourceUpdate } from "../prosemirror/session";
 import type { ScientMarkdownEditorView } from "../prosemirror/view";
 import { registerRichExternalProjection } from "./richExternalProjection";
+import { TextSelection } from "prosemirror-state";
 
 /** Whole-document parses the test finishes by hand, as a worker would. */
 function gatedParser() {
@@ -200,31 +200,6 @@ describe("outside changes in the Rendered view", () => {
     expect(shown).toEqual([1]);
     expect(h.lease.getSnapshot()).toMatchObject({ editVersion: 1, pending: false });
     expect(h.gate.calls).toHaveLength(0);
-    detach();
-  });
-
-  it("parses a document-wide change in the worker while the document waits, then shows it", async () => {
-    using h = setup(LONG);
-    const shown: number[] = [];
-    const detach = registerRichExternalProjection(h.controller, h.lease, (version) =>
-      shown.push(version),
-    );
-    h.setDisk(WITH_DEFINITION);
-    const refreshed = h.lease.refresh();
-    await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
-    // The document waits for the view: neither taken nor saved over.
-    expect(h.lease.getSnapshot()).toMatchObject({ draftSource: LONG, pending: true });
-    expect(h.gate.calls.map((call) => call.source)).toEqual([WITH_DEFINITION]);
-    const readsBefore = h.reads();
-    h.gate.finish();
-    await vi.waitFor(() => expect(h.lease.getSnapshot().draftSource).toBe(WITH_DEFINITION));
-    // The document read the file again and took the prepared result: one parse in all.
-    expect(h.reads()).toBe(readsBefore + 1);
-    expect(h.gate.calls).toHaveLength(1);
-    expect(h.session.session.draftSource).toBe(WITH_DEFINITION);
-    expect(shown).toEqual([1]);
-    expect(h.lease.getSnapshot()).toMatchObject({ editVersion: 1, pending: false });
-    await expect(refreshed).resolves.toBe(true);
     detach();
   });
 

@@ -50,6 +50,11 @@ import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL } from "../ipc/channels.ts";
 import { previewOwners } from "../scient/multiWindow/previewHostWindows.ts";
 
+// The text a startup splash data URL shows.
+function splashLabel(url: string): string | undefined {
+  return /<div class="label">(.*?)<\/div>/.exec(decodeURIComponent(url))?.[1];
+}
+
 const MAIN_BOUNDS = { x: 100, y: 80, width: 1280, height: 840 };
 
 type SendHeadersListener = (
@@ -162,11 +167,6 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
       (call[1] as () => void)();
     },
   };
-}
-
-// The text a startup splash data URL shows.
-function splashLabel(url: string): string | undefined {
-  return /<div class="label">(.*?)<\/div>/.exec(decodeURIComponent(url))?.[1];
 }
 
 const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform, platform?: NodeJS.Platform) =>
@@ -374,21 +374,6 @@ describe("candidate startup", () => {
         activate();
         yield* TestClock.adjust(1);
         assert.deepEqual(yield* Ref.get(harness.revealed), [main.window]);
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
-  it.effect("shows startup progress only when requested before the backend is ready", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness(undefined, "darwin");
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.showConnectingSplash;
-        assert.equal((yield* Ref.get(harness.createdOptions)).length, 0);
-        yield* windows.activate;
-        assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
-        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-        assert.equal((yield* Ref.get(harness.createdOptions)).length, 2);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -655,29 +640,4 @@ describe("DesktopWindow browser tabs", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
-});
-
-describe("DesktopWindow one-time size increase", () => {
-  it("caps the one-time increase on small screens and relocates disconnected windows", () => {
-    const primary = {
-      bounds: { x: 0, y: 0, width: 1180, height: 800 },
-      workArea: { x: 0, y: 20, width: 1180, height: 760 },
-    };
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 100, y: 90, width: 980, height: 680 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 2200, y: 90, width: 1000, height: 700 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-  });
 });

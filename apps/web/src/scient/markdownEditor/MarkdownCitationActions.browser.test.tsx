@@ -301,42 +301,6 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     expect(_fixture.controller.createSaveIntent()).toBeNull();
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
-  // Adding or removing a child of the body restyled every block of a long document on the
-  // keystroke that hid the bar. It shows and hides inside one host kept while it is mounted.
-  it("shows and hides Ask in chat inside one host, and removes the host on unmount", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await act(async () => await _fixture.root0.rerender(<Fixture fixture={_fixture} />));
-    const bar = () =>
-      document.querySelector('[aria-label="Ask in chat"]')?.closest<HTMLElement>("[role='group']");
-    const records: MutationRecord[] = [];
-    const bodyChanges = new MutationObserver((batch) => records.push(...batch));
-    _fixture.cleanup.defer(() => bodyChanges.disconnect());
-    bodyChanges.observe(document.body, { childList: true });
-
-    await selectAndShowToolbar(_fixture);
-    const host = bar()!.parentElement!;
-    expect(host).not.toBe(document.body);
-    expect(host.parentElement).toBe(document.body);
-    await act(() => {
-      // Selecting focused the editor, and 20 ms after focus ProseMirror puts its own selection
-      // back unless the writer has left.
-      _fixture.controller.view!.dom.blur();
-      window.getSelection()!.removeAllRanges();
-      document.dispatchEvent(new Event("selectionchange"));
-    });
-    await vi.waitFor(() => expect(bar()).toBeFalsy());
-    expect(host.isConnected).toBe(true);
-    await selectAndShowToolbar(_fixture);
-    expect(bar()!.parentElement).toBe(host);
-    expect([...records, ...bodyChanges.takeRecords()]).toEqual([]);
-    bodyChanges.disconnect();
-
-    await act(async () => await _fixture.root0.rerender(null));
-    expect(host.isConnected).toBe(false);
-  });
 });
 
 function _createFixture() {

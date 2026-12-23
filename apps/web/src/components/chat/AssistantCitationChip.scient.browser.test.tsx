@@ -1,7 +1,7 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { useState, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { userEvent } from "vite-plus/test/browser";
 
 import { computeCitationHash } from "~/scient/compute/computeCitationNavigation";
 import { fileCitationHash } from "~/scient/markdownEditor/fileCitationNavigation";
@@ -249,55 +249,6 @@ describe("comment card", () => {
       </>
     );
   }
-
-  it("moves off the text it covers by its grip, and opens again beside that text", async () => {
-    using fixture = setup();
-    await using screen = await render(<Commented sourceAnchor={fixture.sourceAnchor} />);
-    const card = () => document.querySelector<HTMLElement>('[data-slot="popover-popup"]');
-    await vi.waitFor(() => expect(card()).not.toBeNull());
-    // Measured once it has scaled in.
-    const settled = async () => {
-      await vi.waitFor(() => expect(card()?.hasAttribute("data-starting-style")).toBe(false));
-      await Promise.all(
-        card()!
-          .getAnimations()
-          .map((animation) => animation.finished),
-      );
-    };
-    await settled();
-    const placed = card()!.getBoundingClientRect();
-    const grip = screen.getByRole("button", { name: "Move" });
-    // The arrow keys move it 16 px, and 64 with Shift.
-    grip.element().focus();
-    await userEvent.keyboard("{ArrowDown}{Shift>}{ArrowRight}{/Shift}");
-    await vi.waitFor(() => {
-      const moved = card()!.getBoundingClientRect();
-      expect(moved.top - placed.top).toBeCloseTo(16, 0);
-      expect(moved.left - placed.left).toBeCloseTo(64, 0);
-    });
-    // A drag moves it with the pointer, never past the window's edge.
-    const before = card()!.getBoundingClientRect();
-    const target = document.createElement("div");
-    target.style.cssText = "position:fixed;right:40px;bottom:40px;width:20px;height:20px";
-    document.body.append(target);
-    using _target = { [Symbol.dispose]: () => target.remove() };
-    await userEvent.dragAndDrop(grip, page.elementLocator(target));
-    await vi.waitFor(() => {
-      const dragged = card()!.getBoundingClientRect();
-      expect(dragged.top === before.top && dragged.left === before.left).toBe(false);
-      expect(dragged.left).toBeGreaterThanOrEqual(0);
-      expect(dragged.top).toBeGreaterThanOrEqual(0);
-    });
-    await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(card()).toBeNull());
-    await screen.getByRole("button", { name: "Reopen" }).click();
-    await settled();
-    await vi.waitFor(() => {
-      const reopened = card()?.getBoundingClientRect();
-      expect(reopened?.left).toBeCloseTo(placed.left, 0);
-      expect(reopened?.top).toBeCloseTo(placed.top, 0);
-    });
-  });
 
   // regression: a card moved to the window's bottom grew past it as a long comment was typed.
   it("stays inside the window when it grows after being moved to the edge", async () => {

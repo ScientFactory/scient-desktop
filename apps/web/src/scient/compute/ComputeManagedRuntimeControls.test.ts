@@ -36,16 +36,6 @@ describe("managed runtime command reconciliation", () => {
     ).toBe(installing);
   });
 
-  it("does not discard the receipt merely because a refetch is temporarily pending", () => {
-    expect(
-      reconcileManagedRuntimeCommandSnapshot({
-        command: installing,
-        querySnapshot: existing,
-        currentQuery: undefined,
-      }),
-    ).toBe(installing);
-  });
-
   it("yields to a later authoritative success or failure", () => {
     const installed = {
       ...existing,

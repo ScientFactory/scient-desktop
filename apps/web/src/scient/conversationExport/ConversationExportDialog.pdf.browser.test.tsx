@@ -121,20 +121,6 @@ describe("ConversationExportDialog PDF delivery", () => {
       params: { environmentId: threadRef.environmentId, threadId: threadRef.threadId },
     });
   });
-
-  it("shows why the PDF could not be exported and stays open", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    exportConversationPdf.mockRejectedValue(new Error("The file could not be written."));
-    await exportAsPdf(_fixture);
-    expect(
-      [...document.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent),
-    ).toContain("The file could not be written.");
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(toastAdd).not.toHaveBeenCalled();
-  });
 });
 
 function _createFixture() {

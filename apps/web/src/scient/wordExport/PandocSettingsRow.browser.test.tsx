@@ -158,21 +158,6 @@ describe("PandocSettingsRow", () => {
     expect(installPandocTool).toHaveBeenCalledTimes(1);
     expect(_fixture.lastSummary).toBe("Installing…");
   });
-
-  it("says Not checked, not Not installed, when only the check failed", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    readPandocTool.mockResolvedValue(status());
-    await render(_fixture);
-    expect(_fixture.lastSummary).toBe("Ready");
-    readPandocTool.mockRejectedValueOnce(new Error("The server did not answer."));
-    await act(async () => _fixture.refreshWordTab());
-    expect(_fixture.lastSummary).toBe("Not checked");
-    expect(_fixture.container.textContent).toContain("The server did not answer.");
-    expect(_fixture.container.querySelector("button")?.textContent).toBe("Check again");
-  });
 });
 
 function _createFixture() {

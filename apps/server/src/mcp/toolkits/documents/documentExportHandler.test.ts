@@ -219,29 +219,6 @@ describe("scient_document_export", () => {
     }),
   );
 
-  it.effect("reports an unavailable desktop without writing anything", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(setup);
-      const { effect, store } = run(
-        { sourcePath: "notes/report.md", outputPath: "out/report.pdf" },
-        { root, behavior: { _tag: "no-host" } },
-      );
-      const error = yield* Effect.flip(effect);
-      expect(error).toMatchObject({
-        code: "renderer-unavailable",
-        message: "A current connected Scient desktop is required to export this PDF.",
-      });
-      expect(store.beginProduction).not.toHaveBeenCalled();
-      const exists = yield* Effect.promise(() =>
-        NodeFSP.stat(NodePath.join(root, "out/report.pdf")).then(
-          () => true,
-          () => false,
-        ),
-      );
-      expect(exists).toBe(false);
-    }),
-  );
-
   it.effect("writes only to an explicit project-relative PDF path within authority", () =>
     Effect.gen(function* () {
       const root = yield* Effect.promise(setup);

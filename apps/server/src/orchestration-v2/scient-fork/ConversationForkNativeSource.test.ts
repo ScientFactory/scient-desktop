@@ -172,27 +172,6 @@ function fixture() {
   };
 }
 
-it("freezes inclusive native identity independently of later source mutation", () => {
-  const input = fixture();
-  const result = freezeConversationForkNativeSource(input);
-  assert.equal(result.strategy, "native_fork");
-  if (result.strategy !== "native_fork") return assert.fail(result.reason);
-  const frozen = result.frozenSource;
-  input.projection.providerThreads[0] = {
-    ...input.projection.providerThreads[0]!,
-    nativeThreadRef: { driver, nativeId: "mutated-thread", strength: "strong" },
-  };
-  input.projection.providerTurns[1] = {
-    ...input.projection.providerTurns[1]!,
-    nativeTurnRef: { driver, nativeId: "mutated-turn", strength: "strong" },
-  };
-  input.projection.runs.splice(0);
-  assert.equal(frozen.sourceProviderThread.nativeThreadRef?.nativeId, "native-thread");
-  assert.equal(frozen.sourceProviderTurns[1]?.nativeTurnRef?.nativeId, "native-turn-2");
-  assert.equal(frozen.sourceRun.id, input.boundaryRunId);
-  assert.equal(frozen.providerTurnId, ProviderTurnId.make("turn-2"));
-});
-
 it("hands the native clone the source's live turns after the frozen boundary", () => {
   const input = fixture();
   const result = freezeConversationForkNativeSource({

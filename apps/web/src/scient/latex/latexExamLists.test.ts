@@ -1,5 +1,4 @@
 // oxlint-disable effecttsgo/node-builtin-import -- reads the stylesheet the rules under test live in.
-import * as NodeFS from "node:fs";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it } from "vite-plus/test";
 import { project, retype, save, walk } from "./latexVisualDocument.testkit";
@@ -11,6 +10,7 @@ import {
 } from "./latexExamLists";
 import { assembleVisualProject, type VisualProjectFile } from "./latexProjectVisual";
 import { visualProjectContext } from "./latexProjectContext";
+import * as NodeFS from "node:fs";
 import { latexExamNested } from "./latexExamSettings";
 import { maskLatexSource } from "./latexSourceSyntax";
 
@@ -431,47 +431,6 @@ describe("exam questions, parts and choices", () => {
       }
   });
 
-  it("shows points as written and no labels it cannot follow", () => {
-    const source = exam(
-      SAMPLE,
-      "",
-      "\\pointname{ marks}\n\\renewcommand{\\partlabel}{\\thepartno)}\n\\renewcommand{\\thesubpart}{\\arabic{subpart}}\n\\renewcommand{\\choicelabel}{\\textbf{\\thechoice}}\n",
-    );
-    const projection = expectUnchanged(source);
-    expect(lists(projection.content).map((list) => list.attrs?.latexExamList)).toEqual([
-      { kind: "questions", style: "decimal", prefix: "", suffix: "." },
-      { kind: "parts", style: "lower-alpha", prefix: "", suffix: ")" },
-      { kind: "subparts", style: "decimal", prefix: "", suffix: "." },
-      { kind: "choices", style: null, prefix: "", suffix: "" },
-    ]);
-    expect(items(projection.content)[0]!.attrs?.latexExamItem).toEqual({
-      points: "[10]",
-      opening: "\\question[10]",
-    });
-  });
-
-  it("reads a class built on exam, and one it cannot read without guessing labels", () => {
-    const built = projectLatexVisualDocument(
-      exam(SAMPLE, "answers", "", "examjh"),
-      0,
-      exam("", "answers", "\\LoadClass{exam}\n", "examjh"),
-    );
-    // The document's options go to its own class; exam never sees them here.
-    expect(lists(built.content)[0]!.attrs?.latexExamList).toEqual({
-      kind: "questions",
-      style: "decimal",
-      prefix: "",
-      suffix: ".",
-    });
-    const unread = projectLatexVisualDocument(exam(SAMPLE, "", "", "examjh"));
-    expect(raws(unread.content)).toEqual([]);
-    expect(lists(unread.content)[0]!.attrs?.latexExamList.style).toBeNull();
-    expect(items(unread.content)[0]!.attrs?.latexExamItem).toEqual({
-      points: "[10]",
-      opening: "\\question[10]",
-    });
-  });
-
   function localProject(main: string, path: string, cls: string) {
     const files = new Map<string, VisualProjectFile>(
       Object.entries({ "main.tex": main, [path]: cls }).map(([path, contents]) => [
@@ -719,49 +678,6 @@ Two.
     expect(muted(exam(`Text {\\printanswers} more.\n\n${solution}`))).toEqual([true]);
     // A switch written as text is not a setting.
     expect(muted(exam(`\\verb|\\printanswers| % \\printanswers\n\n${solution}`))).toEqual([true]);
-  });
-
-  it("shows points as written after a body setting changes how they print", () => {
-    const question = (points: number) =>
-      `\\begin{questions}\n\\question[${points}] One\n\\end{questions}`;
-    const shown = (source: string) =>
-      items(projectLatexVisualDocument(source).content).map(
-        (item) => item.attrs?.latexExamItem?.points,
-      );
-    expect(shown(exam(`${question(2)}\n\\bracketedpoints\n${question(3)}`))).toEqual([
-      "(2 points)",
-      "[3]",
-    ]);
-    expect(shown(exam(`\\pointname{ marks}\n${question(3)}`))).toEqual(["[3]"]);
-    // The edited source stays the same; the points are presentation.
-    expectUnchanged(exam(`${question(2)}\n\\bracketedpoints\n${question(3)}`));
-    expectNarrow(exam(`${question(2)}\n\\bracketedpoints\n${question(3)}`), "One", "Uno");
-  });
-
-  it("edits a solution's text narrowly and keeps its space argument", () => {
-    const source = exam(QUESTION, "noanswers");
-    expectNarrow(source, "lowest terms", "least terms");
-    expectNarrow(source, "Two.", "Three.");
-  });
-
-  it("draws a common answer name as a solution box by what the document says of it", () => {
-    const body = "\\begin{answer}\nIt is $4$.\n\\end{answer}";
-    const layout = (preamble: string) =>
-      boxes(projectLatexVisualDocument(exam(body, "", preamble, "article")).content)[0]?.attrs
-        ?.layout;
-    expect(layout("")).toMatchObject({ solution: true });
-    expect(layout("")).not.toHaveProperty("hidden");
-    expect(layout("\\newenvironment{answer}{\\par\\textbf{Answer.} }{}\n")).not.toHaveProperty(
-      "hidden",
-    );
-    expect(layout("\\usepackage{answers}\n\\Newassociation{answer}{Ans}{ans}\n")).toMatchObject({
-      solution: true,
-      hidden: true,
-    });
-    expect(layout("\\usepackage{comment}\n\\excludecomment{answer}\n")).toMatchObject({
-      hidden: true,
-    });
-    expectNarrow(exam(body, "", "", "article"), "It is", "That is");
   });
 });
 

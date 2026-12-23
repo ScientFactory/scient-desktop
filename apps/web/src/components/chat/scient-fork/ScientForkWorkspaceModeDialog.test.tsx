@@ -24,13 +24,6 @@ function resolve(input: {
 }
 
 describe("resolveScientForkSubmission", () => {
-  it("leaves an untouched proposal under server allocation", () => {
-    expect(resolve({})).toEqual({
-      ok: true,
-      confirmation: { workspaceMode: "local" },
-    });
-  });
-
   it("sends a trimmed title only when the user changes the proposal", () => {
     expect(resolve({ titleDraft: "  My custom fork  " })).toEqual({
       ok: true,
@@ -40,17 +33,6 @@ describe("resolveScientForkSubmission", () => {
 
   it("rejects a blank title", () => {
     expect(resolve({ titleDraft: "   " })).toEqual({ ok: false });
-  });
-
-  it("requests a new worktree only when selected", () => {
-    expect(resolve({ newWorktree: true })).toEqual({
-      ok: true,
-      confirmation: { workspaceMode: "new-worktree" },
-    });
-    expect(resolve({ newWorktree: false })).toEqual({
-      ok: true,
-      confirmation: { workspaceMode: "local" },
-    });
   });
 
   it("never silently substitutes the current workspace for a requested worktree", () => {

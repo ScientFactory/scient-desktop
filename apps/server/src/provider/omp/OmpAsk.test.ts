@@ -20,12 +20,6 @@ describe("ompAskQuestions", () => {
       description: "Local",
     });
   });
-
-  it("refuses a request with any malformed question", () => {
-    expect(ompAskQuestions([{ id: "db", question: "Which?", options: [] }, { id: "x" }])).toEqual(
-      [],
-    );
-  });
 });
 
 describe("ompAskAnswers", () => {

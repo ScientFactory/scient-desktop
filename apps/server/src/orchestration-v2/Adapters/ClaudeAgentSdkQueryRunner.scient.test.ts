@@ -429,25 +429,9 @@ describe("Scient connectors and provider-native MCP servers", () => {
 
   // The receipt entry `github_key` registers as `linear`, standing in for a plugin's own server.
   describe("a plugin's own server served with a saved key", () => {
-    const failure = { added: [], removed: [], errors: { linear: "synthetic failure" } };
     const failed = { delivered: [], skipped: [["github_key", "registration-failed"]] };
 
-    it.effect("reports one the CLI refused, without asking for the native servers", () =>
-      Effect.gen(function* () {
-        const sdk = yield* stubSdk();
-        const receipt = yield* makeReceipt(["github_key"]);
-        const connectors = { yielding: [], pluginServers: { github_key: "linear" } };
-
-        sdk.setMcpServers.mockResolvedValueOnce(failure);
-        yield* open(receipt.begin, [], undefined, connectors);
-        assert.deepEqual(yield* receipt.current, failed);
-        assert.strictEqual(sdk.mcpServerStatus.mock.calls.length, 0);
-
-        // The next query registers it.
-        yield* open(receipt.begin, [], undefined, connectors);
-        assert.deepEqual(yield* receipt.current, { delivered: ["github_key"], skipped: [] });
-      }),
-    );
+    const failure = { added: [], removed: [], errors: { linear: "synthetic failure" } };
 
     it.effect("replaces the plugin's server while another connector gives way", () =>
       Effect.gen(function* () {

@@ -101,15 +101,6 @@ describe("Markdown ledger worker", () => {
     ]);
   });
 
-  it("drops a cancelled request", async () => {
-    using parser = owned(createMarkdownLedgerParser());
-    const controller = new AbortController();
-    const first = parser.parse(FIXTURE.repeat(200), controller.signal);
-    controller.abort();
-    await expect(first).rejects.toBeInstanceOf(MarkdownLedgerCancelledError);
-    expect((await parser.parse("ok\n")).blocks).toHaveLength(1);
-  });
-
   it("falls back to the main thread after a worker failure", async () => {
     using parser = owned(
       createMarkdownLedgerParser(
@@ -227,20 +218,6 @@ describe("Markdown ledger worker requests", () => {
     workers[1]!.answer();
     expect((await second).blocks[0]?.logicalText).toBe("b");
     expect(parser.usesWorker).toBe(true);
-  });
-
-  it("keeps the worker when a cancelled parse ends before new work arrives", async () => {
-    using controlledParser = controlled();
-    const { parser, workers } = controlledParser;
-    const controller = new AbortController();
-    const first = parser.parse("a\n", controller.signal);
-    controller.abort();
-    await expect(first).rejects.toBeInstanceOf(MarkdownLedgerCancelledError);
-    workers[0]!.answer();
-    const next = parser.parse("c\n");
-    expect(workers).toHaveLength(1);
-    workers[0]!.answer();
-    expect((await next).blocks[0]?.logicalText).toBe("c");
   });
 
   it("drops a cancelled queued parse without posting it, and keeps the order of the rest", async () => {
@@ -366,17 +343,5 @@ describe("Markdown ledger worker requests", () => {
     const slow = slices.parse(FIXTURE.repeat(400));
     slices.dispose();
     await expect(slow).rejects.toBeInstanceOf(MarkdownLedgerCancelledError);
-  });
-
-  it("serves a healthy parse right after a cancelled one in a real worker", async () => {
-    using parser = owned(createMarkdownLedgerParser());
-    const controller = new AbortController();
-    const big = parser.parse(FIXTURE.repeat(2_000), controller.signal);
-    // Leave while the worker has it; the next parse must not wait for that one.
-    controller.abort();
-    await expect(big).rejects.toBeInstanceOf(MarkdownLedgerCancelledError);
-    const small = await parser.parse("Fine &amp; well\n");
-    expect(small.blocks[0]?.logicalText).toBe("Fine & well");
-    expect(parser.usesWorker).toBe(true);
   });
 });

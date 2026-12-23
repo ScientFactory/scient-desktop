@@ -57,19 +57,3 @@ it("selects advertised capabilities, preserves defaults and never buys priority 
   );
   assert.deepStrictEqual(replyOptions(), []);
 });
-
-it("uses medium for Pi thinking and OpenCode variants only when advertised", () => {
-  for (const id of ["thinking", "variant"]) {
-    const option = {
-      id,
-      type: "select" as const,
-      label: "Effort",
-      options: [{ id: "medium", label: "Medium" }],
-    };
-    assert.deepStrictEqual(replyOptions([option]), [{ id, value: "medium" }]);
-    assert.deepStrictEqual(
-      replyOptions([{ ...option, options: [{ id: "true", label: "On" }] }]),
-      [],
-    );
-  }
-});

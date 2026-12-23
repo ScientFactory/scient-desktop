@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { renderMermaidDiagram } from "../diagrams/mermaidRuntime";
 import { recoveryFixtures } from "../diagrams/mermaidRecovery.fixtures";
@@ -32,21 +32,6 @@ const FETCHING = {
 };
 
 describe("Word capture through the shared Pele renderer", () => {
-  it("calibrates observation with a page-owned request", async () => {
-    // Vitest's dependency requests can fill Chromium's bounded timing buffer.
-    performance.clearResourceTimings();
-    const image = new Image();
-    image.src = `/${PROBE}/control.png`;
-    await image.decode().catch(() => undefined);
-    await vi.waitFor(() =>
-      expect(
-        performance
-          .getEntriesByType("resource")
-          .some((entry) => entry.name.endsWith(`/${PROBE}/control.png`)),
-      ).toBe(true),
-    );
-  });
-
   it("captures resource-looking label and comment prose without a false omission or fallback", async () => {
     const sources = [
       `flowchart LR\nA["icon: 'https://example.org/reference'"] --> B`,

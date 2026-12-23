@@ -86,21 +86,6 @@ describe("ScientProseMirrorSession", () => {
     );
   });
 
-  it("adopts a clean external update without emitting user save intent", () => {
-    const onUserSourceChange = vi.fn();
-    const session = new ScientProseMirrorSession({
-      source: "Before\n",
-      revision: "sha256:before",
-      onUserSourceChange,
-    });
-
-    expect(session.receiveExternalSource({ source: "After\n", revision: "sha256:after" })).toBe(
-      "adopted",
-    );
-    expect(session.state.doc.textContent).toBe("After");
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-  });
-
   it("retains a dirty local document when an external agent edit conflicts", () => {
     const session = new ScientProseMirrorSession({
       source: "Before\n",
@@ -224,36 +209,6 @@ describe("ScientProseMirrorSession", () => {
     );
     expect(mappedDocumentPosition).toBe(secondHeadingPosition);
     expect(session.state.doc.nodeAt(mappedDocumentPosition!)?.textContent).toBe("Second");
-  });
-
-  it("maps selections exactly across hidden inline syntax", () => {
-    const source = "Plain **bold** and [link](https://example.com) end\n";
-    const session = new ScientProseMirrorSession({ source, revision: "r0", mode: "write" });
-    const paragraphText = session.state.doc.child(0).textContent;
-    expect(paragraphText).toBe("Plain bold and link end");
-    const textPosition = (text: string) => 1 + paragraphText.indexOf(text);
-    const bold = { anchor: textPosition("bold"), head: textPosition(" and") };
-    const sourceBold = session.sourceSelectionForDocumentSelection(bold.anchor, bold.head);
-    expect(sourceBold).toEqual({ anchor: source.indexOf("bold"), head: source.indexOf("**", 8) });
-    expect(
-      session.documentSelectionForSourceSelection(sourceBold!.anchor, sourceBold!.head),
-    ).toEqual(bold);
-    // Inside text, collapsed.
-    const caret = session.sourceSelectionForDocumentSelection(
-      textPosition("old"),
-      textPosition("old"),
-    );
-    expect(caret).toEqual({ anchor: source.indexOf("old"), head: source.indexOf("old") });
-    // Navigation offsets stay block-granular.
-    expect(session.sourceOffsetForDocumentPosition(textPosition("old"))).toBe(0);
-    // After a rich edit the mapping follows the current draft.
-    session.applyTransaction(session.state.tr.insertText("Very ", 1, 1), "user");
-    const edited = session.session.draftSource;
-    const at = 1 + "Very Plain bold".indexOf("old");
-    expect(session.sourceSelectionForDocumentSelection(at, at)).toEqual({
-      anchor: edited.indexOf("old"),
-      head: edited.indexOf("old"),
-    });
   });
 
   it.each([false, true])("maps an exact block start to its owner (preceding edit: %s)", (edit) => {

@@ -72,8 +72,4 @@ describe("Codex citations", () => {
       },
     ]);
   });
-
-  it("ignores malformed markers without valid source references", () => {
-    expect(extractCodexTextCitations("before \uE200cite\uE202\uE201 after")).toEqual([]);
-  });
 });

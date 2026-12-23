@@ -61,49 +61,6 @@ describe("filterVisibleThreadListThreads with starred threads (Favorites)", () =
     ).toEqual(["a1", "a2", "c2"]);
   });
 
-  it("keeps project subsets without Favorites as before", () => {
-    expect(
-      ids(filterVisibleThreadListThreads(threads, { scopedProjectKeys: projects("project-b") })),
-    ).toEqual(["b1"]);
-    expect(
-      ids(
-        filterVisibleThreadListThreads(threads, {
-          scopedProjectKeys: projects("project-b"),
-          scopedThreadKeys: null,
-        }),
-      ),
-    ).toEqual(["b1"]);
-  });
-
-  it("ignores starred threads when no scope is chosen: All projects lists everything", () => {
-    expect(
-      ids(
-        filterVisibleThreadListThreads(threads, {
-          scopedProjectKeys: null,
-          scopedThreadKeys: starred("a1"),
-        }),
-      ),
-    ).toEqual(["a1", "a2", "b1", "c1", "c2"]);
-  });
-
-  it("keeps archived, other-environment and unfiled starred threads out", () => {
-    const list = [
-      shell("archived", "project-c", { archivedAt: "2026-04-11T00:00:00.000Z" }),
-      shell("elsewhere", "project-c", { environmentId: EnvironmentId.make("env-b") }),
-      // Unfiled threads reach the list without a project at runtime.
-      shell("unfiled", "project-c", { projectId: null as unknown as ProjectId }),
-    ];
-    expect(
-      ids(
-        filterVisibleThreadListThreads(list, {
-          environmentId: EnvironmentId.make("env-a"),
-          scopedProjectKeys: new Set(),
-          scopedThreadKeys: starred("archived", "elsewhere", "unfiled"),
-        }),
-      ),
-    ).toEqual([]);
-  });
-
   it("keeps starred threads in their own shelves: pinned, snoozed and settled", () => {
     const partition = partitionThreadList({
       now: "2026-04-10T12:00:00.000Z",

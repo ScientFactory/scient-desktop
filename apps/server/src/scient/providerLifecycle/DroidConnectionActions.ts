@@ -100,7 +100,7 @@ const openDroidAcp = Effect.fn("DroidConnectionActions.openAcp")(function* (inpu
   return { client, initializeResult };
 });
 
-export function supportsDroidAcpLogout(result: EffectAcpSchema.InitializeResponse): boolean {
+function supportsDroidAcpLogout(result: EffectAcpSchema.InitializeResponse): boolean {
   return droidAccountCapabilitiesFromInitializeResult(result).logout;
 }
 

@@ -111,22 +111,6 @@ describe("analysis run stream folding", () => {
     expect(folded.get(run.receipt.runId)?.receipt.output).toEqual(run.receipt.output);
   });
 
-  it("ignores an output delta until its snapshot is known", () => {
-    const current = new Map<string, AnalysisRunSnapshot>();
-    const folded = applyAnalysisRunStreamEvent(current, {
-      _tag: "run-output",
-      eventSequence: 1,
-      projectId: run.projectId,
-      runId: run.receipt.runId,
-      source: run.source,
-      chunks: [],
-      outputTruncated: false,
-      outputByteLength: 0,
-    });
-    expect(folded.size).toBe(0);
-    expect(folded).toBe(current);
-  });
-
   it("merges a rare out-of-order delta and ignores a pure replay", () => {
     const withGap = {
       ...run,

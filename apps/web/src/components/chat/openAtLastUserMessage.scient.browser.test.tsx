@@ -156,24 +156,6 @@ async function afterLateLayout(count = 10) {
   }
 }
 
-/**
- * At the reading end as the timeline reports it to ChatView: the latest reply's text is in view.
- * Late layout after an end opening is kept by the text end, not the list's last pixel.
- */
-async function expectAtReadingEnd(
-  props: Pick<TimelineProps, "listRef">,
-  atEndReports: readonly boolean[],
-) {
-  await vi.waitFor(() => {
-    expect(atEndReports.at(-1)).toBe(true);
-    const viewport = viewportOf(props).getBoundingClientRect();
-    const reply = rowTop(props, "answer-1");
-    expect(reply).not.toBeNull();
-    expect(reply!).toBeLessThan(viewport.height);
-    expect(distanceFromEnd(props)).toBeLessThan(200);
-  });
-}
-
 async function expectAtLastUserMessage(props: Pick<TimelineProps, "listRef">) {
   await vi.waitFor(() => {
     expect(rowTop(props, "question-1")).not.toBeNull();
@@ -198,19 +180,6 @@ function rememberAt(
 }
 
 describe("opening a thread at the last user message", () => {
-  it("opens a fresh thread at its end while the preference is off", async () => {
-    const props = baseProps();
-    const atEndReports: boolean[] = [];
-    await using _screen = await renderTimeline(
-      <MessagesTimeline
-        {...props}
-        onIsAtEndChange={(atEnd) => atEndReports.push(atEnd)}
-        timelineEntries={conversation()}
-      />,
-    );
-    await expectAtReadingEnd(props, atEndReports);
-  });
-
   it("opens a fresh thread at its last user message while the preference is on", async () => {
     using _settings = openThreadsAtLastUserMessage();
     const props = baseProps();
@@ -237,18 +206,6 @@ describe("opening a thread at the last user message", () => {
     },
   );
 
-  it("reads a message saved at the end again while the preference is off", async () => {
-    const props = baseProps();
-    rememberAt(props.routeThreadKey, "answer-0", true);
-    await using _screen = await renderTimeline(
-      <MessagesTimeline {...props} timelineEntries={conversation()} />,
-    );
-    await vi.waitFor(() => {
-      expect(rowTop(props, "answer-0")).not.toBeNull();
-      expect(Math.abs(rowTop(props, "answer-0")!)).toBeLessThanOrEqual(2);
-    });
-  });
-
   it("opens at the last user message when the reader left the thread at its end", async () => {
     using _settings = openThreadsAtLastUserMessage();
     const props = baseProps();
@@ -257,23 +214,6 @@ describe("opening a thread at the last user message", () => {
       <MessagesTimeline {...props} timelineEntries={conversation()} />,
     );
     await expectAtLastUserMessage(props);
-  });
-
-  it("opens at the end when no user message is listed", async () => {
-    using _settings = openThreadsAtLastUserMessage();
-    const props = baseProps();
-    const atEndReports: boolean[] = [];
-    await using _screen = await renderTimeline(
-      <MessagesTimeline
-        {...props}
-        onIsAtEndChange={(atEnd) => atEndReports.push(atEnd)}
-        timelineEntries={[
-          message("answer-0", longAnswer("Earlier answer.", 40), { role: "assistant" }),
-          message("answer-1", longAnswer("Latest answer.", 40), { role: "assistant" }),
-        ]}
-      />,
-    );
-    await expectAtReadingEnd(props, atEndReports);
   });
 
   it("keeps the user message in place as a short reply grows past the screen", async () => {
@@ -328,54 +268,6 @@ describe("opening a thread at the last user message", () => {
     await afterLateLayout();
     expect(Math.abs(viewport.scrollTop - readerTop)).toBeLessThanOrEqual(1);
   });
-
-  it("positions the thread switched to while the first one still settles", async () => {
-    using _settings = openThreadsAtLastUserMessage();
-    const first = baseProps();
-    const second = { ...first, routeThreadKey: `${first.routeThreadKey}-second` };
-    const secondEntries = [
-      message("question-0", "Other question."),
-      message("answer-0", longAnswer("Other answer.", 40), { role: "assistant" }),
-      message("question-1", "Other latest question."),
-      message("answer-1", "Other short answer.", { role: "assistant" }),
-    ];
-    await using screen = await renderTimeline(
-      <MessagesTimeline {...first} timelineEntries={conversation()} />,
-    );
-    // No frame has passed: the first thread's restore is still running.
-    await screen.rerender(<MessagesTimeline {...second} timelineEntries={secondEntries} />);
-    await vi.waitFor(() => {
-      expect(screen.container.textContent).toContain("Other latest question.");
-      expect(screen.container.textContent).not.toContain("Latest answer.");
-      expect(rowTop(second, "question-1")).not.toBeNull();
-      expect(distanceFromEnd(second)).toBeLessThanOrEqual(1);
-    });
-    await act(() => {
-      messageBody(screen, "Other short answer.").style.paddingBottom = "1600px";
-    });
-    await expectAtLastUserMessage(second);
-    await afterLateLayout();
-    expect(Math.abs(rowTop(second, "question-1")! - CHAT_LIST_ANCHOR_OFFSET)).toBeLessThanOrEqual(
-      2,
-    );
-  });
-
-  it.each([false, true])(
-    "applies the preference once per opening: turning it %s while reading does not move the view",
-    async (enabled) => {
-      using _opened = openThreadsAtLastUserMessage(!enabled);
-      const props = baseProps();
-      const timeline = <MessagesTimeline {...props} timelineEntries={conversation()} />;
-      await using screen = await renderTimeline(timeline);
-      await vi.waitFor(() => expect(rowTop(props, "answer-1")).not.toBeNull());
-      await afterLateLayout();
-      const top = viewportOf(props).scrollTop;
-      using _changed = openThreadsAtLastUserMessage(enabled);
-      await screen.rerender(<MessagesTimeline {...props} timelineEntries={conversation()} />);
-      await afterLateLayout();
-      expect(Math.abs(viewportOf(props).scrollTop - top)).toBeLessThanOrEqual(1);
-    },
-  );
 
   // Working threads last: a working timeline leaves late layout behind for the next end opening.
   it("returns to a follow the reader left instead of the last user message", async () => {

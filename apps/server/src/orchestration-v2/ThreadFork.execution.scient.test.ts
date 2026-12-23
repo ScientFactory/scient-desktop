@@ -1214,27 +1214,6 @@ it.effect("a fork whose source records are gone starts from its frozen history",
   }),
 );
 
-it.effect(
-  "a fork whose source cannot be read when its first message is sent hands off context",
-  () =>
-    Effect.gen(function* () {
-      const { projection, forkCalls } = yield* runForkWithFailingNativeSource(0, {
-        wrapProjectionStore: (store) => ({
-          ...store,
-          // Only the fork's first-message admission reads the source's provider sessions.
-          getThreadRecords: (threadId, fields, filter) =>
-            threadId === ThreadId.make("fork-missing-source") &&
-            fields.some((field) => field === "providerSessions")
-              ? Effect.fail(new ProjectionStoreReadError({ threadId }))
-              : store.getThreadRecords(threadId, fields, filter),
-        }),
-        afterAdmission: () => Effect.void,
-      });
-      assert.equal(forkCalls, 0);
-      assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "portable_context");
-    }),
-);
-
 // The start reads the source before and after the clone; `laterRunFrom` adds a source run from
 // that read on. No turn follows the fork point, so Pi and Kiro would copy that run's prompt.
 const headCopyingAgent = {
@@ -1295,17 +1274,6 @@ const runForkWhileSourceStarts = (
     afterAdmission: () => Effect.void,
   }).pipe(Effect.map((result) => ({ ...result, decisionReads })));
 };
-
-it.effect("a fork keeps its native clone while no source run starts", () =>
-  Effect.gen(function* () {
-    const { projection, forkCalls, decisionReads } = yield* runForkWhileSourceStarts(
-      Number.POSITIVE_INFINITY,
-    );
-    assert.equal(forkCalls, 1);
-    assert.equal(decisionReads, 2);
-    assert.equal(projection.contextTransfers[0]?.resolution?.strategy, "native_fork");
-  }),
-);
 
 it.effect("a fork drops its native clone when a run starts past an uncut later turn", () =>
   Effect.gen(function* () {

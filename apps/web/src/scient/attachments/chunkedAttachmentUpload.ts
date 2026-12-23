@@ -131,7 +131,7 @@ interface ChunkedUploadInput {
 }
 
 /** The chunked route under the token of a minted single-request upload URL. */
-export function chunkedUploadBaseUrl(uploadUrl: string): string {
+function chunkedUploadBaseUrl(uploadUrl: string): string {
   const url = new URL(uploadUrl);
   const token = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
   return new URL(`${SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX}/${token}`, url).toString();

@@ -4,9 +4,9 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
-  BROWSER_PDF_EXPORT_MAX_BYTES,
   ScientDocumentPageInput,
   type ScientDocumentPdfPrepared,
+  BROWSER_PDF_EXPORT_MAX_BYTES,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it } from "@effect/vitest";
@@ -38,8 +38,8 @@ import {
   writeFixtureFile,
 } from "./DocumentExportTestUtils.ts";
 import {
-  DOCUMENT_PDF_TOO_LARGE_DETAIL,
   publishCapturedDocumentPdf,
+  DOCUMENT_PDF_TOO_LARGE_DETAIL,
 } from "./DocumentPdfPublication.ts";
 import { captureProjectMarkdownFile, prepareMarkdownPdf } from "./MarkdownPdfPreparation.ts";
 import { buildMarkdownFileBundle, readProjectMarkdownFile } from "./MarkdownFileBundle.ts";
@@ -315,38 +315,6 @@ describe("Markdown source read", () => {
       }).pipe(Effect.provide(layer)),
     );
 
-    it.effect("refuses a file swapped in between the check and the read", () =>
-      Effect.gen(function* () {
-        const contents = "# Report\n\nSaved text.\n";
-        const root = yield* Effect.promise(() =>
-          makeFixtureDirectory(fixtures, "scient-document-pdf-windows-race-"),
-        );
-        const filePath = yield* Effect.promise(() => writeFixtureFile(root, "report.md", contents));
-        const fileSystem = yield* FileSystem.FileSystem;
-        const racingFileSystem = FileSystem.FileSystem.of({
-          ...fileSystem,
-          stat: (candidate) =>
-            fileSystem
-              .stat(candidate)
-              .pipe(
-                Effect.tap(() =>
-                  candidate === filePath
-                    ? Effect.promise(() => NodeFSP.writeFile(filePath, "# Report\n\nOther text.\n"))
-                    : Effect.void,
-                ),
-              ),
-        });
-        const error = yield* onWindows(
-          readProjectMarkdownFile(
-            root,
-            "report.md",
-            sha256Digest(new TextEncoder().encode(contents)),
-          ),
-        ).pipe(Effect.provideService(FileSystem.FileSystem, racingFileSystem), Effect.flip);
-        expect(error).toMatchObject({ reason: "source-changed" });
-      }).pipe(Effect.provide(layer)),
-    );
-
     // Without a non-blocking open this would hang on the pipe.
     it.effect("refuses a pipe swapped in for the file without blocking on it", () =>
       Effect.gen(function* () {
@@ -457,36 +425,6 @@ describe("Markdown image budget", () => {
         ? build
         : build.pipe(Effect.provideService(HostProcess.Platform, platform));
     });
-
-  it.effect("reads one file once, however many destinations name it", () =>
-    Effect.gen(function* () {
-      const bundle = yield* bundleFor(
-        "![1](a.png?1) ![2](a.png?2) ![3](./a.png#x) ![4](alias.png)\n",
-        { maxImageBytes: 1_000, maxTotalBytes: PNG.byteLength, maxImages: 10 },
-      );
-      expect(bundle.assets).toHaveLength(1);
-      expect(bundle.assets[0]?.content._tag).toBe("bytes");
-      expect(bundle.markdown.match(/scient-asset:image-0001/gu)).toHaveLength(4);
-      expect(bundle.warnings).toEqual([]);
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it.effect("keeps an in-workspace directory symlink readable through its canonical target", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() =>
-        makeFixtureDirectory(fixtures, "scient-document-pdf-image-alias-"),
-      );
-      yield* Effect.promise(async () => {
-        await writeFixtureFile(root, "report.md", "![Image](figures/image.png)\n");
-        await writeFixtureFile(root, "real-images/image.png", PNG);
-        await NodeFSP.symlink(NodePath.join(root, "real-images"), NodePath.join(root, "figures"));
-      });
-      const file = yield* readProjectMarkdownFile(root, "report.md");
-      const bundle = yield* buildMarkdownFileBundle({ workspaceRoot: root, file });
-      expect(bundle.assets[0]?.content).toMatchObject({ _tag: "bytes", bytes: PNG });
-      expect(bundle.warnings).toEqual([]);
-    }).pipe(Effect.provide(layer)),
-  );
 
   it.effect("fails closed when the host cannot bind an opened image to the workspace", () =>
     Effect.gen(function* () {

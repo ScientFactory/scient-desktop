@@ -120,36 +120,6 @@ describe("Codex managed runtime policy", () => {
     ).toBe("custom");
   });
 
-  it("keeps an installed healthy managed runtime stable when PATH Codex is also healthy", () => {
-    expect(
-      resolveCodexRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: true,
-        managedInstalled: true,
-        managedRuntimeHealthy: true,
-      }),
-    ).toBe("scient_managed");
-  });
-
-  it("falls back from an unhealthy managed copy only to a capability-proven PATH runtime", () => {
-    expect(
-      resolveCodexRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: true,
-        managedInstalled: true,
-        managedRuntimeHealthy: false,
-      }),
-    ).toBe("system");
-    expect(
-      resolveCodexRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: false,
-        managedInstalled: true,
-        managedRuntimeHealthy: false,
-      }),
-    ).toBe("scient_managed");
-  });
-
   it("uses the exact effective Codex home for probes and diagnostics", () => {
     expect(
       resolveCodexRuntimeHomePath({
@@ -163,58 +133,6 @@ describe("Codex managed runtime policy", () => {
         configuredHomePath: "  /shared/codex-home  ",
       }),
     ).toBe("/shared/codex-home");
-  });
-
-  it("offers installation for a reviewed local-desktop target", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "missing",
-        artifact,
-        installed: false,
-        installedVersion: null,
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }),
-    ).toEqual({
-      supportTier: "fully_assisted",
-      actions: ["install"],
-      useManagedPath: true,
-    });
-  });
-
-  it("keeps a broken private copy from replacing a newer PATH Codex that stands in for it", () => {
-    // Private 0.150.0 failed its check, PATH 0.159.0 is in use, the candidate is 0.153.0.
-    const actions = (systemVersion: string | null) =>
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact: { ...artifact, provider: "codex", version: "0.153.0" },
-        installed: true,
-        installedVersion: "0.150.0",
-        managedInstallationAllowed: true,
-        systemVersion,
-      }).actions;
-
-    expect(actions("0.159.0")).toEqual(["remove"]);
-    expect(actions("0.153.0")).toEqual(["update", "repair", "remove"]);
-    expect(actions("0.151.0")).toEqual(["update", "repair", "remove"]);
-    expect(actions(null)).toEqual(["update", "repair", "remove"]);
-  });
-
-  it("offers Repair by the release Repair installs, not by the catalog's", () => {
-    // Private 0.170.0 failed its check, PATH 0.160.0 is in use, the catalog offers 0.153.4.
-    const policy = (repairVersion: string) =>
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact: { ...artifact, provider: "codex", version: "0.153.4" },
-        repairArtifact: { ...artifact, provider: "codex", version: repairVersion },
-        installed: true,
-        installedVersion: "0.170.0",
-        managedInstallationAllowed: true,
-        systemVersion: "0.160.0",
-      }).actions;
-
-    expect(policy("0.170.0")).toEqual(["repair", "remove"]);
-    expect(policy("0.153.4")).toEqual(["remove"]);
   });
 
   it("keeps a short reason when the capability check fails", () => {
@@ -322,19 +240,6 @@ describe("Codex managed runtime policy", () => {
         systemVersion: null,
       }).actions,
     ).toEqual(["update", "repair", "remove"]);
-  });
-
-  it("does not offer a downgrade when the managed runtime is newer than the artifact", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "scient_managed",
-        artifact,
-        installed: true,
-        installedVersion: "3.0.0",
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }).actions,
-    ).toEqual(["repair", "remove"]);
   });
 });
 

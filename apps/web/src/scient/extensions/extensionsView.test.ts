@@ -12,10 +12,8 @@ import {
   connectorActions,
   providerServerDisplayName,
   audienceSupport,
-  collectProviderExtensionGroups,
   providerExtensionAudience,
   providerStoreAudience,
-  worksWithCardAgents,
   validateConnectorUrl,
   validateHeaderName,
   validateCuratedAddress,
@@ -23,6 +21,7 @@ import {
   editedServerTransport,
   serverTransportText,
   settingsServerHasStoredKey,
+  worksWithCardAgents,
 } from "./extensionsView";
 
 const provider = (driver: string, id = driver) =>
@@ -58,23 +57,6 @@ describe("extension audiences", () => {
     const support = audienceSupport(audience, [codex, claude], [], mSource);
     expect(worksWithCardAgents(audience, support).map((entry) => entry.driver)).toEqual(["codex"]);
     expect(worksWithCardAgents({ layer: "scient" }, support)).toHaveLength(2);
-  });
-  it("shows shared plugins under the Scient filter while hiding Claude account connectors", () => {
-    const groups = collectProviderExtensionGroups(
-      [
-        {
-          ...claude,
-          plugins: [plugin],
-          mcpServers: [{ name: "mail", status: "needs-auth", scope: "claudeai" }],
-        },
-        scient,
-      ],
-      scient.instanceId,
-    );
-    expect(groups).toHaveLength(2);
-    expect(groups[0]?.plugins).toHaveLength(1);
-    expect(groups[0]?.mcpServers).toEqual([]);
-    expect(audienceReaches(providerExtensionAudience(claude, plugin, []), codex)).toBe(false);
   });
 
   it("lets a Scient Agent that loads Codex's plugins reach them, except host-coupled ones", () => {

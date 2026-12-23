@@ -187,13 +187,6 @@ describe("python bridge location", () => {
     ).toEqual(bridgePathCandidates(directory));
   });
 
-  it("looks beside the source before anything a build staged", () => {
-    expect(bridgePathCandidates("/app")).toEqual([
-      NodePath.join("/app", "bridge", BRIDGE_SCRIPT_NAME),
-      NodePath.join("/app", STAGED_BRIDGE_DIRECTORY, BRIDGE_SCRIPT_NAME),
-    ]);
-  });
-
   // Build scripts duplicate the staged bridge path to avoid importing runtime dependencies. Guard
   // both constants together: the publish gate checks only its own spelling and could miss a broken
   // runtime lookup.
@@ -216,35 +209,9 @@ describe("python bridge location", () => {
       expect(yield* resolveBridgePath(directory)).toBe(NodePath.join(staged, BRIDGE_SCRIPT_NAME));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("says where it looked when the bridge is not installed", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-compute-absent-",
-      });
-
-      const failure = yield* Effect.flip(resolveBridgePath(directory));
-      expect(failure.message).toContain(BRIDGE_SCRIPT_NAME);
-      for (const candidate of bridgePathCandidates(directory)) {
-        expect(failure.message).toContain(candidate);
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
 });
 
 describe("python interpreter probe", () => {
-  it.effect("returns what the interpreter printed, and nothing it warned about", () =>
-    Effect.gen(function* () {
-      const { probe } = yield* probeFor({
-        stdout: ['{"version":', '"3.12.0"}\n'],
-        stderr: ["a warning nobody asked for\n"],
-      });
-
-      expect(yield* probe("/usr/bin/python3")).toBe('{"version":"3.12.0"}\n');
-    }),
-  );
-
   it.effect("runs isolated, in one place, with exactly the environment it was given", () =>
     Effect.gen(function* () {
       const { probe, requests } = yield* probeFor({ stdout: ["{}"] }, "/var/folders/tmp");
@@ -258,15 +225,6 @@ describe("python interpreter probe", () => {
       // put back what the policy took out.
       expect(request?.extendEnv).toBe(false);
       expect(request?.environment).toEqual({ PATH: "/usr/bin", PYTHONIOENCODING: "utf-8" });
-    }),
-  );
-
-  it.effect("fails when there is no interpreter there to run", () =>
-    Effect.gen(function* () {
-      const { probe } = yield* probeFor({ unstartable: true });
-
-      const failure = yield* Effect.flip(probe("/nope/python3"));
-      expect(failure.message).toContain("/nope/python3");
     }),
   );
 

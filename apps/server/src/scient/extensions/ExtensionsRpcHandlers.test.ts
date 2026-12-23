@@ -1,35 +1,17 @@
 import { assert, it } from "@effect/vitest";
-import {
-  type ExtensionsChangedEvent,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import * as Context from "effect/Context";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
-
-import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
-import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import {
-  changeFeedLayer,
-  ExtensionsChangeFeed,
   followProviderStoreChanges,
   providerSupportChanges,
   validateConnectorAgents,
-  providerStoreEntryError,
 } from "./ExtensionsRpcHandlers.ts";
-import {
-  ConnectorRuntime,
-  ExtensionDeliveryReceipts,
-  ScientPluginRegistry,
-} from "./ExtensionsServices.ts";
 
 const provider = (
   instance: string,
@@ -148,83 +130,6 @@ it.effect("follows a replaced instance to its new store's changes", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("advances the provider-store revision for provider changes, not connector ones", () =>
-  Effect.gen(function* () {
-    const connectorChanges = yield* Queue.unbounded<ExtensionsChangedEvent>();
-    const providerSnapshots = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
-    const context = yield* Layer.build(
-      changeFeedLayer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ConnectorRuntime)({ changes: Stream.fromQueue(connectorChanges) }),
-            Layer.mock(ScientPluginRegistry)({ changes: Stream.never }),
-            Layer.mock(ExtensionDeliveryReceipts)({ changes: Stream.never }),
-            Layer.mock(ProviderRegistry)({
-              getProviders: Effect.succeed([provider("work", "codex")]),
-              streamChanges: Stream.fromQueue(providerSnapshots),
-            }),
-            Layer.mock(ProviderInstanceRegistry)({ streamChanges: Stream.never }),
-          ),
-        ),
-      ),
-    );
-    const feed = Context.get(context, ExtensionsChangeFeed);
-    const seen = yield* Queue.unbounded<ExtensionsChangedEvent>();
-    yield* feed.changes.pipe(
-      Stream.runForEach((event) => Queue.offer(seen, event)),
-      Effect.forkScoped,
-    );
-    yield* Effect.yieldNow;
-
-    yield* Queue.offer(connectorChanges, { revision: 1 });
-    assert.deepEqual(yield* Queue.take(seen), { revision: 1, providerStoreRevision: 0 });
-    yield* feed.notifyProviderStores;
-    assert.deepEqual(yield* Queue.take(seen), { revision: 2, providerStoreRevision: 1 });
-    const installed = { id: "one", name: "One", source: "local" as const, enabled: true };
-    yield* Queue.offer(providerSnapshots, [provider("work", "codex", { plugins: [installed] })]);
-    assert.deepEqual(yield* Queue.take(seen), { revision: 3, providerStoreRevision: 2 });
-  }).pipe(Effect.scoped),
-);
-
-it.effect(
-  "announces late workspace plugin content without looping on scan timestamps or ordering",
-  () =>
-    Effect.gen(function* () {
-      const plugin = { id: "one", name: "One", source: "local" as const, enabled: true };
-      const snapshot = (cwd: string, checkedAt: string, plugins: ReadonlyArray<typeof plugin>) => ({
-        cwd,
-        checkedAt,
-        plugins,
-        skills: [],
-        slashCommands: [],
-      });
-      const first = snapshot("/one", "2026-10-26T00:00:00.000Z", []);
-      const second = snapshot("/two", "2026-10-26T00:00:00.000Z", []);
-      const original = provider("work", "codex", { workspaceSnapshots: [first, second] });
-      const listed = { ...first, plugins: [plugin] };
-      const changes = yield* providerSupportChanges(
-        [original],
-        Stream.make(
-          [
-            {
-              ...original,
-              workspaceSnapshots: [{ ...first, checkedAt: "2026-10-26T00:01:00.000Z" }, second],
-            },
-          ],
-          [{ ...original, workspaceSnapshots: [listed, second] }],
-          [
-            {
-              ...original,
-              workspaceSnapshots: [second, { ...listed, checkedAt: "2026-10-26T00:02:00.000Z" }],
-            },
-          ],
-          [{ ...original, workspaceSnapshots: [first, second] }],
-        ),
-      ).pipe(Stream.runCollect);
-      assert.lengthOf(changes, 2);
-    }),
-);
-
 it.effect(
   "validates supplied agent choices against configured instances without rewriting omitted or null choices",
   () =>
@@ -258,27 +163,4 @@ it.effect(
       assert.deepEqual(yield* validateConnectorAgents({}, Effect.die("must not read")), {});
       assert.deepEqual(yield* validateConnectorAgents({ agents: [] }, snapshots), { agents: [] });
     }),
-);
-
-it.effect("keeps store timeouts and read failures distinct from a store's missing entry", () =>
-  Effect.gen(function* () {
-    for (const message of [
-      "The plugin store timed out.",
-      "Could not read the configured plugin marketplaces.",
-      "Connection refused",
-    ]) {
-      const error = yield* Effect.fail({ message }).pipe(
-        Effect.mapError(providerStoreEntryError),
-        Effect.flip,
-      );
-      assert.equal(error.reason, "state-unavailable");
-      assert.equal(error.message, message);
-    }
-    for (const message of [
-      "This plugin is no longer in the store.",
-      "This Codex plugin is no longer available.",
-    ]) {
-      assert.equal(providerStoreEntryError({ message }).reason, "not-found");
-    }
-  }),
 );

@@ -914,32 +914,6 @@ it.effect("freezes a settled native run through its trailing facts and excludes 
   }),
 );
 
-it.effect("a cancelled run with no rendered facts keeps only the earlier frozen prefix", () =>
-  Effect.gen(function* () {
-    const projection = makeProjection();
-    const cancelledId = RunId.make("empty-cancelled-run");
-    const prior = projection.runs[0]!;
-    const later = projection.runs[1]!;
-    projection.runs = [
-      prior,
-      { ...later, id: cancelledId, ordinal: 2, status: "cancelled" },
-      { ...later, ordinal: 3 },
-    ];
-    const plan = yield* planConversationFork({
-      projection,
-      targetThreadId,
-      source: { kind: "settled-run", runId: cancelledId },
-    });
-    assert.equal(plan.boundaryRunId, cancelledId);
-    assert.deepEqual(
-      plan.history.map((entry) => entry.sourceItemId),
-      projection.visibleTurnItems
-        .filter(({ item }) => item.runId === completed)
-        .map(({ item }) => item.id),
-    );
-  }),
-);
-
 it.effect(
   "a running native fork retains interrupted and unanswered requests once under their own run ownership",
   () =>

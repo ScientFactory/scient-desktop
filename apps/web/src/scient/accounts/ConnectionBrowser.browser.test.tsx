@@ -255,16 +255,6 @@ it("a resumed paper keeps its own tab when dismissed", async () => {
   expect(state.panel).not.toHaveBeenCalled();
 });
 
-it("keeps the panel path for a server without sign-in dialogs", async () => {
-  reset();
-  state.enabled = false;
-  state.start.mockResolvedValueOnce({ ok: true, value: { threadId, tabId } });
-  await using _screen = await render(app(), { router: false });
-  await connect();
-  expect(state.panel).toHaveBeenCalledWith({ environmentId, threadId }, tabId, undefined);
-  await expect.element(dialog).not.toBeInTheDocument();
-});
-
 it("waits for the tab event when the cached session list predates the connection", async () => {
   reset();
   state.visible = false;

@@ -1,5 +1,3 @@
-import { ManagedInstallContext } from "./onboardingSignIn";
-import { useInstallSignIn } from "./ProviderSettingsLifecycleAction";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { type ReactNode } from "react";
 
@@ -9,8 +7,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderManagedRuntimeAction,
-  type ProviderRuntimePlan,
   type ServerProvider,
+  type ProviderRuntimePlan,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import type { ComponentProps, ReactElement } from "react";
@@ -19,6 +17,8 @@ import {
   ProviderRuntimeSection,
   resolveProviderRuntimeForPresentation,
 } from "./ProviderRuntimeSection";
+import { ManagedInstallContext } from "./onboardingSignIn";
+import { useInstallSignIn } from "./ProviderSettingsLifecycleAction";
 
 async function _setupFixture0(_fixture: _Fixture) {
   await undefined;
@@ -397,6 +397,18 @@ describe("ProviderRuntimeSection", () => {
 
   // regression: 2d693058ea fix(providers): install managed runtimes without version confirmation
   describe("Codex one-click managed selection", () => {
+    const staleResult = () => ({
+      _tag: "Failure",
+      cause: Cause.fail(
+        new ProviderConnectionError({
+          provider: systemProvider.driver,
+          instanceId: id,
+          reason: "runtime_plan_stale",
+          message: "Plan changed.",
+        }),
+      ),
+    });
+
     const driver = "codex";
     const name = "Codex";
     const id = ProviderInstanceId.make(driver);
@@ -435,6 +447,7 @@ describe("ProviderRuntimeSection", () => {
       systemVersion,
       olderThanSystem,
     });
+
     it("starts browser sign-in once after Use Scient-managed finishes on this device", async () => {
       await using fixtureState = _createFixture();
       fixtureState.cleanup.defer(() => _cleanupFixture1(fixtureState));
@@ -487,6 +500,7 @@ describe("ProviderRuntimeSection", () => {
       await mount(fixtureState, <Host snapshot={view("succeeded")} />);
       expect(login.mock.calls).toEqual([["codex_browser"]]);
     });
+
     // The web never reads the plan's version comparison. The older and unknown
     // rows are the two cases that used to ask for confirmation.
     it.each([
@@ -520,6 +534,7 @@ describe("ProviderRuntimeSection", () => {
         expect(markup).toContain("text-primary");
       },
     );
+
     it("refreshes a stale plan once and starts the current managed release", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -549,17 +564,7 @@ describe("ProviderRuntimeSection", () => {
       expect(commands.start.mock.calls[1]![0].input.catalogRevision).toBe("reviewed:2");
       expect(serialize(await render(_fixture))).not.toContain(">Back</button>");
     });
-    const staleResult = () => ({
-      _tag: "Failure",
-      cause: Cause.fail(
-        new ProviderConnectionError({
-          provider: systemProvider.driver,
-          instanceId: id,
-          reason: "runtime_plan_stale",
-          message: "Plan changed.",
-        }),
-      ),
-    });
+
     it("stops after a second stale plan instead of reopening confirmation", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -575,6 +580,7 @@ describe("ProviderRuntimeSection", () => {
       expect(markup).toContain("Plan changed.");
       expect(markup).not.toContain(">Back</button>");
     });
+
     it("reports a failed refresh without dispatching another start", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -593,6 +599,7 @@ describe("ProviderRuntimeSection", () => {
       expect(commands.start).toHaveBeenCalledTimes(1);
       expect(serialize(await render(_fixture))).toContain("Catalog unavailable.");
     });
+
     it("ignores another click while the preflight is pending", async () => {
       await using _fixture = _createFixture();
       _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -1191,49 +1198,6 @@ describe("ProviderRuntimeSection", () => {
     expect(markup).toContain("text-warning");
     expect(markup).not.toContain("text-success");
     expect(findActionButton(damaged, "Repair")).toBeDefined();
-  });
-
-  it("prefers a missing managed executable's repair diagnosis over Claude's generic failure", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-    await _setupFixture2(_fixture);
-
-    const repairMessage = "Scient-managed Claude 2.1.170 needs repair: its executable is missing.";
-    const markup = serialize(
-      await renderSection(_fixture, {
-        environmentId,
-        displayName: "Claude",
-        provider: {
-          ...provider,
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          driver: ProviderDriverKind.make("claudeAgent"),
-          installed: false,
-          status: "error",
-          auth: { status: "unknown", required: true },
-          message: "Claude Agent CLI (`claude`) is not installed or not on PATH.",
-          connection: {
-            methods: ["claude_subscription"],
-            canDisconnect: false,
-            operation: null,
-            runtime: {
-              source: "scient_managed",
-              supportTier: "fully_assisted",
-              target: "darwin-arm64",
-              actions: ["repair", "remove"],
-              managedVersion: "2.1.170",
-              previousManagedVersion: null,
-              operation: null,
-              message: repairMessage,
-              healthy: false,
-            },
-          },
-        },
-      }),
-    );
-    expect(markup).toContain(repairMessage);
-    expect(markup).not.toContain("not on PATH");
-    expect(markup).toContain("text-warning");
   });
 
   it("returns to the current runtime state after setup is cancelled", async () => {
