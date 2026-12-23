@@ -648,15 +648,9 @@ export class MarkdownPersistenceRegistry {
           let conflict: MarkdownExternalConflict | undefined;
           const renameAtDestination =
             checkpoint?.renameIntent != null && landedAt(checkpoint.renameIntent, key);
-          const checkpointAttention =
-            checkpoint?.attention &&
-            (!renameAtDestination ||
-              checkpoint.publicationIntent ||
-              checkpoint.attentionMutationId !== checkpoint.renameIntent?.mutationId);
           if (
             checkpoint &&
-            (checkpointAttention ||
-              checkpoint.publicationIntent ||
+            (checkpoint.publicationIntent ||
               (checkpoint.renameIntent && !renameAtDestination) ||
               currentMissing)
           ) {
@@ -673,7 +667,6 @@ export class MarkdownPersistenceRegistry {
             !checkpointHoldsNothing(checkpoint) &&
             !checkpoint.publicationIntent &&
             (!checkpoint.renameIntent || renameAtDestination) &&
-            !checkpointAttention &&
             checkpoint.draftSource !== initial.contents
           ) {
             const combined =

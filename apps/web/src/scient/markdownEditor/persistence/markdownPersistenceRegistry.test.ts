@@ -807,16 +807,19 @@ describe("the registry a renderer keeps across hot reloads", () => {
 
 describe("Markdown checkpoint admission", () => {
   it.each([
-    ["A", "B", "B", false],
-    ["B", "B", "B", false],
-    ["C", "B", "B", true],
-    ["C", "A", "A", true],
-  ])("recovers draft against fresh disk %s", async (disk, draft, expected, conflict) => {
+    ["A", "B", "B", false, null],
+    ["B", "B", "B", false, null],
+    ["C", "B", "B", true, null],
+    ["C", "A", "A", true, null],
+    // An older build's stuck state changes nothing: a newer file is still asked about.
+    ["C", "B", "B", true, "outcome_unknown" as const],
+  ])("recovers draft against fresh disk %s", async (disk, draft, expected, conflict, attention) => {
     const checkpoint = {
       token: "checkpoint",
       baselineSource: "A",
       baselineRevision: "rA",
       draftSource: draft,
+      attention,
     };
     const store = { read: vi.fn(async () => checkpoint), replace: vi.fn(async () => true) };
     const write = vi.fn(async () => ({ revision: "written" }));
