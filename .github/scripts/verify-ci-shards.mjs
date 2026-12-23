@@ -35,13 +35,13 @@ try {
       );
       const key = (file) => NodePath.relative(cwd, file.moduleId).replaceAll("\\", "/");
       // A file that no project includes would otherwise run nowhere without a word.
-      const tracked = NodeChildProcess.execFileSync("git", ["ls-files", "-z", "--", "*.test.*"], {
+      const tracked = NodeChildProcess.execFileSync("git", ["ls-files", "-z"], {
         cwd,
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
       })
         .split("\0")
-        .filter((file) => /\.test\.(?:[cm]?[jt]s|[jt]sx)$/u.test(file));
+        .filter((file) => /\.(?:test|spec|story)\.[cm]?[jt]sx?$/u.test(file));
       const discovered = new Set(files.map(key));
       NodeAssert.deepEqual(
         tracked.filter((file) => !discovered.has(file)),
