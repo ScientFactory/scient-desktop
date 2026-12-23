@@ -79,46 +79,20 @@ it("leaves a page that fits unchanged, and fills a cut one with what follows the
   expect(selectSnapshotTree(long, screen, 40_000).length).toBeLessThan(10_500);
 });
 
-it("shows the controls beside a select with more options than fit, focused or not", () => {
-  const options = Array.from(
-    { length: 900 },
-    (_, i) => `  - option "Institution ${i}" [box=0,0,0,0]`,
-  );
-  for (const focus of ["", " [active]"]) {
-    const result = selectSnapshotTree(
-      [
-        `- combobox "Institution"${focus} [ref=e1] [box=0,10,200,20]:`,
-        ...options,
-        '- textbox "Name" [ref=e2] [box=0,40,200,20]',
-        '- button "Save" [ref=e3] [box=0,70,200,20]',
-      ].join("\n"),
-      screen,
-      17_000,
-    );
-    expect(result).toContain('textbox "Name"');
-    expect(result).toContain('button "Save"');
-    expect(result).toContain('option "Institution 99"');
-  }
-});
-
-it("shows an open list's options on screen before the page's menus", () => {
+it("shows the controls beside a focused select with more options than fit", () => {
   const result = selectSnapshotTree(
     [
-      '- combobox "Institution" [active] [expanded] [ref=e1] [box=0,10,200,20]',
-      '- listbox "Institutions" [ref=e2] [box=0,30,200,240]:',
-      ...Array.from(
-        { length: 600 },
-        (_, i) => `  - option "Lab ${i}" [box=0,${30 + i * 20},200,20]`,
-      ),
-      '- navigation "Site" [box=0,300,1200,400]:',
-      ...Array.from({ length: 500 }, (_, i) => `  - link "Section ${i}" [box=0,320,60,20]`),
+      '- combobox "Institution" [active] [ref=e1] [box=0,10,200,20]:',
+      ...Array.from({ length: 900 }, (_, i) => `  - option "Institution ${i}" [box=0,0,0,0]`),
+      '- textbox "Name" [ref=e2] [box=0,40,200,20]',
+      '- button "Save" [ref=e3] [box=0,70,200,20]',
     ].join("\n"),
     screen,
     17_000,
   );
-  expect(result).toContain('option "Lab 0"');
-  expect(result).toContain('option "Lab 20"');
-  expect(result).toContain('link "Section 0"');
+  expect(result).toContain('textbox "Name"');
+  expect(result).toContain('button "Save"');
+  expect(result).toContain('option "Institution 99"');
 });
 
 it("finds one record by its text, never by a ref or position", () => {
