@@ -449,6 +449,43 @@ describe("a shown paired Rendered view the writer undoes in", () => {
     expect(screen.mainThreadParses).toEqual([]);
   });
 
+  it("takes an undo pressed during an outside change's parse first, then shows that change", async () => {
+    const parses = heldParses();
+    const before = longDocument("Before");
+    await using screen = await renderRendered("undo-during-outside", before, parses);
+    const { lease, controller } = screen;
+    const after = longDocument("After", "Section");
+    expect(
+      lease.applyEdit({
+        basedOnVersion: lease.getSnapshot().editVersion,
+        patches: [{ start: 0, end: before.length, replacement: after }],
+        origin: "source",
+        history: "new",
+      }).accepted,
+    ).toBe(true);
+    await expect.poll(() => heading(controller)).toBe("After");
+    await expect(lease.flushNow()).resolves.toBe(true);
+    parses.hold();
+    const outside = `Intro.\n\n${after}\nOutro.\n`;
+    screen.changeOnDisk(outside);
+    await expect.poll(() => parses.state.waiting.length).toBe(1);
+    const drafts = [lease.getSnapshot().draftSource];
+    const stopRecording = lease.subscribe(() => {
+      const draft = lease.getSnapshot().draftSource;
+      if (drafts.at(-1) !== draft) drafts.push(draft);
+    });
+    controller.view!.focus();
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+    parses.release();
+    // The undo and the redo behind it, then the outside change: none lost, none out of order.
+    await expect.poll(() => controller.session.session.draftSource).toBe(outside);
+    stopRecording();
+    expect(drafts).toEqual([after, before, after, outside]);
+    expect(lease.getSnapshot()).toMatchObject({ draftSource: outside, conflict: null });
+    expect(screen.mainThreadParses).toEqual([]);
+  });
+
   it("refuses an edit made on older text, never replacing the document with the view's", async () => {
     const parses = heldParses();
     const source = "# Title\n\nalpha\n";
