@@ -153,6 +153,16 @@ const privateProperties = {
 };
 // Fields with no Scient normalizer, sent as recorded: what the server records today.
 const passThroughCases = [
+  { name: "app.name_lookup.stuck", properties: { agentsSwitched: true } },
+  {
+    name: "app.name_lookup.recovered",
+    properties: { agentsSwitched: true, durationMs: 1_260_000 },
+  },
+  {
+    name: "app.cpu.high",
+    properties: { cpuPercent: 112, mainThreadPercent: 100, busyMinutes: 5 },
+  },
+  { name: "app.window.buttons_corrected", properties: {} },
   {
     name: "client.turn.requested",
     properties: {

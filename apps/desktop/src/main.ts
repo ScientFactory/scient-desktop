@@ -240,6 +240,8 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
 );
 
 const layerDesktopWindow = DesktopWindow.layer.pipe(
+  // SCIENT-FORK: the window reports corrected macOS window buttons through this journal.
+  Layer.provide(DesktopUpdateFacts.layer),
   // SCIENT-FORK: the same journal layer as the updater's, so both share one journal.
   Layer.provideMerge(
     DesktopTelemetryPublisher.layer.pipe(

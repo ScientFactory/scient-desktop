@@ -32,6 +32,7 @@ import { ProviderActivity } from "../providerLifecycle/ProviderActivity.ts";
 import * as ProviderLifecycleCoordinator from "../providerLifecycle/ProviderLifecycleCoordinator.ts";
 import { resolveLocalLaunch } from "../extensions/connectors/LocalConnectorLaunch.ts";
 import { startConnectProxy } from "./connectProxy.ts";
+import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import type { Addresses } from "./fallbackLookup.ts";
 import * as NameLookupFallback from "./NameLookupFallback.ts";
 
@@ -350,4 +351,64 @@ it.effect("restarts providers one at a time, each once nothing has run on it for
       expect(reloaded).toHaveLength(6);
     }).pipe(Effect.scoped, Effect.provide(layer));
   }),
+);
+
+it.effect.each([
+  { agentsSwitched: true, environment: {} },
+  { agentsSwitched: false, environment: { https_proxy: "http://corp.example:3128" } },
+])(
+  "reports lookups that get stuck and recover (agents switched: $agentsSwitched)",
+  ({ agentsSwitched, environment }) =>
+    Effect.gen(function* () {
+      const reports: Array<readonly [string, unknown]> = [];
+      let system = silent;
+      const services = Layer.mergeAll(
+        Layer.succeed(ProviderInstanceRegistry, {
+          listInstances: Effect.succeed([]),
+        } as unknown as ProviderInstanceRegistry["Service"]),
+        Layer.succeed(ProviderRegistry, makeProviderRegistryMock([])),
+        Layer.succeed(ProviderSessionManagerV2, {} as ProviderSessionManagerV2["Service"]),
+        Layer.succeed(ProviderActivity, {} as ProviderActivity["Service"]),
+        Layer.succeed(AnalyticsService.AnalyticsService, {
+          record: (event: string, properties?: unknown) => {
+            reports.push([event, properties]);
+            // A report that breaks must not stop the fallback.
+            return Effect.die("no analytics");
+          },
+        } as unknown as AnalyticsService.AnalyticsService["Service"]),
+        ProviderInstallationGate.layer,
+        ProviderLifecycleCoordinator.layer,
+        NodeServices.layer,
+      );
+      yield* Effect.gen(function* () {
+        yield* NameLookupFallback.keepAnswering(
+          (host) => system(host),
+          Effect.succeed({ origin: ORIGIN }),
+        ).pipe(Effect.forkScoped);
+        for (const wait of ["3 seconds", "5 seconds", "3 seconds"] as const) yield* pass(wait);
+        const stuck = ["app.name_lookup.stuck", { agentsSwitched }] as const;
+        expect(reports).toEqual([stuck]);
+        yield* pass("1 minute");
+        yield* pass("3 seconds");
+        expect(reports).toHaveLength(1);
+
+        system = answered;
+        yield* pass("1 minute");
+        const recovered = ["app.name_lookup.recovered", { agentsSwitched, durationMs: 123_000 }];
+        expect(reports).toEqual([stuck, recovered]);
+
+        system = silent;
+        yield* pass("1 minute");
+        for (const wait of ["3 seconds", "5 seconds", "3 seconds"] as const) yield* pass(wait);
+        expect(reports).toEqual([stuck, recovered, stuck]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(services),
+        Effect.provideService(HostProcess.Environment, environment),
+        Effect.provideService(NameLookupFallback.Lookups, {
+          here: (host) => system(host),
+          direct: answered,
+        }),
+      );
+    }),
 );

@@ -1,7 +1,7 @@
 /**
  * DesktopUpdateFacts - persisted update facts, kept until one backend's analytics outbox holds
  * them: installs run with every backend stopped, and apply outcomes precede any backend. Startup
- * timing and background-running facts travel the same way, under the same analytics gate.
+ * timing, background-running and window-button facts travel the same way, under the same gate.
  * @module DesktopUpdateFacts
  */
 import {
