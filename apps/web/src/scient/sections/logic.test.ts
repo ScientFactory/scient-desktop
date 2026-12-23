@@ -9,7 +9,11 @@ import {
   sectionGroupId,
   sectionGroupIdsInProjectScope,
   sectionRefFromGroupId,
+  arrangeSectionRows,
   planSectionsThreadDrop,
+  planSectionsThreadGroupDrop,
+  withThreadGroupHeadings,
+  type SectionsThreadGroups,
   resolveSectionDragOrder,
   resolveSectionsDropTarget,
   sectionHeaderItemId,
@@ -386,6 +390,7 @@ describe("Sections view drops", () => {
       unsnooze: false,
       group: "active",
       assignments: [{ id: "o1", orderKey: expect.any(String) }],
+      placements: [{ groupId: "research", key: "o1", order: ["r1", "o1", "r2"] }],
     });
     const moved = plan("o1", "r2");
     if (moved?.kind !== "move") throw new Error("expected a move");
@@ -535,6 +540,7 @@ describe("Sections view drops", () => {
       unsnooze: false,
       group: "active",
       assignments: [],
+      placements: [{ groupId: "empty", key: "r1", order: ["r1"] }],
     });
   });
 
@@ -838,5 +844,251 @@ describe("sections in a project scope", () => {
       "h2",
       "b",
     ]);
+  });
+});
+
+describe("thread groups in the Sections view", () => {
+  interface Row {
+    readonly id: string;
+    readonly section: string;
+    readonly key: string;
+    readonly pinned?: boolean;
+    readonly group?: string | null;
+  }
+  // Keys are shared by every section. "g" holds the first place in One but scatters its other
+  // members, and "h" is split between One and Two.
+  const rows: readonly Row[] = [
+    { id: "p1", section: "one", key: "c", pinned: true },
+    { id: "k1", section: "one", key: "e", pinned: true, group: "k" },
+    { id: "p2", section: "one", key: "g", pinned: true },
+    { id: "k2", section: "one", key: "z", group: "k" },
+    { id: "a1", section: "one", key: "d" },
+    { id: "g1", section: "one", key: "f", group: "g" },
+    { id: "a2", section: "one", key: "h" },
+    { id: "g2", section: "one", key: "k", group: "g" },
+    { id: "h1", section: "one", key: "m", group: "h" },
+    { id: "g3", section: "one", key: "p", group: "g" },
+    { id: "a3", section: "one", key: "r" },
+    { id: "b1", section: "two", key: "i" },
+    { id: "h2", section: "two", key: "l", group: "h" },
+    { id: "b2", section: "two", key: "n" },
+    { id: "h3", section: "two", key: "q", group: "h" },
+  ];
+  const sections = ["one", "two", "empty"];
+
+  /** The view's list for these threads: `collapsed` thread groups show their heading only. */
+  function layout(threads: readonly Row[], collapsed: ReadonlySet<string> = new Set()) {
+    const byId = new Map(threads.map((row) => [row.id, row]));
+    const saved = new Map(
+      sections.map((section) => [
+        section,
+        threads
+          .filter((row) => row.section === section)
+          .toSorted(
+            (left, right) =>
+              Number(right.pinned === true) - Number(left.pinned === true) ||
+              (left.key < right.key ? -1 : 1),
+          )
+          .map((row) => row.id),
+      ]),
+    );
+    const of = (id: string) => ({
+      pinned: byId.get(id)?.pinned === true,
+      threadGroupId: byId.get(id)?.group ?? null,
+    });
+    const full = new Map(
+      sections.map((section) => [
+        section,
+        withThreadGroupHeadings(
+          arrangeSectionRows(saved.get(section)!, of).map((row) => ({
+            kind: "thread",
+            id: row.row,
+            lifecycle: row.lifecycle,
+            groupId: section,
+            pinned: of(row.row).pinned,
+            threadGroupId: row.threadGroupId,
+          })),
+          (group) => ({ id: `${section}/${group}`, collapsed: collapsed.has(group) }),
+        ),
+      ]),
+    );
+    const items: SectionsListItem[] = sections.flatMap((section) => [
+      { kind: "header" as const, id: sectionHeaderItemId(section), groupId: section },
+      ...full
+        .get(section)!
+        .filter((item) => item.kind === "group" || !collapsed.has(item.threadGroupId ?? "")),
+    ]);
+    const threadGroups: SectionsThreadGroups = {
+      of: (id) => byId.get(id)?.group ?? null,
+      shownOrder: (section) => saved.get(section) ?? [],
+      savedOrder: (section) => saved.get(section) ?? [],
+    };
+    const order = (section: string) =>
+      full.get(section)!.flatMap((item) => (item.kind === "thread" ? [item.id] : []));
+    return { byId, full, items, threadGroups, order };
+  }
+
+  /** Drops a row as the view does. Returns the threads after its writes, and where it showed. */
+  function drop(
+    threads: readonly Row[],
+    activeId: string,
+    overId: string,
+    placement: "before" | "after" | "before-header",
+    collapsed?: ReadonlySet<string>,
+  ) {
+    const list = layout(threads, collapsed);
+    const target = resolveSectionsDropTarget(list.items, activeId, overId, placement, (section) =>
+      list.full.get(section),
+    );
+    if (target?.kind !== "section") throw new Error("expected a section");
+    const source = list.items.find((item) => item.id === activeId)!;
+    if (source.kind !== "thread" && source.kind !== "group") throw new Error("not a row");
+    const shared = {
+      target,
+      lifecycleByKey: new Map(
+        threads.map((row) => [row.id, row.pinned ? ("pinned" as const) : ("active" as const)]),
+      ),
+      pinnedKeysById: new Map(threads.map((row) => [row.id, row.key])),
+      activeKeysById: new Map(threads.map((row) => [row.id, row.key])),
+      threadGroups: list.threadGroups,
+      toSectionId: (section: string) => sid(section),
+    };
+    const plan =
+      source.kind === "group"
+        ? planSectionsThreadGroupDrop({
+            ...shared,
+            source: { ...source, groupId: source.groupId! },
+          })
+        : planSectionsThreadDrop({
+            ...shared,
+            source: {
+              key: activeId,
+              lifecycle: source.lifecycle,
+              groupId: source.groupId,
+              pinned: source.pinned === true,
+            },
+            targetOrderBefore: list.order(target.groupId),
+          });
+    if (plan.kind === "settle") throw new Error("not a settle");
+    if (plan.kind === "none") return { plan, target, after: threads };
+    const keys = new Map(plan.assignments.map(({ id, orderKey }) => [id, orderKey]));
+    const moved = new Set(
+      source.kind === "group"
+        ? threads
+            .filter((row) => row.group === source.threadGroupId && row.section === source.groupId)
+            .map((row) => row.id)
+        : [activeId],
+    );
+    const after = threads.map((row) => ({
+      ...row,
+      key: keys.get(row.id) ?? row.key,
+      ...(moved.has(row.id) && plan.sectionId !== undefined
+        ? { section: String(plan.sectionId) }
+        : {}),
+      ...(row.id === activeId && plan.threadGroupId !== undefined
+        ? { group: plan.threadGroupId }
+        : {}),
+    }));
+    return { plan, target, after };
+  }
+
+  it("lists each group once per section, at its highest member", () => {
+    expect(layout(rows).items.map((item) => item.id)).toEqual([
+      sectionHeaderItemId("one"),
+      "p1",
+      "one/k",
+      "k1",
+      "k2",
+      "p2",
+      "a1",
+      "one/g",
+      "g1",
+      "g2",
+      "g3",
+      "a2",
+      "one/h",
+      "h1",
+      "a3",
+      sectionHeaderItemId("two"),
+      "b1",
+      "two/h",
+      "h2",
+      "h3",
+      "b2",
+      sectionHeaderItemId("empty"),
+    ]);
+  });
+
+  it("joins a group under its heading or between its members, and leaves it anywhere else", () => {
+    const joined = (active: string, over: string, placement: "before" | "after") =>
+      drop(rows, active, over, placement).target.threadGroupId;
+    expect(joined("a1", "one/g", "after")).toBe("g");
+    expect(joined("a1", "g2", "after")).toBe("g");
+    expect(joined("a1", "g3", "after")).toBeUndefined();
+    expect(joined("a1", "one/g", "before")).toBeUndefined();
+    // Its own last place stays in the group.
+    expect(joined("g1", "g3", "after")).toBe("g");
+    expect(joined("g1", "a2", "after")).toBeNull();
+    // Another section's group takes it, and a loose place there keeps the group it has.
+    expect(joined("g1", "h2", "after")).toBe("h");
+    expect(joined("g1", "b1", "before")).toBeUndefined();
+    // A pinned row stays among the pinned ones, so it cannot join a group below them.
+    expect(joined("p1", "g1", "after")).toBeUndefined();
+    expect(joined("a1", "k1", "after")).toBe("k");
+  });
+
+  it.each([
+    ["open", new Set<string>()],
+    ["collapsed", new Set(["g", "h", "k"])],
+  ])("shows every drop where it landed once its writes arrive, with groups %s", (_, collapsed) => {
+    const { items } = layout(rows, collapsed);
+    let drops = 0;
+    for (const active of items)
+      for (const over of items) {
+        if (active.kind === "header" || active.kind === "shelf" || active.id === over.id) continue;
+        for (const placement of ["before", "after", "before-header"] as const) {
+          if ((placement === "before-header") !== (over.kind === "header")) continue;
+          const { plan, target, after } = drop(rows, active.id, over.id, placement, collapsed);
+          const label = `${active.id} ${placement} ${over.id}`;
+          const landed = layout(after);
+          const group = (id: string) => landed.threadGroups.of(id);
+          const expected =
+            plan.kind === "none"
+              ? layout(rows).order(target.groupId)
+              : arrangeSectionRows(target.order, (id) => ({
+                  pinned: landed.byId.get(id)?.pinned === true,
+                  threadGroupId: group(id),
+                })).map((row) => row.row);
+          // k2 lists with the pinned rows for as long as k1 does, then returns to its own place.
+          const placed = (ids: readonly string[]) =>
+            active.id === "k1" ? ids.filter((id) => id !== "k2") : ids;
+          expect(placed(landed.order(target.groupId)), label).toEqual(placed(expected));
+          // The other sections keep their order, without the rows that left.
+          for (const section of sections) {
+            if (section === target.groupId) continue;
+            const stayed = new Set(landed.order(section));
+            expect(placed(landed.order(section)), label).toEqual(
+              placed(layout(rows).order(section)).filter((id) => stayed.has(id)),
+            );
+          }
+          // No drop changes a pin or puts a group inside another.
+          expect(after.map((row) => row.pinned)).toEqual(rows.map((row) => row.pinned));
+          drops += 1;
+        }
+      }
+    expect(drops).toBeGreaterThan(100);
+  });
+
+  it("moves a dragged heading's rows to the section together", () => {
+    const { plan, after } = drop(rows, "one/g", "b1", "before");
+    expect(plan).toMatchObject({ kind: "move", sectionId: "two" });
+    expect(plan).not.toHaveProperty("threadGroupId");
+    expect(layout(after).order("two")).toEqual(["g1", "g2", "g3", "b1", "h2", "h3", "b2"]);
+    expect(layout(after).order("one")).not.toContain("g1");
+  });
+
+  it("holds a group's place when its first member is dragged away", () => {
+    const { after } = drop(rows, "g1", "a3", "after");
+    expect(layout(after).order("one")).toEqual("p1 k1 k2 p2 a1 g2 g3 a2 h1 a3 g1".split(" "));
   });
 });

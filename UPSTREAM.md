@@ -2253,7 +2253,8 @@ against its own environment's catalog, so no client needs a primary environment 
 show sections. Catalog writes carry the catalog they were based on, and
 `updateSettings` applies them only while it still matches, so concurrent clients
 never overwrite each other. Environment-local resolution lives entirely in
-`apps/web/src/scient/sections` and added no upstream seams. Scient code lives under
+`apps/web/src/scient/sections` and added no upstream seams. The Sections view draws T3's thread groups through T3's own heading,
+and a thread an agent starts begins in its launcher's section. Scient code lives under
 `apps/web/src/scient/sections`, `apps/web/src/scient/sidebar` and
 `apps/server/src/scient/threadSections`; upstream files carry `SCIENT-FORK`-marked
 mounts. A few bindings change in place in `Sidebar.tsx`, along with the search field's class

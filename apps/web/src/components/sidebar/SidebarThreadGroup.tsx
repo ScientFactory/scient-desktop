@@ -142,7 +142,8 @@ function collapseKey(section: SidebarSection, groupId: string) {
 
 // One outline for each group in each section. `toggled` holds collapse keys.
 function sidebarOutlines(
-  sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>,
+  // SCIENT-FORK: a third entry names the user's section a part of the group lists in.
+  sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[], string?]>,
   toggled: ReadonlySet<string>,
   activeKey: string | null,
   settledThreads: readonly Thread[],
@@ -156,10 +157,14 @@ function sidebarOutlines(
     if (thread.group?.icon && !groupIcons.has(thread.group.id))
       groupIcons.set(thread.group.id, thread.group.icon);
   }
-  for (const [section, threads] of sections) {
+  // SCIENT-FORK:START
+  for (const [section, threads, part] of sections) {
+    // SCIENT-FORK:END
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
-      const id = `group:${section}:${groupId}`;
+      // SCIENT-FORK:START — a group split between the user's sections has a heading in each.
+      const id = `group:${section}:${groupId}${part === undefined ? "" : `:${part}`}`;
+      // SCIENT-FORK:END
       const group = members[0]!.group!;
       const icon = groupIcons.get(groupId);
       const outline = {
@@ -193,7 +198,8 @@ const NO_COLLAPSED_GROUPS: ReadonlyArray<string> = [];
  * sides of a hook call stops the compiler from caching the drag callbacks.
  */
 export function useSidebarOutlines(input: {
-  readonly sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[]]>;
+  // SCIENT-FORK
+  readonly sections: ReadonlyArray<readonly [SidebarSection, readonly Thread[], string?]>;
   readonly routeKey: string | null;
   /** Every thread key the sections list, in order. */
   readonly threadKeys: readonly string[];
@@ -262,6 +268,8 @@ export function SidebarThreadGroup(props: {
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
   tint: ProjectIconColor | undefined;
+  // SCIENT-FORK: the slide of the user's section being dragged, which carries this heading.
+  shiftY?: number | null | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -360,6 +368,14 @@ export function SidebarThreadGroup(props: {
       style={{
         transform: props.contextDrag ? undefined : CSS.Translate.toString(transform),
         transition,
+        // SCIENT-FORK:START
+        ...(props.shiftY == null
+          ? {}
+          : {
+              transform: `translate3d(0, ${props.shiftY}px, 0)`,
+              transition: "transform 160ms ease",
+            }),
+        // SCIENT-FORK:END
         visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
       }}
       // React bubbles events from the portaled menu here; only the heading's own DOM counts.
