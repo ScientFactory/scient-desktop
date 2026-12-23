@@ -348,6 +348,8 @@ export class DocumentPersistenceCoordinator<
   /** A failed save is due again, so its shown error doesn't hold the next write. */
   private savingAgain = false;
   private keepingLocal = false;
+  /** The person's text was kept over the version now the baseline, and the save is still due. */
+  private replacesOther = false;
   /** Replaying a save from an earlier session, which is no one's action now either. */
   private replayingEarlierSave = false;
   /** The last try to keep the person's text didn't work, and another is due. */
@@ -1016,11 +1018,13 @@ export class DocumentPersistenceCoordinator<
     )
       return;
     this.keepingLocal = true;
-    void this.resolveWithLocal(conflict.externalRevision).then((saved) => {
+    const read = this.requestRead({ type: "local", expectedRevision: conflict.externalRevision });
+    void read.then((kept) => {
       this.keepingLocal = false;
       if (this.disposed) return;
-      if (saved) {
-        this.update({ recoverySource: conflict.externalSource, recoveryFromElsewhere: true });
+      if (kept) {
+        this.replacesOther = this.snapshot.draftSource !== this.snapshot.baselineSource;
+        void this.flushNow();
         return;
       }
       // Nothing was replaced. A file that can't be, for now, is said out loud and tried later.
@@ -1221,6 +1225,7 @@ export class DocumentPersistenceCoordinator<
   private update(patch: Partial<DocumentPersistenceSnapshot>): DocumentSourceChange | null {
     const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (this.snapshot.draftSource === this.snapshot.baselineSource) this.replacesOther = false;
     let change: DocumentSourceChange | null = null;
     if (!this.tracking) this.nextChange = null;
     else {
@@ -1280,6 +1285,13 @@ export class DocumentPersistenceCoordinator<
     }
     this.announcing.push(change);
     return change;
+  }
+
+  /** The version the save that just landed replaced, offered back to the person. */
+  private offerReplaced(): Partial<DocumentPersistenceSnapshot> {
+    if (!this.replacesOther) return {};
+    this.replacesOther = false;
+    return { recoverySource: this.snapshot.baselineSource, recoveryFromElsewhere: true };
   }
 
   private publish(): void {
@@ -1486,6 +1498,7 @@ export class DocumentPersistenceCoordinator<
       this.saveFailures = 0;
       this.confirmedBaselineVersion = this.issuedIntents.has(intent) ? intent.editVersion : null;
       this.update({
+        ...this.offerReplaced(),
         baselineSource: intent.source,
         baselineRevision: result.revision,
         confirmedEditVersion: Math.max(this.snapshot.confirmedEditVersion, intent.editVersion),
@@ -1959,11 +1972,13 @@ export class DocumentPersistenceCoordinator<
     }
     const matchesDraft = disk.source === current.draftSource;
     // A refused save wrote nothing: the same text on disk is someone else's, and an undo of it
-    // leaves nothing unsaved.
+    // leaves nothing unsaved, unless an earlier save may have landed.
     const refused = attempted !== null && attempted !== this.mayHaveLanded;
     const matchesAttempt = attempted !== null && !refused && disk.source === attempted.source;
     const matchesBaseline = disk.source === current.baselineSource;
-    const clean = !current.pending || (refused && current.draftSource === current.baselineSource);
+    const clean =
+      !current.pending ||
+      (refused && this.mayHaveLanded === null && current.draftSource === current.baselineSource);
     const failing = this.failingSaveError;
     // Text the person has since moved on from may or may not be on disk, so a merge can't
     // tell their undo from someone else's change.
@@ -1981,6 +1996,7 @@ export class DocumentPersistenceCoordinator<
         this.confirmedBaselineVersion =
           attempted !== null && this.issuedIntents.has(attempted) ? attempted.editVersion : null;
       this.update({
+        ...(matchesBaseline ? {} : this.offerReplaced()),
         baselineSource: disk.source,
         baselineRevision: disk.revision,
         ...(adopt ? { draftSource: disk.source } : {}),

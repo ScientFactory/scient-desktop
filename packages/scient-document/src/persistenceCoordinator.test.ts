@@ -849,7 +849,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     ],
     ["changed nothing, so an undo merges", ["unchanged"], "a=1\nb=9\n", "a=1\nb=1\n", "a=1\nb=9\n"],
     [
-      "may have landed before a try that changed nothing",
+      "may have landed, before another that changed nothing",
       ["lost", "unchanged"],
       "a=2\nb=9\n",
       "a=1\nb=1\n",
@@ -864,7 +864,11 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
     for (const failure of failures) h.write.mockRejectedValueOnce(failure);
     h.coordinator.change("a=2\nb=1\n");
-    await vi.advanceTimersByTimeAsync(failures.length === 1 ? debounceMs : 400);
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    if (failures.length > 1) {
+      h.coordinator.change("a=3\nb=1\n");
+      await vi.advanceTimersByTimeAsync(400);
+    }
     expect(h.write).toHaveBeenCalledTimes(failures.length);
     h.setDisk(theirs);
     h.coordinator.change(next);
@@ -902,6 +906,41 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(h.disk().source).toBe("a=3\nb=9\n");
     expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+  });
+
+  it.each([
+    ["the version", false],
+    ["the newest of two versions", true],
+  ])("offers back %s that a save replaced after failing for long", async (_, again) => {
+    installSaveClock();
+    let full = false;
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      reconcile: () => null,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "transient"),
+    });
+    const save = h.write.getMockImplementation()!;
+    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+    h.setDisk("b=8\n");
+    h.read.mockImplementationOnce(async () => {
+      full = true;
+      return h.disk();
+    });
+    h.coordinator.change("a=2\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    if (again) {
+      h.setDisk("b=9\n");
+      h.coordinator.change("a=3\n");
+    }
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.coordinator.getSnapshot()).toMatchObject({ error: "full", recoverySource: null });
+    full = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.disk().source).toBe(again ? "a=3\n" : "a=2\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      recoverySource: again ? "b=9\n" : "b=8\n",
+    });
   });
 
   async function waitingToRetry() {
