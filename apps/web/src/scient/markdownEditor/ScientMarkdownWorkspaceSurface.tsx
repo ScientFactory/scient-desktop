@@ -13,8 +13,6 @@ import {
 
 import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
-import { registerRenameParticipant } from "~/scient/markdownEditor/persistence/renameOpenDocument";
-import { editorCompositions } from "../editorFlush/editorComposition";
 import { Button } from "~/components/ui/button";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import type { FileCitation, LocalApi } from "@t3tools/contracts";
@@ -54,6 +52,7 @@ import { showScientMarkdownTableContextMenu } from "./tableContextMenu";
 import { ScientMarkdownControls } from "./ui/ScientMarkdownControls";
 import { ScientMarkdownFooter } from "./ui/ScientMarkdownFooter";
 import { useDocumentShortcuts } from "./useDocumentShortcuts";
+import { useEditorPresentation } from "./useEditorPresentation";
 import { useFinalUnmount } from "./useFinalUnmount";
 import {
   documentIdentity,
@@ -73,19 +72,14 @@ import {
 } from "./host/renderedHistory";
 import { createRichCatchUp, type RichCatchUp } from "./host/richCatchUp";
 import { registerRichExternalProjection } from "./host/richExternalProjection";
-import {
-  registerRenderedEditor,
-  uploadedImagePlacement,
-  type UploadedImagePlacement,
-} from "./host/uploadedImagePlacement";
+import { uploadedImagePlacement, type UploadedImagePlacement } from "./host/uploadedImagePlacement";
+import { useOpenEditorRegistration } from "./host/useOpenEditorRegistration";
 import { richViewParticipant } from "./host/richViewParticipant";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { markdownQuote } from "../annotations/quoteFormat";
 import type { LibraryCitationCandidate } from "../sources/libraryCitations";
 import type { ScientMarkdownCitationOpenRequest } from "./prosemirror/citationOpenRequest";
 import { useFormattingRowVisible } from "../writing/formattingRowPreference";
-
-const EMPTY_LIBRARY_CITATIONS: ReadonlyArray<LibraryCitationCandidate> = [];
 
 /** Opens one of the editor's menus as a native menu; null without the desktop bridge. */
 async function showNativeMenu<A, R>(
@@ -237,8 +231,6 @@ function ScientMarkdownWorkspaceSurfaceOwner(
   useLayoutEffect(() => {
     bindingsRef.current = props;
   });
-  const previousThemeRef = useRef(props.resolvedTheme);
-  const previousWorkspaceResourceIndexKeyRef = useRef(props.workspaceResourceIndexKey);
 
   const [chromeExpanded, setChromeExpanded] = useFormattingRowVisible();
   const [pendingEditorOwner] = useState(() => ({}));
@@ -510,10 +502,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
         }
       : null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the loaded Library to the imperative editor controller
-  useLayoutEffect(() => {
-    controller.setLibraryCitations(props.libraryCitations ?? EMPTY_LIBRARY_CITATIONS);
-  }, [controller, props.libraryCitations]);
+  useEditorPresentation(controller, props);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an external-projection handler on the persistence lease until unmount
   useLayoutEffect(
@@ -556,52 +545,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       unsubscribe();
     };
   }, [controller, props.viewBinding, editable, readShownVersion, recordShownVersion]);
-
-  // A lost upload of this document, even one from a closed view, can go in here.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists this editor under its document until unmount
-  useEffect(
-    () => registerRenderedEditor(documentIdentity(props.persistence), controller),
-    [controller, props.persistence],
-  );
-
-  // An in-place rename waits while an input method is composing here.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this document as a rename participant until unmount
-  useEffect(
-    () =>
-      registerRenameParticipant(documentIdentity(props.persistence), {
-        readyToMove: () => !controller.isComposing(),
-      }),
-    [controller, props.persistence],
-  );
-  // A folder flush names this file while an input method is composing here.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this editor's composition state with the editorCompositions registry until unmount
-  useEffect(
-    () =>
-      editorCompositions.register(
-        () => props.persistence.target,
-        () => controller.isComposing(),
-      ),
-    [controller, props.persistence],
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the aria label onto the editor controller's DOM surface
-  useEffect(() => controller.setAriaLabel(props.ariaLabel), [controller, props.ariaLabel]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the editor controller's appearance presentation when the resolved theme changes
-  useEffect(() => {
-    if (previousThemeRef.current !== props.resolvedTheme) {
-      previousThemeRef.current = props.resolvedTheme;
-      controller.refreshExternalPresentation("appearance");
-    }
-  }, [controller, props.resolvedTheme]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the editor controller's external presentation when the workspace resource index changes
-  useEffect(() => {
-    if (previousWorkspaceResourceIndexKeyRef.current !== props.workspaceResourceIndexKey) {
-      previousWorkspaceResourceIndexKeyRef.current = props.workspaceResourceIndexKey;
-      controller.refreshExternalPresentation("workspace");
-    }
-  }, [controller, props.workspaceResourceIndexKey]);
+  useOpenEditorRegistration(controller, props.persistence);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the persistence lease and releases the pending-input claim on cleanup
   useLayoutEffect(() => {
