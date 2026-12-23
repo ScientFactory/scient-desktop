@@ -636,11 +636,6 @@ describe("CI workflow decisions", () => {
         "Install missing Chromium system dependencies",
       );
     }
-    expect(
-      (workflow.jobs.test_web!.steps! as Array<Step>).find(
-        (step) => step.name === "Test scientific editor performance",
-      )!.env,
-    ).toEqual({ SCIENT_MARKDOWN_PERF_STRICT: "1" });
     expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
   });
 

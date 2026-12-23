@@ -37,6 +37,18 @@ function percentile(values: ReadonlyArray<number>, quantile: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * quantile))] ?? 0;
 }
 
+/**
+ * The median catches slower code on any machine. The p95 of so few samples is the second or third
+ * slowest, so two pauses on a shared CI runner decide it: its target holds only on an idle machine.
+ */
+function expectTyping(
+  samples: ReadonlyArray<number>,
+  budget: { readonly medianMs: number; readonly p95Ms: number },
+): void {
+  expect(percentile(samples, 0.5)).toBeLessThan(budget.medianMs);
+  expect(percentile(samples, 0.95)).toBeLessThan(budget.p95Ms * (strictQualification ? 1 : 4));
+}
+
 it("keeps a 100 KiB source-preserving document responsive", async ({ bench }) => {
   using cleanup = new DisposableStack();
   const source = representativeDocument(100 * 1024);
@@ -84,9 +96,8 @@ it("keeps a 100 KiB source-preserving document responsive", async ({ bench }) =>
   console.info("SCIENT_MARKDOWN_PERFORMANCE", JSON.stringify(result));
   expect(result.constructMs).toBeLessThan(1_500);
   expect(result.mountMs).toBeLessThan(3_000);
-  // CI's hosted runners take 16-25 ms per toggle; twice that still catches a real regression.
-  expect(result.toggleAverageMs).toBeLessThan(strictQualification ? 16 : 48);
-  expect(result.typingP95Ms).toBeLessThan(strictQualification ? 16 : 64);
+  expect(result.toggleAverageMs).toBeLessThan(16);
+  expectTyping(typing.latency.samples!, { medianMs: 8, p95Ms: 16 });
 });
 
 it("keeps 500 KiB source projection within the extended typing budget", async ({ bench }) => {
@@ -110,7 +121,7 @@ it("keeps 500 KiB source projection within the extended typing budget", async ({
     "SCIENT_MARKDOWN_LARGE_PERFORMANCE",
     JSON.stringify({ bytes: new TextEncoder().encode(source).byteLength, typingP95Ms }),
   );
-  expect(typingP95Ms).toBeLessThan(strictQualification ? 32 : 128);
+  expectTyping(result.latency.samples!, { medianMs: 16, p95Ms: 32 });
 });
 
 it.for(["table", "references"])(
@@ -133,7 +144,7 @@ it.for(["table", "references"])(
       session.applyTransaction(session.state.tr.insertText("x", position!, position!), "user");
     }).run({ time: 0, iterations: 30, warmup: false, retainSamples: true });
     expect(result.latency.samples).toHaveLength(30);
-    expect(percentile(result.latency.samples!, 0.95)).toBeLessThan(strictQualification ? 16 : 64);
+    expectTyping(result.latency.samples!, { medianMs: 8, p95Ms: 16 });
   },
 );
 
@@ -208,6 +219,6 @@ it.for([100, 500])(
       "SCIENT_MARKDOWN_PRESENTATION_PERFORMANCE",
       JSON.stringify({ kibibytes, ...result }),
     );
-    expect(result.typingP95Ms).toBeLessThan(strictQualification ? 8 : 32);
+    expectTyping(typing.latency.samples!, { medianMs: 8, p95Ms: 8 });
   },
 );

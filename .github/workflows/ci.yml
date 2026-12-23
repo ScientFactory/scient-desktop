@@ -674,8 +674,6 @@ jobs:
 
       - name: Test scientific editor performance
         if: ${{ !cancelled() && steps.browser.outcome == 'success' && matrix.shard == strategy.job-total }}
-        env:
-          SCIENT_MARKDOWN_PERF_STRICT: "1"
         run: vp run --filter @t3tools/web test:performance
 
       - name: Clear what the performance checks cached
