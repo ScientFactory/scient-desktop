@@ -324,7 +324,7 @@ describe("Rendered undo and redo through the document's history", () => {
   });
 
   it.each([
-    { moment: "the document takes it", when: () => true },
+    { moment: "the document takes it", when: (_shown: string, taken: string) => taken === "one\n" },
     { moment: "Rendered shows it", when: (shown: string) => shown === "one\n" },
   ])("takes a step once, throwing nothing, when an observer edits as $moment", async ({ when }) => {
     await using fixture = createFixture();
@@ -334,9 +334,9 @@ describe("Rendered undo and redo through the document's history", () => {
     // A snapshot the view publishes during the step makes an edit of its own.
     let armed = true;
     const stopObserving = t.controller.subscribe(() => {
-      if (!armed || !when(t.shown())) return;
+      const { draftSource, editVersion } = t.lease.getSnapshot();
+      if (!armed || !when(t.shown(), draftSource)) return;
       armed = false;
-      const { editVersion } = t.lease.getSnapshot();
       t.lease.applyEdit({
         basedOnVersion: editVersion,
         patches: [{ start: 0, end: 0, replacement: "Z" }],
