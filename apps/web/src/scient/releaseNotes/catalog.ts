@@ -9,6 +9,52 @@ import type { ScientReleaseNote } from "./model";
  */
 export const SCIENT_RELEASE_NOTES = [
   {
+    version: "0.6.44",
+    publishedAt: "2026-12-23",
+    format: "paragraphs",
+    headline: "Work across projects from one chat",
+    highlights: [
+      {
+        id: "library-0644",
+        title: "Search your whole Library",
+        description:
+          "Ask your agent to find papers across My Library and add the ones you choose to another project. For example, while working on a literature review, you can ask it to add three papers to your thesis without leaving the conversation.\n\nIf your thesis folder sits inside a larger research project, its papers also appear in that project’s Library. Each project keeps its own citation keys, notes and bibliography.",
+      },
+      {
+        id: "favorites-0644",
+        title: "Keep favorite conversations close",
+        description:
+          "Star a conversation, then choose Favorites in the project picker to see starred chats from all your projects. Even older, settled chats are easy to find. Favorites stay on this device.",
+      },
+      {
+        id: "university-0644",
+        title: "Get back into journal articles",
+        description:
+          "Choose which browser profiles use your university access. If your session expires and automatic sign-in is set up, Scient can sign you back in and reload the article you were opening.",
+      },
+      {
+        id: "files-0644",
+        title: "Open files without losing your place",
+        description:
+          "In Settings → Chat, choose whether file links open in the side panel or in a dialog over your conversation. On desktop, right-click a file link and choose Copy file to paste the file itself into another app.",
+      },
+      {
+        id: "claude-0644",
+        title: "Change direction while Claude works",
+        description:
+          "Use Steer to give Claude new instructions while a command or another agent is running. Claude can move that work into the background and read your message sooner. Background agents can also ask for approval after Claude has replied.",
+      },
+      {
+        id: "conversations-0644",
+        title: "Pick up long conversations faster",
+        description:
+          "Long chats open faster and take less time to stop or hand off to another agent. When you move a conversation to another folder, the agent resumes work there.",
+      },
+    ],
+    alsoIncluded:
+      "Better Hebrew text selection in PDFs, right-to-left paragraphs in Word previews, more accurate text extraction from attachments, voice model search by language and more reliable connections on Mac when Wi-Fi interrupts server lookups.",
+  },
+  {
     version: "0.6.43",
     publishedAt: "2026-12-20",
     format: "paragraphs",
