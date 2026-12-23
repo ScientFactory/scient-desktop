@@ -689,31 +689,44 @@ unchanged; only the upstream differs. `forward` hands a local record's exchange 
 `LocalConnectorProcesses` instead of `fetch`, which serves the program as
 Streamable HTTP:
 
-- One process per proxy session: `initialize` without a session starts a process
-  and returns its session id, which the proxy maps to the agent's own id as for any
-  vendor session. A stdio server serves one client, so sessions are never shared.
+- Each agent gets a private session. The first `initialize` starts a program
+  immediately. The proxy binds its id to the provider session as it does for
+  hosted connectors. The host keeps the original handshake in memory for as
+  long as the session exists, up to the proxy's limit of 4,096 bindings.
 - A request's response goes to the POST that carried it, as SSE. Other server
   messages go to the oldest open POST stream, else the GET stream, else a backlog of
   100 replayed to the next GET. Non-JSON stdout lines are dropped; a line over 32 MiB
-  stops the session.
+  stops the program.
 - An agent that lists its tools again on `notifications/tools/list_changed` (by
   `clientInfo`: Claude Code, OpenCode, and Codex 0.174 or later, whose
   `mcp_tool_list_changed` feature Scient turns on for threads with connectors) waits at most 4 s
   for the program's own answer to `initialize` or `tools/list`, counted from its
-  request; resolving keys and preparing a website sign-in before the program starts
-  are not bounded. Scient then answers for it (a tools-only handshake, an empty
-  list), holds the agent's other messages until the program accepts the handshake,
-  and sends `list_changed` once it answers; a late tool list is kept for the agent's
-  next `tools/list`. Every other agent, including Test, waits as before.
-- `DELETE`, a crash, 30 minutes without requests (swept every minute), Remove, Turn
-  off, Restart (`extensions.connectors.update` with `restart: true`) and shutdown stop
-  the process tree (Scient's `DuplexProcess`). Pending requests are answered with a
-  JSON-RPC error; later requests on that session get 404, so the agent starts a
-  new one. At most 8 sessions per connector and 32 in all; the least recently used
-  idle one is stopped to make room.
+  request. Preparing keys and sign-in before launch has a separate 30-second
+  deadline. If discovery takes too long, Scient gives a tools-only handshake
+  and an empty list. It holds the agent's other messages until the program
+  accepts the handshake and sends `list_changed` once it answers. A late tool
+  list is kept for the agent's next `tools/list`. The program can negotiate an
+  older supported MCP version on stdio. Every other agent, including Test, waits for the real handshake.
+- Restart, setup changes, a crash or 30 minutes without requests (swept every
+  minute) stop the process tree. Up to 8 processes per connector and 32 total
+  can run. The host stops the least recently used idle process to make room.
+  After idle or eviction, the first tool result includes a warning that the
+  previous program's in-memory state was lost. Clients that ignore server
+  notifications still see it.
+- The next request in that session starts one new process, even when several
+  calls arrive together. Scient resolves the current setup and replays
+  `initialize` and the agent's `notifications/initialized` before sending calls.
+  A program has 30 seconds to answer `initialize`, including on replay. If it
+  fails, waiting requests get the reason and the next request tries again.
+- When a process stops during a call, Scient reports that the outcome is unknown
+  so the agent can check whether the action took effect. It never repeats that
+  call. Aborting a POST cancels outstanding requests in the program with
+  `notifications/cancelled` and drops calls still waiting for startup.
+- `DELETE`, Remove, Turn off and loss of a grant end the affected sessions.
+  Shutdown closes all remaining sessions and their process trees.
 - A failure to start or a crash is recorded as `lastError` with the program's last
   stderr line, key values removed; the first successful answer clears it.
-  `ConnectorSummary.local.running` counts live sessions and the change feed
+  `ConnectorSummary.local.running` counts running processes and the change feed
   advances when one starts or stops.
 
 **Every local connector is a folder with an MCP Bundle `manifest.json`**
@@ -762,7 +775,10 @@ resolves through `AccountsService.resolveBound` with the `local-connector` consu
 (no site; Off switches and the account's project scope apply against the thread's
 project; uses appear in Accounts activity). Values reach the program only through its
 environment: a manifest that puts a key in `args` is refused at Add. Every nonempty
-value joins the proxy's redaction set. Removing a connector keeps its
+value joins the proxy's redaction set. After an Accounts change, each process
+checks its own keys against its project's current access on the next request.
+A changed value replaces that process. A removed key starts the setup answerer,
+which stays available across follow-up requests. Removing a connector keeps its
 Accounts keys.
 
 **Needs setup.** A missing required answer or key (or a linked key Accounts refuses)
@@ -773,8 +789,8 @@ on Scient's Node) instead of the program: it lists the manifest's declared tools
 and answers every call with what is missing and to call `scient_connector_setup`.
 `extensions.connectors.update` with `localSetup` (the page's Edit setup) and the
 agent tool `scient_connector_setup` save answers and keys and restart the
-connector: the setup answerer stops, so the agent's next request gets 404 and a new
-session reaches the program. `scient_connector_setup` saves plain answers the agent
+connector. The agent's next request in the same session reaches the newly
+configured program. `scient_connector_setup` saves plain answers the agent
 collected in chat; each missing key goes through `scient_account_add`'s private
 secret card, or links a matching saved key without one; `replaceKeys` asks again for
 a key the program rejected.
@@ -941,7 +957,7 @@ the session files are deleted. A university's own sign-in service stays in the b
 5. Retry only the calls that reported expiry, once.
 
 A call cut off by the swap returns an "outcome unknown" error and is never replayed. If the
-session ends while it waits (the agent closes it, the program exits, the sign-in is revoked), no
+old process stops while it waits (the agent closes it, the program exits, the sign-in is revoked), no
 new process starts. When the
 site needs the person, the agent is told to sign in, and the connector shows Needs sign-in with a
 Sign in button.
