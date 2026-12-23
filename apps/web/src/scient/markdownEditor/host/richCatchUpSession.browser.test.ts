@@ -78,6 +78,8 @@ function setup() {
   const resumeExternalUpdates = vi.fn();
   const lease = {
     getSnapshot: () => snapshot,
+    // This document moves by setting its text, so no exact change is on record.
+    getChangesSince: () => null,
     resumeExternalUpdates,
   } as unknown as MarkdownPersistenceLease;
   let shownVersion = 0;

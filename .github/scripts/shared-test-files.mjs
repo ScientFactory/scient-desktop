@@ -35,10 +35,6 @@ export const NEEDS_OWN_PROCESS = new Map([
     "the workflow runtime puts its API on the global object",
   ],
   ["apps/web/src/scient/annotations/pdfRegionGeometry.test.ts", LOADS_PDFJS],
-  [
-    "apps/web/src/scient/markdownEditor/host/sharedHistoryLease.test.ts",
-    "it fills the editor registry that every copy of the module shares",
-  ],
   ["apps/web/src/scient/pdf/pdfEditor.test.ts", LOADS_PDFJS],
   ["apps/web/src/scient/sources/sourceTextReveal.test.ts", LOADS_PDFJS],
 ]);

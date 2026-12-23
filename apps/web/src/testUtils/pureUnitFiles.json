@@ -520,7 +520,6 @@
   "src/scient/markdownEditor/host/sourceViewMemory.test.ts",
   "src/scient/markdownEditor/host/viewCatchUp.test.ts",
   "src/scient/markdownEditor/markdownCitation.test.ts",
-  "src/scient/markdownEditor/markdownDocumentPaths.test.ts",
   "src/scient/markdownEditor/markdownImageSource.test.ts",
   "src/scient/markdownEditor/persistence/documentFailureReason.test.ts",
   "src/scient/markdownEditor/persistence/markdownReadSnapshot.test.ts",

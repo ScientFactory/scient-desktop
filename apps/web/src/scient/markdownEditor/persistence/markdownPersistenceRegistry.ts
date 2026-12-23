@@ -1504,7 +1504,8 @@ if (!adopted.current)
 /** HMR and view remounts keep the same owner and the same scheduled transport lane. */
 export const markdownPersistenceRegistry = adopted.registry;
 /**
- * False only after a hot reload that left an older registry in charge. Formats
- * that registry would merge as Markdown stay read-only until the window reloads.
+ * False only after a hot reload that left an older registry in charge. Until the
+ * window reloads, formats that registry would merge as Markdown stay read-only
+ * and Markdown shows its source.
  */
 export const documentSessionIsCurrent = adopted.current;
