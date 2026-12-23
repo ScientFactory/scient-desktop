@@ -2233,6 +2233,7 @@ const decodeSubagentThreadIds = Schema.decodeUnknownEffect(
 
 const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   ...PullRequestThread.fields,
+  githubRuns: fields.githubRuns, // SCIENT-FORK
   handoff: fields.handoff,
   activeProviderThreadId: fields.activeProviderThreadId,
   delegatedFrom: fields.delegatedFrom,
@@ -2773,6 +2774,7 @@ export function threadShellFromProjection(
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
     pullRequests: projection.thread.pullRequests,
+    githubRuns: projection.thread.githubRuns, // SCIENT-FORK
   });
   const runningSubagentCount = deriveRunningSubagentCount({
     latestRun,
@@ -14536,6 +14538,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     activeProviderThreadId: thread.activeProviderThreadId,
                     hasActiveRun: false,
                     pullRequests: thread.pullRequests,
+                    githubRuns: thread.githubRuns, // SCIENT-FORK
                   }),
                 } satisfies ProjectionSettlementCandidate;
               }),
@@ -14782,6 +14785,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             activeProviderThreadId: thread.activeProviderThreadId,
             hasActiveRun: row.active_run_id !== null,
             pullRequests: thread.pullRequests,
+            githubRuns: thread.githubRuns, // SCIENT-FORK
           }),
         ];
         const runningSubagentCount = deriveRunningSubagentCount({
@@ -15074,7 +15078,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         SELECT w.thread_id FROM orchestration_v2_projection_threads w
           INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
         WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
-          AND CASE WHEN (CASE WHEN json_valid(w.payload_json)
+          AND CASE WHEN (CASE WHEN json_valid(w.payload_json) THEN json_type(w.payload_json, '$.githubRuns[0]') END) IS NOT NULL THEN 1
+            WHEN (CASE WHEN json_valid(w.payload_json)
               THEN json_type(w.payload_json, '$.pullRequests[0]') END) IS NOT NULL
             THEN EXISTS (
               SELECT 1 FROM json_each(w.payload_json, '$.pullRequests') link

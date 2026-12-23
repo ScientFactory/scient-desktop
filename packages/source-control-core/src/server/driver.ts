@@ -81,6 +81,18 @@ export interface SourceControlDriverInstance {
   readonly starRepository?: (host: string, repository: string) => Effect.Effect<boolean>;
   // SCIENT-FORK:START — Scient connectors borrow Source Control's credential.
   readonly credential?: SourceControlCredentials;
+  readonly workflowRun?: (
+    repository: string,
+    runId: number,
+  ) => Effect.Effect<
+    {
+      readonly status: string;
+      readonly conclusion: string | null;
+      readonly attempt: number;
+      readonly headSha: string;
+    },
+    "unavailable" | "retry" | "limited"
+  >;
   // SCIENT-FORK:END
   /**
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the

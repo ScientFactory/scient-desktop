@@ -108,6 +108,7 @@ const helperFields = {
   forkLineage: "reset",
   launchedFrom: "reset",
   workflowRun: "reset",
+  githubRuns: "reset",
   group: "reset",
   movedSubagentBranches: "reset",
 } as const satisfies Record<keyof OrchestrationV2AppThread, "inherited" | "reset" | "set">;

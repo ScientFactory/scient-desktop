@@ -678,6 +678,14 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+// SCIENT-FORK:START — a distinct registration survives retries of the same workflow.
+export const GithubRunWatch = Schema.Struct({
+  url: TrimmedNonEmptyString,
+  watch: Schema.Struct({ id: Schema.String, waitingAttempt: Schema.optional(PositiveInt) }),
+});
+export type GithubRunWatch = typeof GithubRunWatch.Type;
+// SCIENT-FORK:END
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -693,6 +701,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
+  githubRuns: Schema.optional(Schema.Array(GithubRunWatch)), // SCIENT-FORK
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
@@ -4581,6 +4590,27 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     projectId: ProjectId,
   }),
+  // SCIENT-FORK:START — only the server may report an Actions result.
+  Schema.Struct({
+    type: Schema.Literal("thread.github-run.watch"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    url: TrimmedNonEmptyString,
+    action: Schema.Union([
+      Schema.Literals(["start", "stop"]),
+      Schema.Struct({
+        expected: GithubRunWatch.fields.watch,
+        next: Schema.NullOr(GithubRunWatch.fields.watch),
+        wake: Schema.optional(
+          Schema.Struct({
+            text: Schema.String,
+            notification: OrchestrationV2Notification,
+          }),
+        ),
+      }),
+    ]),
+  }),
+  // SCIENT-FORK:END
   /**
    * After a push, the thread's watches forget whether their checks were running, since the push
    * can start new ones. Applied to the watches as they are then, so no earlier read overwrites them.

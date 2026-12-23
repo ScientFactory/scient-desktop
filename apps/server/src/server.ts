@@ -13,6 +13,7 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as GithubRunWatch from "./orchestration-v2/GithubRunWatch.ts"; // SCIENT-FORK
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -940,6 +941,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   // SCIENT-FORK:END
   DelegatedTaskAnalytics.layer,
+  GithubRunWatch.layer.pipe(
+    Layer.provide(layerPersistence),
+    Layer.provide(layerSourceControlProviderRegistry),
+  ), // SCIENT-FORK
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;

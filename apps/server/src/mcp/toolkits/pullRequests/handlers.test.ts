@@ -365,6 +365,26 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
 });
 
 it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
+  // SCIENT-FORK:START — uses this toolkit's private thread and access harness.
+  it.effect("watches a standalone Actions run without linking a PR", () =>
+    Effect.gen(function* () {
+      const { call, commands } = yield* makeHarness();
+      const url = "https://github.com/org/repo/actions/runs/51310046789";
+      expect(yield* call("watch_workflow_run", { url: url + "/job/123" })).toEqual({
+        url,
+        watching: true,
+      });
+      expect(yield* call("unwatch_workflow_run", { url })).toEqual({ url, watching: false });
+      yield* call("watch_workflow_run", { url: "https://github.com/org/repo/pull/99" }).pipe(
+        Effect.flip,
+      );
+      expect(yield* Ref.get(commands)).toMatchObject([
+        { type: "thread.github-run.watch", threadId: THREAD_ID, action: "start", url },
+        { type: "thread.github-run.watch", threadId: THREAD_ID, action: "stop", url },
+      ]);
+    }),
+  );
+  // SCIENT-FORK:END
   describe("pull request toolkit handlers", () => {
     it.effect("refuses a credential without the pull-requests capability", () =>
       Effect.gen(function* () {
