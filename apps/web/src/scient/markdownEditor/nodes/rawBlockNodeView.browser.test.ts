@@ -189,6 +189,24 @@ describe("raw Markdown source islands", () => {
     editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
     expect(state().doc.firstChild?.attrs.source).toBe("[shared]: ./updated.md");
 
+    // regression: a focused field kept its old text and wrote it over a change from outside.
+    const outsideChange = (next: string) => {
+      dispatch(state().tr.setNodeAttribute(0, "source", next));
+      nodeView.update?.(state().doc.firstChild!, [], null as never);
+    };
+    editor.focus();
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+    outsideChange("[shared]: ./moved/updated.md");
+    editor.setRangeText("#a", editor.selectionStart, editor.selectionEnd, "end");
+    editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    expect(state().doc.firstChild?.attrs.source).toBe("[shared]: ./moved/updated.md#a");
+    editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    editor.setRangeText("ש", editor.selectionStart, editor.selectionEnd, "end");
+    outsideChange("[shared]: ./again/updated.md#a");
+    expect(editor.value).toBe("[shared]: ./moved/updated.md#aש");
+    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    expect(state().doc.firstChild?.attrs.source).toBe("[shared]: ./again/updated.md#aש");
+
     editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
     expect(state().selection).not.toBeInstanceOf(NodeSelection);
     expect(editor.hidden).toBe(false);
