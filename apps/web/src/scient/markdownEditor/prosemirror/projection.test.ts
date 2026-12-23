@@ -214,6 +214,35 @@ describe("Scient ProseMirror projection", () => {
     expect(state.session.draftSource.endsWith("\n\nFollowing  bytes.\n")).toBe(true);
   });
 
+  // regression: the outer item of `- - [ ] task` got the checkbox.
+  it("gives a checkbox only to the item whose first paragraph has the task marker", () => {
+    const itemsOf = (session: ScientProseMirrorSession) => {
+      const items: { position: number; taskChecked: unknown }[] = [];
+      session.state.doc.descendants((node, position) => {
+        if (node.type.name === "list_item")
+          items.push({ position, taskChecked: node.attrs.taskChecked });
+      });
+      return items;
+    };
+    const state = new ScientProseMirrorSession({ source: "- - [ ] task\n", revision: "r" });
+    const [outer, inner] = itemsOf(state);
+    expect([outer!.taskChecked, inner!.taskChecked]).toEqual([null, false]);
+    state.applyTransaction(
+      state.state.tr.setNodeMarkup(inner!.position, undefined, { taskChecked: true }),
+      "user",
+    );
+    expect(state.session.draftSource).toBe("- - [x] task\n");
+
+    for (const source of [
+      "- > [ ] quoted\n",
+      "- # [ ] heading\n",
+      "- ```\n  a\n  ```\n\n  [ ] later\n",
+    ])
+      expect(
+        itemsOf(new ScientProseMirrorSession({ source, revision: "r" }))[0]!.taskChecked,
+      ).toBeNull();
+  });
+
   it("projects citations and footnotes as rich references with editable source", () => {
     const source = [
       "Evidence [@smith2020, pp. 2-3] and note[^lab].",
