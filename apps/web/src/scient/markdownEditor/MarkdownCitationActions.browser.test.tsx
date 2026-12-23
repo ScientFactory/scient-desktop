@@ -169,7 +169,8 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     ).not.toBeNull();
     expect(_fixture.host.querySelectorAll("[data-file-citation-chip]")).toHaveLength(1);
     expect(expandComposerCitationsForProvider(value)).toContain('"text": "selected"');
-    expect(_fixture.controller.createSaveIntent()).toBeNull();
+    const { draftSource, baselineSource } = _fixture.controller.session.session;
+    expect(draftSource).toBe(baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
     const addToChat = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.firstChild?.textContent?.trim() === "Add to chat",
@@ -298,7 +299,8 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
       path: "notes.md",
       text: "one",
     });
-    expect(_fixture.controller.createSaveIntent()).toBeNull();
+    const { draftSource, baselineSource } = _fixture.controller.session.session;
+    expect(draftSource).toBe(baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 });

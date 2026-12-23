@@ -1,4 +1,3 @@
-import { beginMarkdownSave, type MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { splitBlock } from "prosemirror-commands";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -17,19 +16,17 @@ describe("ScientProseMirrorSession", () => {
     });
 
     expect(session.session.draftSource).toBe(source);
-    expect(session.createSaveIntent()).toBeNull();
     expect(onUserSourceChange).not.toHaveBeenCalled();
     expect(session.state.doc.firstChild?.textContent).toBe("Title");
     session.applyTransaction(session.state.tr.insertText("Updated ", 1), "user");
 
     const expected = "\uFEFF# Updated Title\r\n\r\nBody\r\n";
     expect(session.session.draftSource).toBe(expected);
-    expect(session.createSaveIntent()?.source).toBe(expected);
+    expect(session.session.baselineSource).toBe(source);
     const reopened = new ScientProseMirrorSession({ source: expected, revision: "sha256:after" });
     expect(reopened.state.doc.firstChild?.type.name).toBe("heading");
     expect(reopened.state.doc.firstChild?.textContent).toBe("Updated Title");
     expect(reopened.session.draftSource).toBe(expected);
-    expect(reopened.createSaveIntent()).toBeNull();
   });
 
   it("projects a restored draft while retaining the authoritative CAS baseline", () => {
@@ -40,14 +37,15 @@ describe("ScientProseMirrorSession", () => {
     });
 
     expect(session.state.doc.textContent).toBe("Local draft");
-    expect(session.createSaveIntent()).toMatchObject({
-      source: "Local draft\n",
-      expectedRevision: "sha256:disk",
+    expect(session.session).toMatchObject({
+      draftSource: "Local draft\n",
+      baselineSource: "Disk\n",
+      baselineRevision: "sha256:disk",
       editVersion: 1,
     });
   });
 
-  it("ignores non-user document transactions for save intent", () => {
+  it("does not report non-user document transactions as edits", () => {
     const onUserSourceChange = vi.fn();
     const session = new ScientProseMirrorSession({
       source: "Paragraph\n",
@@ -60,7 +58,7 @@ describe("ScientProseMirrorSession", () => {
     expect(session.session.editVersion).toBe(0);
   });
 
-  it("emits a revision-bound intent for a user-authored transaction", () => {
+  it("reports a user-authored transaction with its exact patch", () => {
     const onUserSourceChange = vi.fn();
     const session = new ScientProseMirrorSession({
       source: "Paragraph\n",
@@ -70,55 +68,13 @@ describe("ScientProseMirrorSession", () => {
     session.applyTransaction(session.state.tr.insertText("Edited ", 1, 1), "user");
 
     expect(onUserSourceChange).toHaveBeenCalledOnce();
-    expect(onUserSourceChange).toHaveBeenCalledWith(
-      "Edited Paragraph\n",
-      expect.objectContaining({
-        source: "Edited Paragraph\n",
-        expectedRevision: "sha256:before",
-        editVersion: 1,
-      }),
-      {
-        basedOnSource: "Paragraph\n",
-        patches: [{ start: 0, end: 0, replacement: "Edited " }],
-        historyIntent: null,
-        addToHistory: true,
-      },
-    );
-  });
-
-  it("retains a dirty local document when an external agent edit conflicts", () => {
-    const session = new ScientProseMirrorSession({
-      source: "Before\n",
-      revision: "sha256:before",
+    expect(onUserSourceChange).toHaveBeenCalledWith("Edited Paragraph\n", expect.anything(), {
+      basedOnSource: "Paragraph\n",
+      patches: [{ start: 0, end: 0, replacement: "Edited " }],
+      historyIntent: null,
+      addToHistory: true,
     });
-    session.applyTransaction(session.state.tr.insertText("Local ", 1, 1), "user");
-
-    expect(session.receiveExternalSource({ source: "Agent\n", revision: "sha256:agent" })).toBe(
-      "conflict",
-    );
-    expect(session.state.doc.textContent).toBe("Local Before");
-    expect(session.session.conflict).toEqual({
-      externalSource: "Agent\n",
-      externalRevision: "sha256:agent",
-    });
-  });
-
-  it("resolves an external conflict explicitly with disk or local source", () => {
-    const disk = new ScientProseMirrorSession({ source: "Before\n", revision: "r0" });
-    disk.applyTransaction(disk.state.tr.insertText("Local ", 1, 1), "user");
-    disk.receiveExternalSource({ source: "Agent\n", revision: "r-agent" });
-    disk.resolveExternalConflict("disk");
-    expect(disk.state.doc.textContent).toBe("Agent");
-    expect(disk.session.draftSource).toBe("Agent\n");
-    expect(disk.session.baselineRevision).toBe("r-agent");
-
-    const local = new ScientProseMirrorSession({ source: "Before\n", revision: "r0" });
-    local.applyTransaction(local.state.tr.insertText("Local ", 1, 1), "user");
-    local.receiveExternalSource({ source: "Agent\n", revision: "r-agent" });
-    local.resolveExternalConflict("local");
-    expect(local.state.doc.textContent).toBe("Local Before");
-    expect(local.session.draftSource).toBe("Local Before\n");
-    expect(local.session.baselineRevision).toBe("r-agent");
+    expect(session.session).toMatchObject({ baselineRevision: "sha256:before", editVersion: 1 });
   });
 
   it("assigns distinct source identities when a user splits one source block", () => {
@@ -145,43 +101,33 @@ describe("ScientProseMirrorSession", () => {
     expect(session.session.draftSource).toBe("Before\n\nafter\n");
   });
 
-  it("projects an explicit source-mode edit and confirms it without another user callback", () => {
+  it("projects an edit made in Source and its save without reporting either as an edit", () => {
     const onUserSourceChange = vi.fn();
     const session = new ScientProseMirrorSession({
       source: "Before\n",
       revision: "r0",
       onUserSourceChange,
     });
-    session.replaceUserSource("# After\n");
-    const intent = onUserSourceChange.mock.calls[0]?.[1];
-    expect(intent).toMatchObject({ source: "# After\n", expectedRevision: "r0", editVersion: 1 });
+    const edited = { ...session.session, draftSource: "# After\n", editVersion: 1 };
+    expect(session.synchronizePersistence(edited)).toBe(true);
+    expect(session.session).toMatchObject({ baselineSource: "Before\n", draftSource: "# After\n" });
     expect(session.state.doc.firstChild?.type.name).toBe("heading");
 
-    session.confirmSave(intent!, "r1");
-    expect(session.session.baselineSource).toBe("# After\n");
-    expect(session.session.baselineRevision).toBe("r1");
-    expect(session.session.draftSource).toBe("# After\n");
-    expect(onUserSourceChange).toHaveBeenCalledOnce();
-  });
-
-  it("rebases newer typing after an older save confirmation", () => {
-    const intents: MarkdownSaveIntent[] = [];
-    const session = new ScientProseMirrorSession({
-      source: "zero\n",
-      revision: "r0",
-      onUserSourceChange: (_source, nextIntent) => {
-        if (nextIntent) intents.push(nextIntent);
-      },
+    const shown = session.state;
+    expect(
+      session.synchronizePersistence({
+        ...edited,
+        baselineSource: "# After\n",
+        baselineRevision: "r1",
+      }),
+    ).toBe(false);
+    expect(session.state).toBe(shown);
+    expect(session.session).toMatchObject({
+      baselineSource: "# After\n",
+      baselineRevision: "r1",
+      draftSource: "# After\n",
     });
-    session.applyTransaction(session.state.tr.insertText("one ", 1, 1), "user");
-    session.applyTransaction(session.state.tr.insertText("two ", 1, 1), "user");
-    session.confirmSave(intents[0]!, "r1");
-
-    expect(beginMarkdownSave(session.session)).toMatchObject({
-      source: "two one zero\n",
-      expectedRevision: "r1",
-      editVersion: 2,
-    });
+    expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
   it("maps rich blocks to their current source ranges after preceding edits", () => {
@@ -229,19 +175,26 @@ describe("ScientProseMirrorSession", () => {
     );
   });
 
-  it("keeps current block ranges when an older save is confirmed", () => {
-    const intents: MarkdownSaveIntent[] = [];
+  it("keeps newer typing and its block ranges when an older save is confirmed", () => {
     const session = new ScientProseMirrorSession({
       source: "First\n\nSecond\n",
       revision: "r0",
       mode: "write",
-      onUserSourceChange: (_source, intent) => {
-        if (intent) intents.push(intent);
-      },
     });
     session.applyTransaction(session.state.tr.insertText("One ", 1, 1), "user");
+    const saved = session.session.draftSource;
     session.applyTransaction(session.state.tr.insertText("Two ", 1, 1), "user");
-    session.confirmSave(intents[0]!, "r1");
+    session.synchronizePersistence({
+      ...session.session,
+      baselineSource: saved,
+      baselineRevision: "r1",
+    });
+    expect(session.session).toMatchObject({
+      baselineSource: "One First\n\nSecond\n",
+      baselineRevision: "r1",
+      draftSource: "Two One First\n\nSecond\n",
+      editVersion: 2,
+    });
     let secondParagraphPosition = -1;
     session.state.doc.descendants((node, position) => {
       if (node.type.name === "paragraph" && node.textContent === "Second") {

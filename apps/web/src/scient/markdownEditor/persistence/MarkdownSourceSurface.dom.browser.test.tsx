@@ -71,6 +71,12 @@ import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurfac
 import { ScientMarkdownEditorView } from "../prosemirror/view";
 import { ScientMarkdownPersistenceNotice } from "../ui/ScientMarkdownPersistenceNotice";
 
+/** One edit in the mounted rich view, replacing `from`–`to`. */
+function typeInRich(rich: ScientMarkdownEditorView, text: string, from: number, to = from): void {
+  const view = rich.view!;
+  view.dispatch(view.state.tr.insertText(text, from, to));
+}
+
 describe("Markdown source persistence integration", () => {
   it("blocks an independently open Source editor while rich input is pending and provides a return action", async () => {
     await using _fixture = _createFixture();
@@ -649,7 +655,7 @@ describe("Markdown source persistence integration", () => {
     const rich = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
       (controller) => controller.view?.dom.isConnected,
     )!;
-    await act(async () => rich.replaceUserSource("ABC"));
+    await act(async () => typeInRich(rich, "C", 3));
     const { Editor } = await import("@pierre/diffs/edit");
     const nativePrepare = Editor.prototype.prepareExternalEdits;
     let preparedReceipt = false;
@@ -788,7 +794,7 @@ describe("Markdown source persistence integration", () => {
       (controller) => controller.view?.dom.isConnected,
     )!;
     expect(rich).toBeDefined();
-    await act(async () => rich.replaceUserSource("ABC"));
+    await act(async () => typeInRich(rich, "C", 3));
     await act(async () => {
       finishFirst({ revision: "revision:AB" });
       expect(await saved).toBe(true);
@@ -912,7 +918,7 @@ describe("Markdown source persistence integration", () => {
       const rich = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
         (controller) => controller.view?.dom.isConnected,
       )!;
-      await act(async () => rich.replaceUserSource("AC"));
+      await act(async () => typeInRich(rich, "C", 2, 3));
       if (saved)
         await act(async () => {
           expect(await lease.flushNow()).toBe(true);
@@ -1028,7 +1034,10 @@ describe("Markdown source persistence integration", () => {
     const rich = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
       (controller) => controller.view?.dom.isConnected,
     )!;
-    await act(async () => rich.replaceUserSource(changed));
+    await act(async () => {
+      lease.change(changed, lease.getSnapshot().editVersion, { origin: "rendered" });
+    });
+    expect(rich.session.session.draftSource).toBe(changed);
     await act(async () => {
       expect(await lease.flushNow()).toBe(true);
     });

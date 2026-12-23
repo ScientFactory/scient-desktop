@@ -153,6 +153,19 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
   return <ProductionScientMarkdownWorkspaceSurface {...props} persistence={persistence} />;
 }
 
+/** Types `text` over the whole document, as one plain paragraph. */
+function typeOver(controller: ScientMarkdownEditorView, text: string): void {
+  const view = controller.view!;
+  const { paragraph } = view.state.schema.nodes;
+  view.dispatch(
+    view.state.tr.replaceWith(
+      0,
+      view.state.doc.content.size,
+      paragraph!.create(null, view.state.schema.text(text)),
+    ),
+  );
+}
+
 describe("ScientMarkdownWorkspaceSurface", () => {
   async function _cleanupFixture0(_fixture: _Fixture) {
     // Final-unmount retirement is a browser task, not a wall-clock wait.
@@ -183,7 +196,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const controller = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
       (item) => item.view?.dom.isConnected,
     )!;
-    await act(() => controller.replaceUserSource("My draft"));
+    await act(() => typeOver(controller, "My draft"));
     const coordinator = changed.mock
       .instances[0] as DocumentPersistenceCoordinator<MarkdownReconciliation>;
     return { root, controller, coordinator };
@@ -547,7 +560,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     let flushing!: Promise<boolean>;
     await act(() => {
       flushing = coordinator.flushNow();
-      controller.replaceUserSource("Latest edit");
+      typeOver(controller, "Latest edit");
     });
     await act(
       async () =>
@@ -928,7 +941,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       pending: true,
     });
     await act(async () => {
-      controller.replaceUserSource("Newer edit");
+      typeOver(controller, "Newer edit");
       coordinator.setConnected(false);
       replayAcknowledgement.resolve();
       await vi.advanceTimersByTimeAsync(0);
@@ -1079,7 +1092,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const math = () => row.querySelector("[data-dock-group='math']");
     const field = "input[aria-label='Find a math symbol or command']";
     const draft = () => controller.session.session.draftSource.trimEnd();
-    await act(() => controller.replaceUserSource("Take one tablet."));
+    await act(() => typeOver(controller, "Take one tablet."));
     const view = controller.view!;
     const at = view.state.doc.textContent.indexOf("one ") + 1;
     await act(() => view.dispatch(closeHistory(view.state.tr).delete(at, at + 4)));
@@ -1123,10 +1136,10 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(view.isDestroyed).toBe(true);
     expect(controller.view).toBeNull();
-    expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "My draft", pending: true });
+    expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "My draft\n", pending: true });
     expect(await coordinator.flushNow()).toBe(true);
     expect(coordinator.getSnapshot()).toMatchObject({
-      baselineSource: "My draft",
+      baselineSource: "My draft\n",
       baselineRevision: "r1",
       pending: false,
     });

@@ -21,8 +21,15 @@ function harness(persist = vi.fn(async (_intent: MarkdownSaveIntent) => ({ revis
     onUserSourceChange: (source) => coordinator.change(source),
   });
   coordinator.subscribe(() => session.synchronizePersistence(coordinator.getSnapshot()));
-  const edit = (source: string) => session.replaceUserSource(source);
-  return { session, coordinator, persist, read, edit };
+  /** Types `text` over the document's one paragraph. */
+  const edit = (text: string) =>
+    session.applyTransaction(
+      session.state.tr.insertText(text, 1, session.state.doc.content.size - 1),
+      "user",
+    );
+  const expectSaved = () =>
+    expect(session.session.draftSource).toBe(session.session.baselineSource);
+  return { session, coordinator, persist, read, edit, expectSaved };
 }
 
 describe("Markdown draft and persistence coherence", () => {
@@ -33,7 +40,7 @@ describe("Markdown draft and persistence coherence", () => {
     expect(await h.coordinator.flushNow()).toBe(true);
     expect(h.persist).not.toHaveBeenCalled();
     expect(h.coordinator.getSnapshot().pending).toBe(false);
-    expect(h.session.createSaveIntent()).toBeNull();
+    h.expectSaved();
   });
 
   it("compensates an in-flight write after undo", async () => {
@@ -54,7 +61,7 @@ describe("Markdown draft and persistence coherence", () => {
       ["Original!", "r0"],
       ["Original", "r1"],
     ]);
-    expect(h.session.createSaveIntent()).toBeNull();
+    h.expectSaved();
   });
 
   it("keeps editing during conflict and resolves only against a rechecked disk snapshot", async () => {
@@ -66,7 +73,11 @@ describe("Markdown draft and persistence coherence", () => {
     h.edit("Original!");
     expect(await h.coordinator.flushNow()).toBe(false);
     h.edit("Original!new");
-    expect(h.session.session.conflict?.externalRevision).toBe("r-agent");
+    expect(h.session.session.conflict).toEqual({
+      externalSource: "External",
+      externalRevision: "r-agent",
+    });
+    expect(h.session.state.doc.textContent).toBe("Original!new");
     expect(await h.coordinator.resolveWithLocal("r-agent")).toBe(true);
     expect(h.persist).toHaveBeenLastCalledWith({
       source: "Original!new",
@@ -74,7 +85,9 @@ describe("Markdown draft and persistence coherence", () => {
       expectedRevision: "r-agent",
       editVersion: 2,
     });
-    expect(h.session.createSaveIntent()).toBeNull();
+    h.expectSaved();
+    expect(h.session.state.doc.textContent).toBe("Original!new");
+    expect(h.session.session).toMatchObject({ baselineRevision: "r2", conflict: null });
     expect(h.read).toHaveBeenCalledTimes(2);
   });
 
@@ -102,6 +115,11 @@ describe("Markdown draft and persistence coherence", () => {
     await h.coordinator.flushNow();
     await h.coordinator.resolveWithDisk();
     expect(h.session.state.doc.textContent).toBe("External");
+    expect(h.session.session).toMatchObject({
+      draftSource: "External",
+      baselineRevision: "r-agent",
+      conflict: null,
+    });
     expect(h.coordinator.restoreRecovery()).toBe(true);
     expect(h.session.state.doc.textContent).toBe("Mine");
     await h.coordinator.flushNow();
