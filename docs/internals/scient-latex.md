@@ -856,8 +856,10 @@ changes, so a delayed answer cannot reveal coordinates from an older source.
 
 Inverse search starts with a plain PDF double-click while Split is open;
 ordinary clicks retain PDF selection behavior. The reader preserves native selection, converts the pointer's
-page position back to top-left big points, asks `synctex edit`, and selects the
-first returned candidate whose input is contained in the workspace. Source-only
+page position back to top-left big points and asks `synctex edit` for candidates.
+The server ignores paths outside the workspace. It uses the first location when
+all in-workspace candidates resolve to one verified source file. If they span
+multiple files, it declines the jump and keeps the current document open. Source-only
 and PDF-only modes never switch layout implicitly. The result carries the compiled
 target source revision. The source pane waits for authoritative target loading and
 session admission before revealing its reported line, and refuses changed, pending,
