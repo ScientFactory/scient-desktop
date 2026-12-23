@@ -583,10 +583,11 @@ describe("display math", () => {
     "",
   );
 
-  it("edits a document of many equations locally and as a fresh parse would", () => {
-    expect(source.length).toBeGreaterThan(20_000);
-    const ledger = onePass(source);
-    for (const fraction of [0.1, 0.5, 0.9]) {
+  it.each([0.1, 0.5, 0.9])(
+    "edits a document of many equations locally and as a fresh parse would, at %d of it",
+    (fraction) => {
+      expect(source.length).toBeGreaterThan(20_000);
+      const ledger = onePass(source);
       const offset = source.indexOf("words", Math.floor(source.length * fraction));
       for (const replacement of ["q", "$", "$$", "\n$$\n"]) {
         const patches = [{ start: offset, end: offset, replacement }];
@@ -597,8 +598,8 @@ describe("display math", () => {
           expect(comparable(result.ledger)).toEqual(comparable(onePass(next)));
         }
       }
-    }
-  });
+    },
+  );
 
   it("does not search back past the window for a restart", () => {
     // An unclosed dollar keeps every later block from restarting a parse.
