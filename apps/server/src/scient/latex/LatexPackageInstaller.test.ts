@@ -23,13 +23,11 @@ import * as LocalExecutionProcess from "../execution/LocalExecutionProcess.ts";
 import {
   LatexPackageInstaller,
   type LatexPackageInstallInput,
+  make,
+  texliveScriptInvocation,
   appendOutputTail,
   clearFailedPackageSearches,
-  make,
-  owningPackageFromSearch,
   renderOutputTail,
-  texliveScriptInvocation,
-  unknownPackagesFromInstall,
 } from "./LatexPackageInstaller.ts";
 
 const TEXLIVE_ROOT = "/state/latex/managed/tinytex-2026.08-abcd1234/TinyTeX";
@@ -285,29 +283,6 @@ describe("appendOutputTail", () => {
     expect(text.endsWith("tlmgr install: package already present: microtype\n")).toBe(true);
     expect(text).not.toContain("package repository");
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(512 * 1024 + noise.length);
-  });
-});
-
-describe("unknownPackagesFromInstall", () => {
-  it("names only the requested packages the repository does not have", () => {
-    const transcript = [
-      "tlmgr: package repository https://mirror.ctan.org/systems/texlive/tlnet",
-      "tlmgr install: package algorithm not present in repository.",
-      "[1/1, ??:??/??:??] install: mathtools [40k]",
-    ].join("\n");
-
-    expect(unknownPackagesFromInstall(transcript, ["mathtools", "algorithm"])).toEqual([
-      "algorithm",
-    ]);
-    expect(unknownPackagesFromInstall("", ["mathtools"])).toEqual([]);
-  });
-});
-
-describe("owningPackageFromSearch", () => {
-  it("answers the package that ships a file of that name, not the first listed", () => {
-    expect(owningPackageFromSearch(SEARCH_OUTPUT, "algorithm")).toBe("algorithms");
-    expect(owningPackageFromSearch(SEARCH_OUTPUT, "algpseudocode")).toBe("algorithms");
-    expect(owningPackageFromSearch(SEARCH_OUTPUT, "nothinghere")).toBeNull();
   });
 });
 

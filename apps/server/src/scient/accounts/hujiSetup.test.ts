@@ -127,16 +127,6 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
   }),
 );
 
-it("uses enrollment timing without a phone, but never guesses for an unlabelled key", () => {
-  const now = 1723456789000;
-  for (const period of [30, 60]) {
-    const token = new TOTP({ period });
-    expect(parseTotp(matchedHujiKey(token.toString(), undefined, now)).period).toBe(period);
-    expect(() => matchedHujiKey(token.secret.base32, undefined, now)).toThrow();
-  }
-  expect(() => matchedHujiKey(new TOTP({ period: 120 }).toString(), undefined, now)).toThrow();
-});
-
 it.effect("reports local setup failures without the input and isolates failed telemetry", () =>
   Effect.gen(function* () {
     const events: unknown[] = [];

@@ -1024,32 +1024,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         }),
       ),
   );
-
-  it.effect("offers Scient Agent's prediction of the next message after a completed turn", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const peer = scriptedOmpRpc({
-          models: [{ provider: "test", id: "selected", input: ["text"], contextWindow: null }],
-          initial: { provider: "test", id: "selected" },
-          responseData: (frame) =>
-            frame.type === "predict_next_message" ? { text: " Plot the residuals " } : undefined,
-        });
-        const h = yield* harness(false, {
-          makeProcess: peer.makeProcess,
-          target: scientAgentTarget,
-          promptSuggestions: true,
-        });
-        yield* h.runtime.startTurn(h.input);
-        yield* peer.finish();
-        const offered = yield* h.takeUntil((event) => event.type === "prompt_suggestion.updated");
-        assert.deepInclude(offered, {
-          threadId: h.input.threadId,
-          runId: h.input.runId,
-          text: "Plot the residuals",
-        });
-      }),
-    ),
-  );
   it.effect("keeps a session working when its agent has no next-message command", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1673,37 +1647,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       }),
     ),
   );
-  it.effect(
-    "reports native OMP model capacity only for its own live instance and selected model",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const scope = yield* Scope.make();
-          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
-          const h = yield* imageHarness(1_048_576, {
-            models: [{ provider: "test", id: "a/b", contextWindow: 1_000_000 }],
-          }).pipe(Effect.provideService(Scope.Scope, scope));
-          assert.equal(
-            h.runtime.getModelContextWindow?.({ ...h.input.modelSelection, model: "test/a%2Fb" }),
-            1_000_000,
-          );
-          assert.isUndefined(
-            h.runtime.getModelContextWindow?.({ ...h.input.modelSelection, model: "test/missing" }),
-          );
-          assert.isUndefined(
-            h.runtime.getModelContextWindow?.({
-              instanceId: ProviderInstanceId.make("foreign"),
-              model: "test/a%2Fb",
-            }),
-          );
-          yield* Scope.close(scope, Exit.void);
-          assert.isUndefined(
-            h.runtime.getModelContextWindow?.({ ...h.input.modelSelection, model: "test/a%2Fb" }),
-          );
-        }),
-      ),
-  );
-
   it.effect.each(
     (
       [

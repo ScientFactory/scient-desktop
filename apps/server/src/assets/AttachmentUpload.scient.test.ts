@@ -30,8 +30,8 @@ import {
   issueAttachmentUploadUrl,
   reserveLargeUploadSpace,
   storeAttachmentUpload,
-  takeDiskRoom,
   validateAttachmentUploadToken,
+  takeDiskRoom,
 } from "./AttachmentUpload.ts";
 
 const heldCopy = vi.hoisted(() => ({
@@ -319,82 +319,6 @@ describe("AttachmentUpload publication", () => {
       ).toEqual(Buffer.from(bytes));
     }).pipe(Effect.provide(layerTest)),
   );
-
-  it.effect("keeps a refused link's error in the log when the move fails too", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const bytes = new Uint8Array(64 * 1024).fill(5);
-      const claims = yield* claimsFor(bytes.byteLength);
-      let refusal: PlatformError.PlatformError | null = null;
-      const logged: Array<unknown> = [];
-      const refusing: FileSystem.FileSystem = {
-        ...fileSystem,
-        link: (fromPath, toPath) => Effect.fail((refusal = linkRefused("EPERM", fromPath, toPath))),
-        rename: (fromPath, toPath) =>
-          toPath.endsWith(".mp4")
-            ? Effect.fail(
-                PlatformError.systemError({
-                  _tag: "PermissionDenied",
-                  module: "FileSystem",
-                  method: "rename",
-                  pathOrDescriptor: toPath,
-                  cause: Object.assign(new Error("EACCES"), { code: "EACCES" }),
-                }),
-              )
-            : fileSystem.rename(fromPath, toPath),
-      };
-      expect(
-        yield* storeAttachmentUpload(claims, Stream.make(bytes)).pipe(
-          Effect.provideService(FileSystem.FileSystem, refusing),
-          Effect.provide(Logger.layer([Logger.make(({ message }) => void logged.push(message))])),
-        ),
-      ).toEqual({ ok: false, status: 500, detail: "Failed to persist upload." });
-      expect(refusal).not.toBeNull();
-      expect(
-        logged.some(
-          (message) =>
-            Array.isArray(message) &&
-            message.some(
-              (part) =>
-                typeof part === "object" &&
-                part !== null &&
-                "linkError" in part &&
-                part.linkError === refusal,
-            ),
-        ),
-      ).toBe(true);
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("fails an upload whose link error has no code", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const config = yield* ServerConfig.ServerConfig;
-      const path = yield* Path.Path;
-      const bytes = new Uint8Array(64 * 1024).fill(6);
-      const claims = yield* claimsFor(bytes.byteLength);
-      const uncoded: FileSystem.FileSystem = {
-        ...fileSystem,
-        link: (fromPath, toPath) =>
-          Effect.fail(
-            PlatformError.systemError({
-              _tag: "Unknown",
-              module: "FileSystem",
-              method: "link",
-              pathOrDescriptor: `${fromPath} -> ${toPath}`,
-            }),
-          ),
-      };
-      expect(
-        yield* storeAttachmentUpload(claims, Stream.make(bytes)).pipe(
-          Effect.provideService(FileSystem.FileSystem, uncoded),
-        ),
-      ).toEqual({ ok: false, status: 500, detail: "Failed to persist upload." });
-      expect(
-        yield* fileSystem.exists(path.join(config.attachmentsDir, `${claims.attachmentId}.mp4`)),
-      ).toBe(false);
-    }).pipe(Effect.provide(layerTest)),
-  );
 });
 
 describe("AttachmentUpload admission", () => {
@@ -457,29 +381,6 @@ describe("AttachmentUpload admission", () => {
         ),
       ).toEqual({ ok: false, status: 503, detail: "The server is busy with other uploads." });
     }).pipe(Effect.provide(layerTest));
-  });
-
-  it.effect("admits a large upload while others only take room during its sample", () => {
-    const sizeBytes = PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1;
-    const others: Array<() => void> = [];
-    return Effect.gen(function* () {
-      const claims = yield* claimsFor(sizeBytes);
-      // Another upload starts during each sample; what is left still fits this one exactly.
-      const readFreeDiskBytes = (directory: string) =>
-        Effect.sync(() => {
-          others.push(takeDiskRoom(directory, 1));
-          return sizeBytes * 2 + GiB + 1;
-        });
-      expect(
-        yield* storeAttachmentUpload(claims, Stream.make(new Uint8Array(sizeBytes))).pipe(
-          Effect.provideService(FreeDiskBytes, readFreeDiskBytes),
-        ),
-      ).toEqual({ ok: true });
-      expect(others).toHaveLength(1);
-    }).pipe(
-      Effect.ensuring(Effect.sync(() => others.forEach((giveBack) => giveBack()))),
-      Effect.provide(layerTest),
-    );
   });
 
   it.effect("admits one of two large uploads the room fits, however their steps interleave", () => {

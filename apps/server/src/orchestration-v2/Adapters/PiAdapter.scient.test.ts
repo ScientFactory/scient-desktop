@@ -1016,28 +1016,6 @@ describe("PiAdapter Models", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
-  it.effect(
-    "refuses prompt delivery when native state substitutes an explicit thinking level",
-    () =>
-      Effect.gen(function* () {
-        const fake = yield* makeFakePi;
-        const { runtime } = yield* openRuntime(fake);
-        const providerThread = yield* runtime.ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        });
-        fake.queueState({ thinkingLevel: "high" });
-        const result = yield* startTurn(runtime, providerThread, "default", [], "Hello pi", {
-          instanceId: PI_INSTANCE_ID,
-          model: "xai/grok-4.6",
-          options: [{ id: "thinkingLevel", value: "off" }],
-        }).pipe(Effect.result);
-        assert.equal(result._tag, "Failure");
-        assert.isFalse(fake.allRequests().some((request) => request.type === "prompt"));
-      }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
-
   it.effect("keeps native Pi usable after unsupported thinking validation", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

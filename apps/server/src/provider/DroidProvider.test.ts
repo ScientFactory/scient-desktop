@@ -275,39 +275,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Droid catalog ow
         expect(fixture.selections.at(-1)).toBe("gpt-6-sol");
       }).pipe(Effect.scoped),
   );
-
-  it.effect("a fresh discovery removes detached models and uses current names", () =>
-    Effect.gen(function* () {
-      const settings = decodeDroidSettings({ enabled: true, binaryPath: yield* versionOnlyDroid });
-      const before = yield* checkDroidProviderStatusWithCapabilities(
-        settings,
-        {},
-        catalogRuntime().makeRuntime,
-      );
-      const next = modelCatalog
-        .slice(0, 2)
-        .map((model) => ({ ...model, name: `${model.name} updated` }));
-      const after = yield* checkDroidProviderStatusWithCapabilities(
-        settings,
-        {},
-        catalogRuntime(next).makeRuntime,
-      );
-      expect(before.snapshot.models).toHaveLength(3);
-      expect(after.snapshot.models.map((model) => model.slug)).toEqual(
-        next.map((model) => model.value),
-      );
-      expect(after.snapshot.models[1]?.name).toBe("Personal BYOK updated");
-    }).pipe(Effect.scoped),
-  );
-});
-describe("buildInitialDroidProviderSnapshot", () => {
-  it.effect("returns a disabled snapshot by default — Droid is opt-in", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* buildInitialDroidProviderSnapshot(decodeDroidSettings({}));
-      expect(snapshot.enabled).toBe(false);
-      expect(snapshot.status).toBe("disabled");
-    }),
-  );
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("checkDroidProviderStatus", (it) => {

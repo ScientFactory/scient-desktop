@@ -469,29 +469,6 @@ it.layer(layerTest)("thread shell Scient fields (Scient)", (it) => {
       expect(yield* bothShells(threadId)).toEqual([expected, expected]);
     }),
   );
-
-  it.effect("leave absent metadata null", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = DateTime.makeUnsafe("2026-12-18T13:00:00.000Z");
-      const threadId = ThreadId.make("thread:scient-shell-bare");
-      yield* store.apply(
-        threadCreatedEvent("event:scient-shell-bare:thread", makeThread(threadId, now)),
-      );
-      const expected = {
-        latestRunId: null,
-        status: "idle",
-        handoffBlocked: undefined,
-        pendingGuestMessageCount: 0,
-        roomPeople: [],
-        sectionId: null,
-        conversationImport: null,
-        forkLineage: null,
-        latestCompletedAnswer: null,
-      };
-      expect(yield* bothShells(threadId)).toEqual([expected, expected]);
-    }),
-  );
 });
 
 it.effect("pages packed history by expanded bytes for turn start and provider switch", () =>

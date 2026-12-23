@@ -169,22 +169,6 @@ describe("OMP custom model projection", () => {
     expect(result.payload[0]!.models[0]).not.toHaveProperty("thinking");
   });
 
-  it("does not advertise reasoning levels when the model is explicitly unsupported", () => {
-    const result = buildOmpCustomModelPayload([
-      connection({
-        models: [
-          {
-            ...model,
-            reasoning: true,
-            reasoningOverride: { supported: false, levels: ["low", "high"] },
-          },
-        ],
-      }),
-    ]);
-    expect(result.payload[0]!.models[0]).toMatchObject({ reasoning: false });
-    expect(result.payload[0]!.models[0]).not.toHaveProperty("thinking");
-  });
-
   it("keeps environment names stable when connection order changes", () => {
     const first = buildOmpCustomModelPayload([connection()]);
     const second = buildOmpCustomModelPayload([

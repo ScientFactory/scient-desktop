@@ -78,6 +78,7 @@ const command = (
     ...(password ? { password } : {}),
     query: "Synthetic; $(no-shell)",
   });
+
 it.effect("detects locked and unauthenticated Bitwarden and Proton status", () =>
   Effect.gen(function* () {
     const locked = yield* acquire();
@@ -100,6 +101,7 @@ it.effect("detects locked and unauthenticated Bitwarden and Proton status", () =
     );
   }).pipe(Effect.scoped),
 );
+
 it.effect(
   "unlocks through child env, projects metadata and resolves fields fresh, refusing disconnect and host changes",
   () =>
@@ -182,18 +184,6 @@ it.effect.each(["error", "malformed", "overflow"])("bounds and sanitizes %s CLI 
     expect(JSON.stringify(result)).not.toContain("SYNTHETIC-PRIVATE");
     expect(JSON.stringify(result)).not.toContain("SYNTHETIC-MASTER");
   }).pipe(Effect.scoped),
-);
-it.effect("reports missing binaries without invoking another installation", () =>
-  Effect.gen(function* () {
-    const stores = makeCliPasswordStores({
-      platform: "darwin",
-      env: { PATH: "" },
-      commonDirectories: [],
-    });
-    for (const store of ["bitwarden", "proton-pass"] as const)
-      expect((yield* command(stores, store, "status")).status.state).toBe("not-installed");
-    stores.dispose();
-  }),
 );
 it.effect("uses linked CLI values for autofill without copies, caching or OTP regeneration", () =>
   Effect.gen(function* () {

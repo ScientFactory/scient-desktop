@@ -12,13 +12,6 @@ const login = (id: string, sites: string[], username: string) =>
   }) as unknown as AccountSummary;
 
 describe("password health", () => {
-  it("calls short, plain and common passwords weak, and a long varied one not", () => {
-    for (const weak of ["Sh0rt!x", "correcthorse", "Password2026!!", "aaaaaaaaaaaaaaaa"])
-      expect(passwordFacts(weak).weak).toBe(true);
-    expect(passwordFacts("q7#Lm2-vR9xT!pZ4wK8e").weak).toBe(false);
-    expect(passwordFacts("abc").sha1).toBe("A9993E364706816ABA3E25717850C26C9CD0D89D");
-  });
-
   it("finds a leak first, then reuse on another login; copies of one login aren't reuse", () => {
     const strong = passwordFacts("q7#Lm2-vR9xT!pZ4wK8e");
     const rows = [

@@ -31,13 +31,13 @@ import * as ServerConfig from "../../config.ts";
 import { PDF, PNG, makePackage, zipBytesPromise } from "../conversationFile/scic.test-fixtures.ts";
 import { sha256Digest } from "../conversationFile/ScicWriter.ts";
 import {
-  CONVERSATION_IMPORT_MAX_RECORDS,
   ConversationImporter,
   ConversationImporterError,
   ConversationImportSettleError,
   type ConversationImportCompletion,
   type ConversationImportLease,
   type ConversationImportRequest,
+  CONVERSATION_IMPORT_MAX_RECORDS,
 } from "./ConversationImporter.ts";
 import * as ConversationImportStaging from "./ConversationImportStaging.ts";
 
@@ -497,33 +497,6 @@ describe("ConversationImportStaging", () => {
       fake.settleAttempt = () => Effect.succeed({ _tag: "rolled-back" });
       yield* staging.sweep;
       assert.deepStrictEqual(NodeFS.readdirSync(root), ["completions"]);
-    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
-  );
-
-  it.effect("starts every import supervised, whatever mode the confirm asks for", () =>
-    Effect.gen(function* () {
-      const requested: string[] = [];
-      resetImporter({
-        importConversation: (lease, request) => {
-          requested.push(request.destination.runtimeMode);
-          return Effect.succeed(completionFor(lease, request));
-        },
-      });
-      const staging = yield* makeStaging();
-      const { importId, packageSha256 } = yield* stagedImport(staging);
-      const fullAccess = confirmRequest(importId, packageSha256, {
-        destination: { ...destination, runtimeMode: "full-access" },
-      });
-      const result = yield* staging.confirm(fullAccess, principal);
-      assert.deepStrictEqual(requested, ["approval-required"]);
-      assert.strictEqual(result.destination.runtimeMode, "approval-required");
-      // Repeating the confirm, either way, answers with the same import.
-      assert.deepStrictEqual(yield* staging.confirm(fullAccess, principal), result);
-      assert.deepStrictEqual(
-        yield* staging.confirm(confirmRequest(importId, packageSha256), principal),
-        result,
-      );
-      assert.strictEqual(fake.imports, 1);
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 

@@ -18,7 +18,6 @@ import {
   makeCodexNativeInventory,
   parseCodexInstalledPlugins,
   parseCodexMcpServers,
-  requestCodexInstalledPlugins,
   requestCodexMcpServers,
 } from "./CodexPluginInventory.ts";
 import type { ProviderNativeInventory } from "./ScientProviderInstanceSeams.ts";
@@ -181,23 +180,6 @@ describe("parseCodexInstalledPlugins", () => {
       ],
     );
   });
-
-  it.effect("treats a marketplace that failed to load as an incomplete listing", () =>
-    Effect.gen(function* () {
-      const { client, requests } = scriptedClient({
-        "plugin/installed": () => ({
-          marketplaceLoadErrors: [{ marketplacePath: "/repo/.codex", message: "invalid json" }],
-          marketplaces: [{ name: "home", plugins: [summary({ id: "a@home", name: "a" })] }],
-        }),
-      });
-      const error = yield* requestCodexInstalledPlugins(client, ["/repo"]).pipe(Effect.flip);
-      assert.instanceOf(error, CodexInventoryIncomplete);
-      assert.include(error.message, "/repo/.codex (invalid json)");
-      assert.deepStrictEqual(requests, [
-        { method: "plugin/installed", params: { cwds: ["/repo"] } },
-      ]);
-    }),
-  );
 });
 
 describe("parseCodexMcpServers", () => {

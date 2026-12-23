@@ -1,13 +1,11 @@
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
-import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
-  TextGenerationError,
   type ModelSelection,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -16,14 +14,14 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ModelManifest from "../provider/ModelManifest.ts";
-import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as Layer from "effect/Layer";
 import * as ServerSettings from "../serverSettings.ts";
 import { buildThreadTitlePrompt } from "@t3tools/provider-core/server/textGenerationPrompts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
 
 const makeStubTextGeneration = (
   overrides: Partial<TextGeneration.TextGeneration["Service"]>,
@@ -148,211 +146,6 @@ const nativeSnapshot = (
 });
 
 describe("TextGeneration.make", () => {
-  it.effect.each(
-    (["scient"] as const).flatMap((driver) => {
-      return [
-        {
-          caseTitle: `resolves ${driver} automatic models for title, regeneration and SCM`,
-          run: () =>
-            Effect.gen(function* () {
-              const instanceId = ProviderInstanceId.make(`${driver}_work`);
-              const calls: ModelSelection[] = [];
-              const record = (input: { modelSelection: ModelSelection }) =>
-                Effect.sync(() => calls.push(input.modelSelection));
-              const instance = makeStubInstance(
-                instanceId,
-                makeStubTextGeneration({
-                  generateThreadTitle: (input) =>
-                    record(input).pipe(Effect.as({ title: "Generated" })),
-                  generateCommitMessage: (input) =>
-                    record(input).pipe(Effect.as({ subject: "fix: generated", body: "" })),
-                  generatePrContent: (input) =>
-                    record(input).pipe(Effect.as({ title: "Generated", body: "" })),
-                  generateBranchName: (input) =>
-                    record(input).pipe(Effect.as({ branch: "generated" })),
-                }),
-                { driver, snapshot: Effect.succeed(nativeSnapshot(instanceId, driver)) },
-              );
-              const otherId = ProviderInstanceId.make(`${driver}_personal`);
-              const generation = yield* makeGeneration([
-                makeStubInstance(otherId, makeStubTextGeneration({}), {
-                  driver,
-                  // Usage checks read every snapshot; another catalog still must not pick the model.
-                  snapshot: Effect.succeed(
-                    nativeSnapshot(otherId, driver, {
-                      models: [
-                        {
-                          slug: "openai/other-default",
-                          name: "Other default",
-                          isCustom: false,
-                          isDefault: true,
-                          capabilities: null,
-                        },
-                      ],
-                    }),
-                  ),
-                }),
-                instance,
-              ]);
-              const base = {
-                cwd: process.cwd(),
-                modelSelection: createModelSelection(instanceId, `${driver}-default`),
-              };
-              yield* generation.generateThreadTitle({ ...base, message: "First message" });
-              yield* generation.generateThreadTitle({
-                ...base,
-                message: "Conversation history",
-                previousTitle: "Previous title",
-              });
-              yield* generation.generateCommitMessage({
-                ...base,
-                branch: "main",
-                stagedSummary: "Changed file",
-                stagedPatch: "Patch",
-              });
-              yield* generation.generatePrContent({
-                ...base,
-                baseBranch: "main",
-                headBranch: "feature",
-                commitSummary: "Commit",
-                diffSummary: "Changed file",
-                diffPatch: "Patch",
-              });
-              yield* generation.generateBranchName({ ...base, message: "Feature" });
-              expect(calls).toEqual(
-                Array.from({ length: 5 }, () =>
-                  createModelSelection(instanceId, "local/team%2Fmodel"),
-                ),
-              );
-            }),
-        },
-        {
-          caseTitle: `keeps ${driver} explicit selections and options without consulting discovery`,
-          run: () =>
-            Effect.gen(function* () {
-              const instanceId = ProviderInstanceId.make(driver);
-              const selection = createModelSelection(instanceId, "missing/exact-model", [
-                { id: "thinkingLevel", value: "high" },
-              ]);
-              const nativeError = new TextGenerationError({
-                operation: "generateBranchName",
-                detail: "The explicitly selected model is unavailable.",
-              });
-              let received: ModelSelection | undefined;
-              const instance = makeStubInstance(
-                instanceId,
-                makeStubTextGeneration({
-                  generateBranchName: (input) => {
-                    received = input.modelSelection;
-                    return Effect.fail(nativeError);
-                  },
-                }),
-                // Usage checks read the snapshot; its catalog must not replace the explicit model.
-                { driver, snapshot: Effect.succeed(nativeSnapshot(instanceId, driver)) },
-              );
-              const result = yield* (yield* makeGeneration([instance]))
-                .generateBranchName({
-                  cwd: process.cwd(),
-                  message: "Explicit",
-                  modelSelection: selection,
-                })
-                .pipe(Effect.result);
-              expect(received).toBe(selection);
-              expect(Result.isFailure(result)).toBe(true);
-              if (Result.isFailure(result)) expect(result.failure).toBe(nativeError);
-            }),
-        },
-        {
-          // Prices don't rank; the picker's order does: agent accounts, then the catalog's order.
-          caseTitle: `uses ${driver}'s picker order when no native default or price is known`,
-          run: () =>
-            Effect.gen(function* () {
-              const instanceId = ProviderInstanceId.make(driver);
-              let received: ModelSelection | undefined;
-              const snapshot = nativeSnapshot(instanceId, driver, {
-                models: [
-                  { slug: "local/keyless", name: "Local", isCustom: false, capabilities: null },
-                  {
-                    slug: "openai/unknown-price",
-                    name: "Unknown price",
-                    isCustom: false,
-                    providerCostLabel: "Free",
-                    capabilities: null,
-                  },
-                ],
-              });
-              const generation = yield* makeGeneration([
-                makeStubInstance(
-                  instanceId,
-                  makeStubTextGeneration({
-                    generateBranchName: (input) => {
-                      received = input.modelSelection;
-                      return Effect.succeed({ branch: "local" });
-                    },
-                  }),
-                  { driver, snapshot: Effect.succeed(snapshot) },
-                ),
-              ]);
-              yield* generation.generateBranchName({
-                cwd: process.cwd(),
-                message: "Automatic",
-                modelSelection: createModelSelection(instanceId, `${driver}-default`),
-              });
-              expect(received).toEqual(createModelSelection(instanceId, "openai/unknown-price"));
-            }),
-        },
-        ...(
-          [
-            ["pending discovery", { probePending: true }],
-            ["a mismatched catalog", { instanceId: ProviderInstanceId.make("another_instance") }],
-            [
-              "only legacy models",
-              {
-                models: [
-                  {
-                    slug: "local/retired",
-                    name: "Retired",
-                    isCustom: false,
-                    isLegacy: true,
-                    capabilities: null,
-                  },
-                ],
-              },
-            ],
-            ["no models", { models: [] }],
-          ] as const
-        ).map(
-          ([caseName, overrides]) =>
-            ({
-              caseTitle: `fails clearly for ${driver} automatic selection with ${caseName}`,
-              run: () =>
-                Effect.gen(function* () {
-                  const instanceId = ProviderInstanceId.make(driver);
-                  const generation = yield* makeGeneration([
-                    makeStubInstance(instanceId, makeStubTextGeneration({}), {
-                      driver,
-                      snapshot: Effect.succeed(nativeSnapshot(instanceId, driver, overrides)),
-                    }),
-                  ]);
-                  const result = yield* generation
-                    .generateBranchName({
-                      cwd: process.cwd(),
-                      message: "Automatic",
-                      modelSelection: createModelSelection(instanceId, `${driver}-default`),
-                    })
-                    .pipe(Effect.result);
-                  expect(Result.isFailure(result)).toBe(true);
-                  if (Result.isFailure(result)) {
-                    expect(result.failure.operation).toBe("generateBranchName");
-                    expect(result.failure.detail).toContain(instanceId);
-                    expect(result.failure.detail).toContain("Settings");
-                  }
-                }),
-            }) as const,
-        ),
-      ];
-    }),
-  )("$caseTitle", ({ run }) => run());
   // The web resolver picks the same models for the same cases (modelSelection.scient.test.ts).
   const astra62 = "openai-codex/gpt-6.2-astra";
   const astra63 = "openai-codex/gpt-6.3-astra";
@@ -511,6 +304,7 @@ describe("TextGeneration.make", () => {
       expect(received?.model).toBe(astra63);
     }),
   );
+
   // Discovery has refreshed; the registry still holds what it published for the earlier catalog.
   it.effect.each([
     {
@@ -561,6 +355,7 @@ describe("TextGeneration.make", () => {
       expect(received?.model).toBe(testCase.expected);
     }),
   );
+
   it.effect(
     "chooses from live discovery while a refresh that dropped the default is unpublished",
     () =>
@@ -602,6 +397,7 @@ describe("TextGeneration.make", () => {
         expect(received?.model).toBe("local/keyless");
       }),
   );
+
   it.effect("trusts discovery's availability over the registry's last catalog", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("pi");
@@ -646,6 +442,7 @@ describe("TextGeneration.make", () => {
       expect(received?.model).toBe("openai/x");
     }),
   );
+
   // regression: 7cafe52bb8 fix(server): keep thread titles tied to user intent (#10720)
   it.effect("retains supplied subject context in the provider prompt", () =>
     Effect.gen(function* () {

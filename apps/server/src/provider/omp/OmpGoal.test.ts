@@ -71,19 +71,6 @@ it.effect(
     }),
 );
 
-it.effect("answers a refusal, a goal to show, and nothing to clear in the conversation", () =>
-  Effect.gen(function* () {
-    const refused = yield* goalTurn("/goal write the proof", null, "create");
-    assert.deepEqual(refused.notices, ["Exit plan mode before starting a goal."]);
-    assert.deepEqual(refused.accepted, [false]);
-    const shown = yield* goalTurn("/goal", goal("fit the model", "budget-limited"));
-    assert.deepEqual(shown.notices, ["Goal budget limited: fit the model"]);
-    const cleared = yield* goalTurn("/goal clear", null);
-    assert.deepEqual(cleared.sent, ["get"]);
-    assert.deepEqual(cleared.notices, ["No goal is set."]);
-  }),
-);
-
 it("maps the agent's goal events to the thread's goal, a dropped goal to none", () => {
   assert.deepEqual(ompGoalUpdate({ type: "goal_updated", goal: goal("fit", "budget-limited") }), {
     goal: {

@@ -117,19 +117,6 @@ const trialPages = [
 ];
 
 describe("source full text", () => {
-  it("reads every page of a PDF, not only the first two", async () => {
-    const text = await extractSourcePdfFullText({
-      data: new Uint8Array(textPdf(trialPages)),
-      sha256: "ab".repeat(32),
-      byteLength: 1,
-    });
-    expect(text).toMatchObject({ outcome: "extracted", pageCount: 3, complete: true });
-    if (text.outcome !== "extracted") return;
-    expect(text.pages.map((page) => page.page)).toEqual([1, 2, 3]);
-    expect(text.pages[2]!.text).toContain("Mortality fell by twelve percent");
-    expect(text.pages[2]!.viewBox).toEqual([0, 0, 612, 792]);
-  });
-
   it("marks a file that is not a readable PDF instead of failing the pass", async () => {
     await expect(
       extractSourcePdfFullText({

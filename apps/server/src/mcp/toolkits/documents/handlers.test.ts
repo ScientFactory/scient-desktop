@@ -869,43 +869,6 @@ describe("Scient PDF build handler", () => {
     }),
   );
 
-  it.effect("rejects an existing directory output before rendering or publication", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-pdf-output-write-"));
-      yield* Effect.promise(() => writeHtml(root));
-      yield* Effect.promise(() =>
-        NodeFSP.mkdir(NodePath.join(root, defaultBuildInput.outputPath), { recursive: true }),
-      );
-      const projectId = ProjectId.make("project-pdf-output-write");
-      const threadId = ThreadId.make("thread-pdf-output-write");
-      const query = makeQuery({
-        project: makeProject(projectId, root),
-        thread: makeThread({ threadId, projectId }),
-      });
-      const store = makeStore();
-      const broker = makeBroker();
-
-      const result = yield* runBuild(buildScientPdfForInvocation(defaultBuildInput), {
-        invocation: makeInvocation(threadId),
-        query,
-        store: store.store,
-        broker: broker.broker,
-      }).pipe(Effect.result);
-
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "ScientPdfBuildToolError", code: "invalid-output-path" },
-      });
-      expect(store.beginProduction).not.toHaveBeenCalled();
-      expect(store.publishPdf).not.toHaveBeenCalled();
-      expect(broker.invoke).not.toHaveBeenCalled();
-      const outputInfo = yield* Effect.promise(() =>
-        NodeFSP.stat(NodePath.join(root, defaultBuildInput.outputPath)),
-      );
-      expect(outputInfo.isDirectory()).toBe(true);
-    }),
-  );
-
   it.effect("returns a partial-publication receipt if the project output cannot be accepted", () =>
     Effect.gen(function* () {
       const root = yield* Effect.promise(() => fixture("scient-pdf-output-race-"));

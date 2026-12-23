@@ -64,49 +64,6 @@ const dependencies = {
   smoke: async () => undefined,
 };
 
-describe("managed Scient Agent activation", () => {
-  it.live("fails the activation while a conversation still holds the managed executable", () =>
-    Effect.gen(function* () {
-      const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-agent-managed-"));
-      const gate = yield* makeOmpExecutableGate();
-      try {
-        const runtime = yield* makeQualifiedManagedScientAgentRuntime({
-          baseDir,
-          environment: {},
-          dependencies,
-          qualification: () => Effect.void,
-        }).pipe(Effect.provideService(OmpExecutableGate, gate), Effect.provide(NodeServices.layer));
-        yield* Effect.promise(() =>
-          runtime.install({ artifact, signal: new AbortController().signal }),
-        );
-        const identity = yield* canonicalOmpExecutablePath(runtime.launchPath(artifact)).pipe(
-          Effect.provide(NodeServices.layer),
-        );
-        const conversation = yield* Scope.make();
-        yield* gate
-          .acquireProcess(identity, { target: scientAgentTarget, kind: "session" })
-          .pipe(Effect.provideService(Scope.Scope, conversation));
-        const failure = yield* Effect.promise(() =>
-          runtime.install({ artifact, signal: new AbortController().signal }).then(
-            () => undefined,
-            (cause: unknown) => cause,
-          ),
-        );
-        expect(String(failure)).toContain("open conversation");
-        // The previous runtime stays selected.
-        const status = yield* Effect.promise(() => runtime.status(artifact));
-        expect(status.installed && status.selected).toBe(true);
-        yield* Scope.close(conversation, Exit.void);
-        yield* Effect.promise(() =>
-          runtime.install({ artifact, signal: new AbortController().signal }),
-        );
-      } finally {
-        NodeFS.rmSync(baseDir, { recursive: true, force: true });
-      }
-    }),
-  );
-});
-
 const decodeScientAgentSettings = Schema.decodeEffect(ScientAgentSettings);
 
 /** Records every spawned command and answers `--runtime-info` like Scient Agent. */

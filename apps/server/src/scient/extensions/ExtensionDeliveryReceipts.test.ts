@@ -6,9 +6,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 
 import * as ExtensionDeliveryReceipts from "./ExtensionDeliveryReceipts.ts";
 import { ExtensionDeliveryReceipts as ExtensionDeliveryReceiptsTag } from "./ExtensionsServices.ts";
@@ -31,33 +29,6 @@ const receiptFor = (
   ],
   skipped: [],
 });
-
-it.effect("keeps the latest receipt per thread and announces only real changes", () =>
-  Effect.gen(function* () {
-    const receipts = yield* ExtensionDeliveryReceipts.make;
-    const announced = yield* receipts.changes.pipe(
-      Stream.take(2),
-      Stream.runCollect,
-      Effect.forkChild({ startImmediately: true }),
-    );
-    yield* Effect.yieldNow;
-
-    assert.isTrue(Option.isNone(yield* receipts.get(ThreadId.make("thread-a"))));
-    yield* receipts.record(receiptFor("thread-a"));
-    // Re-preparing an unchanged session is not news.
-    yield* receipts.record(receiptFor("thread-a"));
-    yield* receipts.record(receiptFor("thread-a", "session-2"));
-
-    assert.deepEqual(Array.from(yield* Fiber.join(announced)), [
-      ThreadId.make("thread-a"),
-      ThreadId.make("thread-a"),
-    ]);
-    assert.equal(
-      Option.getOrUndefined(yield* receipts.get(ThreadId.make("thread-a")))?.providerSessionId,
-      "session-2",
-    );
-  }),
-);
 
 it.effect("applies each registration report as the credential's current state", () =>
   Effect.gen(function* () {

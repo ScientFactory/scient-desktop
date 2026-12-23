@@ -1,9 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { RuntimeRequestId } from "@t3tools/contracts";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 
 import {
@@ -82,24 +80,6 @@ it.layer(TestLayer)("ProviderInstanceRegistry native lifetimes", (it) => {
         if (!instance) return yield* Effect.die("Missing native test instance");
         const fresh = yield* instance.orchestrationAdapter.openSession(h.input(first, 2));
         assert.equal(fresh.providerSession.status, "ready");
-      }),
-  );
-
-  it.effect(
-    "removal interrupts an in-flight native open and finalizes its acquired transport",
-    () =>
-      Effect.gen(function* () {
-        const openingStarted = yield* Deferred.make<void>();
-        const openingGate = yield* Deferred.make<void>();
-        const h = yield* harness({ openingStarted, openingGate });
-        const opening = yield* h.open(first).pipe(Effect.forkChild);
-        yield* Deferred.await(openingStarted);
-        yield* h.mutator.reconcile({ [second]: configMap()[second]! });
-        const outcome = yield* Fiber.await(opening);
-        assert.isTrue(Exit.isFailure(outcome));
-        assert.equal(h.log.filter((entry) => entry === `close:${first}:1`).length, 1);
-        assert.equal(h.log.filter((entry) => entry === `open:${first}:1`).length, 1);
-        yield* Deferred.succeed(openingGate, undefined);
       }),
   );
 

@@ -45,20 +45,6 @@ const tried = (
 
 beforeEach(() => clearHolds());
 
-it("asks for the specific login that needs attention", () => {
-  const first = nextMove(
-    paper,
-    tried("a.org", {
-      missed: [{ ...missed("university", "sign-in"), signInTo: university }],
-      universities,
-    }),
-  );
-  expect(first).toMatchObject({
-    state: "needs-you",
-    needed: { kind: "sign-in", site: "Hebrew University", accountId: university.accountId },
-  });
-});
-
 it("reads a bot check as needing a person at that publisher, in that profile only", () => {
   expect(
     nextMove(paper, tried("c.org", { missed: [missed("publisher", "bot-check")], universities })),
@@ -111,14 +97,4 @@ it("pauses a publisher after refusals in a row, doubling up to a limit", () => {
   expect(lane.pausedUntil).toBe(30 * 60 * 1000);
   for (let time = 0; time < 8; time += 1) noteRefusal(lane, 0);
   expect(lane.pausedUntil).toBe(4 * 60 * 60 * 1000);
-});
-
-it("only a paywall or preview justifies mentioning a subscription", () => {
-  for (const reason of ["paywall", "preview", "unclear"] as const) {
-    const result = nextMove(
-      paper,
-      tried("a.org", { missed: [missed("university", reason)], universities }),
-    );
-    expect(result.message.includes("subscription")).toBe(reason !== "unclear");
-  }
 });

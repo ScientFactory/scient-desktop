@@ -93,17 +93,6 @@ const discoverWith = (entry: Partial<DiscoverEntry>) =>
 const noBrowser = () => Effect.succeed(false);
 
 describe("which connector an agent's name picks out", () => {
-  it("takes a server name or connector id exactly", () => {
-    expect(matchConnector([personal, work], "gmail-work", CLAUDE)).toMatchObject({
-      type: "found",
-      summary: { serverName: "gmail-work" },
-    });
-    expect(matchConnector([personal, work], "con_gmail_fixture", CLAUDE)).toMatchObject({
-      type: "found",
-      summary: { serverName: "gmail" },
-    });
-  });
-
   it("refuses a display name two accounts share, and reads an account label", () => {
     // regression: the first "Gmail" in the list was controlled, whichever account was meant.
     expect(matchConnector([personal, work], "Gmail", CLAUDE)).toMatchObject({

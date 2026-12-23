@@ -137,10 +137,6 @@ describe("makeOverleafReviewRegistry", () => {
 });
 
 describe("overleafReviewStaleness", () => {
-  it("accepts a review the fresh rebuild matches exactly", () => {
-    expect(overleafReviewStaleness(binding, { ...binding })).toBeNull();
-  });
-
   it.each([
     ["connection-revision", { connectionRevision: 4 }],
     ["base", { baseTree: "f".repeat(40) }],

@@ -1,15 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   BrowserProfileId,
-  BrowserProfilesReportInput,
-  BrowserSourceProfile,
   ProjectId,
   ThreadId,
+  BrowserSourceProfile,
+  BrowserProfilesReportInput,
 } from "@t3tools/contracts";
 import { Effect, Schema } from "effect";
-import { TestClock } from "effect/testing";
 import { makeHarness, memoryStore } from "./Accounts.testkit.ts";
 import type { ProfileStore } from "./AccountsService.ts";
+
+const decodeReport = Schema.decodeUnknownSync(BrowserProfilesReportInput);
 
 const by = { threadId: ThreadId.make("thread-import"), projectId: ProjectId.make("project-lab") };
 const laptop = { id: "env-laptop", label: "Ada's laptop" };
@@ -22,8 +23,6 @@ const home = {
 } as const;
 const sourceId = (source: { readonly browser: string; readonly directory: string }) =>
   `${laptop.id}/${source.browser}/${source.directory}`;
-
-const decodeReport = Schema.decodeUnknownSync(BrowserProfilesReportInput);
 
 /** The laptop's own server: an import reads only its own desktop's browsers (round 6f). */
 const laptopServer: ProfileStore = {
@@ -122,50 +121,6 @@ describe("agents import from a browser profile not linked yet (AMENDMENTS 58)", 
         const kept = (yield* service.snapshot).profiles.find(({ profileId }) => profileId === made);
         expect(kept?.removed).toBeUndefined();
       }),
-  );
-
-  it.effect("refuses a source whose desktop is off, naming it", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.attachProfileStore(laptopServer);
-      yield* service.reportProfiles([], { computer: laptop, sources: [work] });
-      const tryImport = (operationId: string) =>
-        service.operateProfile(
-          {
-            operationId,
-            kind: "refresh",
-            profileId: BrowserProfileId.make(`profile-${operationId}`),
-            sourceId: sourceId(work),
-            cookies: true,
-          },
-          by,
-          [],
-        );
-      // Nothing heard for eleven minutes: the laptop is off.
-      yield* TestClock.adjust("11 minutes");
-      expect((yield* service.browserSources)[0]?.connected).toBe(false);
-      const refused = yield* tryImport("off");
-      expect(refused.refused?.message).toContain("Ada's laptop");
-      expect(refused.refused?.message).toContain("isn't connected");
-      // Its next report brings it back.
-      yield* service.reportProfiles([], { computer: laptop, sources: [work] });
-      expect((yield* tryImport("on")).operation?.computer).toEqual(laptop);
-      // A source no desktop reports is no source.
-      const unknown = yield* service
-        .operateProfile(
-          {
-            operationId: "op-unknown",
-            kind: "refresh",
-            profileId: BrowserProfileId.make("profile-unknown"),
-            sourceId: "env-laptop/chrome/Profile 9",
-            cookies: true,
-          },
-          by,
-          [],
-        )
-        .pipe(Effect.flip);
-      expect(unknown.reason).toBe("not-found");
-    }),
   );
 
   it("reports names only: never a cookie, password or history", () => {

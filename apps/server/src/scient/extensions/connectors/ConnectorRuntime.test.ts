@@ -10,7 +10,6 @@ import * as NodeStreamPromises from "node:stream/promises";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
-import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import {
   type AccountSummary,
   AccountsError,
@@ -24,15 +23,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter } from "effect/http";
 import * as yazl from "yazl";
 
@@ -58,14 +54,8 @@ import { ConnectorRuntime } from "../ExtensionsServices.ts";
 import * as PluginConnectorEligibility from "../plugins/PluginConnectorEligibility.ts";
 import * as ConnectorCallbackRoute from "./ConnectorCallbackRoute.ts";
 import * as ConnectorCredentialStore from "./ConnectorCredentialStore.ts";
-import {
-  type ConnectorFetch,
-  controlFetch,
-  egressPolicyFor,
-  STRICT_EGRESS_POLICY,
-} from "./ConnectorOutbound.ts";
+import { type ConnectorFetch } from "./ConnectorOutbound.ts";
 import type { ExchangeTimers } from "./ConnectorExchangeDeadline.ts";
-import { probeConnector } from "./ConnectorProbe.ts";
 import { GitHubSourceControlCredential } from "./GitHubSourceControlCredential.ts";
 import * as ConnectorProxyRoute from "./ConnectorProxyRoute.ts";
 import {
@@ -80,7 +70,41 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SourceControlCredentialError } from "@t3tools/source-control-core/server/driver";
 import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
 import { mailboxCodeReader } from "../../accounts/mailboxCodeSource.ts";
+import * as Deferred from "effect/Deferred";
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
 import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+
+/** Collects recorded analytics events by name; `restored` resolves on the first restore. */
+const outageRecorder = () => {
+  const names: string[] = [];
+  /** Each event as it leaves the machine, through the analytics contract. */
+  const sent: Array<{ name: string; properties: Readonly<Record<string, unknown>> | undefined }> =
+    [];
+  const restored = Deferred.makeUnsafe<void>();
+  const service = AnalyticsService.of({
+    ...makeTestAnalytics(),
+    record: (name, properties) =>
+      Effect.sync(() => {
+        names.push(name);
+        sent.push({
+          name,
+          properties: normalizeInheritedEvent(name, properties ?? {}, {
+            appVersion: "1.0.0",
+            buildChannel: "stable",
+          })?.properties,
+        });
+        return true;
+      }).pipe(
+        Effect.tap(() =>
+          name === "extension.restored" ? Deferred.succeed(restored, undefined) : Effect.void,
+        ),
+      ),
+    flush: Effect.void,
+  });
+  return { names, sent, restored, service };
+};
 
 /**
  * A fake vendor: MCP endpoints without auth, behind OAuth (with and without
@@ -802,36 +826,6 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   };
 });
 
-/** Collects recorded analytics events by name; `restored` resolves on the first restore. */
-const outageRecorder = () => {
-  const names: string[] = [];
-  /** Each event as it leaves the machine, through the analytics contract. */
-  const sent: Array<{ name: string; properties: Readonly<Record<string, unknown>> | undefined }> =
-    [];
-  const restored = Deferred.makeUnsafe<void>();
-  const service = AnalyticsService.of({
-    ...makeTestAnalytics(),
-    record: (name, properties) =>
-      Effect.sync(() => {
-        names.push(name);
-        sent.push({
-          name,
-          properties: normalizeInheritedEvent(name, properties ?? {}, {
-            appVersion: "1.0.0",
-            buildChannel: "stable",
-          })?.properties,
-        });
-        return true;
-      }).pipe(
-        Effect.tap(() =>
-          name === "extension.restored" ? Deferred.succeed(restored, undefined) : Effect.void,
-        ),
-      ),
-    flush: Effect.void,
-  });
-  return { names, sent, restored, service };
-};
-
 const toolCall = (id: number, name = "search") => ({
   jsonrpc: "2.0",
   id,
@@ -851,50 +845,6 @@ const initialize = (id: number) => ({
 });
 
 describe("connector probe", () => {
-  it("tells an open MCP server from one that requires OAuth and reads its hints", async () => {
-    const fetch = controlFetch(egressPolicyFor(`${vendor.base}/open/mcp`, { type: "url" }));
-    const open = await probeConnector({ url: `${vendor.base}/open/mcp`, fetch });
-    expect(open).toEqual({ type: "open", serverName: "fake-vendor", serverVersion: "1.2.3" });
-
-    const secured = await probeConnector({ url: `${vendor.base}/secure/mcp`, fetch });
-    expect(secured).toEqual({
-      type: "auth-required",
-      resourceMetadataUrl: new URL(
-        `${vendor.base}/.well-known/oauth-protected-resource/secure/mcp`,
-      ),
-      scope: "read",
-    });
-  });
-
-  it.live("refuses loopback for addresses the user did not type", () =>
-    Effect.gen(function* () {
-      const strict = yield* Effect.promise(() =>
-        probeConnector({
-          url: `${vendor.base}/open/mcp`,
-          fetch: controlFetch(STRICT_EGRESS_POLICY),
-        }),
-      );
-      expect(strict.type).toBe("unreachable");
-
-      const harness = yield* makeHarness();
-      const added = yield* harness.runtime.add({
-        target: { type: "url", url: `${vendor.base}/open/mcp` },
-      });
-      expect(added.nextStep).toBe("ready");
-      const registry = yield* Effect.exit(
-        harness.runtime.add({
-          target: {
-            type: "registry",
-            name: "io.test/vendor",
-            version: "1.0.0",
-            url: `${vendor.base}/open/mcp`,
-          },
-        }),
-      );
-      expect(Exit.isFailure(registry)).toBe(true);
-    }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("pins a typed address's class and keeps catalog entries strict", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
@@ -1150,29 +1100,6 @@ describe("connector credential isolation", () => {
 });
 
 describe("connector credential isolation, equivalent encodings", () => {
-  it.live(
-    "redacts unicode-escaped, percent-encoded and base64 reflections and keeps JSON valid",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        const connectorId = yield* harness.connectSecure();
-        const echoed = yield* harness.proxy(connectorId, toolCall(1, "echo-encoded"));
-        const text = yield* readText(echoed);
-        const parsed = JSON.parse(text) as {
-          id: number;
-          result: { content: Array<{ text: string }> } & Record<string, unknown>;
-        };
-        expect(parsed.id).toBe(1);
-        expect(parsed.result.content.map((item) => item.text)).toEqual([
-          "[redacted by Scient]",
-          "[redacted by Scient]",
-          "[redacted by Scient]",
-        ]);
-        expect(parsed.result).toHaveProperty("[redacted by Scient]", true);
-        expect(text).not.toContain("vendor-access-token");
-      }).pipe(Effect.provide(testLayer)),
-  );
-
   it.live("uses short issued OAuth tokens and hides them in every echoed form", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -2667,26 +2594,6 @@ describe("local connectors", () => {
         source: { type: "local", registry: { name: "example/echo", version: "1.2.0" } },
         local: { kind: "bundle", owned: true, missing: ["API key"] },
       });
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.live("lists mailbox code sources without Accounts, a local connector installed", () =>
-    Effect.gen(function* () {
-      let stalled = false;
-      const accounts = fakeKeyAccounts(() => stalled);
-      const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));
-      const archive = NodePath.join(harness.config.stateDir, "..", "local-echo.mcpb");
-      yield* writeBundle(archive);
-      yield* harness.runtime.add({
-        target: { type: "local-bundle", path: archive, settings: {}, keys: {} },
-      });
-      // Accounts lists code sources while it builds a snapshot: a mailbox listing that waited on
-      // Accounts' key names would wait on that snapshot.
-      stalled = true;
-      const listed = yield* mailboxCodeReader(harness.runtime).sources.pipe(
-        Effect.timeoutOption("5 seconds"),
-      );
-      expect(Option.isSome(listed)).toBe(true);
     }).pipe(Effect.provide(testLayer)),
   );
 

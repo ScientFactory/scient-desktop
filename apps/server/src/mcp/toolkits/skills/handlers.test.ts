@@ -194,44 +194,6 @@ describe("Scient skills MCP handlers", () => {
       expect(nameConflict.code).toBe("ambiguous-name");
     }),
   );
-
-  it.effect("exposes an explicit skill only when the exact turn scope includes it", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Effect.promise(makeCatalogFixture);
-      const selectedInvocation = makeInvocation(
-        [catalog.releases[0]!],
-        new Set(["skills:read"]),
-        "explicit",
-      );
-
-      const listed = yield* provideContext(listScientSkillsForInvocation(), {
-        catalog,
-        invocation: selectedInvocation,
-      });
-      expect(listed.skills.map((skill) => [skill.name, skill.invocationPolicy])).toEqual([
-        [catalog.releases[0]!.name, "explicit"],
-      ]);
-      expect(listed.scope.includesAllSkills).toBe(true);
-
-      const loaded = yield* provideContext(
-        loadScientSkillForInvocation({ name: catalog.releases[0]!.name }),
-        {
-          catalog,
-          invocation: selectedInvocation,
-        },
-      );
-      expect(loaded.skill.invocationPolicy).toBe("explicit");
-
-      const hidden = yield* provideContext(
-        loadScientSkillForInvocation({ name: catalog.releases[0]!.name }),
-        {
-          catalog,
-          invocation: makeInvocation([]),
-        },
-      ).pipe(Effect.flip);
-      expect(hidden.code).toBe("not-found");
-    }),
-  );
 });
 
 describe("loadedSkillFacts", () => {

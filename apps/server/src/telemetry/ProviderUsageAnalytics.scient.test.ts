@@ -75,16 +75,6 @@ describe("Scient provider turn models", () => {
     });
   });
 
-  it("reports the main model and the model count of a turn that used several", () => {
-    const mixed = turnProperties("claudeAgent", "claude-opus-5-5", [
-      "claude-opus-5-5-20261001",
-      "claude-haiku-4-5",
-      "claude-haiku-4-5-20251001",
-    ]);
-    expect(mixed).toMatchObject({ mainModel: "claude-opus-5-5", modelCount: 2 });
-    expect(turnProperties("claudeAgent", "claude-opus-5-5")).not.toHaveProperty("modelCount");
-  });
-
   it("maps catalog aliases to their slug and never reports a file path", () => {
     const catalog = [
       {

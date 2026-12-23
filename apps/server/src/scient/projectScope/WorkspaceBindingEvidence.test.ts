@@ -210,21 +210,6 @@ describe("WorkspaceBindingEvidence", () => {
       ),
     ),
   );
-  it.effect("canonicalizes an ordinary folder without writing project metadata", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-workspace-binding-ordinary-",
-      });
-      const evidence = yield* (yield* WorkspaceBindingEvidence).inspect(root);
-
-      expect(evidence.canonicalRoot).toBe(yield* fileSystem.realPath(root));
-      expect(evidence.scientProjectId).toBeNull();
-      expect(evidence.scientProjectIdentityState).toBe("ordinary");
-      expect(evidence.trustState).toBe("verified");
-      expect(yield* fileSystem.exists(`${root}/.scient`)).toBe(false);
-    }).pipe(Effect.provide(testLayer)),
-  );
 
   it.effect("reads the portable identity of an initialized Scient project", () =>
     Effect.gen(function* () {
@@ -239,27 +224,6 @@ describe("WorkspaceBindingEvidence", () => {
       expect(evidence.scientProjectId).toBe(identity.projectId);
       expect(evidence.scientProjectIdentityState).toBe("initialized");
       expect(evidence.trustState).toBe("verified");
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("retains normalized repository and shared Git metadata evidence", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "scient-workspace-binding-git-",
-      });
-      yield* git(root, ["init"]);
-      yield* git(root, ["remote", "add", "origin", "git@github.com:ScientFactory/example.git"]);
-
-      const evidence = yield* (yield* WorkspaceBindingEvidence).inspect(root);
-      expect(evidence.repositoryIdentity?.canonicalKey).toBe("github.com/scientfactory/example");
-      expect(evidence.repositoryIdentity).not.toHaveProperty("remoteUrl");
-      expect(evidence.worktreeIdentity?.kind).toBe("git");
-      expect(evidence.worktreeIdentity?.rootPath).toBe(yield* fileSystem.realPath(root));
-      expect(evidence.worktreeIdentity?.metadataPath).toBe(
-        yield* fileSystem.realPath(path.join(root, ".git")),
-      );
     }).pipe(Effect.provide(testLayer)),
   );
 

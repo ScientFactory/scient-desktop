@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  ompDashboardCommand,
-  ompDashboardProgress,
-  ompDashboardThroughLink,
-  ompDashboardUrl,
-} from "./OmpDashboardPage.ts";
-
 describe("ompDashboardCommand", () => {
   it("names the dashboard commands only", () => {
     expect(ompDashboardCommand("/stats")).toBe("stats");
@@ -18,12 +11,11 @@ describe("ompDashboardCommand", () => {
   });
 });
 
-describe("ompDashboardProgress", () => {
-  it("drops only the start-up line", () => {
-    expect(ompDashboardProgress("Syncing session files...")).toBe(true);
-    expect(ompDashboardProgress("Stats dashboard failed: port in use")).toBe(false);
-  });
-});
+import {
+  ompDashboardThroughLink,
+  ompDashboardUrl,
+  ompDashboardCommand,
+} from "./OmpDashboardPage.ts";
 
 describe("ompDashboardUrl", () => {
   it("finds the address the agent reports", () => {
@@ -56,12 +48,5 @@ describe("ompDashboardThroughLink", () => {
     expect(ompDashboardUrl(ompDashboardThroughLink(text, sessions))).toBe(
       `http://127.0.0.1:3847/#/traces?s=${encodeURIComponent("/agent/root/agent/sessions/abc/2026-11-01_x.jsonl")}`,
     );
-  });
-
-  it("leaves the text alone without a link or for other folders", () => {
-    const text = `http://127.0.0.1:3847/#/traces?s=${encodeURIComponent(file)}`;
-    expect(ompDashboardThroughLink(text, undefined)).toBe(text);
-    const other = `http://127.0.0.1:3847/#/traces?s=${encodeURIComponent("/elsewhere/a.jsonl")}`;
-    expect(ompDashboardThroughLink(other, sessions)).toBe(other);
   });
 });

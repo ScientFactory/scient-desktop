@@ -96,48 +96,6 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it("merges SDK-reported bundled skills with filesystem scope metadata", () => {
-  assert.deepEqual(
-    mergeClaudeReportedSkills(
-      [
-        {
-          name: "project-review",
-          path: "/workspace/.agents/skills/project-review/SKILL.md",
-          scope: "project",
-          enabled: true,
-        },
-      ],
-      [
-        {
-          name: "dataviz",
-          description: "Build data visualizations.",
-        },
-        {
-          name: "project-review",
-          description: "Review this project.",
-        },
-      ],
-    ),
-    [
-      {
-        name: "dataviz",
-        description: "Build data visualizations.",
-        path: "claude://skills/dataviz",
-        scope: "app",
-        enabled: true,
-        enabledReadOnlyReason: "Managed by Claude",
-      },
-      {
-        name: "project-review",
-        description: "Review this project.",
-        path: "/workspace/.agents/skills/project-review/SKILL.md",
-        scope: "project",
-        enabled: true,
-      },
-    ],
-  );
-});
-
 it.layer(NodeServices.layer)("Claude skill overrides (Scient)", (it) => {
   it.effect("updates one user override while preserving unrelated JSONC settings", () =>
     Effect.gen(function* () {

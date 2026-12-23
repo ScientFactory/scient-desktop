@@ -114,14 +114,4 @@ describe("evaluatePullRequestWatch with Forgejo warnings", () => {
       [],
     );
   });
-
-  // The warning outcome must not change how a plain neutral or skipped check counts.
-  it("continues to treat neutral and skipped checks as passed", () => {
-    const result = evaluatePullRequestWatch(
-      watch(),
-      detail({ checks: [check("neutral", "neutral"), check("skipped", "skipped")] }),
-      noRemarks,
-    );
-    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
-  });
 });

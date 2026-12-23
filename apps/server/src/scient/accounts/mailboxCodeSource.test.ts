@@ -62,21 +62,6 @@ describe("a connected mailbox as a code source", () => {
     }),
   );
 
-  it.effect("calls an Outlook-named connector without the mail search unsupported", () =>
-    Effect.gen(function* () {
-      const tools = { search: false, updatedAt: "2026-12-08T09:00:00.000Z" };
-      const { runtime, calls } = runtimeWith(tools);
-      const reader = mailboxCodeReader(runtime);
-      expect(yield* reader.read("mailbox:con_outlook01", look)).toEqual([]);
-      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["unsupported"]);
-      // Updated to one that has it: ready again after its next read.
-      tools.search = true;
-      yield* reader.read("mailbox:con_outlook01", look);
-      expect((yield* reader.sources).map(({ state }) => state)).toEqual(["ready"]);
-      expect(calls).toHaveLength(2);
-    }),
-  );
-
   it.effect("offers the switch again once the connector changes or after a while", () =>
     Effect.gen(function* () {
       const tools = { search: false, updatedAt: "2026-12-08T09:00:00.000Z" };

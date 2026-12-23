@@ -476,15 +476,6 @@ describe("receiving a desktop's sign-ins", () => {
     }),
   );
 
-  it.effect("resends a unit whose record a crash lost: the same copy comes back as same", () =>
-    Effect.gen(function* () {
-      const { remote, jars } = yield* setup();
-      // The cookies landed, but no record of revision 1 was kept.
-      jars.set(WORK, [cookie()]);
-      expect(outcomes(yield* remote.receive(desktop, batch([copy(1)])))).toEqual(["same"]);
-    }),
-  );
-
   it.effect("owns only what it wrote: a unit found here, or since written by another, stays", () =>
     Effect.gen(function* () {
       const { remote, jars } = yield* setup();

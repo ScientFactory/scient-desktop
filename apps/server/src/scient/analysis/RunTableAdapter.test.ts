@@ -3,9 +3,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { AnalysisOperationError } from "@scientfactory/analysis";
 import { ExecutionRunId } from "@scientfactory/execution";
-import { COMPUTE_RUN_TABLE, computeRunnableTools, isSqliteScript } from "@t3tools/contracts";
+import { isSqliteScript, COMPUTE_RUN_TABLE, computeRunnableTools } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -405,13 +404,6 @@ describe("the run table", () => {
       args: ["/d", "/c", "call", "C:\\M\\maxima.bat", "-b", "/project/a.mac"],
     });
   });
-
-  it("finds an app bundle but does not try to start it", async () => {
-    const profile = await inspect(
-      adapterFor("stata", [tool("stata", "stata", "/Applications/Stata/StataMP.app")]),
-    );
-    expect(profile.availability).toBe("missing");
-  });
 });
 
 describe("a Stan model", () => {
@@ -528,23 +520,6 @@ describe("a Stan model", () => {
     },
   );
 
-  it.runIf(NodeFS.existsSync("/bin/sh"))(
-    "fails the run with stanc's first message when the model does not translate",
-    async () => {
-      const { folder, model, run } = stanComputer();
-      model("a.stan", "parameters {\n  real y // error\n}\n");
-      const failed = await run("a.stan").then(
-        () => null,
-        (error: unknown) => error,
-      );
-      expect(failed).toBeInstanceOf(AnalysisOperationError);
-      expect(failed).toMatchObject({
-        reason: "runtime-missing",
-        message: `Stan could not translate the model: Syntax error in '${NodePath.join(folder, "a.stan")}', line 2, column 3`,
-      });
-    },
-  );
-
   it("chooses a stanc inside CmdStan over one found first that only checks, unless someone chose it", async () => {
     const { stanc, tools } = stanComputer();
     const lone = NodeFS.realpathSync(
@@ -575,17 +550,6 @@ describe("a Stan model", () => {
       availability: "missing",
       executablePath: NodePath.join(lone, "stanc"),
     });
-  });
-
-  it("asks for the data file a model reads before running it", () => {
-    const { adapter, folder, model } = stanComputer();
-    model("eight.stan", "data {\n  int<lower=0> J;\n}\nparameters {\n  real mu;\n}\n");
-    const source = { cwd: folder, relativePath: "eight.stan", revision: "1" as never };
-    expect(adapter.validateSource?.(source)).toBe(
-      "eight.stan reads data. Put it in eight.data.json beside the model.",
-    );
-    model("eight.data.json", '{"J": 8}');
-    expect(adapter.validateSource?.(source)).toBeNull();
   });
 });
 

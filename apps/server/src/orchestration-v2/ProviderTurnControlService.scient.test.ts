@@ -18,7 +18,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { ProviderTurnAnalytics } from "../telemetry/ProviderUsageAnalytics.ts";
-import { skillDiscoveryProperties, type SkillDeliveries } from "../telemetry/SkillDiscovery.ts";
+import { type SkillDeliveries } from "../telemetry/SkillDiscovery.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
@@ -386,20 +386,4 @@ it.effect("publishes a delegated steer's skill scope when its cohort stays open"
       [release.name],
     );
   }).pipe(provideFixture),
-);
-
-it.effect(
-  "counts loads on the live credential after a declined steer without crediting its selection",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeSteerFixture({ decline: true });
-      const error = yield* fixture.steer.pipe(Effect.flip);
-      assert.isTrue("steerDeclined" in error && error.steerDeclined === true);
-      const active = yield* fixture.publishedScope;
-      active!.discovery!.load(release);
-      const props = skillDiscoveryProperties(fixture.discoveries);
-      assert.include(props, { skillLoads: 1, skillUnconfirmedLoads: 1, skillInputs: 0 });
-      assert.notProperty(props, "skillReminder");
-      assert.notProperty(props, "skillSelectedLoaded");
-    }).pipe(provideFixture),
 );

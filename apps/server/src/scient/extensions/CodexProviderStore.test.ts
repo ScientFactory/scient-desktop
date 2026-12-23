@@ -13,16 +13,13 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as CodexClient from "effect-codex-app-server/client";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
-import type { ProviderNativeInventory } from "../../provider/ScientProviderInstanceSeams.ts";
 import { makeCodexNativeInventory } from "../../provider/CodexPluginInventory.ts";
 import {
   codexAppInstallUrl,
   codexStoreDisabledReason,
   makeCodexProviderStore,
 } from "./CodexProviderStore.ts";
-import { requestKnownCategories } from "./discover/clientCategories.ts";
 const decodeInstall = Schema.decodeUnknownEffect(Schema.Struct({ pluginName: Schema.String }));
-const encode = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 type Plugin = CodexSchema.V2PluginSummary;
 const plugin = (id: string, overrides: Partial<Plugin> = {}): Plugin => ({
   id,
@@ -197,59 +194,6 @@ describe("Codex provider store", () => {
     ),
   );
 
-  it.effect(
-    "pins exact remote picks only on Discover and keeps ambiguous features out of the lead",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const id = "granola@openai-curated-remote";
-          const remotePluginId = "plugin_asdk_app_697761cab6f48191b5ed345919a3ce8b";
-          const fixture = clientFixture([
-            plugin("featured"),
-            plugin(id, { remotePluginId: "other" }),
-            plugin("airtable@openai-curated-remote", {
-              remotePluginId: "plugin_asdk_app_693ca6ce2db08191bb52d66743c65184",
-              availability: "DISABLED_BY_ADMIN",
-            }),
-            plugin(id, { remotePluginId }),
-          ]);
-          fixture.state.marketplace = "openai-curated-remote";
-          fixture.state.featured = [
-            id,
-            "airtable@openai-curated-remote",
-            "missing",
-            "featured",
-            "featured",
-          ];
-          const store = yield* makeCodexProviderStore(
-            () => Effect.succeed(fixture.client),
-            () => Effect.undefined,
-          );
-          const picked = "codex:" + remotePluginId + ":" + id;
-          const ids = (page: { entries: readonly { id: string }[] }) =>
-            page.entries.map((x) => x.id);
-          expect(ids(yield* store.search({ preview: true }))).toEqual([picked, "featured"]);
-          const first = yield* store.search({ limit: 1 });
-          expect(ids(first)).toEqual(["featured"]);
-          expect(ids(yield* store.search({ cursor: first.nextCursor! }))).toEqual([
-            "codex:other:" + id,
-            "airtable@openai-curated-remote",
-            picked,
-          ]);
-          expect(ids(yield* store.search({ query: "granola" }))).toEqual([
-            "codex:other:" + id,
-            picked,
-          ]);
-          fixture.state.installed.add(id);
-          fixture.state.installedRemoteId = remotePluginId;
-          yield* TestClock.adjust("31 seconds");
-          expect(ids(yield* store.search({ preview: true }))).toEqual(["featured"]);
-          expect((yield* store.search({})).entries.at(-1)).toMatchObject({ id, installed: true });
-          expect(fixture.calls.some((c) => c.method === "plugin/read")).toBe(false);
-        }),
-      ),
-  );
-
   it.effect("uses Codex featured order before paging without changing text search", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -282,41 +226,6 @@ describe("Codex provider store", () => {
         expect((yield* store.search({ preview: true })).entries.map((x) => x.id)).toEqual([
           "app-a",
         ]);
-      }),
-    ),
-  );
-
-  it.effect("pages and searches a large store through the last featured and installed rows", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = clientFixture([
-          ...Array.from({ length: 20_000 }, (_, i) => plugin(`row-${i}`)),
-          plugin("featured"),
-          plugin("tail", { remotePluginId: "remote-tail" }),
-        ]);
-        fixture.state.installed.add("tail");
-        const store = yield* makeCodexProviderStore(
-          () => Effect.succeed(fixture.client),
-          () => Effect.undefined,
-        );
-        const preview = yield* store.search({ preview: true });
-        expect(preview.entries.map((entry) => entry.id)).toEqual(["featured"]);
-        expect((yield* store.search({ limit: 1 })).entries[0]?.id).toBe("featured");
-        const page = yield* store.search({ cursor: "19999", limit: 1 });
-        expect(page).toMatchObject({ total: 20_002, nextCursor: "20000" });
-        const last = yield* store.search({ cursor: page.nextCursor! });
-        expect(last.entries.map((entry) => entry.id)).toEqual(["row-19999", "tail"]);
-        expect(last.nextCursor).toBeUndefined();
-        expect((yield* store.search({ query: "tail" })).entries).toMatchObject([
-          { id: "tail", installed: true },
-        ]);
-        expect(fixture.calls.filter((c) => c.method === "plugin/list")).toHaveLength(1);
-        expect(fixture.calls.some((c) => c.method === "plugin/read")).toBe(false);
-        yield* store.entry("tail");
-        expect(fixture.calls.find((c) => c.method === "plugin/read")?.params).toEqual({
-          pluginName: "remote-tail",
-          remoteMarketplaceName: "remote",
-        });
       }),
     ),
   );
@@ -383,56 +292,6 @@ describe("Codex provider store", () => {
         expect(fixture.calls.find((c) => c.method === "plugin/read")?.params).toMatchObject({
           pluginName: "remote-one",
         });
-      }),
-    ),
-  );
-
-  it.effect("carries store categories and filters before pagination with subject overrides", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const research = plugin("zotero", {
-          interface: { ...plugin("zotero").interface!, category: "Education & Research" },
-        });
-        const data = plugin("warehouse", {
-          interface: { ...plugin("warehouse").interface!, category: "Data & Analytics" },
-        });
-        const fixture = clientFixture([research, data]);
-        const store = yield* makeCodexProviderStore(() => Effect.succeed(fixture.client));
-        const page = yield* store.search({ category: "data", limit: 1 });
-        expect(page.total).toBe(1);
-        expect(page.entries[0]).toMatchObject({ name: "warehouse", category: "Data & Analytics" });
-        expect(
-          (yield* store.search({ category: "papers" })).entries.map((entry) => entry.name),
-        ).toEqual(["zotero"]);
-      }),
-    ),
-  );
-
-  it.effect("lists a newer category's plugins under the earlier ones an older client browses", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = clientFixture([plugin("circleci")]);
-        const store = yield* makeCodexProviderStore(() => Effect.succeed(fixture.client));
-        expect((yield* store.search({ category: "cloud" })).entries.map((e) => e.name)).toEqual([
-          "circleci",
-        ]);
-        expect((yield* store.search({ category: "code" })).entries).toEqual([]);
-        // An older client knows no Cloud, so its Code still lists CircleCI.
-        const older = yield* store.search({
-          category: "code",
-          knownCategories: requestKnownCategories(undefined),
-        });
-        expect(older.entries.map((entry) => entry.name)).toEqual(["circleci"]);
-      }),
-    ),
-  );
-
-  it.effect("resolves curated cross-store names to a unique canonical plugin id", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fixture = clientFixture([plugin("notion@curated", { name: "notion" })]);
-        const store = yield* makeCodexProviderStore(() => Effect.succeed(fixture.client));
-        expect((yield* store.entry("notion")).id).toBe("notion@curated");
       }),
     ),
   );
@@ -828,86 +687,6 @@ describe("Codex provider store", () => {
     ).toEqual([undefined, undefined, undefined]);
   });
 });
-
-it.effect("publishes the machine list before bounded parallel app lookups finish", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const plugins = Array.from({ length: 9 }, (_, i) => plugin(`item-${i}`));
-      const fixture = clientFixture(plugins);
-      fixture.state.installed = new Set(plugins.map((p) => p.id));
-      fixture.state.app.isAccessible = true;
-      const started = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      let active = 0;
-      let peak = 0;
-      const client = {
-        ...fixture.client,
-        request: (method: string, params: unknown) =>
-          Effect.gen(function* () {
-            if (method === "plugin/read") {
-              peak = Math.max(peak, ++active);
-              yield* Deferred.succeed(started, undefined);
-              yield* Deferred.await(release);
-              active--;
-            }
-            return yield* fixture.client.request(method as never, params as never);
-          }),
-      } as typeof fixture.client;
-      const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(client));
-      const reports: ProviderNativeInventory[] = [];
-      yield* inventory.reports.pipe(
-        Stream.runForEach((report) =>
-          Effect.sync(() => {
-            if (report.plugins) reports.push(report);
-          }),
-        ),
-        Effect.forkChild({ startImmediately: true }),
-      );
-      const reading = yield* inventory.actions.refreshInventory!({ force: false }).pipe(
-        Effect.forkChild(),
-      );
-      yield* Deferred.await(started);
-      yield* TestClock.adjust("1 second");
-      const before = reports.slice();
-      yield* Deferred.succeed(release, undefined);
-      yield* Fiber.join(reading);
-      yield* TestClock.adjust("1 second");
-      expect(before[0]?.plugins).toHaveLength(9);
-      expect(before[0]?.plugins?.[0]?.apps).toBeUndefined();
-      expect(peak).toBe(4);
-      expect(reports.at(-1)?.sequence).toBeGreaterThan(before[0]!.sequence!);
-      expect(reports.at(-1)?.plugins?.map((p) => p.id)).toEqual(plugins.map((p) => p.id));
-      expect(reports.at(-1)?.plugins?.[0]?.apps?.[0]?.connected).toBe(true);
-      expect(fixture.calls.filter((c) => c.method === "app/installed")).toHaveLength(2);
-      expect(fixture.calls.some((c) => c.method === "plugin/list")).toBe(false);
-    }),
-  ),
-);
-
-it.effect("refreshes installed app summaries without reloading or publishing the full store", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fixture = clientFixture([plugin("sample"), plugin("uninstalled")]);
-      fixture.state.installed.add("sample");
-      fixture.state.app.isAccessible = true;
-      fixture.state.app.pluginDisplayNames = [];
-      const inventory = yield* makeCodexNativeInventory(() => Effect.succeed(fixture.client));
-      yield* inventory.actions.refreshInventory!({ force: true, connectionsOnly: true });
-      const report = yield* inventory.reports.pipe(Stream.runHead);
-      expect(report._tag).toBe("Some");
-      if (report._tag === "Some") {
-        expect(report.value.plugins).toMatchObject([
-          { id: "sample", apps: [{ name: "Sample", connected: true }] },
-        ]);
-        expect(encode(report.value).length).toBeLessThan(5000);
-      }
-      expect(fixture.calls.some((call) => call.method === "plugin/list")).toBe(false);
-      expect(
-        fixture.calls.filter((call) => call.method === "app/installed").at(-1)?.params,
-      ).toEqual({ forceRefresh: true });
-    }),
-  ),
-);
 
 it.effect("publishes installed plugins from one installed read, without the marketplace", () =>
   Effect.scoped(

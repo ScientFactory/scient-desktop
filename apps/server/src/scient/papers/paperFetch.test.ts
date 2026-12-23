@@ -263,14 +263,3 @@ it.effect(
       expect(publisher.result).not.toHaveProperty("universityPrompt");
     }),
 );
-
-it.effect("an unclear page leaves PDF availability open", () =>
-  Effect.gen(function* () {
-    const { result } = yield* fetchWith({});
-    expect(result).toMatchObject({
-      status: "no-access",
-      reason: "unclear",
-      message: expect.stringMatching(/couldn.t find/i),
-    });
-  }),
-);

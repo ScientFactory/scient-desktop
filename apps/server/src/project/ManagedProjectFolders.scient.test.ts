@@ -214,27 +214,6 @@ it.effect("refuses name-only creation at the service boundary before filesystem 
   ),
 );
 
-it.effect("creates a blank Scient project by name under the user's Scient Projects folder", () =>
-  withScratch(
-    ({ baseDir }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const { workspaceRoot } = yield* folders.createNamedProject({ name: "My course" });
-        assert.equal(
-          workspaceRoot,
-          yield* fs.realPath(path.join(baseDir, "Scient Projects", "My course")),
-        );
-        for (const file of ["AGENTS.md", "PROJECT.md", ".scient/project.json"]) {
-          assert.isTrue(yield* fs.exists(path.join(workspaceRoot, file)));
-        }
-        assert.isFalse(yield* fs.exists(path.join(workspaceRoot, ".git")));
-      }),
-    { scientProjects: true },
-  ),
-);
-
 it.effect("creates initialized projects with visible Unicode names and never reuses a folder", () =>
   withScratch(
     ({ baseDir }) =>

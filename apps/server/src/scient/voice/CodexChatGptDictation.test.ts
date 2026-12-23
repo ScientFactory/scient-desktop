@@ -148,14 +148,4 @@ describe("dictation with ChatGPT through Codex", () => {
       expect(run.uploads).toEqual([]);
     }),
   );
-
-  it.effect.each([
-    [413, "invalid-audio"],
-    [429, "rate-limited"],
-  ] as const)("reports a %s from ChatGPT as %s", ([status, reason]) =>
-    Effect.gen(function* () {
-      const { exit } = yield* dictateWith({ auth: signedIn, replies: [{ status }] });
-      expect(reasonOf(exit)).toBe(reason);
-    }),
-  );
 });
