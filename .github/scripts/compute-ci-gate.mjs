@@ -15,7 +15,7 @@ const ordinaryTest = (path) =>
 // How Compute is installed or set up: managed Python and its recipes, the R, Julia and bridge
 // kernels, the shared download code, and the native jobs themselves. Only these run the Intel Mac
 // on a pull request or in the queue; it takes the longest, and the nightly run covers the rest.
-const COMPUTE_SETUP =
+export const COMPUTE_SETUP =
   /\/(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|ArkKernel\.|RComputeRuntime\.|JuliaComputeRuntime\.|BridgeHost\.|runtimeFiles\.|target\.|compute-recipes\.|publish-compute-recipe\.|scient-compute-recipes\.|scient-compute-python-kernel\.|compute-ci-gate\.mjs|compute-roles\.)/;
 
 export function computeQualificationSuites(paths, context = null) {

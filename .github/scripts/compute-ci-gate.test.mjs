@@ -60,7 +60,6 @@ NodeTest.test("only a change to how Compute is installed or set up runs the Inte
     ".github/workflows/scient-compute-python-kernel.yml",
     ".github/workflows/scient-compute-recipes.yml",
   ]) {
-    NodeAssert.ok(NodeFS.existsSync(new URL(`../../${path}`, import.meta.url)), path);
     // One setup file is enough, whatever else the change touches.
     NodeAssert.equal(computeQualificationSuites([runtime, path]).platforms, "all", path);
     NodeAssert.equal(computeQualificationSuites([path]).platforms, "all", path);

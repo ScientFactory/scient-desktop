@@ -1,10 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- workflow contract tests read checked-in YAML only.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
 import { describe, expect, it } from "@effect/vitest";
 import * as YAML from "yaml";
 
 import { PROOFS, summarize } from "../.github/scripts/compute-roles.mjs";
+
+const { COMPUTE_SETUP } = NodeModule.createRequire(import.meta.url)(
+  "../.github/scripts/compute-ci-gate.mjs",
+) as { COMPUTE_SETUP: RegExp };
 
 const workflow = (name: string): unknown =>
   YAML.parse(NodeFS.readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8"));
@@ -469,6 +475,22 @@ describe("Compute CI suite selection", () => {
       for (const event of ["pull_request", "merge_group"])
         expect(platformsFor(event, detected), `${event} ${detected}`).toBe(detected || "all");
     }
+  });
+
+  // A renamed setup file would otherwise stop running the Intel Mac without a sign.
+  it("names only files that exist in the list that selects the Intel Mac", () => {
+    const files = NodeChildProcess.execFileSync("git", ["ls-files", "-z"], {
+      cwd: new URL("..", import.meta.url),
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    }).split("\0");
+    const names = /^\\\/\(\?:(.+)\)$/.exec(COMPUTE_SETUP.source)![1]!.split("|");
+    expect(names.length).toBeGreaterThan(10);
+    for (const name of names)
+      expect(
+        files.some((file) => new RegExp(`/${name}`).test(file)),
+        name,
+      ).toBe(true);
   });
 
   it("qualifies recipes and the opted-in managed product in their respective lanes", () => {
