@@ -1439,6 +1439,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 ? undefined
                 : {
                     ...current,
+                    // The same 401 as during Add, but the service used to allow anonymous use.
+                    ...(status === "needs-auth" && current.auth.type === "none" && !current.local
+                      ? { auth: { type: "oauth" as const, usesOwnClient: false } }
+                      : {}),
                     status,
                     lastError,
                     ...(status !== current.status && status !== "connected"
@@ -1466,6 +1470,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
         })
       : Effect.void;
+
+  // Earlier versions put an open service's 401 in a key repair state with no key to replace.
+  const stuckWithoutKey = (record: ConnectorRecord) =>
+    record.local === undefined &&
+    record.auth.type === "none" &&
+    record.status === "needs-credential";
+  const requireFirstSignIn = (record: ConnectorRecord) =>
+    markStatus(record, "needs-auth", "Sign in to use this service.");
+  for (const record of (yield* store.read).connectors) {
+    if (stuckWithoutKey(record)) yield* requireFirstSignIn(record);
+  }
 
   /**
    * An OAuth grant was refused outside the lifecycle lock. Under the lock (so
@@ -2219,6 +2234,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     yield* cancelBody(first.value);
     if (record.auth.type === "source-control" && credential.borrowed !== undefined) {
       return yield* replayBorrowed(record, record.auth, credential, send, refusedCredential, scope);
+    }
+    if (record.auth.type === "none") {
+      yield* requireFirstSignIn(record);
+      return {
+        type: "rejected",
+        message: `${record.displayName} now requires sign-in. Ask the user to sign in from Scient Settings → Extensions, then retry.`,
+      } satisfies SendOutcome;
     }
     if (record.auth.type !== "oauth") {
       if (currentFingerprint !== undefined) {
@@ -3098,7 +3120,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* expireNow(connectorId);
           return yield* expiredRemoval(current.record);
         }
-        const record = current.record;
+        const record: ConnectorRecord = stuckWithoutKey(current.record)
+          ? {
+              ...current.record,
+              auth: { type: "oauth", usesOwnClient: false },
+              status: "needs-auth",
+            }
+          : current.record;
         if (!(yield* isPluginEligible(record)))
           return yield* extensionsError(
             "unsupported",
@@ -3659,7 +3687,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         void outcome.response?.body?.cancel().catch(() => undefined);
         // A refused sign-in reads as needing sign-in; a refused key names what refused it.
         throw new ConnectorUnavailableError({
-          kind: record.auth.type === "oauth" ? "lost" : "failed",
+          kind: record.auth.type === "oauth" || record.auth.type === "none" ? "lost" : "failed",
           message: outcome.message,
         });
       }

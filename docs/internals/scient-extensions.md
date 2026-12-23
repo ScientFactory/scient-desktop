@@ -358,6 +358,10 @@ backed by the credential port, following MCP authorization 2025-11-25:
    is read with the proxy's own SSE parser (same line endings and event bound).
    Only a response envelope answers the probe (its id, no `method`, and a
    `result` or `error`); a server request that reuses the id is skipped.
+   If an open hosted connector later answers 401, Scient offers this same
+   sign-in on the existing connector. Its name, projects and agents stay in
+   place. Startup and Undo also repair older records marked as missing a key
+   despite having no configured credential.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
 3. Client registration priority: pre-registered client (user-supplied client id,
    optional secret bound from Secrets) → DCR. CIMD is supported by the SDK and

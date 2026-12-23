@@ -125,6 +125,7 @@ interface Gate {
 
 interface FakeVendor {
   base: string;
+  allowAnonymous?: boolean;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
   refreshMode: "ok" | "invalid_grant" | "unavailable";
@@ -416,6 +417,7 @@ const handleVendor = async (
   }
   if (url.pathname.startsWith("/gh/mcp")) return handleMcp(request, response, "Bearer");
   if (url.pathname.startsWith("/secure/mcp")) {
+    if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
     return handleMcp(
       request,
       response,
@@ -893,6 +895,61 @@ describe("connector probe", () => {
 });
 
 describe("connector OAuth sign-in", () => {
+  it.live.each(["proxy", "check", "previously stuck", "undo"])(
+    "offers sign-in in place when an open service starts requiring OAuth (%s)",
+    (source) =>
+      Effect.gen(function* () {
+        vendor.allowAnonymous = true;
+        let harness = yield* makeHarness();
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          displayName: "Research Library",
+          projectId: PROJECT,
+          agents: [ProviderInstanceId.make("codex")],
+        });
+        const { connectorId, displayName, serverName, availability, agents } = connector;
+        expect(connector.auth.type).toBe("none");
+        expect(availability).toEqual({ type: "projects", projectIds: [PROJECT] });
+        vendor.allowAnonymous = false;
+        if (source === "previously stuck" || source === "undo") {
+          if (source === "undo") yield* harness.runtime.remove({ connectorId });
+          const state = JSON.parse(
+            yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+          );
+          Object.assign(source === "undo" ? state.removed[0].record : state.connectors[0], {
+            status: "needs-credential",
+            lastError: "The service rejected the stored credential.",
+          });
+          harness = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
+          if (source === "undo") yield* harness.runtime.undo({ connectorId });
+        }
+        harness.delivered.add(connectorId);
+        if (source === "proxy") {
+          const answer = yield* harness.proxy(connectorId, toolCall(1));
+          expect(answer.status).toBe(200);
+          expect(yield* readText(answer)).toContain("sign in");
+        } else if (source === "check") {
+          expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+        }
+        const identity = { connectorId, displayName, serverName, availability, agents };
+        expect((yield* harness.runtime.list()).connectors).toMatchObject([
+          {
+            ...identity,
+            auth: { type: "oauth" },
+            status: "needs-auth",
+          },
+        ]);
+        expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+        expect((yield* harness.runtime.list()).connectors).toMatchObject([
+          { ...identity, status: "connected" },
+        ]);
+        expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+          id: 2,
+          result: { content: [{ text: "found" }] },
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live(
     "registers a client, uses PKCE S256 with the resource, and connects through the callback",
     () =>
