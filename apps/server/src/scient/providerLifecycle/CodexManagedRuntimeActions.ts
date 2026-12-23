@@ -123,12 +123,15 @@ const qualifyManagedCodexRuntime = Effect.fn("CodexManagedRuntime.qualify")(func
 });
 
 export type CodexCapabilityCheck =
-  | { readonly healthy: true; readonly version: string | null }
+  | {
+      readonly healthy: true;
+      readonly version: string | null;
+      /** Started, but the account request stayed unanswered, as on a network that drops connections. */
+      readonly unanswered?: true;
+    }
   | { readonly healthy: false; readonly reason: string };
 
 const CODEX_CAPABILITY_TIMEOUT = "8 seconds";
-/** How long a running Codex may take over the account request; a missing account API answers at once. */
-const CODEX_ACCOUNT_ANSWER_WAIT = "3 seconds";
 
 /** A short, credential-free reason for a failed capability check. */
 export function describeCodexCapabilityFailure(cause: Cause.Cause<unknown>): string {
@@ -189,16 +192,19 @@ const hasCapableCodex = Effect.fn("CodexManagedRuntime.hasCapableCodex")(functio
       Effect.flatMap(({ client, version }) =>
         client.request("account/read", {}).pipe(
           Effect.catchIf(isCodexAccountReadIncomplete, () => Effect.void),
-          // Still waiting on OpenAI: a network that drops connections holds Codex's answer for
-          // longer than this check, and the installation is as good as when the network refuses.
-          Effect.timeoutOption(CODEX_ACCOUNT_ANSWER_WAIT),
-          Effect.as(version ?? null),
+          Effect.timeoutOption(CODEX_CAPABILITY_TIMEOUT),
+          Effect.map((answer): CodexCapabilityCheck => ({
+            healthy: true,
+            version: version ?? null,
+            // Codex asks OpenAI first, and a network that drops connections holds its answer
+            // for longer than this. That is not the installation's fault.
+            ...(Option.isNone(answer) ? { unanswered: true } : {}),
+          })),
         ),
       ),
     ),
   ).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-    Effect.map((version): CodexCapabilityCheck => ({ healthy: true, version })),
     Effect.catchCause((cause) =>
       Effect.succeed<CodexCapabilityCheck>({
         healthy: false,
@@ -432,6 +438,18 @@ export const makeCodexManagedRuntimeResolution = Effect.fn("CodexManagedRuntime.
                 Effect.filterOrElse(
                   (check) => check.healthy,
                   () => probeRuntime(binaryPath),
+                ),
+                // Unanswered on both copies is the network; on this one alone, the copy.
+                Effect.filterOrElse(
+                  (check) => !(check.healthy && check.unanswered),
+                  (check) =>
+                    probeRuntime(configuredBinaryPath).pipe(
+                      Effect.map((path): CodexCapabilityCheck =>
+                        path.healthy && !path.unanswered
+                          ? { healthy: false, reason: "it did not answer while PATH Codex did" }
+                          : check,
+                      ),
+                    ),
                 ),
               )
             : Effect.succeed<CodexCapabilityCheck>({

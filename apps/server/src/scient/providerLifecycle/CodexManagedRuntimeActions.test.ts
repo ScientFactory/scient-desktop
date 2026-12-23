@@ -385,14 +385,16 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         const [waiting, withoutAccounts] = yield* Effect.all(
           [
             checkCodex("/* the network drops the connection, so no answer comes */"),
-            checkCodex('send({ error: { code: -32601, message: "Method not found" } });'),
+            checkCodex(
+              'setTimeout(() => send({ error: { code: -32601, message: "Method not found" } }), 4_000);',
+            ),
           ],
           { concurrency: "unbounded" },
         );
         expect(waiting).toBe("custom");
         expect(withoutAccounts).toBe("unknown");
       }),
-    15_000,
+    20_000,
   );
 });
 
@@ -451,6 +453,8 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
     readonly pathVersion: string;
     /** Installed private release: the reviewed floor, or the named version. */
     readonly privateCopy: boolean | string;
+    /** Both copies start; these are the ones that leave the account request unanswered. */
+    readonly unanswered?: ReadonlyArray<"path" | "private">;
   }) {
     const baseDir = yield* Effect.promise(() =>
       NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-codex-path-")),
@@ -477,6 +481,11 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
       yield* Effect.promise(() =>
         runtime.install({ artifact: installed, signal: new AbortController().signal }),
       );
+      if (options.unanswered) {
+        const { launchPath } = yield* Effect.promise(() => runtime.status(installed));
+        const hostPath = resolveCodexCodeModeHostPath(launchPath, "darwin");
+        yield* Effect.promise(() => NodeFSP.writeFile(hostPath, "host", { mode: 0o755 }));
+      }
     }
     const pathCodex = { version: options.pathVersion, probes: 0 };
     const resolution = yield* makeCodexManagedRuntimeResolution({
@@ -490,9 +499,15 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
         runtime,
         probeRuntime: (binaryPath) =>
           Effect.sync((): CodexCapabilityCheck => {
-            if (binaryPath !== "codex") return { healthy: false, reason: "fixture failure" };
-            pathCodex.probes += 1;
-            return { healthy: true, version: pathCodex.version };
+            const copy = binaryPath === "codex" ? "path" : "private";
+            if (copy === "private" && !options.unanswered)
+              return { healthy: false, reason: "fixture failure" };
+            if (copy === "path") pathCodex.probes += 1;
+            return {
+              healthy: true,
+              version: pathCodex.version,
+              ...(options.unanswered?.includes(copy) ? { unanswered: true } : {}),
+            };
           }),
       },
     });
@@ -504,6 +519,21 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
       Effect.provideService(HostProcess.Architecture, "arm64"),
       Effect.provide(NodeServices.layer),
     );
+
+  effectIt.effect("blames the network, not the private copy, when neither Codex answers", () =>
+    onDarwinArm(
+      Effect.gen(function* () {
+        const sourceWhen = (unanswered: ReadonlyArray<"path" | "private">) =>
+          fixture({ pathVersion: "99.0.0", privateCopy: true, unanswered }).pipe(
+            Effect.map(({ resolution }) => resolution.summary.source),
+          );
+        expect(yield* sourceWhen([])).toBe("scient_managed");
+        expect(yield* sourceWhen(["path", "private"])).toBe("scient_managed");
+        // PATH Codex reaches OpenAI, so the private copy is what stalls.
+        expect(yield* sourceWhen(["private"])).toBe("system");
+      }),
+    ),
+  );
 
   effectIt.effect("does not repair or update a broken private copy over a newer PATH Codex", () =>
     onDarwinArm(
