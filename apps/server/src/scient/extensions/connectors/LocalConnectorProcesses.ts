@@ -14,6 +14,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { DuplexProcess } from "../../execution/LocalDuplexProcess.ts";
+import { KNOWN_PROTOCOL_VERSIONS } from "./ConnectorDiscovery.ts";
 import { type CredentialSet, redactText } from "./ConnectorRedaction.ts";
 import type { LocalLaunchError, ResolvedLocalLaunch } from "./LocalConnectorLaunch.ts";
 
@@ -27,8 +28,8 @@ const STDERR_TAIL_CHARS = 4_096;
 const STOPPED_CODE = -32001;
 /** What a connector's tool error starts with when the site ended its session. */
 const SIGN_IN_EXPIRED_MARKER = "SCIENT_SIGN_IN_EXPIRED";
-/** A replacement process answers the replayed handshake within this. */
-const RESTART_HANDSHAKE_MS = 30_000;
+/** Deadline for the program to answer initialize, including on replay. */
+const STARTUP_MS = 30_000;
 /** Other calls running when a new sign-in is ready may finish within this before the swap. */
 const IN_FLIGHT_GRACE_MS = 30_000;
 
@@ -309,9 +310,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   /** How long other running calls may finish before a new sign-in swaps the process. */
   readonly inFlightGraceMs?: number;
   /** How long discovery waits before Scient answers for the program (`DISCOVERY_ANSWER_MS`). */
+  readonly startupMs?: number;
   readonly discoveryAnswerMs?: number;
 }) {
   const duplex = yield* DuplexProcess;
+  const startupMs = options.startupMs ?? STARTUP_MS;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const discoveryAnswerMs = options.discoveryAnswerMs ?? DISCOVERY_ANSWER_MS;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -442,7 +446,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     if (session.stopping || session.process !== process) return;
     // Its last words explain the exit; they may still be in the pipe.
     yield* Deferred.await(session.stderrDone).pipe(Effect.timeout("2 seconds"), Effect.ignore);
-    if (session.stopping) return;
+    if (session.stopping || session.process !== process) return;
     const detail = lastLine(redactText(session.stderr, credentialsOf(session)));
     const reason = detail ? `: ${detail}` : ` (exit code ${code})`;
     const message = session.initialized
@@ -450,7 +454,37 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       : `${session.identity.displayName} could not start${reason}.`;
     // Recorded first, so the failure is visible by the time a waiting agent hears of it.
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
-    yield* stopSession(session, message);
+    if (session.process === process) yield* stopSession(session, message);
+  });
+
+  const startError = (session: Session, message: JsonMessage) => {
+    const version = (message.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
+    const asked = (session.initialize?.params as { protocolVersion?: unknown } | undefined)
+      ?.protocolVersion;
+    // The client and program negotiate with separate transports. An older supported
+    // version is valid on stdio even after we answered the tools-only HTTP handshake.
+    if (
+      typeof version === "string" &&
+      (version === asked || KNOWN_PROTOCOL_VERSIONS[version] === true)
+    )
+      return;
+    const detail = (message.error as { message?: unknown } | undefined)?.message;
+    return typeof detail === "string"
+      ? `${session.identity.displayName} could not start: ${redactText(detail, credentialsOf(session))}`
+      : `${session.identity.displayName} could not start with this MCP version.`;
+  };
+
+  const timedOut = (session: Session) =>
+    `${session.identity.displayName} timed out waiting for the program to answer initialize.`;
+
+  const failStart = Effect.fn("LocalConnectorHost.failStart")(function* (
+    session: Session,
+    process: DuplexProcessHandle,
+    message: string,
+  ) {
+    if (session.stopping || session.process !== process || session.initialized) return;
+    yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
+    if (session.process === process) yield* stopSession(session, message);
   });
 
   /**
@@ -465,22 +499,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     message: JsonMessage,
   ) {
     if (method === "initialize") {
-      const asked = (session.initialize?.params as { protocolVersion?: unknown } | undefined)
-        ?.protocolVersion;
-      const result = message.result as { protocolVersion?: unknown } | undefined;
-      if (result === undefined || result.protocolVersion !== asked) {
-        const error = (message.error as { message?: unknown } | undefined)?.message;
-        const text =
-          typeof error === "string"
-            ? `${session.identity.displayName} could not start: ${redactText(error, credentialsOf(session))}`
-            : `${session.identity.displayName} could not start with the MCP version the agent asked for.`;
-        yield* options.onEvent({
-          type: "failed",
-          connectorId: session.identity.connectorId,
-          message: text,
-        });
+      const error = startError(session, message);
+      if (error !== undefined) {
         // Stopping closes this reader's own scope, so it runs outside it.
-        yield* stopSession(session, text).pipe(Effect.forkDetach);
+        yield* failStart(session, process, error).pipe(Effect.forkDetach);
         return;
       }
       const waiting = session.starting ?? [];
@@ -524,6 +546,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       let ready = false;
       let newline = buffer.indexOf("\n");
       while (newline !== -1) {
+        if (session.stopping || session.process !== process) return;
         const message = messageOf(buffer.slice(0, newline).trim());
         buffer = buffer.slice(newline + 1);
         const routed = message === undefined ? undefined : route(session, message);
@@ -701,6 +724,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     };
     sessions.set(id, session);
     yield* watch(session);
+    yield* Effect.sleep(startupMs).pipe(
+      Effect.andThen(() => failStart(session, process, timedOut(session)).pipe(Effect.forkDetach)),
+      Effect.forkIn(scope),
+    );
     yield* options.onEvent({ type: "started", connectorId: identity.connectorId });
     return session;
   });
@@ -822,13 +849,14 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     yield* writeTo(next.process, [{ ...handshake, id: replayId }]).pipe(
       Effect.mapError(() => ({ message: `${session.identity.displayName} did not start again.` })),
     );
-    yield* Deferred.await(answered).pipe(
+    const answer = yield* Deferred.await(answered).pipe(
       Effect.timeoutOrElse({
-        duration: RESTART_HANDSHAKE_MS,
-        orElse: () =>
-          Effect.fail({ message: `${session.identity.displayName} did not start again.` }),
+        duration: startupMs,
+        orElse: () => Effect.fail({ message: timedOut(session) }),
       }),
     );
+    const error = startError(session, answer);
+    if (error !== undefined) return yield* Effect.fail({ message: error });
     if (session.initializedNote !== undefined)
       yield* writeTo(next.process, [session.initializedNote]).pipe(Effect.ignore);
   });
@@ -1008,6 +1036,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       }
     }
     const owner = session;
+    if (request.signal.aborted) return new Response(null, { status: 202 });
     owner.lastActivity = now();
     const headers: Record<string, string> = issued ? { "mcp-session-id": owner.id } : {};
     if (requests.length === 0) {
@@ -1058,26 +1087,48 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     }
     const pending = new Map(requests.map((message) => [idKey(message.id), message.id]));
     let channel: PostChannel | undefined;
-    const { stream, channel: base } = channelStream(() => {
-      if (channel !== undefined) owner.posts.delete(channel);
-    });
-    channel = { ...base, pending, byHost: new Set() };
-    const registered = channel;
-    // Registered before writing, so a fast response always finds its stream.
-    owner.posts.add(registered);
-    for (const waiting of owner.backlog.splice(0)) registered.write(waiting);
-    request.signal.addEventListener("abort", () => {
-      owner.posts.delete(registered);
-      // The process has not seen these requests. A cancelled call must not run after restart.
-      if (owner.held) {
-        owner.held = owner.held.filter((message) => {
-          if (!isRequest(message) || !requests.includes(message)) return true;
-          owner.inFlight.delete(idKey(message.id));
-          return false;
+    const cancel = () => {
+      if (channel === undefined || !owner.posts.delete(channel)) return;
+      const cancellations: JsonMessage[] = [];
+      for (const [key, requestId] of pending) {
+        const sent = owner.inFlight.get(key);
+        if (sent === undefined || sent.method === "initialize") continue;
+        owner.inFlight.delete(key);
+        owner.retried.delete(key);
+        if (owner.awaiting.delete(key) || owner.held?.includes(sent)) continue;
+        cancellations.push({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId },
         });
       }
-      registered.close();
-    });
+      // A call waiting for a replacement must never be sent after cancellation.
+      if (owner.held) owner.held = owner.held.filter((message) => !requests.includes(message));
+      if (cancellations.length > 0) {
+        runFork(
+          writeTo(owner.process, cancellations).pipe(
+            Effect.ignore,
+            Effect.forkIn(owner.scope, { startImmediately: true }),
+          ),
+        );
+      }
+      if (owner.drained && outstanding(owner).length === 0) owner.drained();
+      channel.close();
+    };
+    const { stream, channel: base } = channelStream(cancel);
+    channel = {
+      ...base,
+      pending,
+      byHost: new Set(),
+      close: () => {
+        request.signal.removeEventListener("abort", cancel);
+        base.close();
+      },
+    };
+    const registered = channel;
+    owner.posts.add(registered);
+    for (const waiting of owner.backlog.splice(0)) registered.write(waiting);
+    request.signal.addEventListener("abort", cancel, { once: true });
     const written = yield* write(owner, messages).pipe(Effect.exit);
     if (Exit.isFailure(written)) {
       yield* stopSession(owner, `${identity.displayName} stopped before it could answer.`);
