@@ -167,21 +167,13 @@ export interface DocumentPersistenceOptions<
   readonly initialConflict?: DocumentExternalConflict;
   readonly initialAttention?: DocumentPersistenceAttention;
   readonly initialPublication?: DocumentSaveIntent;
-  readonly initialPublicationAttention?: DocumentFilePublicationAttention;
-  readonly initialPublicationOutcome?: DocumentPublicationOutcome;
   readonly initialAttentionMutationId?: string;
   readonly initialCurrentMissing?: boolean;
-  readonly initialAuthorizedCurrentReview?: DocumentAuthorizedCurrentReview;
   readonly write: (intent: DocumentSaveIntent) => Promise<{ readonly revision: string }>;
   /** Must begin after earlier writes for this file have settled, without a query cache. */
   readonly read: () => Promise<DocumentPersistenceReadResult>;
   readonly readForReview?: () => Promise<DocumentPersistenceCurrentReview>;
   readonly classifyFailure: (error: unknown) => DocumentPersistenceFailureKind;
-  readonly describeAttention?: (
-    error: unknown,
-    mutationId?: string,
-  ) => DocumentFilePublicationAttention | null;
-  readonly describeOutcome?: (error: unknown) => DocumentPublicationOutcome | null;
   readonly resolve?: (input: {
     readonly recoveryId: string;
     readonly currentRevision: string | null;
@@ -219,8 +211,6 @@ type DocumentPersistenceIo<R extends DocumentReconciliation> = Pick<
   | "read"
   | "readForReview"
   | "classifyFailure"
-  | "describeAttention"
-  | "describeOutcome"
   | "resolve"
   | "persistAuthorizedCurrentReview"
 >;
@@ -269,12 +259,6 @@ type ReadPurpose =
   | { readonly type: "verify" }
   | { readonly type: "local"; readonly expectedRevision: string }
   | { readonly type: "disk"; readonly editVersion: number }
-  | { readonly type: "review"; readonly recoveryId: string }
-  | {
-      readonly type: "refusal";
-      readonly currentRevision: string | null;
-      readonly editVersion: number;
-    }
   | {
       readonly type: "retained";
       readonly recoveryId: string;
@@ -285,7 +269,6 @@ type ReadPurpose =
 interface ReadRequest {
   readonly purpose: ReadPurpose;
   readonly resolve?: (accepted: boolean) => void;
-  readonly review?: (disk: DocumentPersistenceCurrentReview | null) => void;
 }
 
 interface ActiveRead {
@@ -443,35 +426,21 @@ export class DocumentPersistenceCoordinator<
         draftSource !== options.source ||
         options.initialConflict !== undefined ||
         options.initialAttention !== undefined ||
-        options.initialPublicationAttention !== undefined ||
         options.initialCurrentMissing === true ||
         options.initialPublication !== undefined,
       inFlight: false,
       reading: false,
       retrying: false,
       savePaused: false,
-      error: options.initialPublicationAttention
-        ? new Error(options.initialPublicationAttention.message)
-        : options.initialAttention
-          ? new Error("A previous file mutation requires attention. Review the retained versions.")
-          : null,
-      attention: options.initialPublicationAttention
-        ? "recovery_required"
-        : (options.initialAttention ?? null),
-      publicationAttention: options.initialPublicationAttention ?? null,
-      publicationOutcome: options.initialPublicationAttention
-        ? "retained-attention"
-        : (options.initialPublicationOutcome ?? null),
+      error: options.initialAttention
+        ? new Error("A previous file mutation requires attention. Review the retained versions.")
+        : null,
+      attention: options.initialAttention ?? null,
+      publicationAttention: null,
+      publicationOutcome: null,
       attentionMutationId:
-        options.initialPublicationAttention?.mutationId ??
-        options.initialAttentionMutationId ??
-        options.initialPublication?.mutationId ??
-        null,
-      authorizedCurrentReview:
-        options.initialAuthorizedCurrentReview?.recoveryId ===
-        options.initialPublicationAttention?.recoveryId
-          ? (options.initialAuthorizedCurrentReview ?? null)
-          : null,
+        options.initialAttentionMutationId ?? options.initialPublication?.mutationId ?? null,
+      authorizedCurrentReview: null,
       recoverySource: null,
       recoveryFromElsewhere: false,
       restoredDraft:
@@ -860,44 +829,6 @@ export class DocumentPersistenceCoordinator<
     });
   }
 
-  /** A proven unchanged refusal is released only by explicit exact-revision review. */
-  reviewUnchangedRefusal(currentRevision: string | null): Promise<boolean> {
-    if (
-      this.disposed ||
-      this.snapshot.attention === null ||
-      this.snapshot.publicationOutcome !== "unchanged" ||
-      this.externalUpdateHolds.size > 0 ||
-      this.renameHold !== null ||
-      !this.connected
-    )
-      return Promise.resolve(false);
-    return this.requestRead({
-      type: "refusal",
-      currentRevision,
-      editVersion: this.snapshot.editVersion,
-    });
-  }
-
-  /** Display disk bytes without adopting them or releasing retained attention. */
-  reviewRetainedCurrent(recoveryId: string): Promise<DocumentPersistenceCurrentReview | null> {
-    if (
-      this.disposed ||
-      this.snapshot.attention === null ||
-      (this.snapshot.publicationAttention !== null &&
-        this.snapshot.publicationAttention.recoveryId !== recoveryId) ||
-      this.readRequest !== null ||
-      this.readOperation !== null ||
-      this.externalUpdateHolds.size > 0 ||
-      this.renameHold !== null ||
-      !this.connected
-    )
-      return Promise.resolve(null);
-    const { promise, resolve } = Promise.withResolvers<DocumentPersistenceCurrentReview | null>();
-    this.readRequest = { purpose: { type: "review", recoveryId }, review: resolve };
-    this.drive();
-    return promise;
-  }
-
   /** Accept reviewed current bytes only after the server durably authorizes the exact revision. */
   resolveRetainedAttention(recoveryId: string, currentRevision: string | null): Promise<boolean> {
     const attention = this.snapshot.publicationAttention;
@@ -1180,9 +1111,7 @@ export class DocumentPersistenceCoordinator<
     this.renameHold = null;
     this.renameRelease = null;
     this.readOperation?.request.resolve?.(false);
-    this.readOperation?.request.review?.(null);
     this.readRequest?.resolve?.(false);
-    this.readRequest?.review?.(null);
     this.readOperation = null;
     this.readRequest = null;
     this.clearDebounce();
@@ -1407,13 +1336,7 @@ export class DocumentPersistenceCoordinator<
     ) {
       return;
     }
-    if (
-      this.snapshot.attention !== null &&
-      this.readRequest?.purpose.type !== "refusal" &&
-      this.readRequest?.purpose.type !== "retained" &&
-      this.readRequest?.purpose.type !== "review"
-    )
-      return;
+    if (this.snapshot.attention !== null && this.readRequest?.purpose.type !== "retained") return;
     if (this.readRequest !== null) {
       const request = this.readRequest;
       this.readRequest = null;
@@ -1524,77 +1447,7 @@ export class DocumentPersistenceCoordinator<
         await this.performRetainedRead(operation);
         return;
       }
-      const disk = await (operation.request.purpose.type === "refusal" ||
-      operation.request.purpose.type === "review"
-        ? (this.io.readForReview?.() ?? this.io.read())
-        : this.io.read());
-      if (operation.request.purpose.type === "refusal") {
-        const purpose = operation.request.purpose;
-        if (this.readOperation?.id !== operation.id) return;
-        this.readOperation = null;
-        if (disk.publicationAttention) {
-          this.observePublicationAttention(disk.publicationAttention);
-          operation.request.resolve?.(false);
-          return;
-        }
-        const accepted =
-          this.snapshot.publicationOutcome === "unchanged" &&
-          this.externalUpdateHolds.size === 0 &&
-          operation.externalUpdatesGeneration === this.externalUpdatesGeneration &&
-          operation.generation === this.requestedGeneration &&
-          purpose.editVersion === this.snapshot.editVersion &&
-          disk.revision === purpose.currentRevision &&
-          (purpose.currentRevision === null ? disk.missing === true : disk.missing !== true) &&
-          !disk.truncated &&
-          !disk.readOnly;
-        if (accepted) {
-          this.ambiguousIntent = null;
-          this.publicationUncertain = false;
-          this.verificationNeeded = false;
-          this.reconciledGeneration = operation.generation;
-          this.missingCreationHold = disk.missing === true;
-          this.update({
-            ...(disk.missing
-              ? { currentMissing: true, conflict: null }
-              : {
-                  currentMissing: false,
-                  baselineSource: disk.source,
-                  baselineRevision: disk.revision,
-                  conflict:
-                    disk.source === this.snapshot.draftSource
-                      ? null
-                      : { externalSource: disk.source, externalRevision: disk.revision },
-                }),
-            attention: null,
-            publicationOutcome: null,
-            attentionMutationId: null,
-            error: null,
-          });
-        } else this.publish();
-        operation.request.resolve?.(accepted);
-        return;
-      }
-      if (operation.request.purpose.type === "review") {
-        if (this.readOperation?.id !== operation.id) {
-          operation.request.review?.(null);
-          return;
-        }
-        if (disk.publicationAttention && this.snapshot.publicationAttention === null)
-          this.observePublicationAttention(disk.publicationAttention);
-        const valid =
-          this.readOperation?.id === operation.id &&
-          this.externalUpdateHolds.size === 0 &&
-          operation.externalUpdatesGeneration === this.externalUpdatesGeneration &&
-          !disk.truncated &&
-          !disk.readOnly &&
-          (disk.publicationAttention == null ||
-            disk.publicationAttention.recoveryId === operation.request.purpose.recoveryId);
-        this.readOperation = null;
-        operation.request.review?.(valid ? disk : null);
-        this.publish();
-        return;
-      }
-      if (disk.missing) throw new Error("Missing current files require explicit readonly review.");
+      const disk = await this.io.read();
       if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
       if (
@@ -1645,11 +1498,6 @@ export class DocumentPersistenceCoordinator<
     } catch (error) {
       if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
-      if (operation.request.purpose.type === "review") {
-        operation.request.review?.(null);
-        this.publish();
-        return;
-      }
       if (
         this.externalUpdateHolds.size > 0 ||
         operation.externalUpdatesGeneration !== this.externalUpdatesGeneration
@@ -1657,10 +1505,7 @@ export class DocumentPersistenceCoordinator<
         this.deferHeldRead(operation);
         return;
       }
-      if (
-        operation.request.purpose.type === "retained" ||
-        operation.request.purpose.type === "refusal"
-      ) {
+      if (operation.request.purpose.type === "retained") {
         operation.request.resolve?.(false);
         this.publish();
         return;

@@ -95,10 +95,8 @@ const FAILURE_KINDS: readonly DocumentPersistenceFailureKind[] = [
   "disconnected",
 ];
 
-const classifyFailure = (error: unknown): DocumentPersistenceFailureKind => {
-  const kind = typeof error === "object" && error !== null && "kind" in error ? error.kind : error;
-  return FAILURE_KINDS.find((candidate) => candidate === kind) ?? "terminal";
-};
+const classifyFailure = (error: unknown): DocumentPersistenceFailureKind =>
+  FAILURE_KINDS.find((kind) => kind === error) ?? "terminal";
 
 function seededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -159,13 +157,6 @@ export async function runStressScenario<R extends DocumentReconciliation>(
       source,
       revision,
       classifyFailure,
-      describeOutcome: (error) =>
-        typeof error === "object" &&
-        error !== null &&
-        "publicationOutcome" in error &&
-        error.publicationOutcome === "unchanged"
-          ? "unchanged"
-          : null,
       debounceMs: DEBOUNCE_MS,
       maxWaitMs: MAX_WAIT_MS,
       retryDelaysMs: [10, 20, 40],
@@ -269,15 +260,14 @@ export async function runStressScenario<R extends DocumentReconciliation>(
       return;
     }
     if (intent.createOnly === true || intent.expectedRevision !== disk.revision) {
-      operation.reject({ kind: "conflict", publicationOutcome: "unchanged" });
+      operation.reject("conflict");
       return;
     }
     const before = failures ? next() : 1;
     // The request never reached the file.
     if (before < 0.05) return operation.reject("transient");
     if (before < 0.07) return operation.reject("disconnected");
-    if (before < 0.08)
-      return operation.reject({ kind: "operation", publicationOutcome: "unchanged" });
+    if (before < 0.08) return operation.reject("operation");
     const previous = format.values(disk.source);
     const written = format.values(intent.source);
     for (const [key, value] of agentExpectations) {
@@ -455,8 +445,6 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     else if (roll < 0.87) await toggleConnection();
     else if (roll < 0.9) toggleComposition();
     else if (snapshot().conflict !== null) choose();
-    else if (snapshot().attention !== null && snapshot().publicationOutcome === "unchanged")
-      void current.coordinator.reviewUnchangedRefusal(disk.revision);
     else if (snapshot().error !== null) void current.coordinator.retry();
     else if (roll < 0.95) current.coordinator.setConnected(true);
     checkRefusedMerge();
@@ -473,8 +461,6 @@ export async function runStressScenario<R extends DocumentReconciliation>(
     if (composing) toggleComposition();
     // The watcher eventually reports the last agent write, even if no hint did.
     if (round === 0) current.coordinator.noteFreshnessHint();
-    if (snapshot().attention !== null && snapshot().publicationOutcome === "unchanged")
-      void current.coordinator.reviewUnchangedRefusal(disk.revision);
     while (pending.length > 0) {
       await completeOldest(false);
       checkRefusedMerge();
