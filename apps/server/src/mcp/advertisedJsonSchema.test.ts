@@ -136,3 +136,16 @@ it("advertises null for scient_queue beforeRunId, which moves a queued message t
     anyOf: [{ type: "string" }, { type: "null" }],
   });
 });
+
+it("advertises null for the nested model selection ids scient_thread_import accepts as null", () => {
+  expect(
+    advertisedOptions(ProjectToolkit.tools.scient_thread_import, ["modelSelection"]),
+  ).toMatchObject({
+    properties: {
+      provider: { anyOf: [{ type: "string" }, { type: "null" }] },
+      instanceId: { anyOf: [{ type: "string" }, { type: "null" }] },
+      model: { type: "string" },
+    },
+    required: ["model"],
+  });
+});

@@ -259,6 +259,7 @@ export const make = Effect.gen(function* () {
       threadAutoSettlement: true,
       storageCleanup: true,
       storageCleanupRun: true,
+      // SCIENT-FORK: `deleteOldToolCalls` is not offered; Scient's conversations keep their steps.
       databaseStorage: true,
       // SCIENT-FORK:START
       otlpEndpointCheck: !SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled,

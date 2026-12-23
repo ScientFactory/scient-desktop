@@ -861,7 +861,11 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
         ["thread.updated", longGapHead, "thread:active"],
       ],
     );
-    assert.deepEqual(longGapItems.at(-1), { kind: "synchronized", throughSequence: longGapHead });
+    assert.deepEqual(longGapItems.at(-1), {
+      kind: "synchronized",
+      throughSequence: longGapHead,
+      eventLogId: store.eventLogId,
+    });
     assert.deepEqual(shellReads, [["thread:archived", "thread:missing", "thread:active"]]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
@@ -988,7 +992,9 @@ it.effect(
           requestCompletionMarker: true,
         }),
       );
-      assert.deepEqual(firstResume, [{ kind: "synchronized", throughSequence: 10_900 }]);
+      assert.deepEqual(firstResume, [
+        { kind: "synchronized", throughSequence: 10_900, eventLogId: store.eventLogId },
+      ]);
 
       // Idle resume at highWater omits throughSequence.
       const idleResume = Array.from(
@@ -998,7 +1004,7 @@ it.effect(
           requestCompletionMarker: true,
         }),
       );
-      assert.deepEqual(idleResume, [{ kind: "synchronized" }]);
+      assert.deepEqual(idleResume, [{ kind: "synchronized", eventLogId: store.eventLogId }]);
 
       // Full snapshot omits throughSequence on synchronized (snapshot already carries snapshotSequence).
       const fullSnapshot = Array.from(
@@ -1008,7 +1014,7 @@ it.effect(
       );
       assert.deepEqual(
         fullSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
-        [{ kind: "snapshot" }, { kind: "synchronized" }],
+        [{ kind: "snapshot" }, { kind: "synchronized", eventLogId: store.eventLogId }],
       );
 
       // Old client omitting requestCompletionMarker receives no synchronized marker.
@@ -1039,7 +1045,7 @@ it.effect(
         ),
         [
           { kind: "project.updated", sequence: visible },
-          { kind: "synchronized", throughSequence: 11_001 },
+          { kind: "synchronized", throughSequence: 11_001, eventLogId: store.eventLogId },
         ],
       );
 
@@ -1135,7 +1141,7 @@ it.effect(
         ),
         [
           { kind: "project.updated", sequence: visible },
-          { kind: "synchronized", throughSequence: afterSecondGap },
+          { kind: "synchronized", throughSequence: afterSecondGap, eventLogId: store.eventLogId },
         ],
       );
 
@@ -1153,7 +1159,7 @@ it.effect(
         }),
       );
       assert.deepEqual(changesAllFiltered, [
-        { kind: "synchronized", throughSequence: afterLongFiltered },
+        { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
       ]);
 
       // Oversize event replay falls back to verified changed-key replay when covered, or refuses when not.
@@ -1173,7 +1179,7 @@ it.effect(
         ),
       );
       assert.deepEqual(oversizeCovered, [
-        { kind: "synchronized", throughSequence: afterLongFiltered },
+        { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
       ]);
 
       // Evicting the cursor from ShellChangeLog (> 50 distinct keys) forces snapshot-required or an
@@ -1216,7 +1222,7 @@ it.effect(
       );
       assert.deepEqual(
         evictedSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
-        [{ kind: "snapshot" }, { kind: "synchronized" }],
+        [{ kind: "snapshot" }, { kind: "synchronized", eventLogId: store.eventLogId }],
       );
       const oversizeEvicted = Array.from(
         yield* runShell(
@@ -1439,7 +1445,11 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
         const syncItem = items[0];
         const snapItem = items[1];
         const patchItem = items[2];
-        assert.deepEqual(syncItem, { kind: "synchronized", throughSequence: highWater });
+        assert.deepEqual(syncItem, {
+          kind: "synchronized",
+          throughSequence: highWater,
+          eventLogId: store.eventLogId,
+        });
         assert.isTrue(
           snapItem?.kind === "snapshot" &&
             snapItem.compactShell === true &&

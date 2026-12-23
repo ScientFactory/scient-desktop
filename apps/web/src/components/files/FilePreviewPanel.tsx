@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useLayoutEffect } from "react";
+import { use, useLayoutEffect } from "react";
 import type { EditorSelection } from "@pierre/diffs/edit";
 import { revealFileEditorSelection, type SourceSelectionReveal } from "./fileEditorSourceReveal";
 import {
@@ -12,6 +12,7 @@ import {
   StaticTextFileSurface,
   type FilePostRender,
 } from "~/scient/fileSurfaces/StaticTextFileSurface";
+import { RetainedSourceUndoContext } from "~/scient/fileSurfaces/retainedSourceUndo";
 import {
   retryScientViewerAsset,
   scientViewerRevisionSuffix,
@@ -138,7 +139,8 @@ import {
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import type { FileCitation } from "@t3tools/contracts";
 import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitation";
-import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { OpenInPicker } from "~/components/chat/OpenInPicker";
 import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
@@ -187,7 +189,6 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
-  RENDER_MARKDOWN_STORAGE_KEY,
   SCIENT_DEFAULT_RENDER_MARKDOWN,
   resolveHtmlRenderedState,
   resolveMarkdownRenderedState,
@@ -213,7 +214,11 @@ import {
   shouldUseScientMarkdownEditor,
 } from "~/scient/markdownEditor/markdownDocumentPaths";
 import { ScientMarkdownPersistenceNotice } from "~/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice";
-import { useMarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  markdownViewGroup,
+  useMarkdownPersistenceLease,
+} from "~/scient/markdownEditor/persistence/useMarkdownPersistenceLease";
 import { useMarkdownPersistenceGuards } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
 import { useMarkdownSourcePersistence } from "~/scient/markdownEditor/persistence/useMarkdownSourcePersistence";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
@@ -306,6 +311,8 @@ import {
   keepsBoundedSourceView,
   isMarkdownPreviewFile,
   resolveMarkdownTaskPreviewUpdate,
+  RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
+  RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
@@ -341,6 +348,8 @@ interface FilePreviewPanelProps {
   // SCIENT-FORK:END
   onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
+  /** Shown over the chat to read one file: Markdown opens rendered and the explorer closed. */
+  dialog?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
@@ -433,7 +442,7 @@ function WorkspaceImagePreview(props: {
   const resource = workspaceViewerAssetResource(props, "workspace-file");
   const messages = useMessages();
   // SCIENT-FORK:END
-  const assetUrl = useAssetUrlState(props.environmentId, resource);
+  const { assetUrl } = useOpenAssetUrlState(props.environmentId, resource);
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -492,6 +501,8 @@ function WorkspaceImagePreview(props: {
 interface HtmlPreviewFrame {
   readonly revision: string | null;
   readonly url: string;
+  /** The reconnect it was loaded after: a frame does not tell a cut or failed page from a whole one. */
+  readonly reconnects: number;
   /** When the loaded page's grant is about to expire and a fresh URL has to replace it. */
   readonly renewAt: number;
 }
@@ -502,11 +513,17 @@ const HTML_PREVIEW_MIN_GRANT_HOLD_MS = 3 * 60_000;
 const HTML_PREVIEW_MAX_GRANT_HOLD_MS = 60 * 60_000;
 
 const htmlPreviewFrame = (
-  minted: { readonly revision: string | null; readonly url: string; readonly expiresAt: number },
+  minted: {
+    readonly revision: string | null;
+    readonly url: string;
+    readonly reconnects: number;
+    readonly expiresAt: number;
+  },
   now: number,
 ): HtmlPreviewFrame => ({
   revision: minted.revision,
   url: minted.url,
+  reconnects: minted.reconnects,
   renewAt: Math.min(
     Math.max(
       minted.expiresAt - HTML_PREVIEW_RENEW_BEFORE_EXPIRY_MS,
@@ -551,7 +568,11 @@ export function WorkspaceBrowserPreview(props: {
   // SCIENT-FORK:START — so does each change the file's watcher reports, and Reload file.
   const refreshSuffix = refreshRevision > 0 ? `:refresh:${refreshRevision}` : "";
   const mintRevision = `${props.workspaceMutationId ?? ""}:${props.refreshKey}:${props.manualReloadKey}${refreshSuffix}`;
-  const assetUrl = useAssetUrlState(props.environmentId, resource, mintRevision);
+  const { assetUrl, reconnects } = useOpenAssetUrlState(
+    props.environmentId,
+    resource,
+    mintRevision,
+  );
   // SCIENT-FORK:END
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded.
@@ -572,10 +593,14 @@ export function WorkspaceBrowserPreview(props: {
     assetUrl._tag === "Success" &&
     (frame === null ||
       (!assetUrl.waiting &&
-        (frame.revision !== latestRevision || (grantEnding && frame.url !== assetUrl.url))))
+        (frame.revision !== latestRevision ||
+          frame.reconnects !== reconnects ||
+          (grantEnding && frame.url !== assetUrl.url))))
   ) {
     const { url, expiresAt } = assetUrl;
-    setFrame(() => htmlPreviewFrame({ revision: latestRevision, url, expiresAt }, Date.now()));
+    setFrame(() =>
+      htmlPreviewFrame({ revision: latestRevision, url, reconnects, expiresAt }, Date.now()),
+    );
   }
   const renewGrant = useEffectEvent((url: string) => {
     setEndingGrant(url);
@@ -618,7 +643,7 @@ export function WorkspaceBrowserPreview(props: {
   return (
     <BrowserDocumentFrame
       src={`${url}${revisionSuffix}`}
-      documentKey={`${documentId}:${revision}:${frame?.renewAt}`}
+      documentKey={`${documentId}:${revision}:${frame?.renewAt}:${frame?.reconnects}`}
       documentId={documentId}
       title={props.title}
     />
@@ -644,7 +669,7 @@ function WorkspaceVideoPreview(props: {
     absolutePath: props.absolutePath,
   });
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
-  const assetUrl = useAssetUrlState(
+  const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
@@ -721,7 +746,7 @@ export function WorkspaceAudioPreview(
         absolutePath: props.absolutePath,
       })
     : { _tag: "draft-workspace-file" as const, cwd: props.workspaceRoot, path: props.absolutePath };
-  const assetUrl = useAssetUrlState(
+  const { assetUrl } = useOpenAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
@@ -1285,9 +1310,13 @@ export function EditableFileEditor({
   // SCIENT-FORK:START — a document session's source undo belongs to the document,
   // which keeps its id across an in-place rename and across reopening the file.
   const [fileEditStateKey] = useState(() => `scient-file:${environmentId}:${cwd}:${relativePath}`);
-  const editStateKey = externalPersistence
-    ? `scient-document:${documentIdentity(externalPersistence)}`
-    : fileEditStateKey;
+  // A second view of the file, such as the file dialog, keeps its own undo.
+  const retainsUndo = use(RetainedSourceUndoContext);
+  const editStateKey = !retainsUndo
+    ? undefined
+    : externalPersistence
+      ? `scient-document:${documentIdentity(externalPersistence)}`
+      : fileEditStateKey;
   // SCIENT-FORK:END
   const [editedContents, setEditedContents] = useState<string | null>(null);
   const { ready: editable, onPostRender: onEditablePostRender } =
@@ -1821,7 +1850,7 @@ export function EditableFileEditor({
           <File<FileCommentAnnotationGroup>
             file={externalFile}
             edit={editable && !editingBlocked && !restorationBlocked}
-            editStateKey={editStateKey}
+            {...(editStateKey === undefined ? {} : { editStateKey })}
             editorOptions={editorOptions}
             onEditChange={handleEditChange}
             options={{
@@ -2044,6 +2073,7 @@ function FilePreviewPanelContent({
   attachment,
   onAttachFile,
   threadRef,
+  dialog = false,
   composerDraftTarget,
   keybindings,
   availableEditors,
@@ -2238,7 +2268,7 @@ function FilePreviewPanelContent({
   // every kind of file, PDFs included
   const [explorerOpen] = usePanelFilesOpen();
   const shelfParked = useShelfParked();
-  const effectiveExplorerOpen = isFolder || explorerOpen;
+  const effectiveExplorerOpen = isFolder || (explorerOpen && !dialog);
   // SCIENT-FORK:END
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
@@ -2247,8 +2277,8 @@ function FilePreviewPanelContent({
     attachmentOpen: attachment !== undefined,
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useWindowPreference(
-    RENDER_MARKDOWN_STORAGE_KEY,
-    SCIENT_DEFAULT_RENDER_MARKDOWN,
+    dialog ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY : RENDER_MARKDOWN_STORAGE_KEY,
+    dialog || SCIENT_DEFAULT_RENDER_MARKDOWN,
     Schema.Boolean,
   );
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useWindowPreference(
@@ -2349,6 +2379,13 @@ function FilePreviewPanelContent({
     authoritativeReadError: queriedFile.readError,
     onAttentionResolved: () => handleSaveResolutionApplied(),
     workspaceMutationId,
+    // The dialog can show the same document as the panel behind it; both follow a rename.
+    viewGroup:
+      relativePath !== null && isScientMarkdownDocumentPath(relativePath)
+        ? markdownViewGroup(scopedThreadKey(threadRef))
+        : undefined,
+    onMoved: (from, to) =>
+      setHandledReveal((current) => (current?.path === from ? { ...current, path: to } : current)),
   });
   // SCIENT-FORK:START — a document session's draft is the displayed file
   const { markdownRefreshFailure, markdownRefreshCopy, file } = scientDocumentSessionFile(
@@ -2579,7 +2616,7 @@ function FilePreviewPanelContent({
   };
   const handleRenderedChange = (pressed: boolean) => {
     // The local flag resets on remount; settle the stored reveal so the choice sticks.
-    if (pressed && requestedPath !== null && attachment === undefined) {
+    if (pressed && !dialog && requestedPath !== null && attachment === undefined) {
       useRightPanelStore.getState().settleFileReveal(threadRef, requestedPath, revealRequestId);
     }
     if (isMermaid) {
@@ -2768,7 +2805,6 @@ function FilePreviewPanelContent({
         { environmentId, cwd, relativePath: from },
         { environmentId, cwd, relativePath: to },
       );
-      setHandledReveal((current) => (current?.path === from ? { ...current, path: to } : current));
       moveFileLineReveal(from, to);
     },
   });
@@ -4054,7 +4090,11 @@ export function WorkspaceLargeTextPreview(props: {
     `${props.workspaceMutationId ?? ""}:${props.refreshKey}`,
     props.refreshRevision ?? 0,
   );
-  const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
+  const { assetUrl, reconnects } = useOpenAssetUrlState(
+    props.environmentId,
+    resource,
+    assetRevision,
+  );
   // SCIENT-FORK:END
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const contentRevision = JSON.stringify([
@@ -4065,9 +4105,19 @@ export function WorkspaceLargeTextPreview(props: {
     revision,
     props.refreshRevision ?? 0,
   ]);
-  const [loaded, setLoaded] = useState<{ revision: string; url: string } | null>(null);
-  if (assetUrl._tag === "Success" && !assetUrl.waiting && loaded?.revision !== contentRevision) {
-    setLoaded({ revision: contentRevision, url: assetUrl.url });
+  const [loaded, setLoaded] = useState<{
+    revision: string;
+    url: string;
+    reconnects: number;
+  } | null>(null);
+  const [finishedUrl, setFinishedUrl] = useState<string | null>(null);
+  if (
+    assetUrl._tag === "Success" &&
+    !assetUrl.waiting &&
+    (loaded?.revision !== contentRevision ||
+      (loaded.reconnects !== reconnects && loaded.url !== finishedUrl))
+  ) {
+    setLoaded({ revision: contentRevision, url: assetUrl.url, reconnects });
   }
   if (assetUrl._tag === "Failure")
     return (
@@ -4081,7 +4131,8 @@ export function WorkspaceLargeTextPreview(props: {
       />
     );
   if (assetUrl._tag !== "Success" || loaded === null) return <FileSurfaceLoading />;
-  const src = `${loaded.url}${loaded.url.includes("?") ? "&" : "?"}revision=${encodeURIComponent(loaded.revision)}`;
+  // An unchanged file keeps its URL through a reconnect, so the count is what loads it again.
+  const src = `${loaded.url}${loaded.url.includes("?") ? "&" : "?"}revision=${encodeURIComponent(`${loaded.revision}:${loaded.reconnects}`)}`;
   const retry = () => {
     void refreshAssetUrl()
       .then(() => setRevision((value) => value + 1))
@@ -4091,6 +4142,7 @@ export function WorkspaceLargeTextPreview(props: {
     <LargeFilePreview
       key={`${src}:${revision}`}
       src={src}
+      onLoad={() => setFinishedUrl(loaded.url)}
       name={props.name}
       preview={props.preview}
       sizeBytes={props.sizeBytes}

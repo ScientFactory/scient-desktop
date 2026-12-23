@@ -4024,7 +4024,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 calls.threads.push(target);
                 return [{ ...callerShell, projectId: target ?? projectId }];
               }),
-            // The page's shells, as listProjectThreads reported them.
+            listActiveThreadPage: ({ projectId: target }) =>
+              Effect.sync(() => {
+                calls.threads.push(target ?? undefined);
+                return {
+                  total: 1,
+                  threads: [{ ...callerShell, projectId: target ?? projectId }],
+                };
+              }),
+            // The page's shells, as the lists above reported them.
             getShellSnapshot: () =>
               Effect.succeed({
                 threads: calls.threads.map((target) => ({
@@ -4955,11 +4963,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
     },
   ];
+  const activePage =
+    (
+      threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    ): ThreadManagementService.ThreadManagementService["Service"]["listActiveThreadPage"] =>
+    ({ projectId, cursor, limit }) => {
+      const active = threads.filter(
+        (thread) =>
+          thread.archivedAt === null && (projectId === null || thread.projectId === projectId),
+      );
+      return Effect.succeed({
+        total: active.length,
+        threads: active.slice(cursor, cursor + limit),
+      });
+    };
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorMcp({
     wrapThreads: (real) =>
       ThreadManagementService.ThreadManagementService.of({
         ...real,
+        listActiveThreadPage: activePage(shells),
         listProjectThreads: (input) =>
           Effect.succeed(
             shells.filter(
@@ -4992,6 +5015,50 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
             : Effect.succeedNone,
       }),
   });
+
+  it.effect("keeps workflow steps out of filtered thread lists", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const title = "Workflow listing";
+      for (const step of [false, true]) {
+        const id = step ? "workflow-step" : "ordinary";
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${id}`),
+          threadId: ThreadId.make(`thread:${id}`),
+          projectId: ProjectId.make("project:workflow"),
+          title,
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "system",
+          creationSource: "server",
+          ...(step
+            ? {
+                workflowRun: {
+                  environmentId: client.environmentId,
+                  runId: "run-1",
+                  workflow: "fix",
+                  step: "write",
+                },
+              }
+            : {}),
+        });
+      }
+      const listed = yield* mcp.listThreads(client, {
+        allProjects: true,
+        titleContains: title,
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((row) => row.threadId),
+        ["thread:ordinary"],
+      );
+      assert.equal(listed.total, 1);
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
+  );
 
   it.effect("lists snoozed threads across every project with allProjects", () =>
     Effect.gen(function* () {
@@ -5134,7 +5201,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       wrapThreads: (real) =>
         ThreadManagementService.ThreadManagementService.of({
           ...real,
-          listProjectThreads: () => Effect.succeed(threads),
+          listActiveThreadPage: activePage(threads),
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? [];
             return Effect.succeed(
@@ -5184,7 +5251,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
         wrapThreads: (real) =>
           ThreadManagementService.ThreadManagementService.of({
             ...real,
-            listProjectThreads: () => Effect.succeed(threads),
+            listActiveThreadPage: activePage(threads),
             getShellSnapshot: (options) => {
               const threadIds = options?.threadIds ?? [];
               return Effect.succeed(

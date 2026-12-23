@@ -88,6 +88,9 @@ only one server can use that data at a time:
 A new service listens on this computer only until Scient Connect is on. Then your signed-in
 devices can also [connect directly](./remote-access.md#direct-connections-on-your-own-network)
 over your local network or Tailscale; add `T3CODE_HOST=127.0.0.1` to `service.env` to stop that.
+On a Linux virtual machine, only the Tailscale address opens by itself, because its other
+network can belong to a hosting provider. If the machine is on your own network, run
+`scient up --lan`.
 
 To pair devices over the network without Scient Connect, run `scient up --lan` (it sets
 `T3CODE_LAN=true` in `service.env`) to listen on your LAN and Tailscale

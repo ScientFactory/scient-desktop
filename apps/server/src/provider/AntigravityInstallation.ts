@@ -1428,7 +1428,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   processesClosed = true;
                 }),
               ),
-              Effect.orDie,
+              // SCIENT-FORK:START — taskkill's 128 means the process had already exited, which does
+              // not undo a passed check. Any other failure may leave processes behind.
+              Effect.catch((error) => (error.exitCode === 128 ? Effect.void : Effect.die(error))),
+              // SCIENT-FORK:END
             ),
           ),
         );

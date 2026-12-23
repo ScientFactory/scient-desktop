@@ -1111,7 +1111,7 @@ const makeHandle = (
                             Effect.andThen(Effect.never),
                           ),
                       ),
-                      Effect.map((request) => ({ request, release: () => {} })),
+                      Effect.map((request) => ({ request, release: () => {}, settle: () => {} })),
                     ),
                   }),
                 ),

@@ -82,6 +82,7 @@ import {
 // SCIENT-FORK:START — new documents are listed through useCreateNewDocument
 import { refreshProjectEntriesQuery, subscribeProjectFilesRefresh } from "./projectFilesQueryState";
 // SCIENT-FORK:END
+import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -142,6 +143,7 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const downloadFile = useFileDownload(environmentId);
+  const copyFile = useFileCopy(environmentId);
   // SCIENT-FORK:START — file visibility view and the lazily loaded tree
   const { directoryView, changeDirectoryView } = useScientDirectoryView(environmentId, cwd);
   const {
@@ -270,6 +272,9 @@ export default function FileBrowserPanel({
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
               : []),
+            ...(copyFile && item.kind !== "directory"
+              ? [{ id: "copy-file", label: gt`Copy file` }]
+              : []),
             ...manageItems.create,
             ...folderActions.menuItems(item.path),
             ...manageItems.edit,
@@ -309,6 +314,10 @@ export default function FileBrowserPanel({
         // SCIENT-FORK:END
         if (clicked === "download") {
           downloadFile?.(cwd, projectPanelPath(relativePath));
+          return;
+        }
+        if (clicked === "copy-file") {
+          copyFile?.(cwd, projectPanelPath(relativePath));
           return;
         }
         if (clicked === "copy-path" || clicked === "copy-mention") {

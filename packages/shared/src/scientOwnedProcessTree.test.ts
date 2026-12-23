@@ -340,7 +340,8 @@ describe.skipIf(Context.get(Context.empty(), HostProcess.Platform) === "win32")(
         const script = `
         const child = require("node:child_process").spawn(process.execPath,
           ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
-        console.log(child.pid);
+        // Not console.log, which colours a number when the test runner forces colour.
+        process.stdout.write(String(child.pid));
         setInterval(() => {}, 1000);`;
         const root = NodeChildProcess.spawn(process.execPath, ["-e", script], {
           detached: true,
