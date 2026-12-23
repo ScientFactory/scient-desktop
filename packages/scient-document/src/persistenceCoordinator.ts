@@ -230,8 +230,6 @@ const SAVE_RETRY_DELAYS_MS = [250, 1_000, 3_000, 10_000, 30_000];
 const KEEP_LOCAL_RETRY_MS = 10_000;
 /** Tries that stay out of sight, since a brief hold usually passes. */
 const QUIET_SAVE_RETRIES = 3;
-/** Unanswered saves remembered at one revision. Older ones than these are not still on their way. */
-const UNANSWERED_SAVES = 4;
 
 export interface DocumentPersistenceSnapshot extends DocumentSession {
   readonly transitionVersion: number;
@@ -288,13 +286,6 @@ interface ReadRequest {
   readonly purpose: ReadPurpose;
   readonly resolve?: (accepted: boolean) => void;
   readonly review?: (disk: DocumentPersistenceCurrentReview | null) => void;
-}
-
-/** A save that failed without saying what happened, so its text may be on disk, or land later. */
-interface UnansweredSave {
-  readonly intent: DocumentSaveIntent;
-  /** A read since found the file as it was before this save. */
-  readonly missed: boolean;
 }
 
 interface ActiveRead {
@@ -362,11 +353,10 @@ export class DocumentPersistenceCoordinator<
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
   /**
-   * Oldest first, at most one not yet `missed`. A save lands only over the revision it expects,
-   * so these are held exactly while the file stays there; a later try that changed nothing, or
-   * a read that ran ahead of the save on the server, doesn't settle them.
+   * The last save that failed without saying what happened, so its bytes may be on disk. Only a
+   * later save that lands settles it: a read can run ahead of a save still on its way.
    */
-  private unanswered: readonly UnansweredSave[] = [];
+  private mayHaveLanded: DocumentSaveIntent | null = null;
   private reconciliationCount = 0;
   private reconciliationDeferred = false;
   private missingCreationHold = false;
@@ -440,7 +430,7 @@ export class DocumentPersistenceCoordinator<
     this.tracking = options.trackSourceChanges !== false;
     this.ambiguousIntent = options.initialPublication ?? null;
     this.publicationUncertain = this.ambiguousIntent !== null;
-    if (this.ambiguousIntent !== null) this.noteUnanswered(this.ambiguousIntent);
+    this.mayHaveLanded = this.ambiguousIntent;
     this.missingCreationHold =
       options.initialCurrentMissing === true && this.ambiguousIntent === null;
     const draftSource = options.draftSource ?? options.source;
@@ -1229,10 +1219,6 @@ export class DocumentPersistenceCoordinator<
   private update(patch: Partial<DocumentPersistenceSnapshot>): DocumentSourceChange | null {
     const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
-    if (patch.baselineRevision !== undefined)
-      this.unanswered = this.unanswered
-        .filter(({ intent }) => intent.expectedRevision === patch.baselineRevision)
-        .map(({ intent }) => ({ intent, missed: true }));
     let change: DocumentSourceChange | null = null;
     if (!this.tracking) this.nextChange = null;
     else {
@@ -1492,6 +1478,7 @@ export class DocumentPersistenceCoordinator<
       this.writeOperation = null;
       this.ambiguousIntent = null;
       this.publicationUncertain = false;
+      this.mayHaveLanded = null;
       this.replayingEarlierSave = false;
       this.reconciliationCount = 0;
       this.saveFailures = 0;
@@ -1514,7 +1501,7 @@ export class DocumentPersistenceCoordinator<
         this.update({ error: null });
         this.drive();
       } else {
-        if (this.io.describeOutcome?.(error) !== "unchanged") this.noteUnanswered(intent);
+        if (this.io.describeOutcome?.(error) !== "unchanged") this.mayHaveLanded = intent;
         this.handleFailure(error, kind);
       }
     }
@@ -1967,34 +1954,31 @@ export class DocumentPersistenceCoordinator<
       return disk.source === current.draftSource;
     }
     const matchesDraft = disk.source === current.draftSource;
-    const landed =
-      attempted?.source === disk.source
-        ? attempted
-        : this.unanswered.find(({ intent }) => intent.source === disk.source)?.intent;
-    const matchesAttempt = landed !== undefined;
+    const matchesAttempt = attempted !== null && disk.source === attempted.source;
     const matchesBaseline = disk.source === current.baselineSource;
-    const clean =
-      !current.pending &&
-      !this.unanswered.some(
-        ({ intent, missed }) => !missed && intent.source !== current.draftSource,
-      );
+    const clean = !current.pending;
     // A save that still fails keeps its message through the check, instead of it blinking.
     const failing =
       this.saveFailures > 0 && this.stoppedWrite === null && current.error !== this.readFailure
         ? current.error
         : null;
-    const canReconcile = !this.publicationUncertain && this.reconciliationCount < 3;
+    // Text the person has since moved on from may or may not be on disk, so a merge can't
+    // tell their undo from someone else's change.
+    const canReconcile =
+      !this.publicationUncertain &&
+      this.reconciliationCount < 3 &&
+      !(this.mayHaveLanded !== null && attempted?.source !== current.draftSource);
     this.ambiguousIntent = null;
     this.verificationNeeded = false;
     if (matchesDraft || matchesAttempt || matchesBaseline) {
       this.publicationUncertain = false;
-      // A save that landed late is the person's own earlier text, not a change to take.
-      const adopt = matchesDraft || (clean && (matchesBaseline || !matchesAttempt));
+      const adopt = matchesDraft || clean;
       if (matchesAttempt) this.saveFailures = 0;
       const error = adopt || matchesAttempt ? null : failing;
       if (error !== null) this.savingAgain = true;
       if (!adopt && matchesAttempt && !matchesBaseline)
-        this.confirmedBaselineVersion = this.issuedIntents.has(landed) ? landed.editVersion : null;
+        this.confirmedBaselineVersion =
+          attempted !== null && this.issuedIntents.has(attempted) ? attempted.editVersion : null;
       this.update({
         baselineSource: disk.source,
         baselineRevision: disk.revision,
@@ -2005,17 +1989,15 @@ export class DocumentPersistenceCoordinator<
         confirmedEditVersion: adopt
           ? current.editVersion + (disk.source !== current.draftSource ? 1 : 0)
           : matchesAttempt
-            ? Math.max(current.confirmedEditVersion, landed.editVersion)
+            ? Math.max(current.confirmedEditVersion, attempted.editVersion)
             : current.confirmedEditVersion,
         conflict: null,
         error,
       });
       return true;
     }
-    let bringsBack = false;
     if (canReconcile) {
-      const merged = this.reconcile(current.baselineSource, this.baselineVersion, disk.source);
-      bringsBack = merged !== null && this.mayBringBackUndoneText(merged.source, disk.source);
+      const merged = this.reconcile(current.baselineSource, current.draftSource, disk.source);
       const mergedPatches =
         merged !== null && "patches" in merged && Array.isArray(merged.patches)
           ? (merged.patches as readonly DocumentSourcePatch[])
@@ -2024,7 +2006,7 @@ export class DocumentPersistenceCoordinator<
         this.verificationNeeded = true;
         return false;
       }
-      if (merged !== null && !bringsBack) {
+      if (merged !== null) {
         const update: DocumentExternalUpdate<R> = {
           ...merged,
           previousSource: current.draftSource,
@@ -2088,7 +2070,7 @@ export class DocumentPersistenceCoordinator<
       this.verificationNeeded = true;
       return false;
     }
-    if (clean && !bringsBack) {
+    if (clean) {
       // Preserve the established clean-refresh behavior when an incremental
       // projection is unavailable. No unpublished local content is discarded.
       this.publicationUncertain = false;
@@ -2111,39 +2093,11 @@ export class DocumentPersistenceCoordinator<
     return false;
   }
 
-  private noteUnanswered(intent: DocumentSaveIntent): void {
-    this.unanswered = [
-      ...this.unanswered.filter((save) => save.intent !== intent),
-      { intent, missed: false },
-    ].slice(-UNANSWERED_SAVES);
-  }
-
-  /**
-   * A merge can't tell the person's own undo from someone else's change while the disk may hold
-   * an unanswered save's text, or never have seen it. So where they undid some of that save, both
-   * readings must give the same text; for a save the file was since seen without, only a reading
-   * that does give another text speaks against the merge.
-   */
-  private mayBringBackUndoneText(merged: string, diskSource: string): boolean {
-    const { baselineSource, draftSource } = this.snapshot;
-    return this.unanswered.some(({ intent, missed }) => {
-      if (intent.source === draftSource) return false;
-      const kept = this.reconcile(baselineSource, this.baselineVersion, intent.source);
-      if (kept?.source === draftSource) return false;
-      const version = this.issuedIntents.has(intent) ? intent.editVersion : null;
-      const ifLanded = this.reconcile(intent.source, version, diskSource);
-      return ifLanded === null ? !missed : ifLanded.source !== merged;
-    });
-  }
-
   /** A strategy defect keeps the explicit conflict choices instead of failing the read. */
-  private reconcile(
-    baselineSource: string,
+  private reconcile(baselineSource: string, draftSource: string, diskSource: string): R | null {
     // Pinned to the versions merged now, even if the strategy reads it later.
-    baselineVersion: number | null,
-    diskSource: string,
-  ): R | null {
-    const { draftSource, editVersion: draftVersion } = this.snapshot;
+    const { baselineVersion } = this;
+    const draftVersion = this.snapshot.editVersion;
     const localPatches = () =>
       this.localPatches(baselineSource, draftSource, baselineVersion, draftVersion);
     let local: readonly ExactSourcePatch[] | undefined;

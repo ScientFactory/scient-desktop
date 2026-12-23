@@ -72,10 +72,9 @@ confirmation paths; they can prevent an immediate flush.
 - A clean document adopts a change from elsewhere. With unsaved local edits,
   changes merge if they can. Otherwise the person's text is saved, the other
   version goes to history, and a small line offers **Use the other version**.
-  After a save whose outcome is unknown, its text may be on disk or still land, even after a
-  read that didn't find it. A merge could then take the person's undo for someone else's
-  change, so where they undid some of that save it merges only what comes out the same
-  either way. A failure reported as `"unchanged"` leaves no such doubt.
+  After a save whose outcome is unknown, its text may be on disk, and a merge could take the
+  person's undo for someone else's change. So once they have typed on from it nothing merges
+  until a later save lands. A failure reported as `"unchanged"` leaves no such doubt.
   `flushNow({ stopOnConflict: true })` is the exception for a caller that must not
   overwrite, such as LaTeX build preparation. A conflict waits for the next
   edit or ordinary save. A failed write retains its intent and sets `savePaused`.

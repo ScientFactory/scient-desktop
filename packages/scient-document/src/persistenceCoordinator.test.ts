@@ -803,38 +803,36 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
-  // The save of a=2 fails, the person goes on, and another program sets b=9 meanwhile.
+  // The save of a=2 fails, the person goes on, and the file meanwhile holds `theirs`.
   it.each([
-    ["changed nothing, so typing on merges", "unchanged", "a=5\nb=1\n", "a=5\nb=9\n"],
-    ["changed nothing, so an undo merges", "unchanged", "a=1\nb=1\n", "a=1\nb=9\n"],
-    ["landed, but typing elsewhere merges", "landed", "a=2\nb=1\nc=7\n", "a=2\nb=9\nc=7\n"],
-    ["landed, and an undo is not taken for their change", "landed", "a=1\nb=1\n", "a=1\nb=1\n"],
-    ["landed before a try that changed nothing", "both", "a=1\nb=1\n", "a=1\nb=1\n"],
-    ["may not have landed, so typing over it is kept", "lost", "a=5\nb=1\n", "a=5\nb=1\n"],
-    ["may not have landed, but kept whole merges", "lost", "a=2\nb=1\nc=7\n", "a=2\nb=9\nc=7\n"],
-    ["landed late, after a read missed it", "late", "a=1\nb=1\nc=7\n", "a=1\nb=1\nc=7\n"],
-  ])("after a failed save that %s", async (_, outcome, next, saved) => {
+    [
+      "changed nothing, so typing on merges",
+      ["unchanged"],
+      "a=1\nb=9\n",
+      "a=5\nb=1\n",
+      "a=5\nb=9\n",
+    ],
+    ["changed nothing, so an undo merges", ["unchanged"], "a=1\nb=9\n", "a=1\nb=1\n", "a=1\nb=9\n"],
+    [
+      "may have landed before a try that changed nothing",
+      ["lost", "unchanged"],
+      "a=2\nb=9\n",
+      "a=1\nb=1\n",
+      "a=1\nb=1\n",
+    ],
+  ])("after a failed save that %s", async (_, failures, theirs, next, saved) => {
     installSaveClock();
     const h = fixture({
       keepLocalOverConflicts: true,
       classifyFailure: (error) => (error === "conflict" ? "conflict" : "transient"),
       describeOutcome: (error) => (error === "unchanged" ? "unchanged" : null),
     });
-    h.write.mockImplementationOnce(async (intent) => {
-      if (outcome === "landed" || outcome === "both") h.setDisk(intent.source);
-      throw outcome === "unchanged" ? "unchanged" : "lost";
-    });
-    if (outcome === "both") h.write.mockRejectedValueOnce("unchanged");
-    const theirs = outcome === "unchanged" || outcome === "lost" ? "a=1\nb=9\n" : "a=2\nb=9\n";
-    if (outcome === "late")
-      h.write.mockImplementationOnce(async () => {
-        h.setDisk(theirs);
-        throw "conflict";
-      });
+    for (const failure of failures) h.write.mockRejectedValueOnce(failure);
     h.coordinator.change("a=2\nb=1\n");
-    await vi.advanceTimersByTimeAsync(outcome === "both" ? 400 : debounceMs);
+    await vi.advanceTimersByTimeAsync(failures.length === 1 ? debounceMs : 400);
+    expect(h.write).toHaveBeenCalledTimes(failures.length);
+    h.setDisk(theirs);
     h.coordinator.change(next);
-    if (outcome !== "late") h.setDisk(theirs);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(h.disk().source).toBe(saved);
     expect(h.coordinator.getSnapshot()).toMatchObject({
@@ -842,25 +840,6 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       pending: false,
       // What a save replaced is offered back.
       recoverySource: saved.includes("b=9") ? null : theirs,
-    });
-  });
-
-  it("keeps an undo when the save it undid lands after the document settled", async () => {
-    installSaveClock();
-    const h = fixture({ classifyFailure: () => "transient" });
-    h.write.mockRejectedValueOnce("lost");
-    h.coordinator.change("a=2\nb=1\n");
-    await vi.advanceTimersByTimeAsync(debounceMs);
-    h.coordinator.change("a=1\nb=1\n");
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
-    h.setDisk("a=2\nb=1\n");
-    h.coordinator.noteFreshnessHint();
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.disk().source).toBe("a=1\nb=1\n");
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      draftSource: "a=1\nb=1\n",
-      pending: false,
     });
   });
 
