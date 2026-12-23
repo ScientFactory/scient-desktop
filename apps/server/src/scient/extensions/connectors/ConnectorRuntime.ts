@@ -549,6 +549,9 @@ const canRecheckSignIn = (record: ConnectorRecord) =>
 const lostGrantMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `${record.displayName} is no longer connected in Scient. Ask the user to reconnect it in Scient Settings → Extensions, then retry.`;
 
+const ACCESS_CHANGED = "Access to this connector changed in Scient.";
+const CALL_ACCESS_CHANGED = `${ACCESS_CHANGED} Scient stopped waiting. The call's outcome is unknown. Check the service before retrying.`;
+
 const movedSignInMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `Sign in again to use ${record.displayName} at its new address.`;
 
@@ -905,7 +908,47 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       { discard: true },
     );
   };
-  const savedStore = yield* makeConnectorStateStore(options.stateDir);
+  // Only stored hosted exchanges depend on these grants. A project can choose a different
+  // connection at the same address, so a change to another record can matter too.
+  const activeGrants = new Set<(state: ConnectorStateData, view: ConnectorChoiceView) => void>();
+  const savedStore = yield* makeConnectorStateStore(options.stateDir, (state) => {
+    if (activeGrants.size === 0) return;
+    const view = choiceViewOf(state);
+    for (const check of activeGrants) check(state, view);
+  });
+  const watchGrant = (
+    record: ConnectorRecord,
+    projectId: ProjectId | undefined,
+    agent: ProviderInstanceId | undefined,
+  ) =>
+    Effect.acquireRelease(
+      Effect.map(savedStore.read, (state) => {
+        const access = new AbortController();
+        const check = (next: ConnectorStateData, view: ConnectorChoiceView) => {
+          const current = next.connectors.find((entry) => entry.connectorId === record.connectorId);
+          if (
+            current === undefined ||
+            !current.enabled ||
+            !isAvailableIn(current, projectId, view) ||
+            !isForAgent(current, agent) ||
+            // A sign-in or key swap replaces the auth record and advances its revision.
+            // Rediscovery alone bumps the revision but keeps the same auth object.
+            (current.status === "connected" &&
+              current.auth !== record.auth &&
+              current.authRevision !== record.authRevision)
+          )
+            access.abort();
+        };
+        activeGrants.add(check);
+        // Admission may have yielded since the route checked the grant.
+        check(state, choiceViewOf(state));
+        return { signal: access.signal, check };
+      }),
+      ({ check }) =>
+        Effect.sync(() => {
+          activeGrants.delete(check);
+        }),
+    ).pipe(Effect.map(({ signal }) => signal));
   // Every saved change, from any path (Extensions, agents, plugins, sign-in), says what it did.
   const store: typeof savedStore = {
     read: savedStore.read,
@@ -3634,6 +3677,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     });
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const applied: Array<string | undefined> = [];
+    let callAccess: AbortSignal | undefined;
     const authorizedFetch = async (url: string | URL, init?: RequestInit): Promise<Response> => {
       const headers: Record<string, string> = {};
       new Headers(init?.headers).forEach((value, name) => {
@@ -3657,6 +3701,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         applied.push(...outcome.secrets);
         return outcome.response;
       }
+      if (callAccess?.aborted)
+        throw new ConnectorUnavailableError({ kind: "failed", message: CALL_ACCESS_CHANGED });
       const outcome: SendOutcome = await run(
         sendAuthorized(
           record,
@@ -3664,7 +3710,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             method: init?.method ?? "GET",
             headers,
             body: init?.body as string | undefined,
-            signal: init?.signal ?? undefined,
+            signal:
+              callAccess && init?.signal
+                ? AbortSignal.any([callAccess, init.signal])
+                : (callAccess ?? init?.signal ?? undefined),
           },
           (_url, requestInit) => fetch(url, requestInit),
           undefined,
@@ -3701,7 +3750,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       record.local === undefined
         ? credentialSet(applied)
         : localConnectors.credentialsFor(record.connectorId);
-    const listed = yield* Effect.tryPromise({
+    const listing = Effect.tryPromise({
       try: async (signal) => {
         // Cut off (a code read's time limit), the request in flight stops too.
         const transport = new StreamableHTTPClientTransport(new URL(record.url), {
@@ -3742,6 +3791,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       },
       catch: (cause) => new ConnectorUpstreamError({ cause }),
     }).pipe(Effect.exit);
+    // Explicit agent tool calls share the proxy's grant. A plain check can still test an
+    // off connector, and the person's separate consent governs mailbox code reads.
+    const listed = yield* record.local === undefined && !forCodes && (input.calls?.length ?? 0) > 0
+      ? watchGrant(record, input.location?.projectId, input.location?.providerInstanceId).pipe(
+          Effect.flatMap((access) => {
+            callAccess = access;
+            return listing;
+          }),
+          Effect.scoped,
+        )
+      : listing;
+    if (callAccess?.aborted) return result("error", CALL_ACCESS_CHANGED);
     if (Exit.isFailure(listed)) {
       const error = Option.getOrUndefined(Exit.findErrorOption(listed))?.cause;
       if (isConnectorUnavailableError(error)) {
@@ -4086,6 +4147,19 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             })
           : undefined;
 
+      const access =
+        deadline && !pluginHttp.has(record.connectorId)
+          ? yield* watchGrant(
+              record,
+              request.location?.projectId,
+              request.scope.thread?.providerInstanceId,
+            )
+          : undefined;
+      const accessMessage = rpc.method === "tools/call" ? CALL_ACCESS_CHANGED : ACCESS_CHANGED;
+      if (access?.aborted) {
+        yield* release;
+        return connectorUnavailableResponse(request, ACCESS_CHANGED);
+      }
       const outcome: SendOutcome =
         record.local === undefined
           ? yield* sendAuthorized(
@@ -4097,7 +4171,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                     ? forwarded
                     : { ...forwarded, "mcp-session-id": upstreamSessionId },
                 body: request.body,
-                signal: exchange.signal,
+                signal: access ? AbortSignal.any([exchange.signal, access]) : exchange.signal,
               },
               proxyFetch(policyOf(record)),
               request.scope,
@@ -4112,6 +4186,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               },
               request.location,
             ).pipe(Effect.onInterrupt(() => release));
+      if (access?.aborted) {
+        yield* release;
+        yield* recordToolUse("allowed", "error");
+        yield* recordToolCall("error", { failureClass: "access_changed" });
+        return connectorUnavailableResponse(request, accessMessage);
+      }
       if (outcome.type !== "response") {
         yield* release;
         if (
@@ -4142,6 +4222,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
       const response = outcome.response;
       yield* recordToolUse("allowed", response.ok ? "ok" : "error");
+      if (access?.aborted) {
+        yield* release;
+        yield* recordToolCall("error", { failureClass: "access_changed" });
+        return connectorUnavailableResponse(request, accessMessage);
+      }
       // A 200 that is not an MCP answer reaches the agent as an error (below), so it is one here.
       const answerType = response.headers.get("content-type")?.toLowerCase() ?? "";
       const mcpAnswer =
@@ -4253,6 +4338,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }),
           Effect.forkDetach,
         );
+      const cutMessage = () => (access?.aborted ? accessMessage : deadline?.expired()?.message);
       // Ids the agent itself sent may be echoed back unchanged even if tainted.
       const redaction: RedactionContext = {
         get credentials() {
@@ -4262,12 +4348,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           request.body === undefined
             ? new Set()
             : agentRequestIds(new TextDecoder().decode(request.body)),
-        // A cut JSON answer is never complete, so it ends with the timeout as its error.
+        // An incomplete JSON answer carries the reason the exchange ended.
         get refusal() {
-          const timedOut = deadline?.expired();
-          return timedOut === undefined
-            ? withheld
-            : errorMessageFor(request.body, timedOut.message);
+          const message = cutMessage();
+          return message === undefined ? withheld : errorMessageFor(request.body, message);
         },
         finish: discoveryFinisher(discoveryRequestOf(request.body), {
           displayName: record.displayName,
@@ -4285,11 +4369,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         },
       };
       /** After a cut SSE answer, the agent hears why, if its request is still unanswered. */
-      const timeoutTail = new TransformStream<Uint8Array, Uint8Array>({
+      const cutTail = new TransformStream<Uint8Array, Uint8Array>({
         flush(controller) {
-          const timedOut = deadline?.expired();
-          if (timedOut === undefined || agentIdToken === "null" || answered) return;
-          const document = errorMessageFor(request.body, timedOut.message);
+          const message = cutMessage();
+          if (message === undefined || agentIdToken === "null" || answered) return;
+          const document = errorMessageFor(request.body, message);
           controller.enqueue(
             new TextEncoder().encode(
               `event: message\ndata: ${redaction.finish?.(document) ?? document}\n\n`,
@@ -4305,9 +4389,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ? Stream.empty.pipe(Stream.ensuring(release.pipe(Effect.andThen(callEnded))))
             : Stream.fromReadableStream({
                 evaluate: () => {
-                  const watched = deadline?.watch(body) ?? body;
+                  const watched = deadline?.watch(body, access) ?? body;
                   return streamed
-                    ? redactEventStream(watched, redaction).pipeThrough(timeoutTail)
+                    ? redactEventStream(watched, redaction).pipeThrough(cutTail)
                     : redactJsonStream(watched, redaction);
                 },
                 onError: (error) => error,

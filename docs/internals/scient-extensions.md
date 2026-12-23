@@ -575,9 +575,14 @@ changed set re-issues, which matches the existing behavior for capability change
 Drivers without a reviewed delivery path skip every connector as
 `transport-unsupported` (`apps/server/src/scient/extensions/ConnectorProviderSupport.ts`).
 
-At request time the proxy re-checks the same predicate, so disconnecting,
-disabling, or narrowing availability takes effect on the next call. Adding a
-connector reaches sessions issued afterwards.
+The proxy rechecks access on each request. While a hosted call or stream
+is open, every saved change rechecks its connector, project, chosen account,
+agent and sign-in generation. Turning the connector off, replacing its sign-in
+or taking access away ends only the affected exchanges. This also covers
+agent tool calls made through Test. A rename or a refresh of the same grant
+leaves them running. An unanswered call reports that its outcome is unknown
+because stopping the relay cannot undo work at the service. Adding a connector
+reaches sessions issued afterwards.
 
 Adapters map the list into their native formats:
 
@@ -1630,7 +1635,8 @@ recordUse({ scope, target: "<connector>/<tool>", decision, outcome?, correlation
 - A real tool call through a connector from Claude and Codex sessions, before
   and after switching providers in one thread.
 - Concurrent calls during token refresh share one refresh; expired and revoked
-  sign-in mark `needs-auth`; disconnect during a call fails the next call.
+  sign-in mark `needs-auth`. Losing access during a hosted call ends the relay
+  and blocks the next call.
 - Corrupt `scient-extensions.json` is preserved and never overwritten.
 - Native server name collision is skipped and reported.
 - An agent without HTTP MCP support receives a stdio bridge or a recorded skip.

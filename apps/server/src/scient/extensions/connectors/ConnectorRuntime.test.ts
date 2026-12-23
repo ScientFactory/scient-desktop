@@ -567,6 +567,7 @@ const PROJECT = ProjectId.make("project-a");
 const OTHER_PROJECT = ProjectId.make("project-b");
 const AGENT_TOKEN = "agent-session-token";
 const OTHER_AGENT_TOKEN = "other-agent-session-token";
+const CLAUDE_TOKEN = "claude-agent-session-token";
 const CALLBACK_ORIGIN = "http://127.0.0.1:4777";
 
 /** The projects that exist (not deleted) for availability validation. */
@@ -694,7 +695,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
 
   const delivered = new Set<string>();
   let threadProject: ProjectId = PROJECT;
-  const scope = (providerSessionId: string): McpThreadInvocationScope => ({
+  const scope = (providerSessionId: string, agent = "codex"): McpThreadInvocationScope => ({
     environmentId: EnvironmentId.make("env-test"),
     capabilities: new Set(),
     issuedAt: 0,
@@ -702,7 +703,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     thread: {
       threadId: ThreadId.make(`thread-of-${providerSessionId}`),
       providerSessionId,
-      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerInstanceId: ProviderInstanceId.make(agent),
     },
     client: undefined,
     connectorIds: new Set(delivered),
@@ -720,7 +721,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
                     ? scope("provider-session-a")
                     : token === OTHER_AGENT_TOKEN
                       ? scope("provider-session-b")
-                      : undefined,
+                      : token === CLAUDE_TOKEN
+                        ? scope("provider-session-claude", "claude")
+                        : undefined,
                 ),
               touch: () => Effect.void,
             } as unknown as McpSessionRegistry.McpSessionRegistryShape),
@@ -1525,6 +1528,36 @@ describe("connector token lifecycle", () => {
         });
         expect(vendor.refreshCount).toBe(0);
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps an active call when rediscovery advances the revision of the same grant", () =>
+    Effect.gen(function* () {
+      const { connectorId, revision } = yield* signedInOnDisk();
+      let locked = true;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          readOwned: (ref, owner) =>
+            locked
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "Locked" }))
+              : store.readOwned(ref, owner),
+        }),
+      });
+      harness.delivered.add(connectorId);
+      yield* readText(yield* harness.proxy(connectorId, initialize(1)));
+      locked = false;
+      const arrived = Promise.withResolvers<void>();
+      vendor.heldArrived = arrived.resolve;
+      const call = yield* harness.proxy(connectorId, toolCall(2, "hang")).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      const delivery = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
+      expect(delivery.eligible[0]?.authRevision).toBe(revision + 1);
+      json(vendor.held.at(-1)!, 200, { jsonrpc: "2.0", id: 2, result: { content: [] } });
+      expect(yield* readJson(yield* Fiber.join(call))).toMatchObject({
+        id: 2,
+        result: { content: [] },
+      });
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.live.each(["damaged ciphertext", "undecodable envelope"])(
@@ -3991,6 +4024,109 @@ describe("hosted exchange clocks", () => {
   };
   const progress = (step: number) =>
     sse({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: step } });
+
+  it.live.each(["off", "project", "agent", "account choice", "new sign-in"])(
+    "cuts only hosted calls and streams that lost access (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const connectorId = yield* harness.connectSecure();
+        const waiting = held();
+        const call = yield* harness.proxy(connectorId, toolCall(1, "hang")).pipe(Effect.forkScoped);
+        const silent = yield* waiting;
+        const stream = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+        const drip = vendor.held.at(-1)!;
+        drip.write(progress(1));
+        expect(yield* stream.next()).toMatchObject({ params: { progress: 1 } });
+        const events = eventsOf(yield* harness.request(connectorId, { method: "GET" }));
+        const feed = vendor.held.at(-1)!;
+        feed.write(progress(1));
+        expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+
+        const other = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          accountLabel: "Other",
+        });
+        const second = other.connector.connectorId;
+        harness.delivered.add(second);
+        yield* harness.signIn(second);
+        // A different project and agent on the same grant keep access after narrowing.
+        harness.setThreadProject(OTHER_PROJECT);
+        const survivor = change === "off" || change === "new sign-in" ? second : connectorId;
+        const kept = eventsOf(
+          yield* harness.proxy(survivor, toolCall(3, "drip"), { token: CLAUDE_TOKEN }),
+        );
+        const live = vendor.held.at(-1)!;
+        yield* harness.runtime.update({ connectorId, displayName: "Renamed" });
+        drip.write(progress(2));
+        expect(yield* stream.next()).toMatchObject({ params: { progress: 2 } });
+
+        switch (change) {
+          case "off":
+            yield* harness.runtime.update({ connectorId, enabled: false });
+            break;
+          case "agent":
+            yield* harness.runtime.update({
+              connectorId,
+              agents: [ProviderInstanceId.make("claude")],
+            });
+            break;
+          case "project":
+            yield* harness.runtime.update({
+              connectorId,
+              availability: { type: "projects", projectIds: [OTHER_PROJECT] },
+            });
+            break;
+          case "account choice":
+            yield* harness.runtime.update({
+              connectorId: second,
+              projectChoice: { projectId: PROJECT, chosen: true },
+            });
+            break;
+          case "new sign-in":
+            yield* harness.signIn(connectorId);
+            break;
+        }
+        // A late answer makes a missed abort fail deterministically, without a timeout.
+        const answer = (id: number) => ({ jsonrpc: "2.0", id, result: { content: [] } });
+        json(silent, 200, answer(1));
+        drip.end(sse(answer(2)));
+        feed.end(progress(3));
+        live.end(sse(answer(3)));
+        expect(yield* kept.next()).toEqual(answer(3));
+        expect(yield* kept.next()).toBe("end");
+        expect({
+          call: yield* readText(yield* Fiber.join(call)),
+          stream: yield* stream.next(),
+          end: yield* stream.next(),
+          feed: yield* events.next(),
+        }).toMatchObject({
+          call: expect.stringContaining("outcome is unknown"),
+          stream: { id: 2, error: { message: expect.stringContaining("outcome is unknown") } },
+          end: "end",
+          feed: "end",
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stops hosted tool calls made by a connector check when access ends", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("hang");
+      const waiting = held();
+      const check = yield* harness.runtime
+        .test({ connectorId, calls: [{ tool: "hang" }] })
+        .pipe(Effect.forkScoped);
+      const upstream = yield* waiting;
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      json(upstream, 200, { jsonrpc: "2.0", id: 2, result: { content: [] } });
+      expect(yield* Fiber.join(check)).toMatchObject({
+        outcome: "error",
+        message: expect.stringContaining("outcome is unknown"),
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
 
   it.live.each(["during audit", "before the first pull"])(
     "returns every hosted permit when the request ends %s",

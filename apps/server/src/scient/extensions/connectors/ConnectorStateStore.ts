@@ -472,6 +472,7 @@ const syncDirectory = async (directory: string, platform: NodeJS.Platform) => {
 
 export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(function* (
   stateDir: string,
+  onCommit?: (state: ConnectorStateData) => void,
 ) {
   const statePath = NodePath.join(stateDir, CONNECTOR_STATE_FILE);
   const platform = yield* HostProcess.Platform;
@@ -562,6 +563,8 @@ export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(fun
               }),
           });
           yield* Ref.set(state, nextState);
+          // Recheck active grants in commit order, before another write can restore access.
+          onCommit?.(nextState);
           return result;
         }),
       ),
