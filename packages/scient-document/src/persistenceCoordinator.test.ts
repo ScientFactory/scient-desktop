@@ -811,6 +811,8 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     ["landed, and an undo is not taken for their change", "landed", "a=1\nb=1\n", "a=1\nb=1\n"],
     ["landed before a try that changed nothing", "both", "a=1\nb=1\n", "a=1\nb=1\n"],
     ["may not have landed, so typing over it is kept", "lost", "a=5\nb=1\n", "a=5\nb=1\n"],
+    ["may not have landed, but kept whole merges", "lost", "a=2\nb=1\nc=7\n", "a=2\nb=9\nc=7\n"],
+    ["landed late, after a read missed it", "late", "a=1\nb=1\nc=7\n", "a=1\nb=1\nc=7\n"],
   ])("after a failed save that %s", async (_, outcome, next, saved) => {
     installSaveClock();
     const h = fixture({
@@ -823,11 +825,16 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       throw outcome === "unchanged" ? "unchanged" : "lost";
     });
     if (outcome === "both") h.write.mockRejectedValueOnce("unchanged");
+    const theirs = outcome === "unchanged" || outcome === "lost" ? "a=1\nb=9\n" : "a=2\nb=9\n";
+    if (outcome === "late")
+      h.write.mockImplementationOnce(async () => {
+        h.setDisk(theirs);
+        throw "conflict";
+      });
     h.coordinator.change("a=2\nb=1\n");
     await vi.advanceTimersByTimeAsync(outcome === "both" ? 400 : debounceMs);
     h.coordinator.change(next);
-    const theirs = h.disk().source.replace("b=1", "b=9");
-    h.setDisk(theirs);
+    if (outcome !== "late") h.setDisk(theirs);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(h.disk().source).toBe(saved);
     expect(h.coordinator.getSnapshot()).toMatchObject({
@@ -835,6 +842,25 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       pending: false,
       // What a save replaced is offered back.
       recoverySource: saved.includes("b=9") ? null : theirs,
+    });
+  });
+
+  it("keeps an undo when the save it undid lands after the document settled", async () => {
+    installSaveClock();
+    const h = fixture({ classifyFailure: () => "transient" });
+    h.write.mockRejectedValueOnce("lost");
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    h.coordinator.change("a=1\nb=1\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+    h.setDisk("a=2\nb=1\n");
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=1\nb=1\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      draftSource: "a=1\nb=1\n",
+      pending: false,
     });
   });
 
