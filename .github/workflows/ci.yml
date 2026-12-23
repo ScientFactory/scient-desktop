@@ -624,6 +624,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # Fetch file contents with the commit: asked for by name afterwards, as a sparse checkout
+          # does, GitHub takes 25 s instead of 10 s to prepare them. No file is that large.
+          filter: blob:limit=1g
           sparse-checkout: |
             /*
             !/.repos/
