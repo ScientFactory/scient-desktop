@@ -26,7 +26,6 @@ import {
   createScientMarkdownProjectionFromLedger,
   parseScientMarkdownBlock,
   scientMarkdownDocument,
-  scientMarkdownParseEnvironment,
   projectScientMarkdownSource,
   prepareScientMarkdownSource,
   discardScientMarkdownReferenceRefresh,
@@ -49,7 +48,10 @@ import {
   type ScientMarkdownExternalHistory,
   type ScientMarkdownTransactionOrigin,
 } from "./plugins";
-import { findScientMarkdownReferenceDefinition } from "./referenceLinks";
+import {
+  findScientMarkdownReferenceDefinition,
+  scientMarkdownParseEnvironment,
+} from "./referenceLinks";
 import { scientMarkdownHistoryIntentKey, type ScientMarkdownHistoryIntent } from "./historyIntent";
 import {
   applyScientSourceUpdate,
@@ -187,7 +189,7 @@ export async function prepareScientMarkdownProjection(
   }
   const parser = options.ledgerParser ?? sharedMarkdownLedgerParser();
   const ledger = await parser.parse(source, signal);
-  const environment = scientMarkdownParseEnvironment(ledger.source, ledger);
+  const environment = scientMarkdownParseEnvironment(ledger);
   const pause = sliceYielder();
   const nodes: ProseMirrorNode[] = [];
   for (const block of ledger.blocks) {
@@ -474,7 +476,10 @@ export class ScientProseMirrorSession {
   }
 
   referenceDefinitionForLabel(label: string) {
-    return findScientMarkdownReferenceDefinition(this.documentSession.draftSource, label);
+    const ledger =
+      this.currentSourceState()?.ledger ??
+      createMarkdownSourceLedger(this.documentSession.draftSource);
+    return findScientMarkdownReferenceDefinition(ledger, label);
   }
 
   sourceOffsetForDocumentPosition(position: number): number | null {

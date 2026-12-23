@@ -13,7 +13,7 @@ import type {
   ScientMarkdownProjection,
   ScientMarkdownWritebackResult,
 } from "./projection";
-import { scientMarkdownReferenceDefinitions } from "./referenceLinks";
+import { scientMarkdownParseEnvironment } from "./referenceLinks";
 import { scientMarkdownParser } from "./schema";
 import {
   hasSameProjectedContent,
@@ -194,10 +194,9 @@ function anchorAfterEdit(
 }
 
 /** A ledger of a snapshot's whole text and the ranges of it whose blocks were read again. */
-interface ContextLedger {
+interface UpdatedLedger {
   readonly ledger: MarkdownSourceLedger;
-  /** Null: every block. */
-  readonly reread: readonly SourceRange[] | null;
+  readonly reread: readonly SourceRange[];
 }
 
 /** The text a range of a snapshot's source replaced in the source it was derived from. */
@@ -1024,22 +1023,31 @@ export class ScientMarkdownWriteback {
   }
 
   /**
-   * A ledger of the snapshot's source, updated from the nearest earlier one when it can be, and
-   * the source range whose blocks it read again (null: all of them).
+   * A ledger of the snapshot's source, updated from the nearest earlier one when it can be.
+   * Nodes whose blocks it read again may read differently though they did not change (a `$`
+   * regroups later blocks): they join the pending ones, to be checked as if edited.
    */
-  private contextLedger(snapshot: WritebackSnapshot): ContextLedger | null {
-    let context = this.updatedLedger(snapshot);
-    if (!context) {
-      const ledger = readLedger(snapshot.source);
-      if (!ledger) return null;
-      context = { ledger, reread: null };
+  private contextLedger(snapshot: WritebackSnapshot): MarkdownSourceLedger | null {
+    const updated = this.updatedLedger(snapshot);
+    const ledger = updated?.ledger ?? readLedger(snapshot.source);
+    if (!ledger) return null;
+    const count = snapshot.nodes.length;
+    if (!updated) snapshot.pending = Array.from({ length: count }, (_, index) => index);
+    for (const range of updated?.reread ?? []) {
+      if (range.to <= range.from) continue;
+      const touched: number[] = [];
+      for (let index = snapshot.nodeAt(range.from); index < count; index += 1) {
+        if (snapshot.rangeFrom(index) >= range.to) break;
+        touched.push(index);
+      }
+      snapshot.pending = mergeIndexes(snapshot.pending, touched);
     }
-    snapshot.anchor = { ledger: context.ledger, regions: [] };
-    return context;
+    snapshot.anchor = { ledger, regions: [] };
+    return ledger;
   }
 
   /** The anchor's ledger updated region by region, while each update stays local. */
-  private updatedLedger(snapshot: WritebackSnapshot): ContextLedger | null {
+  private updatedLedger(snapshot: WritebackSnapshot): UpdatedLedger | null {
     const anchor = snapshot.anchor;
     if (!anchor) return null;
     const regions = anchor.regions;
@@ -1199,29 +1207,12 @@ export class ScientMarkdownWriteback {
     if (snapshot.boundaryProven && snapshot.pending.length === 0) {
       return { status: "accepted", projected };
     }
-    const context = this.contextLedger(snapshot);
-    if (!context) return refusal(projected, SPLIT_BLOCK_MESSAGE);
-    const { ledger, reread } = context;
-    // Nodes whose blocks the ledger read again may read differently though they did not
-    // change (a `$` regroups later blocks): they are checked as if edited.
-    const count = snapshot.nodes.length;
-    let pending = snapshot.pending;
-    if (reread === null) pending = Array.from({ length: count }, (_, index) => index);
-    else {
-      for (const range of reread) {
-        if (range.to <= range.from) continue;
-        const touched: number[] = [];
-        for (let index = snapshot.nodeAt(range.from); index < count; index += 1) {
-          if (snapshot.rangeFrom(index) >= range.to) break;
-          touched.push(index);
-        }
-        pending = mergeIndexes(pending, touched);
-      }
-    }
+    const ledger = this.contextLedger(snapshot);
+    if (!ledger) return refusal(projected, SPLIT_BLOCK_MESSAGE);
     const result = this.check(
       ledger,
       snapshot.nodes,
-      pending,
+      snapshot.pending,
       (index) => snapshot.sources[index]!,
       (index) => snapshot.rangeFrom(index),
       (index) => snapshot.rangeTo(index),
@@ -1335,17 +1326,19 @@ export class ScientMarkdownWriteback {
 
   /**
    * The reference definitions of the snapshot's source, when they differ from the projection's.
-   * Read from the whole text (markdown-it's block pass) only when the snapshot may have changed
-   * them; the answer is kept on the snapshot.
+   * Looked up only when the snapshot may have changed them; the answer is kept on the snapshot.
    */
   changedReferences(snapshot: WritebackSnapshot): MarkdownParseEnvironment | null {
     if (snapshot.referencesConfirmed) return null;
     const projection = this.projection;
     const definitionFree =
-      !this.ledger.hasReferenceDefinitions &&
+      this.ledger.linkDefinitions.length === 0 &&
       !projection.parseEnvironment.references &&
       !snapshot.islands.some((index) => snapshot.nodes[index]!.type.name === "raw_block");
-    const environment = definitionFree ? {} : scientMarkdownReferenceDefinitions(snapshot.source);
+    const ledger = definitionFree ? this.ledger : this.contextLedger(snapshot);
+    // A text without a ledger is refused by `prepare`.
+    if (!ledger) return null;
+    const environment = scientMarkdownParseEnvironment(ledger);
     if (changedReferenceLabels(projection.parseEnvironment, environment).size === 0) {
       snapshot.referencesConfirmed = true;
       return null;

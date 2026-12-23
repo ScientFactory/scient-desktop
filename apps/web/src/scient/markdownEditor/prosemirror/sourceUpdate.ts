@@ -15,10 +15,10 @@ import {
   projectScientMarkdownSource,
   sameScientMarkdownReferences,
   scientMarkdownDocument,
-  scientMarkdownParseEnvironment,
   type MarkdownParseEnvironment,
   type ScientMarkdownProjection,
 } from "./projection";
+import { scientMarkdownParseEnvironment } from "./referenceLinks";
 import { withMarkdownSourceId } from "./schema";
 import { sourceIdOf } from "./writebackBlocks";
 
@@ -212,7 +212,7 @@ export function planScientSourceUpdate(input: {
     (input.definitionsTouched ||
     changedText(previous.ledger, change.from, change.removed) ||
     changedText(nextLedger, change.from, change.inserted)
-      ? scientMarkdownParseEnvironment(nextLedger.source, nextLedger)
+      ? scientMarkdownParseEnvironment(nextLedger)
       : previous.environment);
   const referencesChanged = !sameScientMarkdownReferences(previous.environment, environment);
   const owners = richBlocks(document, ranges, previous.ledger);

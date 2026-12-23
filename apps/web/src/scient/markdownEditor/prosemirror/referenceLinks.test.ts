@@ -137,6 +137,8 @@ describe("reference dependencies survive block serialization", () => {
     ["a code fence in an HTML comment", "<!--\n\n```\n\n-->"],
     ["front matter", "---\nabstract: |\n  See\n\n  [m]: old.md\n---"],
     ["display math", "$$\n\n[m]: old.md\n\n$$"],
+    ["display math holding an indented fence", "$$\n\n    $$\n\n[m]: old.md\n\n$$"],
+    ["front matter after a byte order mark", "\uFEFF---\nabstract: |\n\n  [m]: old.md\n---"],
   ])("reads no definition from %s", (_name, block) => {
     for (const [definition, expected] of [
       ["", []],
@@ -155,5 +157,19 @@ describe("reference dependencies survive block serialization", () => {
         definition ? source.indexOf("[m]: new.md") : undefined,
       );
     }
+  });
+
+  // regression: an indented `---` was read as closing front matter, which hid the definition.
+  it("keeps references to a definition between two thematic breaks", () => {
+    const source = "---\n\n[m]: /real\n\n  ---\n\nSee [Methods][m].\n";
+    const session = new ScientProseMirrorSession({ source, revision: "r0" });
+    expect(targets(session)).toEqual(["/real"]);
+    const at = session.state.doc.content.size - session.state.doc.lastChild!.nodeSize + 1;
+    session.applyTransaction(
+      session.state.tr.addMark(at, at + 3, scientMarkdownSchema.marks.strong!.create()),
+      "user",
+    );
+    expect(session.session.draftSource).toBe(source.replace("See", "**See**"));
+    expect(targets(session)).toEqual(["/real"]);
   });
 });

@@ -1,5 +1,5 @@
+import type { MarkdownSourceLedger } from "@scientfactory/scient-markdown";
 import MarkdownIt from "markdown-it";
-import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import type Token from "markdown-it/lib/token.mjs";
 import type { Attrs } from "prosemirror-model";
 
@@ -23,18 +23,6 @@ export interface ScientMarkdownReferenceDefinitionLocation {
   readonly sourceOffset: number;
   /** One-based source line, including any list or quote prefix. */
   readonly line: number;
-}
-
-const referenceLocationRequestKey = Symbol("scientMarkdownReferenceLocation");
-
-interface ReferenceLocationRequest {
-  readonly label: string;
-  location: { readonly line: number; readonly column: number } | null;
-}
-
-interface ReferenceLocationEnvironment {
-  readonly references?: Readonly<Record<string, unknown>>;
-  readonly [referenceLocationRequestKey]?: ReferenceLocationRequest;
 }
 
 // Preserve the dependency, not just its resolved URL. Otherwise rewriting a
@@ -74,120 +62,50 @@ export function preserveMarkdownReferences(tokenizer: MarkdownIt): void {
   }
 }
 
-/**
- * Front matter and `$$` math as the source ledger reads them: nothing inside is Markdown.
- * Unclosed math runs to the end of its container; unclosed front matter is ordinary text.
- */
-function opaqueBlock(
-  state: StateBlock,
-  startLine: number,
-  endLine: number,
-  silent: boolean,
-): boolean {
-  if (state.sCount[startLine]! - state.blkIndent >= 4) return false;
-  const lineText = (line: number) =>
-    state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]).trimEnd();
-  const opening = lineText(startLine);
-  const isFrontMatter =
-    startLine === 0 &&
-    state.level === 0 &&
-    state.sCount[0] === 0 &&
-    (opening === "---" || opening === "+++");
-  const dollars = /^(\${2,})[^$]*$/u.exec(opening)?.[1];
-  if (!isFrontMatter && dollars === undefined) return false;
-  if (silent) return true;
-  for (let line = startLine + 1; line <= endLine; line += 1) {
-    const ended =
-      line === endLine || (!state.isEmpty(line) && state.sCount[line]! < state.blkIndent);
-    if (ended && isFrontMatter) return false;
-    const text = ended ? "" : lineText(line);
-    const closes = dollars
-      ? /^\$+$/u.test(text) && text.length >= dollars.length
-      : text === opening;
-    if (!ended && !closes) continue;
-    state.line = ended ? line : line + 1;
-    return true;
+const { normalizeLink, utils, validateLink } = MarkdownIt("commonmark");
+
+/** The link definitions markdown-it would accept, in document order. */
+function* acceptedDefinitions(ledger: MarkdownSourceLedger) {
+  for (const { identifier, url, title, start } of ledger.linkDefinitions) {
+    const href = normalizeLink(url);
+    if (!validateLink(href)) continue;
+    yield {
+      label: utils.normalizeReference(identifier),
+      href,
+      // As markdown-it reads line endings.
+      title: title?.replace(/\r\n?/gu, "\n") ?? "",
+      start,
+    };
   }
-  return false;
 }
 
 /**
- * Reads a whole document's definitions. Unlike the editor's tokenizer it knows which blocks are
- * not Markdown, so a definition or a code fence inside an HTML comment is not a live one.
+ * The reference definitions of a whole document, for parsing one block of it. The ledger decides
+ * what is a definition: markdown-it reads front matter, math and HTML differently.
  */
-const definitionTokenizer = createDefinitionTokenizer();
-
-function createDefinitionTokenizer(): MarkdownIt {
-  const tokenizer = MarkdownIt("commonmark", { html: true, ...MARKDOWN_NESTING }).enable("table");
-  tokenizer.block.ruler.before("table", "scient_opaque_block", opaqueBlock, {
-    alt: ["paragraph", "reference", "blockquote", "list"],
-  });
-  const blocks = MarkdownIt("commonmark").block.ruler;
-  blocks.enableOnly(["reference"]);
-  const referenceRule = blocks.getRules("")[0];
-  if (!referenceRule) throw new Error("Missing Markdown block rule 'reference'.");
-  tokenizer.block.ruler.at("reference", (state, startLine, endLine, silent) => {
-    const environment = state.env as ReferenceLocationEnvironment;
-    const request = environment[referenceLocationRequestKey];
-    if (
-      silent ||
-      !request ||
-      request.location ||
-      Object.hasOwn(environment.references ?? {}, request.label)
-    ) {
-      return referenceRule(state, startLine, endLine, silent);
-    }
-    // Capture the location before the stock rule advances state.line. Nested
-    // quotes/lists adjust bMarks and tShift while retaining full-source offsets.
-    const position = state.bMarks[startLine]! + state.tShift[startLine]!;
-    const matched = referenceRule(state, startLine, endLine, silent);
-    if (matched && Object.hasOwn(environment.references ?? {}, request.label)) {
-      request.location = {
-        line: startLine + 1,
-        column: position - (state.src.lastIndexOf("\n", position - 1) + 1),
-      };
-    }
-    return matched;
-  });
-  return tokenizer;
+export function scientMarkdownParseEnvironment(
+  ledger: MarkdownSourceLedger,
+): MarkdownParseEnvironment {
+  if (ledger.linkDefinitions.length === 0) return {};
+  const references: Record<string, { readonly href: string; readonly title: string }> = {};
+  for (const { label, href, title } of acceptedDefinitions(ledger)) {
+    references[label] ??= { href, title };
+  }
+  return { references };
 }
 
-/** Definitions are block syntax, so markdown-it's inline pass is not needed. */
-function readDefinitions(source: string, environment: object): void {
-  // markdown-it's `normalize` core rule.
-  const normalized = source.replace(/\r\n?|\n/gu, "\n").replace(/\0/gu, "\uFFFD");
-  definitionTokenizer.block.parse(normalized, definitionTokenizer, environment, []);
-}
-
-/** The reference definitions markdown-it collects from a whole document. */
-export function scientMarkdownReferenceDefinitions(source: string): MarkdownParseEnvironment {
-  const environment: MarkdownParseEnvironment = {};
-  readDefinitions(source, environment);
-  return environment;
-}
-
-/** Locate the definition the parser actually uses, without rewriting its source. */
+/** Locate the definition `label` refers to. */
 export function findScientMarkdownReferenceDefinition(
-  source: string,
+  ledger: MarkdownSourceLedger,
   label: string,
 ): ScientMarkdownReferenceDefinitionLocation | null {
-  const request: ReferenceLocationRequest = {
-    label: definitionTokenizer.utils.normalizeReference(label),
-    location: null,
-  };
-  readDefinitions(source, { [referenceLocationRequestKey]: request });
-  const location = request.location;
-  if (!location) return null;
-  // markdown-it normalizes CRLF/CR before tokenization. Resolve the recorded
-  // line and column against the original bytes supplied by the session.
-  let line = 1;
-  let lineStart = 0;
-  for (const ending of source.matchAll(/\r\n?|\n/gu)) {
-    if (line === location.line) break;
-    lineStart = ending.index + ending[0].length;
-    line += 1;
+  const wanted = utils.normalizeReference(label);
+  for (const { label: defined, start } of acceptedDefinitions(ledger)) {
+    if (defined !== wanted) continue;
+    const line = ledger.source.slice(0, start).split(/\r\n?|\n/u).length;
+    return { sourceOffset: start, line };
   }
-  return { sourceOffset: lineStart + location.column, line: location.line };
+  return null;
 }
 
 export function parsedReferenceAttributes(token: Token, destination: "href" | "src") {

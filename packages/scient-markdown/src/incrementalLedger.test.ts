@@ -22,7 +22,7 @@ function comparable(ledger: MarkdownSourceLedger) {
     prefix: ledger.prefix,
     lineEnding: ledger.lineEnding,
     hasFinalLineEnding: ledger.hasFinalLineEnding,
-    hasReferenceDefinitions: ledger.hasReferenceDefinitions,
+    linkDefinitions: ledger.linkDefinitions,
     contextSources: [...ledger.contextSources],
     blocks: ledger.blocks.map((block) => ({
       kind: block.kind,
