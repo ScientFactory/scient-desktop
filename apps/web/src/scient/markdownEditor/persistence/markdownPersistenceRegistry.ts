@@ -37,6 +37,8 @@ import {
 
 import {
   asRecoveryCopyFailure,
+  CHECKPOINT_RETRY_FIRST_MS,
+  CHECKPOINT_RETRY_MAX_MS,
   checkpointHoldsNothing,
   indexedDbMarkdownDrafts,
   MarkdownDraftCheckpointWriter,
@@ -241,7 +243,10 @@ interface RegistryEntry {
   readonly unsubscribe: () => void;
   checkpoint: MarkdownDraftCheckpointWriter | undefined;
   renameIntent: DocumentRenameIntent | null;
+  /** Clearing a landed rename's receipt, or waiting to try that again. */
   settlingRename: boolean;
+  /** The wait before the next such try; 0 until one fails. */
+  settleRenameDelay: number;
   pendingInput: DocumentPendingInput | null;
   pendingInputOwner: object | null;
   pendingInputOwnerLease: object | null;
@@ -787,6 +792,7 @@ export class MarkdownPersistenceRegistry {
         : undefined,
       renameIntent: checkpoint?.renameIntent ?? null,
       settlingRename: false,
+      settleRenameDelay: 0,
       pendingInput: null,
       pendingInputOwner: null,
       pendingInputOwnerLease: null,
@@ -1337,6 +1343,35 @@ export class MarkdownPersistenceRegistry {
     }
   }
 
+  /** A landed rename's receipt has done its work once nothing is left to save at the new path. */
+  private async settleLandedRename(
+    entry: RegistryEntry,
+    checkpoint: MarkdownDraftCheckpointWriter,
+    release: () => void,
+  ): Promise<void> {
+    const intent = entry.renameIntent;
+    if (intent === null) return release();
+    entry.settlingRename = true;
+    try {
+      await checkpoint.clearRename(this.checkpointSnapshot(entry), intent.mutationId);
+      entry.renameIntent = null;
+      entry.settlingRename = false;
+      entry.settleRenameDelay = 0;
+    } catch {
+      // Releasing the hold reports a change, so trying again there would never pause.
+      entry.settleRenameDelay = Math.min(
+        CHECKPOINT_RETRY_MAX_MS,
+        entry.settleRenameDelay * 2 || CHECKPOINT_RETRY_FIRST_MS,
+      );
+      setTimeout(() => {
+        entry.settlingRename = false;
+        this.changed(entry);
+      }, entry.settleRenameDelay);
+    }
+    release();
+    this.changed(entry);
+  }
+
   private changed(entry: RegistryEntry): void {
     if (this.entries.get(projectFileOperationKey(entry.target)) !== entry) return;
     const snapshot = entry.coordinator.getSnapshot();
@@ -1353,25 +1388,8 @@ export class MarkdownPersistenceRegistry {
       !snapshot.reading &&
       snapshot.error === null
     ) {
-      const intent = entry.renameIntent;
-      entry.settlingRename = true;
       const release = entry.coordinator.holdForRename();
-      if (release === null) entry.settlingRename = false;
-      else {
-        void entry.checkpoint
-          .clearRename(this.checkpointSnapshot(entry), intent.mutationId)
-          .then(
-            () => {
-              if (entry.renameIntent === intent) entry.renameIntent = null;
-            },
-            (cause: unknown) => entry.coordinator.noteMutationFailure(cause, intent.mutationId),
-          )
-          .finally(() => {
-            entry.settlingRename = false;
-            release();
-            this.changed(entry);
-          });
-      }
+      if (release !== null) void this.settleLandedRename(entry, entry.checkpoint, release);
     }
     try {
       entry.transport.project(snapshot);

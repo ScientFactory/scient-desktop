@@ -1,18 +1,19 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import {
   MarkdownPersistenceRegistry,
   documentKeepsCheckpoint,
   documentReconcileStrategy,
   type MarkdownPersistenceLease,
 } from "./markdownPersistenceRegistry";
-import type {
-  DocumentRenameIntent,
-  MetadataFileRenameIntent,
-  MetadataFileRenameCheckpoint,
-  MarkdownDraftCheckpoint,
-  MarkdownDraftCheckpointStore,
+import {
+  MarkdownDraftCheckpointWriter,
+  type DocumentRenameIntent,
+  type MetadataFileRenameIntent,
+  type MetadataFileRenameCheckpoint,
+  type MarkdownDraftCheckpoint,
+  type MarkdownDraftCheckpointStore,
 } from "./markdownDraftCheckpoint";
 import type {
   MarkdownPersistenceTarget,
@@ -39,6 +40,8 @@ function fixture(extension = "md") {
   const records = new Map<string, MarkdownDraftCheckpoint>();
   const controls = {
     failure: null as "quota" | "cas" | "destination" | null,
+    /** Runs when the landed rename's receipt is being cleared from the new path's copy. */
+    clearing: null as null | (() => void),
     lostReply: false,
     connected: true,
     beforeDispatch: null as null | ((intent: DocumentRenameIntent) => void),
@@ -54,6 +57,8 @@ function fixture(extension = "md") {
       if (controls.failure === "cas") return false;
       if (controls.failure === "destination" && key === projectFileOperationKey(destination))
         return false;
+      if (key === projectFileOperationKey(destination) && !next?.renameIntent)
+        controls.clearing?.();
       if (records.get(key)?.token !== token) return false;
       if (next) records.set(key, next);
       else records.delete(key);
@@ -297,6 +302,40 @@ describe("durable open-document rename", () => {
     expect(h.disk.get(h.destination.relativePath)?.source).toBe("unpublished native source");
     expect(h.records.get(projectFileOperationKey(h.destination))?.renameIntent).toBeNull();
     reconstructed.release();
+  });
+
+  /** Counts tries to clear a receipt. The cap ends a loop that never waits, which would hang. */
+  function countClears(): () => number {
+    const clear = MarkdownDraftCheckpointWriter.prototype.clearRename;
+    const spy = vi.spyOn(MarkdownDraftCheckpointWriter.prototype, "clearRename");
+    spy.mockImplementation(function (this: MarkdownDraftCheckpointWriter, ...args) {
+      return spy.mock.calls.length > 1_000 ? new Promise(() => {}) : clear.apply(this, args);
+    });
+    onTestFinished(() => spy.mockRestore());
+    return () => spy.mock.calls.length;
+  }
+
+  it("clears a landed rename's receipt at a bounded pace, then renames again", async () => {
+    const h = fixture();
+    const lease = await h.registry().open(h.from, {});
+    const clears = countClears();
+    let broken = true;
+    h.controls.clearing = () => {
+      if (broken) throw new Error("storage unavailable");
+    };
+    expect((await h.run(lease)).kind).toBe("repair");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(clears()).toBeGreaterThan(3);
+    expect(clears()).toBeLessThan(12);
+    expect(lease.change("typed meanwhile", lease.getSnapshot().editVersion)).toBe(true);
+    expect(await lease.flushNow()).toBe(true);
+    broken = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(h.records.get(projectFileOperationKey(h.destination))?.renameIntent ?? null).toBeNull();
+    const again = await h.run(lease, { destination: { ...h.destination, relativePath: "c.md" } });
+    expect(again.kind).toBe("moved");
+    expect(h.disk.get("c.md")?.source).toBe("typed meanwhile");
+    lease.release();
   });
 
   it("does not adopt another destination after a lost response", async () => {
