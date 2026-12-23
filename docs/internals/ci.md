@@ -292,7 +292,7 @@ The required `Check` gate includes applicable native Compute suites, selected by
 - Broad inputs (package manifests, workspace and root Vite configuration, server
   configuration and settings, `ci.yml`, workspace code and test infrastructure) run both suites on
   Linux only; the nightly run covers all four computers. Any `apps/server/vite.config.ts` edit
-  runs both suites on all platforms. `pnpm-lock.yaml` and root `package.json` diffs are scoped to
+  runs both suites on Apple Silicon, Windows and Linux. `pnpm-lock.yaml` and root `package.json` diffs are scoped to
   the `t3` (plus root `.`) dependency closure and `test*`/`compute*` scripts (including `pre`/`post`
   hooks) via `.github/scripts/lockfile-impact.mjs`.
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture

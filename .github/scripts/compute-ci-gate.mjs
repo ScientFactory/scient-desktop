@@ -16,7 +16,7 @@ const ordinaryTest = (path) =>
 // kernels, the shared download code, and the native jobs themselves. Only these run the Intel Mac
 // on a pull request or in the queue; it takes the longest, and the nightly run covers the rest.
 export const COMPUTE_SETUP =
-  /\/(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|ArkKernel\.|RComputeRuntime\.|JuliaComputeRuntime\.|BridgeHost\.|runtimeFiles\.|target\.|compute-recipes\.|publish-compute-recipe\.|scient-compute-recipes\.|scient-compute-python-kernel\.|compute-ci-gate\.mjs|compute-roles\.)/;
+  /\/(?:managed-python\/|ManagedPython|PythonToolkit|ComputeRecipe|ArkKernel\.|RComputeRuntime\.|JuliaComputeRuntime\.|KernelComputeRuntime\.|PythonComputeRuntime\.|PythonPrivateKernel\.|BridgeHost\.|runtimeFiles\.|target\.|compute-recipes\.|publish-compute-recipe\.|scient-compute-recipes\.|scient-compute-python-kernel\.|compute-ci-gate\.mjs|compute-roles\.)/;
 
 export function computeQualificationSuites(paths, context = null) {
   // Only narrow inputs whose consumer is known. Shared runtime code (including

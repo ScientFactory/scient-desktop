@@ -37,7 +37,7 @@ NodeTest.test("the toolkit sequence flips one toolkit at a time through every co
 
 NodeTest.test("only a change to how Compute is installed or set up runs the Intel Mac", () => {
   const compute = "apps/server/src/scient/compute";
-  const runtime = `${compute}/PythonComputeRuntime.ts`;
+  const runtime = `${compute}/ComputeSessionService.ts`;
   NodeAssert.equal(computeQualificationSuites([runtime]).platforms, "no-intel");
   for (const path of [
     `${compute}/managed-python/bridge-host/uv.lock`,
@@ -50,6 +50,9 @@ NodeTest.test("only a change to how Compute is installed or set up runs the Inte
     `${compute}/ArkKernel.ts`,
     `${compute}/RComputeRuntime.ts`,
     `${compute}/JuliaComputeRuntime.ts`,
+    `${compute}/KernelComputeRuntime.ts`,
+    `${compute}/PythonComputeRuntime.ts`,
+    `${compute}/PythonPrivateKernel.ts`,
     `${compute}/BridgeHost.ts`,
     "packages/scient-provider-runtime/src/runtimeFiles.ts",
     "packages/scient-provider-runtime/src/target.ts",
