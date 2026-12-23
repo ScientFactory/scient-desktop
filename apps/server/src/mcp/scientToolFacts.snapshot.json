@@ -2024,7 +2024,25 @@
     "openWorld": false,
     "destructive": false
   },
+  "unwatch_workflow_run": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
   "watch_pull_request": {
+    "effect": "workspace-write",
+    "approval": "none",
+    "load": "deferred",
+    "blocksOnPerson": false,
+    "blocksOnThread": false,
+    "openWorld": false,
+    "destructive": false
+  },
+  "watch_workflow_run": {
     "effect": "workspace-write",
     "approval": "none",
     "load": "deferred",

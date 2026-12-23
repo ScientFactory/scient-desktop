@@ -684,7 +684,7 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
-  /** Recheck explicit unsettle and new PR watches under the thread lock before settling. */
+  /** Recheck explicit unsettle and new watches under the thread lock before settling. */
   readonly settleThreadIfUnchanged: (input: {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
@@ -967,6 +967,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.issue.link":
     case "thread.issue.unlink":
     case "thread.pull-request.watch":
+    case "thread.github-run.watch": // SCIENT-FORK
     case "thread.pull-request-watch.sync":
     case "thread.pull-request-watch.checks-reopen":
     case "thread.pull-request.sync":
@@ -1235,6 +1236,7 @@ function mayStartChildTakeover(command: OrchestrationV2ServerCommand): boolean {
       return command.send.type !== "stop";
     // A message-mode answer, a pull request wake and a link answer each send a message.
     case "runtime-request.respond":
+    case "thread.github-run.watch": // SCIENT-FORK
     case "thread.pull-request-watch.sync":
     case "link_request.record":
       return true;
@@ -1564,6 +1566,19 @@ function pullRequestSnapshotEndsWatch(
       ))
   );
 }
+
+// SCIENT-FORK:START — the pre-check and the locked recheck must protect the same watches.
+export function watchSupersedesSettle(thread: OrchestrationV2AppThread, requestedAt: DateTime.Utc) {
+  const startedSince = (startedAt: string) =>
+    !DateTime.isLessThan(DateTime.makeUnsafe(startedAt), requestedAt);
+  return (
+    thread.githubRuns?.some(({ watch }) => startedSince(watch.startedAt)) ||
+    threadPullRequestsOf(thread).some(
+      (link) => link.watch !== undefined && startedSince(link.watch.startedAt),
+    )
+  );
+}
+// SCIENT-FORK:END
 
 type MonitorPullRequestStamp = NonNullable<
   Extract<OrchestrationV2Notification["source"], { readonly kind: "monitor" }>["pullRequest"]
@@ -6920,6 +6935,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             guestShare: null,
             // SCIENT-FORK: archiving ends the room; its messages stay in the thread.
             room: null,
+            githubRuns: undefined, // SCIENT-FORK
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             updatedAt: now,
           };
@@ -6937,6 +6953,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             limitRecovery: thread.limitRecovery
               ? { ...thread.limitRecovery, autoResume: false, snooze: false }
               : thread.limitRecovery,
+            githubRuns: undefined, // SCIENT-FORK
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             // A settled group origin keeps anchoring its group by its reopen time, unless a later
             // drag placed it instead: then the reopen time would lift the group above that drop.
@@ -17430,7 +17447,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             )).messages;
     const bufferedMessageIds = new Set(
-      queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
+      queuedMessages
+        .filter((message) => {
+          const source = message.notification?.source;
+          return (
+            isBufferedProviderNotification(message) ||
+            (source?.kind === "monitor" && source.githubRunUrl !== undefined)
+          );
+        })
+        .map((message) => message.id),
     );
     for (const run of runs) {
       // A resumed queue can have a lower ordinal than a pending continuation source.
@@ -17470,7 +17495,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const pullRequests = thread.pullRequests ?? [];
-    if (pullRequests.some((link) => link.watch !== undefined)) {
+    if (thread.githubRuns?.length || pullRequests.some((link) => link.watch !== undefined)) {
       const stoppedAt = DateTime.formatIso(input.now);
       yield* emitEvent({
         type: "thread.pull-request-synced",
@@ -17479,6 +17504,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: input.now,
         payload: {
           ...thread,
+          githubRuns: undefined, // SCIENT-FORK
           pullRequests: pullRequests.map((link) =>
             link.watch === undefined
               ? link
@@ -21127,6 +21153,126 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
+      // SCIENT-FORK:START — validate the registration and queue its wake under the same thread lock.
+      case "thread.github-run.watch": {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        const { action, url } = command;
+        const active =
+          thread.deletedAt === null &&
+          thread.archivedAt === null &&
+          thread.settledOverride !== "settled" &&
+          thread.settledAt === null &&
+          thread.handoff?.state !== "departing" &&
+          thread.handoff?.state !== "departed" &&
+          thread.lineage.relationshipToParent !== "subagent" &&
+          !isProviderNativeSubagentThread(thread);
+        const runs = thread.githubRuns ?? [];
+        const prior = runs.find((entry) => entry.url === url)?.watch;
+        if (action === "start") {
+          if (!active)
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Only an active parent thread can watch GitHub Actions.",
+            });
+          if (prior) break;
+          const latest = latestExecutedRun(
+            (yield* projectionStore
+              .getThreadRecords(thread.id, ["runs"], {
+                runStatuses: [],
+                includeLatestExecutedRun: true,
+              })
+              .pipe(mapDispatchError(command))).runs,
+          );
+          if (latest !== null && (yield* stopReachedRun(command, thread.id, latest.id))) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "This thread was stopped.",
+            });
+          }
+        } else if (
+          typeof action !== "string" &&
+          (!prior ||
+            action.expected.id !== prior.id ||
+            action.expected.waiting?.attempt !== prior.waiting?.attempt ||
+            action.expected.waiting?.since !== prior.waiting?.since ||
+            !active)
+        )
+          break;
+
+        // A new state supersedes any queued notice for this URL. Cancel it under
+        // the registration lock, including a final wake whose watch already ended.
+        const queued = (yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["queued"],
+        })).runs;
+        if (queued.length) {
+          const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+            messageIds: queued.map((r) => r.userMessageId),
+          });
+          const superseded = new Set(
+            messages
+              .filter(
+                (m) =>
+                  m.notification?.source.kind === "monitor" &&
+                  m.notification.source.githubRunUrl === url,
+              )
+              .map((m) => m.id),
+          );
+          for (const run of queued) {
+            if (superseded.has(run.userMessageId))
+              yield* dispatchQueuedRunCancel(
+                {
+                  type: "queued-run.cancel",
+                  commandId: command.commandId,
+                  threadId: thread.id,
+                  runId: run.id,
+                },
+                events,
+              );
+          }
+        }
+        if (action === "stop" && !prior) break;
+        const next =
+          action === "start"
+            ? { id: command.commandId, startedAt: DateTime.formatIso(yield* DateTime.now) }
+            : action === "stop"
+              ? null
+              : action.next;
+        const remaining = runs.filter((entry) => entry.url !== url);
+        if (next) remaining.push({ url, watch: next });
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: yield* DateTime.now,
+          payload: { ...thread, githubRuns: remaining.length ? remaining : undefined },
+        });
+        if (typeof action !== "string" && action.wake) {
+          cancelUnsettledEffects = yield* dispatchMessage(
+            {
+              type: "message.dispatch",
+              commandId: command.commandId,
+              threadId: thread.id,
+              messageId: MessageId.make(`message:${command.commandId}`),
+              ...action.wake,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "server",
+            },
+            events,
+            effects,
+          );
+        }
+        break;
+      }
+      // SCIENT-FORK:END
       case "thread.pull-request-watch.checks-reopen":
         yield* dispatchThreadMutation(command, events, effects);
         break;
@@ -21776,6 +21922,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // A stale visit changes no read state.
           command.type === "thread.visit" ||
           // A read can answer a watch again before a push's reopen lands; nothing is left to clear.
+          command.type === "thread.github-run.watch" || // SCIENT-FORK
           command.type === "thread.pull-request-watch.checks-reopen" ||
           // Stopping an unlinked or already-stopped watch, or repeating an active watch, changes nothing.
           command.type === "thread.pull-request.watch" ||
@@ -23278,13 +23425,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
-          if (
-            threadPullRequestsOf(thread).some(
-              (link) =>
-                link.watch !== undefined &&
-                !DateTime.isLessThan(DateTime.makeUnsafe(link.watch.startedAt), input.requestedAt),
-            )
-          ) {
+          if (watchSupersedesSettle(thread, input.requestedAt)) {
             return "superseded" as const;
           }
           yield* dispatchWithReceiptEffect({

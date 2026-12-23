@@ -7816,6 +7816,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       expected: "active" as const,
     },
     {
+      name: "a later Actions watch keeps the thread active",
+      unsettledBefore: true,
+      followUp: "github-watch" as const,
+      expected: "active" as const,
+    },
+    {
       name: "a monitor wake still settles an already unsettled thread",
       unsettledBefore: true,
       followUp: "notification" as const,
@@ -7868,11 +7874,21 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* TestClock.adjust("1 second");
       }
 
+      const requestedAt = yield* DateTime.now;
+      const requestedSequence = yield* orchestrator.getThreadEventSequence(threadId);
       const pendingSettle = yield* threadManagement
         .settleAfterRun({ projectId, threadId, runId: run.id })
         .pipe(Effect.forkChild({ startImmediately: true }));
       const wakeMessageId = MessageId.make(`${key}-wake`);
-      if (testCase.followUp === "unsettle") {
+      if (testCase.followUp === "github-watch") {
+        yield* orchestrator.dispatch({
+          type: "thread.github-run.watch",
+          commandId: CommandId.make(`${key}-watch`),
+          threadId,
+          action: "start",
+          url: "https://github.com/org/repo/actions/runs/51",
+        });
+      } else if (testCase.followUp === "unsettle") {
         yield* orchestrator.dispatch({
           type: "thread.unsettle",
           commandId: CommandId.make(`${key}-unsettle`),
@@ -7939,6 +7955,19 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         yield* complete(wakeStarted.value.event.payload);
       }
       yield* Fiber.join(pendingSettle);
+      if (testCase.followUp === "github-watch") {
+        // Exercise the locked check directly, as if the watch landed after the pre-check.
+        assert.equal(
+          yield* orchestrator.settleThreadIfUnchanged({
+            commandId: CommandId.make(`${key}-locked-settle`),
+            threadId,
+            requestedAt,
+            requestedSequence,
+            expectedLatestRunId: run.id,
+          }),
+          "superseded",
+        );
+      }
 
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.thread.settledOverride, testCase.expected);

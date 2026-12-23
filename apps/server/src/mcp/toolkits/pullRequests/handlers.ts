@@ -37,6 +37,7 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import { parseRunUrl } from "../../../orchestration-v2/githubRunUrl.ts"; // SCIENT-FORK
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
   PullRequestTargetIncompleteError,
@@ -577,6 +578,39 @@ const make = Effect.gen(function* () {
         : Effect.fail(new Failure({ cause }));
 
   // The domain service owns the registration span.
+  // SCIENT-FORK:START — a run can be dispatched outside a PR.
+  const setRunWatch = Effect.fnUntraced(function* (
+    input: { threadId?: ThreadId | undefined; url: string },
+    watching: boolean,
+  ) {
+    const thread = yield* requireThread(PullRequestForgeError, input.threadId);
+    const target = parseRunUrl(input.url);
+    if (!target)
+      return yield* new PullRequestForgeError({
+        detail:
+          "Pass a GitHub Actions run URL like https://github.com/owner/repo/actions/runs/123.",
+      });
+    yield* engine
+      .dispatch({
+        type: "thread.github-run.watch",
+        commandId: yield* commandId("github-run-watch", thread.id),
+        threadId: thread.id,
+        action: watching ? "start" : "stop",
+        url: target.url,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PullRequestForgeError({
+              cause,
+              detail: "Could not change the workflow watch. Use an active parent thread.",
+            }),
+        ),
+      );
+    return { url: target.url, watching };
+  });
+  // SCIENT-FORK:END
+
   const setWatching = Effect.fnUntraced(function* (
     input: PullRequestTargetInput & { readonly until?: PullRequestWatchUntil | undefined },
     watching: boolean,
@@ -1313,6 +1347,8 @@ const make = Effect.gen(function* () {
         Effect.map((thread) => listThreadPullRequests(thread, input.cursor, input.states)),
       ),
     ),
+    watch_workflow_run: writesThread((input) => setRunWatch(input, true)), // SCIENT-FORK
+    unwatch_workflow_run: writesThread((input) => setRunWatch(input, false)), // SCIENT-FORK
     watch_pull_request: writesThread((input) => setWatching(input, true)),
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>

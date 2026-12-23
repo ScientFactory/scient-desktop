@@ -1660,11 +1660,15 @@ it.effect(
             "link_pull_request",
             "watch_pull_request",
             "unwatch_pull_request",
+            "watch_workflow_run", // SCIENT-FORK
+            "unwatch_workflow_run", // SCIENT-FORK
           ]),
         );
         expect(childTools).toContain("link_pull_request");
         expect(childTools).not.toContain("watch_pull_request");
         expect(childTools).not.toContain("unwatch_pull_request");
+        expect(childTools).not.toContain("watch_workflow_run"); // SCIENT-FORK
+        expect(childTools).not.toContain("unwatch_workflow_run"); // SCIENT-FORK
         expect(parentTools).toEqual(
           expect.arrayContaining([
             "pull_request_read",
