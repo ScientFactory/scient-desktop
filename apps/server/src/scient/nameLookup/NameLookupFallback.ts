@@ -8,6 +8,7 @@ import type * as NodeNet from "node:net";
 
 import { hasOwnProxy, setNameLookupProxy } from "@t3tools/provider-core/server/nameLookupProxy";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +23,7 @@ import { ProviderInstallationGate } from "../../provider/ProviderInstallationGat
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { ScientProviderInstance } from "../../provider/ScientProviderInstance.ts";
+import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import { ProviderActivity } from "../providerLifecycle/ProviderActivity.ts";
 import { ProviderLifecycleCoordinator } from "../providerLifecycle/ProviderLifecycleCoordinator.ts";
 import { startConnectProxy } from "./connectProxy.ts";
@@ -249,6 +251,54 @@ export const rebuildWhenIdle = Effect.fn("NameLookupFallback.rebuildWhenIdle")(f
   }
 });
 
+/**
+ * Keeps names answered for as long as the server runs, and reports each time the system's lookup
+ * gets stuck and works again.
+ */
+export const keepAnswering = Effect.fn("NameLookupFallback.keepAnswering")(function* <E, R>(
+  system: SystemLookup,
+  openProxy: Effect.Effect<{ readonly origin: string }, E, R>,
+) {
+  const analytics = yield* AnalyticsService.AnalyticsService;
+  // A report must never stop the fallback.
+  const report = (event: string, properties: Readonly<Record<string, unknown>>) =>
+    analytics.record(event, properties).pipe(Effect.ignoreCause());
+  // Kept for the rest of the run once needed: agents remember its address.
+  let proxy: { readonly origin: string } | undefined;
+  const scope = yield* Effect.scope;
+  // A slow rebuild outlives a recovery, so the next time waits for it: one at a time, always.
+  const rebuilds = yield* Semaphore.make(1);
+  let activation = 0;
+  while (true) {
+    yield* awaitStuckLookup(system);
+    yield* Effect.logWarning(
+      "macOS is not answering name lookups but the DNS servers are; looking names up directly",
+    );
+    const stuckAt = yield* Clock.currentTimeMillis;
+    const { origin } = (proxy ??= yield* openProxy);
+    const current = ++activation;
+    const agentsSwitched = yield* Effect.gen(function* () {
+      const switched = yield* useFallback(system, origin);
+      if (switched) {
+        // In the server's scope: a recovery must not interrupt a provider halfway through.
+        yield* rebuildWhenIdle(() => activation === current).pipe(
+          rebuilds.withPermit,
+          Effect.forkIn(scope),
+        );
+      }
+      yield* report("app.name_lookup.stuck", { agentsSwitched: switched });
+      yield* awaitWorkingLookup(system);
+      return switched;
+    }).pipe(Effect.scoped);
+    activation++;
+    yield* Effect.logInfo("macOS answers name lookups again");
+    yield* report("app.name_lookup.recovered", {
+      agentsSwitched,
+      durationMs: (yield* Clock.currentTimeMillis) - stuckAt,
+    });
+  }
+});
+
 export const layer = Layer.effectDiscard(
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) !== "darwin") return;
@@ -262,39 +312,11 @@ export const layer = Layer.effectDiscard(
       Effect.sync(() => PeerNameLookup.makeWorkerResolver(host)),
       (started) => Effect.sync(started.close),
     );
-    const system = makeSystemLookup(worker, SYSTEM_LOOKUP_LIMIT_MS);
-    // Kept for the rest of the run once needed: agents remember its address.
-    let proxy: Effect.Success<typeof openProxy> | undefined;
     const openProxy = Effect.acquireRelease(
       Effect.promise(() => startConnectProxy()),
       (started) => Effect.sync(started.close),
     );
-    const scope = yield* Effect.scope;
-    // A slow rebuild outlives a recovery, so the next time waits for it: one at a time, always.
-    const rebuilds = yield* Semaphore.make(1);
-    let activation = 0;
-    yield* Effect.gen(function* () {
-      while (true) {
-        yield* awaitStuckLookup(system);
-        yield* Effect.logWarning(
-          "macOS is not answering name lookups but the DNS servers are; looking names up directly",
-        );
-        const { origin } = (proxy ??= yield* openProxy);
-        const current = ++activation;
-        yield* Effect.gen(function* () {
-          if (yield* useFallback(system, origin)) {
-            // In the server's scope: a recovery must not interrupt a provider halfway through.
-            yield* rebuildWhenIdle(() => activation === current).pipe(
-              rebuilds.withPermit,
-              Effect.forkIn(scope),
-            );
-          }
-          yield* awaitWorkingLookup(system);
-        }).pipe(Effect.scoped);
-        activation++;
-        yield* Effect.logInfo("macOS answers name lookups again");
-      }
-    }).pipe(
+    yield* keepAnswering(makeSystemLookup(worker, SYSTEM_LOOKUP_LIMIT_MS), openProxy).pipe(
       Effect.catchCause((cause) => Effect.logError("direct name lookup stopped", cause)),
       Effect.forkScoped,
     );

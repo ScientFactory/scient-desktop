@@ -574,7 +574,8 @@ do answer. An answer that arrives late still counts as working. While it is on:
 - providers are rebuilt with it one at a time, each once nothing runs on it.
 
 It ends once the system answers both names within three seconds at one of the minute checks. Agents
-already started keep the proxy, which then connects as the server does.
+already started keep the proxy, which then connects as the server does. Both moments are
+[reported](./scient-product-analytics.md#app-health).
 
 These lookups go to the network's DNS servers unencrypted, as they do with the setting off, and only
 for hosts Scient or an agent connects to. An offline computer, a single refused name, or a network

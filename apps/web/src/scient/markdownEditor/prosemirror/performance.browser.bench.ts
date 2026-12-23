@@ -1,7 +1,14 @@
 import { mSource } from "gt-react";
+import { EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { expect, it } from "vite-plus/test";
 
+import { buildScientMarkdownDirectionDecorations } from "./directionPresentation";
+import { buildScientMarkdownListGutters } from "./listGutters";
+import { buildScientMarkdownOutline } from "./outline";
+import { buildScientMarkdownPlugins } from "./plugins";
+import { editorResultReferences } from "./results";
+import { scientMarkdownParser } from "./schema";
 import { ScientMarkdownEditorView } from "./view";
 import { ScientProseMirrorSession } from "./session";
 
@@ -153,3 +160,54 @@ it("mounts 64 persistent code surfaces within budget", async ({ bench }) => {
   expect(host.querySelectorAll(".cm-editor")).toHaveLength(64);
   expect(result.latency.mean).toBeLessThan(3_000);
 });
+
+function denseDocument(minimumLength: number): string {
+  const blocks: string[] = [];
+  let length = 0;
+  for (let index = 1; length < minimumLength; index += 1) {
+    const block = `## כותרת ${index} heading\n\nShort *paragraph* with **bold** text ${index}.\n\n- first ${index}\n- שני ${index}\n\n`;
+    blocks.push(block);
+    length += block.length;
+  }
+  return blocks.join("");
+}
+
+it.for([100, 500])(
+  "keeps rich presentation work per keystroke local in a %i KiB block-dense document",
+  async (kibibytes, { bench }) => {
+    // Plugins only (direction, outline, gutters, results, tables, pins, identity): the parser's
+    // share is measured by the session benchmarks above.
+    const doc = scientMarkdownParser.parse(denseDocument(kibibytes * 1024));
+    let state = EditorState.create({ doc, plugins: [...buildScientMarkdownPlugins()] });
+    // The first transaction names every parsed block; projected documents arrive named.
+    state = state.apply(state.tr.insertText(" ", 2));
+    let middle = 0;
+    state.doc.forEach((node, position, index) => {
+      if (index === Math.floor(state.doc.childCount / 2)) middle = position + 2;
+    });
+    let index = 0;
+    const typing = await bench(`type into ${kibibytes} KiB (plugins)`, synchronous, () => {
+      // Alternate a heading near the start (direction sections) and a block in the middle.
+      const at = index % 2 === 0 ? 3 : middle;
+      state = state.apply(state.tr.insertText(index++ % 3 === 0 ? "ב" : "a", at, at));
+    }).run({ time: 0, iterations: 40, warmup: false, retainSamples: true });
+    const full = await bench(`fresh presentation of ${kibibytes} KiB`, synchronous, () => {
+      buildScientMarkdownDirectionDecorations(state.doc);
+      buildScientMarkdownOutline(state.doc);
+      buildScientMarkdownListGutters(state.doc);
+      editorResultReferences(state.doc);
+    }).run({ time: 0, iterations: 5, warmup: false, retainSamples: true });
+    const result = {
+      blocks: state.doc.childCount,
+      typingP95Ms: percentile(typing.latency.samples!, 0.95),
+      typingWorstMs: Math.max(...typing.latency.samples!),
+      // What every keystroke used to cost in these plugins alone.
+      freshMedianMs: percentile(full.latency.samples!, 0.5),
+    };
+    console.info(
+      "SCIENT_MARKDOWN_PRESENTATION_PERFORMANCE",
+      JSON.stringify({ kibibytes, ...result }),
+    );
+    expect(result.typingP95Ms).toBeLessThan(strictQualification ? 8 : 32);
+  },
+);

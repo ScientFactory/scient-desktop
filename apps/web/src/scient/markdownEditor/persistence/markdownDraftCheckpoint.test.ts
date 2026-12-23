@@ -4,9 +4,13 @@ import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+  CHECKPOINT_RETRY_FIRST_MS,
+  CHECKPOINT_RETRY_MAX_MS,
   indexedDbMarkdownDrafts,
   checkpointHoldsNothing,
   MarkdownDraftCheckpointWriter,
+  RecoveryCopyFailure,
+  recoveryCopyFailureKind,
   type MarkdownDraftCheckpoint,
   type MarkdownDraftCheckpointStore,
   type MetadataFileRenameCheckpoint,
@@ -591,5 +595,327 @@ describe("strict reviewed-current phase checkpoints", () => {
     });
     await expect(writer.flushAuthorizedCurrentReview(pending)).rejects.toThrow();
     expect(value()?.draftSource).toBe("working source");
+  });
+});
+
+describe("background copy retries", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+  /** A memory store whose writes fail while `failing` is set. */
+  function flakyStore(initial?: MarkdownDraftCheckpoint) {
+    const memory = memoryStore(initial);
+    const state = { failing: true, attempts: [] as Array<string | undefined> };
+    const store: MarkdownDraftCheckpointStore = {
+      read: memory.store.read,
+      replace: vi.fn(async (key, expected, next) => {
+        state.attempts.push(next?.draftSource);
+        if (state.failing) throw new DOMException("offline", "UnknownError");
+        return memory.store.replace(key, expected, next);
+      }),
+    };
+    return { store, state, value: memory.value };
+  }
+  const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
+
+  it("retries a failed copy after a doubling wait with the newest text, then stops", async () => {
+    const logged = quiet();
+    const { store, state, value } = flakyStore();
+    const writer = new MarkdownDraftCheckpointWriter("file", store);
+    writer.update(snapshot("B"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(state.attempts).toEqual(["B"]);
+    // Typing during the wait joins the retry instead of writing sooner.
+    writer.update(snapshot("C"));
+    await vi.advanceTimersByTimeAsync(CHECKPOINT_RETRY_FIRST_MS - 1);
+    expect(state.attempts).toEqual(["B"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.attempts).toEqual(["B", "C"]);
+    await vi.advanceTimersByTimeAsync(2 * CHECKPOINT_RETRY_FIRST_MS - 1);
+    expect(state.attempts).toHaveLength(2);
+    state.failing = false;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state.attempts).toEqual(["B", "C", "C"]);
+    expect(value()?.draftSource).toBe("C");
+    await vi.advanceTimersByTimeAsync(10 * CHECKPOINT_RETRY_MAX_MS);
+    expect(state.attempts).toHaveLength(3);
+    // One report per failing streak, not one per attempt.
+    expect(logged).toHaveBeenCalledOnce();
+    // A later failure starts again from the first wait.
+    state.failing = true;
+    writer.update(snapshot("D"));
+    await vi.advanceTimersByTimeAsync(200 + CHECKPOINT_RETRY_FIRST_MS);
+    expect(state.attempts).toEqual(["B", "C", "C", "D", "D"]);
+    logged.mockRestore();
+  });
+
+  it("keeps trying at a bounded pace while storage stays unavailable", async () => {
+    const logged = quiet();
+    const { store, state } = flakyStore();
+    const writer = new MarkdownDraftCheckpointWriter("file", store);
+    writer.update(snapshot("B"));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    // 200 ms, then 1, 2, 4, 8, 16 s, then every 30 s.
+    const expected = 6 + Math.floor((10 * 60_000 - 200 - 31_000) / CHECKPOINT_RETRY_MAX_MS);
+    expect(state.attempts).toHaveLength(expected);
+    expect(state.attempts.every((draft) => draft === "B")).toBe(true);
+    logged.mockRestore();
+  });
+
+  it("never retries after ownership is lost, the writer retires, or a strict admission fails", async () => {
+    const logged = quiet();
+    // Ownership: another editor's copy answers the compare-and-swap.
+    const owned = memoryStore({
+      token: "theirs",
+      baselineSource: "A",
+      baselineRevision: "rA",
+      draftSource: "theirs",
+    });
+    const lost = new MarkdownDraftCheckpointWriter("file", owned.store);
+    lost.update(snapshot("B"));
+    await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
+    expect(owned.store.replace).toHaveBeenCalledOnce();
+    expect(owned.value()?.draftSource).toBe("theirs");
+    lost.update(snapshot("C"));
+    await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
+    expect(owned.store.replace).toHaveBeenCalledOnce();
+
+    // Retirement during the wait drops the queued copy.
+    const retiring = flakyStore();
+    const retired = new MarkdownDraftCheckpointWriter("file", retiring.store);
+    retired.update(snapshot("B"));
+    await vi.advanceTimersByTimeAsync(200);
+    await retired.retire();
+    await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
+    expect(retiring.state.attempts).toEqual(["B"]);
+
+    // A strict admission reports its own failure and leaves the retry to its caller.
+    const strict = flakyStore();
+    const writer = new MarkdownDraftCheckpointWriter("file", strict.store);
+    const intent = { mutationId: "strict", source: "B", expectedRevision: "rA", editVersion: 1 };
+    const pending = { ...snapshot("B"), publicationIntent: intent, publicationSource: "B" };
+    await expect(writer.flushPublication(pending)).rejects.toThrow("offline");
+    await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
+    expect(strict.state.attempts).toEqual(["B"]);
+    expect(strict.value()).toBeUndefined();
+    logged.mockRestore();
+  });
+
+  it("reports one status per failing episode and clears it once a copy is kept", async () => {
+    const logged = quiet();
+    const { store, state } = flakyStore();
+    const statuses: Array<string | null> = [];
+    const writer = new MarkdownDraftCheckpointWriter("file", store, undefined, {
+      onStatus: (status) => statuses.push(status),
+    });
+    writer.update(snapshot("B"));
+    await vi.advanceTimersByTimeAsync(200);
+    // A single blip is retried before anyone is told.
+    expect(statuses).toEqual([]);
+    await vi.advanceTimersByTimeAsync(15 * CHECKPOINT_RETRY_FIRST_MS);
+    expect(state.attempts.length).toBeGreaterThan(3);
+    expect(statuses).toEqual(["unavailable"]);
+    expect(writer.getStatus()).toBe("unavailable");
+    state.failing = false;
+    await vi.advanceTimersByTimeAsync(CHECKPOINT_RETRY_MAX_MS);
+    expect(statuses).toEqual(["unavailable", null]);
+    expect(writer.getStatus()).toBeNull();
+    logged.mockRestore();
+  });
+
+  it("names a full quota, and never re-plans an unchanged copy that is over its budget", async () => {
+    const logged = quiet();
+    const memory = memoryStore();
+    const attempts: string[] = [];
+    const store: MarkdownDraftCheckpointStore = {
+      read: memory.store.read,
+      replace: async (key, expected, next) => {
+        attempts.push(next?.draftSource ?? "");
+        if ((next?.draftSource.length ?? 0) > 3)
+          throw new RecoveryCopyFailure({ kind: "too-large", message: "over budget" });
+        if (next?.draftSource === "Q")
+          throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        return memory.store.replace(key, expected, next);
+      },
+    };
+    const statuses: Array<string | null> = [];
+    const writer = new MarkdownDraftCheckpointWriter("file", store, undefined, {
+      onStatus: (status) => statuses.push(status),
+    });
+    writer.update(snapshot("huge"));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(statuses).toEqual(["too-large"]);
+    // The same text is not planned again, however long it waits.
+    await vi.advanceTimersByTimeAsync(10 * CHECKPOINT_RETRY_MAX_MS);
+    expect(attempts).toEqual(["huge"]);
+    // Newer typing is tried once per backoff window, coalesced.
+    writer.update(snapshot("huge1"));
+    writer.update(snapshot("huge12"));
+    await vi.advanceTimersByTimeAsync(CHECKPOINT_RETRY_FIRST_MS - 1);
+    expect(attempts).toEqual(["huge"]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(attempts).toEqual(["huge", "huge12"]);
+    writer.update(snapshot("Q"));
+    await vi.advanceTimersByTimeAsync(2 * CHECKPOINT_RETRY_FIRST_MS);
+    expect(attempts).toEqual(["huge", "huge12", "Q"]);
+    expect(statuses).toEqual(["too-large", "full"]);
+    writer.update(snapshot("ok"));
+    await vi.advanceTimersByTimeAsync(4 * CHECKPOINT_RETRY_FIRST_MS);
+    expect(memory.value()?.draftSource).toBe("ok");
+    expect(statuses).toEqual(["too-large", "full", null]);
+    logged.mockRestore();
+  });
+
+  it.each([
+    ["newer text", () => snapshot("OK")],
+    ["a state-only change", () => conflicted("TOOBIG", "A", "C")],
+  ] as const)(
+    "tries %s queued while an over-budget copy was being refused, after the backoff",
+    async (_name, newer) => {
+      const logged = quiet();
+      const refusal = Promise.withResolvers<boolean>();
+      const attempts: Array<{ draft: string | undefined; conflict: boolean | undefined }> = [];
+      const statuses: Array<string | null> = [];
+      const writer = new MarkdownDraftCheckpointWriter(
+        "file",
+        {
+          read: async () => undefined,
+          replace: async (_key, _token, next) => {
+            attempts.push({ draft: next?.draftSource, conflict: next?.conflict });
+            return attempts.length === 1 ? refusal.promise : true;
+          },
+        },
+        undefined,
+        { onStatus: (status) => statuses.push(status) },
+      );
+      writer.update(snapshot("TOOBIG"));
+      await vi.advanceTimersByTimeAsync(201);
+      const queued = newer();
+      writer.update(queued);
+      refusal.reject(new RecoveryCopyFailure({ kind: "too-large", message: "over budget" }));
+      await vi.advanceTimersByTimeAsync(CHECKPOINT_RETRY_FIRST_MS - 1);
+      expect(attempts).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(attempts).toEqual([
+        { draft: "TOOBIG", conflict: false },
+        { draft: queued.draftSource, conflict: queued.conflict !== null },
+      ]);
+      expect(statuses).toEqual(["too-large", null]);
+      expect(writer.getStatus()).toBeNull();
+      await vi.advanceTimersByTimeAsync(10 * CHECKPOINT_RETRY_MAX_MS);
+      expect(attempts).toHaveLength(2);
+      logged.mockRestore();
+    },
+  );
+
+  it("does not write a failed copy again once a strict admission has superseded it", async () => {
+    const logged = quiet();
+    const { store, state, value } = flakyStore();
+    const writer = new MarkdownDraftCheckpointWriter("file", store);
+    writer.update(snapshot("B"));
+    await vi.advanceTimersByTimeAsync(200);
+    state.failing = false;
+    const intent = { mutationId: "exact", source: "C", expectedRevision: "rA", editVersion: 2 };
+    const pending = { ...snapshot("C"), publicationIntent: intent, publicationSource: "C" };
+    await writer.flushPublication(pending);
+    await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
+    expect(state.attempts).toEqual(["B", "C"]);
+    expect(value()).toMatchObject({ draftSource: "C", publicationIntent: intent });
+    logged.mockRestore();
+  });
+});
+
+describe("a recovery copy that could not be read at open", () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+  const unreadable = (kind: RecoveryCopyFailure["kind"]) =>
+    new RecoveryCopyFailure({ kind, message: `copy is ${kind}` });
+  const intent = { mutationId: "after-open", source: "B", expectedRevision: "rA", editVersion: 1 };
+  const pending = () => ({ ...snapshot("B"), publicationIntent: intent, publicationSource: "B" });
+
+  it.each(["damaged", "unknown-format", "owned"] as const)(
+    "refuses every admission and touches nothing while the copy is %s",
+    async (kind) => {
+      const store: MarkdownDraftCheckpointStore = {
+        read: vi.fn(async () => {
+          throw unreadable(kind);
+        }),
+        replace: vi.fn(async () => true),
+      };
+      const writer = new MarkdownDraftCheckpointWriter("file", store, undefined, {
+        unreadable: unreadable(kind),
+      });
+      expect(writer.getStatus()).toBe(kind);
+      writer.update(snapshot("B"));
+      await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
+      expect(store.read).not.toHaveBeenCalled();
+      const refused = await writer.flushPublication(pending()).catch((error: unknown) => error);
+      expect(recoveryCopyFailureKind(refused)).toBe(kind);
+      // An explicit retry reads again, once per attempt.
+      await expect(writer.flushPublication(pending())).rejects.toThrow(`copy is ${kind}`);
+      expect(store.read).toHaveBeenCalledTimes(2);
+      await expect(
+        writer.flushRename(snapshot("B"), {
+          mutationId: "rename",
+          from: { environmentId: "e" as never, cwd: "/", relativePath: "a.md" },
+          destination: { environmentId: "e" as never, cwd: "/", relativePath: "b.md" },
+          expectedRevision: "rA",
+          baselineSource: "A",
+          source: "A",
+          draftSource: "B",
+        }),
+      ).rejects.toThrow(`copy is ${kind}`);
+      expect(await writer.settle()).toBe(false);
+      await writer.retire();
+      expect(store.replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("goes on once a reread finds the copy gone, then writes the newest state", async () => {
+    const { store, value } = memoryStore();
+    const writer = new MarkdownDraftCheckpointWriter("file", store, undefined, {
+      unreadable: unreadable("unavailable"),
+    });
+    writer.update(snapshot("B"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.replace).not.toHaveBeenCalled();
+    await writer.flushPublication(pending());
+    expect(value()).toMatchObject({ draftSource: "B", publicationIntent: intent });
+  });
+
+  it("takes over a reread copy only when it holds nothing", async () => {
+    const empty = memoryStore({
+      token: "empty",
+      baselineSource: "A",
+      baselineRevision: "rA",
+      draftSource: "A",
+      conflict: false,
+    });
+    const takes = new MarkdownDraftCheckpointWriter("file", empty.store, undefined, {
+      unreadable: unreadable("unavailable"),
+    });
+    await takes.flushPublication(pending());
+    expect(empty.value()).toMatchObject({ draftSource: "B", publicationIntent: intent });
+
+    const held = {
+      token: "held",
+      baselineSource: "A",
+      baselineRevision: "rA",
+      draftSource: "unsaved elsewhere",
+      conflict: false,
+    };
+    const holding = memoryStore(held);
+    const refuses = new MarkdownDraftCheckpointWriter("file", holding.store, undefined, {
+      unreadable: unreadable("unavailable"),
+    });
+    const refused = await refuses.flushPublication(pending()).catch((error: unknown) => error);
+    expect(recoveryCopyFailureKind(refused)).toBe("unreviewed");
+    expect(holding.store.replace).not.toHaveBeenCalled();
+    expect(holding.value()).toBe(held);
   });
 });

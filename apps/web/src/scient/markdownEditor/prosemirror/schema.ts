@@ -673,6 +673,11 @@ if (!tableRowSpec) throw new Error("Missing ProseMirror node spec 'table_row'.")
 // spaces between cells as places to type. A caret belongs inside a cell or
 // outside the table, never directly in a row.
 nodes = nodes.update("table_row", { ...tableRowSpec, allowGapCursor: false });
+const codeBlockSpec = nodes.get("code_block");
+if (!codeBlockSpec) throw new Error("Missing ProseMirror node spec 'code_block'.");
+// Code is edited in its own editor, never through the outer caret: like an equation, it has a
+// gap on each side for that caret, rather than its hidden text taking it.
+nodes = nodes.update("code_block", { ...codeBlockSpec, createGapCursor: true });
 for (const name of TOP_LEVEL_SOURCE_NODE_NAMES) {
   const spec = nodes.get(name);
   if (!spec) throw new Error(`Missing ProseMirror node spec '${name}'.`);

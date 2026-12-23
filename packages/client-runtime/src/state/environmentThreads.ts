@@ -64,6 +64,8 @@ import {
   recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
+// SCIENT-FORK: an open chat can ask for a snapshot when its cursor passed a missed update.
+import { takeThreadSnapshotRequest } from "./scientThreadSnapshotRequests.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -1767,9 +1769,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
-      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-    ),
+    // SCIENT-FORK: the chat's own request for a snapshot (scientThreadSnapshotRequests.ts).
+    takeThreadSnapshotRequest({ environmentId, threadId }) ||
+      Option.exists(cachedThread, (thread) =>
+        thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+      ),
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);

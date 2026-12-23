@@ -322,9 +322,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: latest?.status === "running" ? latest.id : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status: latest?.status ?? "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,
@@ -423,6 +423,9 @@ let pendingDispatches: Array<{
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
 let sequence = 1;
+// SCIENT-FORK: what a resumed thread subscription replays (resumeThreadsFromCursor).
+let threadEvents: Array<ThreadStreamEvent> = [];
+let resumesFromCursor = false;
 const configSnapshot = (): ServerConfigStreamEvent => ({
   version: 1,
   type: "snapshot",
@@ -514,15 +517,24 @@ const handlers: Record<string, (input: never) => unknown> = {
         };
       },
     ),
-  [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
+  [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
+    readonly threadId: ThreadId;
+    readonly afterSequence?: number;
+  }) => {
     requestedThreadIds.push(input.threadId); // SCIENT-FORK: record thread loads.
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
+    // SCIENT-FORK:START — a resume replays events and never repeats the snapshot.
+    const { afterSequence } = input;
+    const opening: ReadonlyArray<OrchestrationV2ThreadStreamItem> =
+      resumesFromCursor && afterSequence !== undefined
+        ? threadEvents.filter(
+            (item) => item.event.threadId === thread.id && item.sequence > afterSequence,
+          )
+        : [{ kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) }];
+    // SCIENT-FORK:END
     return subscribe<OrchestrationV2ThreadStreamItem>(
-      [
-        { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
-        { kind: "synchronized" },
-      ],
+      [...opening, { kind: "synchronized" }],
       (queue) => {
         threadSubscribers.set(thread.id, queue);
 
@@ -748,7 +760,14 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
 }
 
 // SCIENT-FORK:START — Scient's browser tests deliver live run and turn-item updates.
-type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
+type ThreadStreamEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>;
+type ThreadEvent = ThreadStreamEvent["event"];
+
+/** Update the sidebar and future snapshots independently of the open detail stream. */
+export function publishThreadShells(fixtures: ReadonlyArray<FakeThread>) {
+  threads = fixtures;
+  publishSnapshots();
+}
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadEvent(
@@ -757,13 +776,40 @@ export async function emitThreadEvent(
 ): Promise<void> {
   const queue = threadSubscribers.get(threadId);
   if (!queue) throw new Error(`No live subscription for ${threadId}`);
+  await Effect.runPromise(Queue.offer(queue, recordThreadEvent(threadId, event)));
+}
+
+/** Records one domain event the open subscription never delivers; a resume before it replays it. */
+export function missThreadEvent(
+  threadId: ThreadId,
+  event: Pick<ThreadEvent, "type" | "payload">,
+): void {
+  recordThreadEvent(threadId, event);
+}
+
+function recordThreadEvent(
+  threadId: ThreadId,
+  event: Pick<ThreadEvent, "type" | "payload">,
+): ThreadStreamEvent {
   sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(queue, {
-      kind: "event",
-      sequence,
-      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
-    } as OrchestrationV2ThreadStreamItem),
-  );
+  const item = {
+    kind: "event",
+    sequence,
+    event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
+  } as ThreadStreamEvent;
+  threadEvents.push(item);
+  return item;
+}
+
+/** Until disposed, a subscription with a cursor replays the events after it, as the server does. */
+export function resumeThreadsFromCursor(): Disposable {
+  threadEvents = [];
+  resumesFromCursor = true;
+  return {
+    [Symbol.dispose]: () => {
+      resumesFromCursor = false;
+      threadEvents = [];
+    },
+  };
 }
 // SCIENT-FORK:END

@@ -16,6 +16,7 @@ import {
 } from "./readerScrolling";
 import { countUnreadBelow, unreadMessagesForThread } from "./unreadTimelineMessages";
 import {
+  answerActionsBelow,
   latestTurnUnfinished,
   readerAtReadingEnd,
   readingEndAllowance,
@@ -405,6 +406,7 @@ interface MessagesTimelineProps {
   onIsAtEndChange: (isAtEnd: boolean) => void;
   // SCIENT-FORK:START — the unread count below; no live-follow flag: the reading follow moves
   // the view (chat/useBoundedAnswerFollow.ts), never the list's end pinning.
+  onActionsBelowChange?: (update: (shown: boolean) => boolean) => void;
   onUnreadBelowChange?: (count: number) => void;
   // SCIENT-FORK:END
   /** Receives the list's viewport when it mounts; the returned cleanup runs when it goes away. */
@@ -559,6 +561,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:END
   onIsAtEndChange,
   // SCIENT-FORK:START — the unread count below.
+  onActionsBelowChange,
   onUnreadBelowChange,
   // SCIENT-FORK:END
   onViewportAttach,
@@ -1709,6 +1712,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // what trails a finished answer are not unread content.
     const isAtEnd = readerAtReadingEnd(liveState, contentInsetEndAdjustment, turnUnfinished);
     if (isAtEnd !== undefined && !citationPositioning) {
+      const actionsBelow =
+        !!viewport &&
+        !!state &&
+        answerActionsBelow(rows, state, viewport, contentInsetEndAdjustment);
+      // Scrolling on up leaves the end; the control already shown stays until its own delay ends.
+      onActionsBelowChange?.((shown) => actionsBelow && (isAtEnd || shown));
       onIsAtEndChange(isAtEnd);
       // Arriving at the end, or landing there on opening the thread, joins a working thread's
       // follow; a reader who stays at the end after ending it does not rejoin. An end reached

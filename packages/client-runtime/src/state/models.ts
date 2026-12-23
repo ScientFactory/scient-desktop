@@ -17,6 +17,7 @@ import type {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderTurnId,
   RoomPerson,
   RunId,
   ScientCompletedAnswer,
@@ -99,6 +100,8 @@ export interface ThreadRunSummary {
    * generating while the server settles it.
    */
   readonly turnEnded?: boolean;
+  /** SCIENT-FORK: only a successful turn can confirm a reply without a final phase. */
+  readonly completedProviderTurnId?: ProviderTurnId;
   /**
    * Set while the run is open but its provider has not started a turn, so the
    * provider is still launching and nothing is generating. Clients show it

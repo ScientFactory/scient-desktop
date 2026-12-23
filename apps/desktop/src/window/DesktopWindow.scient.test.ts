@@ -45,6 +45,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL } from "../ipc/channels.ts";
 import { previewOwners } from "../scient/multiWindow/previewHostWindows.ts";
@@ -285,10 +286,14 @@ const makeHarness = Effect.fnUntraced(function* (
 });
 
 describe("macOS window buttons", () => {
-  it.effect("a loaded window whose buttons are mirrored moves them into view", () =>
+  it.effect("a loaded window whose buttons are mirrored moves them into view, reported once", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(undefined, undefined, { platform: "darwin" });
       const [main] = harness.fakes;
+      const facts: Array<readonly [string, unknown]> = [];
+      const layerFacts = Layer.mock(DesktopUpdateFacts.DesktopUpdateFacts, {
+        record: (name, properties) => Effect.sync(() => void facts.push([name, properties])),
+      });
       yield* Effect.gen(function* () {
         const windows = yield* DesktopWindow.DesktopWindow;
         yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
@@ -297,14 +302,21 @@ describe("macOS window buttons", () => {
         // The room Electron reserves for mirrored buttons 23 points apart.
         const measured = Promise.resolve(0);
         Object.assign(webContents, { mainFrame: { executeJavaScript: () => measured } });
+        // Two loads measure at once; both find the buttons mirrored.
+        main.emitContents("did-finish-load");
         main.emitContents("did-finish-load");
         assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 16);
         yield* Effect.promise(() =>
-          vi.waitFor(() =>
-            assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 62),
-          ),
+          vi.waitFor(() => {
+            const moved = vi.mocked(setWindowButtonPosition).mock.calls;
+            assert.deepEqual(
+              moved.slice(-2).map(([position]) => position?.x),
+              [62, 62],
+            );
+            assert.deepEqual(facts, [["app.window.buttons_corrected", {}]]);
+          }),
         );
-      }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provide(layerFacts))));
     }),
   );
 });

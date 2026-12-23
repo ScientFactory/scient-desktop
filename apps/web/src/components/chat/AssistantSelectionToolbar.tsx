@@ -50,6 +50,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   preserveSelection = false,
   readFromHere,
   fileActions,
+  container,
 }: {
   isWorking?: boolean;
   fileActions?: FileSelectionActions | undefined;
@@ -71,6 +72,8 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   subscribeSelection?: (changed: () => void) => () => void;
   selectionOwnerId?: string;
   preserveSelection?: boolean;
+  /** Where the bar mounts, in place of the portal container: an editor's own stable host. */
+  container?: HTMLElement | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: T;
@@ -342,7 +345,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       onReadFromHere={read}
       onKeyDown={dismissOnEscape}
     />,
-    portalContainer ?? document.body,
+    container ?? portalContainer ?? document.body,
   );
 }
 

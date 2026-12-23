@@ -1507,6 +1507,37 @@ installation's history (its setting changes and periods continue under another i
 The conformance corpus has ordinary and hostile cases for both events. The gateway accepts them
 unchanged (revision 10); its copy of the corpus is regenerated with the command above.
 
+## App health
+
+Each report shows whether a problem that was fixed once comes back. T3's own signals for such
+problems (`perf.signal`, `server.perf.summary`) belong to its Full tier, which Scient does not
+offer, so they are never sent.
+
+| Event                          | When                                                                                                                               | Properties                                       |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `app.name_lookup.stuck`        | macOS stopped answering name lookups and [the fallback](./provider-lifecycle.md#when-macos-stops-answering-name-lookups) took over | `agentsSwitched`                                 |
+| `app.name_lookup.recovered`    | macOS answers again                                                                                                                | `agentsSwitched`, `durationMs`                   |
+| `app.cpu.high`                 | the server averaged half a core or more over two checks in a row, five minutes apart, with no agent working at either              | `cpuPercent`, `mainThreadPercent`, `busyMinutes` |
+| `app.window.buttons_corrected` | once per launch, when macOS had mirrored the window buttons and Scient moved them back                                             | none                                             |
+
+- `agentsSwitched` is false when the computer has its own proxy, which agents keep. A server that
+  stops while lookups are stuck sends no recovery.
+- `cpuPercent` is of one core, so it can pass 100. It covers the server process with its worker
+  threads, not the windows, agents or other programs Scient starts. A low `mainThreadPercent`
+  beside it means the work is in worker threads. Long work that no agent asked for counts too.
+- `app.cpu.high` repeats at most every six hours while one busy stretch lasts, with the length so
+  far in `busyMinutes`. So a stretch can last longer than its last report says. A check below half
+  a core, or one that finds an agent working, ends the stretch; the next one is reported anew.
+- `agentsSwitched` says the fallback was turned on for agents. A busy provider switches once it is
+  idle, and one with its own proxy setting keeps it.
+- The window fact travels with the update facts but is kept in memory only: older releases reject a
+  whole journal that holds a name they do not know.
+
+The reports must not cost what they look for. The CPU check runs every five minutes and reads two
+counters the system already keeps; with analytics off it does not run. Only a busy server is also
+asked whether an agent works, which reads the active threads as keep-awake does every minute. The
+other reports add nothing until the problem happens.
+
 ## Privacy invariants
 
 Analytics must never include prompts, responses, file contents or paths, URLs (except a public skill

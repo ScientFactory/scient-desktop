@@ -7,6 +7,7 @@ import {
   ScientImageControls,
   type ScientImageAction,
   type ScientImageContextMenuHandler,
+  type ScientImageContextMenuOpener,
   type ScientImageControlsProps,
 } from "./ScientImageControls";
 
@@ -248,6 +249,44 @@ describe("shared image controls", () => {
     await _fixture.cleanups.pop()!();
     await act(() => choose("remove-image"));
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("lends a registered host its menu opener while mounted", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    const show = vi.fn<ScientImageContextMenuHandler>().mockResolvedValue(null);
+    const openers: ScientImageContextMenuOpener[] = [];
+    const released = vi.fn();
+    const registerContextMenu = vi.fn((opener: ScientImageContextMenuOpener) => {
+      openers.push(opener);
+      return () => released(opener);
+    });
+    const { anchor, render } = await fixture(
+      _fixture,
+      [{ id: "remove-image", label: "Remove from document", run: vi.fn() }],
+      show,
+      { registerContextMenu },
+    );
+    expect(registerContextMenu).toHaveBeenCalledOnce();
+    await act(() => openers[0]!({ x: 12, y: 34 }));
+    expect(show).toHaveBeenCalledOnce();
+    expect(show.mock.calls[0]![1]).toEqual({ x: 12, y: 34 });
+
+    // New props hand over a new opener and take the old one back.
+    await render({ actions: [{ id: "copy-image", label: "Copy image", run: vi.fn() }] });
+    expect(released).toHaveBeenCalledWith(openers[0]);
+    expect(openers).toHaveLength(2);
+    // A keyboard request opens below the image.
+    await act(() => openers[1]!(null));
+    const rect = anchor.getBoundingClientRect();
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(show.mock.calls[1]![1]).toEqual({ x: rect.left, y: rect.bottom });
+
+    await _fixture.cleanups.pop()!();
+    expect(released).toHaveBeenLastCalledWith(openers[1]);
+    expect(released).toHaveBeenCalledTimes(2);
   });
 
   it("reports a rejected byte action instead of reporting copy success", async () => {

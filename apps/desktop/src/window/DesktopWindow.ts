@@ -63,6 +63,7 @@ import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
 // SCIENT-FORK:START — startup timing and background running, reported through the analytics path.
 import * as DesktopStartupTiming from "../scient/startupTiming/DesktopStartupTiming.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
+import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import {
   clearAwaitingFirstReveal,
   markAwaitingFirstReveal,
@@ -601,6 +602,8 @@ export const make = Effect.gen(function* () {
   const backgroundFacts = yield* Effect.serviceOption(
     DesktopBackgroundFacts.DesktopBackgroundFacts,
   );
+  const facts = yield* Effect.serviceOption(DesktopUpdateFacts.DesktopUpdateFacts);
+  let buttonsReported = false;
   // SCIENT-FORK:END
   // SCIENT-FORK:START — the startup splash names WSL only while the primary backend uses it.
   const wslEnvironment = yield* Effect.serviceOption(DesktopWslEnvironment.DesktopWslEnvironment);
@@ -1411,7 +1414,11 @@ export const make = Effect.gen(function* () {
         // SCIENT-FORK:START — the page reports the room Electron reserved, once it has loaded.
         void detectMirroredMacosWindowButtons(window).then(
           (mirrored) => {
-            if (mirrored) syncMacosWindowButtons(window);
+            if (!mirrored) return;
+            syncMacosWindowButtons(window);
+            if (buttonsReported || Option.isNone(facts)) return;
+            buttonsReported = true;
+            void runPromise(facts.value.record("app.window.buttons_corrected", {}));
           },
           // The page went away while answering; the next load measures again.
           () => undefined,
