@@ -1,5 +1,6 @@
 import { render as _fixtureRender, act } from "../../../test/render";
 import { EnvironmentId } from "@t3tools/contracts";
+import { createLatexEditorSourceSnapshot } from "./latexSourceEditPlan";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
@@ -12,6 +13,14 @@ const { disk, refresh } = vi.hoisted(() => ({
 vi.mock("~/state/projects", () => ({
   projectEnvironment: { fileChanges: () => ({}) },
 }));
+vi.mock("~/state/use-atom-query-runner", () => {
+  const read = async () => ({
+    _tag: "Success",
+    value: { contents: disk.source, truncated: false },
+  });
+  return { useAtomQueryRunner: () => read };
+});
+vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("@effect/atom-react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@effect/atom-react")>();
   const { AsyncResult } = await import("effect/reactivity");
@@ -46,6 +55,7 @@ import {
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 import { createMarkdownPersistenceGuards } from "~/scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
 import { LatexReferencesPanel, type BibliographyDocument } from "./LatexReferencesPanel";
+import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readStoredRecovery } from "./visualRecovery";
 import { readPersistedVisualDraft } from "./visualDrafts";
 
@@ -176,6 +186,52 @@ describe("References bibliography session", () => {
         .find((button) => button.textContent === "Close")!
         .click(),
     );
+
+  it("opens with a numbered citation and its linked entry before opening References or building", async () => {
+    await using fixture = await setup();
+    const source = [
+      "\\documentclass{article}",
+      "\\begin{document}",
+      "See \\cite{known}.",
+      "",
+      "\\bibliographystyle{IEEEtran}",
+      "\\bibliography{refsA}",
+      "\\end{document}",
+    ].join("\n");
+    await fixture.screen.rerender(
+      <LatexVisualEditor
+        environmentId={tab.target.environmentId}
+        cwd={tab.target.cwd}
+        relativePath="paper.tex"
+        draftKey={draftKey + "-paper"}
+        fileRevision="r1"
+        source={source}
+        sourceSnapshot={createLatexEditorSourceSnapshot(source)}
+        disabled={false}
+        onEdit={() => ({ accepted: false, reason: "Read only" })}
+        onEditingChange={() => {}}
+        onOpenSource={() => {}}
+      />,
+    );
+    await vi.waitFor(() => {
+      expect(fixture.host.querySelector(".scient-latex-citation")?.textContent).toBe("[1]");
+      expect(fixture.host.querySelector("[data-latex-bibliography-item]")?.textContent).toContain(
+        "Original",
+      );
+    });
+    expect(write).not.toHaveBeenCalled();
+    // A field other than the title changes on the shared file tab.
+    await act(() => tab.change(disk.source.replace("title =", "year = 2026, title ="), 0));
+    await vi.waitFor(() =>
+      expect(fixture.host.querySelector("[data-latex-bibliography-item]")?.textContent).toContain(
+        "2026",
+      ),
+    );
+    await act(async () => {
+      publication.resolve({ revision: "r2" });
+      expect(await tab.flushNow()).toBe(true);
+    });
+  });
 
   it("closes without discarding an unsaved entry and restores it on reopening", async () => {
     await using _fixture = await setup();

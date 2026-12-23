@@ -4552,7 +4552,7 @@ function parseBibliographyPreview(source: string): JSONContent | null {
         raw: source,
         items: [],
         editable: true,
-        // Biblatex entries are not readable from the build: none are shown.
+        // Biblatex uses linked metadata rather than a compiled thebibliography list.
         sourceMeta: { externalBibliography: true, ...(biblatex ? { biblatex: true } : {}) },
       },
     };

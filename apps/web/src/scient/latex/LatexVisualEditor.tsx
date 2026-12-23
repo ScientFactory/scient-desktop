@@ -4171,13 +4171,7 @@ function LatexRichPreviewView({
               : languageLabels.references
           }
         </h2>
-        {external && sourceMeta?.biblatex !== true && !bibliographyPresentation?.items && (
-          <p>
-            <T>
-              Rebuild the PDF to display the bibliography. Manage entries in Document → References.
-            </T>
-          </p>
-        )}
+        {external && !bibliographyItems.length && <p>{gt`No bibliography entries yet.`}</p>}
         <ol>
           {withStableKeys(bibliographyItems, (item) => String(item.label ?? "")).map(
             ({ value: item, index, key }) => (
@@ -8187,6 +8181,7 @@ function LatexVisualEditorReady(
     sequence: 0,
   });
   const [referenceCatalog, setReferenceCatalog] = useState<BibliographyDetails[]>([]);
+  const readReferenceCatalog = useStableCallback(() => referenceCatalog);
   const referenceDraftChanged = useStableCallback((pending: boolean) =>
     reportDraft("references", pending),
   );
@@ -9360,6 +9355,7 @@ function LatexVisualEditorReady(
           readCompiledBibliography,
           loadingReferences,
           readProjectIncomplete,
+          readReferenceCatalog,
         ),
       ],
     }),
@@ -10211,6 +10207,7 @@ function LatexVisualEditorReady(
           readCompiledBibliography,
           loadingReferences,
           readProjectIncomplete,
+          readReferenceCatalog,
         ),
       );
       referencePluginFactory.current = latexEquationReferences;
@@ -10224,9 +10221,16 @@ function LatexVisualEditorReady(
         editor,
         props.sourceSnapshot.setupSource,
         props.compiledBibliography,
+        referenceCatalog,
         props.projectIncomplete,
       ),
-    [editor, props.sourceSnapshot.setupSource, props.compiledBibliography, props.projectIncomplete],
+    [
+      editor,
+      props.sourceSnapshot.setupSource,
+      props.compiledBibliography,
+      referenceCatalog,
+      props.projectIncomplete,
+    ],
   );
   const find = useLatexVisualSearch(editor, !readOnly, commitTyping);
   // Search is a field in the reader controls; the full find and replace bar
@@ -14987,7 +14991,10 @@ function LatexVisualEditorReady(
                                       editor.state.tr.setMeta(latexEquationReferencesKey, true),
                                     )
                                   }
-                                  loadDetails={!!selectedCitation}
+                                  loadDetails={
+                                    !!selectedCitation ||
+                                    /\\(?:bibliography|printbibliography)\b/u.test(setupSource)
+                                  }
                                   onCatalogChange={setReferenceCatalog}
                                   draftKey={props.draftKey}
                                   fileCallbacks={props.referenceFiles}

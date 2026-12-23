@@ -10,8 +10,11 @@ import {
   latexWholeDocument,
 } from "./latexProgressiveLoading";
 import {
+  bibliographyRequest,
   compiledBibliographyItems,
+  linkedBibliographyItems,
   type CompiledBibliographyItem,
+  type LinkedBibliography,
 } from "./latexCompiledBibliography";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import { latexDisplayMathKind } from "./latexDisplayMathKinds";
@@ -403,6 +406,7 @@ function equationReferences(
   source: string,
   compiled: CompiledBibliographyItem[] | null,
   incomplete = false,
+  linked: LinkedBibliography = [],
 ): EquationReferences {
   // Body definitions change numbering where they stand, which the walk below reads; the
   // checks of the whole source skip them so earlier numbers stay known.
@@ -632,27 +636,30 @@ function equationReferences(
     if (node.type.name === "latexRichPreview" && node.attrs.kind === "bibliography") {
       result.manualCitations ||= citationsReliable;
       const external = node.attrs.sourceMeta?.externalBibliography === true;
-      // Compiled entries come from a thebibliography build; biblatex data is not read.
-      const compiledItems = node.attrs.sourceMeta?.biblatex === true ? [] : compiled;
+      const externalItems = external
+        ? linkedBibliographyItems(
+            bibliographyRequest(clean),
+            linked,
+            compiled,
+            node.attrs.sourceMeta?.biblatex === true,
+          )
+        : null;
       const items = external
-        ? (compiledItems ?? [])
+        ? (externalItems ?? [])
         : Array.isArray(node.attrs.items)
           ? node.attrs.items
           : [];
-      const entries = external
-        ? (compiledItems ?? []).map((entry) => ({
-            key: entry.label,
-            displayLabel: entry.displayLabel,
-          }))
-        : Array.isArray(node.attrs.sourceMeta?.entries)
-          ? (node.attrs.sourceMeta.entries as { key: string; displayLabel: string | null }[])
-          : [];
+      const entries = Array.isArray(node.attrs.sourceMeta?.entries)
+        ? (node.attrs.sourceMeta.entries as { key: string; displayLabel: string | null }[])
+        : [];
       let counter = 0;
       const labels = items.map((item: { label?: unknown }, row: number) => {
         const key = String(item.label ?? "");
-        const explicit = entries.find((entry) => entry.key === key)?.displayLabel;
+        const explicit = external
+          ? externalItems?.[row]?.displayLabel
+          : entries.find((entry) => entry.key === key)?.displayLabel;
         if (explicit == null) counter++;
-        const number = citationsReliable ? (explicit ?? String(counter)) : null;
+        const number = citationsReliable ? (explicit ?? String(counter)) : external ? key : null;
         if (result.citations.has(key) || duplicateCitations.has(key)) {
           duplicateCitations.add(key);
           result.citations.delete(key);
@@ -668,7 +675,7 @@ function equationReferences(
         return number;
       });
       result.bibliographies.set(position, {
-        ...(external ? { items: compiledItems } : {}),
+        ...(external ? { items: externalItems } : {}),
         title:
           // oxlint-disable-next-line t3code/no-untranslated-copy -- LaTeX's printed name (\figurename, \refname…), which follows the document like the PDF
           documentClass === "book" || documentClass === "report" ? "Bibliography" : "References",
@@ -1257,6 +1264,8 @@ function referenceSourceInput(source: string): string {
     : clean.slice(0, boundary);
 }
 
+const emptyBibliography: LinkedBibliography = [];
+
 export function latexEquationReferences(
   source: () => string,
   compiledSource: () => string | null = () => null,
@@ -1264,6 +1273,7 @@ export function latexEquationReferences(
   opening: () => { readonly document: JSONContent; readonly start: number } | null = () => null,
   /** Whether the project's assembly is incomplete. */
   incomplete: () => boolean = () => false,
+  linked: () => LinkedBibliography = () => emptyBibliography,
 ) {
   let cachedSource: string | null | undefined;
   let compiled: CompiledBibliographyItem[] | null = null;
@@ -1281,6 +1291,7 @@ export function latexEquationReferences(
   let countedInput: string | undefined;
   let countedSource: string | undefined;
   let countedBibliography: CompiledBibliographyItem[] | null | undefined;
+  let countedLinked: LinkedBibliography | undefined;
   let lastSource: string | undefined;
   let sourceInput = "";
   const currentSourceInput = () => {
@@ -1288,6 +1299,9 @@ export function latexEquationReferences(
     if (next !== lastSource) {
       lastSource = next;
       sourceInput = referenceSourceInput(next);
+      if (/\\(?:bibliography|printbibliography)\b/u.test(next)) {
+        sourceInput += JSON.stringify(bibliographyRequest(next));
+      }
     }
     return sourceInput;
   };
@@ -1299,13 +1313,15 @@ export function latexEquationReferences(
     countedInput = referenceInput(doc);
     countedSource = currentSourceInput();
     countedBibliography = bibliography();
+    countedLinked = linked();
     countedIncomplete = incomplete();
-    return equationReferences(doc, source(), countedBibliography, countedIncomplete);
+    return equationReferences(doc, source(), countedBibliography, countedIncomplete, countedLinked);
   };
   const dependenciesUnchanged = (doc: DocumentNode) =>
     referenceInput(doc) === countedInput &&
     currentSourceInput() === countedSource &&
     bibliography() === countedBibliography &&
+    linked() === countedLinked &&
     incomplete() === countedIncomplete;
   return new Plugin({
     key: latexEquationReferencesKey,

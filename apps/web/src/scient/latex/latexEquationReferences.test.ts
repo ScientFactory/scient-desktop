@@ -2,6 +2,7 @@ import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { LATEX_VISUAL_LOADING } from "./latexProgressiveLoading";
+import { bibtexEntries } from "./latexBibliographyModel";
 import {
   latexEquationReferences,
   latexEquationReferencesKey,
@@ -314,6 +315,74 @@ describe("footnote numbers", () => {
     const footnotes = latexEquationReferencesKey.getState(state)?.footnotes;
     // LaTeX prints 2, 0 and 1; the computed value is not shown.
     expect([...footnotes!.values()].map((footnote) => footnote.number)).toEqual(["2", null, "1"]);
+  });
+});
+
+describe("linked bibliography presentation", () => {
+  const records = (bib: string) => bibtexEntries(bib).entries.map((bibtex) => ({ bibtex }));
+  const first = records("@article{a, author={A. Able}, title={A title}, year=2000}");
+  const second = records("@book{b, author={B. Baker}, title={B title}, year=2001}");
+  const make = (body: string, compiled: string | null = null) => {
+    let catalog = [...first, ...second];
+    let text = source(body);
+    let state = EditorState.create({
+      schema,
+      doc: schema.node("doc", null, [
+        schema.node("latexRichPreview", {
+          kind: "bibliography",
+          raw: "\\bibliography{first,second}",
+          sourceMeta: { externalBibliography: true },
+        }),
+      ]),
+      plugins: [
+        latexEquationReferences(
+          () => text,
+          () => compiled,
+          undefined,
+          undefined,
+          () => catalog,
+        ),
+      ],
+    });
+    return (next = body, files = catalog) => {
+      text = source(next);
+      catalog = files;
+      state = state.apply(state.tr.setMeta(latexEquationReferencesKey, true));
+      const result = latexEquationReferencesKey.getState(state)!;
+      return { citations: result.citations, items: result.bibliographies.get(0)?.items };
+    };
+  };
+
+  it("uses first citation order across files, hiding comments, literals and uncited entries", () => {
+    const style = "\\bibliographystyle{IEEEtran}\\bibliography{first,second}";
+    const read = make("% \\cite{a}\n\\verb|\\cite{a}| \\cite[p. 4]{b,b,missing}" + style);
+    expect(read().items?.map((item) => item.label)).toEqual(["b"]);
+    expect(read().citations.has("missing")).toBe(false);
+    const both = read("\\cite{b,a}\\cite{b}" + style);
+    expect(both.citations.get("b")?.number).toBe("1");
+    expect(both.citations.get("a")?.number).toBe("2");
+    expect(both.items?.[0]?.body).toContain("B title");
+    expect(read("\\nocite{*}" + style).items?.map((item) => item.label)).toEqual(["a", "b"]);
+  });
+
+  it("updates the visible metadata, excludes ambiguous keys and sorts plain by author", () => {
+    const body = "\\cite{b,a}\\bibliographystyle{plain}\\bibliography{first,second}";
+    const read = make(body);
+    expect(read().citations.get("a")?.number).toBe("1");
+    expect(read(body, [...first, ...first, ...second]).citations.has("a")).toBe(false);
+    const updated = records("@article{a,author={A. Able},title={A title},year=2026}");
+    expect(read(body, updated).items?.[0]?.body).toContain("2026");
+  });
+
+  it("uses the compiler's printed text until the cited keys change", () => {
+    const compiled =
+      "\\begin{thebibliography}{1}\n\\bibitem{a} Printed text.\n\\end{thebibliography}";
+    const style = "\\bibliographystyle{unsrt}\\bibliography{first,second}";
+    const read = make("\\cite{a}" + style, compiled);
+    expect(read().items?.[0]?.body).toBe("Printed text.");
+    const next = read("\\cite{b}" + style);
+    expect(next.citations.has("a")).toBe(false);
+    expect(next.citations.get("b")?.number).toBe("1");
   });
 });
 
