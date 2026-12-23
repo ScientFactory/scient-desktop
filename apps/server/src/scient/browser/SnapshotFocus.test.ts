@@ -80,7 +80,10 @@ it("leaves a page that fits unchanged, and fills a cut one with what follows the
 });
 
 it("shows the controls beside a select with more options than fit, focused or not", () => {
-  const options = Array.from({ length: 900 }, (_, i) => `  - option "Institution ${i}"`);
+  const options = Array.from(
+    { length: 900 },
+    (_, i) => `  - option "Institution ${i}" [box=0,0,0,0]`,
+  );
   for (const focus of ["", " [active]"]) {
     const result = selectSnapshotTree(
       [
