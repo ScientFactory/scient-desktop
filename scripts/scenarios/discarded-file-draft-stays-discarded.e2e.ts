@@ -5,11 +5,18 @@ import * as FileSystem from "effect/FileSystem";
 import { runPromise, test, WEB } from "./t3.ts";
 
 test(
-  "Text dropped with Reload from disk during a slow save stays dropped after the file is closed",
+  "Text dropped with Reload from disk during a slow save stays dropped once another file opens",
   WEB,
   async ({ t3, app, browser, screen }) => {
-    const project = await t3.project("demo", { "notes.txt": "Original notes" });
-    const thread = await t3.thread({ project, title: "Edit notes", messages: ["Start"] });
+    const project = await t3.project("demo", {
+      "notes.txt": "Original notes",
+      "other.txt": "Another file",
+    });
+    const thread = await t3.thread({
+      project,
+      title: "Edit notes",
+      messages: ["See [notes.txt](./notes.txt) and [other.txt](./other.txt)"],
+    });
     const file = `${project}/notes.txt`;
     const onDisk = () => runPromise(FileSystem.FileSystem.use((fs) => fs.readFileString(file)));
 
@@ -42,18 +49,14 @@ test(
     const saved = (contents: string) =>
       browser.locator(`html[data-notes-saved="${contents}"]`).waitFor({ state: "attached" });
     const editor = browser.locator('[data-content][contenteditable="true"]');
-    const openNotes = async () => {
-      await browser.keyboard.press("Control+p");
-      await screen.getByPlaceholder("Search files…").fill("notes.txt");
-      await screen.getByRole("option", "notes.txt", { exact: false }).tap();
-      await editor.waitFor({ state: "visible", timeout: 30_000 });
+    const openLink = async (name: string, shows: RegExp) => {
+      await screen.getByRole("link", name, { exact: false }).tap();
+      await editor.getByText(shows).waitFor({ timeout: 30_000 });
     };
 
     await t3.open(thread);
-    await screen
-      .getByRole("button", "Fork from this response", { exact: true })
-      .waitFor({ state: "attached" });
-    await openNotes();
+    await screen.getByRole("button", /^Agent See/).tap();
+    await openLink("notes.txt", /Original notes/);
     await editor.tap();
     await browser.keyboard.press("ControlOrMeta+a");
     await browser.keyboard.type("Saved draft");
@@ -61,19 +64,17 @@ test(
       .locator('html[data-held-notes-save="Saved draft"]')
       .waitFor({ state: "attached" });
 
-    // The save is still out. More typing is dropped with Reload from disk, and the file closed.
+    // The save is still out. More typing is dropped with Reload from disk, and another file takes
+    // its place in the panel.
     await browser.keyboard.type(" dropped");
     await screen.getByRole("button", "Reload file from disk", { exact: true }).tap();
     await screen.getByRole("button", "Reload from disk", { exact: true }).tap();
-    const close = screen.getByRole("button", "Close notes.txt", { exact: true });
-    await close.tap();
-    await close.waitFor({ state: "hidden" });
+    await openLink("other.txt", /Another file/);
     await browser.evaluate(() => document.dispatchEvent(new Event("release-save")));
     await saved("Saved draft");
     await runPromise(FileSystem.FileSystem.use((fs) => fs.writeFileString(file, "Outside change")));
 
-    await openNotes();
-    await editor.getByText(/Outside change|dropped/).waitFor();
+    await openLink("notes.txt", /Outside change|dropped/);
     await app.screenshot("reopened-notes");
     await editor.tap();
     await browser.keyboard.press("ControlOrMeta+a");
