@@ -46,7 +46,7 @@ const attribute = (tag: string, name: string) =>
     .find((value) => value !== undefined);
 
 /** Icons a page declares, best first: PNG or SVG icons, then any icon, then touch icons. */
-export function declaredIcons(html: string, pageUrl: string): ReadonlyArray<string> {
+function declaredIcons(html: string, pageUrl: string): ReadonlyArray<string> {
   const icons: Array<{ readonly rank: number; readonly url: string }> = [];
   for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
     const rel = attribute(tag, "rel")?.toLowerCase() ?? "";

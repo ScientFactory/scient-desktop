@@ -181,7 +181,7 @@ export function restingEndGrowth(
  * Only the reading end decides whether the reader is at bottom; trailing tools, changed files,
  * timestamps, and busy indicators must not. Use the last non-padding row until measurements exist.
  */
-export function withReadingEnd<
+function withReadingEnd<
   T extends TimelineListMeasurementState & {
     readonly elementAtIndex?: (index: number) => Element | null | undefined;
   },

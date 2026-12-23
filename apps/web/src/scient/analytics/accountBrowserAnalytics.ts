@@ -168,7 +168,7 @@ export interface AccountBrowserObservation {
 }
 
 /** The event as sent: absent fields left out. */
-export function accountBrowserUiEvent<F extends AccountBrowserEventName>(
+function accountBrowserUiEvent<F extends AccountBrowserEventName>(
   name: F,
   fields: AccountBrowserEvents[F],
   platform: BrowserPlatform,

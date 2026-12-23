@@ -221,7 +221,7 @@ function aces(sddl: string, start: number, inDacl: boolean) {
   return { aces: found, end: index };
 }
 
-export function parseSecurityDescriptor(sddl: string): SecurityDescriptor {
+function parseSecurityDescriptor(sddl: string): SecurityDescriptor {
   let owner: Principal | undefined;
   let dacl: ReadonlyArray<Ace> | null | undefined;
   const seen = new Set<string>();

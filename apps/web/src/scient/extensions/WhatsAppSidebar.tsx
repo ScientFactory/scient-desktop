@@ -22,7 +22,7 @@ export interface WhatsAppSidebarLayout {
 const byRecent = (a: Thread, b: Thread) => b.updatedAt.localeCompare(a.updatedAt);
 
 /** The WhatsApp project's threads by the chat each one answers. */
-export function whatsAppSidebarLayout(
+function whatsAppSidebarLayout(
   threads: readonly Thread[],
   conversations: NonNullable<WhatsAppTalkStatus["conversations"]>,
 ): WhatsAppSidebarLayout {

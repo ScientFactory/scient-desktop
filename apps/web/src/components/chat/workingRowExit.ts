@@ -67,7 +67,7 @@ export function nextWorkingRowExit(
 }
 
 /** The rows with an exiting working header back in its place. */
-export function withExitingWorkingRow(
+function withExitingWorkingRow(
   rows: readonly MessagesTimelineRow[],
   exiting: WorkingRowPlacement | null,
 ): readonly MessagesTimelineRow[] {

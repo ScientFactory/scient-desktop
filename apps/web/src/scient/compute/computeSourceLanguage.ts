@@ -47,7 +47,7 @@ const JULIA_COMPUTE_SOURCE: ComputeSourceLanguage = {
   cellMarker: HASH_CELL_MARKER,
 };
 
-export const SQL_COMPUTE_SOURCE: ComputeSourceLanguage = {
+const SQL_COMPUTE_SOURCE: ComputeSourceLanguage = {
   languageId: ComputeLanguageId.make("sql"),
   displayName: "SQL",
   extensions: [COMPUTE_SESSION_FILE_EXTENSIONS.sql],

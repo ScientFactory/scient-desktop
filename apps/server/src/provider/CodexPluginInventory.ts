@@ -190,10 +190,8 @@ const requestCodexInstalled = Effect.fn("requestCodexInstalled")(function* (
   return response;
 });
 
-export const requestCodexInstalledPlugins = (
-  client: CodexAppServerClient,
-  cwds?: ReadonlyArray<string>,
-) => requestCodexInstalled(client, cwds).pipe(Effect.map(parseCodexInstalledPlugins));
+const requestCodexInstalledPlugins = (client: CodexAppServerClient, cwds?: ReadonlyArray<string>) =>
+  requestCodexInstalled(client, cwds).pipe(Effect.map(parseCodexInstalledPlugins));
 
 /** A single path segment: never a separator, `.` or `..`, so a cache path cannot leave its slot. */
 const pathSegment = (value: string) =>

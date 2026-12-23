@@ -18,7 +18,7 @@ export interface TemplateLayout {
 const TEMPLATE_LAYOUT_STORAGE_KEY = "scient.documentTemplateLayout";
 
 /** The most the page row holds, so it stays one quiet line. */
-export const TEMPLATE_PAGE_LIMIT = 5;
+const TEMPLATE_PAGE_LIMIT = 5;
 
 /** How many templates the page row offers before anyone arranges it. */
 const DEFAULT_PAGE_COUNT = 4;
@@ -31,7 +31,7 @@ const StoredTemplateLayout = Schema.NullOr(
   }),
 );
 
-export function defaultTemplateLayout(templates: readonly string[]): TemplateLayout {
+function defaultTemplateLayout(templates: readonly string[]): TemplateLayout {
   return {
     page: templates.slice(0, DEFAULT_PAGE_COUNT),
     more: templates.slice(DEFAULT_PAGE_COUNT),
@@ -44,7 +44,7 @@ export function defaultTemplateLayout(templates: readonly string[]): TemplateLay
  * drop out, each template appears once, and any template the layout does not
  * know yet (a new one) joins the end of More.
  */
-export function resolveTemplateLayout(
+function resolveTemplateLayout(
   stored: TemplateLayout | null,
   templates: readonly string[],
 ): TemplateLayout {
@@ -67,7 +67,7 @@ export function resolveTemplateLayout(
   return { page, more, hidden };
 }
 
-export function sameTemplateLayout(a: TemplateLayout, b: TemplateLayout): boolean {
+function sameTemplateLayout(a: TemplateLayout, b: TemplateLayout): boolean {
   const same = (x: readonly string[], y: readonly string[]) =>
     x.length === y.length && x.every((id, index) => id === y[index]);
   return same(a.page, b.page) && same(a.more, b.more) && same(a.hidden, b.hidden);

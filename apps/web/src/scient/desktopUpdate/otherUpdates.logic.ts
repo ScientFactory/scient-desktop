@@ -217,7 +217,7 @@ export type OtherUpdateLive =
 
 const IDLE: OtherUpdateLive = { status: "idle" };
 
-export function providerUpdateLive(provider: ServerProvider | undefined): OtherUpdateLive {
+function providerUpdateLive(provider: ServerProvider | undefined): OtherUpdateLive {
   const state = provider?.updateState;
   switch (state?.status) {
     case "queued":

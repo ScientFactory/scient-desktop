@@ -536,5 +536,3 @@ export const scientReferenceDocumentFor = (
     });
     return packed;
   });
-
-export const scientReferenceDocument = scientReferenceDocumentFor(DEFAULT_WORD_BASE_FONT);

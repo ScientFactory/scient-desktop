@@ -246,7 +246,7 @@ export const followProviderStoreChanges = Effect.fn("ExtensionsRpc.followProvide
   },
 );
 
-export const providerStoreEntryError = (cause: { readonly message: string }) =>
+const providerStoreEntryError = (cause: { readonly message: string }) =>
   new ExtensionsError({
     // Provider stores currently identify a missing entry only by these messages.
     reason:

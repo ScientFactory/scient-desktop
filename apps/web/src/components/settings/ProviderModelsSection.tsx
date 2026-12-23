@@ -72,7 +72,7 @@ function describeModelCapabilities(
   return labels;
 }
 
-export function groupModelsForDisplay<
+function groupModelsForDisplay<
   T extends { readonly slug: string; readonly name: string; readonly isCustom: boolean },
 >(
   models: ReadonlyArray<T>,

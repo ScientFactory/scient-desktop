@@ -56,7 +56,7 @@ function asciiAt(bytes: Uint8Array, offset: number, length: number): string {
   return String.fromCharCode(...bytes.subarray(offset, offset + length));
 }
 
-export function inspectMarkdownImage(bytes: Uint8Array): SupportedImage | null {
+function inspectMarkdownImage(bytes: Uint8Array): SupportedImage | null {
   const mediaType = imageMimeTypeFromBytes(bytes);
   const common = [PNG, JPEG, GIF, WEBP].find((image) => image.mediaType === mediaType);
   if (common) return common;
@@ -67,7 +67,7 @@ export function inspectMarkdownImage(bytes: Uint8Array): SupportedImage | null {
   return null;
 }
 
-export function portableImageStem(fileName: string): string {
+function portableImageStem(fileName: string): string {
   const basename = NodePath.posix.basename(fileName.replaceAll("\\", "/"));
   const extension = NodePath.posix.extname(basename);
   const normalized = basename

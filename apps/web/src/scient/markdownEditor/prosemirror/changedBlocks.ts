@@ -79,7 +79,7 @@ function stepSpans(step: Step, map: StepMap): ReadonlyArray<ChangedRange> | null
  * Returns null when a step cannot be placed or the changes are too scattered to follow; the caller
  * then treats the whole document as changed.
  */
-export function changedRangesOf(
+function changedRangesOf(
   steps: ReadonlyArray<Step>,
   maps: ReadonlyArray<StepMap>,
 ): ReadonlyArray<ChangedRange> | null {
