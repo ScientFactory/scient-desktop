@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fixtures hash their archives.
 import * as NodeCrypto from "node:crypto";
+import * as EffectNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -7,15 +8,19 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { TestClock } from "effect/testing";
 import type { ChildProcessSpawner } from "effect/process";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { makeAntigravityInstallation } from "../../provider/AntigravityInstallation.ts";
+import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { ANTIGRAVITY_MARKETPLACES } from "./AntigravityPluginCatalog.ts";
 import {
   antigravityPluginCommandEnvironment,
+  makeAntigravityInstancePlugins,
   makeAntigravityPluginActions,
 } from "./AntigravityProviderStore.ts";
 import { makeZip, renameInZip } from "./AntigravityPluginArchive.testkit.ts";
@@ -725,6 +730,49 @@ describe("AntigravityProviderStore", () => {
     ),
   );
 });
+
+it.effect("checks for Antigravity once per announced state, without setting itself off", () =>
+  provide(
+    Effect.gen(function* () {
+      const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
+      const installation = yield* makeAntigravityInstallation({ baseDir, releaseAsset: null });
+      const checks = yield* Queue.unbounded<void>();
+      yield* makeAntigravityInstancePlugins({
+        installation: {
+          ...installation,
+          resolve: (...input) =>
+            installation.resolve(...input).pipe(Effect.ensuring(Queue.offer(checks, undefined))),
+        },
+        binaryPath: "",
+        environment: { HOME: baseDir, PATH: baseDir },
+        stateDir: baseDir,
+      });
+      // One to start with and one for the state the subscription begins with.
+      yield* Queue.takeN(checks, 2);
+      // A provider check elsewhere finds the same state; what it runs may still have changed.
+      for (let round = 0; round < 3; round++) {
+        yield* installation.resolve("", { PATH: baseDir }).pipe(Effect.ignore);
+        yield* Queue.take(checks);
+      }
+      for (let turn = 0; turn < 20; turn++)
+        yield* Effect.callback<void>((resume) => void setImmediate(() => resume(Effect.void)));
+      expect(yield* Queue.size(checks)).toBe(0);
+    }).pipe(
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("no request expected")),
+      ),
+      Effect.provideService(ModelManifest.ModelManifest, {
+        current: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        forceRefresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
+        refreshInBackground: Effect.void,
+      }),
+      Effect.provide(EffectNodeCrypto.layerSecureRandom),
+    ),
+  ),
+);
 
 it("passes agy only what it needs to find the user's home", () => {
   expect(
