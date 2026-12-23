@@ -22,7 +22,6 @@ import {
   scientMarkdownParseEnvironment,
   projectScientMarkdownSource,
   prepareScientMarkdownSource,
-  discardScientMarkdownReferenceRefresh,
   refreshScientMarkdownReferences,
   sameScientMarkdownReferences,
   withProjectedDocument,
@@ -644,7 +643,6 @@ export class ScientProseMirrorSession {
         previous,
         nextLedger,
         patches: changes,
-        definitionsTouched: true,
       });
       const result = applyScientSourceUpdate(before, plan, buildScientSourceUpdateNodesNow(plan));
       if (result) return result;
@@ -780,7 +778,6 @@ export class ScientProseMirrorSession {
           previous: shown,
           nextLedger: parsed,
           patches: update.patches,
-          definitionsTouched: true,
         });
       } catch (error) {
         return failed(error);
@@ -832,7 +829,6 @@ export class ScientProseMirrorSession {
         },
         nextLedger,
         patches: update.patches,
-        definitionsTouched: true,
       });
       return this.builtInSlices(before, plan, signal, ready);
     });
@@ -1019,7 +1015,6 @@ export class ScientProseMirrorSession {
     }
     const prepared = prepareScientMarkdownSource(candidateProjection, nextState.doc, projected);
     if (prepared.status === "refused") {
-      discardScientMarkdownReferenceRefresh(previousProjection);
       this.editorState = inputState;
       this.projection = withProjectedDocument(previousProjection, inputState.doc);
       this.setPendingWriteback({
