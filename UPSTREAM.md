@@ -808,7 +808,7 @@ allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
 `56f3548f94f4a778788d3d99eefe83f340db9295` is recorded in
-[the 2026-12-23 56f3548f94f receipt](docs/internals/t3-upstream-sync-20261223-56f3548f94f.md), Scient PR #PRNUM.
+[the 2026-12-23 56f3548f94f receipt](docs/internals/t3-upstream-sync-20261223-56f3548f94f.md), Scient PR #1594.
 Literal merge `9ae13e96f6eb18d0bbb533ad74e730c4f4e9cc3e` retains the 213 official commits after
 `22589b5c392` from owned base `789826286cb3f2a65bd354a4cec3e60e5ea6ff51`.
 T3's migration 179 is 189 here. T3's setting that deletes old tool calls is not offered.
