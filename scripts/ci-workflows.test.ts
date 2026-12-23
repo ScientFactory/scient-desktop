@@ -577,6 +577,14 @@ describe("CI workflow decisions", () => {
       "apps/server/src/scient/compute/ComputeSessionService.ts",
       "pull_request",
       false,
+      37,
+    ],
+    // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
+    [
+      "Compute setup PR",
+      "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
+      "pull_request",
+      false,
       39,
     ],
     ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 28],

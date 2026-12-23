@@ -218,7 +218,8 @@ publishing candidate waits at the protected `production` environment after assem
 artifact can be accepted before publication. macOS publication requires signing and notarization;
 Windows uses Azure Trusted Signing unless an unsigned installer is explicitly approved for that
 candidate. Non-publishing rehearsals may be unsigned, but they never create or overwrite a tag or
-release.
+release. Beta and stable publication both also wait for the Intel Mac's Compute checks, which pull
+requests mostly skip.
 
 Preflight shares pnpm's lockfile verification results with the desktop build jobs through a small
 artifact. This avoids repeating dependency checks, especially on Windows, without transferring the
@@ -292,22 +293,25 @@ The required `Check` gate includes applicable native Compute suites, selected by
 - Broad inputs (package manifests, workspace and root Vite configuration, server
   configuration and settings, `ci.yml`, workspace code and test infrastructure) run both suites on
   Linux only; the nightly run covers all four computers. Any `apps/server/vite.config.ts` edit
-  runs both suites on all platforms. `pnpm-lock.yaml` and root `package.json` diffs are scoped to
+  runs both suites on Apple Silicon, Windows and Linux. `pnpm-lock.yaml` and root `package.json` diffs are scoped to
   the `t3` (plus root `.`) dependency closure and `test*`/`compute*` scripts (including `pre`/`post`
   hooks) via `.github/scripts/lockfile-impact.mjs`.
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture
   `ComputeRpcServerTests.ts` run neither, as do unrelated UI and docs changes. Mixed changes take
   the union; uncertain diffs run everything.
+- The Intel Mac runs only for changes to how Compute is installed or set up (`COMPUTE_SETUP` in the
+  gate): managed Python, its recipes and toolkits, the R, Julia and bridge kernels, the shared
+  download code, and the native jobs themselves. Other Compute changes run on Apple Silicon,
+  Windows and Linux. The nightly run finds a problem only the Intel Mac has, and
+  [`release.yml`](../../.github/workflows/release.yml) runs the Intel Mac on the exact commit beside
+  the builds, so none is published without it.
 
 Both suites stay enabled on every platform by default for reusable callers and manual dispatch,
 which can also select either suite. The nightly run, and any main push that cannot reuse queue
 qualification, runs both on all four computers.
 
-On Intel Mac PR and merge-group runs, routine Compute changes exercise six single-toolkit
-transitions. Every pair of toolkits visits all four on/off combinations, and the all-on
-kernel must still work after the environment returns to base. Managed lock, recipe,
-provisioner and benchmark changes keep the eight-transition sequence. The other computers,
-fresh main, nightly, manual and recipe promotion runs use all eight.
+Managed Python goes through every combination of the three optional toolkits, one change at a time,
+and the all-on kernel must still work after the environment returns to base.
 
 Mac runner slots are the scarcest (15 macOS jobs at a time, shared by every repository in the
 organization), so a full run uses three of them. `Compute on Mac / macos-15` runs real R and

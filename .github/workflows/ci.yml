@@ -103,7 +103,6 @@ jobs:
       managed_python: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.managed_python }}
       python_product: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.python_product }}
       compute_platforms: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'all' || steps.compute.outputs.platforms }}
-      intel_tier: ${{ steps.compute.outputs.intel_tier }}
       windows_tier: ${{ steps.packaging.outputs.tier }}
       windows_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.changed }}
       remote_server_changed: ${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.packaging.outputs.remote_server_changed }}
@@ -1310,12 +1309,11 @@ jobs:
     if: ${{ !cancelled() && needs.queue_ci.outputs.reused != 'true' && needs.changes.outputs.compute_changed != 'false' }}
     uses: ./.github/workflows/scient-compute-python-kernel.yml
     with:
-      intel_tier: ${{ needs.changes.outputs.intel_tier == 'pairwise' && 'pairwise' || 'full' }}
       real_kernel: ${{ needs.changes.outputs.real_kernel != 'false' }}
       managed_python: ${{ needs.changes.outputs.managed_python != 'false' }}
       python_product: ${{ needs.changes.outputs.python_product != 'false' }}
-      # Only an explicit `linux` narrows it; a missing output runs all four.
-      platforms: ${{ needs.changes.outputs.compute_platforms == 'linux' && 'linux' || 'all' }}
+      # Only an explicit `linux` or `no-intel` narrows it; a missing output runs all four.
+      platforms: ${{ needs.changes.outputs.compute_platforms == 'linux' && 'linux' || needs.changes.outputs.compute_platforms == 'no-intel' && 'no-intel' || 'all' }}
 
   windows_packaging:
     needs: [queue_ci, changes]
