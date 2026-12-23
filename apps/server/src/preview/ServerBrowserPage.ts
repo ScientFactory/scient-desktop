@@ -201,8 +201,18 @@ const refsFor = (page: Page) => {
     const unanswered = new Set<unknown>();
     state = { generation: nextRefGeneration(), refs: new Map<string, string>(), unanswered };
     page.on("request", (request) => unanswered.add(request));
-    page.on("response", (response) => unanswered.delete(response.request()));
     page.on("requestfailed", (request) => unanswered.delete(request));
+    let opening = false;
+    page.on("response", (response) => {
+      const request = response.request();
+      unanswered.delete(request);
+      opening ||= request.isNavigationRequest();
+    });
+    // A new document abandons what the last one awaited, and nothing reports it.
+    page.on("framenavigated", (frame) => {
+      if (opening && frame === page.mainFrame()) unanswered.clear();
+      opening = false;
+    });
     // SCIENT-FORK:END
     pageRefs.set(page, state);
     page.on("framenavigated", () => invalidateRefs(page));

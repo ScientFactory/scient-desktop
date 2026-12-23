@@ -293,6 +293,26 @@ describe("server browser pages in Chromium", () => {
       }
     });
 
+    it("stops waiting for what a page left behind had asked for", async () => {
+      await page.route("https://left.test/**", (route) =>
+        route.request().resourceType() === "document"
+          ? route.fulfill({ contentType: "text/html", body: "<main>Results</main>" })
+          : undefined,
+      );
+      ServerBrowserPage.watchPage(page);
+      const click = () =>
+        refusal(
+          ServerBrowserPage.click(page, { selector: "button", targetWaitMs: 100, timeoutMs: 700 }),
+        );
+      await page.goto("https://left.test/first");
+      await page.evaluate("void fetch('/never')");
+      // A new address on the same page keeps what it asked for.
+      await page.evaluate("history.pushState(null, '', '/still')");
+      expect(await click()).not.toMatch(/^No element matches/);
+      await page.goto("https://left.test/second");
+      expect(await click()).toMatch(/^No element matches/);
+    });
+
     it("keeps waiting while the page loads", async () => {
       await page.route("https://slow.test/**", async (route) => {
         if (route.request().resourceType() === "document")

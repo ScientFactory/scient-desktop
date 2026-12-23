@@ -98,6 +98,26 @@ it("shows the controls beside a select with more options than fit, focused or no
   }
 });
 
+it("shows an open list's options on screen before the page's menus", () => {
+  const result = selectSnapshotTree(
+    [
+      '- combobox "Institution" [active] [expanded] [ref=e1] [box=0,10,200,20]',
+      '- listbox "Institutions" [ref=e2] [box=0,30,200,240]:',
+      ...Array.from(
+        { length: 600 },
+        (_, i) => `  - option "Lab ${i}" [box=0,${30 + i * 20},200,20]`,
+      ),
+      '- navigation "Site" [box=0,300,1200,400]:',
+      ...Array.from({ length: 500 }, (_, i) => `  - link "Section ${i}" [box=0,320,60,20]`),
+    ].join("\n"),
+    screen,
+    17_000,
+  );
+  expect(result).toContain('option "Lab 0"');
+  expect(result).toContain('option "Lab 20"');
+  expect(result).toContain('link "Section 0"');
+});
+
 it("finds one record by its text, never by a ref or position", () => {
   const cards = Array.from(
     { length: 500 },
