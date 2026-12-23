@@ -566,8 +566,7 @@ const FIELD_INPUTS = new Map([
 ]);
 
 // Each command gets the normal test budget. Discover enabled actions on the real menus
-// during collection, so a new item also has to place the very next input. Typing that waits
-// for the command first is compared once per input path, with that path's other first inputs.
+// during collection, so a new item also has to place the very next input.
 function check(
   fixture: Fixture,
   command: Command,
@@ -577,12 +576,15 @@ function check(
   key = ENTER,
 ) {
   it(name, async () => {
-    const letter = await activate(fixture, command, FIRST[0]!, true, key);
-    if (expected) expect(letter.kind).toBe(expected);
-    if (!checkFirstInputs) return;
-    expect(await activate(fixture, command, FIRST[0]!, false, key)).toEqual(letter);
-    for (const first of FIRST.slice(1))
-      expect((await activate(fixture, command, first, true, key)).kind).toBe(letter.kind);
+    const focused = await activate(fixture, command, FIRST[0]!, false, key);
+    if (expected) expect(focused.kind).toBe(expected);
+    expect(await activate(fixture, command, FIRST[0]!, true, key)).toEqual(focused);
+    if (checkFirstInputs) {
+      for (const first of FIRST.slice(1)) {
+        const together = await activate(fixture, command, first, true, key);
+        expect(together.kind).toBe(focused.kind);
+      }
+    }
   });
 }
 
