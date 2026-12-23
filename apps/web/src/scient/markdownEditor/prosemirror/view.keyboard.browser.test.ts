@@ -308,7 +308,7 @@ describe("quoting a PDF passage in the Markdown editor", () => {
   });
 });
 
-it("closes the slash menu with Escape, and offers it again for a new slash", async () => {
+it("closes the slash menu with Escape, and runs a chosen command in one undo step", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   await using cleanup = new AsyncDisposableStack();
@@ -342,6 +342,10 @@ it("closes the slash menu with Escape, and offers it again for a new slash", asy
   await type("/head");
   await press("ArrowDown");
   await press("Enter");
+  // The query and the command are one undo step.
+  await act(() => expect(controller.execute("undo")).toBe(true));
+  expect(source()).toBe("/heading\n\n/head");
+  await act(() => expect(controller.execute("redo")).toBe(true));
   await type("Title");
   expect(source()).toBe("/heading\n\n## Title");
 });

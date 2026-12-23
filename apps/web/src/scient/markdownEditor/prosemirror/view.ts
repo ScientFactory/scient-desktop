@@ -9,10 +9,10 @@ import { closeHistory, redoDepth, undoDepth } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import {
   AllSelection,
+  EditorState,
   NodeSelection,
   Selection,
   TextSelection,
-  type EditorState,
   type Transaction,
 } from "prosemirror-state";
 import { CellSelection, cellAround, findTable } from "prosemirror-tables";
@@ -1430,7 +1430,19 @@ export class ScientMarkdownEditorView {
       this.options.selectResult?.();
       return this.options.selectResult !== undefined;
     }
-    const handled = runScientMarkdownCommand(command, view.state, view.dispatch);
+    return this.finishCommand(
+      view,
+      command,
+      runScientMarkdownCommand(command, view.state, view.dispatch),
+    );
+  }
+
+  /** Puts focus where writing goes on after a command. */
+  private finishCommand(
+    view: EditorView,
+    command: ScientMarkdownCommand,
+    handled: boolean,
+  ): boolean {
     if (handled) {
       if (command === "footnote") this.focusSelectedFootnoteDefinition();
       else view.focus();
@@ -3147,12 +3159,28 @@ export class ScientMarkdownEditorView {
   executeSlashCommand(command: ScientMarkdownCommand): boolean {
     const view = this.editorView;
     const query = this.slashQuery();
-    if (!view || query === null || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || query === null || !modeIsEditable(this.mode)) return false;
     const { selection } = view.state;
     const from = this.slashStart(query);
     if (from > selection.$from.start() && command !== "result") return false;
-    view.dispatch(view.state.tr.delete(from, selection.from));
-    this.slashActiveIndex = 0;
-    return this.execute(command);
+    const transaction = view.state.tr.delete(from, selection.from);
+    const picks =
+      command === "result" || (command === "image" && this.options.selectImage !== undefined);
+    // Without the query and with the command's change in one transaction, one undo brings the
+    // query back. A picker changes the document later, on its own.
+    const handled =
+      !picks &&
+      runScientMarkdownCommand(
+        command,
+        EditorState.create({ doc: transaction.doc, selection: transaction.selection }),
+        (change) => {
+          for (const step of change.steps) transaction.step(step);
+          transaction.setSelection(change.selection.getBookmark().resolve(transaction.doc));
+          if (change.scrolledIntoView) transaction.scrollIntoView();
+        },
+      );
+    view.focus();
+    view.dispatch(separateUndoStep(transaction));
+    return picks ? this.execute(command) : this.finishCommand(view, command, handled);
   }
 }
