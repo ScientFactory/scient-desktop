@@ -225,9 +225,10 @@ function summarizeThreadRun(
   run: OrchestrationV2ThreadProjection["runs"][number],
   providers?: ProviderDrivers,
 ): ThreadRunSummary {
-  const turnStatus = ACTIVITY_RUN_STATUSES.has(run.status)
-    ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.status
+  const providerTurn = ACTIVITY_RUN_STATUSES.has(run.status)
+    ? latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)
     : undefined;
+  const turnStatus = providerTurn?.status;
   const session = projection.providerSessions.findLast(
     (candidate) => candidate.providerInstanceId === run.providerInstanceId,
   );
@@ -255,6 +256,8 @@ function summarizeThreadRun(
           ? {}
           : providerStarting(run, session, phase, providers)
         : { turnEnded: true }),
+    // SCIENT-FORK: distinguish a successful answer from a failed or interrupted turn.
+    ...(providerTurn?.status === "completed" ? { completedProviderTurnId: providerTurn.id } : {}),
     ...(run.sourcePlanRef === undefined ? {} : { sourcePlanRef: run.sourcePlanRef }),
   };
 }

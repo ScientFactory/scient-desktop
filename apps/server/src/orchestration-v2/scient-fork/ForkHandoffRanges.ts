@@ -2,6 +2,7 @@
  * readers expand through the fork's own history list, instead of one row per item. A range
  * row stands for exactly the per-item rows it replaces: inherited, no run status, no kept
  * body. Those rows are fully determined by the fork's history, which is never rewritten. */
+import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -227,7 +228,9 @@ const sameRow = (a: HandoffHistoryRow, b: HandoffHistoryRow | undefined) =>
   a.run_status === b.run_status &&
   a.body_id === b.body_id;
 
-const BACKFILL_PAGE = 4096;
+// The write transaction repeats classification and checks the converted rows.
+// Keep even that non-yielding part small on cold histories.
+const BACKFILL_PAGE = 128;
 
 type ClassifiedRow = HandoffHistoryRow & { readonly matches: number };
 
@@ -251,13 +254,27 @@ const classifiedRows = (
 /** A row shaped like an inherited position that the fork's history does not hold as stored. */
 const malformed = (row: ClassifiedRow) => inRange(row) && row.matches === 0;
 
-/** Whether any per-item row of a source sits inside one of its ranges: one seek per range. */
-const overlapsRanges = (sql: SqlClient.SqlClient, sourceId: string) =>
-  sql`
-    SELECT 1 FROM scient_handoff_history_ranges AS span
-    JOIN scient_handoff_history AS history ON history.source_id = span.source_id
-      AND history.position BETWEEN span.position AND span.position + span.item_count - 1
-    WHERE span.source_id = ${sourceId} LIMIT 1`.pipe(Effect.map((rows) => rows.length > 0));
+/** Whether any per-item row of a source sits inside one of its ranges: one seek per range,
+ * a page of ranges at a time, since a source without an overlap has every range examined. */
+const overlapsRanges = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  sourceId: string,
+  between: Effect.Effect<void>,
+) {
+  for (let from = -1; ;) {
+    const page = yield* sql<{ readonly position: number; readonly overlaps: number }>`
+      SELECT span.position, EXISTS(SELECT 1 FROM scient_handoff_history AS history
+        WHERE history.source_id = span.source_id
+        AND history.position BETWEEN span.position AND span.position + span.item_count - 1) AS overlaps
+      FROM scient_handoff_history_ranges AS span
+      WHERE span.source_id = ${sourceId} AND span.position > ${from}
+      ORDER BY span.position LIMIT ${BACKFILL_PAGE}`.pipe(readOnly);
+    if (page.some((range) => range.overlaps !== 0)) return true;
+    if (page.length < BACKFILL_PAGE) return false;
+    from = page.at(-1)!.position;
+    yield* between;
+  }
+});
 
 /** Converts per-item rows written before ranges. A source qualifies only if every page of it is well
  * formed, then switches in short batches that each read back row for row or roll back; the first
@@ -272,14 +289,14 @@ export const convertForkHandoffHistory = Effect.fn("ForkHandoffRanges.convertAll
   while (true) {
     const next = yield* sql<{ readonly source_id: string }>`
       SELECT source_id FROM scient_handoff_history WHERE source_id > ${after}
-      ORDER BY source_id LIMIT 1`;
+      ORDER BY source_id LIMIT 1`.pipe(readOnly);
     if (next[0] === undefined) return counts;
     const sourceId = next[0].source_id;
     after = sourceId;
     let candidates = 0;
-    let wellFormed = !(yield* overlapsRanges(sql, sourceId));
+    let wellFormed = !(yield* overlapsRanges(sql, sourceId, between));
     for (let from = -1; wellFormed;) {
-      const page = yield* classifiedRows(sql, sourceId, from, batchSize);
+      const page = yield* classifiedRows(sql, sourceId, from, batchSize).pipe(readOnly);
       for (const row of page) {
         if (malformed(row)) wellFormed = false;
         else if (inRange(row)) candidates++;

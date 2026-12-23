@@ -67,6 +67,24 @@ const texts = [
 ];
 
 it.layer(TestLayer)("shared archived history bodies", (it) => {
+  it.effect("yields to interactive writes even when a page contains no handoffs", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+        WITH RECURSIVE rows(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM rows WHERE n<512)
+        SELECT 'sparse-' || n, 'sparse', n, 'assistant_message', 'completed', 'now', '{}' FROM rows`;
+      let writes = 0;
+      const between = Effect.gen(function* () {
+        yield* sql`UPDATE orchestration_v2_projection_turn_items SET updated_at='later'
+          WHERE turn_item_id='sparse-1'`.pipe(Effect.orDie);
+        writes++;
+      });
+      assert.equal((yield* shareLegacyContextHistories(sql, between)).items, 0);
+      assert.isAtLeast(writes, 2);
+    }),
+  );
+
   it.effect(
     "returns identical reads after converting legacy sources, and shares their bodies",
     () =>

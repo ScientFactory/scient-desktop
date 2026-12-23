@@ -295,7 +295,10 @@ const make = Effect.gen(function* () {
         : unverified(fallbackCwd);
     const originCwd = projection.thread.worktreePath ?? project.value.workspaceRoot;
     const originAvailable = yield* baseline.workspaceExists(originCwd);
-    const sourceRun = projection.runs.find((run) => run.id === plan.boundaryRunId);
+    // A run's checkpoint holds its final files, which a fork cut inside the run must not claim.
+    const sourceRun = plan.cutsRun
+      ? undefined
+      : projection.runs.find((run) => run.id === plan.boundaryRunId);
     let fromCheckpointRef =
       projection.checkpoints.find(
         (checkpoint) => checkpoint.id === sourceRun?.checkpointId && checkpoint.status === "ready",
@@ -537,7 +540,7 @@ const make = Effect.gen(function* () {
             messageId: source.messageId,
             position: "before" as const,
           }
-        : plan.boundaryRunId !== null && !(source.kind === "assistant-response" && plan.cutsOpenRun)
+        : plan.boundaryRunId !== null && !(source.kind === "assistant-response" && plan.cutsRun)
           ? { type: "run" as const, threadId: projection.thread.id, runId: plan.boundaryRunId }
           : source.kind === "assistant-response"
             ? {

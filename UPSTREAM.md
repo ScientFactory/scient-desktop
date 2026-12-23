@@ -131,7 +131,14 @@ selection holds it still. An upward scroll away from the end without reader inpu
 technology) also ends a fresh-open end restore. Footer status never moves the reader: upstream's
 footer-growth follow (`onFooterGrow`) is not composed (marked in `useTimelineFollow.ts`); the
 reader's queued messages are kept reachable by the follow and `chat/queuedRunsInView.ts`, which
-also shows Scroll to end while they are hidden below.
+also shows Scroll to end while they are hidden below. The same control appears when the
+composer covers the latest answer's actions, without changing the text reading position.
+A completed reply offers Copy, Fork and Reply while its run finishes if the provider
+marked it final or, for an unmarked reply, its own provider turn succeeded. If the
+shell has no active run and the detail still shows one, also an earlier one,
+`scient/chat/useMissedRunCompletion.ts` resumes the subscription from its cursor, then loads
+one snapshot in case the cursor already passed the ending. A fork from a reply its run went on
+past ends at that reply, also once the run has settled.
 The end-of-timeline "Syncing messages..." status waits 2s instead of upstream's 400ms while the
 cached messages already show; "Loading messages..." for an empty thread keeps upstream's delay
 (marked in `ChatView.tsx`).
