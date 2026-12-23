@@ -7,7 +7,7 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-const MAX_BINDINGS = 4096;
+export const MAX_BINDINGS = 4096;
 
 interface Binding {
   readonly connectorId: string;

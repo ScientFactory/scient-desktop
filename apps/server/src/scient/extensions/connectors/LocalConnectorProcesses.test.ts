@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
+import { processExists } from "../../execution/LocalProcessTestSupport.ts";
 import { credentialSet } from "./ConnectorRedaction.ts";
 import {
   answeredByHost,
@@ -39,15 +40,21 @@ const SITE_SERVER = `
 import { readFileSync, appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const session = readFileSync(process.env.SESSION_FILE, "utf8");
+let initialized = false;
 appendFileSync(process.env.STARTS_FILE, "start\\n");
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line);
-  if (message.method === "initialize")
+  if (message.method === "initialize" && session === "refuse")
+    send({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "bad setup" } });
+  else if (message.method === "initialize")
     send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-11-25",
       capabilities: { tools: {} }, serverInfo: { name: "site", version: "1" } } });
+  else if (message.method === "notifications/initialized") initialized = true;
   else if (message.method === "ping")
-    send({ jsonrpc: "2.0", id: message.id, result: {} });
+    send({ jsonrpc: "2.0", id: message.id, result: { pid: process.pid } });
+  else if (message.method === "tools/call" && !initialized)
+    send({ jsonrpc: "2.0", id: message.id, error: { code: -32000, message: "missing initialized" } });
   else if (message.method === "notifications/cancelled")
     appendFileSync(process.env.WRITES_FILE, "cancel " + message.params.requestId + "\\n");
   else if (message.method === "tools/call" && message.params.name === "write") {
@@ -201,7 +208,19 @@ const setup = Effect.fn("setup")(function* (
       method: "tools/call",
       params: { name, arguments: {} },
     }).pipe(Effect.flatMap(readEvents));
-  return { host, call, callTool, post, sessionId, startWrite, writes, starts, events, restarted };
+  return {
+    root,
+    host,
+    call,
+    callTool,
+    post,
+    sessionId,
+    startWrite,
+    writes,
+    starts,
+    events,
+    restarted,
+  };
 });
 
 const layer = LocalDuplexProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
@@ -384,7 +403,9 @@ serve({ name: "hours", version: "1", tools: [{ name: "hours", description: "Hour
       yield* host.stop("con_site", "Site was removed.");
       expect((yield* readEvents(hanging))[0]).toMatchObject({
         id: 3,
-        error: { message: "Site was removed." },
+        error: {
+          message: expect.stringContaining("Site was removed. The call's outcome is unknown."),
+        },
       });
       expect(answeredByHost(hanging, "3")).toBe(true);
       expect(answeredByHost(hanging, "2")).toBe(false);
@@ -798,6 +819,49 @@ describe("local sessions across process stops", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.live("reports a refused replay without sending the write, then retries with fresh setup", () =>
+    Effect.gen(function* () {
+      const { root, host, startWrite, writes, events } = yield* setup(unused);
+      yield* host.stop("con_site", "Restarting.");
+      const set = (value: string) =>
+        Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, "session"), value));
+      yield* set("refuse");
+      const refused = yield* startWrite(2);
+      expect(yield* Effect.promise(() => refused.text())).toContain("bad setup");
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "failed", message: expect.stringContaining("bad setup") }),
+      );
+      expect(yield* writes).toEqual([]);
+      yield* set("fresh");
+      expect(textOf((yield* readEvents(yield* startWrite(3)))[0])).toBe("written");
+      expect(yield* writes).toEqual(["write"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("reaps both the original and restarted process on scope close", () =>
+    Effect.gen(function* () {
+      const pid = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { host, post, sessionId } = yield* setup(unused);
+          const ping = Effect.gen(function* () {
+            const [answer] = yield* readEvents(
+              yield* post(sessionId, { jsonrpc: "2.0", id: 2, method: "ping" }),
+            );
+            return (answer!.result as { pid: number }).pid;
+          });
+          const first = yield* ping;
+          expect(processExists(first)).toBe(true);
+          yield* host.stop("con_site", "Restarting.");
+          expect(processExists(first)).toBe(false);
+          const replacement = yield* ping;
+          expect(processExists(replacement)).toBe(true);
+          return replacement;
+        }),
+      );
+      expect(processExists(pid)).toBe(false);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.live("reopens an evicted session within the eight process limit", () =>
     Effect.gen(function* () {
       const { host, post, startWrite, starts } = yield* setup(unused);
@@ -879,6 +943,19 @@ describe("local sessions across process stops", () => {
         expect(textOf((yield* answers(yield* exchange("POST", id, call)))[0])).toBe("echoed");
         expect(host.running("con_gated")).toBe(1);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("also stops a program that rejects the initial handshake immediately", () =>
+    Effect.gen(function* () {
+      const { host, initialize, answers, open, failed } = yield* gated("pi", {
+        environment: { INIT_ERROR: "bad setup" },
+      });
+      yield* open("init-open");
+      const [answer] = yield* answers(yield* initialize);
+      expect(answer?.error).toMatchObject({ message: expect.stringContaining("bad setup") });
+      expect(yield* failed.pipe(Effect.timeout("2 seconds"))).toContain("bad setup");
+      expect(host.running("con_gated")).toBe(0);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.live("allows a late older protocol handshake and then calls the tool", () =>
