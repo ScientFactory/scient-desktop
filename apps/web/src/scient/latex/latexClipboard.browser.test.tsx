@@ -120,23 +120,31 @@ function after(editor: Editor, text: string) {
 /** Drags a command chip, the first unless told, to a position. */
 function drag(editor: Editor, to: number, index = 0) {
   selectCommand(editor, index);
-  const { view } = editor;
+  return dragSelection(editor.view, to);
+}
+
+async function dragSelection(view: EditorView, to: number) {
   const transfer = new DataTransfer();
   const event = (type: string, position: number, offset: number) => {
     const box = view.coordsAtPos(position);
-    view.dom.dispatchEvent(
-      new DragEvent(type, {
-        dataTransfer: transfer,
-        bubbles: true,
-        cancelable: true,
-        clientX: box.left + offset,
-        clientY: (box.top + box.bottom) / 2,
-      }),
-    );
+    return new DragEvent(type, {
+      dataTransfer: transfer,
+      bubbles: true,
+      cancelable: true,
+      clientX: box.left + offset,
+      clientY: (box.top + box.bottom) / 2,
+    });
   };
-  event("dragstart", view.state.selection.from, 2);
-  event("drop", to, -1);
-  event("dragend", to, -1);
+  view.dom.dispatchEvent(event("dragstart", view.state.selection.from, 2));
+  // Before a newly visible paragraph paints, Chromium can report its start
+  // for every caret. Check the event's actual pixel before sending a single drop.
+  const drop = await vi.waitFor(() => {
+    const target = event("drop", to, -1);
+    expect(view.posAtCoords({ left: target.clientX, top: target.clientY })?.pos).toBe(to);
+    return target;
+  });
+  view.dom.dispatchEvent(drop);
+  view.dom.dispatchEvent(new DragEvent("dragend", drop));
 }
 
 it("moves a locked note across words by cut and paste and by drag, both ways", async () => {
@@ -156,9 +164,9 @@ it("moves a locked note across words by cut and paste and by drag, both ways", a
     editor.commands.setTextSelection(after(editor, "One word end"));
     clipboard(editor, "paste", cut);
     await expect.poll(() => fixture.source).toBe(document(`One word end${note}.`));
-    drag(editor, after(editor, "One"));
+    await drag(editor, after(editor, "One"));
     await expect.poll(() => fixture.source).toBe(document(`One${note} word end.`));
-    drag(editor, after(editor, " word end"));
+    await drag(editor, after(editor, " word end"));
     await expect.poll(() => fixture.source).toBe(document(`One word end${note}.`));
     await fixture.close();
   }
@@ -169,7 +177,7 @@ it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async
   // A drag moves only the chip: the words it crosses keep their spelling, spaces and comments.
   for (const between of [String.raw`\textit{word}`, "two   words", "two % hidden\nwords"]) {
     const editor = await fixture.mount(`One\\todo{x} ${between} end.`, false, "todonotes");
-    drag(editor, after(editor, " end"));
+    await drag(editor, after(editor, " end"));
     await expect
       .poll(() => fixture.source)
       .toBe(document(`One ${between} end\\todo{x}.`, "todonotes"));
@@ -207,6 +215,35 @@ it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async
 });
 
 // Trusted pointer events: the synthetic drops above skip the pointer selection path.
+async function dragWithPointer(editor: Editor, to: number, offset: number) {
+  // Select first, as a click a moment before would. A click just before reads as a double.
+  selectCommand(editor);
+  const { view } = editor;
+  const chip = view.nodeDOM(editor.state.selection.from) as HTMLElement;
+  let previous: { left: number; top: number } | undefined;
+  const point = await vi.waitFor(() => {
+    const box = view.coordsAtPos(to);
+    const target = { left: box.right + offset, top: (box.top + box.bottom) / 2 };
+    const last = previous;
+    previous = target;
+    expect(target).toEqual(last);
+    expect(view.posAtCoords(target)?.pos).toBe(to);
+    return target;
+  });
+  const box = view.dom.getBoundingClientRect();
+  await userEvent.dragAndDrop(page.elementLocator(chip), page.elementLocator(view.dom), {
+    targetPosition: { x: point.left - box.left, y: point.top - box.top },
+  });
+}
+
+it("drags a margin note to a word in the next paragraph with the pointer", async () => {
+  await using fixture = clipboardFixture();
+  const note = String.raw`\marginpar{A}`;
+  const editor = await fixture.mount(`One ${note} word Zed.\n\nNext Yon.`);
+  await dragWithPointer(editor, after(editor, "Yon"), -1);
+  await expect.poll(() => fixture.source).toBe(document(`One  word Zed.\n\nNext Yon${note}.`));
+});
+
 it.each(
   [String.raw`\todo{x}`, String.raw`\marginpar{A}`, String.raw`\cite{a}`].flatMap((piece) => [
     { piece, layout: (text: string) => text },
@@ -218,24 +255,7 @@ it.each(
     await using fixture = clipboardFixture();
     const packages = "amsmath,hyperref,natbib,todonotes";
     const editor = await fixture.mount(layout(`One ${piece} word Zed.`), false, packages);
-    // Selected first, as a click a moment before would; a click just before reads as a double.
-    selectCommand(editor);
-    const chip = editor.view.nodeDOM(editor.state.selection.from) as HTMLElement;
-    // Just past the sentence's end, once the selected chip's layout has settled.
-    let settled = Number.NaN;
-    await expect
-      .poll(() => {
-        const right = editor.view.coordsAtPos(after(editor, "Zed.")).right;
-        const same = right === settled;
-        settled = right;
-        return same;
-      })
-      .toBe(true);
-    const drop = editor.view.coordsAtPos(after(editor, "Zed."));
-    const box = editor.view.dom.getBoundingClientRect();
-    await userEvent.dragAndDrop(page.elementLocator(chip), page.elementLocator(editor.view.dom), {
-      targetPosition: { x: drop.right - box.left + 6, y: (drop.top + drop.bottom) / 2 - box.top },
-    });
+    await dragWithPointer(editor, after(editor, "Zed."), 6);
     await expect
       .poll(() => fixture.source)
       .toBe(document(layout(`One  word Zed.${piece}`), packages));
@@ -345,7 +365,7 @@ it.each(PIECE_CASES)(
       ...["Zed", "Yon"].map((place) => async () => {
         await fixture.close();
         editor = await fixture.mount(body, false, packages);
-        drag(editor, after(editor, place), index);
+        await drag(editor, after(editor, place), index);
         if (await settle(`drag to ${place}`, movedTo(place)))
           await undoTo(`drag to ${place}`, original);
       }),
@@ -385,22 +405,7 @@ it("refuses, for cut and drag alike, a removal that would join a command to the 
   await fixture.close();
   editor = await fixture.mount(body, false, "todonotes");
   select(editor);
-  const { view } = editor;
-  const transfer = new DataTransfer();
-  const event = (type: string, position: number, offset: number) => {
-    const box = view.coordsAtPos(position);
-    view.dom.dispatchEvent(
-      new DragEvent(type, {
-        dataTransfer: transfer,
-        bubbles: true,
-        cancelable: true,
-        clientX: box.left + offset,
-        clientY: (box.top + box.bottom) / 2,
-      }),
-    );
-  };
-  event("dragstart", view.state.selection.from, 2);
-  event("drop", after(editor, " Zed"), -1);
+  await dragSelection(editor.view, after(editor, " Zed"));
   await expectRefused(editor);
   expect(fixture.edits).toBe(1);
 });
