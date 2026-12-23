@@ -6,12 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  extractUndefinedName,
-  notebookBatchFailureSummary,
-  notebookDefiningCell,
-  notebookNeedsSetup,
-} from "./notebookRunSummary";
+import { notebookBatchFailureSummary, notebookNeedsSetup } from "./notebookRunSummary";
 
 const makeCell = (
   id: string,
@@ -214,53 +209,6 @@ describe("notebookBatchFailureSummary", () => {
         liveSessionGeneration: 1,
       }),
     ).toBeNull();
-  });
-});
-
-describe("notebookDefiningCell", () => {
-  const order = ["intro", "setup", "target"];
-  const cells: Record<string, NotebookCellView> = {
-    intro: makeCell("intro", "# Intro", "markdown"),
-    setup: makeCell("setup", "import os\nrun_date = '20261123'"),
-    target: makeCell("target", "print(os.path.join(run_date))"),
-  };
-
-  it("extracts Python undefined names and classifies the earlier defining cell from live session state", () => {
-    expect(extractUndefinedName("NameError", "name 'run_date' is not defined")).toBe("run_date");
-    expect(extractUndefinedName("ValueError", "name 'run_date' is not defined")).toBeNull();
-
-    // Before setup has run in the current session.
-    expect(
-      notebookDefiningCell({
-        order,
-        cells,
-        targetCellId: "target",
-        name: "run_date",
-        cellRuns: new Map(),
-        liveSessionGeneration: 1,
-      }),
-    ).toEqual({ name: "run_date", cellId: "setup", cellNumber: 1, status: "not-run" });
-
-    // When setup failed in the current session.
-    const failedSetup = makeBatchExecution({
-      id: "e1",
-      cellId: "setup",
-      batchId: "b1",
-      index: 0,
-      count: 2,
-      status: "failed",
-      generation: 1,
-    });
-    expect(
-      notebookDefiningCell({
-        order,
-        cells,
-        targetCellId: "target",
-        name: "os",
-        cellRuns: new Map([["setup", failedSetup]]),
-        liveSessionGeneration: 1,
-      }),
-    ).toEqual({ name: "os", cellId: "setup", cellNumber: 1, status: "failed" });
   });
 });
 

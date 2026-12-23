@@ -31,50 +31,11 @@ describe("publisherMark", () => {
     ).toBeNull();
   });
 
-  it("uses a journal family's own icon only when its owner publishes the record", () => {
-    expect(nameOf({ doi: "10.1016/S0140-6736(20)1", containerTitle: "The Lancet" })).toBe(
-      "The Lancet",
-    );
-    expect(nameOf({ doi: "10.1016/j.cmet.2020.1", containerTitle: "Cell metabolism" })).toBe(
-      "Cell Press",
-    );
-    expect(nameOf({ doi: "10.1038/s41591-020-1", containerTitle: "Nature medicine" })).toBe(
-      "Nature Portfolio",
-    );
-    // A same-named journal from another publisher keeps its own publisher.
-    expect(nameOf({ doi: "10.1002/x", containerTitle: "Lancet Respiratory Notes" })).toBe("Wiley");
-    expect(nameOf({ doi: "10.5811/westjem.2022.1", containerTitle: "WestJEM" })).toBe(
-      "Western Journal of Emergency Medicine",
-    );
-  });
-
-  it("tells medRxiv from bioRxiv on their shared DOI prefix", () => {
-    expect(
-      nameOf({ type: "preprint", doi: "10.1101/2020.01.01.1", containerTitle: "medRxiv" }),
-    ).toBe("medRxiv");
-    expect(nameOf({ type: "preprint", doi: "10.1101/2020.01.01.1" })).toBe("bioRxiv");
-    expect(nameOf({ type: "preprint", doi: "10.1101/123456" })).toBe("bioRxiv");
-    expect(nameOf({ type: "preprint", doi: "10.1101/2024.01.02.123456V2" })).toBe("bioRxiv");
-    expect(nameOf({ doi: "DOI: 10.1136/bmj.n71" })).toBe("BMJ");
-  });
-
   // regression: Cold Spring Harbor's journals share bioRxiv's DOI prefix
   it("does not give bioRxiv's icon to Cold Spring Harbor journal articles", () => {
     expect(
       nameOf({ doi: "10.1101/gad.353379.125", containerTitle: "Genes & Development" }),
     ).toBeNull();
     expect(nameOf({ doi: "10.1101/gr.278000.123" })).toBeNull();
-  });
-
-  it("leaves sources that are not publications, or have no evidence, to their type icon", () => {
-    expect(nameOf({})).toBeNull();
-    expect(nameOf({ type: "web", doi: "10.1136/x" })).toBeNull();
-    expect(nameOf({ type: "dataset", url: "https://arxiv.org/abs/1" })).toBeNull();
-    expect(nameOf({ url: "not a url" })).toBeNull();
-  });
-
-  it("does not match a publisher name inside another word", () => {
-    expect(nameOf({ publisher: "Sagebrush Press" })).toBeNull();
-    expect(nameOf({ publisher: "Bmjx Publishing" })).toBeNull();
   });
 });

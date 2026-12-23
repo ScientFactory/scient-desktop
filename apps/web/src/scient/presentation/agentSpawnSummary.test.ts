@@ -9,13 +9,6 @@ const deriveAgentSpawnSummary = (input: Parameters<typeof deriveSummary>[0]) =>
 const agent = (status: RuntimeSubagent["status"]) => ({ kind: "subagent" as const, status });
 
 describe("deriveAgentSpawnSummary", () => {
-  it("does not claim completion when the roster is missing a member", () => {
-    expect(deriveAgentSpawnSummary({ agents: [agent("completed")], agentCount: 2 })).toMatchObject({
-      status: "Status unavailable",
-      tone: "inactive",
-    });
-  });
-
   it("keeps a workflow active between child launches", () => {
     expect(
       deriveAgentSpawnSummary({

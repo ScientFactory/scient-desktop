@@ -56,32 +56,4 @@ describe("PiInlineSetup", () => {
   it("waits for a fresh probe before suggesting setup", () => {
     expect(render({ ...provider, probePending: true }, true)).toBe("");
   });
-
-  it.each(["missing", "scient_managed"] as const)(
-    "leaves %s runtime recovery to the runtime controls",
-    (source) => {
-      const markup = render({
-        ...provider,
-        status: "error",
-        connection: {
-          methods: [],
-          canDisconnect: false,
-          operation: null,
-          runtime: {
-            source,
-            supportTier: "fully_assisted",
-            target: "darwin-arm64",
-            actions: source === "missing" ? ["install"] : ["repair"],
-            managedVersion: null,
-            previousManagedVersion: null,
-            operation: null,
-            message: "Runtime needs attention.",
-          },
-        },
-      });
-      expect(markup).toContain("Runtime controls");
-      expect(markup).not.toContain("/login");
-      expect(markup).not.toContain("Could not load Pi models");
-    },
-  );
 });

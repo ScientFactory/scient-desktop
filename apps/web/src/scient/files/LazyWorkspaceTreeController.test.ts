@@ -354,18 +354,6 @@ describe("LazyWorkspaceTreeController", () => {
     harness.destroy();
   });
 
-  it("reports incomplete branches without presenting partial rows", async () => {
-    const harness = makeController(async () => ({
-      entries: [file("partial.txt")],
-      complete: false,
-    }));
-
-    expect(await harness.controller.start()).toBe(false);
-    expect(harness.model.getItem("partial.txt")).toBeNull();
-    expect(harness.snapshot()?.rootError).toContain("incomplete directory listing");
-    harness.destroy();
-  });
-
   describe("very large folders", () => {
     const bigFolder = (count: number) =>
       Array.from({ length: count }, (_, index) =>

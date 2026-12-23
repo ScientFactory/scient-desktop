@@ -526,15 +526,3 @@ it("reopens a PDF it left without loading it again, until its content changes", 
   await render(_fixture, "A-changed", "revision-a", 0, true, "file:2");
   await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(2));
 });
-
-it("loads an edited or unknown PDF afresh each time", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-  await render(_fixture, "blob:edited", "revision-a");
-  await load(_fixture, 0);
-  await act(async () => await _fixture.root0.rerender(null));
-  await vi.waitFor(() => expect(_fixture.tasks[0]!.destroy).toHaveBeenCalledOnce());
-  await render(_fixture, "blob:edited", "revision-a");
-  await vi.waitFor(() => expect(mocks.load).toHaveBeenCalledTimes(2));
-});

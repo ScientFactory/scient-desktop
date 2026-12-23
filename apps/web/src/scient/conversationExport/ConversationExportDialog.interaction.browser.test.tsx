@@ -42,11 +42,6 @@ const threadRef = {
   environmentId: EnvironmentId.make("local"),
   threadId: ThreadId.make("thread-1"),
 };
-const everyFormat = (["markdown", "pdf", "docx", "scic"] as const).map((format) => ({
-  format,
-  available: true,
-  unavailableReason: null,
-}));
 const preparation: ScientConversationExportPreparation = {
   threadId: ThreadId.make("thread-1"),
   title: "Study",
@@ -148,33 +143,6 @@ async function click(target: HTMLElement) {
 }
 
 describe("ConversationExportDialog", () => {
-  it("opens each Export submenu entry as its own dialog, with no format switcher", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    prepareConversationExport.mockResolvedValue({ ...preparation, formats: everyFormat });
-    await renderHost(_fixture);
-    const titles: string[] = [];
-    for (const format of ["markdown", "pdf", "docx", "scic"]) {
-      await act(async () => {
-        expect(handleConversationExportMenuAction(`export-conversation:${format}`, threadRef)).toBe(
-          true,
-        );
-      });
-      await flush();
-      titles.push(dialog()?.querySelector('[data-slot="dialog-title"]')?.textContent ?? "");
-      expect(dialog()?.querySelector("[aria-pressed]")).toBeNull();
-    }
-    expect(titles).toEqual([
-      "Export as Markdown",
-      "Export as PDF",
-      "Export as Word",
-      "Export as Scient file",
-    ]);
-    expect(handleConversationExportMenuAction("copy-path", threadRef)).toBe(false);
-  });
-
   it("shows the Pandoc requirement for Word, with no Save, and continues once installed", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

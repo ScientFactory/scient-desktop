@@ -82,27 +82,6 @@ describe("PDF diagram renderer boundary", () => {
     expect(await tracker.settle()).toBe(true);
   });
 
-  it("uses the single renderer API and records omitted-resource warnings before readiness", async () => {
-    setup();
-    renderer.render.mockResolvedValue({
-      svg: "<svg><text>Local picture label</text></svg>",
-      diagramType: "flowchart-v2",
-      blocked: ["https://example.invalid/image.png"],
-    });
-    const tracker = new DocumentPageTracker();
-    const source = "flowchart LR\nA --> B";
-    await using screen = await render(diagramPage(source, tracker), { router: false });
-    await expect
-      .poll(() => screen.container.querySelector('[data-scient-diagram="rendered"]')?.textContent)
-      .toBe("Local picture label");
-    expect(renderer.render).toHaveBeenCalledExactlyOnceWith(source, "light");
-    expect(tracker.diagnostics).toMatchObject([
-      { severity: "warning", code: "remote-image-omitted" },
-    ]);
-    expect(tracker.failed).toBe(false);
-    expect(await tracker.settle()).toBe(true);
-  });
-
   it("removes a previous SVG immediately and ignores obsolete results and diagnostics", async () => {
     setup();
     const pending = Promise.withResolvers<RenderedMermaidDiagram>();

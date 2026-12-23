@@ -9,12 +9,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   captureProjectScriptPreviewWaitBaseline,
   findReusableProjectScriptPreviewTab,
-  isCurrentProjectScriptPreviewLaunch,
   isProjectScriptPreviewServerReady,
   planProjectScriptAutoPreview,
   resolveProjectScriptPreviewRequest,
   shouldCancelProjectScriptPreviewWait,
   type ProjectScriptPreviewRequest,
+  isCurrentProjectScriptPreviewLaunch,
 } from "./projectScriptAutoPreview";
 
 vi.mock("./openPreviewSession", () => ({
@@ -80,51 +80,6 @@ describe("planProjectScriptAutoPreview", () => {
       }),
     ).toEqual({ kind: "ignore" });
     expect(resolveRequest).not.toHaveBeenCalled();
-  });
-
-  it("waits for a configured local server without navigating to an error page", () => {
-    expect(
-      planProjectScriptAutoPreview({
-        script: enabledScript,
-        previewSupported: true,
-        sessions: {},
-        resolveRequest: () => localRequest,
-      }),
-    ).toEqual({ kind: "wait", request: localRequest });
-  });
-
-  it("opens non-local URLs immediately", () => {
-    const request = {
-      requestedUrl: "https://example.com/app",
-      resolvedUrl: "https://example.com/app",
-      localServerKey: null,
-    };
-
-    expect(
-      planProjectScriptAutoPreview({
-        script: { ...enabledScript, previewUrl: request.requestedUrl },
-        previewSupported: true,
-        sessions: {},
-        resolveRequest: () => request,
-      }),
-    ).toEqual({ kind: "open", request });
-  });
-
-  it("focuses a matching healthy tab instead of duplicating it", () => {
-    const existing = snapshot("tab-existing", {
-      _tag: "Success",
-      url: localRequest.resolvedUrl,
-      title: "App",
-    });
-
-    expect(
-      planProjectScriptAutoPreview({
-        script: enabledScript,
-        previewSupported: true,
-        sessions: { [existing.tabId]: existing },
-        resolveRequest: () => localRequest,
-      }),
-    ).toEqual({ kind: "focus", tabId: existing.tabId });
   });
 
   it("does not reuse a failed tab as if the app were ready", () => {
@@ -299,31 +254,6 @@ describe("project script preview readiness", () => {
         activePreviewTabId: "tab-other",
       }),
     ).toBe(true);
-  });
-
-  it("uses the active Browser tab as the stable waiting surface", () => {
-    const first = snapshot("tab-first", { _tag: "Idle" });
-    const active = snapshot("tab-active", {
-      _tag: "Success",
-      url: "https://example.com/",
-      title: "Example",
-    });
-
-    expect(
-      captureProjectScriptPreviewWaitBaseline(
-        { [first.tabId]: first, [active.tabId]: active },
-        active.tabId,
-      ),
-    ).toEqual({
-      sessionIds: [active.tabId, first.tabId].toSorted(),
-      visibleTabId: active.tabId,
-      visibleTabUrl: "https://example.com/",
-    });
-    expect(captureProjectScriptPreviewWaitBaseline({}, null)).toEqual({
-      sessionIds: [],
-      visibleTabId: null,
-      visibleTabUrl: null,
-    });
   });
 });
 

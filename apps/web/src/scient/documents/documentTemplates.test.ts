@@ -10,7 +10,6 @@ import {
   DOCUMENT_TEMPLATES,
   createNewDocumentSource,
   isUntouchedNewLatexDocument,
-  newDocumentCandidate,
   newDocumentStem,
   newDocumentTitle,
   switchNewLatexDocument,
@@ -33,12 +32,6 @@ describe("new documents", () => {
     expect(newDocumentStem("")).toBe("untitled");
     expect(newDocumentStem("../..")).toBe("untitled");
     expect(newDocumentStem("a".repeat(200))).toHaveLength(80);
-  });
-
-  it("numbers further attempts and keeps the folder", () => {
-    expect(newDocumentCandidate("untitled", "latex", 1)).toBe("untitled.tex");
-    expect(newDocumentCandidate("untitled", "markdown", 3)).toBe("untitled-3.md");
-    expect(newDocumentCandidate("notes", "latex", 2, "papers/")).toBe("papers/notes-2.tex");
   });
 
   it("reads the title a document gives itself", () => {

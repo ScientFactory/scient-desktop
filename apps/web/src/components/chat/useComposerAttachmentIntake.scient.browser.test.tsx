@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import {
   EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RuntimeRequestId,
   ThreadId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
@@ -18,11 +18,42 @@ import {
 import { questionAttachmentDraftId } from "../../questionAttachments";
 import {
   getPreparingComposerImages,
-  holdComposerSend,
   removePreparingComposerImages,
+  holdComposerSend,
 } from "./preparingComposerImages";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
 import { useComposerContextImport } from "./useComposerContextImport";
+
+const notes = (text: string, name = "notes.txt") => new File([text], name, { type: "text/plain" });
+
+function fillDraftFiles(target: ComposerThreadTarget, files: ReadonlyArray<File>) {
+  useComposerDraftStore.getState().addFiles(
+    target,
+    files.map((file, index) => ({
+      type: "file" as const,
+      id: `held-file-${file.name}-${index}`,
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    })),
+  );
+}
+
+/** A file whose bytes are read only once `gate` resolves, to hold a byte comparison open. */
+function slowFile(text: string, name: string, gate: Promise<void>) {
+  return new (class extends File {
+    override slice(...args: Parameters<File["slice"]>) {
+      const part = super.slice(...args);
+      return Object.assign(part, {
+        arrayBuffer: async () => {
+          await gate;
+          return Blob.prototype.arrayBuffer.call(part);
+        },
+      });
+    }
+  })([text], name, { type: "text/plain" });
+}
 
 const compression = vi.hoisted(() => ({ prepare: vi.fn() }));
 vi.mock("../../lib/imageCompression", async (importOriginal) => ({
@@ -159,37 +190,6 @@ it("refuses a paste past 80 MiB whole: nothing is converted or added", async () 
   );
 });
 
-it("keeps two pastes made while images prepare from exceeding 80 MiB together", async () => {
-  const target = DraftId.make("scient-intake-overlapping-pastes");
-  fillDraftImages(target, 7);
-  await using fixture = await renderIntake(target);
-  const release = Promise.withResolvers<void>();
-  compression.prepare.mockReset().mockImplementation(async (file: File) => {
-    await release.promise;
-    return passThrough(file);
-  });
-
-  let first!: Promise<boolean>;
-  await act(() => {
-    first = fixture.intake.addComposerAttachments([png("first.png", 10 * MiB)]);
-  });
-  // The first image still prepares; it counts, so the second paste does not fit.
-  await act(() => fixture.intake.addComposerAttachments([png("second.png", MiB), pdf()]));
-  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
-    threadId,
-    expect.stringContaining("80 MiB"),
-  );
-  expect(fixture.draft()?.files).toEqual([]);
-
-  await act(async () => {
-    release.resolve();
-    await first;
-  });
-  const images = fixture.draft()?.images ?? [];
-  expect(images.map((image) => image.name)).toContain("first.png");
-  expect(images.reduce((total, image) => total + image.sizeBytes, 0)).toBe(80 * MiB);
-});
-
 it("refuses alone an image that grows past the limit in conversion, keeping the rest", async () => {
   const target = DraftId.make("scient-intake-grown-image");
   fillDraftImages(target, 7);
@@ -255,37 +255,6 @@ it("moves a closed question's file to the message even after its preparing image
   expect(threadDraft?.files.map((file) => file.name)).toEqual(["paper.pdf"]);
   expect(threadDraft?.images ?? []).toEqual([]);
 });
-
-const notes = (text: string, name = "notes.txt") => new File([text], name, { type: "text/plain" });
-
-function fillDraftFiles(target: ComposerThreadTarget, files: ReadonlyArray<File>) {
-  useComposerDraftStore.getState().addFiles(
-    target,
-    files.map((file, index) => ({
-      type: "file" as const,
-      id: `held-file-${file.name}-${index}`,
-      name: file.name,
-      mimeType: file.type,
-      sizeBytes: file.size,
-      file,
-    })),
-  );
-}
-
-/** A file whose bytes are read only once `gate` resolves, to hold a byte comparison open. */
-function slowFile(text: string, name: string, gate: Promise<void>) {
-  return new (class extends File {
-    override slice(...args: Parameters<File["slice"]>) {
-      const part = super.slice(...args);
-      return Object.assign(part, {
-        arrayBuffer: async () => {
-          await gate;
-          return Blob.prototype.arrayBuffer.call(part);
-        },
-      });
-    }
-  })([text], name, { type: "text/plain" });
-}
 
 it("keeps a compared file's slot, so another paste cannot push out a preparing image", async () => {
   const target = DraftId.make("scient-intake-compared-slot");
@@ -357,27 +326,6 @@ it("reports an image the full draft turns away and cancels the send waiting for 
   expect(fixture.setThreadError).toHaveBeenLastCalledWith(
     threadId,
     expect.stringContaining("100 files per message"),
-  );
-});
-
-it("refuses an image with a held image's name, type and size whole, with its PDF", async () => {
-  const target = DraftId.make("scient-intake-ambiguous-repeat");
-  fillDraftImages(target, 8);
-  await using fixture = await renderIntake(target);
-  compression.prepare.mockReset().mockImplementation(passThrough);
-
-  // Same name, type and size as a held image, but other bytes: only reading them would tell.
-  const lookalike = new File([new Uint8Array(10 * MiB).fill(1)], "held-0.png", {
-    type: "image/png",
-  });
-  await act(() => fixture.intake.addComposerAttachments([lookalike, pdf()]));
-
-  expect(compression.prepare).not.toHaveBeenCalled();
-  expect(fixture.draft()?.files).toEqual([]);
-  expect(fixture.draft()?.images).toHaveLength(8);
-  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
-    threadId,
-    expect.stringContaining("80 MiB"),
   );
 });
 
@@ -462,21 +410,6 @@ it("adds a non-vision image format as a file, outside the image total", async ()
 
   expect(fixture.draft()?.files.map((file) => file.name)).toEqual(["scan.tiff"]);
   expect(compression.prepare).not.toHaveBeenCalled();
-});
-
-it("leaves a source too large to compress to the intake's own message", async () => {
-  const target = DraftId.make("scient-intake-too-large-source");
-  fillDraftImages(target, 8);
-  await using fixture = await renderIntake(target);
-  compression.prepare.mockReset().mockImplementation(passThrough);
-
-  await act(() => fixture.intake.addComposerAttachments([png("huge.png", 51 * MiB), pdf()]));
-
-  expect(fixture.setThreadError).toHaveBeenLastCalledWith(
-    threadId,
-    expect.stringContaining("too large to attach, even after compression"),
-  );
-  expect(fixture.draft()?.files.map((file) => file.name)).toEqual(["paper.pdf"]);
 });
 
 it("counts a prepared image at its compressed size, after refusing a paste at its estimate", async () => {

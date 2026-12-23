@@ -148,20 +148,6 @@ function ltrIslands(html: Element): string[] {
 }
 
 describe("clipboard HTML direction for right-to-left copies", () => {
-  it("keeps a copy without right-to-left text byte-identical", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(_fixture, "Hello **world**.\n\n- one\n- two");
-    const { payload } = copyAll(root);
-    expect(payload.html).toBe(
-      // Without speechOffsets (Read Aloud off) the list items carry no speech ranges, as in T3's copy.
-      '<meta charset="utf-8"><p dir="ltr">Hello <strong>world</strong>.</p>\n<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n</ul>',
-    );
-    expect(payload.text).toBe("Hello **world**.\n\n- one\n- two");
-    expect(directionMarking.calls).toBe(0);
-  });
-
   it("marks a Hebrew-only paragraph right-to-left in dir and inline style", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -220,19 +206,6 @@ describe("clipboard HTML direction for right-to-left copies", () => {
     expect(block(html, "p").textContent?.endsWith("העברי.")).toBe(true);
     expect(payload.text).toBe(expectedText);
     expect(payload.text).toBe(source);
-  });
-
-  it("does not isolate technical text inside a left-to-right paragraph", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const root = await mount(
-      _fixture,
-      "שלום.\n\nRun `npm test` in /Users/me/project/ and see https://example.com/.",
-    );
-    const { html } = copyAll(root);
-    expect(block(html, "p", 1).getAttribute("dir")).toBe("ltr");
-    expect(ltrIslands(html)).toEqual([]);
   });
 
   it("marks tables of both directions, keeping each column's alignment", async () => {

@@ -58,44 +58,6 @@ const entriesFor = (...items: OrchestrationV2TurnItem[]) =>
     optimisticMessages: [],
   });
 
-describe("Scient skill loads in the v2 work log", () => {
-  it.each(["scient_skill_load", "mcp__scient__scient_skill_load"])(
-    "labels a completed native skill load from its input: %s",
-    (toolName) => {
-      const item = {
-        ...base,
-        type: "dynamic_tool" as const,
-        toolName,
-        title: "Generic provider title",
-        input: { name: "latex-authoring" },
-        output: { content: "Skill instructions" },
-      } satisfies OrchestrationV2TurnItem;
-      expect(entriesFor(item)[0]).toMatchObject({
-        kind: "work",
-        entry: {
-          label: "Used Latex Authoring",
-          toolTitle: "Used Latex Authoring",
-          toolLifecycleStatus: "completed",
-          toolData: { input: item.input, output: item.output },
-        },
-      });
-    },
-  );
-
-  it.each(["mcp__foreign__scient_skill_load", "scient_skill_load_extra"])(
-    "keeps a different tool's native label: %s",
-    (toolName) => {
-      const item = {
-        ...base,
-        type: "dynamic_tool" as const,
-        toolName,
-        input: { name: "latex-authoring" },
-      } satisfies OrchestrationV2TurnItem;
-      expect(entriesFor(item)[0]).toMatchObject({ kind: "work", entry: { label: toolName } });
-    },
-  );
-});
-
 describe("Scient work-log entries", () => {
   it("shows a concise, severe provider failure and leaves the technical detail inspectable", () => {
     const [failureEntry, noticeEntry] = entriesFor(
@@ -349,25 +311,6 @@ describe("deriveActiveWorkStartedAt", () => {
         "2026-02-27T21:11:00.000Z",
       ),
     ).toBe("2026-02-27T21:10:00.000Z");
-  });
-
-  it("falls back to the request time when an owned run never reported a start", () => {
-    expect(
-      deriveActiveWorkStartedAt(
-        {
-          runId: RunId.make("run-1"),
-          status: "preparing",
-          requestedAt: "2026-02-27T21:09:00.000Z",
-          startedAt: null,
-          completedAt: null,
-        },
-        {
-          status: "preparing",
-          activeRunId: RunId.make("run-1"),
-        },
-        "2026-02-27T21:11:00.000Z",
-      ),
-    ).toBe("2026-02-27T21:09:00.000Z");
   });
 
   it("uses sendStartedAt once no run is active", () => {

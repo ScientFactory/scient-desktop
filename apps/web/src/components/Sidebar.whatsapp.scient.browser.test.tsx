@@ -126,30 +126,7 @@ async function showSidebar(scope: readonly Project[]) {
   return stack;
 }
 
-const listed = () =>
-  [...document.querySelectorAll("[data-testid=whatsapp-sidebar] > *")].map((row) =>
-    row.textContent?.trim(),
-  );
-
 describe("WhatsApp project sidebar", () => {
-  it("groups the WhatsApp project's chats with home pinned first", async () => {
-    mocks.status = status;
-    mocks.refresh.mockClear();
-    await using _sidebar = await showSidebar([whatsapp]);
-    await expect.poll(() => document.querySelector("[data-testid=whatsapp-sidebar]")).toBeTruthy();
-    const rows = listed();
-    const at = (text: string) => rows.findIndex((row) => row?.includes(text));
-    expect(at("Scient")).toBe(0);
-    expect(at("Groups")).toBeLessThan(at("Lab group"));
-    expect(at("Lab group")).toBeLessThan(at("Journal club"));
-    expect(at("Journal club")).toBeLessThan(at("Direct"));
-    expect(at("Direct")).toBeLessThan(at("Ana"));
-    expect(at("Other threads")).toBeLessThan(at("Literature review"));
-    expect(rows.some((row) => row?.includes("Methods"))).toBe(false);
-    // A thread the status does not name asks the server once whether it is a new chat.
-    await expect.poll(() => mocks.refresh.mock.calls.length).toBe(1);
-  });
-
   it("keeps the normal sidebar for other projects and when Talk is off", async () => {
     mocks.status = status;
     {

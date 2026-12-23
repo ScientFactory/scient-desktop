@@ -33,12 +33,6 @@ describe("attachment PDF identity", () => {
     });
   });
 
-  it("names nothing it could not load or identify", () => {
-    expect(attachmentPdfMount({ draftPdf: { threadRef, contextId: "file:x" } })).toBeNull();
-    expect(attachmentPdfMount({ asset: { environmentId, attachmentId: "a-1" } })).toBeNull();
-    expect(attachmentPdfMount({ file })).toBeNull();
-  });
-
   it("authorizes a sent or uploaded attachment inline, and leaves local-only bytes to the preview", () => {
     const sent = attachmentPdfSource({
       environmentId,

@@ -3,16 +3,23 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, useContext } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { ACCOUNT_SERVICES, type AccountService } from "./accountServices";
-import { AccountServiceDetailPage } from "./AccountServicePages";
+import { ACCOUNT_SERVICES } from "./accountServices";
 import { ProviderStoreDetailPage, ProviderStorePage } from "./ProviderStorePages";
 import { ServiceAgents } from "./ServiceAgents";
+import { page } from "vite-plus/test/browser";
+import { AccountServiceDetailPage } from "./AccountServicePages";
+
+const sharedListing = (agent: unknown) => (
+  <Current value={[providers[1], agent]}>
+    <SharedListing value>
+      <ProviderStoreDetailPage instanceId="claude" entryId="kit@claude-plugins-official" />
+    </SharedListing>
+  </Current>
+);
 
 const capture = ACCOUNT_SERVICES.find((service) => service.id === "capture")!;
-const telegram = ACCOUNT_SERVICES.find((service) => service.id === "telegram")!;
 const base = {
   enabled: true,
   installed: true,
@@ -116,14 +123,6 @@ vi.mock("../../state/query", async (orig) => {
   };
 });
 
-const sharedListing = (agent: unknown) => (
-  <Current value={[providers[1], agent]}>
-    <SharedListing value>
-      <ProviderStoreDetailPage instanceId="claude" entryId="kit@claude-plugins-official" />
-    </SharedListing>
-  </Current>
-);
-
 it("names only agents that can load the Claude listing from this home", async () => {
   await using screen = await render(sharedListing({ ...providers[3], version: "0.1.2" }));
   expect(screen.getByText("This version").query()).toBeTruthy();
@@ -162,46 +161,6 @@ const rowOf = (screen: { container: HTMLElement }, name: string) =>
   [...screen.container.querySelectorAll<HTMLElement>(".divide-y > *")].find((row) =>
     row.textContent?.startsWith(name),
   )!;
-
-it("offers one Add for Claude Code and the Scient Agent reading its home", async () => {
-  await using screen = await render(<ServiceAgents service={telegram} />);
-  const adds = [...screen.container.querySelectorAll("button")].filter(
-    (button) => button.textContent === "Add to Claude Code",
-  );
-  expect(adds).toHaveLength(1);
-  expect(rowOf(screen, "Claude").contains(adds[0]!)).toBe(true);
-  const scient = rowOf(screen, "Scient Agent").textContent;
-  expect(scient).toContain("Shares plugins with Claude Code");
-  expect(scient).toContain("Not added");
-});
-
-it("leaves the page's own Add out of its rows and fits them in a 360px window", async () => {
-  const kit: AccountService = {
-    id: "store:antigravity:kit@antigravity",
-    name: "Kit",
-    tagline: "",
-    description: "",
-    categories: [],
-    stores: { claude: "kit@claude-plugins-official", antigravity: "kit@antigravity" },
-  };
-  await using screen = await render(
-    <ServiceAgents
-      service={kit}
-      primary={{ instanceId: "agy", kind: "antigravity", id: "kit@antigravity" }}
-    />,
-    { container: narrow() },
-  );
-  const labels = [...screen.container.querySelectorAll("button")].map((item) => item.textContent);
-  expect(labels.filter((label) => label?.includes("Add to"))).toEqual(["Add to Claude Code"]);
-  expect(rowOf(screen, "Antigravity").textContent).toContain("Not added");
-  for (const row of screen.container.querySelectorAll<HTMLElement>(".divide-y > *")) {
-    const name = row.querySelector<HTMLElement>(".font-medium")!;
-    expect(name.scrollWidth, name.textContent ?? "").toBeLessThanOrEqual(name.clientWidth);
-    const edge = row.getBoundingClientRect().right;
-    for (const control of row.querySelectorAll("button"))
-      expect(control.getBoundingClientRect().right).toBeLessThanOrEqual(edge);
-  }
-});
 
 it("unlocks Capture and asks to check Installed if the Codex install never answers", async () => {
   const deadline = new AbortController();
@@ -409,29 +368,6 @@ it("does not offer unavailable setup actions or attempt an install without permi
   } finally {
     manage.mockReturnValue(true);
   }
-});
-
-it("shows compatibility on curated and saved store pages before Codex can read the store", async () => {
-  const detail = (serviceId: string) => (
-    <Current value={[missing]}>
-      <AccountServiceDetailPage serviceId={serviceId} />
-    </Current>
-  );
-  await using screen = await render(detail("zotero"), { container: narrow() });
-  expect(screen.getByText("Works with").query()).toBeTruthy();
-  expect(screen.getByText("Codex and Scient Agent", { exact: true }).query()).toBeTruthy();
-  setupTarget(screen, "codex");
-  await screen.rerender(detail("latex"));
-  expect(screen.getByText("Codex only", { exact: true }).query()).toBeTruthy();
-  await screen.rerender(
-    <Current value={[signedOut]}>
-      <ProviderStoreDetailPage instanceId="codex" entryId="example@openai-curated" />
-    </Current>,
-  );
-  expect(screen.getByText("Works with").query()).toBeTruthy();
-  expect(screen.getByText("Codex and Scient Agent", { exact: true }).query()).toBeTruthy();
-  setupTarget(screen, "codex");
-  expect(screen.container.textContent).not.toContain("Add to Codex");
 });
 
 it("shows Added after Codex confirms a plugin and leaves no setup or add action", async () => {

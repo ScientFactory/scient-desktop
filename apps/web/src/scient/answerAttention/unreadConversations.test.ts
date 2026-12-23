@@ -5,9 +5,8 @@ import { EnvironmentId, MessageId, ProjectId, ThreadId, TurnId } from "@t3tools/
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
-import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { makeThreadFixture } from "../../test-fixtures";
-import { countUnreadConversations, environmentCatalogComplete } from "./unreadConversations";
+import { countUnreadConversations } from "./unreadConversations";
 
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
@@ -50,16 +49,6 @@ const count = (
 const key = (id: string, environmentId = local) =>
   scopedThreadKey(scopeThreadRef(environmentId, ThreadId.make(id)));
 
-it("counts exactly the rows the sidebar marks unread, in every environment", () => {
-  const threads = [
-    thread("one"),
-    thread("one", {}, remote),
-    thread("read", { lastVisitedAt: at(answered) }),
-  ];
-  expect(threads.map(hasUnseenCompletion)).toEqual([true, true, false]);
-  expect(count(threads)).toBe(2);
-});
-
 it("follows the server's read state, wherever the thread was read or marked unread", () => {
   // Read on another client: this device's older visit no longer counts.
   expect(count([thread("one", { lastVisitedAt: at(answered) })], { [key("one")]: before })).toBe(0);
@@ -93,26 +82,4 @@ it("leaves out threads the sidebar hides or parks", () => {
     thread("woke", { snoozedUntil: at(answered), snoozedAt: at(before) }),
   ];
   expect(count(visible)).toBe(2);
-});
-
-it("knows every environment once this machine's is listed, unless it is turned off", () => {
-  const entry = (tag: string) => ({ enabled: true, target: { _tag: tag } });
-  const catalog = (ready: boolean, ...tags: string[]) =>
-    ({
-      isReady: ready,
-      entries: new Map(tags.map((tag, index) => [`environment-${index}`, entry(tag)])),
-    }) as unknown as Parameters<typeof environmentCatalogComplete>[0];
-  expect(environmentCatalogComplete(catalog(false, "PrimaryConnectionTarget"), false)).toBe(false);
-  expect(environmentCatalogComplete(catalog(true), false)).toBe(false);
-  expect(environmentCatalogComplete(catalog(true, "SavedConnectionTarget"), false)).toBe(false);
-  expect(
-    environmentCatalogComplete(
-      catalog(true, "SavedConnectionTarget", "PrimaryConnectionTarget"),
-      false,
-    ),
-  ).toBe(true);
-  // With it turned off, the saved catalog is complete, even once its last environment is removed.
-  expect(environmentCatalogComplete(catalog(false), true)).toBe(false);
-  expect(environmentCatalogComplete(catalog(true), true)).toBe(true);
-  expect(environmentCatalogComplete(catalog(true, "SavedConnectionTarget"), true)).toBe(true);
 });

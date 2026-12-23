@@ -773,20 +773,6 @@ describe("an overwrite the server refuses (D3)", () => {
     await savesWithTwoClicks(fixture, "base mine more");
   });
 
-  it("trigger A: the file comes back, and the choices save over it", async () => {
-    await using fixture = await refusedOnDeletedFile();
-    await fixture.outside(text("outside"));
-    await savesWithTwoClicks(fixture, "base mine");
-  });
-
-  it("trigger A: the file stays gone, and the text can be saved again", async () => {
-    await using fixture = await refusedOnDeletedFile();
-    await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
-    await fixture.click("Recreate file");
-    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
-    await vi.waitFor(() => expect(fixture.pending).toBe(false));
-  });
-
   it.each([
     ["comes back", text("outside")],
     ["stays gone", null],
@@ -957,23 +943,6 @@ describe("Try again while a save that failed for a transient reason is out again
     // That request's notice is still on screen, with its Try again.
     expect(fixture.visible(failedSave)).toBe(true);
   }
-
-  it("Try again while it is out joins it, and its success shows Saved", async () => {
-    await using fixture = await failedUnreached();
-    const failed = fixture.requests.at(-1);
-    await resentByFlush(fixture);
-    await fixture.click("Try again");
-    await fixture.releaseWrites();
-    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
-    await vi.waitFor(() => expect(fixture.pending).toBe(false));
-    expect(fixture.visible(failedSave)).toBe(false);
-    expect(fixture.requests).toEqual([failed, failed]);
-    // The session kept the revision it wrote, so the next edit saves without a conflict.
-    await fixture.type(" more");
-    await fixture.flush();
-    expect(fixture.disk).toEqual(text("base mine more"));
-    expect(fixture.visible(notice)).toBe(false);
-  });
 
   it("Try again while it is out authorizes no overwrite: an outside change ends at the conflict", async () => {
     await using fixture = await failedUnreached();

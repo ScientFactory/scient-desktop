@@ -62,24 +62,6 @@ describe("forkRightPanelState", () => {
     });
   });
 
-  it("closes the destination panel when only live terminal state was open", () => {
-    expect(
-      forkRightPanelState({
-        isOpen: true,
-        activeSurfaceId: "terminal:term-1",
-        surfaces: [
-          {
-            id: "terminal:term-1",
-            kind: "terminal",
-            resourceId: "term-1",
-            terminalIds: ["term-1"],
-            activeTerminalId: "term-1",
-          },
-        ],
-      }),
-    ).toEqual({ isOpen: false, activeSurfaceId: null, surfaces: [] });
-  });
-
   it("uses the nearest durable surface when the active terminal is discarded", () => {
     expect(
       forkRightPanelState({

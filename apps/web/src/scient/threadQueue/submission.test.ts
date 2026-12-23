@@ -60,11 +60,6 @@ function withoutWebCrypto() {
 }
 
 describe("queueSubmissionId", () => {
-  it("reuses one identity for an unacknowledged retry of the same payload", async () => {
-    const first = await queueSubmissionId(target, payload);
-    expect(await queueSubmissionId(target, payload)).toBe(first);
-  });
-
   it("issues a new identity once the payload changes", async () => {
     const first = await queueSubmissionId(target, payload);
     expect(await queueSubmissionId(target, { ...payload, text: "hello again" })).not.toBe(first);

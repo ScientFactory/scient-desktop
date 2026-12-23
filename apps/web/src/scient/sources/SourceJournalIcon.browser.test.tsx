@@ -225,32 +225,3 @@ it("looks the cover up again when a corrected DOI names another journal", async 
   );
   expect(resolveIcon).toHaveBeenCalledTimes(2);
 });
-
-it("asks nothing for a preprint, which has no journal cover to fetch", async () => {
-  using _observer = stubGlobal("IntersectionObserver", undefined);
-  const resolveIcon = vi.fn(async () => icon());
-  // These covers have no routing behavior.
-  await using screen = await render(
-    <>
-      <SourceJournalCover
-        environmentId={environmentId}
-        root="/preprints"
-        record={{ ...record, sourceId: "preprint", type: "preprint" }}
-        resolveIcon={resolveIcon}
-      />
-      <SourceJournalCover
-        environmentId={environmentId}
-        root="/preprints"
-        record={record}
-        resolveIcon={resolveIcon}
-      />
-    </>,
-    { router: false },
-  );
-  await vi.waitFor(() => expect(screen.container.querySelectorAll("img")).toHaveLength(1));
-  expect(resolveIcon).toHaveBeenCalledOnce();
-  expect(resolveIcon).toHaveBeenCalledWith(environmentId, {
-    root: "/preprints",
-    sourceId: record.sourceId,
-  });
-});

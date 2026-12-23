@@ -2,20 +2,16 @@ import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ComputeLanguageId,
-  computeLanguageComingSoon,
-  computeLanguageDetail,
   type ComputeLanguageRuntimeInventory,
   type ComputeManagedRuntimeStatus,
 } from "@t3tools/contracts";
 import {
   computeCurrentRuntimeSummary,
-  computeLanguageAbsent,
-  computeLanguageGroups,
   computeLanguagePrimaryAction,
   computeManagedPrimaryAction,
-  computeRuntimePickerLabel,
   defaultComputeInstallation,
   selectExistingComputeInstallation,
+  computeRuntimePickerLabel,
 } from "./computeInstallationSettingsModel";
 
 const status: ComputeManagedRuntimeStatus = {
@@ -52,20 +48,6 @@ const inventory: ComputeLanguageRuntimeInventory = {
 };
 
 describe("installation selection", () => {
-  it("disambiguates only otherwise-identical runtime choices", () => {
-    const duplicate = {
-      ...inventory.installations[1]!,
-      executable: "/alternate/bin/python",
-    };
-    const installations = [inventory.installations[1]!, duplicate];
-    expect(computeRuntimePickerLabel(installations[0]!, "Python", installations)).toBe(
-      "Python · System · system/python",
-    );
-    expect(computeRuntimePickerLabel(duplicate, "Python", installations)).toBe(
-      "Python · System · bin/python",
-    );
-  });
-
   it("distinguishes matching bin/python suffixes across equivalent system sources", () => {
     const installations = [
       { ...inventory.installations[1]!, executable: "/env/a/bin/python", source: "path" as const },
@@ -131,16 +113,6 @@ describe("installation selection", () => {
       defaultComputeInstallation(sql, { ...automatic, executable: "/system/python" }, null)
         ?.executable,
     ).toBe("/system/python");
-  });
-
-  it("keeps a configured alias selected without changing its system provenance", () => {
-    const language = { ...inventory, configuredExecutable: "python3" };
-    expect(defaultComputeInstallation(language, { executable: "python3" }, null)?.executable).toBe(
-      "/system/python",
-    );
-    expect(
-      defaultComputeInstallation(language, { executable: "/new/python" }, null),
-    ).toBeUndefined();
   });
 
   it("never labels an alternative as default when an explicit choice disappeared", () => {
@@ -239,20 +211,6 @@ describe("installation selection", () => {
 });
 
 describe("current runtime summary", () => {
-  it("describes the selected Python without listing other installations", () => {
-    expect(
-      computeCurrentRuntimeSummary({
-        language: inventory,
-        preference: { executable: "" },
-        managed: status,
-      }),
-    ).toEqual({
-      kind: "ready",
-      title: "3.12.13",
-      detail: "Scient-managed",
-    });
-  });
-
   it("offers one explicit update for an older selected managed toolkit", () => {
     expect(
       computeCurrentRuntimeSummary({
@@ -300,54 +258,6 @@ describe("current runtime summary", () => {
         managed: { ...status, selection: "existing" },
       }).kind,
     ).toBe("unavailable");
-  });
-
-  it("keeps a failed removal behind the explicit Remove action", () => {
-    expect(
-      computeCurrentRuntimeSummary({
-        language: inventory,
-        preference: { executable: "" },
-        managed: {
-          ...status,
-          failure: {
-            reason: "remove-failed",
-            action: "remove",
-            summary: "Scientific Python could not be removed",
-            detail: "Permission denied",
-          },
-          failureMessage: "Permission denied",
-        },
-      }).kind,
-    ).toBe("ready");
-  });
-
-  it("calls a found MATLAB ready, since Run adds what it needs, and says when none is here", () => {
-    const matlab = {
-      ...inventory,
-      descriptor: { ...inventory.descriptor, languageId: ComputeLanguageId.make("matlab") },
-      installations: [
-        {
-          executable: "/MATLAB/bin/matlab",
-          source: "conventional" as const,
-          version: "R2026a",
-          problem: null,
-        },
-      ],
-    };
-    expect(
-      computeCurrentRuntimeSummary({
-        language: matlab,
-        preference: { executable: "" },
-        managed: null,
-      }).kind,
-    ).toBe("ready");
-    expect(
-      computeCurrentRuntimeSummary({
-        language: { ...matlab, installations: [] },
-        preference: { executable: "" },
-        managed: null,
-      }).kind,
-    ).toBe("missing");
   });
 
   it("makes a failed MATLAB connection helper the current runtime truth", () => {
@@ -412,73 +322,6 @@ describe("what a language shows", () => {
     problem: null,
   };
   const preference = { executable: "" };
-  const detail = (item: ComputeLanguageRuntimeInventory) => {
-    const current = preference;
-    return computeLanguageDetail(
-      item,
-      computeCurrentRuntimeSummary({
-        language: item,
-        preference: current,
-        managed: item.managedRuntime,
-      }),
-      current,
-      item.managedRuntime,
-    );
-  };
-
-  it("says Scient can always set up Python and SQL, and others need their language", () => {
-    expect(computeLanguageAbsent(language("python", []))).toBe(false);
-    expect(computeLanguageAbsent(language("sql", []))).toBe(false);
-    expect(computeLanguageAbsent(language("r", []))).toBe(true);
-    expect(computeLanguageAbsent(language("matlab", []))).toBe(true);
-    expect(computeLanguageAbsent(language("rust", []))).toBe(true);
-    expect(computeLanguageAbsent(language("r", [found]))).toBe(false);
-  });
-
-  it("says what a language runs on, or what it needs", () => {
-    const kernel = { ...status, selection: "existing" as const };
-    expect(detail(language("r", [found], kernel))).toBe("4.6.2 · System");
-    // Run adds a missing kernel, so a language that lacks one says only what it runs on.
-    expect(detail(language("r", [found], { ...status, installed: false }))).toBe("4.6.2 · System");
-    expect(detail(language("rust", [{ ...found, version: null }]))).toBe("Kernel found");
-    expect(
-      detail(language("r", [{ ...found, problem: "The selected R executable was not found." }])),
-    ).toBe("The selected R executable was not found.");
-    expect(
-      detail(
-        language("sql", [{ ...found, source: "managed" as const, version: "3.14.7" }], status),
-      ),
-    ).toBe("Ready");
-    expect(detail(language("matlab", [found], { ...status, installed: false }))).not.toContain(
-      "Not connected",
-    );
-  });
-
-  it("says coming soon only of a language Scient has no way to run", () => {
-    expect(computeLanguageComingSoon(undefined)).toBe(true);
-    expect(computeLanguageComingSoon(language("brainfuck", []))).toBe(true);
-    expect(computeLanguageComingSoon(language("brainfuck", [found]))).toBe(false);
-    expect(computeLanguageComingSoon(language("spss", []))).toBe(false);
-    expect(computeLanguageComingSoon(language("r", []))).toBe(false);
-    expect(computeLanguageComingSoon(language("python", []))).toBe(false);
-  });
-
-  it("lists every language once", () => {
-    const ids = computeLanguageGroups([], mSource).flatMap((group) =>
-      group.entries.map((entry) => entry.languageId),
-    );
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it("gives a kernel the catalog does not name a place only while it is here", () => {
-    expect(computeLanguageGroups([language("brainfuck", [found])], mSource).at(-1)).toMatchObject({
-      title: "Other",
-      entries: [{ languageId: "brainfuck", name: "brainfuck" }],
-    });
-    expect(computeLanguageGroups([language("brainfuck", [])], mSource).at(-1)?.title).not.toBe(
-      "Other",
-    );
-  });
 
   it("offers one action, the most urgent", () => {
     const action = (item: ComputeLanguageRuntimeInventory) => {

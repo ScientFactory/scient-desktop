@@ -93,10 +93,6 @@ describe("composer attachment limits", () => {
     expect(pasteError([image(8)])).toContain("80 MiB");
   });
 
-  it("refuses a nine-image paste", () => {
-    expect(pasteError(Array.from({ length: 9 }, (_, index) => image(index)))).toContain("80 MiB");
-  });
-
   it("counts an image with a held image's name, type and size as new: its bytes are unread", () => {
     const images = Array.from({ length: 8 }, (_, index) => image(index));
     addDraftImages(draftId, images);

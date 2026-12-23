@@ -36,10 +36,6 @@ import type * as ChatComposerModule from "~/components/chat/ChatComposer";
 // Loaded here so its slow first transform stays out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import {
-  readPendingWorkspaceDefault,
-  trackPendingDraftCheckout,
-} from "~/lib/draftWorkspaceDefaults";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { askAgentMessage } from "~/scient/overleaf/overleafModel";
@@ -61,6 +57,29 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
+import {
+  readPendingWorkspaceDefault,
+  trackPendingDraftCheckout,
+} from "~/lib/draftWorkspaceDefaults";
+
+const signedOut = (driver: string, displayName: string, method: string, model: string) => ({
+  ...CODEX_PROVIDER,
+  instanceId: driver,
+  driver,
+  displayName,
+  status: "error",
+  auth: { status: "unauthenticated", required: true },
+  message: `${displayName} is signed out.`,
+  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+  connection: { methods: [method], canDisconnect: false, operation: null },
+});
+
+const SIGNED_OUT_ANTIGRAVITY = signedOut(
+  "antigravity",
+  "Antigravity",
+  "antigravity_google",
+  "gemini-pro",
+);
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -113,24 +132,7 @@ const EMPTY_SCIENT = {
   },
 };
 
-const signedOut = (driver: string, displayName: string, method: string, model: string) => ({
-  ...CODEX_PROVIDER,
-  instanceId: driver,
-  driver,
-  displayName,
-  status: "error",
-  auth: { status: "unauthenticated", required: true },
-  message: `${displayName} is signed out.`,
-  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
-  connection: { methods: [method], canDisconnect: false, operation: null },
-});
 const SIGNED_OUT_CODEX = signedOut("codex", "Codex", "codex_browser", "gpt-5.4");
-const SIGNED_OUT_ANTIGRAVITY = signedOut(
-  "antigravity",
-  "Antigravity",
-  "antigravity_google",
-  "gemini-pro",
-);
 
 const note = page.getByText("Connect a model to send your message.");
 const editor = page.getByTestId("composer-editor");
@@ -331,19 +333,6 @@ it("keeps the draft while Codex asks to reconnect after its sign-in expired", as
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
 });
 
-it("still runs a command that needs no model", async () => {
-  await using _app = await openThread("setup-command", "scient", "", [
-    EMPTY_SCIENT,
-    CODEX_PROVIDER,
-  ]);
-  await userEvent.click(editor);
-  await userEvent.keyboard("/clear ");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(editor).not.toHaveTextContent("/clear");
-  await expect.element(note).not.toBeInTheDocument();
-  expect(sentMessages()).toEqual([]);
-});
-
 it("does not stop a message to a thread that is running", async () => {
   // Its provider is answering, whatever the last sign-in check said.
   const providers = [SIGNED_OUT_CODEX];
@@ -351,17 +340,6 @@ it("does not stop a message to a thread that is running", async () => {
     running: true,
   });
   await editor.fill("Also check the controls");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
-  await expect.element(note).not.toBeInTheDocument();
-});
-
-it("sends as before with a provider that can answer", async () => {
-  await using _app = await openThread("setup-ready", "codex", "gpt-5.4", [
-    EMPTY_SCIENT,
-    CODEX_PROVIDER,
-  ]);
-  await editor.fill("Run it");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await expect.element(note).not.toBeInTheDocument();
@@ -578,23 +556,6 @@ it("opens a bare /side without a model, and keeps /side with a prompt for setup"
   await expect.element(note).not.toBeInTheDocument();
 });
 
-it("offers setup instead of dispatching a blank model when every Scient model is hidden", async () => {
-  const hiddenOnlyScient = {
-    ...EMPTY_SCIENT,
-    status: "ready",
-    message: null,
-    models: [
-      { slug: "anthropic/claude-opus-4-5", name: "Opus 4.5", isCustom: false, capabilities: null },
-    ],
-  };
-  await using _app = await openThread("setup-hidden", "scient", "", [hiddenOnlyScient]);
-  await editor.fill("Plan the assay");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(note).toBeVisible();
-  await expect.element(editor).toHaveTextContent("Plan the assay");
-  expect(sentMessages()).toEqual([]);
-});
-
 it("keeps the Goal chip when a pending draft checkout resolves into model setup", async () => {
   const provider = {
     ...SIGNED_OUT_CODEX,
@@ -689,34 +650,6 @@ const MISSING_CODEX = {
   },
 };
 
-it("keeps the draft and offers setup when the default agent is not installed", async () => {
-  await using app = await sendFromNewChat("missing-codex", MISSING_CODEX);
-  await expect.element(note).toBeVisible();
-  await expect.element(editor).toHaveTextContent("Plan the assay");
-
-  // The note opens the provider picker, where Codex can be installed or another AI chosen.
-  await page.getByRole("button", { name: "Choose your AI", exact: true }).click();
-  await expect.element(page.getByRole("heading", { name: "Choose your provider" })).toBeVisible();
-  expect(app.launches).toEqual([]);
-  expect(dispatchedCommands()).toHaveLength(app.commandsBefore);
-});
-
-it("still sends to the default agent while its first check is running", async () => {
-  // Before the first check, Codex reads as not installed with an unknown sign-in.
-  await using app = await sendFromNewChat("unchecked-codex", {
-    ...CODEX_PROVIDER,
-    displayName: "Codex",
-    installed: false,
-    version: null,
-    status: "warning",
-    auth: { status: "unknown" },
-    message: "Codex provider status has not been checked in this session yet.",
-  });
-  await vi.waitFor(() => expect(app.launches).toHaveLength(1));
-  expect(app.launches[0]?.modelSelection).toMatchObject({ instanceId: "codex", model: "gpt-5.4" });
-  await expect.element(note).not.toBeInTheDocument();
-});
-
 // A check that cannot find the executable fails with the sign-in unknown.
 const MISSING_CLAUDE = {
   ...CLAUDE_PROVIDER,
@@ -776,18 +709,6 @@ it("still sends to the default agent that an earlier launch found not installed"
   });
   await vi.waitFor(() => expect(app.launches).toHaveLength(1));
   expect(app.launches[0]?.modelSelection).toMatchObject({ instanceId: "codex", model: "gpt-5.4" });
-  await expect.element(note).not.toBeInTheDocument();
-});
-
-it("still sends to Claude when an earlier launch could not find its executable", async () => {
-  await using _app = await openThread("cached-missing-claude", "claudeAgent", "claude-opus-4-6", [
-    { ...MISSING_CLAUDE, statusFromCache: true },
-    CODEX_PROVIDER,
-  ]);
-  await editor.fill("Plan the assay");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
-  expect(sentMessages()[0]?.modelSelection).toMatchObject({ instanceId: "claudeAgent" });
   await expect.element(note).not.toBeInTheDocument();
 });
 

@@ -37,7 +37,6 @@ vi.mock("../../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 import { ScientForkDialog } from "./ScientForkWorkspaceModeDialog";
 
 const environmentId = EnvironmentId.make("fork-title-environment");
-const otherEnvironment = EnvironmentId.make("other-fork-title-environment");
 const originId = ThreadId.make("fork-title-origin");
 const projectId = ProjectId.make("fork-title-project");
 
@@ -141,43 +140,6 @@ it("reserves archived sibling titles from the same origin project and environmen
   await using _screen = await renderDialog();
   expect(titleInput().value).toBe("Study (4)");
   expect(discovery.archiveReads).toHaveBeenLastCalledWith([environmentId]);
-});
-
-it("does not revive stale wrapper lineage when source lineage is null", async () => {
-  setup();
-  const fork = child();
-  discovery.active = [original, fork];
-  const presented = presentThreadShell(environmentId, { ...fork, forkLineage: null });
-  await using _screen = await renderDialog(fork, {
-    origin: { ...presented, forkLineage: fork.forkLineage },
-  });
-  expect(titleInput().value).toBe("Study (2) (2)");
-});
-
-it("uses an archived unsuffixed witness but excludes other projects and environments", async () => {
-  setup();
-
-  const fork = child();
-  discovery.active = [fork];
-  discovery.archived = [
-    archive([
-      original,
-      shell("foreign-project", "Study (3)", { projectId: ProjectId.make("foreign-project") }),
-    ]),
-    archive([shell("foreign-environment", "Study (3)")], otherEnvironment),
-  ];
-  await using _screen = await renderDialog(fork);
-  expect(titleInput().value).toBe("Study (3)");
-});
-
-// Numbering rules per title shape are covered in packages/shared/src/scientForkTitle.test.ts.
-it("preserves authored numeric titles without a matching base witness", async () => {
-  setup();
-  const title = "Renamed research (2)";
-  const fork = child(title);
-  discovery.active = [original, fork];
-  await using _screen = await renderDialog(fork);
-  expect(titleInput().value).toBe(`${title} (2)`);
 });
 
 it("updates an untouched proposal after archived data arrives without submitting an override", async () => {

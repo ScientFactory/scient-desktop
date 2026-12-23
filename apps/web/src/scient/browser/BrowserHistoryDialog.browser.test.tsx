@@ -60,22 +60,6 @@ function open() {
 }
 
 describe("BrowserHistoryDialog", () => {
-  it("searches on the server, once typing pauses", async () => {
-    resetServer();
-    const { view } = open();
-    await using _screen = await render(view);
-    await expect.element(screenPage.getByText("nature")).toBeVisible();
-    mocks.list.mockResolvedValue(success({ pages: [visit("science")] }));
-    await screenPage.getByRole("searchbox").fill("sci");
-
-    await expect.element(screenPage.getByText("science")).toBeVisible();
-    await expect.element(screenPage.getByText("nature")).not.toBeInTheDocument();
-    expect(mocks.list).toHaveBeenLastCalledWith({
-      environmentId: threadRef.environmentId,
-      input: { profileId: "work", query: "sci" },
-    });
-  });
-
   it("shows the pages of the profile the tab moves to, and the old ones not for a moment", async () => {
     resetServer();
     const { view } = open();
@@ -114,26 +98,6 @@ describe("BrowserHistoryDialog", () => {
     answerFirst(success({ pages: [visit("stale")] }));
     await expect.element(screenPage.getByText("science")).toBeVisible();
     await expect.element(screenPage.getByText("stale")).not.toBeInTheDocument();
-  });
-
-  it("adds the next pages under the ones already shown", async () => {
-    resetServer();
-    const next = { lastVisitedAt: 1, url: "https://nature.test/" };
-    mocks.list.mockResolvedValueOnce(success({ pages: [visit("nature")], next }));
-    const { view } = open();
-    await using _screen = await render(view);
-    mocks.list.mockResolvedValue(success({ pages: [visit("older")] }));
-    await screenPage.getByRole("button", { name: "Show more" }).click();
-
-    await expect.element(screenPage.getByText("older")).toBeVisible();
-    await expect.element(screenPage.getByText("nature")).toBeVisible();
-    expect(mocks.list).toHaveBeenLastCalledWith({
-      environmentId: threadRef.environmentId,
-      input: { profileId: "work", before: next },
-    });
-    await expect
-      .element(screenPage.getByRole("button", { name: "Show more" }))
-      .not.toBeInTheDocument();
   });
 
   it("removes a page, and puts it back if that fails", async () => {

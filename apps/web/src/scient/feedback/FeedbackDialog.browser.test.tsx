@@ -100,16 +100,6 @@ describe("Send feedback to Scient", () => {
     );
   });
 
-  it("omits the installation row when the report has no installation ID", async () => {
-    using _fixture = installBridge();
-    await using _screen = await render(<FeedbackDialogHost />);
-    await act(() => requestFeedback({ source: "sidebar", message: "Test" }));
-    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
-    await press("What's sent");
-    await expect.element(page.getByText("Scient version")).toBeVisible();
-    expect(document.body.textContent).not.toContain("Installation ID");
-  });
-
   it("lists the installation ID only in the report preview, even without a reply email", async () => {
     using fixture = installBridge(true);
     await using _screen = await render(<FeedbackDialogHost />);

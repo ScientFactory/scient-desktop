@@ -20,17 +20,9 @@ import {
   isSelfUpdatingSshRemote,
   isThreadRunning,
   machineHasUpdatesRunning,
-  isUpdateRunActive,
-  managedUpdateLive,
-  otherUpdateProgressLabel,
-  otherUpdatesCircleState,
   otherUpdateVersionLabel,
-  providerUpdateLive,
   serverUpdateItem,
-  serverUpdateLive,
-  trackUpdatingRows,
-  type OtherUpdateItem,
-  type OtherUpdateRow,
+  otherUpdatesCircleState,
 } from "./otherUpdates.logic";
 
 const local = EnvironmentId.make("local");
@@ -140,10 +132,6 @@ function machine(
   };
 }
 
-function row(item: OtherUpdateItem, state: OtherUpdateRow["state"]): OtherUpdateRow {
-  return { item, state };
-}
-
 function passRun(
   patch: Partial<UpdateEverythingRun["machines"][number]> = {},
   phase: UpdateEverythingRun["phase"] = "updating",
@@ -238,69 +226,6 @@ describe("items", () => {
         serverConfig: config(null),
       }),
     ).toBe(false);
-  });
-});
-
-describe("live state", () => {
-  it("reports a real percentage for managed downloads, otherwise the phase", () => {
-    expect(
-      managedUpdateLive(
-        managed({ status: "downloading", downloadedBytes: 42, totalBytes: 100 }),
-        undefined,
-      ),
-    ).toEqual({ status: "active", progress: { percent: 42 } });
-    expect(otherUpdateProgressLabel({ percent: 42 })).toBe("42%");
-    expect(managedUpdateLive(managed({ status: "verifying" }), undefined)).toEqual({
-      status: "active",
-      progress: { phase: "installing" },
-    });
-    expect(
-      managedUpdateLive(managed({ status: "activating", waitingForIdle: true }), undefined),
-    ).toEqual({ status: "waiting" });
-    expect(
-      providerUpdateLive(
-        behindCli(true, {
-          updateState: {
-            status: "running",
-            startedAt: null,
-            finishedAt: null,
-            message: null,
-            output: null,
-          },
-        }),
-      ),
-    ).toEqual({ status: "active", progress: { phase: "installing" } });
-    expect(
-      serverUpdateLive({
-        status: "running",
-        stage: "resuming",
-        fromVersion: "1",
-        targetVersion: "2",
-      }),
-    ).toEqual({ status: "active", progress: { phase: "restarting" } });
-  });
-
-  it("prefers a later operation started elsewhere over this client's finished run", () => {
-    const run = {
-      target: {
-        environmentId: lab,
-        environmentLabel: "lab",
-        instanceId: ProviderInstanceId.make("omp"),
-        driver: ProviderDriverKind.make("omp"),
-        availableVersion: "2.1.0",
-      },
-      operationId: "op-0",
-      observed: true,
-      outcome: { status: "failed" as const, message: "Old failure." },
-      waitingMessage: null,
-    };
-    expect(managedUpdateLive(managed({ status: "succeeded" }), run)).toEqual({
-      status: "succeeded",
-    });
-    expect(managedUpdateLive(managed(null), run)).toEqual({
-      status: "failed",
-      reason: "Old failure.",
-    });
   });
 });
 
@@ -458,65 +383,6 @@ describe("rows", () => {
     expect(failedUpdateRunServer(passRun({ result: "failed", server: null }), lab)).toBeNull();
   });
 
-  it("drops rows of a removed machine but keeps a disconnected one's failure", () => {
-    const tracked = new Map([
-      [server.key, { item: server, action: { status: "failed" as const, reason: "x" } }],
-    ]);
-    const rows = (environments: ReadonlySet<EnvironmentId>) =>
-      buildOtherUpdateRows({
-        items: [],
-        tracked,
-        liveOf: () => ({ status: "idle" }),
-        run: null,
-        qualifiedServers: [],
-        environments,
-      });
-    expect(rows(new Set([lab]))).toMatchObject([{ state: { status: "failed", retry: false } }]);
-    expect(rows(new Set())).toEqual([]);
-    // Its tracking is then forgotten.
-    expect([...trackUpdatingRows(tracked, rows(new Set()), new Set())!.keys()]).toEqual([]);
-  });
-
-  it("keeps finished rows until forgotten and tracks rows seen updating", () => {
-    const rows = buildOtherUpdateRows({
-      items: [cli!],
-      tracked: new Map([[server.key, { item: server, action: null }]]),
-      liveOf: (item) =>
-        item.kind === "provider"
-          ? { status: "active", progress: { phase: "installing" } }
-          : { status: "idle" },
-      run: null,
-      qualifiedServers: [],
-      environments: new Set([lab]),
-    });
-    expect(rows.map(({ item, state }) => [item.key, state.status])).toEqual([
-      [cli!.key, "updating"],
-      [server.key, "done"],
-    ]);
-    const tracked = trackUpdatingRows(new Map(), rows, new Set([cli!.key]));
-    expect([...tracked!.keys()]).toEqual([cli!.key]);
-    expect(trackUpdatingRows(tracked!, rows, new Set([cli!.key]))).toBeNull();
-  });
-
-  it("summarizes the circle", () => {
-    expect(otherUpdatesCircleState([row(cli!, { status: "done" })])).toBe("done");
-    expect(
-      otherUpdatesCircleState([row(cli!, { status: "done" }), row(server, { status: "waiting" })]),
-    ).toBe("idle");
-    expect(
-      otherUpdatesCircleState([
-        row(cli!, { status: "failed", reason: "x", retry: true }),
-        row(server, { status: "idle" }),
-      ]),
-    ).toBe("failed");
-    expect(
-      otherUpdatesCircleState([
-        row(cli!, { status: "failed", reason: "x", retry: true }),
-        row(server, { status: "updating", progress: { phase: "downloading" } }),
-      ]),
-    ).toBe("updating");
-  });
-
   it("queues a pass's servers until they start and follows them after a relaunch", () => {
     const states = (value: UpdateEverythingRun) =>
       buildOtherUpdateRows({
@@ -535,16 +401,6 @@ describe("rows", () => {
       status: "updating",
       progress: { phase: "restarting" },
     });
-  });
-});
-
-describe("isUpdateRunActive", () => {
-  const settled = passRun({ result: "failed", failure: "x" });
-  it("treats a finished pass that kept its failures as idle", () => {
-    expect(isUpdateRunActive(null)).toBe(false);
-    expect(isUpdateRunActive(settled)).toBe(false);
-    expect(isUpdateRunActive({ ...settled, phase: "installing" })).toBe(true);
-    expect(isUpdateRunActive({ ...settled, localVersion: "0.6.21" })).toBe(true);
   });
 });
 

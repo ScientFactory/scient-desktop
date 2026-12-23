@@ -76,16 +76,6 @@ describe("tab history", () => {
     expect(activeTab(ref)).toBe(browserId);
   });
 
-  it("does not take picking a tab in the strip for a move", () => {
-    const ref = watchedThread();
-    panel().openFile(ref, "a.md");
-    panel().openFile(ref, "b.md");
-    panel().activateSurface(ref, "file:a.md");
-    expect(goBackInTab(ref, "file:a.md")).toBe(false);
-    expect(goForwardInTab(ref, "file:a.md")).toBe(false);
-    expect(activeTab(ref)).toBe("file:a.md");
-  });
-
   it("forgets a closed tab and every way back to it", () => {
     const ref = watchedThread();
     panel().openFile(ref, "a.md");

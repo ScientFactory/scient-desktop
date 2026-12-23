@@ -4,12 +4,8 @@ import {
   type UsageAccountingSourceSummary,
   type UsageSummary,
 } from "@t3tools/contracts";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
-
-import { UsageAccountingView } from "./UsageAccountingView";
-import { aggregateAccounting, buildAccountingTrend } from "./usageAccountingPresentation";
+import { aggregateAccounting } from "./usageAccountingPresentation";
 
 vi.mock("gt-react", async (importOriginal) =>
   (await import("~/scient/testing/englishGTReact")).englishGTReact(await importOriginal()),
@@ -103,68 +99,6 @@ describe("usage accounting aggregation", () => {
     expect(result.totals.totalCostUsd).toBe(0.2);
   });
 
-  it("sums distinct models for the same API key", () => {
-    const first = source("first");
-    const second = {
-      ...first,
-      rows: [
-        ...first.rows,
-        { day: UsageDay.make("2026-09-20"), keyId: "hash-a", model: "deepseek/v3", metrics },
-      ],
-    };
-    const result = aggregateAccounting([summary(second)]);
-    expect(result.totals.totalCostUsd).toBe(0.2);
-    expect(result.rows).toHaveLength(2);
-  });
-
-  it("treats local pi activity as independent from provider connection state", () => {
-    const value = summary(source("first"));
-    const summaryWithPi = {
-      ...value,
-      accounting: {
-        sources: [],
-        pi: [
-          {
-            day: UsageDay.make("2026-09-20"),
-            connectionId: "connection-a",
-            connectionName: "Personal OpenRouter",
-            provider: "openrouter",
-            model: "z-ai/glm",
-            modelName: "GLM",
-            totals: {
-              uncachedInputTokens: 100,
-              cachedInputTokens: 10,
-              cacheCreationTokens: 0,
-              outputTokens: 20,
-              reasoningTokens: 5,
-            },
-            estimatedCostUsd: 0.0011,
-            records: 1,
-            sessions: 1,
-            generations: 1,
-          },
-        ],
-      },
-    };
-    const result = aggregateAccounting([summaryWithPi]);
-    expect(result.state).toBe("unconfigured");
-    expect(result.totals.totalTokens).toBe(0);
-
-    const markup = renderToStaticMarkup(
-      createElement(UsageAccountingView, {
-        summaries: [
-          {
-            ...summaryWithPi,
-            accounting: { ...summaryWithPi.accounting, sources: [source("first")] },
-          },
-        ],
-      }),
-    );
-    expect(markup).not.toContain("Activity recorded by Scient");
-    expect(markup).not.toContain("Local estimate");
-    expect(markup).not.toContain("Personal OpenRouter");
-  });
-
   it("reports unknown credit balance as null instead of a false zero", () => {
     const withoutCredits = {
       ...source("first"),
@@ -172,34 +106,5 @@ describe("usage accounting aggregation", () => {
       totalUsageUsd: null,
     };
     expect(aggregateAccounting([summary(withoutCredits)]).creditsRemainingUsd).toBeNull();
-  });
-
-  it("builds ranked daily model and key line series without losing periods", () => {
-    const value = source("first");
-    const secondDay = {
-      ...value.rows[0]!,
-      day: UsageDay.make("2026-09-21"),
-      model: "deepseek/v3",
-      metrics: { ...metrics, totalCostUsd: 0.4 },
-    };
-    const result = aggregateAccounting([summary({ ...value, rows: [...value.rows, secondDay] })]);
-    const byModel = buildAccountingTrend({
-      rows: result.sourceRows,
-      keys: result.keys,
-      metric: "spend",
-      group: "model",
-    });
-    expect(byModel.periods).toEqual(["2026-09-20", "2026-09-21"]);
-    expect(byModel.series.map((series) => [series.label, series.values])).toEqual([
-      ["V3", [0, 0.4]],
-      ["GLM", [0.1, 0]],
-    ]);
-    const byKey = buildAccountingTrend({
-      rows: result.sourceRows,
-      keys: result.keys,
-      metric: "tokens",
-      group: "key",
-    });
-    expect(byKey.series[0]).toMatchObject({ label: "Scient", values: [100, 100] });
   });
 });

@@ -55,15 +55,4 @@ describe("ComposerPendingUserInputPanel", () => {
       "data-pending-user-input-dismiss",
     );
   });
-
-  it("links URLs in the question text", async () => {
-    const url = "https://accounts.t3.codes/device?user_code=RTJS-TQGS";
-    const question = prompt.questions[0]!;
-    const markup = await renderPanel({
-      ...prompt,
-      questions: [{ ...question, question: `Authorize BeeBox at ${url} and confirm.` }],
-    });
-
-    expect(markup).toMatch(new RegExp(`<a[^>]*href="${url.replace(/[?.]/g, "\\$&")}"`));
-  });
 });

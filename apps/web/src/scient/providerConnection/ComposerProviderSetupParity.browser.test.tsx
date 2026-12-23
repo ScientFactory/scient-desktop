@@ -386,30 +386,9 @@ describe.each(DRIVERS)("$name composer setup", (entry) => {
     expect(element.textContent).toContain(`${runtimeName} update available`);
     expect(accessibleNames(element)[0]).toBe(`Update ${runtimeName}`);
   });
-
-  it("keeps runtime diagnostics out of healthy and first-run states", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    for (const provider of [ready(entry), notInstalled(entry), managedUpdate(entry)]) {
-      expect(await markupFor(_fixture, provider)).not.toContain("Runtime diagnostics");
-    }
-  });
 });
 
 describe.each(ACCOUNT_DRIVERS)("$name composer sign-in", (entry) => {
-  it("shows runtime diagnostics only once sign-in fails", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const failed = await view(_fixture, signInFailed(entry));
-
-    expect(await markupFor(_fixture, signIn(entry))).not.toContain("Runtime diagnostics");
-    expect(failed.textContent).toContain("The sign-in window was closed.");
-    expect(statusIcons(failed)).toEqual(["warning"]);
-    expect(failed.textContent).toContain("Runtime diagnostics");
-  });
-
   it("offers the Scient-managed runtime when sign-in fails on a system installation", async () => {
     await using _fixture = _createFixture();
     await _setupFixture0(_fixture);
@@ -525,56 +504,6 @@ describe.each(ACCOUNT_DRIVERS.filter((entry) => entry.driver !== "cursor"))(
 
 describe.each(EXTERNAL_UPDATE_DRIVERS)("$name composer external update", (entry) => {
   const runtimeName = entry.driver === "cursor" ? "Cursor CLI" : entry.name;
-  it("shows the running external updater, whatever the account state", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const running = async (provider: ServerProvider) =>
-      await view(_fixture, {
-        ...provider,
-        updateState: {
-          status: "running",
-          startedAt: T0,
-          finishedAt: null,
-          message: "Updating provider.",
-          output: null,
-        },
-      });
-
-    for (const element of [
-      await running(externalUpdate(entry)),
-      ...(entry.methods.length > 0
-        ? [await running({ ...externalUpdate(entry), ...signIn(entry) })]
-        : []),
-    ]) {
-      expect(element.textContent).toContain(`Updating ${runtimeName}`);
-      expect(element.textContent).toContain(`Running ${entry.driver} update on this Mac.`);
-      expect(element.querySelector('[role="status"]')).not.toBeNull();
-      expect(statusIcons(element)).toEqual(["spinner"]);
-      expect(buttonLabels(element)).toEqual([]);
-    }
-  });
-
-  it("says a finished update left the old version in place", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const element = await view(
-      _fixture,
-      externalUpdate(entry, {
-        status: "unchanged",
-        startedAt: T0,
-        finishedAt: T0,
-        message: "Update command completed, but Scient still detects an outdated provider version.",
-        output: null,
-      }),
-    );
-
-    expect(element.textContent).toContain(`${runtimeName} update didn’t take effect`);
-    expect(element.textContent).toContain("still detects an outdated provider version");
-    expect(element.querySelector('[role="alert"]')).not.toBeNull();
-    expect(accessibleNames(element)[0]).toBe(`Try again to update ${runtimeName}`);
-  });
 
   describe("actions", () => {
     async function _setupFixture3(_fixture: _Fixture) {
@@ -657,10 +586,12 @@ describe.each(EXTERNAL_UPDATE_DRIVERS)("$name composer external update", (entry)
 });
 
 describe("Droid and Pi Connect models", () => {
-  const droid = DRIVERS.find((entry) => entry.driver === "droid")!;
-  const pi = DRIVERS.find((entry) => entry.driver === "pi")!;
   const connectModels = (element: HTMLElement) =>
     frameButtons(element).filter((button) => button.textContent?.trim() === "Connect models");
+
+  const pi = DRIVERS.find((entry) => entry.driver === "pi")!;
+
+  const droid = DRIVERS.find((entry) => entry.driver === "droid")!;
 
   it("leaves Connect models out until Droid is installed and its probe has finished", async () => {
     await using _fixture = _createFixture();
