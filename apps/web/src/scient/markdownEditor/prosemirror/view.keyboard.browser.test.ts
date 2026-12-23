@@ -19,6 +19,20 @@ import {
 import type { ScientMarkdownCitationOpenRequest } from "./citationOpenRequest";
 import { ScientMarkdownEditorView } from "./view";
 
+/** Shows text put before the document from outside, as an agent's edit is. */
+async function prependOutside(controller: ScientMarkdownEditorView, text: string) {
+  const { draftSource: previousSource, editVersion } = controller.session.session;
+  const patches = [{ start: 0, end: 0, replacement: text }];
+  const prepared = controller.session.prepareSourceUpdate({
+    previousSource,
+    source: text + previousSource,
+    patches,
+    editVersion: editVersion + 1,
+  });
+  if (prepared.kind !== "ready") throw new Error(prepared.kind);
+  await act(() => expect(controller.applyPreparedSourceUpdate(prepared, { patches })).toBe(true));
+}
+
 describe("Markdown editor keyboard preferences", () => {
   async function _cleanupFixture0(_fixture: _Fixture) {
     _fixture.controller?.destroy();
@@ -213,6 +227,8 @@ describe("Library citations in the Markdown editor", () => {
     await act(() => expect(keyDown(view, "Escape")).toBe(true));
     await act(() => view.dispatch(view.state.tr.insertText("Do ", 1)));
     expect(offered()).toBe(0);
+    await prependOutside(controller, "Before.\n\n");
+    expect(offered()).toBe(0);
   });
 
   it("opens the source of a clicked citation while reading", async () => {
@@ -336,6 +352,8 @@ it("closes the slash menu with Escape, and runs a chosen command in one undo ste
   await press("Escape");
   await type("ing");
   expect(controller.getSnapshot().slashQuery).toBeNull();
+  await prependOutside(controller, "Before.\n\n");
+  expect(controller.getSnapshot().slashQuery).toBeNull();
   await press("Enter");
   expect(source()).toContain("/heading");
 
@@ -344,8 +362,8 @@ it("closes the slash menu with Escape, and runs a chosen command in one undo ste
   await press("Enter");
   // The query and the command are one undo step.
   await act(() => expect(controller.execute("undo")).toBe(true));
-  expect(source()).toBe("/heading\n\n/head");
+  expect(source()).toBe("Before.\n\n/heading\n\n/head");
   await act(() => expect(controller.execute("redo")).toBe(true));
   await type("Title");
-  expect(source()).toBe("/heading\n\n## Title");
+  expect(source()).toBe("Before.\n\n/heading\n\n## Title");
 });

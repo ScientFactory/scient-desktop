@@ -1227,6 +1227,7 @@ export class ScientMarkdownEditorView {
 
   synchronizePersistence(snapshot: ScientProseMirrorSession["session"]): void {
     if (!this.session.synchronizePersistence(snapshot)) return;
+    this.keepMenuDismissed();
     this.invalidateImageEditing();
     this.editorView?.updateState(this.session.state);
     this.refreshImageContexts();
@@ -1257,6 +1258,7 @@ export class ScientMarkdownEditorView {
     const view = this.editorView;
     const working = view ? this.nestedCarets.captureFocused(view) : null;
     if (!apply()) return false;
+    this.keepMenuDismissed();
     this.showSessionState();
     if (view && working && view === this.editorView && modeIsEditable(this.mode))
       this.nestedCarets.keepWorking(view, working, patches);
@@ -2825,12 +2827,11 @@ export class ScientMarkdownEditorView {
   }
 
   /** Where the `/` of the query before the caret is. */
-  private slashStart(query: string): number {
-    return (this.editorView?.state ?? this.session.state).selection.from - query.length - 1;
+  private slashStart(query: string, state = this.editorView?.state ?? this.session.state): number {
+    return state.selection.from - query.length - 1;
   }
 
-  private slashQueryAtCaret(): string | null {
-    const state = this.editorView?.state ?? this.session.state;
+  private slashQueryAtCaret(state = this.editorView?.state ?? this.session.state): string | null {
     const { selection } = state;
     if (!selection.empty || selection.$from.parent.type.name !== "paragraph") return null;
     const before = selection.$from.parent.textBetween(0, selection.$from.parentOffset, "\0", "\0");
@@ -2868,12 +2869,21 @@ export class ScientMarkdownEditorView {
   /** The caret left the dismissed text: one typed there later, or a return to it, asks again. */
   private forgetDismissedMenu(): void {
     if (this.menuDismissedFrom === null) return;
-    const slash = this.slashQueryAtCaret();
-    const from =
-      slash === null
-        ? libraryCitationQuery(this.editorView?.state ?? this.session.state)?.from
-        : this.slashStart(slash);
+    const from = this.menuStartAtCaret(this.editorView?.state ?? this.session.state);
     if (from !== this.menuDismissedFrom) this.menuDismissedFrom = null;
+  }
+
+  /** After an outside change to the session: the caret is still in the dismissed text. */
+  private keepMenuDismissed(): void {
+    if (this.menuDismissedFrom !== null)
+      this.menuDismissedFrom = this.menuStartAtCaret(this.session.state);
+  }
+
+  /** Where the `/` or `[@` of the menu text before the caret starts. */
+  private menuStartAtCaret(state: EditorState): number | null {
+    const slash = this.slashQueryAtCaret(state);
+    if (slash !== null) return this.slashStart(slash, state);
+    return libraryCitationQuery(state)?.from ?? null;
   }
 
   private citationMenu(): {
