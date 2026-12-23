@@ -64,10 +64,7 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
     const snapshot = accepted();
     controller.synchronizePersistence(snapshot);
     bindings.onShown(snapshot.editVersion);
-    if (!behind) return;
     setBehind(false);
-    // An outside change waited for this view to show the document.
-    bindings.persistence().resumeExternalUpdates();
   };
 
   const work: RenderedUpdateWork = {

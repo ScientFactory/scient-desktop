@@ -512,13 +512,22 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       viewActive
         ? registerRichExternalProjection(
             controller,
+            updates,
             props.persistence,
             recordShownVersion,
             handOffToSource,
             sharedHistory.holdsOutsideChange,
           )
         : undefined,
-    [controller, props.persistence, viewActive, handOffToSource, recordShownVersion, sharedHistory],
+    [
+      controller,
+      updates,
+      props.persistence,
+      viewActive,
+      handOffToSource,
+      recordShownVersion,
+      sharedHistory,
+    ],
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a dormant view stops catching up; it is prepared when it is shown again
   useEffect(() => {

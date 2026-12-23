@@ -76,12 +76,10 @@ function setup() {
     }),
   };
   let snapshot = { ...session.session, editVersion: 0 };
-  const resumeExternalUpdates = vi.fn();
   const lease = {
     getSnapshot: () => snapshot,
     // This document moves by setting its text, so no exact change is on record.
     getChangesSince: () => null,
-    resumeExternalUpdates,
   } as unknown as MarkdownPersistenceLease;
   let shownVersion = 0;
   const behind: boolean[] = [];
@@ -109,7 +107,6 @@ function setup() {
     catchUp,
     behind,
     handedOff,
-    resumeExternalUpdates,
     shownVersion: () => shownVersion,
     /** The document takes `source` without this view (a restore, a conflict choice). */
     document: (source: string) => {
@@ -126,7 +123,7 @@ function setup() {
 }
 
 describe("a shown paired Rendered view catching up with its document", () => {
-  it("parses a document-wide change in the worker, read-only meanwhile, then lets outside changes go on", async () => {
+  it("parses a document-wide change in the worker, read-only meanwhile", async () => {
     using h = setup();
     h.document(BOTH_ENDS);
     h.catchUp.synchronize();
@@ -141,7 +138,6 @@ describe("a shown paired Rendered view catching up with its document", () => {
     await vi.waitFor(() => expect(h.session.session.draftSource).toBe(BOTH_ENDS));
     expect(h.behind).toEqual([true, false]);
     expect(h.shownVersion()).toBe(1);
-    expect(h.resumeExternalUpdates).toHaveBeenCalledTimes(1);
     expect(h.handedOff).toEqual([]);
   });
 
