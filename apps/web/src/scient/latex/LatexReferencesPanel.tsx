@@ -43,7 +43,18 @@ export interface BibliographyDocument {
   persistence?: MarkdownPersistenceLease | null;
   apply: (expected: string, next: string) => boolean | Promise<boolean>;
 }
+// Selection changes rerender the panel. A linked file publishes a new object on edits.
+const parsedFiles = new WeakMap<BibliographyDocument, ReturnType<typeof bibtexEntries>>();
+function linkedEntries(file: BibliographyDocument) {
+  const cached = parsedFiles.get(file);
+  if (cached) return cached;
+  const parsed = bibtexEntries(file.source);
+  parsedFiles.set(file, parsed);
+  return parsed;
+}
+
 export interface BibliographyDetails {
+  bibtex?: BibliographyEntry | undefined;
   key: string;
   title: string;
   path: string;
@@ -276,7 +287,7 @@ export function LatexReferencesPanel(props: {
     // BibliographyFile publishes every file as kind "bibtex".
     ...paths.slice(0, 24).flatMap((path) => {
       const document = files[`bib:${path}`];
-      return document ? [{ document, parsed: bibtexEntries(document.source) }] : [];
+      return document ? [{ document, parsed: linkedEntries(document) }] : [];
     }),
   ];
   const documents = indexed.map(({ document }) => document);
@@ -294,6 +305,7 @@ export function LatexReferencesPanel(props: {
       key: entry.key,
       title: bibliographyEntryTitle(entry),
       path: document.path,
+      bibtex: entry.kind === "bibtex" && !document.error ? entry : undefined,
     }));
     const previous = publishedCatalog.current;
     if (
@@ -303,7 +315,8 @@ export function LatexReferencesPanel(props: {
         (entry, index) =>
           entry.key === previous.entries[index]!.key &&
           entry.title === previous.entries[index]!.title &&
-          entry.path === previous.entries[index]!.path,
+          entry.path === previous.entries[index]!.path &&
+          entry.bibtex?.raw === previous.entries[index]!.bibtex?.raw,
       )
     )
       return;
