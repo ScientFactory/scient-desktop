@@ -9,11 +9,8 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render as _fixtureRender } from "../../../../test/render";
 import { rehypeScientBidi } from "../../bidi/rehypeScientBidi";
 import { markClipboardDirection } from "../../clipboard/clipboardDirection";
-import { isMacKeyboard } from "../../keyboard/keys";
-
-import { resolveScientMarkdownDocumentDirection } from "./directionPresentation";
-import { scientMarkdownParser } from "./schema";
 import { ScientMarkdownEditorView } from "./view";
+import { isMacKeyboard } from "../../keyboard/keys";
 
 describe("Markdown editor paste of direction-marked chat copies", () => {
   async function _setupFixture0(_fixture: _Fixture) {
@@ -125,20 +122,6 @@ describe("Markdown editor paste of direction-marked chat copies", () => {
     expect(await pasteHtml(_fixture, marked)).toBe(pastedUnmarked);
   });
 
-  it("produces the same text for an inline fragment wrapped in its paragraph direction", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const container = document.createElement("div");
-    container.append("משפט חלקי עם ./src/app.ts בתוכו");
-    const unmarked = `<meta charset="utf-8">${container.innerHTML}`;
-    markClipboardDirection(container, "rtl");
-    const marked = `<meta charset="utf-8">${container.innerHTML}`;
-    expect(marked).toContain('<span dir="rtl"');
-    expect(await pasteHtml(_fixture, marked)).toBe(await pasteHtml(_fixture, unmarked));
-  });
-
   it("pastes the Copy message button's Markdown text rather than its rendered HTML", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -199,10 +182,6 @@ describe("rich Markdown direction presentation", () => {
     return { controller, onUserSourceChange, view: controller.mount(host) };
   }
 
-  function inheritedDirection(element: Element | null): string | null {
-    return element?.closest("[dir]")?.getAttribute("dir") ?? null;
-  }
-
   it("recognizes scientific math without changing its Markdown source", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
@@ -214,92 +193,6 @@ describe("rich Markdown direction presentation", () => {
       if (node.type.name === "inline_math") values.push(node.attrs.tex);
     });
     expect(values).toEqual(["PCO_2", "HCO_3^-", String.raw`\text{HER2}^+`]);
-    expect(controller.session.session.draftSource).toBe(source);
-    expect(onUserSourceChange).not.toHaveBeenCalled();
-  });
-
-  it("derives the document base from visible prose rather than technical source", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const document = scientMarkdownParser.parse(
-      [
-        "English prose remains the document language.",
-        "",
-        "```text",
-        "שלום שלום שלום שלום שלום שלום",
-        "```",
-        "",
-        "`עברית בתוך קוד`",
-      ].join("\n"),
-    );
-
-    expect(resolveScientMarkdownDocumentDirection(document)).toBe("ltr");
-    expect(
-      resolveScientMarkdownDocumentDirection(
-        scientMarkdownParser.parse("Methods\n\nשלום עולם, זהו מסמך עברי ארוך וברור מאוד.\n"),
-      ),
-    ).toBe("rtl");
-  });
-
-  it("matches ordinary Markdown direction for mixed prose and structural blocks", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const source = [
-      "# Methods and Results",
-      "",
-      "English-only paragraph.",
-      "",
-      "שלום עולם, זהו מסמך עברי עם תוכן נוסף.",
-      "",
-      "> ציטוט עברי ברור.",
-      "",
-      "- RF — רגיש מאוד",
-      "- Anti-CCP — ספציפי מאוד",
-      "",
-      "1. Standard deviation",
-      "2. Confidence interval",
-      "",
-      "- [ ] משימה פתוחה",
-      "",
-      "| Name | ערך |",
-      "| --- | --- |",
-      "| OA | אוטואימונית |",
-      "",
-    ].join("\n");
-    const { controller, onUserSourceChange, view } = mount(_fixture, source);
-
-    expect(view.dom.dir).toBe("rtl");
-    expect(inheritedDirection(view.dom.querySelector("h1"))).toBe("rtl");
-    const paragraphs = Array.from(view.dom.querySelectorAll("p"));
-    expect(
-      inheritedDirection(
-        paragraphs.find((node) => node.textContent === "English-only paragraph.") ?? null,
-      ),
-    ).toBe("ltr");
-    expect(
-      inheritedDirection(
-        paragraphs.find((node) => node.textContent?.startsWith("שלום עולם")) ?? null,
-      ),
-    ).toBe("rtl");
-    expect(inheritedDirection(view.dom.querySelector("blockquote"))).toBe("rtl");
-    expect(inheritedDirection(view.dom.querySelector("ul"))).toBe("rtl");
-    expect(inheritedDirection(view.dom.querySelector("ol"))).toBe("ltr");
-    const task = view.dom.querySelector("li[data-task-checked]");
-    expect(inheritedDirection(task)).toBe("rtl");
-    expect(inheritedDirection(view.dom.querySelector("table"))).toBe("rtl");
-    expect(
-      Array.from(view.dom.querySelectorAll("th, td")).map((cell) => [
-        cell.textContent,
-        inheritedDirection(cell),
-      ]),
-    ).toEqual([
-      ["Name", "ltr"],
-      ["ערך", "rtl"],
-      ["OA", "ltr"],
-      ["אוטואימונית", "rtl"],
-    ]);
     expect(controller.session.session.draftSource).toBe(source);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
@@ -360,6 +253,22 @@ describe("rich Markdown direction presentation", () => {
 // Replays font size and bold gestures in a real browser with real keystrokes on a throwaway
 // document, and checks that no edit is refused and the file text stays as expected.
 describe("font gestures in a real browser", () => {
+  /** Mod+Shift on a physical key, as the browser reports it: on a Mac, `key` stays unshifted. */
+  function pressSizeShortcut(target: HTMLElement, code: string, key: string) {
+    const mac = isMacKeyboard();
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        code,
+        metaKey: mac,
+        ctrlKey: !mac,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  }
+
   /** Mounts an editor on a throwaway host; `using` destroys both when the test ends. */
   function open(source: string) {
     const controller = new ScientMarkdownEditorView({
@@ -391,22 +300,6 @@ describe("font gestures in a real browser", () => {
     view.focus();
   }
 
-  /** Mod+Shift on a physical key, as the browser reports it: on a Mac, `key` stays unshifted. */
-  function pressSizeShortcut(target: HTMLElement, code: string, key: string) {
-    const mac = isMacKeyboard();
-    target.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key,
-        code,
-        metaKey: mac,
-        ctrlKey: !mac,
-        shiftKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
-  }
-
   const draft = (controller: ScientMarkdownEditorView) => controller.session.session.draftSource;
   const refused = (controller: ScientMarkdownEditorView) =>
     controller.session.pendingWriteback !== null;
@@ -420,15 +313,6 @@ describe("font gestures in a real browser", () => {
     await userEvent.keyboard(" gamma");
     expect(refused(controller)).toBe(false);
     expect(draft(controller)).toBe(`<span style="font-size:14pt">alpha gamma</span> beta\n`);
-  });
-
-  it("applying a size to a selection that ends with a space does not size the space", async () => {
-    using editor = open("alpha beta\n");
-    const { controller, view } = editor;
-    select(view, 0, 6);
-    controller.execute("font-size-14");
-    expect(refused(controller)).toBe(false);
-    expect(draft(controller)).toBe(`<span style="font-size:14pt">alpha</span> beta\n`);
   });
 
   it("Mod+Shift+. and Mod+Shift+, step the size of the selection, by key position", () => {

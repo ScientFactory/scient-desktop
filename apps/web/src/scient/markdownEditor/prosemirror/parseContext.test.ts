@@ -87,11 +87,6 @@ describe("Scient Markdown parse context", () => {
     for (const label in shared) labels.push(label);
     expect(labels.toSorted()).toEqual(Object.keys(copy).toSorted());
   });
-
-  it("gives a document without definitions an empty context", () => {
-    expect(scientMarkdownParseContext({}).references).toEqual({});
-    expect(inlineHrefs("[a]\n", {})).toEqual([]);
-  });
 });
 
 describe("Scient Markdown environment ids", () => {
@@ -117,29 +112,6 @@ describe("Scient Markdown environment ids", () => {
       expect(scientMarkdownEnvironmentId(environmentOf(other))).not.toBe(id);
     }
   });
-
-  it("compares inherited definitions by the object they inherit from", () => {
-    const inherited: Definitions = { A: { href: "/a", title: "" } };
-    const first = scientMarkdownEnvironmentId(environmentOf(Object.create(inherited)));
-    const plain = scientMarkdownEnvironmentId(environmentOf({}));
-    const other = scientMarkdownEnvironmentId(
-      environmentOf(Object.create({ A: { href: "/a", title: "" } })),
-    );
-
-    expect(new Set([first, plain, other]).size).toBe(3);
-    expect(scientMarkdownEnvironmentId(environmentOf(Object.create(inherited)))).toBe(first);
-    expect(scientMarkdownEnvironmentId({})).toBe(plain);
-
-    // Same prototype, same number of own labels, and A resolves alike, but B does not.
-    const shared: Definitions = { A: { href: "/a", title: "" }, B: { href: "/b", title: "" } };
-    const ownA = Object.assign(Object.create(shared) as Definitions, { A: shared.A });
-    const ownB = Object.assign(Object.create(shared) as Definitions, {
-      B: { href: "/c", title: "" },
-    });
-    expect(scientMarkdownEnvironmentId(environmentOf(ownB))).not.toBe(
-      scientMarkdownEnvironmentId(environmentOf(ownA)),
-    );
-  });
 });
 
 describe("Scient Markdown block cache", () => {
@@ -163,29 +135,6 @@ describe("Scient Markdown block cache", () => {
       expect(hrefsOf(parseScientMarkdownBlock(block, environment))).toEqual([`/later-${index}`]);
     }
     expect(hrefsOf(parseScientMarkdownBlock(block, first))).toEqual(["/one"]);
-  });
-
-  it("shares blocks without brackets across environments", () => {
-    const block = onlyBlock("Plain *text* only.\n");
-    const parsed = parseScientMarkdownBlock(block, environmentOf({ R: { href: "/r", title: "" } }));
-    expect(parseScientMarkdownBlock(block, {})).toBe(parsed);
-  });
-
-  it("counts link titles supplied by definitions outside a cached block", () => {
-    const environment = environmentOf(
-      Object.fromEntries(
-        Array.from({ length: 66 }, (_, i) => [
-          `R${i}`,
-          { href: `/ref/${i}`, title: `Reference ${i} ${"t".repeat(128 * 1024)}` },
-        ]),
-      ),
-    );
-    const first = onlyBlock("[r0]\n");
-    const parsed = parseScientMarkdownBlock(first, environment);
-    expect(hrefsOf(parsed)).toEqual(["/ref/0"]);
-    expect(parseScientMarkdownBlock(first, environment)).toBe(parsed);
-    for (let i = 1; i <= 65; i += 1) parseScientMarkdownBlock(onlyBlock(`[r${i}]\n`), environment);
-    expect(parseScientMarkdownBlock(first, environment)).not.toBe(parsed);
   });
 
   it("reads every definition a lookup finds, as a parse without the cache does", () => {

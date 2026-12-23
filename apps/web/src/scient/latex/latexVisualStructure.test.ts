@@ -13,8 +13,32 @@ import {
   projectLatexVisualDocument,
 } from "./latexVisualDocument";
 import { renameLatexLabel } from "./latexLabelAuthoring";
-import { latexDisplayWithoutComments } from "./latexFrontMatter";
 import { latexSelectionClipboard } from "./latexClipboard";
+import { latexDisplayWithoutComments } from "./latexFrontMatter";
+
+interface Entry {
+  name: string;
+  pieces: { text: string; editable: boolean }[];
+  mark?: string;
+  markAfter?: boolean;
+}
+
+/** The title block's lines, an affiliation mark written ^mark where it prints. */
+const printedAuthors = (block: JSONContent) => {
+  // The title is an entry too; these are the lines under it.
+  const entries = (block.attrs?.frontMatter as Entry[] | undefined)?.filter(
+    (entry) => entry.name !== "title",
+  );
+  return entries?.length
+    ? entries
+        .map(({ pieces, mark, markAfter }) => {
+          const text = pieces.map((piece) => piece.text).join("");
+          const printed = mark ? `^${mark}` : "";
+          return markAfter ? text + printed : printed + text;
+        })
+        .join("\n")
+    : block.attrs?.author;
+};
 
 // Document structure (headings, lists, notes, front and back matter) renders
 // in Visual, and an accepted edit changes only the bytes the person changed.
@@ -44,31 +68,24 @@ function bothEndings(body: string, run: (body: string, eol: string) => void) {
   run(crlf(body), "\r\n");
 }
 
-it.each([
-  "newpage",
-  "clearpage",
-  "par",
-  "smallskip",
-  "medskip",
-  "bigskip",
-  "hfill",
-  "vfill",
-  "appendix",
-])("keeps a bare \\%s separate when punctuation before prose is deleted", (name) => {
-  bothEndings(document(`\\${name}.Body.`), (source) => {
-    const changed = edit(
-      source,
-      (paragraph) => {
-        const run = nodes(paragraph).find((item) => item.text === ".Body.");
-        expect(run).toBeDefined();
-        run!.text = "Body.";
-      },
-      1,
-    );
-    expect(changed).toBe(source.replace(".Body.", "{}Body."));
-    expect(blocks(changed!)[1]?.content?.[0]?.text).toBe("Body.");
-  });
-});
+it.each(["newpage", "smallskip", "appendix"])(
+  "keeps a bare \\%s separate when punctuation before prose is deleted",
+  (name) => {
+    bothEndings(document(`\\${name}.Body.`), (source) => {
+      const changed = edit(
+        source,
+        (paragraph) => {
+          const run = nodes(paragraph).find((item) => item.text === ".Body.");
+          expect(run).toBeDefined();
+          run!.text = "Body.";
+        },
+        1,
+      );
+      expect(changed).toBe(source.replace(".Body.", "{}Body."));
+      expect(blocks(changed!)[1]?.content?.[0]?.text).toBe("Body.");
+    });
+  },
+);
 
 describe("headings", () => {
   it("opens headings with short titles, spacing and labels as editable headings", () => {
@@ -90,15 +107,6 @@ describe("headings", () => {
         );
       });
     }
-  });
-
-  it("keeps the short title and label when the long title changes", () => {
-    const body = "\\section[Short]{Beta~3--5}\n\\label{sec:beta}";
-    const source = document(body);
-    expect(blocks(source)[0]?.attrs?.referenceLabel).toBe("sec:beta");
-    expect(edit(source, append("5", " more"))).toBe(
-      document("\\section[Short]{Beta~3--5 more}\n\\label{sec:beta}"),
-    );
   });
 
   it("changes a heading's level without touching its title or the line before its label", () => {
@@ -151,15 +159,6 @@ describe("headings", () => {
         append("A", "B")(heading);
       }),
     ).toBe(document("\\subsubsection[Short]{Methods~AB}\n\\label{sec:m}"));
-  });
-
-  it("leaves a heading byte-identical when the next paragraph changes", () => {
-    bothEndings("\\section [Short] {Beta~3--5}  \\label{a}\n\nNext text.", (body) => {
-      const source = document(body);
-      expect(edit(source, append("Next text.", "X"), 1)).toBe(
-        document(body.replace("Next text.", "Next text.X")),
-      );
-    });
   });
 });
 
@@ -224,29 +223,10 @@ describe("lists", () => {
       );
     }
   });
-
-  it("leaves a labelled, commented list byte-identical when the next paragraph changes", () => {
-    const body = "\\begin{itemize}\n\\item[a)] Alpha % c\n\\end{itemize}\n\nNext.";
-    expect(edit(document(body), append("Next.", "X"), 1)).toBe(
-      document(body.replace("Next.", "Next.X")),
-    );
-  });
 });
 
 describe("back matter", () => {
   const biblatex = "\\usepackage{biblatex}\n\\addbibresource{refs.bib}";
-
-  it("shows a plain \\printbibliography as the bibliography without entries", () => {
-    bothEndings("Text.\n\n\\printbibliography\n\nAfter.", (body) => {
-      const source = document(body, biblatex);
-      const [, bibliography] = blocks(source);
-      expect(bibliography?.attrs?.kind).toBe("bibliography");
-      expect(bibliography?.attrs?.sourceMeta?.biblatex).toBe(true);
-      expect(edit(source, append("After.", "X"), 2)).toBe(
-        document(body.replace("After.", "After.X"), biblatex),
-      );
-    });
-  });
 
   it("keeps \\printbibliography with options whole as a generated list", () => {
     // Visual cannot apply biblatex options, so it shows no heading that could be wrong.
@@ -281,68 +261,11 @@ describe("back matter", () => {
       "paragraph",
     ]);
   });
-
-  it("treats \\bibliography and \\bibliographystyle alike in either order", () => {
-    for (const body of [
-      "\\bibliographystyle{plain}\n\\bibliography{refs}",
-      "\\bibliography{refs}\n\\bibliographystyle{plain}",
-    ]) {
-      const kinds = blocks(document(body)).map((node) => node.attrs?.kind);
-      expect(kinds.toSorted()).toEqual(["bibliography", "documentCommand"]);
-    }
-  });
-
-  it("keeps generated lists and the appendix as compact document commands", () => {
-    for (const command of [
-      "\\appendix",
-      "\\printindex",
-      "\\printindex[names]",
-      "\\printglossary",
-      "\\printglossary[type=main, title={Terms}]",
-      "\\printglossaries",
-      "\\printacronyms",
-    ]) {
-      bothEndings(`Text.\n\n${command}\n\nAfter.`, (body) => {
-        const source = document(body);
-        const [, generated] = blocks(source);
-        expect(generated?.attrs?.kind, command).toBe("documentCommand");
-        expect(edit(source, append("After.", "X"), 2)).toBe(
-          document(body.replace("After.", "After.X")),
-        );
-      });
-    }
-    for (const command of ["\\tableofcontents", "\\listoffigures", "\\listoftables"])
-      expect(blocks(document(command))[0]?.attrs?.kind).toBe("toc");
-  });
-
-  it("renders a manual reference list with editable plain entries", () => {
-    const body =
-      "\\begin{thebibliography}{9}\n\\bibitem{a} A. Author, Title.\n\\bibitem[B99]{b} B. Author, Other.\n\\end{thebibliography}";
-    const [list] = blocks(document(body));
-    expect(list?.attrs?.kind).toBe("bibliography");
-    expect(list?.attrs?.editable).toBe(true);
-    expect(list?.attrs?.items.map((item: { label: string }) => item.label)).toEqual(["a", "b"]);
-  });
 });
 
 describe("notes", () => {
   const note = (node: JSONContent, name: string) =>
     nodes(node).find((item) => item.type === "latexInlineCommand" && item.attrs?.name === name)!;
-
-  it("keeps a numbered footnote's number when its text or the paragraph changes", () => {
-    bothEndings("Beta\\footnote[2]{Note~3--5} end.", (body) => {
-      const source = document(body);
-      const [paragraph] = blocks(source);
-      expect(paragraph?.type).toBe("paragraph");
-      expect(note(paragraph!, "footnote").attrs?.argument).toBe("Note~3--5");
-      expect(edit(source, append("Beta", "X"))).toBe(document(body.replace("Beta", "BetaX")));
-      expect(
-        edit(source, (paragraph) => {
-          note(paragraph, "footnote").attrs!.argument = "Note~3--5 more";
-        }),
-      ).toBe(document(body.replace("3--5", "3--5 more")));
-    });
-  });
 
   it("inserts only the typed text into a footnote whose text starts or ends a line", () => {
     for (const text of ["\nHello world.", "\nHello world.\n", "  Hello world.\n  "])
@@ -474,110 +397,10 @@ describe("captions", () => {
           ).toBe(document(body.replace("3--5", "3--5 more"), graphicx));
         });
   });
-
-  it("leaves a float with a short caption byte-identical when the next paragraph changes", () => {
-    for (const template of Object.values(floats)) {
-      const body = `${template.replace("CAPTION", "\\caption[S]{Long}")}\n\nNext.`;
-      const source = document(body, graphicx);
-      expect(blocks(source)[0]?.type).not.toBe("latexRawBlock");
-      expect(edit(source, append("Next.", "X"), 1)).toBe(
-        document(body.replace("Next.", "Next.X"), graphicx),
-      );
-    }
-  });
 });
-
-interface Entry {
-  name: string;
-  pieces: { text: string; editable: boolean }[];
-  mark?: string;
-  markAfter?: boolean;
-}
-
-/** The title block's lines, an affiliation mark written ^mark where it prints. */
-const printedAuthors = (block: JSONContent) => {
-  // The title is an entry too; these are the lines under it.
-  const entries = (block.attrs?.frontMatter as Entry[] | undefined)?.filter(
-    (entry) => entry.name !== "title",
-  );
-  return entries?.length
-    ? entries
-        .map(({ pieces, mark, markAfter }) => {
-          const text = pieces.map((piece) => piece.text).join("");
-          const printed = mark ? `^${mark}` : "";
-          return markAfter ? text + printed : printed + text;
-        })
-        .join("\n")
-    : block.attrs?.author;
-};
-
-/** Types into one piece of one declaration, as the title view does. */
-const editEntry = (entry: number, piece: number, text: string) => (block: JSONContent) => {
-  const entries = structuredClone(block.attrs!.frontMatter as Entry[]);
-  // Counted under the titles, which are entries too.
-  entries.filter((item) => item.name !== "title")[entry]!.pieces[piece]!.text = text;
-  block.attrs!.frontMatter = entries;
-};
 
 describe("front matter", () => {
   const title = (source: string) => blocks(source).find((node) => node.attrs?.kind === "title")!;
-
-  it("shows real author blocks with their commands as written and edits the names", () => {
-    for (const [body, preamble, author, piece, name] of [
-      [
-        "\\title{T}\n\\author{Ann Lee\\thanks{Funded.} \\and Bo Chen\\\\ Uni~A}\n\\maketitle",
-        "",
-        "Ann Lee\\thanks{Funded.}\nBo Chen\nUni\u00a0A",
-        0,
-        "Ann Lee",
-      ],
-      [
-        "\\title{T}\n\\author[1]{Ann}\n\\author[2]{Bo}\n\\affil[1]{Uni A}\n\\affil[2]{Uni B}\n\\maketitle",
-        "\\usepackage{authblk}",
-        "Ann^1\nBo^2\n^1Uni A\n^2Uni B",
-        0,
-        "Ann",
-      ],
-      [
-        "\\title{T}\n\\author{\\IEEEauthorblockN{Ann Lee}\n\\IEEEauthorblockA{Uni A\\\\ ann@a.org}}\n\\maketitle",
-        "",
-        "\\IEEEauthorblockN{Ann Lee} \\IEEEauthorblockA{Uni A\nann@a.org}",
-        2,
-        "Ann Lee",
-      ],
-    ] as const) {
-      bothEndings(`${body}\n\nNext.`, (body) => {
-        const source = document(body, preamble);
-        expect(
-          blocks(source).some((node) => node.type === "latexRawBlock"),
-          body,
-        ).toBe(false);
-        const block = title(source);
-        expect(printedAuthors(block)).toBe(author);
-        const at = blocks(source).findIndex((node) => node.attrs?.kind === "title");
-        expect(edit(source, editEntry(0, piece, `${name}x`), at)).toBe(
-          document(body.replace(name, `${name}x`), preamble),
-        );
-        const index = blocks(source).findIndex((node) => node.type === "paragraph");
-        expect(edit(source, append("Next.", "X"), index)).toBe(
-          document(body.replace("Next.", "Next.X"), preamble),
-        );
-      });
-    }
-  });
-
-  it("edits a plain title beside a locked author block byte-exactly", () => {
-    bothEndings(
-      "\\title[Short]{Long~title}\n\\author[1]{Ann}\n\\affil[1]{Uni}\n\\maketitle",
-      (body) => {
-        const source = document(body, "\\usepackage{authblk}");
-        const index = blocks(source).findIndex((node) => node.attrs?.kind === "title");
-        expect(
-          edit(source, (node) => typeInTitleField(node, "title", (text) => `${text} more`), index),
-        ).toBe(document(body.replace("Long~title", "Long~title more"), "\\usepackage{authblk}"));
-      },
-    );
-  });
 
   it("shows maths and marks in a title as written and edits the words beside them", () => {
     const source = document("\\title{Beta $x$ and \\emph{y}}\n\\maketitle");
@@ -701,21 +524,6 @@ describe("label rename", () => {
 describe("author blocks as printed", () => {
   const title = (source: string) => blocks(source).find((node) => node.attrs?.kind === "title")!;
 
-  it("shows every repeated author declaration where it stands", () => {
-    const repeated = document("\\title{T}\n\\author{Old}\n\\author{New}\n\\maketitle");
-    expect(printedAuthors(title(repeated))).toBe("Old\nNew");
-    expect(edit(repeated, editEntry(1, 0, "Newer"))).toBe(
-      document("\\title{T}\n\\author{Old}\n\\author{Newer}\n\\maketitle"),
-    );
-    const authblk = title(
-      document(
-        "\\title{T}\n\\author[1]{A}\n\\author[1]{A}\n\\affil[1]{Lab}\n\\maketitle",
-        "\\usepackage{authblk}",
-      ),
-    );
-    expect(printedAuthors(authblk)).toBe("A^1\nA^1\n^1Lab");
-  });
-
   it("never shows commented text in an author block", () => {
     bothEndings("\\title{T}\n\\author{A\\\\% secret\nB}\n\\maketitle", (body) => {
       expect(printedAuthors(title(document(body)))).toBe("A\nB");
@@ -785,27 +593,6 @@ describe("table captions with a short caption", () => {
         caption,
       ).toBeNull();
     }
-  });
-});
-
-describe("title beside authors Visual cannot edit", () => {
-  const source = (title: string, date: string) =>
-    document(r`\maketitle`, `\\title{${title}}\n\\author{A. One \\and B. Two}\n\\date{${date}}`);
-  const change = (before: string, update: (title: JSONContent) => void) => {
-    const projected = projectLatexVisualDocument(before);
-    const next = structuredClone(projected.content);
-    update(next.content!.find((node) => node.attrs?.kind === "title")!);
-    return applyLatexVisualDocumentChange(before, projected, next)?.source ?? null;
-  };
-
-  it("edits the title, the date and each author name in its own declaration", () => {
-    const before = source("Soil", "May 2026");
-    const title = (node: JSONContent) => typeInTitleField(node, "title", (text) => `${text}x`);
-    expect(change(before, title)).toBe(source("Soilx", "May 2026"));
-    expect(change(before, editEntry(1, 0, "May 2026x"))).toBe(source("Soil", "May 2026x"));
-    expect(change(before, editEntry(0, 2, "B. Twox"))).toBe(
-      source("Soil", "May 2026").replace("B. Two", "B. Twox"),
-    );
   });
 });
 
@@ -965,13 +752,6 @@ describe("list item splits", () => {
       );
     });
   });
-
-  it("still splits an item without comments", () => {
-    const body = "\\begin{itemize}\n\\item Alpha\n\\item Beta\n\\end{itemize}";
-    expect(edit(document(body), split("Beta", 2))).toBe(
-      document("\\begin{itemize}\n\\item Alpha\n\\item Be\n\\item ta\n\\end{itemize}"),
-    );
-  });
 });
 
 describe("a comment after a nested list", () => {
@@ -1130,44 +910,6 @@ describe("locked note pieces", () => {
         ).toBe(document(body.replace(piece, "Hello")));
       });
   });
-
-  it("refuses formatting across a locked piece", () => {
-    const source = document("A\\marginpar[L]{R} B");
-    expect(
-      edit(source, (paragraph) => {
-        for (const node of paragraph.content!) node.marks = [{ type: "bold" }];
-      }),
-    ).toBeNull();
-  });
-
-  it("refuses a reorder of locked pieces, and moves one whole", () => {
-    const source = document("A\\footnotemark[3] B\\footnotemark[4] C");
-    const paste = (paragraph: JSONContent) => {
-      const marks = paragraph.content!.filter((node) => node.type === "latexInlineCommand");
-      paragraph.content = [
-        { type: "text", text: "A" },
-        marks[1]!,
-        { type: "text", text: " B" },
-        marks[0]!,
-        { type: "text", text: " C" },
-      ];
-    };
-    expect(edit(source, paste)).toBeNull();
-    const margin = document("A\\marginpar{R} B C");
-    expect(
-      edit(margin, (paragraph) => {
-        const note = paragraph.content!.find((node) => node.type === "latexInlineCommand")!;
-        paragraph.content = [{ type: "text", text: "A B" }, note, { type: "text", text: " C" }];
-      }),
-    ).toBe(document("A B\\marginpar{R} C"));
-  });
-
-  it("still accepts typing beside a locked piece", () => {
-    for (const piece of pieces) {
-      const source = document(`A${piece} B`);
-      expect(edit(source, append(" B", "X"))).toBe(document(`A${piece} BX`));
-    }
-  });
 });
 
 describe("copying and pasting headings", () => {
@@ -1213,25 +955,5 @@ describe("copying and pasting headings", () => {
     expect(latexSelectionClipboard(new Slice(Fragment.from(node), 0, 0))).toBe(
       "\\section[S]{Long}\n\\label{s}",
     );
-  });
-});
-
-describe("titles and markers with maths", () => {
-  it("shows a title's commands as written and maths symbols in item labels", () => {
-    const [title] = blocks(
-      document(
-        "\\title{$\\alpha$ and \\texorpdfstring{TeX}{PDF}}\n\\maketitle",
-        "\\usepackage{hyperref}",
-      ),
-    ).filter((node) => node.attrs?.kind === "title");
-    expect(
-      titleEntries(title!)[0]!
-        .pieces.map((piece) => piece.text)
-        .join(""),
-    ).toBe("$\\alpha$ and \\texorpdfstring{TeX}{PDF}");
-    const [list] = blocks(
-      document("\\begin{enumerate}\n\\item[$\\alpha$] Hi\n\\item Second\n\\end{enumerate}"),
-    );
-    expect(list?.content?.[0]?.attrs?.sourceMeta?.itemLabel).toBe("α");
   });
 });

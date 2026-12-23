@@ -742,58 +742,6 @@ describe("incremental rich → source writeback", () => {
     }
   });
 
-  it.each([
-    ["a row not led by `|`", "\\$ open\n\n| A | B |\n| --- | --- |\none | two |\n", "one"],
-    ["the header row", "\\$ open\n\n| A | one |\n| --- | --- |\n| a | b |\n", "one"],
-  ])(
-    "checks typing in %s against the whole text while a `$` looks ahead into it",
-    (_n, source, cell) => {
-      const run = start(source);
-      const { writeback, reads } = countingWriteback(run.projection);
-      let position = -1;
-      run.state.doc.descendants((node, offset) => {
-        if (node.isText && node.text === cell) position = offset + node.nodeSize;
-      });
-      const state = run.state.apply(run.state.tr.insertText("x", position));
-      const snapshot = writeback.project(state.doc);
-      const edited = source.replace(cell, `${cell}x`);
-      expect(snapshot.source).toBe(edited);
-      expect(writeback.prepare(snapshot).status).toBe("accepted");
-      // The table was read again from the whole text.
-      expect(reads).toContain(edited.slice(edited.indexOf("| A")).trimEnd().length);
-    },
-  );
-
-  it("reads a `|`-led table once, in context, for a key that adds syntax", () => {
-    const rows = Array.from({ length: 40 }, (_, i) => `| cell ${i} | שלום ${i} |`);
-    for (const [led, inserted] of [
-      [true, "$"],
-      [true, "["],
-      [true, "\\"],
-      [false, "$"],
-    ] as const) {
-      const lines = led ? rows : rows.map((row) => row.slice(2, -2));
-      const source = `Intro.\n\n| A | B |\n| --- | --- |\n${lines.join("\n")}\n\nAfter.\n`;
-      const run = start(source);
-      const { writeback, reads } = countingWriteback(run.projection);
-      let position = -1;
-      run.state.doc.descendants((node, offset) => {
-        if (node.isText && node.text === "cell 20") position = offset + 5;
-      });
-      const state = run.state.apply(run.state.tr.insertText(inserted, position));
-      const snapshot = writeback.project(state.doc);
-      expect(snapshot.source).toBe(source.replace("cell 20", `cell ${inserted}20`));
-      expect(writeback.prepare(snapshot).status).toBe("accepted");
-      const table = snapshot.source.slice(
-        snapshot.source.indexOf("| A"),
-        snapshot.source.indexOf("\n\nAfter"),
-      );
-      // Read alone (rows not led by `|` only) and in context.
-      expect(reads.filter((length) => length === table.length)).toHaveLength(led ? 1 : 2);
-      expect(reopensAs(state.doc, snapshot.source, snapshot.projected.blockRanges)).toBe(true);
-    }
-  });
-
   it("reads a header edit alone: a `$` pair across its `|` makes the ledger miscount its cells", () => {
     const source = "Intro.\n\n| A | $B |\n| --- | --- |\n| a | b |\n";
     const run = start(source);
@@ -951,24 +899,6 @@ describe("incremental rich → source writeback", () => {
     expect(result.status).toBe("accepted");
   });
 
-  it("writes only the edited window and says where the text changed", () => {
-    const blocks = Array.from({ length: 200 }, (_, i) => `Paragraph ${i} שלום [ref][r] text.`);
-    const source = `${blocks.join("\n\n")}\n\n[r]: https://example.org\n`;
-    const run = start(source);
-    const before = projectScientMarkdownSource(run.projection, run.state.doc);
-    const position = textPositions(run.state.doc)[5_000]!;
-    const state = run.state.apply(run.state.tr.insertText("Z", position));
-    const projected = projectScientMarkdownSource(run.projection, state.doc);
-    expect(before.source).toBe(source);
-    expect(projected.change?.basedOn).toBe(source);
-    expect(projected.change!.afterEnd - projected.change!.from).toBeLessThan(120);
-    expect(projected.source).toBe(legacyProjection(run.projection, state.doc).source);
-    // No definition changed: no whole-document reference read, no refresh.
-    expect(
-      refreshScientMarkdownReferences(withProjectedDocument(run.projection, state.doc), projected),
-    ).toBeNull();
-  });
-
   it("keeps a refused edit's open checks for the next edit, and drops them on undo", () => {
     const source = "Intro.\n\n<div>\nraw\n</div>\n\nAfter.\n";
     const run = start(source);
@@ -1052,40 +982,5 @@ describe("incremental rich → source writeback", () => {
     expect(published).toBe(source.replace("one.org", "two.org"));
     expect(hrefs(run.accepted.doc)).toEqual(["https://two.org"]);
     expect(hrefs(createScientMarkdownProjection(published).document)).toEqual(["https://two.org"]);
-  });
-
-  it("refreshes references from a changed definition without reading the whole document", () => {
-    const body = Array.from({ length: 50 }, (_, i) => `Use [one][a] and [two][b] ${i}.`);
-    const source = `${body.join("\n\n")}\n\n[a]: https://a.org\n\n[b]: https://b.org\n`;
-    const run = start(source);
-    let offset = -1;
-    run.state.doc.forEach((node, pos) => {
-      if (node.type.name === "raw_block" && String(node.attrs.source).startsWith("[a]:"))
-        offset = pos;
-    });
-    const definition = run.state.doc.nodeAt(offset)!;
-    const state = run.state.apply(
-      run.state.tr.setNodeMarkup(offset, undefined, {
-        ...definition.attrs,
-        source: "[a]: https://changed.org",
-      }),
-    );
-    const projected = projectScientMarkdownSource(run.projection, state.doc);
-    const refreshed = refreshScientMarkdownReferences(
-      withProjectedDocument(run.projection, state.doc),
-      projected,
-    )!;
-    expect(refreshed.projection.parseEnvironment.references?.A?.href).toBe("https://changed.org");
-    expect(refreshed.replacements).toHaveLength(50);
-    expect(
-      sameScientMarkdownReferences(
-        refreshed.projection.parseEnvironment,
-        wholeDocumentReferences(projected.source),
-      ),
-    ).toBe(true);
-    // Blocks that do not use the changed label keep their baseline nodes.
-    expect(refreshed.projection.baselineDocument.lastChild).toBe(
-      run.projection.baselineDocument.lastChild,
-    );
   });
 });

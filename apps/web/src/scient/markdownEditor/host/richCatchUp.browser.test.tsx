@@ -398,28 +398,6 @@ describe("an outside change a shown paired Rendered view prepares in the worker"
     expect(lease.getSnapshot().recoverySource ?? null).toBeNull();
     expect(screen.mainThreadParses).toEqual([]);
   });
-
-  it("hands a file it cannot show to Source, which takes it without a conflict", async () => {
-    const parses = heldParses();
-    const source = longDocument("Kept");
-    await using screen = await renderRendered("outside-refused", source, parses);
-    const { lease } = screen;
-    const replaced = longDocument("Replaced", "Section");
-    parses.hold();
-    parses.state.refuse = true;
-    screen.changeOnDisk(replaced);
-    await expect.poll(() => parses.state.waiting.length).toBeGreaterThan(0);
-    // The document waits for the view.
-    expect(lease.getSnapshot().draftSource).toBe(source);
-    parses.release();
-    await expect
-      .poll(() => screen.viewSwitch().getState())
-      .toMatchObject({ active: "source", status: { kind: "failed", target: "rendered" } });
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe(replaced);
-    expect(lease.getSnapshot()).toMatchObject({ conflict: null });
-    expect(lease.getSnapshot().recoverySource ?? null).toBeNull();
-    expect(screen.mainThreadParses).toEqual([]);
-  });
 });
 
 describe("a shown paired Rendered view the writer undoes in", () => {

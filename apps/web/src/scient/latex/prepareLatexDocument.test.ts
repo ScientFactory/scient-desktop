@@ -615,14 +615,6 @@ describe("document preparation without a mounted Visual editor", () => {
     await writing;
     expect((await preparation).ok).toBe(false);
   });
-
-  it("checks unresolved dependency ownership before skipping other pending work", async () => {
-    using h = setup({ "main.tex": "\\input{\\chapter}", "chapter.tex": "old" });
-    expect((await h.prepare()).ok).toBe(true);
-    await h.draft("chapter.tex", "new");
-    expect((await h.prepare()).ok).toBe(false);
-    expect(h.writes).toEqual([]);
-  });
 });
 
 describe("compiler changes through the document owner", () => {

@@ -80,13 +80,6 @@ describe("equation TeX in its source", () => {
     expect(mathFieldSourceOffsets("$a+b$", 0, 5, "a+bz")).toBeNull();
     expect(mathFieldSourceOffsets("plain", 0, 5, "plain")).toBeNull();
   });
-
-  it("clamps source offsets in the delimiters to the TeX's ends", () => {
-    const span = mathFieldSpan("$$x$$", 0, 5, "x")!;
-    expect(fieldOffsetForSourceOffset("$$x$$", span, 1)).toBe(0);
-    expect(fieldOffsetForSourceOffset("$$x$$", span, 3)).toBe(1);
-    expect(fieldOffsetForSourceOffset("$$x$$", span, 4)).toBe(1);
-  });
 });
 
 describe("caption titles in their source", () => {

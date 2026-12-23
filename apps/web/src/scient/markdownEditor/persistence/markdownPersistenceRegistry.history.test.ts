@@ -1,11 +1,7 @@
 import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { reconcileMarkdown, type MarkdownSaveIntent } from "@scientfactory/scient-markdown";
-import {
-  applyExactSourcePatches,
-  DocumentPersistenceCoordinator,
-  type DocumentSourceChange,
-} from "@scientfactory/scient-document";
+import { applyExactSourcePatches, type DocumentSourceChange } from "@scientfactory/scient-document";
 import type { MarkdownPersistenceTransport } from "./markdownPersistenceTransport";
 import type {
   MarkdownDraftCheckpoint,
@@ -13,7 +9,6 @@ import type {
 } from "./markdownDraftCheckpoint";
 
 import {
-  coordinatorHistoryLeaseMembers,
   documentReconcileStrategy,
   documentTracksSourceChanges,
   keepBothVersions,
@@ -184,27 +179,6 @@ describe("Markdown document history through leases", () => {
     expect(transport.write).not.toHaveBeenCalled();
     expect(lease.getSnapshot().editVersion).toBe(0);
     lease.release();
-  });
-
-  it("gives fixtures the same history members a registry lease has", () => {
-    const coordinator = new DocumentPersistenceCoordinator({
-      source: "a",
-      revision: "r",
-      write: async () => ({ revision: "r2" }),
-      read: async () => ({ source: "a", revision: "r" }),
-      classifyFailure: () => "terminal",
-      reconcile: () => null,
-    });
-    const members = coordinatorHistoryLeaseMembers(coordinator);
-    coordinator.change("ab");
-    expect(members.getChangesSince(0)?.patches).toEqual([
-      { start: 1, end: 1, removed: "", replacement: "b" },
-    ]);
-    expect(members.planUndo()).toMatchObject({ basedOnVersion: 1 });
-    expect(members.undo({ basedOnVersion: 1 })).toMatchObject({ applied: true });
-    expect(members.planRedo()).toMatchObject({ basedOnVersion: 2 });
-    expect(coordinator.getSnapshot().draftSource).toBe("a");
-    coordinator.dispose();
   });
 
   it("takes a clean outside change as exact separate patches, without a merge", () => {

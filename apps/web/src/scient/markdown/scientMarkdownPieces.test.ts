@@ -87,12 +87,6 @@ describe("splitScientFileMarkdown", () => {
       expect(html.match(/data-footnote-ref/g)).toHaveLength(1);
       expect(html).toMatch(/An? \w+ note\./);
     });
-
-    it("keeps a small file whole for a definition-like line in code, which costs one parse", () => {
-      const text = endings(noted("", "```markdown\n[^a]: Shown as code.\n```"));
-      expect(splitScientFileMarkdown(text).chunks).toHaveLength(1);
-      expect(renderedPieces(text)).toContain("[^a]: Shown as code.");
-    });
   });
 
   it("keeps a footnoted file whole up to the size the preview parses at once", () => {

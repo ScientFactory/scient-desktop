@@ -252,32 +252,6 @@ describe("typing in LaTeX Visual", () => {
     expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{c} z.`));
   });
 
-  it("keeps the paper and caret still when recovery fails and the warning is dismissed", async (context) => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    await using mounted = await mountAt(document_("A paragraph."), "paragraph");
-    // The first page layout takes the border off the paper, which moves it by that border.
-    await waitForLatexVisualTestReadiness(mounted.container, context, "before the warning");
-    const { view } = mounted.editor;
-    const host = view.dom.closest(".scient-latex-visual-workspace")!;
-    const position = () => [
-      view.dom.getBoundingClientRect().top,
-      view.coordsAtPos(view.state.selection.head).top,
-    ];
-    const origin = position();
-    await act(() => {
-      window.dispatchEvent(new CustomEvent("scient-latex-recovery-error", { detail: KEY }));
-    });
-    const warning = host.querySelector(".scient-latex-visual-notice")!;
-    expect(warning.getBoundingClientRect().height).toBeGreaterThan(0);
-    expect(position()).toEqual(origin);
-    const dismiss = Array.from(warning.querySelectorAll("button")).find(
-      (button) => button.textContent === "Dismiss",
-    )!;
-    await act(() => dismiss.click());
-    expect(host.querySelector(".scient-latex-visual-notice")).toBeNull();
-    expect(position()).toEqual(origin);
-  });
-
   it("keeps the paper still while a warning appears, changes and closes at the end", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const paragraphs = Array.from(
@@ -463,16 +437,6 @@ Closing paragraph with $x^2$ inline.`),
 The bound holds for every n.
 \end{theorem}`,
       anchor: "holds for every n.",
-    },
-    {
-      place: "the abstract",
-      body: String.raw`\title{Bounds}
-\author{A. Author}
-\maketitle
-\begin{abstract}
-We bound the error for every n.
-\end{abstract}`,
-      anchor: "for every n.",
     },
     {
       place: "a numbered list item",

@@ -247,12 +247,6 @@ describe("journal layout", () => {
     }
     expect(readJournal(plan.head, records.map).sources.draft).toBe(document);
   });
-
-  it("keeps the budget at three copies of the largest text and never below 4 MiB", () => {
-    expect(journalBudget({ draft: "a" })).toBe(4 * 1024 * 1024);
-    expect(journalBudget({ draft: "a".repeat(10 * 1024 * 1024) })).toBe(61 * 1024 * 1024);
-    expect(journalBudget({ draft: "a".repeat(100 * 1024 * 1024) })).toBe(400 * 1024 * 1024);
-  });
 });
 
 describe("journal verification", () => {

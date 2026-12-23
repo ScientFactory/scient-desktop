@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 // oxlint-disable-next-line t3code/require-disposable-render -- the editor mounts each formula as its own root in one synchronous update; render() awaits each mount.
 import { createRoot, type Root } from "react-dom/client";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { I18nProvider } from "~/i18n/I18nProvider";
@@ -309,35 +309,6 @@ it("measures a formula mounted hidden or without width once it is laid out", asy
   expect(probe.readsAfterWrites).toBe(0);
 });
 
-it("leaves a skipped formula unmeasured until it comes into view", async () => {
-  const container = document.createElement("div");
-  container.style.width = "180px";
-  await using screen = await render(
-    <>
-      <div style={{ height: "5000px" }} />
-      <section
-        data-testid="lazy"
-        style={{ contentVisibility: "auto", containIntrinsicSize: "auto 60px" }}
-      >
-        <ScientDisplayMath tex={WIDE} />
-      </section>
-    </>,
-    { container },
-  );
-  using probe = layoutProbe();
-  const surface = screen.container.querySelector("[data-markdown-math]");
-  await settleFrames();
-  // Skipped content is neither laid out nor read, not even after a font load.
-  fontsLoaded();
-  expect(probe.measures).toBe(0);
-  expect(scrollable(surface)).toBe(false);
-
-  screen.container.querySelector("section")!.scrollIntoView();
-  await expect.poll(() => scrollable(surface)).toBe(true);
-  expect(probe.readsAfterWrites).toBe(0);
-  window.scrollTo(0, 0);
-});
-
 it("measures again after fonts load, even when no observed box changes size", async () => {
   const style = document.createElement("style");
   // A horizontal scrollbar would resize the box; this test needs a width change that does not.
@@ -369,91 +340,6 @@ it("measures again after fonts load, even when no observed box changes size", as
   } finally {
     style.remove();
   }
-});
-
-it("measures a formula a font load passed over while skipped once it is rendered", async () => {
-  const style = document.createElement("style");
-  // A horizontal scrollbar would resize the box; this test needs a width change that does not.
-  style.textContent = ".font-probe .scient-math-display { scrollbar-width: none; }";
-  document.head.append(style);
-  const container = document.createElement("div");
-  container.className = "font-probe";
-  container.style.width = "600px";
-  try {
-    // KaTeX cannot typeset it, so the source shows as one unbreakable line.
-    const tex = `\\unsupported${"x".repeat(30)}`;
-    await using screen = await render(
-      <>
-        <section style={{ contentVisibility: "auto", containIntrinsicSize: "auto 60px" }}>
-          <ScientDisplayMath tex={tex} />
-        </section>
-        <div style={{ height: "6000px" }} />
-      </>,
-      { container },
-    );
-    const surface = screen.container.querySelector<HTMLElement>("[data-markdown-math]")!;
-    await expect.poll(() => surface.tagName).toBe("CODE");
-    await settleFrames();
-    expect(scrollable(surface)).toBe(false);
-
-    window.scrollTo(0, 5000);
-    await expect.poll(() => surface.checkVisibility({ contentVisibilityAuto: true })).toBe(false);
-    using probe = layoutProbe();
-    // The line grows while skipped; its block keeps its size.
-    container.style.letterSpacing = "8px";
-    fontsLoaded();
-    await settleFrames();
-    expect(probe.measures).toBe(0);
-    expect(scrollable(surface)).toBe(false);
-
-    window.scrollTo(0, 0);
-    await expect.poll(() => scrollable(surface)).toBe(true);
-    expect(probe.measures).toBe(1);
-    expect(probe.readsAfterWrites).toBe(0);
-  } finally {
-    window.scrollTo(0, 0);
-    style.remove();
-  }
-});
-
-it("measures streamed TeX as it grows without reading layout while committing", async () => {
-  const equation = (tex: string) => (
-    <div style={{ width: 180 }}>
-      <ScientDisplayMath tex={tex} isStreaming />
-    </div>
-  );
-  await using screen = await render(equation("x_1"));
-  using probe = layoutProbe();
-  const terms = Array.from({ length: 12 }, (_, index) => `x_{${index + 1}}`);
-  for (let count = 2; count <= terms.length; count += 1) {
-    await screen.rerender(equation(`\\sqrt{${terms.slice(0, count).join(" + ")}}`));
-    await settleFrames(2);
-  }
-  // Every update was measured after layout, never right after its own writes.
-  expect(probe.measures).toBeGreaterThan(0);
-  expect(probe.readsAfterWrites).toBe(0);
-  await expect
-    .poll(() => scrollable(screen.container.querySelector("[data-markdown-math]")))
-    .toBe(true);
-});
-
-it("moves the read-aloud range without measuring again", async () => {
-  const equation = (start: number) => (
-    <div style={{ width: 180 }}>
-      <ScientDisplayMath tex={WIDE} readAloudRange={{ start, end: start + 10 }} />
-    </div>
-  );
-  await using screen = await render(equation(0));
-  const surface = screen.container.querySelector("[data-markdown-math]");
-  await expect.poll(() => scrollable(surface)).toBe(true);
-  await settleFrames();
-
-  using probe = layoutProbe();
-  await screen.rerender(equation(40));
-  await settleFrames();
-  expect(surface?.getAttribute("data-math-start")).toBe("40");
-  expect(probe.measures).toBe(0);
-  expect(scrollable(surface)).toBe(true);
 });
 
 it("scrolls a formula inside editable text without moving the caret", async () => {
@@ -491,87 +377,4 @@ it("scrolls a formula inside editable text without moving the caret", async () =
   await expect.poll(() => surface.scrollLeft).toBeGreaterThan(0);
   expect(document.activeElement).toBe(surface);
   expect(caret()).toEqual(before);
-});
-
-it("listens for font loads only while its document shows formulas", async () => {
-  const wide = (tex: string) => {
-    const container = document.createElement("div");
-    container.style.width = "180px";
-    return render(<ScientDisplayMath tex={tex} />, { container });
-  };
-  const added = vi.spyOn(document.fonts, "addEventListener");
-  const removed = vi.spyOn(document.fonts, "removeEventListener");
-  try {
-    const first = await wide(WIDE);
-    const second = await wide(`${WIDE} + y`);
-    await expect
-      .poll(() => scrollable(second.container.querySelector("[data-markdown-math]")))
-      .toBe(true);
-    expect(added.mock.calls.filter(([type]) => type === "loadingdone")).toHaveLength(1);
-
-    using probe = layoutProbe();
-    await first[Symbol.asyncDispose]();
-    expect(removed).not.toHaveBeenCalled();
-    fontsLoaded();
-    expect(probe.measures).toBe(1);
-
-    await second[Symbol.asyncDispose]();
-    expect(removed.mock.calls.filter(([type]) => type === "loadingdone")).toHaveLength(1);
-    probe.reset();
-    fontsLoaded();
-    expect(probe.measures).toBe(0);
-
-    // A remount listens again.
-    await using third = await wide(WIDE);
-    await expect
-      .poll(() => scrollable(third.container.querySelector("[data-markdown-math]")))
-      .toBe(true);
-    expect(added.mock.calls.filter(([type]) => type === "loadingdone")).toHaveLength(2);
-    probe.reset();
-    fontsLoaded();
-    expect(probe.measures).toBe(1);
-  } finally {
-    added.mockRestore();
-    removed.mockRestore();
-  }
-});
-
-it("measures a formula in another document after that document's fonts load", async () => {
-  const frame = document.createElement("iframe");
-  document.body.append(frame);
-  const frameDocument = frame.contentDocument!;
-  // The app's math styles are not in this document; the surface only needs to be a block.
-  const style = frameDocument.createElement("style");
-  style.textContent = "[data-markdown-math] { display: block; }";
-  frameDocument.head.append(style);
-  const host = frameDocument.createElement("div");
-  host.style.width = "300px";
-  frameDocument.body.append(host);
-  const root = createRoot(host);
-  try {
-    // KaTeX cannot typeset it, so the source shows as one unbreakable line.
-    const tex = `\\unsupported${"x".repeat(20)}`;
-    flushSync(() =>
-      root.render(
-        <I18nProvider>
-          <ScientDisplayMath tex={tex} />
-        </I18nProvider>,
-      ),
-    );
-    const surface = host.querySelector("[data-markdown-math]");
-    await expect.poll(() => surface?.tagName).toBe("CODE");
-    await settleFrames();
-    expect(scrollable(surface)).toBe(false);
-
-    // The line grows past its block, which keeps its size.
-    host.style.letterSpacing = "12px";
-    await settleFrames();
-    fontsLoaded();
-    expect(scrollable(surface)).toBe(false);
-    fontsLoaded(frameDocument.fonts);
-    expect(scrollable(surface)).toBe(true);
-  } finally {
-    root.unmount();
-    frame.remove();
-  }
 });

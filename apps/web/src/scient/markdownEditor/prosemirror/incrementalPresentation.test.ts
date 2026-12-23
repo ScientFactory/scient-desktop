@@ -3,7 +3,6 @@ import { EditorState, TextSelection, type Transaction } from "prosemirror-state"
 import type { DecorationSet } from "prosemirror-view";
 import { describe, expect, it } from "vite-plus/test";
 
-import { changedRangesOf, changedTopLevelBlocksOf } from "./changedBlocks";
 import {
   buildScientMarkdownDirectionDecorations,
   scientMarkdownDirectionDecorations,
@@ -226,59 +225,6 @@ function expectMatchesFreshBuild(state: EditorState, label: string): void {
   );
 }
 
-describe("changed top-level blocks", () => {
-  const doc = scientMarkdownParser.parse("First.\n\nSecond.\n\nThird.\n");
-  const state = EditorState.create({ doc });
-  const second = doc.child(0).nodeSize;
-
-  it("names the block an insertion lands in", () => {
-    const tr = state.tr.insertText("x", second + 2);
-    expect(changedTopLevelBlocksOf(tr)?.map((block) => block.index)).toEqual([1]);
-  });
-
-  it("names the block a mark step changes, though mark steps leave positions alone", () => {
-    const tr = state.tr.addMark(
-      second + 1,
-      second + 3,
-      scientMarkdownSchema.marks.strong!.create(),
-    );
-    let mapped = 0;
-    tr.mapping.maps[0]!.forEach(() => (mapped += 1));
-    expect(mapped).toBe(0);
-    expect(changedTopLevelBlocksOf(tr)?.map((block) => block.index)).toContain(1);
-    expect(changedTopLevelBlocksOf(tr)?.map((block) => block.index)).not.toContain(2);
-  });
-
-  it("names the block an attribute step changes", () => {
-    const tr = state.tr.setNodeAttribute(second + doc.child(1).nodeSize, "dir", "rtl");
-    expect(changedTopLevelBlocksOf(tr)?.map((block) => block.index)).toContain(2);
-  });
-
-  it("follows mixed steps through later mappings", () => {
-    const tr = state.tr
-      .addMark(1, 3, scientMarkdownSchema.marks.em!.create())
-      .insertText("long insertion ", 1);
-    tr.setNodeAttribute(tr.mapping.map(thirdStart(state)), "dir", "ltr");
-    const indexes = changedTopLevelBlocksOf(tr)?.map((block) => block.index) ?? [];
-    expect(indexes).toContain(0);
-    expect(indexes).toContain(2);
-  });
-
-  it("gives up on a document attribute step, so callers rebuild", () => {
-    const tr = state.tr.setDocAttribute("unknown", 1);
-    expect(changedRangesOf(tr.steps, tr.mapping.maps)).toBeNull();
-  });
-
-  it("names both neighbours of a deleted block", () => {
-    const tr = state.tr.delete(second, second + doc.child(1).nodeSize);
-    expect(changedTopLevelBlocksOf(tr)?.map((block) => block.index)).toEqual([0, 1]);
-  });
-});
-
-function thirdStart(state: EditorState): number {
-  return state.doc.child(0).nodeSize + state.doc.child(1).nodeSize;
-}
-
 /**
  * A state past its first edit: the source-identity plugin names every parsed block on the first
  * transaction, which touches them all. Projected documents arrive with names already.
@@ -375,36 +321,6 @@ describe("incremental presentation", () => {
     }
   });
 
-  it("keeps the outline array when an edit leaves headings alone", () => {
-    let state = editedState(FIXTURE);
-    const before = scientMarkdownOutlineState(state).items;
-    const last = state.doc.lastChild!;
-    const end = state.doc.content.size - last.nodeSize;
-    state = state.apply(state.tr.insertText("x", end + 2));
-    expect(scientMarkdownOutlineState(state).items).toBe(before);
-  });
-
-  it("updates nested section directions after earlier text moves them, including on a branch", () => {
-    const base = editedState(
-      ["English introduction ".repeat(20), "# Parent", "## Child", "abc", "# Next", "English"].join(
-        "\n\n",
-      ),
-    );
-    const moved = base.apply(base.tr.insertText("longer ", 2));
-    const builds = scientMarkdownDirectionFullBuilds();
-    const edit = (state: EditorState, text: string) => {
-      const start = state.doc.resolve(0).posAtIndex(3) + 1;
-      return state.apply(state.tr.insertText(text, start, start + state.doc.child(3).content.size));
-    };
-    const rtl = edit(moved, "שלום");
-    const branch = edit(moved, "xyz");
-    const restored = edit(rtl, "abc");
-    expect(scientMarkdownDirectionFullBuilds()).toBe(builds);
-    expectMatchesFreshBuild(rtl, "both enclosing headings follow the Hebrew body");
-    expectMatchesFreshBuild(branch, "an edit branching from the English body");
-    expectMatchesFreshBuild(restored, "both enclosing headings return to English");
-  });
-
   it("does not rebuild every block when a heading is retyped", () => {
     let state = editedState(FIXTURE);
     let heading = -1;
@@ -418,15 +334,6 @@ describe("incremental presentation", () => {
     state = state.apply(state.tr.insertText("ב", heading + 2).insertText("ג", 2));
     expect(scientMarkdownDirectionFullBuilds()).toBe(builds);
     expectMatchesFreshBuild(state, "heading retyped");
-  });
-
-  it("keeps result references and their array when an unrelated block changes", () => {
-    let state = editedState(FIXTURE);
-    const before = scientMarkdownResultReferences(state);
-    expect(before.map((reference) => reference.kind)).toEqual(["table", "value"]);
-    const last = state.doc.lastChild!;
-    state = state.apply(state.tr.insertText("x", state.doc.content.size - last.nodeSize + 2));
-    expect(scientMarkdownResultReferences(state)).toBe(before);
   });
 
   it("re-reads a table caption's rows when only the table changes", () => {

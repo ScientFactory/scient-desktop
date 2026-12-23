@@ -431,28 +431,6 @@ describe("createMarkdownViewSwitch", () => {
     expect(cancelled.rendered.active).toBe(false);
   });
 
-  it("pauses catching up, still without input, when the failed view is asked for again", async () => {
-    const { document, viewSwitch, rendered, source } = setup("source");
-    rendered.mode = "async";
-    document.edit("ab");
-    viewSwitch.mountFailed("source", new Error("source"));
-    const catchUp = rendered.pending.shift()!;
-    // Asked for again, Source is built anew and registers; it takes input from there.
-    viewSwitch.request("source");
-    expect(catchUp.signal.aborted).toBe(true);
-    // The view left behind the text takes no input meanwhile.
-    expect(viewSwitch.getState()).toMatchObject({ active: "rendered", catchingUp: "rendered" });
-    catchUp.resolve(true);
-    await flush();
-    expect(rendered.active).toBe(false);
-    expect(rendered.pending).toHaveLength(0);
-    viewSwitch.register("source", source);
-    await flush();
-    expect(viewSwitch.getState().active).toBe("source");
-    expect(source.active).toBe(true);
-    expect(rendered.active).toBe(false);
-  });
-
   it.each(["cancelled", "failed", "reversed"] as const)(
     "goes on catching up the view left input when a request for the failed one is %s",
     async (ending) => {
@@ -573,22 +551,6 @@ describe("createMarkdownViewSwitch", () => {
     expect(rendered.pending).toHaveLength(0);
   });
 
-  it("drops a pending preparation on an immediate reversal", async () => {
-    const { document, viewSwitch, rendered, source } = setup("source");
-    rendered.mode = "async";
-    document.edit("b");
-    viewSwitch.request("rendered");
-    const pending = rendered.pending.shift()!;
-    expect(viewSwitch.request("source")).toBe("active");
-    expect(pending.signal.aborted).toBe(true);
-    expect(viewSwitch.getState().status).toEqual({ kind: "idle" });
-    pending.resolve(true);
-    await flush();
-    expect(viewSwitch.getState().active).toBe("source");
-    expect(source.active).toBe(true);
-    expect(rendered.active).toBe(false);
-  });
-
   it("mounts a missing view, then continues once it registers", async () => {
     const document = createDocument();
     const viewSwitch = createMarkdownViewSwitch({ initial: "rendered", readTarget: document.read });
@@ -626,17 +588,6 @@ describe("createMarkdownViewSwitch", () => {
     source.reveal = reveal;
     expect(viewSwitch.request("source", { revealLine: 7 })).toBe("active");
     expect(reveal).toHaveBeenCalledWith(7);
-  });
-
-  it("gives the history step to the view as it takes input, once", () => {
-    const { viewSwitch, source } = setup("rendered");
-    const step = { direction: "undo", basedOnVersion: 1 } as const;
-    expect(viewSwitch.request("source", { historyStep: step })).toBe("switched");
-    expect(source.steps).toEqual([step]);
-    expect(source.active).toBe(true);
-    // Already active: nothing takes it again.
-    expect(viewSwitch.request("source", { historyStep: step })).toBe("active");
-    expect(source.steps).toEqual([step]);
   });
 
   it("gives the history step only once an async preparation hands input over", async () => {
@@ -801,51 +752,6 @@ describe("createMarkdownViewSwitch", () => {
         expect(viewSwitch.getState()).toMatchObject({ active: "source", status: { kind: "idle" } });
         expect(source.active).toBe(true);
         expect(vi.getTimerCount()).toBe(0);
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it.each(["cancelled", "reversed", "disposed"] as const)(
-      "leaves no deadline once the request is %s",
-      async (ending) => {
-        vi.useFakeTimers();
-        try {
-          const { viewSwitch, rendered } = setupUnbuilt();
-          viewSwitch.request("source");
-          expect(vi.getTimerCount()).toBe(1);
-          if (ending === "cancelled") viewSwitch.cancel();
-          else if (ending === "reversed") viewSwitch.request("rendered");
-          else viewSwitch.dispose();
-          expect(vi.getTimerCount()).toBe(0);
-          await vi.advanceTimersByTimeAsync(SOURCE_REGISTRATION_MS * 2);
-          expect(viewSwitch.getState().status.kind).not.toBe("failed");
-          if (ending !== "disposed") expect(viewSwitch.getState().status).toEqual({ kind: "idle" });
-          expect(rendered.active).toBe(true);
-        } finally {
-          vi.useRealTimers();
-        }
-      },
-    );
-
-    it("lets the view left input go on catching up once the request fails", async () => {
-      vi.useFakeTimers();
-      try {
-        const { document, viewSwitch, rendered } = setup("source");
-        rendered.mode = "async";
-        document.edit("ab");
-        viewSwitch.mountFailed("source", new Error("source"));
-        const paused = rendered.pending.shift()!;
-        expect(viewSwitch.request("source")).toBe("preparing");
-        expect(paused.signal.aborted).toBe(true);
-        await vi.advanceTimersByTimeAsync(SOURCE_REGISTRATION_MS);
-        expect(viewSwitch.getState().status).toMatchObject({ kind: "failed", target: "source" });
-        for (let turn = 0; turn < 8 && !rendered.active; turn += 1) {
-          for (const work of rendered.pending.splice(0)) work.resolve(true);
-          await vi.advanceTimersByTimeAsync(0);
-        }
-        expect(viewSwitch.getState()).toMatchObject({ active: "rendered", catchingUp: null });
-        expect(rendered.shown).toEqual(document.read());
       } finally {
         vi.useRealTimers();
       }

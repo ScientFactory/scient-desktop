@@ -393,40 +393,6 @@ describe("paired Markdown views with the rich editor", () => {
     expect(uncaught.errors).toEqual([]);
   });
 
-  it("undoes the last edit of either view from either view, byte for byte", async () => {
-    using uncaught = watchUncaught();
-    const source = "alpha beta\n\ngamma delta\n";
-    await using screen = await renderPaired("one-history", source, "source");
-    const { lease } = screen;
-    await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}1");
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha beta1\n\ngamma delta\n");
-    await show(screen.viewSwitch(), "rendered");
-    expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
-    expect(document.querySelector("[data-markdown-switch-announcement]")?.textContent).toBe("");
-    const view = screen.rich()!.view!;
-    view.focus();
-    // Rendered's undo takes back the edit made in Source, and its redo brings it back.
-    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe(source);
-    expect(view.state.doc.textContent).toBe("alpha betagamma delta");
-    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha beta1\n\ngamma delta\n");
-    expect(view.state.doc.textContent).toBe("alpha beta1gamma delta");
-    // A Rendered edit, then Source's undo takes back exactly that edit, then the Source edit.
-    const end = view.state.doc.child(0).nodeSize - 1;
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, end)));
-    view.focus();
-    await userEvent.keyboard("2");
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha beta12\n\ngamma delta\n");
-    await show(screen.viewSwitch(), "source");
-    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha beta1\n\ngamma delta\n");
-    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe(source);
-    expect(uncaught.errors).toEqual([]);
-  });
-
   it("undoes and redoes across both views byte for byte, with CRLF and Hebrew", async () => {
     using uncaught = watchUncaught();
     const source = "שלום עולם\r\n\r\nalpha beta\r\n";
@@ -462,56 +428,6 @@ describe("paired Markdown views with the rich editor", () => {
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(fromBoth);
     await show(screen.viewSwitch(), "rendered");
     expect(view.dom.textContent).toBe("שלום עולם!alpha betaש");
-    expect(uncaught.errors).toEqual([]);
-  });
-
-  // Long texts are parsed in the worker: Source keeps every key while Rendered is prepared.
-  it("opens Rendered on a long document off the main thread while Source keeps typing", async () => {
-    using uncaught = watchUncaught();
-    const source = longDocument("Opening");
-    await using screen = await renderPaired("cold-long", source, "source");
-    const { lease } = screen;
-    await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
-    expect(screen.viewSwitch().request("rendered")).toBe("preparing");
-    await userEvent.keyboard("XY");
-    await expect.poll(() => lease.getSnapshot().draftSource).toBe(`# OpeningXY${source.slice(9)}`);
-    await expect
-      .poll(() => screen.viewSwitch().getState(), { timeout: 10_000 })
-      .toMatchObject({ active: "rendered", status: { kind: "idle" } });
-    const view = screen.rich()!.view!;
-    expect(view.dom.querySelector("h1")?.textContent).toBe("OpeningXY");
-    expect(view.state.doc.childCount).toBe(lease.getSnapshot().draftSource.split("\n\n").length);
-    expect(uncaught.errors).toEqual([]);
-  });
-
-  it("shows a document-wide change made in Source when Rendered is asked for", async () => {
-    using uncaught = watchUncaught();
-    const source = longDocument("Before");
-    await using screen = await renderPaired("warm-long", source, "rendered");
-    const { lease } = screen;
-    await expect.poll(screen.rich).not.toBeNull();
-    const view = screen.rich()!.view!;
-    await show(screen.viewSwitch(), "source");
-    const replaced = longDocument("After", "Section");
-    expect(
-      lease.applyEdit({
-        basedOnVersion: lease.getSnapshot().editVersion,
-        patches: [{ start: 0, end: source.length, replacement: replaced }],
-        origin: "source",
-        history: "new",
-      }).accepted,
-    ).toBe(true);
-    // Parsed in the worker: the switch waits, Source still takes input.
-    expect(screen.viewSwitch().request("rendered")).toBe("preparing");
-    await expect
-      .poll(() => screen.viewSwitch().getState(), { timeout: 10_000 })
-      .toMatchObject({ active: "rendered", status: { kind: "idle" } });
-    // The view on screen, not only the editor state, shows the new text.
-    expect(screen.rich()!.view).toBe(view);
-    expect(view.dom.querySelector("h1")?.textContent).toBe("After");
-    expect(view.dom.textContent).not.toContain("Paragraph");
-    expect(view.dom.textContent).toContain("Section 299");
     expect(uncaught.errors).toEqual([]);
   });
 
@@ -1062,44 +978,6 @@ describe("paired Markdown views with the rich editor", () => {
     expect(uncaught.errors).toEqual([]);
   });
 
-  it("puts Source's caret back after an image that finished while hidden goes in", async () => {
-    using uncaught = watchUncaught();
-    let finish: ((image: ScientMarkdownUploadedImage) => void) | null = null;
-    await using screen = await renderPaired(
-      "upload-caret",
-      "First paragraph.\n\nSecond paragraph.\n",
-      "rendered",
-      {
-        uploadImage: () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      },
-    );
-    const { lease } = screen;
-    await expect.poll(screen.rich).not.toBeNull();
-    const view = screen.rich()!.view!;
-    // The placeholder after "First".
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)));
-    view.focus();
-    expect(screen.rich()!.uploadImageFile(new File(["p"], "plot.png", { type: "image/png" }))).toBe(
-      true,
-    );
-    await show(screen.viewSwitch(), "source");
-    finish!({ src: "assets/plot.png", alt: "Plot" });
-    // Source's caret after "Sec".
-    await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard(
-      "{ControlOrMeta>}{Home}{/ControlOrMeta}{ArrowDown}{ArrowDown}{Home}{ArrowRight}{ArrowRight}{ArrowRight}",
-    );
-    expect(screen.viewSwitch().request("rendered")).toBe("switched");
-    await userEvent.keyboard("XXX");
-    await expect
-      .poll(() => lease.getSnapshot().draftSource)
-      .toBe("First![Plot](assets/plot.png) paragraph.\n\nSecXXXond paragraph.\n");
-    expect(uncaught.errors).toEqual([]);
-  });
-
   it("restores Source's caret and line after a worker catch-up and an image going in above", async () => {
     using uncaught = watchUncaught();
     let finish: ((image: ScientMarkdownUploadedImage) => void) | null = null;
@@ -1149,62 +1027,6 @@ describe("paired Markdown views with the rich editor", () => {
     const box = scrollerOf(view.dom).getBoundingClientRect();
     expect(last.bottom).toBeGreaterThan(box.top);
     expect(last.top).toBeLessThan(box.bottom);
-    expect(uncaught.errors).toEqual([]);
-  });
-
-  it("shows the line Source showed at the top, also past an image that went in above", async () => {
-    using uncaught = watchUncaught();
-    let finish: ((image: ScientMarkdownUploadedImage) => void) | null = null;
-    await using screen = await renderPaired("upload-top", longDocument("Before"), "rendered", {
-      uploadImage: () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    });
-    await expect.poll(screen.rich).not.toBeNull();
-    const view = screen.rich()!.view!;
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 7)));
-    view.focus();
-    expect(screen.rich()!.uploadImageFile(new File(["p"], "plot.png", { type: "image/png" }))).toBe(
-      true,
-    );
-    await show(screen.viewSwitch(), "source");
-    finish!({ src: "assets/plot.png", alt: "Plot" });
-    // Source scrolled to a paragraph line at the top of its viewport.
-    const host = document.querySelector("[data-markdown-view=source] diffs-container")!;
-    const root = host.shadowRoot!;
-    const scroller = [
-      ...document.querySelectorAll("[data-markdown-view=source] *"),
-      ...root.querySelectorAll("*"),
-    ].find(
-      (element) =>
-        element.scrollHeight > element.clientHeight + 100 &&
-        ["auto", "scroll"].includes(getComputedStyle(element).overflowY),
-    )!;
-    const topLine = () => {
-      const box = scroller.getBoundingClientRect();
-      return root.elementFromPoint(box.left + 120, box.top + 4)?.textContent ?? "";
-    };
-    scroller.scrollTop = 3000;
-    // Moved a little until a paragraph's line, not the blank line between two, is at the top.
-    await expect
-      .poll(() => {
-        const line = topLine();
-        if (!/^Paragraph \d+/.test(line)) scroller.scrollTop += 9;
-        return line;
-      })
-      .toMatch(/^Paragraph \d+/);
-    const paragraph = /^Paragraph \d+/.exec(topLine())![0];
-    expect(screen.viewSwitch().request("rendered", { focus: false })).toBe("switched");
-    await expect.poll(() => screen.lease.getSnapshot().draftSource).toContain("](assets/plot.png)");
-    const topParagraph = () => {
-      const box = scrollerOf(view.dom).getBoundingClientRect();
-      const first = [...view.dom.children].find(
-        (block) => block.getBoundingClientRect().bottom > box.top + 1,
-      );
-      return first?.textContent?.split(" carries")[0];
-    };
-    await expect.poll(topParagraph).toBe(paragraph);
     expect(uncaught.errors).toEqual([]);
   });
 

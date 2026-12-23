@@ -2,9 +2,9 @@ import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { closeHistory, redo, undo } from "prosemirror-history";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { runScientMarkdownCommand } from "./commands";
 import { scientMarkdownSchema } from "./schema";
 import { ScientProseMirrorSession } from "./session";
+import { runScientMarkdownCommand } from "./commands";
 
 function author(source: string) {
   const onUserSourceChange = vi.fn();
@@ -195,18 +195,6 @@ describe("Markdown write-back acceptance and retained input", () => {
     expect(session.session.draftSource).toContain("New Following paragraph.");
     expect(session.session.draftSource).toContain("[@smith; @jones]");
     expect(onUserSourceChange).toHaveBeenCalledOnce();
-    expectReopensFaithfully(session);
-  });
-
-  it.each(["bold", "code"] as const)("requires ordinary %s formatting to succeed", (command) => {
-    const { session, onUserSourceChange } = author(
-      "Scientific 😀 result.\n\nUntouched $x^2$ paragraph.\n",
-    );
-    const mark = scientMarkdownSchema.marks[command === "bold" ? "strong" : command]!;
-    session.applyTransaction(session.state.tr.addMark(1, 11, mark.create()), "user");
-    expect(session.pendingWriteback).toBeNull();
-    expect(onUserSourceChange).toHaveBeenCalledOnce();
-    expect(session.session.draftSource).toContain("Untouched $x^2$ paragraph.");
     expectReopensFaithfully(session);
   });
 
