@@ -30,6 +30,7 @@ import type { ScientProviderInstance } from "../../provider/ScientProviderInstan
 import { makeProviderRegistryMock } from "../../provider/testUtils/providerRegistryMock.ts";
 import { ProviderActivity } from "../providerLifecycle/ProviderActivity.ts";
 import * as ProviderLifecycleCoordinator from "../providerLifecycle/ProviderLifecycleCoordinator.ts";
+import { resolveLocalLaunch } from "../extensions/connectors/LocalConnectorLaunch.ts";
 import { startConnectProxy } from "./connectProxy.ts";
 import type { Addresses } from "./fallbackLookup.ts";
 import * as NameLookupFallback from "./NameLookupFallback.ts";
@@ -249,6 +250,26 @@ it.effect("gives agents the proxy while lookups are stuck, and never over the us
   ),
 );
 
+it.effect("gives local connectors the proxy, and never over one set for the connector", () =>
+  onStuckComputer(
+    {},
+    Effect.gen(function* () {
+      const environmentOf = (environment: Record<string, string>) =>
+        resolveLocalLaunch(
+          { runtime: "system", command: process.execPath, args: [], environment },
+          {},
+          "/",
+        ).pipe(Effect.map((launch) => launch.environment));
+      yield* NameLookupFallback.useFallback(silent, ORIGIN);
+      expect(yield* environmentOf({})).toMatchObject({ HTTPS_PROXY: ORIGIN, https_proxy: ORIGIN });
+      const own = yield* environmentOf({ HTTPS_PROXY: "http://corp.example:3128" });
+      expect(own).toMatchObject({ HTTPS_PROXY: "http://corp.example:3128" });
+      expect(own).not.toHaveProperty("https_proxy");
+      expect(own).not.toHaveProperty("NODE_USE_ENV_PROXY");
+    }),
+  ).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.provide(NodeServices.layer)),
+);
+
 it.effect("leaves agents alone when the computer has a proxy", () =>
   onStuckComputer(
     { https_proxy: "http://corp.example:3128" },
@@ -302,8 +323,7 @@ it.effect("restarts providers one at a time, each once nothing has run on it for
     );
     yield* Effect.gen(function* () {
       const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
-      const done = new WeakSet<ScientProviderInstance>();
-      const fiber = yield* NameLookupFallback.rebuildWhenIdle(done).pipe(Effect.forkScoped);
+      const fiber = yield* NameLookupFallback.rebuildWhenIdle(() => true).pipe(Effect.forkScoped);
       yield* TestClock.adjust("30 seconds");
       // Work on another provider starts while a slow one restarts.
       yield* gate.execute(ProviderInstanceId.make("droid"), Effect.void);
@@ -319,9 +339,12 @@ it.effect("restarts providers one at a time, each once nothing has run on it for
       yield* Fiber.join(fiber);
       expect(reloaded).toEqual(["codex", "droid", "claudeAgent"]);
 
-      // The next time, the ones that already have the proxy stay as they are.
-      yield* NameLookupFallback.rebuildWhenIdle(done);
+      // A rebuild that waited for its turn until the system had recovered does nothing.
+      yield* NameLookupFallback.rebuildWhenIdle(() => false);
       expect(reloaded).toHaveLength(3);
+      // The next time, all again: a provider may have started an agent without the proxy since.
+      yield* NameLookupFallback.rebuildWhenIdle(() => true);
+      expect(reloaded).toHaveLength(6);
     }).pipe(Effect.scoped, Effect.provide(layer));
   }),
 );

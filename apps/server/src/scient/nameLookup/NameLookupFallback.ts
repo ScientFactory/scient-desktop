@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
 import * as PeerNameLookup from "../../peer/PeerNameLookup.ts";
@@ -181,12 +182,11 @@ export const useFallback = Effect.fn("NameLookupFallback.useFallback")(function*
 
 /**
  * Drivers copy the environment when they are built, so the ones built before are rebuilt, one at a
- * time and each only while nothing runs on it. `done` remembers them for the next time. Stops
- * between two of them once they are no longer `wanted`.
+ * time and each only while nothing runs on it. Stops between two of them once they are no longer
+ * `wanted`.
  */
 export const rebuildWhenIdle = Effect.fn("NameLookupFallback.rebuildWhenIdle")(function* (
-  done: WeakSet<ScientProviderInstance>,
-  wanted: () => boolean = () => true,
+  wanted: () => boolean,
 ) {
   const instances = yield* ProviderInstanceRegistry;
   const providers = yield* ProviderRegistry;
@@ -230,9 +230,7 @@ export const rebuildWhenIdle = Effect.fn("NameLookupFallback.rebuildWhenIdle")(f
     );
   });
 
-  const waiting = new Set(
-    (yield* instances.listInstances).filter((instance) => instance.enabled && !done.has(instance)),
-  );
+  const waiting = new Set((yield* instances.listInstances).filter(({ enabled }) => enabled));
   // Between two turns a provider looks idle for a moment, so one that was busy must stay idle.
   const busyBefore = new Set<ScientProviderInstance>();
   while (waiting.size > 0) {
@@ -245,9 +243,6 @@ export const rebuildWhenIdle = Effect.fn("NameLookupFallback.rebuildWhenIdle")(f
         busyBefore.add(instance);
       } else if (!busyBefore.delete(instance) && (yield* tryRebuild(instance))) {
         waiting.delete(instance);
-        for (const live of yield* instances.listInstances) {
-          if (live.instanceId === instance.instanceId) done.add(live);
-        }
       }
     }
     if (waiting.size > 0) yield* Effect.sleep(IDLE_POLL_INTERVAL);
@@ -268,7 +263,6 @@ export const layer = Layer.effectDiscard(
       (started) => Effect.sync(started.close),
     );
     const system = makeSystemLookup(worker, SYSTEM_LOOKUP_LIMIT_MS);
-    const rebuilt = new WeakSet<ScientProviderInstance>();
     // Kept for the rest of the run once needed: agents remember its address.
     let proxy: Effect.Success<typeof openProxy> | undefined;
     const openProxy = Effect.acquireRelease(
@@ -276,7 +270,9 @@ export const layer = Layer.effectDiscard(
       (started) => Effect.sync(started.close),
     );
     const scope = yield* Effect.scope;
-    let stuck = false;
+    // A slow rebuild outlives a recovery, so the next time waits for it: one at a time, always.
+    const rebuilds = yield* Semaphore.make(1);
+    let activation = 0;
     yield* Effect.gen(function* () {
       while (true) {
         yield* awaitStuckLookup(system);
@@ -284,15 +280,18 @@ export const layer = Layer.effectDiscard(
           "macOS is not answering name lookups but the DNS servers are; looking names up directly",
         );
         const { origin } = (proxy ??= yield* openProxy);
-        stuck = true;
+        const current = ++activation;
         yield* Effect.gen(function* () {
           if (yield* useFallback(system, origin)) {
             // In the server's scope: a recovery must not interrupt a provider halfway through.
-            yield* rebuildWhenIdle(rebuilt, () => stuck).pipe(Effect.forkIn(scope));
+            yield* rebuildWhenIdle(() => activation === current).pipe(
+              rebuilds.withPermit,
+              Effect.forkIn(scope),
+            );
           }
           yield* awaitWorkingLookup(system);
         }).pipe(Effect.scoped);
-        stuck = false;
+        activation++;
         yield* Effect.logInfo("macOS answers name lookups again");
       }
     }).pipe(

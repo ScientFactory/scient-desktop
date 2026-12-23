@@ -123,6 +123,42 @@ describe("asking the system in another process", () => {
     void ask("stuck.example");
     expect(lookup).toHaveBeenCalledTimes(3);
   });
+
+  it("asks the new process for the names the replaced one was working on", async () => {
+    const processes: Array<Array<(error: Error) => void>> = [[]];
+    const lookup = vi.fn(
+      () => new Promise<Addresses>((_resolve, reject) => void processes.at(-1)!.push(reject)),
+    );
+    const ended = () => Object.assign(new Error("ended"), { workerEnded: true });
+    // The process ends after it was told to, when others already use the next one.
+    const close = vi.fn(() => {
+      const replaced = processes.at(-1)!;
+      processes.push([]);
+      queueMicrotask(() => replaced.forEach((reject) => reject(ended())));
+    });
+    const system = makeSystemLookup({ lookup, close }, 30_000);
+    const errors: Array<unknown> = [];
+    const ask = (host: string) =>
+      void system(host, {}).catch((error: NodeJS.ErrnoException) =>
+        errors.push([host, error.code ?? error.message]),
+      );
+    ask("stuck.example");
+    await vi.advanceTimersByTimeAsync(29_000);
+    ask("vpn.example");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(errors).toEqual([["stuck.example", "EAI_AGAIN"]]);
+    expect(processes[1]).toHaveLength(1);
+
+    // It keeps the time limit it started with, and a process that ends by itself is an answer.
+    await vi.advanceTimersByTimeAsync(28_000);
+    ask("other.example");
+    processes[1]![1]!(ended());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(errors.at(-1)).toEqual(["other.example", "ended"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(errors.at(-1)).toEqual(["vpn.example", "EAI_AGAIN"]);
+    expect(close).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("asking the DNS servers", () => {

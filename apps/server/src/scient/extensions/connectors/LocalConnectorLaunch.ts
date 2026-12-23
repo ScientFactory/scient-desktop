@@ -79,7 +79,16 @@ export const resolveLocalLaunch = Effect.fn("LocalConnectorLaunch.resolve")(func
   // The user's login environment without Scient's internals, as agents get it.
   const environment: Record<string, string> = {};
   for (const [name, value] of Object.entries(
-    agentProcessEnvironment({ baseEnv: yield* HostProcess.Environment, platform }),
+    agentProcessEnvironment({
+      baseEnv: yield* HostProcess.Environment,
+      // Set below, keys filled in; named here so a proxy among them is the only one.
+      instanceEnvironment: Object.keys(template.environment).map((name) => ({
+        name,
+        value: "",
+        sensitive: false,
+      })),
+      platform,
+    }),
   )) {
     if (value !== undefined) environment[name] = value;
   }

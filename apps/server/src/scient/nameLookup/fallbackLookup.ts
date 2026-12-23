@@ -50,7 +50,8 @@ export type SystemLookup = (host: string, options: SystemLookupOptions) => Promi
 
 /**
  * The system's lookup in a process of its own, once per name at a time. A lookup it has not
- * finished within `limitMs` fails and the process is replaced, so stuck ones never pile up.
+ * finished within `limitMs` fails and the process is replaced, so stuck ones never pile up. The
+ * others it was working on go to the new process and keep their own time limit.
  */
 export const makeSystemLookup = (
   worker: {
@@ -63,12 +64,17 @@ export const makeSystemLookup = (
   limitMs: number,
 ): SystemLookup => {
   const running = new Map<string, Promise<Addresses>>();
+  // Counts the processes closed here, to tell a lookup that ended with one from one that failed.
+  let closed = 0;
   return (host, { hints, order }) => {
     const key = JSON.stringify([host, hints, order]);
     const current = running.get(key);
     if (current !== undefined) return current;
     const lookup = new Promise<Addresses>((resolve, reject) => {
+      let settled = false;
+      let askedOf = closed;
       const settle = () => {
+        settled = true;
         clearTimeout(limit);
         running.delete(key);
       };
@@ -79,16 +85,35 @@ export const makeSystemLookup = (
             code: "EAI_AGAIN",
           }),
         );
+        // Another lookup may have replaced the stuck process already; the new one is not at fault.
+        if (askedOf !== closed) return;
+        closed++;
         worker.close();
       }, limitMs);
-      worker
-        .lookup(host, {
-          all: true,
-          ...(hints === undefined ? {} : { hints }),
-          ...(order === undefined ? {} : { order }),
-        })
-        .then(resolve, reject)
-        .finally(settle);
+      const ask = () => {
+        askedOf = closed;
+        worker
+          .lookup(host, {
+            all: true,
+            ...(hints === undefined ? {} : { hints }),
+            ...(order === undefined ? {} : { order }),
+          })
+          .then(
+            (addresses) => {
+              // Too late: the name may already be under way again.
+              if (settled) return;
+              settle();
+              resolve(addresses);
+            },
+            (error: { readonly workerEnded?: boolean }) => {
+              if (settled) return;
+              if (error.workerEnded && askedOf !== closed) return ask();
+              settle();
+              reject(error);
+            },
+          );
+      };
+      ask();
     });
     running.set(key, lookup);
     return lookup;
