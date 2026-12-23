@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
 import { type CustomModelDefinition, normalizeCustomModelSlug } from "@t3tools/shared/model";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { MessageResolver } from "../../i18n/messages";
@@ -71,7 +72,7 @@ function describeModelCapabilities(
   return labels;
 }
 
-export function groupModelsForDisplay<
+function groupModelsForDisplay<
   T extends { readonly slug: string; readonly name: string; readonly isCustom: boolean },
 >(
   models: ReadonlyArray<T>,
@@ -201,13 +202,13 @@ export function ProviderModelsSection({
   ).length;
   const flagMissingReasoning = models.some(hasReasoningControl);
   const showFilter = models.length > FILTER_THRESHOLD;
-  const normalizedFilter = filter.trim().normalize("NFC").toLowerCase();
+  const normalizedFilter = foldSearchText(filter.trim());
   const isFiltering = showFilter && normalizedFilter.length > 0;
   const visibleModels = isFiltering
     ? displayModels.filter(
         (model) =>
-          model.name.normalize("NFC").toLowerCase().includes(normalizedFilter) ||
-          model.slug.normalize("NFC").toLowerCase().includes(normalizedFilter),
+          foldSearchText(model.name).includes(normalizedFilter) ||
+          foldSearchText(model.slug).includes(normalizedFilter),
       )
     : displayModels;
 

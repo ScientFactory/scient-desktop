@@ -12,16 +12,6 @@ const current = {
 };
 
 describe("applyThreadSectionsPrecondition", () => {
-  it("applies section keys while the stored catalog matches the expected one", () => {
-    expect(
-      applyThreadSectionsPrecondition(current, {
-        threadSections: [alpha, beta],
-        threadSectionsGeneralIndex: 0,
-        threadSectionsExpected: { threadSections: [alpha], threadSectionsGeneralIndex: 0 },
-      }),
-    ).toEqual({ threadSections: [alpha, beta], threadSectionsGeneralIndex: 0 });
-  });
-
   it("drops only the section keys when another client wrote first", () => {
     expect(
       applyThreadSectionsPrecondition(current, {

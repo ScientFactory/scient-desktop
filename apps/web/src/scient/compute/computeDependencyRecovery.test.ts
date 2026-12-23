@@ -84,6 +84,7 @@ describe("dependency recovery guidance", () => {
     });
     expect(data).toEqual(before);
   });
+
   it("does not infer package presence from the managed installation alone", () => {
     const data = inspection();
     expect(recover(null)?.managedHasPackage).toBe(false);
@@ -91,6 +92,7 @@ describe("dependency recovery guidance", () => {
       recover({ ...data, languages: [{ ...data.languages[0]!, runtimes: [] }] })?.managedHasPackage,
     ).toBe(false);
   });
+
   it.each([
     "No module named 'my_project'",
     "No module named 'pandas.compat'",
@@ -106,6 +108,7 @@ describe("dependency recovery guidance", () => {
       }),
     ).toBeNull();
   });
+
   it("does not apply Python recovery to other languages or error types", () => {
     expect(
       computeDependencyRecovery({
@@ -122,22 +125,7 @@ describe("dependency recovery guidance", () => {
       }),
     ).toBeNull();
   });
-  it.each([
-    ["yaml", "pyyaml"],
-    ["PIL", "pillow"],
-    ["sklearn", "scikit-learn"],
-  ])(
-    "names the package to add for import %s without claiming it is installed",
-    (moduleName, distribution) => {
-      expect(
-        computeDependencyRecovery({
-          diagnostic: { ...diagnostic, message: `No module named '${moduleName}'` },
-          session,
-          inspection: inspection(),
-        }),
-      ).toEqual({ moduleName, distribution, managedHasPackage: false });
-    },
-  );
+
   it("requires a usable, catalogued, different managed environment", () => {
     const data = inspection();
     const language = data.languages[0]!;

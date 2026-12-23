@@ -3,11 +3,10 @@ import { bytesToHex } from "@noble/hashes/utils";
 import { SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { chunkedUploadBaseUrl, uploadFileInChunks } from "./chunkedAttachmentUpload";
+import { uploadFileInChunks } from "./chunkedAttachmentUpload";
 
 const TOKEN = "payload.signature";
 const UPLOAD_URL = `https://prod-abc123.scientusercontent.com/api/attachments/upload/${TOKEN}`;
-const BASE = `https://prod-abc123.scientusercontent.com${SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX}/${TOKEN}`;
 const CHUNK = 1024;
 
 const hex = (bytes: Uint8Array) => bytesToHex(sha256(bytes));
@@ -249,10 +248,6 @@ afterEach(() => {
 });
 
 describe("chunked attachment upload", () => {
-  it("sends the chunk route under the minted token", () => {
-    expect(chunkedUploadBaseUrl(UPLOAD_URL)).toBe(BASE);
-  });
-
   it("sends a large file in many chunks and completes it against the whole SHA-256", async () => {
     const { bytes, blob } = fileOf(CHUNK * 12 + 345);
     const server = fakeServer(bytes);

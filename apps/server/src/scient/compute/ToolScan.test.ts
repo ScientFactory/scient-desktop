@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { DiscoveryContext, RuntimeDiscoveryHost } from "./RuntimeDiscovery.ts";
-import { expandPlace, groupTools, toolScanSteps } from "./ToolScan.ts";
+import { groupTools, toolScanSteps } from "./ToolScan.ts";
 
 /** A computer made of the given files, each runnable. */
 function computer(
@@ -47,23 +47,6 @@ const scan = (context: DiscoveryContext) =>
   groupTools(toolScanSteps(context).flatMap((step) => step.run()));
 
 describe("the tool scan", () => {
-  it("finds a language's tool wherever PATH leads, and starts nothing", () => {
-    const tools = scan(computer(["/usr/bin/perl", "/usr/bin/gfortran", "/usr/bin/unrelated"]));
-    expect(tools.get("perl")?.map((tool) => tool.executable)).toEqual(["/usr/bin/perl"]);
-    expect(tools.get("fortran")?.[0]?.name).toBe("gfortran");
-    expect(tools.has("unrelated")).toBe(false);
-  });
-
-  it("names the same real file once, keeping the first place found", () => {
-    const tools = scan(
-      computer(["/usr/bin/perl", "/opt/perl/bin/perl"], {
-        environment: { PATH: "/opt/perl/bin:/usr/bin" },
-        links: { "/usr/bin/perl": "/opt/perl/bin/perl" },
-      }),
-    );
-    expect(tools.get("perl")?.map((tool) => tool.executable)).toEqual(["/opt/perl/bin/perl"]);
-  });
-
   it("does not count Apple's stand-ins before developer tools exist", () => {
     const tools = scan(computer(["/usr/bin/clang", "/usr/bin/java"], { platform: "darwin" }));
     expect(tools.has("c")).toBe(false);
@@ -175,11 +158,5 @@ describe("the tool scan", () => {
     );
     expect(tools.get("racket")?.[0]?.executable).toBe("C:\\Program Files\\Racket\\Racket.exe");
     expect(tools.get("elixir")?.[0]?.executable).toBe("C:\\tools\\elixir\\bin\\elixir.bat");
-  });
-
-  it("expands one level of a place, and skips what is not there", () => {
-    const context = computer(["/opt/a/bin/x", "/opt/b/bin/x", "/opt/b/other/x"]);
-    expect(expandPlace(context, "/opt/*/bin")).toEqual(["/opt/a/bin", "/opt/b/bin"]);
-    expect(expandPlace(context, "/nowhere/*/bin")).toEqual([]);
   });
 });

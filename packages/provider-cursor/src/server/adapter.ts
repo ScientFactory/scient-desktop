@@ -33,9 +33,9 @@ import {
   type ProviderInstanceId,
   type RunId,
   type ServerProviderModel,
-  type ServerProviderSkill,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -56,6 +56,7 @@ import { backgroundWorkNotification } from "@t3tools/provider-core/server/notifi
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import type { CursorEnabledPlugin } from "./enabledPlugins.ts";
 import { CursorTransportFailure } from "./transportFailure.ts";
 import {
   cursorContextWindowTokens,
@@ -988,9 +989,49 @@ interface ActiveCursorTurn {
   finalized: boolean;
   /** The agent's latest turn ended and no new work has started since. */
   turnEnded: boolean;
+  /** The open step's latest output is answer text, with no tool call after it. */
+  stepAnswered: boolean;
+  /** Steps completed since the agent finished its answer, that answer included. */
+  answerPasses: number;
+  /** T3 is cancelling the run because it kept repeating a finished answer. */
+  repeatStopped: boolean;
   readonly session: CursorAgentSdk.CursorAgentSdkSession;
   /** What Cursor billed for this run, summed over its turn-ended updates. */
   usage: CursorTurnUsage | undefined;
+}
+
+// When the stream drops before turn-ended, Cursor's SDK resumes the finished turn from its
+// checkpoint, and each resume that saves one resets the SDK's own retry limit. One resume may
+// still deliver turn-ended; a second means the run is looping. Stop hooks and background
+// subagents only continue a run after turn-ended, so they never count as passes.
+const MAX_CURSOR_ANSWER_PASSES = 2;
+
+/** Tracks passes over a finished answer; true once an update starts one pass too many. */
+function startsRepeatedCursorAnswer(context: ActiveCursorTurn, update: InteractionUpdate): boolean {
+  switch (update.type) {
+    case "step-started":
+      context.stepAnswered = false;
+      return context.answerPasses >= MAX_CURSOR_ANSWER_PASSES;
+    case "text-delta":
+      context.stepAnswered = true;
+      return false;
+    case "step-completed":
+      if (context.stepAnswered || context.answerPasses > 0) context.answerPasses += 1;
+      return false;
+    case "turn-ended":
+    case "user-message-appended":
+    case "partial-tool-call":
+    case "tool-call-started":
+    case "tool-call-delta":
+    case "tool-call-completed":
+    case "summary-started":
+    case "summary-completed":
+      context.stepAnswered = false;
+      context.answerPasses = 0;
+      return false;
+    default:
+      return false;
+  }
 }
 
 type CursorTurnUsage = NonNullable<Extract<InteractionUpdate, { type: "turn-ended" }>["usage"]>;
@@ -1053,6 +1094,7 @@ const sameGrants = (
 export interface CursorAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly environment: NodeJS.ProcessEnv;
+  readonly readEnabledPlugins?: Effect.Effect<ReadonlyArray<CursorEnabledPlugin>>;
   readonly getModels?: () => ReadonlyArray<ServerProviderModel>;
   readonly getSdkModels?: () => ReadonlyArray<SDKModel>;
   readonly turnStartError?: CursorTurnStartErrorMapper;
@@ -2555,6 +2597,37 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           return typeof value.data === "string" ? value.data : "";
         };
 
+        const stopRepeatingRun = Effect.fnUntraced(function* (context: ActiveCursorTurn) {
+          context.repeatStopped = true;
+          const details = {
+            providerSessionId: input.providerSessionId,
+            providerThreadId: context.input.providerThread.id,
+            providerTurnId: context.providerTurnId,
+          };
+          yield* Effect.logWarning("orchestration-v2.cursor-run-repeated-answer", details);
+          // Forked because the run's result queues behind the update being handled here.
+          yield* context.run.cancel.pipe(
+            Effect.andThen(Deferred.await(context.completed)),
+            Effect.timeoutOption("10 seconds"),
+            Effect.catch((cause) =>
+              Effect.logWarning("orchestration-v2.cursor-repeated-answer-cancel-failed", {
+                ...details,
+                cause,
+              }),
+            ),
+            // Does nothing when the cancelled run already settled the turn.
+            Effect.andThen(
+              Effect.suspend(() =>
+                finalizeTurn({
+                  context,
+                  status: context.interrupted ? "interrupted" : "completed",
+                }),
+              ),
+            ),
+            Effect.forkIn(sessionScope, { startImmediately: true }),
+          );
+        });
+
         const handleInteractionUpdate = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
           update: InteractionUpdate,
@@ -2577,6 +2650,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             update.type === "tool-call-delta"
           ) {
             context.turnEnded = false;
+          }
+          if (context.repeatStopped) return;
+          if (startsRepeatedCursorAnswer(context, update)) {
+            yield* stopRepeatingRun(context);
+            return;
           }
           switch (update.type) {
             case "text-delta":
@@ -2882,6 +2960,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           if (context.interrupted) {
             return "interrupted";
           }
+          if (context.repeatStopped) {
+            return "completed";
+          }
           switch (result.status) {
             case "finished":
               return "completed";
@@ -3003,27 +3084,36 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           return next;
         });
 
-        let cursorSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
+        // Coalesce bursts of steers without keeping stale plugin permissions for the whole session.
+        const cursorSkills = yield* Cache.make({
+          capacity: 1,
+          timeToLive: "10 seconds",
+          lookup: (cwd: string | undefined) =>
+            // SCIENT-FORK: an incomplete scan fails the turn instead of dropping skills silently.
+            probeCursorSkills(
+              cwd,
+              adapterOptions.environment,
+              adapterOptions.readEnabledPlugins,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.map(
+                (skills) =>
+                  new Map(
+                    skills
+                      .filter((skill) => skill.enabled && skill.userInvocable !== false)
+                      .map((skill) => [skill.name, skill]),
+                  ),
+              ),
+            ),
+        });
         const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
           rawText: string,
           cwd: string | undefined,
         ) {
-          if (
-            cursorSkills === undefined &&
-            (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
-          ) {
-            const skills = yield* probeCursorSkills(cwd, adapterOptions.environment).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            );
-            cursorSkills = new Map(
-              skills
-                .filter((skill) => skill.enabled && skill.userInvocable !== false)
-                .map((skill) => [skill.name, skill]),
-            );
-          }
-          if (cursorSkills === undefined) return rawText;
-          const skillsByName = cursorSkills;
+          if (!hasCursorSkillMention(rawText) && cursorSlashSkillNames(rawText).size === 0)
+            return rawText;
+          const skillsByName = yield* Cache.get(cursorSkills, cwd);
           const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
           const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
             const skill = skillsByName.get(name);
@@ -3441,6 +3531,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               interrupted: false,
               finalized: false,
               turnEnded: false,
+              stepAnswered: false,
+              answerPasses: 0,
+              repeatStopped: false,
               session: agent.session,
               usage: undefined,
             };
@@ -3533,8 +3626,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   if (context !== null) {
                     yield* finalizeTurn({
                       context,
-                      status: context.interrupted ? "interrupted" : "failed",
-                      ...(context.interrupted
+                      status: context.interrupted
+                        ? "interrupted"
+                        : context.repeatStopped
+                          ? "completed"
+                          : "failed",
+                      ...(context.interrupted || context.repeatStopped
                         ? {}
                         : {
                             failure: makeProviderFailure({
@@ -3754,6 +3851,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   detail: "Grok Build steer requires non-empty text.",
                 });
               }
+              // The agent answers a steer with new steps in the same run.
+              context.answerPasses = 0;
               const outcome =
                 context.run.steer === undefined
                   ? "revert_to_followup"

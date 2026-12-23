@@ -612,6 +612,25 @@ thread never auto-settles.
 Cross-repository links use a project on the same host. Azure DevOps reviews require a project checked
 out from the matching organization and repository.
 
+## Watch a GitHub Actions run
+
+Paste a github.com Actions run link into a thread and ask the agent to watch it.
+You can give it several links, for example the Stable and Beta builds of a release.
+The runs can come from a manual dispatch or a schedule without a pull request.
+
+Scient checks the runs on the server every 30 seconds while it is online. The agent
+can end its turn. It wakes when GitHub marks the run as waiting or requiring action,
+and when the run finishes. If one job needs approval while others are running, the
+notice may come later, when the whole run reports the wait. A watch never grants
+approval. After completion, ask for a new watch if you rerun the workflow.
+
+Scient retries after network outages and rate limits. If GitHub repeatedly refuses
+access or returns an unreadable result, Scient tells the agent and ends that watch.
+
+Ask the agent to stop watching one run, or press **Stop** to end all watches on the
+thread. Neither action cancels a workflow on GitHub. Settling or archiving the thread
+also ends its watches.
+
 ## Issues
 
 The Issues page lists the issues of every project whose remote is on GitHub, GitLab, Azure

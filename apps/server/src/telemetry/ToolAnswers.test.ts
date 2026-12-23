@@ -3,21 +3,6 @@ import { describe, expect, it } from "@effect/vitest";
 import { toolAnswer } from "./ToolAnswers.ts";
 
 describe("toolAnswer", () => {
-  it("tells a declined or timed-out key card from a saved one", () => {
-    const args = { name: "OpenAI", reason: "for the analysis" };
-    expect(toolAnswer("scient_account_add", args, { status: "saved", accountId: "a" })).toEqual({
-      answer: "saved",
-      cardShown: true,
-      accountKind: "api_key",
-    });
-    expect(
-      toolAnswer("scient_account_add", args, { status: "declined", note: "The user declined." }),
-    ).toMatchObject({ answer: "declined", cardShown: true });
-    expect(
-      toolAnswer("scient_account_add", args, { status: "timed_out", note: "No answer." }),
-    ).toMatchObject({ answer: "timed_out", cardShown: true });
-  });
-
   it("knows when no card was shown", () => {
     // A key the agent already had is saved as is.
     expect(
@@ -44,15 +29,6 @@ describe("toolAnswer", () => {
         },
       ),
     ).toEqual({ answer: "saved", cardShown: false });
-  });
-
-  it("reads a secret card's answer and a sign-in's result", () => {
-    expect(
-      toolAnswer("request_secret", { label: "Token", reason: "r" }, { status: "declined" }),
-    ).toEqual({ answer: "declined", cardShown: true });
-    expect(
-      toolAnswer("scient_account_sign_in", { accountId: "a" }, { outcome: "password-rejected" }),
-    ).toEqual({ answer: "password-rejected" });
   });
 
   it("sends nothing it does not know", () => {

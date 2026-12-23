@@ -46,7 +46,7 @@ import {
   holdEnds,
   lastEndOf,
   openSignOut,
-  readySession,
+  readyDetail,
   recentEnd,
   signingIn,
   universityHandoff,
@@ -642,9 +642,7 @@ export function UniversityCrest({
                     {ended && ended !== "signed-in"
                       ? ` · ${messages(UNIVERSITY_STATUS_LABELS[ended])}`
                       : null}
-                    {status === "ready"
-                      ? ` · ${messages(UNIVERSITY_STATUS_LABELS[readySession(group, data)])}`
-                      : null}
+                    {status === "ready" ? ` · ${messages(readyDetail(group, data))}` : null}
                     {busy ? <Spinner size="xs" tone="muted" /> : null}
                   </div>
                   {manual && status !== "signed-in" ? (
@@ -671,7 +669,7 @@ export function UniversityCrest({
                   <>
                     {status === "signed-in" ? null : (
                       <MenuItem disabled={!canWrite} onClick={() => signIn(group, preferred)}>
-                        {actionLabel(preferred)}
+                        {status === "ready" ? gt`Sign in now` : actionLabel(preferred)}
                       </MenuItem>
                     )}
                     {(status === "unclear" || status === "needs-you") &&

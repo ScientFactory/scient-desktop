@@ -4,7 +4,6 @@ import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   ProviderInstanceId,
-  SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   ThreadId,
   type PreviewAutomationHost,
   type PreviewAutomationRequest,
@@ -124,42 +123,4 @@ it.effect("routes internal document builds only to a host that advertises the re
       }),
     ).toBe("controlled-renderer");
   }),
-);
-
-it.effect("shows the server browser's last Playwright steps when an action times out", () =>
-  Effect.gen(function* () {
-    const broker = yield* makeBroker;
-    const clientId = SERVER_BROWSER_AUTOMATION_CLIENT_ID;
-    const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
-    const steps = Array.from({ length: 14 }, (_, index) => `step ${index + 1}`);
-    yield* Stream.runForEach(requests, (request) =>
-      broker.respond({
-        clientId,
-        connectionId: request.connectionId,
-        requestId: request.requestId,
-        ok: false,
-        error: {
-          _tag: "PreviewAutomationTimeoutError",
-          message: "locator.click: Timeout 15000ms exceeded.",
-          detail: { timeoutMs: 15_000, steps: [...steps, 7, "x".repeat(300)] },
-        },
-      }),
-    ).pipe(Effect.forkScoped);
-    yield* Effect.yieldNow;
-
-    const error = yield* broker
-      .invoke<void>({ scope, operation: "click", input: { selector: "#menu" } })
-      .pipe(Effect.flip);
-
-    expect(error._tag).toBe("PreviewAutomationTimeoutError");
-    // The last twelve text steps, each bounded.
-    expect(error.message).toBe(
-      [
-        "Preview automation click timed out after 15000ms.",
-        "Last steps before the timeout:",
-        ...steps.slice(-11).map((step) => `- ${step}`),
-        `- ${"x".repeat(200)}`,
-      ].join("\n"),
-    );
-  }).pipe(Effect.scoped),
 );

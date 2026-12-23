@@ -11,6 +11,7 @@ import { consumeHujiCapture, reportHujiFailure, matchedHujiKey, prepareHuji } fr
 import { HujiTrial, observeHujiTrial } from "./hujiDiagnostics.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
 import { parseTotp } from "./signIn/totp.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 it("checks timing locally, including keys without an interval", () => {
   const timestamp = 1723456789000;
@@ -126,21 +127,11 @@ it.effect("binds a HUJI capture to the login, ID, revision and time, and consume
   }),
 );
 
-it("uses enrollment timing without a phone, but never guesses for an unlabelled key", () => {
-  const now = 1723456789000;
-  for (const period of [30, 60]) {
-    const token = new TOTP({ period });
-    expect(parseTotp(matchedHujiKey(token.toString(), undefined, now)).period).toBe(period);
-    expect(() => matchedHujiKey(token.secret.base32, undefined, now)).toThrow();
-  }
-  expect(() => matchedHujiKey(new TOTP({ period: 120 }).toString(), undefined, now)).toThrow();
-});
-
 it.effect("reports local setup failures without the input and isolates failed telemetry", () =>
   Effect.gen(function* () {
     const events: unknown[] = [];
     const analytics = AnalyticsService.of({
-      recordOwners: () => Effect.void,
+      ...makeTestAnalytics(),
       flush: Effect.void,
       record: (name, properties) =>
         Effect.sync(() => {

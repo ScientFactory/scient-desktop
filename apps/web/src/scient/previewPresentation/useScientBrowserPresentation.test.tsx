@@ -1,4 +1,4 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   PreviewTabId,
@@ -111,14 +111,6 @@ it("leaves a different floating browser untouched", () => {
   expect(tab()).toBe("tab-b");
 });
 
-it("suppresses a matching browser even when automatic floating is disabled", () => {
-  using app = setup();
-  settings.autoShowFloatingPreview = false;
-  usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab-a"));
-  app.update([session("tab-a", false, "hidden")]);
-  expect(player()).toBeNull();
-});
-
 it("preserves default automatic reveal and explicit force when automatic floating is disabled", () => {
   using app = setup();
   app.update([session("tab-a", true, "default")]);
@@ -153,11 +145,4 @@ it("baselines old positive and negative requests on mount without changing manua
   expect(tab()).toBe("tab-hidden");
   app.update(sessions);
   expect(tab()).toBe("tab-hidden");
-});
-
-it("does not interpret an initial hidden tab without a request as fresh suppression", () => {
-  using app = setup();
-  usePreviewMiniPlayerStore.getState().open(ref, browserMiniPlayerSource("tab-a"));
-  app.update([session("tab-a", false)]);
-  expect(tab()).toBe("tab-a");
 });

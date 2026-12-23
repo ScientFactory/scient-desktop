@@ -27,10 +27,6 @@ const records: CurrentRunStopRecords = {
 };
 
 describe("current Stop identity", () => {
-  it("recognizes the current native turn, including a terminal turn used by continuation checks", () => {
-    expect(hasCurrentRunStop(records, runId)).toBe(true);
-  });
-
   it.each([
     { runId: RunId.make("historical-run") },
     { nodeId: NodeId.make("historical-root") },

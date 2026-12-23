@@ -28,6 +28,7 @@
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/server/src/testUtils/ScientRpcServices.test-support.ts",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/server/scripts/compute-recipes.ts",
     "apps/server/scripts/publish-compute-recipe.ts",
@@ -72,6 +73,10 @@
     "apps/server/src/scient/keepAwake/http.ts",
     "apps/web/src/components/files/FileRenameButton.tsx",
     "apps/web/src/scient/markdownEditor/fileCitationNavigation.ts",
+    "apps/web/src/scient/markdownEditor/host/MarkdownViewSwitchNotice.tsx",
+    "apps/web/src/scient/markdownEditor/host/richViewParticipant.ts",
+    "apps/web/src/scient/markdownEditor/host/sourceViewParticipant.ts",
+    "apps/web/src/scient/markdownEditor/host/viewCatchUp.ts",
     "apps/web/src/scient/markdownEditor/persistence/renameOpenDocument.ts",
     "apps/web/src/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice.tsx",
     "apps/server/scripts/scientServerAssets.ts",
@@ -242,6 +247,11 @@
       "path": "apps/web/src/components/files/FilePreviewPanel.tsx",
       "anchor": "ScientComputeFileSurface",
       "purpose": "Mount additive analysis and compute actions, generic freshness controls, and plain-language file failure copy in the file viewer."
+    },
+    {
+      "path": "apps/web/src/components/files/FilePreviewDialog.tsx",
+      "anchor": "DialogFilePreviewPanel",
+      "purpose": "Open Scient's file panel, with its runnable files, in the inherited file dialog. Its editors keep their own undo history because the side panel can hold the same file."
     },
     {
       "path": "apps/web/src/components/files/fileLineReveal.ts",

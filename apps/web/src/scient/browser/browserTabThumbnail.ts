@@ -23,7 +23,7 @@ export interface TabThumbnailCache {
 }
 
 /** Only small raster data URLs are worth keeping; anything else is treated as no thumbnail. */
-export function isUsableThumbnailDataUrl(value: unknown): value is string {
+function isUsableThumbnailDataUrl(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value.length <= TAB_THUMBNAIL_DATA_URL_MAX_LENGTH &&

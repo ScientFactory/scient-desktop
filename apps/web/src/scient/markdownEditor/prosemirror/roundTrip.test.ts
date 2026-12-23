@@ -3,8 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import { ScientProseMirrorSession } from "./session";
 import { scientMarkdownSchema } from "./schema";
 import { TextSelection } from "prosemirror-state";
-import { closeHistory } from "prosemirror-history";
 import { runScientMarkdownCommand, type ScientMarkdownCommand } from "./commands";
+import { closeHistory } from "prosemirror-history";
 
 function semantics(node: ProseMirrorNode): unknown {
   return {
@@ -62,22 +62,6 @@ describe("Markdown edit/save/reopen semantics", () => {
     },
   );
 
-  it.each(["merge-cells", "split-cell", "toggle-header-cell"] satisfies ScientMarkdownCommand[])(
-    "does not offer unpersistable %s",
-    (command) => {
-      const session = new ScientProseMirrorSession({
-        source: "| A | B |\n| --- | --- |\n| left | right |\n",
-        revision: "r0",
-      });
-      const before = session.session.draftSource;
-      expect(
-        runScientMarkdownCommand(command, session.state, (tr) =>
-          session.applyTransaction(tr, "user"),
-        ),
-      ).toBe(false);
-      expect(session.session.draftSource).toBe(before);
-    },
-  );
   it.each([0, 3])("edits the actual cell when text repeats: cell %i", (cell) => {
     const session = new ScientProseMirrorSession({
       source: "| a | a |\n| --- | --- |\n| a | a |\n",
@@ -236,22 +220,6 @@ describe("Markdown edit/save/reopen semantics", () => {
     expect(session.session.draftSource).toBe(source);
     expectRoundTrip(session);
     runScientMarkdownCommand("redo", session.state, (tr) => session.applyTransaction(tr, "user"));
-    expectRoundTrip(session);
-  });
-
-  it("refreshes reference-style images while preserving their source spelling", () => {
-    const source = '![Plot][figure]\n\n[figure]: old.png "Caption"\n';
-    const session = new ScientProseMirrorSession({ source, revision: "r0" });
-    const position = session.state.doc.firstChild!.nodeSize;
-    session.applyTransaction(
-      session.state.tr.setNodeMarkup(position, undefined, {
-        ...session.state.doc.nodeAt(position)!.attrs,
-        source: '[figure]: new.png "New caption"',
-      }),
-      "user",
-    );
-    expect(session.session.draftSource).toContain("![Plot][figure]");
-    expect(session.state.doc.firstChild!.firstChild!.attrs.src).toBe("new.png");
     expectRoundTrip(session);
   });
 

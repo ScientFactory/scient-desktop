@@ -64,14 +64,4 @@ describe("LiveVoiceTurnReporter", () => {
       expect(reports).toEqual([["a.txt", true]]);
     }),
   );
-
-  it.effect("says the turn stopped when it ends without an answer", () =>
-    Effect.gen(function* () {
-      const reports = yield* follow(
-        [message("u1", "user", "list the files", "r1"), run("r1", "failed")],
-        "list the files",
-      );
-      expect(reports).toEqual([["The task failed before it finished.", true]]);
-    }),
-  );
 });

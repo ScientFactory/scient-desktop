@@ -159,6 +159,16 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
 
 ## Fixed
 
+### December 23, 2026
+
+- Test › Test › `apps/mobile-nitro/src/state/composerDrafts.test.ts` › keeps a queued message's existing mention when the run starts during the edit.
+  It hit its 5 s timeout four times, each time while still loading modules inside the test:
+  [queue run 51108812755](https://github.com/ScientFactory/scient-desktop/actions/runs/51108812755/job/157823717015) on 12-22, then on 12-23 PR runs
+  [51262284841](https://github.com/ScientFactory/scient-desktop/actions/runs/51262284841/job/158347153281) and [51268276600](https://github.com/ScientFactory/scient-desktop/actions/runs/51268276600/job/158366745100) (#1590),
+  and [queue run 51273676804](https://github.com/ScientFactory/scient-desktop/actions/runs/51273676804/job/158384655075), which removed #1589.
+  The file now loads its modules before any test starts, taken unchanged from T3's pingdotgg/t3code#63238.
+  With a 50 ms test limit the old file failed 3 of 3 runs and the new one passed 3 of 3.
+
 ### December 21, 2026
 
 - Test Server 9 › Test › `ChromeTabs.test.ts` › a Chrome write waits while the person types, masks their edit, and goes on once they pause.

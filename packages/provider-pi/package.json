@@ -3,54 +3,18 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./client": {
-      "types": "./src/client.ts",
-      "import": "./src/client.ts"
-    },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./server": {
-      "types": "./src/server.ts",
-      "import": "./src/server.ts"
-    },
-    "./testing": {
-      "types": "./src/testing.ts",
-      "import": "./src/testing.ts"
-    },
-    "./server/driver": {
-      "types": "./src/server/driver.ts",
-      "import": "./src/server/driver.ts"
-    },
-    "./server/usage": {
-      "types": "./src/server/usage.ts",
-      "import": "./src/server/usage.ts"
-    },
-    "./server/contextError": {
-      "types": "./src/server/contextError.ts",
-      "import": "./src/server/contextError.ts"
-    },
-    "./server/model": {
-      "types": "./src/server/model.ts",
-      "import": "./src/server/model.ts"
-    },
-    "./server/modelSelection": {
-      "types": "./src/server/modelSelection.ts",
-      "import": "./src/server/modelSelection.ts"
-    },
-    "./server/rpc": {
-      "types": "./src/server/rpc.ts",
-      "import": "./src/server/rpc.ts"
-    },
-    "./server/rpcClient": {
-      "types": "./src/server/rpcClient.ts",
-      "import": "./src/server/rpcClient.ts"
-    },
-    "./server/rpcSchema": {
-      "types": "./src/server/rpcSchema.ts",
-      "import": "./src/server/rpcSchema.ts"
-    }
+    "./client": "./src/client.ts",
+    "./settings": "./src/settings.ts",
+    "./server": "./src/server.ts",
+    "./testing": "./src/testing.ts",
+    "./server/driver": "./src/server/driver.ts",
+    "./server/usage": "./src/server/usage.ts",
+    "./server/contextError": "./src/server/contextError.ts",
+    "./server/model": "./src/server/model.ts",
+    "./server/modelSelection": "./src/server/modelSelection.ts",
+    "./server/rpc": "./src/server/rpc.ts",
+    "./server/rpcClient": "./src/server/rpcClient.ts",
+    "./server/rpcSchema": "./src/server/rpcSchema.ts"
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",

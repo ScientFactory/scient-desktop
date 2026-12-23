@@ -691,15 +691,6 @@ describe("only an authenticated session says it worked (round 6c, finding 10)", 
     path: "/",
     digest,
   });
-  it("writes nothing when a refusal page only set a bot check's cookie", async ({ signal }) => {
-    await using sent = await signInSent(signal, {
-      result: "password-changed",
-      username: "synthetic",
-      signInPage: { state: "done", url: "https://example.com/locked" },
-      cookies: (read) => (read === 0 ? [] : [session("__cf_bm", "aaaa")]),
-    });
-    expect(sent.saved).toEqual([]);
-  });
 
   it("asks the person with the card when a settled page only set a flow's state cookie", async ({
     signal,

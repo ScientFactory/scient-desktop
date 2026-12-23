@@ -125,7 +125,7 @@ function claudeConnectorFor(
 export const WHATSAPP_BUSINESS_SERVER = "scient.curated/whatsapp-business";
 
 /** GhostPaw's Telegram bot server in the curated catalog (npm @ghostpaw/telegram). */
-export const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
+const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
 
 export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {

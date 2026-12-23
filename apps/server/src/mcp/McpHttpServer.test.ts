@@ -85,6 +85,7 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const environmentDescriptor = descriptorOf(environmentId, "MCP HTTP server test");
@@ -525,6 +526,7 @@ it.effect("answers with the page's text and why when the requested picture faile
   const analytics = Layer.succeed(
     AnalyticsService.AnalyticsService,
     AnalyticsService.AnalyticsService.of({
+      ...makeTestAnalytics(),
       ...disabledAnalyticsService,
       record: (event, properties) =>
         event === "mcp.tool.invoked"
@@ -1660,11 +1662,15 @@ it.effect(
             "link_pull_request",
             "watch_pull_request",
             "unwatch_pull_request",
+            "watch_workflow_run", // SCIENT-FORK
+            "unwatch_workflow_run", // SCIENT-FORK
           ]),
         );
         expect(childTools).toContain("link_pull_request");
         expect(childTools).not.toContain("watch_pull_request");
         expect(childTools).not.toContain("unwatch_pull_request");
+        expect(childTools).not.toContain("watch_workflow_run"); // SCIENT-FORK
+        expect(childTools).not.toContain("unwatch_workflow_run"); // SCIENT-FORK
         expect(parentTools).toEqual(
           expect.arrayContaining([
             "pull_request_read",
@@ -2266,6 +2272,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
+      const withToolSummary = yield* proxying.call("tool_call", {
+        name: "delegate_task",
+        arguments: {},
+        toolSummary: "Delegate a child task",
+      });
+      expect(withToolSummary.result?.structuredContent).toEqual({ ok: true });
+      const unknownToolCallArg = yield* proxying.call("tool_call", {
+        name: "schedule_task",
+        args: {},
+      });
+      expect(unknownToolCallArg.error?.message).toContain('Unknown argument "args"');
+      expect(unknownToolCallArg.error?.message).toContain("Accepted arguments: name, arguments.");
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",

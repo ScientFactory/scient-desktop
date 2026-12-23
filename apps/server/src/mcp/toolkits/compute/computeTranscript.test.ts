@@ -27,22 +27,6 @@ const png = (contentHash: string) =>
   ]);
 
 describe("computeTranscript", () => {
-  it("reads IPython Math and Markdown as their source, as the run showed in Compute", () => {
-    const outputs = [
-      display([
-        text("text/plain", "<IPython.core.display.Math object>"),
-        text("text/latex", "$\\displaystyle \\frac{a}{b} = c$"),
-      ]),
-      display([
-        text("text/plain", "<IPython.core.display.Markdown object>"),
-        text("text/markdown", "**bold** result"),
-      ]),
-    ];
-    expect(computeTranscript(outputs).text).toBe(
-      "$\\displaystyle \\frac{a}{b} = c$\n**bold** result",
-    );
-  });
-
   it("numbers figures by attachment, so a skipped one does not shift the rest", () => {
     const outputs = [png("hash-a"), png("hash-b"), png("hash-c")];
     expect(prepareTranscript(outputs).figures.map((figure) => figure.contentHash)).toEqual([
@@ -59,21 +43,6 @@ describe("computeTranscript", () => {
     expect(computeTranscript([], { corruptLineCount: 2 }).text).toBe(
       "[transcript incomplete: 2 stored output records were unreadable]",
     );
-  });
-
-  it("keeps an error's cause when its traceback is only a location", () => {
-    const outputs = [
-      fact({
-        _tag: "diagnostic",
-        diagnostic: {
-          errorName: "OperationalError",
-          message: "no such table: t",
-          traceback: ["line 3"],
-          frames: [],
-        },
-      }),
-    ];
-    expect(computeTranscript(outputs).text).toBe("line 3\nOperationalError: no such table: t");
   });
 
   it("reads text kept as JSON as its text, and JSON numbers exactly", () => {

@@ -98,6 +98,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     // SCIENT-FORK:START — Claude requests name the product that runs them.
     CLAUDE_CODE_ENTRYPOINT: "scient",
     // SCIENT-FORK:END
+    // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
+    // servers that check for it leave out their app-only tools.
+    CLAUDE_CODE_MCP_APPS_HOST: "1",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so

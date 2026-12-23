@@ -108,7 +108,7 @@ const MAX_REPORTED_ENTRY_CHARS = 512;
  * ending inside a surrogate pair, trimmed, and null when nothing is left, so
  * it always fits the contract's bounded, trimmed, non-empty entry text.
  */
-export function reportedEntryName(entry: string | null): string | null {
+function reportedEntryName(entry: string | null): string | null {
   if (entry === null) return null;
   let bounded = entry.slice(0, MAX_REPORTED_ENTRY_CHARS);
   const last = bounded.charCodeAt(bounded.length - 1);

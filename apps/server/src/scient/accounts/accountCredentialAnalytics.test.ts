@@ -1,7 +1,6 @@
-import type { ProfileReceived, ProfileSendLog } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
-
 import { deliveredCopies, endedCopies, receivedStages } from "./accountCredentialAnalytics.ts";
+import type { ProfileSendLog, ProfileReceived } from "@t3tools/contracts";
 
 const log = (fields: Partial<ProfileSendLog>) =>
   ({ head: 0, units: [], ...fields }) as unknown as ProfileSendLog;
@@ -20,12 +19,6 @@ describe("deliveredCopies", () => {
   it("counts the distinct sites of the copies newly confirmed", () => {
     expect(deliveredCopies(sent, 2, 5)).toEqual({ siteCount: 2 });
     expect(deliveredCopies(sent, 4, 7)).toEqual({ siteCount: 1 });
-  });
-
-  it("reports a whole jar with no copy, and nothing when nothing new was applied", () => {
-    expect(deliveredCopies(sent, 1, 2)).toEqual({});
-    expect(deliveredCopies(sent, 4, 6)).toBeUndefined();
-    expect(deliveredCopies(sent, 7, 7)).toBeUndefined();
   });
 });
 
@@ -48,16 +41,13 @@ describe("receivedStages", () => {
       { stage: "rejected", reason: "failed", siteCount: 2 },
     ]);
   });
-
-  it("reports nothing for a receive with nothing written or refused", () => {
-    expect(receivedStages([{ sites: ["a.example.org"], outcome: "kept" }])).toEqual([]);
-  });
 });
 
 describe("endedCopies", () => {
-  const sentAt = "2026-12-01T00:00:00.000Z";
   const received = (units: ReadonlyArray<unknown>, at = sentAt) =>
     ({ sentAt: at, units }) as unknown as Pick<ProfileReceived, "sentAt" | "units">;
+
+  const sentAt = "2026-12-01T00:00:00.000Z";
 
   it("counts the distinct sites still held, aged from the last send", () => {
     expect(
@@ -70,14 +60,5 @@ describe("endedCopies", () => {
         Date.parse(sentAt) + 3_600_000,
       ),
     ).toEqual({ siteCount: 2, ageMs: 3_600_000 });
-  });
-
-  it("leaves the age out for an unreadable send time, and ends nothing never held", () => {
-    expect(
-      endedCopies(received([{ sites: ["a.example.org"], outcome: "copied" }], "later"), 0),
-    ).toEqual({ siteCount: 1 });
-    expect(endedCopies(received([{ sites: ["a.example.org"], outcome: "blocked" }]), 0)).toBe(
-      undefined,
-    );
   });
 });

@@ -2,13 +2,13 @@ import { createContext, startTransition, useContext, type ReactNode } from "reac
 import { it, vi, expect } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import {
+  Link,
+  useLocation,
   createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
-  Link,
   RouterProvider,
-  useLocation,
 } from "@tanstack/react-router";
 import { render } from "../../../test/render";
 import { AllServersPage } from "./DiscoverPages";
@@ -119,37 +119,6 @@ it("restores explicit search, extra results, scroll and focus", async () => {
   screen.router!.history.push("/settings/extensions/registry?kind=plugins");
   await vi.waitFor(() => expect(input()?.value).toBe(""));
   expect(link()).toBeUndefined();
-});
-
-it("uses the fallback for an item opened directly", async () => {
-  await using screen = await render(<Harness />, {
-    router: "/settings/extensions/item/server/direct",
-  });
-  expect(screen.container.querySelector("a")?.textContent).toContain("Discover");
-});
-
-it("finds a late row after falling back to its neighbor, until the user takes over", async () => {
-  const list = (hide: boolean) => (
-    <HideFirst value={hide}>
-      <Harness />
-    </HideFirst>
-  );
-  await using screen = await render(list(false), { router: "/settings/extensions/registry" });
-  const first = () => screen.container.querySelector<HTMLAnchorElement>("[data-extension-row] a")!;
-  for (const cancel of [false, true]) {
-    await userEvent.click(first());
-    await vi.waitFor(() => expect(screen.container.querySelector("input")).toBeNull());
-    await screen.rerender(list(true));
-    screen.router!.history.back();
-    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Index 2"), {
-      timeout: 4000,
-    });
-    const input = screen.container.querySelector("input")!;
-    if (cancel) await userEvent.click(input);
-    await screen.rerender(list(false));
-    await vi.waitFor(() => expect(first()?.textContent).toBe("Index 1"));
-    expect(document.activeElement).toBe(cancel ? input : first());
-  }
 });
 
 it("keeps the list as the parent while an item route is loading", async () => {

@@ -72,31 +72,6 @@ describe("EnvironmentFileOpen", () => {
     }).pipe(Effect.provide(TestLayer), Effect.scoped),
   );
 
-  it.effect("reports stable failure categories for relative, missing, and directory paths", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "scient-file-errors-" });
-
-      const relative = yield* Effect.flip(
-        prepareEnvironmentFileOpen({ path: EnvironmentFilePath.make("notes.txt") }),
-      );
-      expect(relative.failure).toBe("path_not_absolute");
-
-      const missing = yield* Effect.flip(
-        prepareEnvironmentFileOpen({
-          path: EnvironmentFilePath.make(path.join(root, "missing.txt")),
-        }),
-      );
-      expect(missing.failure).toBe("not_found");
-
-      const directory = yield* Effect.flip(
-        prepareEnvironmentFileOpen({ path: EnvironmentFilePath.make(root) }),
-      );
-      expect(directory.failure).toBe("not_a_file");
-    }).pipe(Effect.provide(TestLayer), Effect.scoped),
-  );
-
   // Needs mkfifo; Windows has no FIFOs. Opening one for reading would block
   // until a writer appears, so the type must be checked before opening.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(

@@ -1,3 +1,4 @@
+import * as React from "react";
 import { beforeAll, beforeEach, chai, expect, vi } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
@@ -11,6 +12,24 @@ declare module "vite-plus/test/browser" {
     wheelOver: (selector: string, deltaY: number) => Promise<void>;
   }
 }
+
+// React's development build records a stack trace for each element it creates, up to 10,000 a
+// second, to name owners in its debug messages. In components as large as the LaTeX editor that was
+// two thirds of a test's rendering time. A counter that always reads as full keeps React in the
+// mode it uses past that limit; warnings, errors and component stacks still appear.
+const reactInternals = (
+  React as unknown as Record<string, { recentlyCreatedOwnerStacks?: number } | undefined>
+)["__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE"];
+if (reactInternals?.recentlyCreatedOwnerStacks === undefined)
+  throw new Error(
+    "This React no longer counts owner stacks. Update or remove this block in scientBrowserSetup.ts.",
+  );
+Object.defineProperty(reactInternals, "recentlyCreatedOwnerStacks", {
+  get: () => Number.POSITIVE_INFINITY,
+  // React resets the count every second.
+  set: () => {},
+  configurable: true,
+});
 
 // A no-op unless SCIENT_TEST_CPU_THROTTLE is set. Runs before every test file because a
 // file may land on a page the pool opened after the previous file finished.

@@ -4,6 +4,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { vendorCliInstallDirectories } from "@t3tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
 
+// SCIENT-FORK: agents reach the network through Scient while the system's name lookup is stuck.
+import { withNameLookupProxy } from "./nameLookupProxy.ts";
 import { expandHomeVariable } from "./pathExpansion.ts";
 
 /**
@@ -46,7 +48,7 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
   const hostEnv = stripAppImageRuntimeEnv(baseEnv);
   if (!environment || environment.length === 0) {
-    return hostEnv;
+    return withNameLookupProxy(hostEnv, environment); // SCIENT-FORK: see the import.
   }
 
   const home = yield* HostProcess.HomeDirectory;
@@ -67,5 +69,5 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     if (typeof variable.value !== "string") delete next[name];
     else next[name] = expandHomeVariable(name, variable.value, home);
   }
-  return next;
+  return withNameLookupProxy(next, environment); // SCIENT-FORK: see the import.
 });

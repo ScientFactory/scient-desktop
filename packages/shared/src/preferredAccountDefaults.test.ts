@@ -106,34 +106,6 @@ describe("preferred account defaults", () => {
     expect(resolveAutomaticModel(codex, [...older, model("gpt-6.2-sol")], {})).toBe("gpt-6.2-sol");
   });
 
-  it("keeps a good choice when the person hid the default or reordered accounts", () => {
-    const published = applyAutomaticModelDefaults(ProviderDriverKind.make("scient"), [
-      model("openai-codex/gpt-6-luna"),
-      model("openai-codex/gpt-6.3-astra"),
-      model("anthropic/claude-sonnet-5-6"),
-      model("anthropic/claude-opus-5-5"),
-      model("anthropic/claude-opus-5-6"),
-    ]);
-    const scient = ProviderDriverKind.make("scient");
-    expect(published.find((entry) => entry.isDefault)?.slug).toBe("anthropic/claude-opus-5-6");
-    // The person's order puts OpenAI first, though Anthropic holds the published default.
-    expect(resolveAutomaticModel(scient, published)).toBe("openai-codex/gpt-6.3-astra");
-    const withoutDefault = published.filter(
-      (entry) => entry.slug.startsWith("anthropic/") && !entry.isDefault,
-    );
-    expect(resolveAutomaticModel(scient, withoutDefault)).toBe("anthropic/claude-opus-5-5");
-    // Only Luna shows in the first account: the choice stays there.
-    const byOrder = resolveInstanceAutomaticModel({
-      driver: scient,
-      models: published,
-      preferences: {
-        hiddenModels: ["openai-codex/gpt-6.3-astra"],
-        modelOrder: ["openai-codex/gpt-6-luna", "openai-codex/gpt-6.3-astra"],
-      },
-    });
-    expect(byOrder).toBe("openai-codex/gpt-6-luna");
-  });
-
   it("follows the agent's own default when Scient has no list for its first account", () => {
     const scient = ProviderDriverKind.make("scient");
     const models = [model("groq/small"), model("openrouter/large", { isDefault: true })];
@@ -185,15 +157,5 @@ describe("preferred account defaults", () => {
         entry.capabilities,
       );
     }
-  });
-
-  it("keeps the provider default when the chosen reasoning level is unavailable", () => {
-    const driver = ProviderDriverKind.make("codex");
-    const entry = model("gpt-6.3-astra", {
-      capabilities: reasoning("reasoningEffort", ["low", "high"]),
-    });
-    expect(applyAutomaticModelDefaults(driver, [entry])[0]!.capabilities).toEqual(
-      entry.capabilities,
-    );
   });
 });

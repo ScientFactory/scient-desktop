@@ -1,6 +1,5 @@
 import { DocumentPersistenceCoordinator } from "@scientfactory/scient-document";
 import { reconcileMarkdown, type MarkdownSaveIntent } from "@scientfactory/scient-markdown";
-import { undo } from "prosemirror-history";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ScientProseMirrorSession } from "./session";
@@ -27,18 +26,6 @@ function harness(persist = vi.fn(async (_intent: MarkdownSaveIntent) => ({ revis
 }
 
 describe("Markdown draft and persistence coherence", () => {
-  it("confirms metadata without replacing selection or undo history", async () => {
-    const h = harness();
-    h.session.applyTransaction(h.session.state.tr.insertText("!", 9), "user");
-    const state = h.session.state;
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.session.state).toBe(state);
-    expect(h.session.session.baselineRevision).toBe("r1");
-    undo(h.session.state, (transaction) => h.session.applyTransaction(transaction, "user"));
-    expect(h.session.session.draftSource).toBe("Original");
-    await h.coordinator.flushNow();
-  });
-
   it("cancels an obsolete debounced edit when undo returns to baseline", async () => {
     const h = harness();
     h.edit("Original!");

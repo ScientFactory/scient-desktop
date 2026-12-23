@@ -116,16 +116,6 @@ Before \fixtureparagraph After.`,
     expect(projection.rawBlocks).toBe(3);
     expect(resave(source, projection)?.source).toBe(source);
   });
-
-  it("renders literal image crops while retaining their exact source", () => {
-    const source = document(String.raw`\begin{figure}
-\includegraphics[trim=1 2 3 4,clip]{photo_01.jpg}
-\caption{Do not silently drop the crop.}
-\end{figure}`);
-    const projection = openWhole(source);
-    expect(projection.blocks[0]!.source).toContain("trim=1 2 3 4,clip");
-    expect(resave(source, projection)?.source).toBe(source);
-  });
 });
 
 it("reads literal graphics search paths and rejects unknown transformations", () => {

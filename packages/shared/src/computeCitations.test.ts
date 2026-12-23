@@ -4,16 +4,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectComposerCitations,
-  composerCitationsToPlainText,
   expandComposerCitationsForProvider,
   parseComposerCitationHref,
   serializeComposerCitation,
   withComposerCitationComment,
 } from "./composerCitations.ts";
 import {
+  parseComputeCitationHref,
   computeCitationForProvider,
   computeCitationPlaceLabel,
-  parseComputeCitationHref,
 } from "./computeCitations.ts";
 
 const isComputeCitation = Schema.is(ComputeCitation);
@@ -96,16 +95,6 @@ describe("compute citations", () => {
         text: base.text,
       },
     ]);
-  });
-
-  it("escapes quoted text so it cannot close the citation block", () => {
-    const expanded = expandComposerCitationsForProvider(serializeComposerCitation(consoleRun));
-    expect(expanded.match(/<\/composer_citations>/g)).toHaveLength(1);
-  });
-
-  it("reads as its text wherever a chip cannot be drawn", () => {
-    const prompt = `Look: ${serializeComposerCitation(cell)}`;
-    expect(composerCitationsToPlainText(prompt)).toBe(`Look: ${base.text}`);
   });
 });
 

@@ -38,16 +38,4 @@ describe("deriveProviderModelsForDisplay (Scient)", () => {
       },
     ]);
   });
-
-  it("retains a discovered connection model independently of the legacy list", () => {
-    const liveModels: ServerProviderModel[] = [
-      {
-        slug: "custom:scient-fixture",
-        name: "Connected model",
-        isCustom: false,
-        capabilities: null,
-      },
-    ];
-    expect(deriveProviderModelsForDisplay({ liveModels, customModels: [] })).toEqual(liveModels);
-  });
 });

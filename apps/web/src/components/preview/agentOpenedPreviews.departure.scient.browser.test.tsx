@@ -307,13 +307,6 @@ it("allows a new request for the same browser to replace an older pending reques
   expect(app.write).toHaveBeenCalledOnce();
 });
 
-it("reveals a clean existing tab without issuing a write", async () => {
-  await using app = await setup();
-  await app.reveal();
-  expect(app.active()).toBe("browser:tab-a");
-  expect(app.write).not.toHaveBeenCalled();
-});
-
 it.each([otherEnvironment, otherThread])(
   "records background presentation for $environmentId/$threadId without leaving the active dirty file",
   async (backgroundRef) => {

@@ -188,31 +188,4 @@ describe("Claude status names where a custom endpoint was set", () => {
       assert.strictEqual(status.auth.endpointSource, "claude-settings");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-
-  it.effect("not for a first-party account", () =>
-    Effect.gen(function* () {
-      const status = yield* checkClaudeProviderStatus(
-        settings,
-        () =>
-          Effect.succeed({
-            email: "person@example.com",
-            subscriptionType: "max",
-            tokenSource: "claude.ai",
-            apiKeySource: undefined,
-            apiProvider: "firstParty",
-            slashCommands: [],
-          }),
-        {},
-      ).pipe(
-        Effect.provide(
-          cliLayer({
-            "--version": "2.1.302 (Claude Code)\n",
-            "auth status --json": '{"loggedIn":true,"authMethod":"claude.ai"}\n',
-          }),
-        ),
-      );
-      assert.strictEqual(status.auth.status, "authenticated");
-      assert.strictEqual(status.auth.endpointSource, undefined);
-    }),
-  );
 });

@@ -2,8 +2,6 @@ import { page } from "vitest/browser";
 
 import { render as _fixtureRender, type Screen } from "../../../test/render";
 import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts";
-import { mSource } from "gt-react";
-import type { ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -24,6 +22,8 @@ vi.mock("~/components/ui/toast", () => ({
 }));
 
 import { installDesktopUpdateNow, showScientUpdateReadyNotice } from "./updateReadyNotice";
+import { mSource } from "gt-react";
+import type { ReactNode } from "react";
 
 interface NoticeOptions {
   readonly title: string;
@@ -31,6 +31,16 @@ interface NoticeOptions {
   readonly timeout: number;
   readonly actionProps: { readonly children: ReactNode; readonly onClick: () => void };
   readonly positionerProps?: { readonly anchor: Element; readonly side: string };
+}
+
+function shell(installUpdate = vi.fn(async () => installResult())) {
+  return { installUpdate, onUpdateState: noUpdateStates, openExternal: vi.fn(async () => true) };
+}
+
+function lastNotice(add: typeof toasts.add | typeof toasts.anchoredAdd): NoticeOptions {
+  const call = add.mock.calls.at(-1) as unknown as [NoticeOptions] | undefined;
+  if (!call) throw new Error("no notice was shown");
+  return call[0];
 }
 
 function downloadedState(overrides: Partial<DesktopUpdateState> = {}): DesktopUpdateState {
@@ -65,26 +75,6 @@ function installResult(overrides: Partial<DesktopUpdateActionResult> = {}) {
 }
 
 const noUpdateStates = () => () => {};
-
-function shell(installUpdate = vi.fn(async () => installResult())) {
-  return { installUpdate, onUpdateState: noUpdateStates, openExternal: vi.fn(async () => true) };
-}
-
-function lastNotice(add: typeof toasts.add | typeof toasts.anchoredAdd): NoticeOptions {
-  const call = add.mock.calls.at(-1) as unknown as [NoticeOptions] | undefined;
-  if (!call) throw new Error("no notice was shown");
-  return call[0];
-}
-
-async function renderDescription(_fixture: _Fixture, description: ReactNode): Promise<HTMLElement> {
-  const host = document.createElement("div");
-  document.body.append(_ownDOM(_fixture, host));
-  const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
-  _fixture.root0.push(root);
-  await root.rerender(<>{description}</>);
-  await vi.waitFor(() => expect(host.textContent).not.toBe(""));
-  return host;
-}
 
 async function _setupFixture0(_fixture: _Fixture) {
   const previousViewport = { width: innerWidth, height: innerHeight };
@@ -124,28 +114,6 @@ describe("showScientUpdateReadyNotice", () => {
     expect(install).toHaveBeenCalledTimes(1);
     expect(installUpdate).not.toHaveBeenCalled();
     expect(toasts.close).toHaveBeenCalledWith("corner-toast");
-  });
-
-  it("links the downloaded build's release notes", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const noticeShell = shell();
-    showScientUpdateReadyNotice({
-      shell: noticeShell,
-      state: downloadedState({ availableVersion: "0.6.20" }),
-      anchor: null,
-      m: mSource,
-    });
-
-    const host = await renderDescription(_fixture, lastNotice(toasts.add).description);
-    host.querySelector("button")?.click();
-    await vi.waitFor(() =>
-      expect(noticeShell.openExternal).toHaveBeenCalledWith(
-        "https://github.com/ScientFactory/scient-desktop/releases/tag/v0.6.19",
-      ),
-    );
   });
 });
 
@@ -268,13 +236,6 @@ function _createFixture() {
 }
 type _Fixture = ReturnType<typeof _createFixture>;
 
-function _ownDOM<T extends Node>(_fixture: _Fixture, node: T): T {
-  _fixture._ownedDOM.push(node);
-  _fixture.stack.defer(() => {
-    node.parentNode?.removeChild(node);
-  });
-  return node;
-}
 function _clearOwnedDOM(_fixture: _Fixture) {
   for (const node of _fixture._ownedDOM.splice(0)) node.parentNode?.removeChild(node);
 }

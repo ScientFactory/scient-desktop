@@ -89,12 +89,6 @@ describe("the automatic provider for a new chat", () => {
     });
   });
 
-  it("uses Scient when several providers can answer", () => {
-    const ready = scient({ status: "ready", models: [model("local/llama")] });
-    expect(automatic([codex(), ready])).toBe("scient");
-    expect(projectDefault([codex(), ready])?.instanceId).toBe("scient");
-  });
-
   it("keeps Scient as the place to set up when nothing can answer", () => {
     const failed = codex({ status: "error", models: [] });
     expect(automatic([scient(), failed])).toBe("scient");

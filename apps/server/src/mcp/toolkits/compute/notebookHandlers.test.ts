@@ -12,7 +12,6 @@ import {
   type NotebookOutputView,
   type NotebookView,
 } from "@t3tools/contracts";
-import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -21,6 +20,7 @@ import { AgentInvocationContext } from "../../../scient/operations/AgentInvocati
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { readScientNotebook, runScientNotebook } from "./notebookHandlers.ts";
+import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 
 const PATH = "analysis.ipynb";
 const imagesOf = (result: object) => ("images" in result ? result.images : undefined);
@@ -557,51 +557,6 @@ it.effect("reads a deferred figure's text in a selected read without attaching i
     const result = yield* scoped(gateway, readScientNotebook({ path: PATH, cells: ["c1"] }));
     expect(result.cells[0]?.output).toBe("[figure, not attached] estimate 0.42 (95% CI 0.3-0.5)");
     expect(imagesOf(result)).toBeUndefined();
-  });
-});
-
-const imageRun = (order: ReadonlyArray<string>, reads: string[]) => {
-  const pngOutput = JSON.stringify({ output_type: "display_data", data: { "image/png": PNG } });
-  const deferredPng = {
-    outputType: "display_data",
-    mediaTypes: ["image/png"],
-    bytes: 1000,
-    json: null,
-    token: "t",
-  };
-  return runGateway(
-    { revision: "r1", language: "python", cells: order.map((id) => codeCell(id)) },
-    {
-      status: () => "succeeded",
-      record: (cellId, executionId) => ({
-        executionCount: 2,
-        run: ranRun(executionId),
-        outputs:
-          cellId === "a"
-            ? [deferredPng]
-            : cellId === "b"
-              ? Array.from({ length: 6 }, () => deferredPng)
-              : Array.from({ length: 6 }, () => inline(JSON.parse(pngOutput))),
-      }),
-      readNotebookOutput: (input) => {
-        reads.push(`${input.cellId}:${input.index}`);
-        return Effect.succeed(
-          input.cellId === "a" ? { json: null, stale: true } : { json: pngOutput },
-        );
-      },
-    },
-  );
-};
-
-it.effect("reads no deferred figure once inline ones fill every place", () => {
-  const reads: string[] = [];
-  return Effect.gen(function* () {
-    const result = yield* scoped(
-      imageRun(["c", "b"], reads),
-      runScientNotebook({ path: PATH, waitSeconds: 0 }),
-    );
-    expect(imagesOf(result)).toHaveLength(6);
-    expect(reads).toEqual([]);
   });
 });
 

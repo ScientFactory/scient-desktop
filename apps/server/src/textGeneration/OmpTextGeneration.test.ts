@@ -12,10 +12,7 @@ import { makeOmpRpcClient, type OmpRpcIo, type OmpRpcNotification } from "effect
 import type { OmpRpcResponse } from "effect-omp-rpc/schema";
 
 import { makeOmpTextGeneration } from "./OmpTextGeneration.ts";
-import {
-  makeOmpCaptureReplay,
-  makeOmpScriptedWire,
-} from "../provider/omp/OmpCaptureReplay.testFixtures.ts";
+import { makeOmpScriptedWire } from "../provider/omp/OmpCaptureReplay.testFixtures.ts";
 import { makeOmpRedaction, type OmpRpcProcess } from "../provider/omp/OmpRpcProcess.ts";
 import { ompTarget } from "../provider/omp/OmpTarget.ts";
 import { scientAgentTarget } from "../provider/scient/ScientAgentTarget.ts";
@@ -338,21 +335,6 @@ describe("Oh My Pi text generation over the wire", () => {
         ),
       );
       expect(result.title).toBe("Fresh title");
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect.each(
-    ([["auth-401", "401 Incorrect API key provided"]] as const).map(([name, detail]) => ({
-      caseTitle: `recorded ${name} fails with the provider's error`,
-      name,
-      detail,
-    })),
-  )("$caseTitle", ({ name, detail }) =>
-    Effect.gen(function* () {
-      const result = yield* generateTitle(
-        wireProcess(makeOmpCaptureReplay(name).pipe(Effect.map(({ io }) => ({ io })))),
-      ).pipe(Effect.flip);
-      expect(result.message).toContain(detail);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

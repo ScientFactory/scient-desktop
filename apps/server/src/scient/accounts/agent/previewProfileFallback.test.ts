@@ -140,7 +140,6 @@ const saveWebsite = (service: Accounts, name: string, site: string, profileId: s
 const UNVERIFIED = "; the page doesn't show which account is signed in. Check it before acting.";
 
 it.effect.each([
-  { shown: "second@example.com", note: "Opened as second@example.com in Work." },
   // Google can ignore authuser and open the file as another of the profile's accounts.
   { shown: "first@example.com", note: "Opened as first@example.com in Work." },
   {

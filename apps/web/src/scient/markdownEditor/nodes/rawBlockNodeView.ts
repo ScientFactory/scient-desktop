@@ -1,4 +1,3 @@
-import { undo, redo } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
@@ -8,6 +7,7 @@ import { getClientSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
 import { mountCodeBlockActions } from "./codeBlockActions";
 
+import { runScientMarkdownHistory } from "../prosemirror/plugins";
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import {
   createScientNestedCodeEditor,
@@ -69,6 +69,7 @@ class ScientRawBlockNodeView implements NodeView {
         actions,
         () => String(this.node.attrs.source),
         this.setWordWrap,
+        view,
       );
     }
     this.dom.dataset.wrap = String(this.wrapped);
@@ -203,11 +204,13 @@ class ScientRawBlockNodeView implements NodeView {
         wordWrap: this.wrapped,
         historyCommands: {
           undo: () => {
-            if (this.view.editable) undo(this.view.state, this.view.dispatch);
+            if (this.view.editable)
+              runScientMarkdownHistory("undo", this.view.state, this.view.dispatch);
             return true;
           },
           redo: () => {
-            if (this.view.editable) redo(this.view.state, this.view.dispatch);
+            if (this.view.editable)
+              runScientMarkdownHistory("redo", this.view.state, this.view.dispatch);
             return true;
           },
         },
@@ -290,7 +293,8 @@ class ScientRawBlockNodeView implements NodeView {
       this.sourceEditor.setAttribute("aria-label", label);
       this.sourceEditor.rows = definition ? 1 : 3;
       this.sourceEditor.tabIndex = definition ? 0 : -1;
-      if (this.sourceEditor !== document.activeElement) this.sourceEditor.value = source;
+      if (this.sourceEditor !== this.sourceEditor.ownerDocument.activeElement)
+        this.sourceEditor.value = source;
     }
     this.nestedEditor?.replaceExternalCode(source, kind);
   }

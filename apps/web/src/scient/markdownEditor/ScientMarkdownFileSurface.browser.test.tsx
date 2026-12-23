@@ -91,6 +91,7 @@ vi.mock("../wordExport/WordFileExportDialog", () => ({
 }));
 
 import { ScientMarkdownFileSurface } from "./ScientMarkdownFileSurface";
+import { coordinatorHistoryLeaseMembers } from "./persistence/markdownPersistenceRegistry";
 
 const environmentId = EnvironmentId.make("environment-1");
 const threadRef = {
@@ -164,6 +165,7 @@ describe("ScientMarkdownFileSurface", () => {
       subscribe: coordinator.subscribe,
       change: (source: string, version: number) => coordinator.change(source, version),
       applyEdit: coordinator.applyEdit.bind(coordinator),
+      ...coordinatorHistoryLeaseMembers(coordinator),
       noteFreshnessHint: (reason?: string) => coordinator.noteFreshnessHint(reason),
       flushNow: () => coordinator.flushNow(),
       retry: () => coordinator.retry(),

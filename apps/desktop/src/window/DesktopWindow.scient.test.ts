@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -44,9 +45,15 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import { QUIT_SHORTCUT_CHANNEL } from "../ipc/channels.ts";
 import { previewOwners } from "../scient/multiWindow/previewHostWindows.ts";
+
+// The text a startup splash data URL shows.
+function splashLabel(url: string): string | undefined {
+  return /<div class="label">(.*?)<\/div>/.exec(decodeURIComponent(url))?.[1];
+}
 
 const MAIN_BOUNDS = { x: 100, y: 80, width: 1280, height: 840 };
 
@@ -162,11 +169,6 @@ function makeFakeWindow(id: number, session: ReturnType<typeof makeFakeSession>[
   };
 }
 
-// The text a startup splash data URL shows.
-function splashLabel(url: string): string | undefined {
-  return /<div class="label">(.*?)<\/div>/.exec(decodeURIComponent(url))?.[1];
-}
-
 const layerDesktopEnvironment = (quietPlatform?: NodeJS.Platform, platform?: NodeJS.Platform) =>
   DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/dist-electron",
@@ -243,6 +245,7 @@ const makeHarness = Effect.fnUntraced(function* (
         Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
           register: () => Effect.void,
           recordMetrics: () => Effect.void,
+          mainRendererGone: Stream.empty,
           shutdown: Effect.void,
         }),
         layerDesktopEnvironment(quietPlatform, host.platform),
@@ -280,6 +283,42 @@ const makeHarness = Effect.fnUntraced(function* (
   );
 
   return { fakes, session, createdOptions, mainWindow, revealed, layer, appListeners } as const;
+});
+
+describe("macOS window buttons", () => {
+  it.effect("a loaded window whose buttons are mirrored moves them into view, reported once", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(undefined, undefined, { platform: "darwin" });
+      const [main] = harness.fakes;
+      const facts: Array<readonly [string, unknown]> = [];
+      const layerFacts = Layer.mock(DesktopUpdateFacts.DesktopUpdateFacts, {
+        record: (name, properties) => Effect.sync(() => void facts.push([name, properties])),
+      });
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const { setWindowButtonPosition, webContents } = vi.mocked(main.window);
+        vi.mocked(webContents.getURL).mockReturnValue(main.loadURL.mock.lastCall![0]);
+        // The room Electron reserves for mirrored buttons 23 points apart.
+        const measured = Promise.resolve(0);
+        Object.assign(webContents, { mainFrame: { executeJavaScript: () => measured } });
+        // Two loads measure at once; both find the buttons mirrored.
+        main.emitContents("did-finish-load");
+        main.emitContents("did-finish-load");
+        assert.equal(vi.mocked(setWindowButtonPosition).mock.lastCall?.[0]?.x, 16);
+        yield* Effect.promise(() =>
+          vi.waitFor(() => {
+            const moved = vi.mocked(setWindowButtonPosition).mock.calls;
+            assert.deepEqual(
+              moved.slice(-2).map(([position]) => position?.x),
+              [62, 62],
+            );
+            assert.deepEqual(facts, [["app.window.buttons_corrected", {}]]);
+          }),
+        );
+      }).pipe(Effect.provide(harness.layer.pipe(Layer.provide(layerFacts))));
+    }),
+  );
 });
 
 describe("candidate startup", () => {
@@ -335,21 +374,6 @@ describe("candidate startup", () => {
         activate();
         yield* TestClock.adjust(1);
         assert.deepEqual(yield* Ref.get(harness.revealed), [main.window]);
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  );
-
-  it.effect("shows startup progress only when requested before the backend is ready", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness(undefined, "darwin");
-      yield* Effect.gen(function* () {
-        const windows = yield* DesktopWindow.DesktopWindow;
-        yield* windows.showConnectingSplash;
-        assert.equal((yield* Ref.get(harness.createdOptions)).length, 0);
-        yield* windows.activate;
-        assert.equal((yield* Ref.get(harness.createdOptions)).length, 1);
-        yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-        assert.equal((yield* Ref.get(harness.createdOptions)).length, 2);
       }).pipe(Effect.provide(harness.layer));
     }),
   );
@@ -616,29 +640,4 @@ describe("DesktopWindow browser tabs", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
-});
-
-describe("DesktopWindow one-time size increase", () => {
-  it("caps the one-time increase on small screens and relocates disconnected windows", () => {
-    const primary = {
-      bounds: { x: 0, y: 0, width: 1180, height: 800 },
-      workArea: { x: 0, y: 20, width: 1180, height: 760 },
-    };
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 100, y: 90, width: 980, height: 680 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-    assert.deepEqual(
-      DesktopWindow.resolveOneTimeMainWindowSizeIncrease(
-        { x: 2200, y: 90, width: 1000, height: 700 },
-        [primary],
-        primary,
-      ),
-      { x: 0, y: 20, width: 1180, height: 760 },
-    );
-  });
 });

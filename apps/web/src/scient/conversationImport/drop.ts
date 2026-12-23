@@ -10,7 +10,7 @@ import { dropConversationImportFile } from "./requests";
  */
 export type ConversationFileDrag = "conversation" | "possible-conversation";
 
-export function conversationFileDrag(
+function conversationFileDrag(
   dataTransfer: Pick<DataTransfer, "types" | "items"> | null,
 ): ConversationFileDrag | null {
   if (dataTransfer === null || !dataTransfer.types.includes("Files")) return null;

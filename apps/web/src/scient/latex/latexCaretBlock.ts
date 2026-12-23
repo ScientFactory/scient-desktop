@@ -58,6 +58,32 @@ function nestedBlock(view: EditorView, target: EventTarget | null) {
   return null;
 }
 
+/** Sets a block's own content-visibility without ProseMirror reading it as an edit. */
+function setVisibility(view: EditorView, block: HTMLElement, value: "visible" | "") {
+  const { domObserver } = view as EditorView & { domObserver: { stop(): void; start(): void } };
+  domObserver.stop();
+  block.style.contentVisibility = value;
+  domObserver.start();
+}
+
+/**
+ * Renders the block under a drop before its position is read. A block just drawn anew, or just
+ * left by the caret, has no text to hit until the browser's next frame, so the drop would land at
+ * its start. That frame decides again whether the block is skipped.
+ */
+function renderDropBlock(view: EditorView, event: DragEvent) {
+  let block = view.dom.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+  if (!block || !view.dom.contains(block)) return;
+  while (block !== view.dom && getComputedStyle(block).contentVisibility !== "auto")
+    block = block.parentElement!;
+  if (block === view.dom || !(block instanceof HTMLElement)) return;
+  const rendered = block;
+  setVisibility(view, rendered, "visible");
+  requestAnimationFrame(() => {
+    if (!view.isDestroyed) setVisibility(view, rendered, "");
+  });
+}
+
 export function latexCaretBlockPlugin() {
   return new Plugin<CaretBlockState>({
     key: latexCaretBlockKey,
@@ -77,8 +103,16 @@ export function latexCaretBlockPlugin() {
           view.state.tr.setMeta(latexCaretBlockKey, { field }).setMeta("addToHistory", false),
         );
       };
+      // Captured, so it runs before any listener that reads the position.
+      const drop = (event: DragEvent) => renderDropBlock(view, event);
       view.dom.addEventListener("focusin", focusin);
-      return { destroy: () => view.dom.removeEventListener("focusin", focusin) };
+      view.dom.addEventListener("drop", drop, { capture: true });
+      return {
+        destroy: () => {
+          view.dom.removeEventListener("focusin", focusin);
+          view.dom.removeEventListener("drop", drop, { capture: true });
+        },
+      };
     },
   });
 }

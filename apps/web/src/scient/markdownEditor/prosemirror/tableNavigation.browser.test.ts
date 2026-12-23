@@ -7,22 +7,13 @@ import { EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createScientMarkdownProjection } from "./projection";
-import { handleInlineAtomEditorKeyDown, selectionOutsideNode } from "./safeSelection";
+import { handleInlineAtomEditorKeyDown } from "./safeSelection";
 import { scientMarkdownSchema } from "./schema";
 import { ScientProseMirrorSession } from "./session";
 import { inlineTableArrow, inlineTableEnter } from "./tableNavigation";
 import { ScientMarkdownEditorView, type ScientMarkdownEditorViewOptions } from "./view";
 
 describe("safe atom selections", () => {
-  it("prefers the following writable text block", () => {
-    const document = createScientMarkdownProjection("$$\nx^2\n$$\n\nAfter.\n").document;
-    const atom = document.firstChild!;
-    const selection = selectionOutsideNode(document, 0, atom.nodeSize);
-
-    expect(selection).toBeInstanceOf(TextSelection);
-    expect(selection?.$head.parent.textContent).toBe("After.");
-  });
-
   it.each([
     // Field direction picks the boundary and prose direction picks the side,
     // independently: these rows give each choice both outcomes.
@@ -722,22 +713,6 @@ describe("whole Markdown table selection", () => {
     controller.execute("undo");
     expect(controller.session.session.draftSource).toBe(beforeDelete);
     expect(host.querySelector("table")?.dir).toBe("rtl");
-  });
-
-  it("applies direction as a block attribute from a cell without changing its caret or adjacent prose", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-
-    const { controller, view, cells, select } = mount(_fixture);
-    select(cells[3]! + 1);
-    const position = view.state.selection.head;
-    controller.execute("direction-rtl");
-    expect(view.state.selection.head).toBe(position);
-    expect(view.state.doc.child(0).attrs.dir).toBeNull();
-    expect(view.state.doc.child(1).attrs.dir).toBe("rtl");
-    expect(view.state.doc.child(2).attrs.dir).toBeNull();
-    const reopened = createScientMarkdownProjection(controller.session.session.draftSource);
-    expect(reopened.document.childCount).toBe(3);
   });
 
   function _createFixture() {

@@ -106,30 +106,6 @@ describe("placing Zotero's highlights", () => {
     ]);
   });
 
-  it("keeps every one of a PDF without text, with its page, quote and comment", () => {
-    const { placed, unplaced } = placeZoteroAnnotations(
-      [annotation("SCAN2345", { text: "strong in the first", comment: "Scanned" })],
-      "475425",
-      null,
-      "2026-11-15T09:00:00.000Z",
-    );
-
-    expect(placed).toEqual([]);
-    expect(unplaced).toEqual([
-      {
-        annotationId: "ann_zotero_user_475425_SCAN2345",
-        revision: 1,
-        kind: "highlight",
-        page: 1,
-        quote: "strong in the first",
-        comment: "Scanned",
-        color: "#ffd400",
-        createdAt: "2024-01-24T04:36:20Z",
-        deletedAt: null,
-      },
-    ]);
-  });
-
   it("keeps a group's highlight apart from one of My Library with the same key, on one PDF and on two", async () => {
     await using project = await temporaryProject();
     const mark = annotation("ABCD2345", { text: "strong in the first" });

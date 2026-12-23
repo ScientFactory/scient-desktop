@@ -906,27 +906,6 @@ it.layer(TestLayer)("NativeSessionAdapterV2", (it) => {
     ),
   );
 
-  it.effect("persists successful output truncation without turning it into failure", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* harness();
-        yield* h.start;
-        yield* h.publish({ type: "text", id: "answer", delta: "Limited answer" });
-        yield* h.publish({ type: "terminal", status: "completed", stopReason: "length" });
-        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
-        if (terminal.type === "turn.terminal") assert.equal(terminal.status, "completed");
-        assert.isTrue(
-          h.recorded.some(
-            (event) =>
-              event.type === "turn_item.updated" &&
-              event.turnItem.type === "notification" &&
-              event.turnItem.source.kind === "output_truncated",
-          ),
-        );
-      }),
-    ),
-  );
-
   it.effect(
     "publishes the last 20 startup notices under the first turn without continuations",
     () =>

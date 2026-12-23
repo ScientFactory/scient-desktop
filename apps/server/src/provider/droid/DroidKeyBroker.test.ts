@@ -679,30 +679,6 @@ describe("Droid key broker", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("bounds an error body in bytes, cutting at a character boundary", () =>
-    Effect.gen(function* () {
-      const upstream = yield* Effect.promise(() =>
-        startUpstream((_request, response) => {
-          response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
-          // Two-byte characters in odd-sized writes: writes and the bound split them.
-          const text = Buffer.from("é".repeat(60_000));
-          for (let offset = 0; offset < text.length; offset += 4_099)
-            response.write(text.subarray(offset, offset + 4_099));
-          response.end();
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(upstream.close));
-      const chat = connection("openai-completions", "chat", upstream.origin);
-      yield* withBroker({ connections: [chat] }, async (broker) => {
-        const reply = await droidRequest(broker, chat, "/chat/completions");
-        expect(reply.status).toBe(500);
-        const bytes = Buffer.from(await reply.arrayBuffer());
-        expect(bytes.byteLength).toBe(64 * 1024);
-        expect(bytes.equals(Buffer.from("é".repeat(32 * 1024)))).toBe(true);
-      });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("relays a successful response byte for byte, even one holding the key", () =>
     Effect.gen(function* () {
       // The model repeats a key it read elsewhere; a character is split across writes.

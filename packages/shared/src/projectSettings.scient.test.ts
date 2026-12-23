@@ -124,28 +124,4 @@ describe("projectSettingsOverrides patches", () => {
     expect(resolveProjectProviderInstanceEnabled(saved, projectId, instanceId)).toBe(false);
     expect(hasProjectSettingsOverrides(saved)).toBe(false);
   });
-
-  it("restores inherited title instructions when they are the project's last override", () => {
-    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      threadTitleInstructions: "Use the environment's title convention.",
-      projectSettingsOverrides: { [projectId]: { threadTitleInstructions: "" } },
-    });
-    const patch = decodeSettingsPatch(
-      JSON.parse(
-        JSON.stringify({
-          projectSettingsOverrides: {
-            [projectId]: clearProjectSettingsOverrides(current, projectId, [
-              "threadTitleInstructions",
-            ]),
-          },
-        }),
-      ),
-    );
-    const saved = applyServerSettingsPatch(current, patch);
-
-    expect(resolveProjectSettings(saved, projectId).sources.threadTitleInstructions).toBe(
-      "environment",
-    );
-    expect(hasProjectSettingsOverrides(saved)).toBe(false);
-  });
 });

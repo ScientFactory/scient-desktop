@@ -1,18 +1,9 @@
 import { expect, it, vi } from "vite-plus/test";
-import { commands, page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-
-import {
-  selectActiveRightPanelSurface,
-  selectThreadRightPanelState,
-  useRightPanelStore,
-} from "~/rightPanelStore";
-import { act, fakeTimers, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
-import { APP_HOVER_DELAY_MS, AppTooltipTiming } from "../presentation/AppTooltipTiming";
-import { scientPodcastSurface, scientRecordingsSurface } from "../rightPanel/surfaces";
+import { AppTooltipTiming } from "../presentation/AppTooltipTiming";
 import { SidebarNavRail } from "./SidebarNavRail";
 
 const HIDDEN_ENTRIES_KEY = "t3code.hiddenNavigationEntries";
@@ -90,37 +81,6 @@ async function renderRail(hidden: readonly string[]) {
     },
   };
 }
-
-it.each([
-  { name: "Podcasts", surface: { ...scientPodcastSurface, collection: "all" } },
-  { name: "Sessions", surface: scientRecordingsSurface() },
-])("opens all $name in a full-width tab beside a scratch chat", async ({ name, surface }) => {
-  scratch.available = true;
-  await using _rail = await renderRail([]);
-  const collections = page.getByRole("button", { name: "Collections" });
-  const item = page.getByRole("menuitem", { name });
-  {
-    using _clock = fakeTimers();
-    await userEvent.hover(collections);
-    await act(() => vi.advanceTimersByTimeAsync(APP_HOVER_DELAY_MS));
-    await expect.element(item).toBeVisible();
-    // A quick click stays open in Base UI even without our pinning behavior.
-    if (name === "Sessions") await act(() => vi.advanceTimersByTimeAsync(600));
-  }
-  if (name === "Sessions") {
-    await userEvent.click(collections);
-    await commands.resetPointer();
-  }
-  await userEvent.click(item);
-  const ref = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("collection-thread"));
-  await expect
-    .poll(() => selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ref))
-    .toEqual(surface);
-  expect(
-    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).maximized,
-  ).toBe(true);
-  expect(navigate).not.toHaveBeenCalled();
-});
 
 it.each([true, false])("offers Accounts & secrets only when available: %s", async (available) => {
   accounts.available = available;

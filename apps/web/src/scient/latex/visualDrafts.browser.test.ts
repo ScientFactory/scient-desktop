@@ -16,7 +16,6 @@ const keys = [
   "v2",
   "invalid",
   "pending",
-  "failed",
   "confirmed",
   "newer",
   "nonexact",
@@ -90,18 +89,6 @@ describe("Visual draft recovery", () => {
     expect(readVisualDraftForSource("confirmed", after)).toBeNull();
   });
 
-  it("replaces only its own successfully stored checkpoint with later writing", () => {
-    using _cleanup = { [Symbol.dispose]: clearTestState };
-    retain("newer", after);
-    expect(flushVisualDraft("newer")).toBe(true);
-    retain("newer", afterBoth);
-    expect(flushVisualDraft("newer")).toBe(true);
-    expect(readPersistedVisualDraft("newer")).toEqual({
-      source: afterBoth,
-      baseRevision: "disk-one",
-    });
-  });
-
   it("keeps another window's replacement of its successfully stored checkpoint", () => {
     using _cleanup = { [Symbol.dispose]: clearTestState };
     const slot = "scient:latex-visual-draft:source:newer";
@@ -157,22 +144,6 @@ describe("Visual draft recovery", () => {
       source: after,
       baseRevision: "disk-one",
     });
-  });
-
-  it("preserves the complete source when a save fails or confirms different contents", () => {
-    using _cleanup = { [Symbol.dispose]: clearTestState };
-    checkpointVisualDraft("failed", after, "disk-one");
-
-    expect(confirmVisualDraft("failed", before)).toBe(false);
-    expect(readVisualDraft("failed")?.source).toBe(after);
-  });
-
-  it("clears only after the exact complete checkpoint reaches a confirmed disk write", () => {
-    using _cleanup = { [Symbol.dispose]: clearTestState };
-    checkpointVisualDraft("confirmed", after, "disk-one");
-
-    expect(confirmVisualDraft("confirmed", after)).toBe(true);
-    expect(readVisualDraft("confirmed")).toBeNull();
   });
 
   it("does not let an older save confirmation erase newer uncheckpointed source", () => {

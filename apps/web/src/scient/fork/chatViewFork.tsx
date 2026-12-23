@@ -291,7 +291,7 @@ export function deriveForkTimelineBaseline(input: {
 }
 
 /** Whether the server lets this fork point use a new worktree, and why not. */
-export function forkWorktreeAvailabilityFromOptions(
+function forkWorktreeAvailabilityFromOptions(
   options: Pick<ForkOptions, "newWorktree" | "workspaceNotice">,
   running: boolean,
 ): ForkWorktreeAvailability {

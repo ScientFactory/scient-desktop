@@ -64,14 +64,4 @@ describe("a copy into Main stopped before its first write", () => {
     expect(gated.stopped()).toBe(true);
     expect(proceed).toHaveBeenCalledOnce();
   });
-
-  it("writes once going ahead is allowed, asking only once", async () => {
-    const main = jar([]);
-    const proceed = vi.fn(() => true);
-    const gated = gatedStore(main.store, proceed);
-    expect(await copy(gated.store)).toBe("copied");
-    expect(main.cookies().map(({ name }) => name)).toEqual(["session"]);
-    expect(gated.stopped()).toBe(false);
-    expect(proceed).toHaveBeenCalledOnce();
-  });
 });

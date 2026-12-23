@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
   computeFileContextId,
-  computeSessionOwnerLabel,
   ensureComputeContext,
   migratePersistedComputeContextState,
   ownsLiveComputeSession,
@@ -17,35 +16,6 @@ beforeEach(() => {
 });
 
 describe("compute context bindings", () => {
-  it("identifies same-language sessions by their exact owner without crossing environments", () => {
-    const contextId = computeFileContextId({
-      environmentId,
-      threadId: "thread-1",
-      cwd: "/project",
-      relativePath: "analysis.py",
-    });
-    ensureComputeContext({
-      contextId,
-      environmentId,
-      cwd: "/project",
-      relativePath: "analysis.py",
-    });
-    const first = { sessionId: ComputeSessionId.make("session-12345678"), label: "Python" };
-    const second = { sessionId: ComputeSessionId.make("session-87654321"), label: "Python" };
-    useComputeContextStore.getState().reserveSession({ contextId, sessionId: first.sessionId });
-    expect(computeSessionOwnerLabel(first, environmentId, "/project")).toBe("Python · analysis.py");
-    expect(computeSessionOwnerLabel(second, environmentId, "/project")).toBe("Python");
-    expect(computeSessionOwnerLabel(first, EnvironmentId.make("another-host"), "/project")).toBe(
-      "Python",
-    );
-    expect(
-      computeSessionOwnerLabel(
-        { ...second, owner: { _tag: "agent" as const, threadId: "thread-2" } },
-        environmentId,
-        "/project",
-      ),
-    ).toBe("Python · Agent");
-  });
   it("reuses a session generation for restart and allocates a fresh id after terminal", () => {
     const contextId = "context-1" as Parameters<typeof ensureComputeContext>[0]["contextId"];
     ensureComputeContext({

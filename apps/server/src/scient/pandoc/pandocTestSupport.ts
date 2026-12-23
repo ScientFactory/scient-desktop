@@ -84,7 +84,7 @@ export function makeBundle(input: {
 }
 
 /** Every entry of a `.docx` (or any ZIP) as bytes, by path. */
-export function readZipEntries(filePath: string): Promise<Map<string, Buffer>> {
+function readZipEntries(filePath: string): Promise<Map<string, Buffer>> {
   return new Promise((resolve, reject) => {
     yauzl.open(filePath, { lazyEntries: true }, (openError, zip) => {
       if (openError || !zip) return reject(openError ?? new Error("no zip"));

@@ -785,11 +785,8 @@ describe("CodexAdapter post-settle continuation (GuidanceCompaction)", () => {
           });
           const packetSchema = CodexSchema.V2TurnStartParams.pipe(
             Schema.fieldsAssign({
-              collaborationMode: CodexSchema.ClientRequest__CollaborationMode,
-              additionalContext: Schema.Record(
-                Schema.String,
-                CodexSchema.V2TurnStartParams__AdditionalContextEntry,
-              ),
+              collaborationMode: CodexSchema.V2CollaborationMode,
+              additionalContext: Schema.Record(Schema.String, CodexSchema.V2AdditionalContextEntry),
             }),
           );
           const decodePacket = Schema.decodeUnknownEffect(packetSchema);
@@ -2255,42 +2252,6 @@ describe("CodexAdapter runtime policy (Policy)", () => {
   );
 });
 
-describe("CodexAdapter dynamic tool projection (Protocol)", () => {
-  it.effect("uses the CUA call title while leaving other MCP titles as tool arguments", () =>
-    Effect.gen(function* () {
-      const call = {
-        type: "mcpToolCall" as const,
-        id: "inspect",
-        server: "cua_repl",
-        tool: "js",
-        status: "completed" as const,
-        arguments: {
-          code: "await game.getAXStateAndScreenshot();",
-          title: "Inspect Saga music screen",
-        },
-        result: { content: [] },
-      };
-      assert.equal(
-        (yield* CodexAdapter.projectCodexDynamicToolItem(call)).title,
-        "Inspect Saga music screen",
-      );
-      const blankTitle = yield* CodexAdapter.projectCodexDynamicToolItem({
-        ...call,
-        arguments: { title: "  " },
-      });
-      assert.equal(blankTitle.title, "Computer use");
-      assert.deepEqual(blankTitle.input, { title: "  " });
-      const otherMcp = yield* CodexAdapter.projectCodexDynamicToolItem({
-        ...call,
-        server: "github",
-      });
-      assert.equal(otherMcp.title, "js");
-      assert.notEqual(otherMcp.title, call.arguments.title);
-      assert.deepEqual(otherMcp.input, call.arguments);
-    }).pipe(Effect.provide(NodeCrypto.layer)),
-  );
-});
-
 describe("CodexAdapter post-settle continuation (Sessions)", () => {
   it.effect(
     "withholds a live peer's MCP config and turn instructions when native injection is disabled",
@@ -2532,7 +2493,7 @@ describe("Codex restored Background", () => {
             assert.equal(request?.providerThreadId, harness.providerThread.id);
             assert.equal(request?.driver, CodexAdapterSupport.CODEX_DRIVER_KIND);
             assert.deepEqual(request?.notification, {
-              source: { kind: "command" },
+              source: { kind: "command", commandCount: 1 },
               outcome: "completed",
               summary: `Command "${BG_COMMAND}" finished (exit 0)`,
               detail: BG_COMMAND,
@@ -3932,32 +3893,6 @@ describe("Codex restored McpFork", () => {
 });
 
 describe("Codex restored Policy", () => {
-  describe("CodexAdapter runtime policy", () => {
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("keeps Codex in plan mode without referencing unavailable T3 MCP tools", () =>
-      Effect.gen(function* () {
-        const params = yield* CodexAdapter.buildCodexTurnStartParams({
-          nativeThreadId: "native-plan-without-t3-mcp",
-          codexInput: [{ type: "text", text: "plan this task" }],
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "plan",
-            cwd: null,
-          },
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("codex"),
-            model: "gpt-5.4",
-          },
-          hasT3Mcp: false,
-        });
-
-        assert.equal(params.collaborationMode?.mode, "plan");
-        assert.notProperty(params.collaborationMode?.settings, "developer_instructions");
-      }),
-    );
-  });
-
   describe("CodexAdapter process spawning", () => {
     // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
@@ -3995,27 +3930,6 @@ describe("Codex restored Policy", () => {
           assert.equal(environment.CUSTOM, "1");
           return "C:\\npm\\codex.cmd";
         }),
-      ),
-    );
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("uses direct execution for native executables", () =>
-      Effect.gen(function* () {
-        const { command } = yield* CodexAdapter.makeCodexAppServerSpawnCommand({
-          command: "codex.exe",
-          args: ["app-server"],
-        });
-
-        assert.isTrue(ChildProcess.isStandardCommand(command));
-        if (!ChildProcess.isStandardCommand(command)) {
-          return;
-        }
-        assert.equal(command.command, "C:\\bin\\codex.exe");
-        assert.deepEqual(command.args, ["app-server"]);
-        assert.equal(command.options.shell, false);
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(SpawnExecutableResolution, () => "C:\\bin\\codex.exe"),
       ),
     );
   });
@@ -4483,106 +4397,6 @@ describe("Codex restored ResumeReasoning", () => {
             assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
           }).pipe(Effect.provide(adapterServices)),
         ),
-    );
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("stamps Codex items with their own start time, not the turn's", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const scenario = "codex-item-start-times";
-          const nativeThreadId = `native-${scenario}-thread`;
-          const nativeTurnId = `native-${scenario}-turn`;
-          const commandLifecycle = (id: string, startedAtMs: number) =>
-            (["started", "completed"] as const).map((phase) => ({
-              type: "emit_inbound" as const,
-              label: `item/${phase}/${id}`,
-              frame: {
-                method: `item/${phase}`,
-                params: {
-                  threadId: nativeThreadId,
-                  turnId: nativeTurnId,
-                  ...(phase === "started" ? { startedAtMs } : { completedAtMs: startedAtMs + 10 }),
-                  item: {
-                    type: "commandExecution",
-                    id,
-                    command: "pwd",
-                    cwd: "/workspace",
-                    processId: "42",
-                    source: "unifiedExecStartup",
-                    status: phase === "started" ? "inProgress" : "completed",
-                    commandActions: [{ type: "unknown", command: "pwd" }],
-                    aggregatedOutput: phase === "started" ? null : "/workspace\n",
-                    exitCode: phase === "started" ? null : 0,
-                    durationMs: phase === "started" ? null : 10,
-                  },
-                },
-              },
-            }));
-          const transcript = makeCodexReplayTranscript({
-            scenario,
-            entries: [
-              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Run two commands." }),
-              ...commandLifecycle("first-command", 1782622445000),
-              ...commandLifecycle("second-command", 1782622505000),
-              ...(["started", "completed"] as const).map((phase) => ({
-                type: "emit_inbound" as const,
-                label: `item/${phase}/compaction`,
-                frame: {
-                  method: `item/${phase}`,
-                  params: {
-                    threadId: nativeThreadId,
-                    turnId: nativeTurnId,
-                    ...(phase === "started"
-                      ? { startedAtMs: 1782622565000 }
-                      : { completedAtMs: 1782622575000 }),
-                    item: { type: "contextCompaction", id: "compaction" },
-                  },
-                },
-              })),
-              {
-                type: "emit_inbound",
-                label: "turn/completed",
-                frame: {
-                  method: "turn/completed",
-                  params: {
-                    threadId: nativeThreadId,
-                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
-                  },
-                },
-              },
-            ],
-          });
-          const harness = yield* makeCodexReplayHarness(transcript);
-          yield* harness.runtime.startTurn(
-            makeCodexTestTurnInput({
-              threadId: harness.threadId,
-              providerThread: harness.providerThread,
-              now: yield* DateTime.now,
-              attemptId: RunAttemptId.make("attempt-codex-item-start-times"),
-              text: "Run two commands.",
-            }),
-          );
-          yield* awaitUntil(() => harness.terminalEvents().length === 1, "Codex item start times");
-
-          const startedAtByItem = harness.events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            (event.turnItem.type === "command_execution" || event.turnItem.type === "compaction")
-              ? [[event.turnItem.nativeItemRef?.nativeId, event.turnItem.startedAt] as const]
-              : [],
-          );
-          assert.deepEqual(
-            startedAtByItem.map(([id, startedAt]) => [id, startedAt?.epochMilliseconds]),
-            [
-              ["first-command", 1782622445000],
-              ["first-command", 1782622445000],
-              ["second-command", 1782622505000],
-              ["second-command", 1782622505000],
-              ["compaction", 1782622565000],
-              ["compaction", 1782622565000],
-            ],
-          );
-        }).pipe(Effect.provide(adapterServices)),
-      ),
     );
   });
 });

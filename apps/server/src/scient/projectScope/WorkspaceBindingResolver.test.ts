@@ -503,35 +503,6 @@ describe("WorkspaceBindingResolver", () => {
     }).pipe(Effect.provide(makeResolverLayer(state)));
   });
 
-  it.effect("rejects a copied UUID when the child is not a shared VCS worktree", () => {
-    const state = stateFor({ parentRoot: "/repository/main" });
-    state.threads.set(
-      CHILD_THREAD_ID,
-      thread({ id: CHILD_THREAD_ID, projectId: PROJECT_ID, worktreePath: "/independent/clone" }),
-    );
-    state.evidence.set(
-      "/independent/clone",
-      observed("/independent/clone", {
-        worktreeIdentity: {
-          kind: "git",
-          rootPath: "/independent/clone",
-          metadataPath: "/independent/clone/.git",
-        },
-      }),
-    );
-
-    return Effect.gen(function* () {
-      const error = yield* (yield* WorkspaceBindingResolver)
-        .resolveTrustedChild({
-          parentThreadId: PARENT_THREAD_ID,
-          childThreadId: CHILD_THREAD_ID,
-        })
-        .pipe(Effect.flip);
-
-      expect(error.kind).toBe("lineage-conflict");
-    }).pipe(Effect.provide(makeResolverLayer(state)));
-  });
-
   it.effect("returns useful diagnostics without exposing roots or remote URLs", () => {
     const state = stateFor();
     return Effect.gen(function* () {

@@ -13,10 +13,7 @@ import {
   runtimePlatform,
 } from "../keyboard/presentation";
 
-export {
-  SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS,
-  SCIENT_MARKDOWN_COMMAND_SHORTCUTS,
-} from "./shortcutDefinitions";
+export { SCIENT_MARKDOWN_COMMAND_SHORTCUTS } from "./shortcutDefinitions";
 export type {
   ScientMarkdownShortcutId,
   ScientMarkdownShortcutPresentation,

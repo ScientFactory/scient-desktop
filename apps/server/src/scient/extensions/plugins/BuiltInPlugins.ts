@@ -175,6 +175,8 @@ export const BUILT_IN_SCIENT_PLUGINS: ReadonlyArray<ScientPluginSummary> = [
         "list_thread_pull_requests",
         "watch_pull_request",
         "unwatch_pull_request",
+        "watch_workflow_run",
+        "unwatch_workflow_run",
         "write_pull_request_guides",
         "read_pull_request_guide",
       ]),

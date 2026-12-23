@@ -9,7 +9,7 @@ const pools = new Map<
   }
 >();
 
-export function observeSidebarRow(element: Element, notify: (visible: boolean) => void) {
+function observeSidebarRow(element: Element, notify: (visible: boolean) => void) {
   if (typeof IntersectionObserver === "undefined") {
     notify(true);
     return () => {};

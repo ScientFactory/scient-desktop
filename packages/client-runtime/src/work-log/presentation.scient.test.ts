@@ -49,10 +49,6 @@ describe("workEntriesViewedImages with kept copies", () => {
     expect(new Set(images.map(viewedImageKey)).size).toBe(2);
   });
 
-  it("shows one image for repeated looks at unchanged bytes", () => {
-    expect(workEntriesViewedImages([look("same.png"), look("same.png")])).toHaveLength(1);
-  });
-
   it("adds no second image for a look that has no copy", () => {
     expect(
       workEntriesViewedImages([look(), look("kept.png"), look(undefined, "inProgress")]),

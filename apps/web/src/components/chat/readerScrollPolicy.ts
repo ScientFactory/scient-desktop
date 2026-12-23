@@ -67,6 +67,43 @@ function readingEndRowIndex(rows: readonly MessagesTimelineRow[], turnUnfinished
   return promptIndex;
 }
 
+/** A reader can be caught up while the composer still covers the actions.
+ * Offer navigation without moving their reading position or marking text unread. */
+export function answerActionsBelow(
+  rows: readonly MessagesTimelineRow[],
+  state: TimelineListMeasurementState & {
+    readonly elementAtIndex: (index: number) => Element | null | undefined;
+  },
+  viewport: HTMLElement,
+  inset: number,
+): boolean {
+  if (viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 1) return false;
+  const index = readingEndRowIndex(rows);
+  const row = rows[index];
+  if (row?.kind !== "message" || row.message.role !== "assistant") return false;
+  // Trailing work can move the actions to a standalone row.
+  const actionIndex = row.assistantMetaBelow
+    ? rows.findLastIndex(
+        (candidate) =>
+          candidate.kind === "assistant-meta" && candidate.message.id === row.message.id,
+      )
+    : index;
+  if (actionIndex < 0) return false;
+  const element = state.elementAtIndex(actionIndex);
+  if (!element?.isConnected) {
+    // Tall trailing work can keep that row out of the page. The list knows where it starts, not
+    // its size, which was never measured.
+    const top = state.positionAtIndex(actionIndex);
+    return top !== undefined && top > viewport.scrollTop + viewport.clientHeight - inset;
+  }
+  const actions = element.querySelector("[data-assistant-actions]");
+  if (!actions) return false;
+  return (
+    actions.getBoundingClientRect().bottom >
+    viewport.getBoundingClientRect().top + viewport.clientHeight - inset + 1
+  );
+}
+
 /** How many of the answer's last lines may be hidden while the reader counts as at the end. */
 const READING_END_HIDDEN_LINES = 3;
 /** The tolerance never falls below the timeline's inherited 40px end band. */
@@ -144,7 +181,7 @@ export function restingEndGrowth(
  * Only the reading end decides whether the reader is at bottom; trailing tools, changed files,
  * timestamps, and busy indicators must not. Use the last non-padding row until measurements exist.
  */
-export function withReadingEnd<
+function withReadingEnd<
   T extends TimelineListMeasurementState & {
     readonly elementAtIndex?: (index: number) => Element | null | undefined;
   },

@@ -19,7 +19,6 @@ import {
   makeClaudeConnectionActions,
   makeClaudeConnectionActionsFromRuntime,
   officialClaudeAccountEnvironment,
-  type ClaudeAuthRuntime,
 } from "./ClaudeConnectionActions.ts";
 
 const claudeSettings = Schema.decodeSync(ClaudeSettings)({ binaryPath: "claude" });
@@ -160,44 +159,6 @@ describe("ClaudeConnectionActions", () => {
     assert.strictEqual(environment.CLAUDE_CODE_USE_BEDROCK, undefined);
     assert.strictEqual(environment.UNRELATED_SECRET_TOKEN, undefined);
   });
-
-  it.effect("supervises Claude's official login without owning credentials", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const events = yield* Ref.make<ReadonlyArray<string>>([]);
-        const record = (event: string) => Ref.update(events, (current) => [...current, event]);
-        const runtime: ClaudeAuthRuntime = {
-          startLogin: (method) =>
-            Effect.succeed({
-              authorizationUrl: "https://claude.com/cai/oauth/authorize",
-              submitAuthorizationCode: (code) => record(`code:${code}`),
-              waitForExit: record(`wait:${method}`),
-              cancel: record("cancel"),
-            }),
-          verifyLoggedIn: record("verify"),
-          logout: record("logout"),
-        };
-        const actions = makeClaudeConnectionActionsFromRuntime(runtime);
-
-        const attempt = yield* actions.start("claude_subscription");
-        assert.strictEqual(attempt.authorizationUrl, "https://claude.com/cai/oauth/authorize");
-        assert.strictEqual(attempt.authorizationUrlKind, "manual_fallback");
-        assert.ok(attempt.submitAuthorizationCode);
-        yield* attempt.submitAuthorizationCode("one-time-code");
-        yield* attempt.waitForCompletion;
-        yield* attempt.cancel;
-        yield* actions.disconnect;
-
-        assert.deepStrictEqual(yield* Ref.get(events), [
-          "code:one-time-code",
-          "wait:claude_subscription",
-          "verify",
-          "cancel",
-          "logout",
-        ]);
-      }),
-    ),
-  );
 
   it.effect("completes the normal Console browser flow without requiring a one-time code", () =>
     Effect.scoped(

@@ -87,6 +87,7 @@ it.effect(
                 return true;
               });
             },
+            saveIndex: () => Effect.succeed(Effect.void),
             deleteCheckpointRefs: (input) =>
               Effect.sync(() => {
                 for (const ref of input.checkpointRefs) refs.delete(`${input.cwd} ${ref}`);

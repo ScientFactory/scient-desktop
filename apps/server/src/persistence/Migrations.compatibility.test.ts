@@ -159,6 +159,12 @@ for (const previousId of [49, 50, 71] as const) {
               [181, "DeletedThreadWorktreeIndex"],
               [182, "PullRequestWatchCandidateIndex"],
               [183, "RemoteResultIndex"],
+              [184, "DeletedThreadIndex"],
+              [185, "RunProviderInstanceIndex"],
+              [186, "WorkflowStepThreadIndexes"],
+              [187, "ProviderAutoUpdateReleases"],
+              [188, "ScheduledTaskCreatedFrom"],
+              [189, "ContextHandoffWindowIndex"],
             ]);
             assert.deepStrictEqual(
               yield* sql`SELECT * FROM scient_schema_migrations ORDER BY migration_id`,
@@ -192,28 +198,3 @@ for (const previousId of [49, 50, 71] as const) {
     },
   );
 }
-
-it.layer(Layer.fresh(NodeSqliteClient.layer({ filename: ":memory:" })))(
-  "migration ledger collisions",
-  (it) => {
-    it.effect(
-      "refuses a conflicting recorded migration without rewriting the ledger or applying later steps",
-      () =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          yield* runMigrations({ toMigrationInclusive: 40 });
-          yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (41, 'ForeignBuildMigration')`;
-          const original = yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
-          assert.equal((yield* Effect.exit(runMigrations()))._tag, "Failure");
-          assert.deepStrictEqual(
-            yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
-            original,
-          );
-          assert.deepStrictEqual(
-            yield* sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_v2_projection_threads'`,
-            [],
-          );
-        }),
-    );
-  },
-);

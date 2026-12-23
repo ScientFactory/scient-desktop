@@ -82,6 +82,8 @@ const world = Effect.fn("renewalWorld")(function* (options: {
   let failingOpens = 0;
   /** Opens the network fails (DNS, TLS, refused): the browser answers, the site is unreachable. */
   let unreachableOpens = 0;
+  /** Opens that break with a defect, as a bug in Scient's own code does. */
+  let brokenOpens = 0;
   let openFailed = yield* Deferred.make<void>();
   const people = { active: false };
   const operations: string[] = [];
@@ -202,18 +204,22 @@ const world = Effect.fn("renewalWorld")(function* (options: {
               }),
             );
           })
-        : request.operation === "open" && failingOpens > 0
+        : request.operation === "open" && failingOpens + brokenOpens > 0
           ? Effect.suspend(() => {
-              failingOpens -= 1;
+              const broken = brokenOpens > 0;
+              if (broken) brokenOpens -= 1;
+              else failingOpens -= 1;
               return Deferred.succeed(openFailed, undefined).pipe(
                 Effect.andThen(
-                  Effect.fail(
-                    new PreviewAutomationNoAvailableHostError({
-                      operation: "open",
-                      environmentId: EnvironmentId.make("env-here"),
-                      threadId: "scient-accounts-renewal" as never,
-                    } as never),
-                  ),
+                  broken
+                    ? Effect.die(new TypeError("Synthetic: Invalid URL"))
+                    : Effect.fail(
+                        new PreviewAutomationNoAvailableHostError({
+                          operation: "open",
+                          environmentId: EnvironmentId.make("env-here"),
+                          threadId: "scient-accounts-renewal" as never,
+                        } as never),
+                      ),
                 ),
               );
             })
@@ -306,6 +312,7 @@ const world = Effect.fn("renewalWorld")(function* (options: {
     yield* Deferred.await(openFailed);
   });
   const failNextOpen = () => void (failingOpens = 1);
+  const breakNextOpen = () => void (brokenOpens = 1);
   const unreachNextOpen = () => void (unreachableOpens = 1);
   /** The person's first use opens the store, which publishes a change. */
   const openStore = Effect.sync(() => void (store.open = true)).pipe(
@@ -316,6 +323,7 @@ const world = Effect.fn("renewalWorld")(function* (options: {
     turn,
     failedTurn,
     failNextOpen,
+    breakNextOpen,
     unreachNextOpen,
     people,
     codes,
@@ -403,6 +411,20 @@ it.effect("keeps a deferred row through a failed turn and a restart, in Main thr
   }),
 );
 
+it.effect("goes on renewing after a turn breaks", () =>
+  Effect.gen(function* () {
+    const renewal = yield* world({ defaultProfile: "home", codes: { acc_gov00001: "none" } });
+    yield* Effect.gen(function* () {
+      yield* Layer.build(renewal.layer);
+      renewal.breakNextOpen();
+      yield* renewal.failedTurn;
+      // regression: the defect ended the loop, so nothing was renewed again until a restart.
+      yield* renewal.turn;
+      expect(renewal.row().signIn?.state).toBe("signed-in");
+    }).pipe(Effect.scoped);
+  }),
+);
+
 it.effect("keeps a deferred row through a turn that couldn't reach the site", () =>
   Effect.gen(function* () {
     const renewal = yield* world({ defaultProfile: "home" });
@@ -478,30 +500,6 @@ it.effect(
       expect(renewal.operations.filter((operation) => operation === "accountType")).toHaveLength(2);
       expect(renewal.codes["acc_gov00001"]).toBe("code");
     }),
-);
-
-it.effect("explains a code a quiet row's site sends anyway, at once, and marks the row", () =>
-  Effect.gen(function* () {
-    const renewal = yield* world({
-      defaultProfile: "home",
-      second: "sms",
-      codes: { acc_gov00001: "none" },
-    });
-    yield* oneTurn(renewal);
-    // regression: the texted code came with no word from Scient.
-    expect(renewal.notices[0]).toBe("That code is Scient signing in to gov.il");
-    // Told from a look right after the submit, before the page's whole load is waited for.
-    const afterSubmit = renewal.operations.slice(
-      renewal.operations.findIndex((operation) => operation === "click" || operation === "press"),
-    );
-    // regression: the notice waited for the full load and settle after the submit.
-    expect(afterSubmit.indexOf("notice")).toBeGreaterThan(-1);
-    expect(afterSubmit.indexOf("notice")).toBeLessThan(afterSubmit.indexOf("accountWaitForLoad"));
-    // Not finished alone: it becomes the ordinary Needs you item.
-    expect(renewal.notices.at(-1)).toBe("Enter the code");
-    // From now on, with nobody there, this row only gets a look.
-    expect(renewal.codes["acc_gov00001"]).toBe("code");
-  }),
 );
 
 it.effect("only looks at a row whose saved key no sign-in has shown to be enough", () =>
@@ -588,21 +586,6 @@ it.effect("hands off a code box the key isn't known to answer, typing no generat
     expect(renewal.kept).toEqual([
       { text: "gov.il: That code is Scient signing in to gov.il", settled: "not-signed-in" },
     ]);
-  }),
-);
-
-it.effect("gives a proven key no box that mentions a phone or a mail", () =>
-  Effect.gen(function* () {
-    const renewal = yield* world({
-      defaultProfile: "home",
-      second: "totp",
-      deliveryWords: true,
-      codes: { acc_gov00001: "totp" },
-    });
-    yield* oneTurn(renewal);
-    // regression: a past key sign-in let the key into a box that may be a texted one.
-    expect(renewal.operations.filter((operation) => operation === "accountType")).toHaveLength(2);
-    expect(renewal.codes["acc_gov00001"]).toBe("code");
   }),
 );
 

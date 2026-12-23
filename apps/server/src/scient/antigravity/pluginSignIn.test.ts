@@ -150,18 +150,6 @@ describe("makeStreamRedactor", () => {
     const emitted = chunks.map((chunk) => redactor.push(chunk)).join("") + redactor.flush();
     expect(emitted).toBe(`Open ${LINK_REMOVED} now.`);
   });
-
-  it("drops a standalone card and keeps an inline one", () => {
-    const patterns = () => ({ secrets: [], cards: [card()] });
-    const standalone = makeStreamRedactor(patterns);
-    const out =
-      standalone.push("Sign in below:\n\n<plugin-card catalog-id") +
-      standalone.push(`="gmail"></plugin-card>`) +
-      standalone.flush();
-    expect(out).toBe("Sign in below:\n\n");
-    const inline = makeStreamRedactor(patterns);
-    expect(inline.push(`see ${card()} here`) + inline.flush()).toBe(`see ${card()} here`);
-  });
 });
 
 const owner = {

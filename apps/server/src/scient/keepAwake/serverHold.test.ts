@@ -96,6 +96,8 @@ describe("T3's keep-awake hold with Scient's work", () => {
           Layer.provide(work),
           Layer.provide(
             Layer.mock(OrchestrationEventStore.OrchestrationEventStore, {
+              eventLogId: "test-event-log",
+              holdsCursor: () => true,
               latestApplicationSequence: Effect.succeed(0),
               streamProjectedApplicationEvents: ({ filter, project }) =>
                 Stream.fromQueue(events).pipe(

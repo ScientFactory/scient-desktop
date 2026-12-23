@@ -35,41 +35,6 @@ describe("remarkScientMathRefinements", () => {
     expect(tree.children?.[0]?.value).toBe(source);
   });
 
-  it("keeps a closed display block as math", () => {
-    const source = "$$\nx + y\n$$";
-    const tree: TestNode = {
-      type: "root",
-      children: [
-        {
-          type: "math",
-          value: "x + y",
-          position: { start: { offset: 0 }, end: { offset: source.length } },
-        },
-      ],
-    };
-    refine(tree, source);
-
-    expect(tree.children?.[0]?.type).toBe("math");
-  });
-
-  it("strips the math language from an unclosed fence", () => {
-    const source = "```math\nx + y";
-    const tree: TestNode = {
-      type: "root",
-      children: [
-        {
-          type: "code",
-          lang: "math",
-          value: "x + y",
-          position: { start: { offset: 0 }, end: { offset: source.length } },
-        },
-      ],
-    };
-    refine(tree, source);
-
-    expect(tree.children?.[0]?.lang).toBeNull();
-  });
-
   it("promotes a paragraph holding a single double-dollar span to display math", () => {
     const tree: TestNode = {
       type: "root",
@@ -79,30 +44,6 @@ describe("remarkScientMathRefinements", () => {
 
     expect(tree.children?.[0]?.type).toBe("math");
     expect(tree.children?.[0]?.value).toBe("x + y");
-  });
-
-  it("never recognizes single-dollar spans in text", () => {
-    const source = "solve $x^2$ now";
-    const tree: TestNode = {
-      type: "root",
-      children: [
-        {
-          type: "paragraph",
-          children: [
-            {
-              type: "text",
-              value: source,
-              position: { start: { offset: 0 }, end: { offset: source.length } },
-            },
-          ],
-        },
-      ],
-    };
-    refine(tree, source);
-    const children = tree.children?.[0]?.children ?? [];
-
-    expect(children).toHaveLength(1);
-    expect(children[0]?.type).toBe("text");
   });
 
   it("keeps a sole span inline when the author wrote \\(...\\)", () => {

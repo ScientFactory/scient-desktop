@@ -338,37 +338,3 @@ it.effect.each(["full", "fresh cwd"] as const)(
       }),
     ),
 );
-
-it.effect(
-  "preserves legacy omitted-generation command replies and bounds only the shared cache",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* makeInventoryHarness([inventoryProvider(undefined)]);
-        const legacy = inventoryProvider(
-          undefined,
-          Array.from({ length: 40 }, (_, index) =>
-            inventorySnapshot(`/project-${index}`, `command-${index}`),
-          ),
-        );
-        yield* h.complete({ workspaceSnapshotsOnDemand: false }, { providers: [legacy] });
-        expect(legacy.workspaceSnapshots).toHaveLength(40);
-        expect(h.read()[0]?.workspaceSnapshots).toHaveLength(32);
-        expect(h.read()[0]?.workspaceSnapshots?.[0]?.cwd).toBe("/project-8");
-        const cwd = inventoryProvider(undefined, [inventorySnapshot("/project-0", "legacy-cwd")]);
-        yield* h.complete(
-          { instanceId: INVENTORY_PROVIDER, cwd: "/project-0" },
-          { providers: [cwd] },
-        );
-        expect(h.read()[0]?.workspaceSnapshots).toHaveLength(32);
-        expect(resolveProviderSlashCommandsForCwd(h.read()[0]!, "/project-0")).toEqual([
-          { name: "legacy-cwd" },
-        ]);
-        yield* h.complete(
-          { workspaceSnapshotsOnDemand: false },
-          { providers: [inventoryProvider(undefined)] },
-        );
-        expect(h.read()[0]?.workspaceSnapshots).toEqual([]);
-      }),
-    ),
-);

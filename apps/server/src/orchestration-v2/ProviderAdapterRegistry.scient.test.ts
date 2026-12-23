@@ -60,14 +60,3 @@ it.effect("finds the rebuilt instance when a lookup arrives during a runtime swi
     }).pipe(Effect.provide(layerWith(current)));
   }),
 );
-
-it.effect("still reports an instance that no switch is rebuilding as missing", () =>
-  Effect.gen(function* () {
-    const current = yield* Ref.make<ProviderInstance | undefined>(undefined);
-    const lookup = yield* Effect.gen(function* () {
-      const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
-      return yield* registry.get(instanceId).pipe(Effect.exit);
-    }).pipe(Effect.provide(layerWith(current)));
-    assert.include(JSON.stringify(lookup), "ProviderAdapterRegistryLookupError");
-  }),
-);

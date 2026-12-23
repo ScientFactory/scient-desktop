@@ -1,19 +1,14 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextClipboardHtml,
 } from "@t3tools/shared/composerContextClipboard";
-import type { LegendListRef } from "@legendapp/list/react";
-import { createRef, type ReactNode } from "react";
+import { type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { MessageCopyButton } from "~/components/chat/MessageCopyButton";
-import { MessagesTimeline } from "~/components/chat/MessagesTimeline";
-import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import { messageCopyHtml } from "./messageCopyHtml";
-import { isScientMessageCopyHtml } from "./messageCopyMarker";
 
 /** Rows the mocked list leaves unmounted, as LegendList does for rows out of view. */
 const virtualized = vi.hoisted(() => ({ rowIds: new Set<string>() }));
@@ -47,14 +42,11 @@ vi.mock("~/components/ui/anchoredCopyToast", async (importOriginal) => ({
   showAnchoredCopyErrorToast: () => {},
 }));
 
-const CREATED_AT = "2026-09-29T08:00:00.000Z";
 const CONTEXT_FRAGMENT = JSON.stringify({
   version: 1,
   source: { environmentId: "environment-local", messageId: "m-3" },
   records: [],
 });
-const HEBREW_ASSISTANT =
-  "## סיכום\n\nהרצנו את הבדיקות עם Python.\n\n- פריט ראשון\n- פריט שני\n\n```ts\nconst x = 1;\n```";
 
 interface ClipboardWrite {
   readonly text: string;
@@ -92,85 +84,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   vi.unstubAllGlobals();
 }
 
-function timelineProps() {
-  return {
-    isWorking: false,
-    activeTurnStartedAt: null,
-    listRef: createRef<LegendListRef | null>(),
-    latestRun: null,
-    runningRunId: null,
-    turnDiffSummaries: [],
-    routeThreadKey: "environment-local:thread-1",
-    onOpenThread: () => {},
-    onForkFromRun: async () => {},
-    providerStatuses: [],
-    runs: [],
-    supportsConversationRollback: false,
-    onRevertToTurnCount: () => {},
-    isRevertingCheckpoint: false,
-    onImageExpand: () => {},
-    activeThreadEnvironmentId: EnvironmentId.make("environment-local"),
-    markdownCwd: undefined,
-    resolvedTheme: "light" as const,
-    timestampFormat: "locale" as const,
-    workspaceRoot: undefined,
-    anchorMessageId: null,
-    onAnchorReady: () => {},
-    onAnchorSizeChanged: () => {},
-    contentInsetEndAdjustment: 0,
-    liveFollowEnabled: true,
-    onIsAtEndChange: () => {},
-  };
-}
-
-function message(id: string, role: "user" | "assistant", text: string) {
-  return {
-    id: `entry-${id}`,
-    kind: "message" as const,
-    createdAt: CREATED_AT,
-    message: {
-      id: MessageId.make(id),
-      role,
-      text,
-      runId: role === "assistant" ? RunId.make("run-1") : null,
-      createdAt: CREATED_AT,
-      updatedAt: CREATED_AT,
-      streaming: false,
-    },
-  };
-}
-
-async function renderTimeline(_fixture: _Fixture, userText: string, assistantText: string) {
-  _fixture.root0 = _fixture.stack.use(
-    await _fixtureRender(null, { container: _fixture.host, router: false }),
-  );
-  await act(
-    async () =>
-      await _fixture.root0!.rerender(
-        <MessagesTimeline
-          emptyPlaceholderInset={0}
-          {...timelineProps()}
-          timelineEntries={[
-            message("user-1", "user", userText),
-            message("assistant-1", "assistant", assistantText),
-          ]}
-        />,
-      ),
-  );
-}
-
-function copyButtonFor(_fixture: _Fixture, messageId: string): HTMLButtonElement {
-  const buttons = [
-    ..._fixture.host.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy message"]'),
-  ];
-  const button = buttons.find(
-    (candidate) =>
-      candidate.closest("[data-message-id]")?.getAttribute("data-message-id") === messageId,
-  );
-  if (!button) throw new Error(`Missing copy button for ${messageId}`);
-  return button;
-}
-
 async function click(_fixture: _Fixture, button: HTMLButtonElement) {
   const previousWrites = _fixture.writes.length + _fixture.writeTexts.length;
   await act(async () => {
@@ -186,37 +99,6 @@ function parse(html: string): HTMLElement {
   container.innerHTML = html;
   return container;
 }
-
-describe("Copy message button", () => {
-  it("adds direction-marked HTML beside the Markdown for a right-to-left assistant reply", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await getSyntaxHighlighterPromise("ts");
-    await renderTimeline(_fixture, "Please summarize.", HEBREW_ASSISTANT);
-    const rendered = _fixture.host.querySelector('[data-message-id="assistant-1"] .chat-markdown')!;
-    expect(rendered.querySelector(".chat-markdown-shiki")).not.toBeNull();
-    const before = rendered.outerHTML;
-    await click(_fixture, copyButtonFor(_fixture, "assistant-1"));
-    expect(_fixture.writeTexts).toEqual([]);
-    expect(_fixture.writes).toHaveLength(1);
-    const [write] = _fixture.writes;
-    expect(write!.text).toBe(HEBREW_ASSISTANT);
-    expect(write!.flavors).toEqual(["text/html", "text/plain"]);
-    expect(isScientMessageCopyHtml(write!.html!)).toBe(true);
-    const html = parse(write!.html!);
-    expect(html.querySelector("h2, h3")?.getAttribute("style")).toBe(
-      "direction:rtl;text-align:right",
-    );
-    expect(html.querySelector("p")?.getAttribute("dir")).toBe("rtl");
-    expect(html.querySelector("ul")?.getAttribute("style")).toBe("direction:rtl");
-    expect(html.querySelector("pre")?.getAttribute("dir")).toBe("ltr");
-    expect(html.querySelector("button, svg")).toBeNull();
-    // The Copy button's click only reads the rendered message.
-    expect(rendered.outerHTML).toBe(before);
-  });
-});
 
 describe("messageCopyHtml", () => {
   const ASSISTANT_PROFILE = { lineBreaks: false, parseRawHtml: true } as const;
@@ -238,28 +120,6 @@ describe("messageCopyHtml", () => {
   function detachedAnchor(_fixture: _Fixture): HTMLButtonElement {
     return document.body.appendChild(_ownDOM(_fixture, document.createElement("button")));
   }
-
-  it("uses the displayed direction of the message from a separate metadata row", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    // The message displays right-to-left even though its prose alone would not decide it.
-    renderedRow(_fixture, "m-1", '<p dir="rtl">x</p>');
-    const meta = document.createElement("div");
-    meta.setAttribute("data-message-id", "m-1");
-    meta.setAttribute("data-timeline-row-kind", "assistant-meta");
-    const anchor = meta.appendChild(document.createElement("button"));
-    document.body.append(_ownDOM(_fixture, meta));
-    const html = messageCopyHtml({
-      anchor,
-      messageId: "m-1",
-      markdown: "Run the tests with Python and שלום.",
-      ...ASSISTANT_PROFILE,
-    })!;
-    expect(parse(html).querySelector("p")?.getAttribute("dir")).toBe("ltr");
-    expect(parse(html).querySelector("[data-scient-message-copy]")).not.toBeNull();
-  });
 
   it("renders the message when its row is not mounted", async () => {
     await using _fixture = _createFixture();

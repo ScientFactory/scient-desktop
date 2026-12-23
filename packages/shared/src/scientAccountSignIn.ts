@@ -14,7 +14,7 @@ import {
   loginUserKey,
 } from "./scientLoginIdentity.ts";
 import { anySiteMatches, siteMatchesUrl } from "./scientSiteMatch.ts";
-import { membershipKeys } from "./scientUniversityGroups.ts";
+import { browsingUniversities, membershipKeys } from "./scientUniversityGroups.ts";
 import { parseUrl } from "./url.ts";
 
 const LIMITED_PAUSE_MS = 60 * 60 * 1000;
@@ -228,6 +228,39 @@ export const signInHourOf = (
   accountId: AccountSummary["accountId"],
   nowMs: number,
 ) => hours?.find((hour) => hour.accountId === accountId && Date.parse(hour.until) > nowMs);
+
+type RestoreContext = Pick<
+  AccountsSnapshot,
+  "accounts" | "renewAutomatically" | "signInFactors" | "signInHours"
+>;
+
+/**
+ * A session that isn't open and Scient may open again with nobody there (`signsInAlone`). Not a
+ * login that is Off: this is Scient's own upkeep, which leaves those alone.
+ */
+export const restoresAlone = (row: AccountSummary, snapshot: RestoreContext, nowMs: number) =>
+  row.signIn?.state !== "signed-in" &&
+  row.controls.access !== "off" &&
+  signsInAlone(row, {
+    rows: snapshot.accounts,
+    renewAutomatically: snapshot.renewAutomatically,
+    factor: snapshot.signInFactors?.[row.accountId],
+    siteBudget: signInHourOf(snapshot.signInHours, row.accountId, nowMs)?.block,
+    nowMs,
+  });
+
+/**
+ * The universities a journal article opened in this profile can come in through: signed in, or
+ * signed out and Scient can sign back in alone first.
+ */
+export const articleUniversities = (
+  snapshot: RestoreContext & Pick<AccountsSnapshot, "profiles">,
+  profileId: string,
+  nowMs: number,
+) =>
+  browsingUniversities(snapshot.accounts, snapshot.profiles ?? [], profileId, (row) =>
+    restoresAlone(row, snapshot, nowMs),
+  );
 
 /** True while Scient must not sign in by itself: held, or signed in moments ago. */
 export const automaticSignInOnHold = (account: SignInFields, nowMs: number, attended = false) =>

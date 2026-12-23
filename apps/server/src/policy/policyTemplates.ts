@@ -208,7 +208,7 @@ const escapeXml = (text: string) =>
 // ADMX keys are relative to the hive the policy class picks.
 const ADMX_KEY = WINDOWS_POLICY_KEY.replace(/^HKLM\\/, "");
 /** The preference domain whose managed preferences the server reads on macOS. */
-export const MACOS_POLICY_DOMAIN = MACOS_MANAGED_PREFERENCES_PATH.replace(/^.*\//, "").replace(
+const MACOS_POLICY_DOMAIN = MACOS_MANAGED_PREFERENCES_PATH.replace(/^.*\//, "").replace(
   /\.plist$/,
   "",
 );

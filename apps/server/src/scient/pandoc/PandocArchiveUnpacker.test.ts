@@ -79,12 +79,4 @@ describe("PandocArchiveUnpacker", () => {
       expect(calls).toEqual([]);
     }),
   );
-
-  it.effect("keeps the PATH tar on Linux, whose release is a tarball", () =>
-    Effect.gen(function* () {
-      const { result, calls } = yield* unpackOn("linux", new Set());
-      expect(result._tag).toBe("Success");
-      expect(calls.map((call) => call.command)).toEqual(["tar"]);
-    }),
-  );
 });

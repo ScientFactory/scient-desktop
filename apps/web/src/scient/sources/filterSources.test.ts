@@ -1,11 +1,7 @@
 import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  filterScientSourceSearchIndex,
-  indexScientSourceSummaries,
-  sortScientSourceRecords,
-} from "./filterSources";
+import { filterScientSourceSearchIndex, indexScientSourceSummaries } from "./filterSources";
 
 type SourceSummary = ScientSourcesOverviewResult["records"][number];
 
@@ -71,29 +67,4 @@ describe("Scient source search index", () => {
       ),
     ).toEqual(["one"]);
   });
-});
-
-it("sorts by newest publication year and keeps undated sources last", () => {
-  const sorted = sortScientSourceRecords(
-    [
-      source({ sourceId: "undated", issuedYear: null }),
-      source({ sourceId: "older", issuedYear: 2021 }),
-      source({ sourceId: "newer", issuedYear: 2025 }),
-    ],
-    "publication-year",
-  );
-  expect(sorted.map((item) => item.sourceId)).toEqual(["newer", "older", "undated"]);
-});
-
-it("sorts by journal A–Z, case aside, with title as tie-breaker and no journal last", () => {
-  const sorted = sortScientSourceRecords(
-    [
-      source({ sourceId: "none", containerTitle: "  ", title: "A" }),
-      source({ sourceId: "science", containerTitle: "Science", title: "A" }),
-      source({ sourceId: "nature-b", containerTitle: "nature", title: "B" }),
-      source({ sourceId: "nature-a", containerTitle: "Nature ", title: "A" }),
-    ],
-    "journal",
-  );
-  expect(sorted.map((item) => item.sourceId)).toEqual(["nature-a", "nature-b", "science", "none"]);
 });

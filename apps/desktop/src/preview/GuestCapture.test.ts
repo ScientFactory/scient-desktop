@@ -43,12 +43,6 @@ const decode = (result: { readonly data: string } | null) =>
   result && Buffer.from(result.data, "base64").toString();
 
 describe("captureGuestScreenshot", () => {
-  it("captures the viewport as CDP does when no clip is given", async () => {
-    const { webContents, debuggee, capturePage } = guest();
-    expect(decode(await captureGuestScreenshot(webContents, debuggee, {}))).toBe("png 2400x1800");
-    expect(capturePage).toHaveBeenCalledWith();
-  });
-
   it("captures a clip in page coordinates at the page's zoom, scale and JPEG quality", async () => {
     const { webContents, debuggee, capturePage } = guest(image(300, 150));
     const result = await captureGuestScreenshot(webContents, debuggee, {

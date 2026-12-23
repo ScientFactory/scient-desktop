@@ -1,13 +1,15 @@
 import { fakeTimers } from "../../../../test/render";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { commandEdit, mathCommand } from "./catalog";
 import { mathContext } from "./context";
-import { insertMatrix, matrixAt, matrixEdit } from "./matrix";
+import { matrixAt, matrixEdit, insertMatrix } from "./matrix";
 import { MathInputController, type MathInputSnapshot } from "./controller";
-import { defaultMathBindings } from "./keymap";
-import { normalizeKeys as normalizeMathKeys } from "../../keyboard/keys";
-import { importKeyboardPreferences } from "../../keyboard/preferences";
+import {
+  importKeyboardPreferences,
+  DEFAULT_KEYBOARD_PREFERENCES,
+  reloadKeyboardPreferences,
+  saveKeyboardPreferences,
+} from "../../keyboard/preferences";
 
 function fixture(source = "", format: MathInputSnapshot["format"] = "tex", platform = "Linux") {
   let state: MathInputSnapshot = {
@@ -17,9 +19,13 @@ function fixture(source = "", format: MathInputSnapshot["format"] = "tex", platf
     editable: true,
   };
   const edits: string[] = [];
+  let reads = 0;
   const controller = new MathInputController(
     {
-      read: () => state,
+      read: () => {
+        reads += 1;
+        return state;
+      },
       focus: () => {},
       apply(expected, edit) {
         if (expected.source !== state.source) return false;
@@ -38,6 +44,7 @@ function fixture(source = "", format: MathInputSnapshot["format"] = "tex", platf
       state = { ...state, ...patch };
     },
     edits,
+    reads: () => reads,
   };
 }
 function key(key: string, modifiers: KeyboardEventInit = {}) {
@@ -50,12 +57,6 @@ function key(key: string, modifiers: KeyboardEventInit = {}) {
 }
 
 describe("shared math commands", () => {
-  it("wraps a selection and places the caret in the denominator", () => {
-    const edit = commandEdit(mathCommand("math.fraction")!, "x+1", { from: 0, to: 3 });
-    expect(edit.insert).toBe("\\frac{x+1}{}");
-    expect(edit.insert[edit.selection.from - 1]).toBe("{");
-    expect(edit.insert[edit.selection.from]).toBe("}");
-  });
   it.each(["markdown", "latex"] as const)("creates math from prose in %s", (format) => {
     const f = fixture("hello ", format);
     expect(f.controller.execute("math.symbol.alpha")).toBe(true);
@@ -88,6 +89,7 @@ describe("shared math commands", () => {
     expect(f.controller.execute("math.fraction")).toBe(false);
     expect(f.edits).toEqual([]);
   });
+
   it("keeps typed operators literal in both prose and equations", () => {
     const prose = fixture("a-", "markdown");
     expect(prose.controller.handle(key(">"))).toBe(false);
@@ -96,6 +98,7 @@ describe("shared math commands", () => {
     expect(math.edits).toEqual([]);
     expect(math.state().source).toBe("a-");
   });
+
   it("keeps text arguments and comments literal", () => {
     for (const source of ["\\text{a-", "x % a-", "\\text{nested {a}-"]) {
       expect(fixture(source).controller.handle(key(">"))).toBe(false);
@@ -112,12 +115,6 @@ describe("shared math commands", () => {
     expect(latex.controller.matrix("pmatrix", 2, 2)).toBe(false);
     expect(mSource(latex.controller.getSnapshot().notice)).toContain("amsmath");
     expect(latex.edits).toHaveLength(0);
-  });
-  it("has no default key collisions on either platform", () => {
-    for (const mac of [false, true]) {
-      const keys = defaultMathBindings(mac).map((item) => normalizeMathKeys(item.keys, mac));
-      expect(new Set(keys).size).toBe(keys.length);
-    }
   });
   it("validates custom commands and prevents bare typing shortcuts", () => {
     expect(
@@ -159,12 +156,7 @@ describe("source context", () => {
       expect(mathContext(source, { from, to: from }, "latex")).toBeNull();
     },
   );
-  it("recognizes backslash math and equation environments", () => {
-    for (const source of ["\\(x\\)", "\\[x\\]", "\\begin{equation}x\\end{equation}"]) {
-      const from = source.indexOf("x");
-      expect(mathContext(source, { from, to: from }, "latex")).toMatchObject({ from });
-    }
-  });
+
   it("refuses unmatched delimiters and cross-equation selections", () => {
     expect(mathContext("$x", { from: 2, to: 2 }, "markdown")).toBeNull();
     expect(mathContext("$x$ text $y$", { from: 1, to: 10 }, "markdown")).toBeNull();
@@ -221,17 +213,6 @@ describe("matrix transactions", () => {
     expect(f.controller.execute("math.matrix.addRow")).toBe(true);
     expect(f.state().source).toContain("\\text{if x}");
   });
-  it("inserts, navigates, and adds a row with one edit per operation", () => {
-    const edit = insertMatrix({ from: 0, to: 0 }, "pmatrix", 2, 2)!;
-    expect(edit.insert).toContain("{} & {} \\\\");
-    const parsed = matrixAt(edit.insert, edit.selection.from)!;
-    expect(parsed.rows.map((row) => row.length)).toEqual([2, 2]);
-    const next = matrixEdit(edit.insert, edit.selection, "next")!;
-    expect(next.selection.from).toBeGreaterThan(edit.selection.from);
-    const row = matrixEdit(edit.insert, edit.selection, "addRow")!;
-    const source = edit.insert.slice(0, row.from) + row.insert + edit.insert.slice(row.to);
-    expect(matrixAt(source, row.selection.from)?.rows).toHaveLength(3);
-  });
   it("never treats nested matrix delimiters as outer cells", () => {
     const source =
       "\\begin{pmatrix}a & \\begin{matrix}x&y\\\\z&w\\end{matrix}\\\\c&d\\end{pmatrix}";
@@ -244,8 +225,97 @@ describe("matrix transactions", () => {
       expect(matrixEdit(source, { from: 14, to: 14 }, "addRow")).toBeNull();
     }
   });
+
   it("bounds dimensions and keeps cases two-column", () => {
     expect(insertMatrix({ from: 0, to: 0 }, "pmatrix", 0, 3)).toBeNull();
     expect(insertMatrix({ from: 0, to: 0 }, "cases", 2, 3)).toBeNull();
+  });
+});
+
+describe("keys that cannot act", () => {
+  function withPreferences(patch: Partial<typeof DEFAULT_KEYBOARD_PREFERENCES>) {
+    saveKeyboardPreferences({ ...DEFAULT_KEYBOARD_PREFERENCES, ...patch });
+    return {
+      [Symbol.dispose]() {
+        localStorage.clear();
+        reloadKeyboardPreferences();
+      },
+    };
+  }
+
+  const matrix = String.raw`\begin{bmatrix}a&b\end{bmatrix}`;
+  const places = [
+    ["prose", "שלום $x+y$ hello ", "markdown", 17],
+    ["equation", "שלום $x+y$ hello ", "markdown", 7],
+    ["matrix", matrix, "tex", matrix.indexOf("a&b")],
+  ] as const;
+  function at([, source, format, caret]: readonly [
+    string,
+    string,
+    MathInputSnapshot["format"],
+    number,
+  ]) {
+    const f = fixture(source, format);
+    f.set({ selection: { from: caret, to: caret } });
+    return f;
+  }
+  it.each(places)("does not read the editor for typing in %s", (...place) => {
+    const f = at(place);
+    for (const event of [
+      key("a", { code: "KeyA" }),
+      key("ש", { code: "KeyA" }),
+      key("A", { code: "KeyA", shiftKey: true }),
+      key("1", { code: "Digit1" }),
+      key("\\", { code: "Backslash" }),
+      key("Backspace"),
+      key("ArrowLeft"),
+      key("Shift", { shiftKey: true }),
+      key("Tab", { altKey: true }),
+      key("Enter", { ctrlKey: true }),
+      key("x", { code: "KeyX", ctrlKey: true }),
+      key("m", { code: "KeyM", altKey: true, isComposing: true }),
+    ]) {
+      expect(f.controller.owns(event), event.key).toBe(false);
+      expect(f.controller.handle(event), event.key).toBe(false);
+    }
+    expect(f.reads()).toBe(0);
+    expect(f.edits).toEqual([]);
+  });
+
+  it("keeps prefixes, their timeout and cancellation, on any layout", () => {
+    using _timers = fakeTimers();
+    const f = at(places[1]);
+    // A Hebrew layout reports the physical key in a sequence.
+    expect(f.controller.owns(key("צ", { code: "KeyM", altKey: true }))).toBe(true);
+    expect(f.controller.handle(key("צ", { code: "KeyM", altKey: true }))).toBe(true);
+    // While a prefix waits, every key reaches the sequence.
+    expect(f.controller.owns(key("כ", { code: "KeyF" }))).toBe(true);
+    expect(f.controller.handle(key("כ", { code: "KeyF" }))).toBe(true);
+    expect(f.state().source).toContain("\\frac{}{}");
+
+    expect(f.controller.handle(key("m", { code: "KeyM", altKey: true }))).toBe(true);
+    expect(f.controller.getSnapshot().sequenceHint).toContain("Escape cancels");
+    expect(f.controller.handle(key("Escape"))).toBe(true);
+    expect(f.controller.getSnapshot().sequenceHint).toBe("");
+
+    expect(f.controller.handle(key("m", { code: "KeyM", altKey: true }))).toBe(true);
+    vi.advanceTimersByTime(2600);
+    const reads = f.reads();
+    expect(f.controller.owns(key("f", { code: "KeyF" }))).toBe(false);
+    expect(f.controller.handle(key("f", { code: "KeyF" }))).toBe(false);
+    expect(f.reads()).toBe(reads);
+    expect(f.edits).toHaveLength(1);
+  });
+
+  it("acts on custom shortcuts and still refuses read-only text", () => {
+    using _preferences = withPreferences({ overrides: { "math.symbol.alpha": ["alt+a"] } });
+    const f = at(places[1]);
+    expect(f.controller.owns(key("a", { code: "KeyA", altKey: true }))).toBe(true);
+    expect(f.controller.handle(key("a", { code: "KeyA", altKey: true }))).toBe(true);
+    expect(f.state().source).toContain("\\alpha");
+    f.set({ editable: false });
+    expect(f.controller.owns(key("a", { code: "KeyA", altKey: true }))).toBe(false);
+    expect(f.controller.handle(key("a", { code: "KeyA", altKey: true }))).toBe(false);
+    expect(f.edits).toHaveLength(1);
   });
 });

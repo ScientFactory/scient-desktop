@@ -104,7 +104,7 @@ const FOLLOW_UP_ATTEMPT = "15 seconds";
  * The thread's model without its reasoning setting, so the provider uses its own default for
  * short text generation (low where it has one). The conversation keeps its setting.
  */
-export const quickSelection = (selection: ModelSelection): ModelSelection =>
+const quickSelection = (selection: ModelSelection): ModelSelection =>
   selection.options === undefined
     ? selection
     : {

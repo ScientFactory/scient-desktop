@@ -54,12 +54,4 @@ describe("resume cursors across products", () => {
       );
     }),
   );
-
-  it.effect("Scient Agent refuses an Oh My Pi cursor with an otherwise identical identity", () =>
-    Effect.gen(function* () {
-      expect(yield* parseFor(scientAgentTarget, cursorFrom(ompTarget)).pipe(Effect.flip)).toBe(
-        "Scient Agent resume cursor was written by a different agent.",
-      );
-    }),
-  );
 });

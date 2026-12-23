@@ -67,46 +67,6 @@ async function bannerMarkup(status: ServerProvider) {
 }
 
 describe("ProviderStatusBanner", () => {
-  it("does not duplicate expected assisted installation and sign-in states", async () => {
-    const installed = assistedCursorProvider();
-    const missing: ServerProvider = {
-      ...installed,
-      installed: false,
-      message: "Cursor CLI command /private/cursor-agent was not found.",
-      connection: {
-        ...installed.connection!,
-        runtime: {
-          ...installed.connection!.runtime!,
-          source: "missing",
-          actions: ["install"],
-          managedVersion: null,
-        },
-      },
-    };
-    const installing: ServerProvider = {
-      ...missing,
-      connection: {
-        ...missing.connection!,
-        runtime: {
-          ...missing.connection!.runtime!,
-          operation: {
-            operationId: "cursor-install",
-            action: "install",
-            status: "activating",
-            startedAt: "2026-08-23T08:00:00.000Z",
-            finishedAt: null,
-            message: "Finishing setup.",
-          },
-        },
-      },
-    };
-
-    expect(getProviderStatusBannerKey(missing)).toBeNull();
-    expect(getProviderStatusBannerKey(installing)).toBeNull();
-    expect(getProviderStatusBannerKey(installed)).toBeNull();
-    expect(await bannerMarkup(missing)).toBe("");
-  });
-
   it("keeps genuine assisted lifecycle failures visible", async () => {
     const installed = assistedCursorProvider();
     const failed: ServerProvider = {

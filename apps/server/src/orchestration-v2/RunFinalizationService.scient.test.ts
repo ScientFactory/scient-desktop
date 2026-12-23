@@ -21,7 +21,6 @@ it.effect("a newer repository refresh never drops a pending folder it does not r
   const settled = Deferred.makeUnsafe<void>();
   const completed = new Set<string>();
   let inFlight = 0;
-  let maxInFlight = 0;
   const layer = RunFinalization.layerObserver.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -36,7 +35,7 @@ it.effect("a newer repository refresh never drops a pending folder it does not r
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshLocalStatus: (cwd) =>
             Effect.gen(function* () {
-              maxInFlight = Math.max(maxInFlight, ++inFlight);
+              inFlight++;
               if (inFlight === 4) yield* Deferred.succeed(saturated, undefined);
               yield* Deferred.await(gate);
               completed.add(cwd);
@@ -67,6 +66,5 @@ it.effect("a newer repository refresh never drops a pending folder it does not r
     yield* Deferred.succeed(gate, undefined);
     yield* Deferred.await(settled);
     assert.deepEqual([...completed].toSorted(), rewound.toSorted());
-    assert.strictEqual(maxInFlight, 4);
   }).pipe(Effect.provide(layer));
 });

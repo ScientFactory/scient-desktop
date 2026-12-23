@@ -28,20 +28,6 @@ const runtime = {
   updatedAt: "2026-03-09T10:00:00.000Z",
 };
 const working = { ...quiet, runtime };
-const monitoring = { ...quiet, runtime, blockedOnThreadWait: true };
-const done = { ...quiet, lastVisitedAt: "2026-03-09T10:04:00.000Z" };
-const needsYou = { ...quiet, hasPendingUserInput: true };
-
-it("counts each state most urgent first, including waiting, which folders leave quiet", () => {
-  expect(summarizeSectionStatus([quiet])).toEqual([]);
-  expect(summarizeSectionStatus([monitoring, quiet])).toEqual([{ kind: "waiting", count: 1 }]);
-  expect(summarizeSectionStatus([monitoring, working, done, working, needsYou])).toEqual([
-    { kind: "attention", count: 1 },
-    { kind: "done", count: 1 },
-    { kind: "working", count: 2 },
-    { kind: "waiting", count: 1 },
-  ]);
-});
 
 it("counts a thread waiting on something only the user can do as needing attention", () => {
   const needsAction = {

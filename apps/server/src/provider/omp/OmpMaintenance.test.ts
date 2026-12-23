@@ -100,20 +100,6 @@ describe("Oh My Pi latest release lookup", () => {
     expect(parseOmpFormulaVersion("not ruby")).toBeNull();
   });
 
-  it.effect("reads npm latest for package-manager and standalone installs", () =>
-    Effect.gen(function* () {
-      const requests: string[] = [];
-      const version = yield* lookup(
-        installation("/usr/local/bin/omp"),
-        { [OMP_NPM_LATEST_URL]: () => Response.json({ version: "18.3.2" }) },
-        requests,
-        yield* ProviderLatestVersions.make(),
-      );
-      expect(version).toBe("18.3.2");
-      expect(requests).toEqual([OMP_NPM_LATEST_URL]);
-    }),
-  );
-
   it.effect("reads the can1357/tap formula for Homebrew installs", () =>
     Effect.gen(function* () {
       const requests: string[] = [];

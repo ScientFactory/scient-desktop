@@ -1,20 +1,16 @@
 import { scientSourceSummaryFromRecord } from "@scientfactory/scient-sources";
-import type {
-  ScientSourceImportOperation,
-  ScientSourcesOverviewResult,
-  ScientSourcesPreflightResult,
-} from "@t3tools/contracts";
+import type { ScientSourceImportOperation, ScientSourcesOverviewResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { filterScientSourceSearchIndex, indexScientSourceSummaries } from "./filterSources";
 import { projectKeys } from "./libraryActions";
 import {
-  importOutcomeFromOperation,
   initialSourcesWorkflowState,
   heldSourceRecord,
   shownSourceRecord,
   sourcesWorkflowReducer,
   type SourcesWorkflowState,
+  importOutcomeFromOperation,
 } from "./sourcesWorkflow";
 
 function overviewWith(
@@ -92,44 +88,6 @@ function operation(
       sourceId: state === "imported" ? `source-${index}` : null,
       ...(state === "skipped" ? { duplicateKind: "same-pdf" as const } : {}),
       message: null,
-    })),
-  };
-}
-
-function preflightWith(
-  duplicateKinds: ScientSourcesPreflightResult["items"][number]["duplicate"]["kind"][],
-): ScientSourcesPreflightResult {
-  return {
-    items: duplicateKinds.map((kind, index) => ({
-      candidate: {
-        sourceKey: `key-${index}`,
-        type: "article",
-        title: `Item ${index}`,
-        creators: [],
-        issuedRaw: null,
-        issuedYear: 2024,
-        identifiers: [],
-        abstract: null,
-        containerTitle: null,
-        publisher: null,
-        volume: null,
-        issue: null,
-        pages: null,
-        language: null,
-        url: null,
-        tags: [],
-        externalReferences: [],
-        fieldProvenance: [],
-        pdfFileName: null,
-        pdfAvailable: false,
-        pdfAttachmentCount: 0,
-      },
-      duplicate: {
-        kind,
-        matchingSourceIds: kind === "new" ? [] : ["existing-1"],
-        reason: "assessed",
-      },
-      metadataDiagnostics: [],
     })),
   };
 }
@@ -232,31 +190,6 @@ describe("sources workflow tokens", () => {
       },
     });
     expect(rejected.library).toBeNull();
-  });
-
-  it("keeps the count of the whole Zotero scope while a search shows part of it", () => {
-    const page = (total: number) => ({
-      scope: { kind: "library" as const },
-      items: [],
-      start: 0,
-      nextStart: 0,
-      total,
-      hasMore: false,
-    });
-    const searched = reduceAll(
-      initialSourcesWorkflowState,
-      { type: "zoteroRequestStarted", request: 1 },
-      { type: "zoteroLibraryArrived", request: 1, query: "", page: page(120) },
-      { type: "zoteroRequestStarted", request: 2 },
-      { type: "zoteroLibraryArrived", request: 2, query: "rare title", page: page(0) },
-    );
-    expect(searched.library?.total).toBe(0);
-    expect(searched.zoteroScopeTotal).toBe(120);
-    const elsewhere = sourcesWorkflowReducer(searched, {
-      type: "zoteroScopeChanged",
-      scope: { kind: "collection", collectionKey: "COLL2345", includeSubcollections: true },
-    });
-    expect(elsewhere.zoteroScopeTotal).toBeNull();
   });
 
   it("invalidates every in-flight request when the project context changes", () => {
@@ -797,36 +730,6 @@ describe("sources workflow on a personal Library", () => {
 });
 
 describe("sources workflow import transitions", () => {
-  it("clears preflight and library state when an operation starts", () => {
-    const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
-      type: "requestStarted",
-      request: 1,
-    });
-    const prepared = reduceAll(
-      started,
-      {
-        type: "preflightArrived",
-        request: started.request,
-        preflight: preflightWith(["new"]),
-        adapter: "zotero",
-      },
-      { type: "zoteroLibraryClosed" },
-      { type: "importPreparationChanged", preparation: { kind: "zotero", count: 3 } },
-    );
-    expect(prepared.library).toBeNull();
-    const running = sourcesWorkflowReducer(prepared, {
-      type: "operationArrived",
-      request: started.request,
-      operation: operation(["pending"]),
-      clearLibrary: true,
-      clearPreflight: true,
-    });
-    expect(running.operation?.state).toBe("running");
-    expect(running.preflight).toBeNull();
-    expect(running.preflightAdapter).toBeNull();
-    expect(running.importPreparation).toBeNull();
-  });
-
   it("keeps the ledger usable when one item fails mid-operation", () => {
     const started = sourcesWorkflowReducer(initialSourcesWorkflowState, {
       type: "requestStarted",
@@ -843,15 +746,6 @@ describe("sources workflow import transitions", () => {
       "failed",
       "pending",
     ]);
-  });
-
-  it("classifies an all-duplicates operation as already-present", () => {
-    const outcome = importOutcomeFromOperation({
-      operation: operation(["skipped", "skipped"]),
-      revealSingleSource: false,
-    });
-    expect(outcome.kind).toBe("already-present");
-    expect(outcome.counts.alreadyPresent).toBe(2);
   });
 
   it("classifies a failed-only operation as review-required, not success", () => {

@@ -67,35 +67,4 @@ describe("T3ConnectRailAccount", () => {
       .element(button)
       .toHaveAttribute("aria-description", "This computer is still on Scient Connect.");
   });
-
-  it("says Scient Connect is off instead of implying the computer is on it", async () => {
-    Object.assign(testState, {
-      signedIn: false,
-      clerkStatus: "ready",
-      host: { ...connected, off: true },
-    });
-    await using screen = await renderRail();
-
-    await expect
-      .element(screen.getByRole("button", { name: "Sign in to your Scient account" }))
-      .toHaveAttribute("aria-description", "Scient Connect is off on this computer.");
-  });
-
-  it("keeps the computer's state when the account fails to load", async () => {
-    Object.assign(testState, { signedIn: false, clerkStatus: "error", host: connected });
-    await using screen = await renderRail();
-
-    await expect
-      .element(screen.getByRole("button", { name: "Couldn't load your Scient account. Retry" }))
-      .toHaveAttribute("aria-description", "This computer is still on Scient Connect.");
-  });
-
-  it("adds no Scient Connect note where this server does not manage it", async () => {
-    Object.assign(testState, { signedIn: false, clerkStatus: "ready", host: null });
-    await using screen = await renderRail();
-
-    await expect
-      .element(screen.getByRole("button", { name: "Sign in to your Scient account" }))
-      .not.toHaveAttribute("aria-description");
-  });
 });

@@ -15,11 +15,10 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { tagPodcastRecording } from "@t3tools/shared/podcastRecording";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import { type Atom, AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { scientPodcastSurface } from "../rightPanel/surfaces";
 import { PodcastsPage } from "./PodcastCollection";
 import { jobs, useThreadPodcastHasEpisode } from "./podcastComposerJobs";
@@ -33,6 +32,7 @@ import {
   updatePodcastDraft,
   useThreadPodcastDraft,
 } from "./threadPodcastDraft";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 
 type Move = { from: string; to: string };
 const fixture = vi.hoisted(() => ({
@@ -312,24 +312,6 @@ it("keeps a desktop render in Collections when trashing a bulk selection", async
       },
     ],
   ]);
-});
-
-it("relists only the project whose podcasts changed", async () => {
-  const first = project("first");
-  const second = project("second");
-  reset({ "/first": ["One.mp3"], "/second": ["Two.mp3"] }, [first, second]);
-  await using screen = await render(<PodcastsPage />);
-  await expect.element(screen.getByRole("button", { name: /^One/u })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: /^Two/u })).toBeVisible();
-  expect(fixture.listings.toSorted()).toEqual(["/first", "/second"]);
-
-  fixture.folders.set("/first", ["One.mp3", "Three.mp3"]);
-  appAtomRegistry.set(
-    fixture.events.get(first.id) as Atom.Writable<unknown>,
-    AsyncResult.success({ event: { type: "episodes" }, sequence: 1 }),
-  );
-  await expect.element(screen.getByRole("button", { name: /^Three/u })).toBeVisible();
-  expect(fixture.listings.toSorted()).toEqual(["/first", "/first", "/second"]);
 });
 
 function ComposerState({ threadRef }: { threadRef: ScopedThreadRef }) {

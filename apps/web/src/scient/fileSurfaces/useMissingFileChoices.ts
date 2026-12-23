@@ -25,9 +25,7 @@ const NO_CHOICES: MissingFileChoices = { paths: [], incomplete: false };
  * by itself: a tab can lose its file for reasons a link click does not have,
  * such as a rename while it was open, so even a single match is a choice here.
  */
-export function missingFileChoices(
-  resolution: EnvironmentFileLinkResolution | null,
-): MissingFileChoices {
+function missingFileChoices(resolution: EnvironmentFileLinkResolution | null): MissingFileChoices {
   switch (resolution?._tag) {
     case "recovered":
       return { paths: [resolution.path], incomplete: false };

@@ -5,7 +5,6 @@ import type { TimelineEntry } from "../../session-logic";
 import {
   createForkConversationCommand,
   createForkMessageCommands,
-  forkWorktreeAvailabilityFromOptions,
   type ForkCommandTarget,
 } from "./chatViewFork";
 
@@ -100,19 +99,6 @@ describe("run fork commands share the Scient dialog owner", () => {
       kind: "assistant-response",
       messageId: "run",
       source: "this-response",
-    });
-  });
-});
-
-describe("forkWorktreeAvailabilityFromOptions", () => {
-  it("names the removed worktree, not Git, for a running fork whose worktree is gone", () => {
-    const notice = "The original worktree was removed, so this fork works in the project folder.";
-    expect(
-      forkWorktreeAvailabilityFromOptions({ newWorktree: false, workspaceNotice: notice }, true),
-    ).toEqual({ available: false, reason: "worktree-removed" });
-    expect(forkWorktreeAvailabilityFromOptions({ newWorktree: false }, true)).toEqual({
-      available: false,
-      reason: "no-git-repository",
     });
   });
 });

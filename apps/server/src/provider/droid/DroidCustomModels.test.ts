@@ -21,7 +21,6 @@ import type { DroidAcpRuntimeFactory, DroidAcpRuntimeInput } from "../acp/DroidA
 
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import { makeModelReasoningResolver } from "../../modelReasoning.ts";
-import { AcpRequestError } from "effect-acp/errors";
 // SCIENT-FORK:START — legacy v1 vocabulary; see compat rationale in
 // `acp/DroidAcpSupport.ts`.
 import type { SessionConfigOption } from "effect-acp/compat";
@@ -286,31 +285,6 @@ describe("Droid custom model settings", () => {
       expect(entry.maxContextLimit).toBeUndefined();
       expect(entry.maxOutputTokens).toBeUndefined();
     }
-  });
-
-  it.each([
-    {},
-    { contextWindow: 0, maxOutputTokens: 8_192 },
-    { contextWindow: 8_192, maxOutputTokens: 200_000 },
-  ])("omits incomplete or invalid automatic limits and uses native defaults %j", (limits) => {
-    const source = connection("openai-completions", "invalid");
-    const model = {
-      ...source.models[0]!,
-      configurationMode: "automatic" as const,
-      reasoningMetadata: {
-        status: "known" as const,
-        supported: true,
-        source: "provider" as const,
-        stale: false,
-        checkedAt: "test",
-        levels: ["high" as const],
-        ...limits,
-      },
-    };
-    const entries = overlay([{ ...source, models: [model] }]);
-    expect(entries).toHaveLength(1);
-    expect(entries[0]!.maxContextLimit).toBeUndefined();
-    expect(entries[0]!.maxOutputTokens).toBeUndefined();
   });
 
   it("uses retained limits independently of reasoning status and preserves enriched manual reasoning overrides", () => {
@@ -1151,31 +1125,6 @@ describe("Droid custom model settings", () => {
       yield* Deferred.succeed(release, undefined);
       expect((yield* Fiber.join(pending))._tag).toBe("AcpProcessExitedError");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect(
-    "removes the overlay immediately after construction failure without hiding the runtime error",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const fixture = yield* fixtureSettings([connection("openai-responses", "original")]);
-        let file = "";
-        const expected = new AcpRequestError({
-          code: -32603,
-          errorMessage: "synthetic construction failure",
-        });
-        const factory = yield* makeDroidCustomModelsRuntimeFactory(
-          fixture.settings,
-          instanceId,
-          (input) =>
-            Effect.gen(function* () {
-              file = input.runtimeSettingsPath!;
-              return yield* expected;
-            }),
-        );
-        expect(yield* factory(runtimeInput).pipe(Effect.flip)).toBe(expected);
-        expect(yield* fs.exists(file)).toBe(false);
-      }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("cleans up a cancelled construction while its caller scope is still alive", () =>

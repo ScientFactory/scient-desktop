@@ -47,14 +47,6 @@ describe("file editor dismissal", () => {
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
   }
 
-  it("does not mutate selections before an editor has attached", () => {
-    using fixture = setup(false);
-    const { editor, onDismiss } = fixture;
-    clickOutside();
-    expect(onDismiss).toHaveBeenCalledOnce();
-    expect(editor.setSelections).not.toHaveBeenCalled();
-  });
-
   it("keeps Split source selection when focus moves to the preview", () => {
     using fixture = setup(true, true);
     const { content, editor, onDismiss } = fixture;

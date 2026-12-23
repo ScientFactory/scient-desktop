@@ -21,7 +21,10 @@ vi.mock("~/hooks/useSettings", () => ({
     return { schemaVersion: 1, languages: {} };
   },
 }));
-vi.mock("~/state/server", () => ({ serverEnvironment: { updateSettings: mocks.updateAtom } }));
+vi.mock("~/state/server", () => ({
+  serverEnvironment: { updateSettings: mocks.updateAtom },
+  providersByEnvironmentIgnoringCheckedAtAtom: {},
+}));
 vi.mock("gt-react", async (importOriginal) =>
   (await import("~/scient/testing/englishGTReact")).englishGTReact(await importOriginal()),
 );

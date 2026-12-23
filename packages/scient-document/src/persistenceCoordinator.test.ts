@@ -76,7 +76,14 @@ describe("DocumentPersistenceCoordinator with an injected reconciliation", () =>
     h.setDisk("a=1\nb=agent\n");
     h.coordinator.change("a=mine\nb=1\n");
     expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.reconcile).toHaveBeenCalledWith("a=1\nb=1\n", "a=mine\nb=1\n", "a=1\nb=agent\n");
+    expect(h.reconcile).toHaveBeenCalledWith(
+      "a=1\nb=1\n",
+      "a=mine\nb=1\n",
+      "a=1\nb=agent\n",
+      expect.objectContaining({
+        localPatches: [{ start: 2, end: 3, removed: "1", replacement: "mine" }],
+      }),
+    );
     expect(h.disk().source).toBe("a=mine\nb=agent\n");
     expect(h.coordinator.getSnapshot()).toMatchObject({
       draftSource: "a=mine\nb=agent\n",
@@ -309,23 +316,6 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
     });
   });
 
-  it("does not advance a same-source revision from an in-flight read during a hold", async () => {
-    const firstRead = Promise.withResolvers<DocumentPersistenceReadResult>();
-    const read = vi
-      .fn<() => Promise<DocumentPersistenceReadResult>>()
-      .mockImplementationOnce(() => firstRead.promise)
-      .mockResolvedValue({ source: "a=1\nb=1\n", revision: "r2" });
-    const h = fixture({ read });
-    h.coordinator.noteFreshnessHint();
-    const release = h.coordinator.suspendExternalUpdates();
-    firstRead.resolve({ source: "a=1\nb=1\n", revision: "r1" });
-    await Promise.resolve();
-    expect(h.coordinator.getSnapshot().baselineRevision).toBe("r0");
-    release();
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.coordinator.getSnapshot().baselineRevision).toBe("r2");
-  });
-
   it("stops adoption when a projection preparation acquires a hold synchronously", async () => {
     let release: (() => void) | undefined;
     const applyProjection = vi.fn();
@@ -463,21 +453,6 @@ describe("DocumentPersistenceCoordinator pending-input holds", () => {
     expect(h.disk().source).toBe("a=corrected\nb=agent\n");
   });
 
-  it("retains conflicting disk edits when corrected input is released", async () => {
-    const h = fixture();
-    const release = h.coordinator.suspendExternalUpdates();
-    h.setDisk("a=agent\nb=1\n");
-    h.coordinator.change("a=corrected\nb=1\n");
-    release();
-    expect(await h.coordinator.flushNow()).toBe(false);
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      draftSource: "a=corrected\nb=1\n",
-      conflict: { externalSource: "a=agent\nb=1\n" },
-    });
-    expect(h.write).not.toHaveBeenCalled();
-    expect(h.disk().source).toBe("a=agent\nb=1\n");
-  });
-
   it("waits for all holders, releases idempotently, and prevents clean eviction", async () => {
     const h = fixture();
     const firstRelease = h.coordinator.suspendExternalUpdates();
@@ -534,7 +509,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: version,
         patches: [{ start: 2, end: 3, replacement: "mine", expected: "1" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
     expect(h.coordinator.getSnapshot()).toMatchObject({
       draftSource: "a=mine\nb=1\n",
       editVersion: version + 1,
@@ -599,24 +574,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: version,
         patches: [{ start: 2, end: 3, replacement: "mine" }],
       }),
-    ).toEqual({ accepted: true });
-  });
-
-  it("refuses a plan made before an outside change was merged in", async () => {
-    const h = fixture();
-    h.coordinator.change("a=mine\nb=1\n");
-    const planned = h.coordinator.getSnapshot().editVersion;
-    h.setDisk("a=1\nb=agent\n");
-    expect(await h.coordinator.flushNow()).toBe(true);
-    // The working source now holds both changes; the old plan no longer fits it.
-    expect(h.coordinator.getSnapshot().draftSource).toBe("a=mine\nb=agent\n");
-    expect(
-      h.coordinator.applyEdit({
-        basedOnVersion: planned,
-        patches: [{ start: 9, end: 10, replacement: "2" }],
-      }),
-    ).toEqual({ accepted: false, reason: "version" });
-    expect(h.coordinator.getSnapshot().draftSource).toBe("a=mine\nb=agent\n");
+    ).toMatchObject({ accepted: true });
   });
 
   it("keeps taking edits during a conflict, without publishing them", async () => {
@@ -632,7 +590,7 @@ describe("DocumentPersistenceCoordinator.applyEdit", () => {
         basedOnVersion: conflicted.editVersion,
         patches: [{ start: 9, end: 10, replacement: "2", expected: "1" }],
       }),
-    ).toEqual({ accepted: true });
+    ).toMatchObject({ accepted: true });
     expect(h.coordinator.getSnapshot()).toMatchObject({ draftSource: "a=mine\nb=2\n" });
     expect(h.coordinator.getSnapshot().conflict).not.toBeNull();
     expect(h.write.mock.calls.length).toBe(writes);

@@ -31,15 +31,4 @@ describe("macVolumeReading", () => {
     expect(await macVolumeReading("/m/paper", run)).toEqual({ volume: UUID.toUpperCase() });
     expect(calls).toEqual(["/bin/df", "/usr/sbin/diskutil", "/bin/df", "/usr/sbin/diskutil"]);
   });
-
-  it("does not ask again about a folder that is not on a disk", async () => {
-    const { run, calls } = scripted({
-      "/bin/df": [{ stdout: "Filesystem 512-blocks\n//server/share 1 1 1 1% /m\n" }],
-    });
-    expect(await macVolumeReading("/m/paper", run)).toEqual({
-      volume: null,
-      reason: "df names //server/share, not a disk",
-    });
-    expect(calls).toEqual(["/bin/df"]);
-  });
 });

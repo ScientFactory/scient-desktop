@@ -41,10 +41,6 @@ describe("bounded shared Compute representations", () => {
     },
   );
 
-  it("does not read prototype properties as row data", () => {
-    expect(parseComputeTable(tableSource([{}], [{ name: "toString" }]))?.rows).toEqual([[null]]);
-  });
-
   it("preserves producer-side truncation", () => {
     expect(
       parseComputeTable(

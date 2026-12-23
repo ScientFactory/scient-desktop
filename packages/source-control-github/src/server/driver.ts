@@ -5,6 +5,7 @@ import {
   type SourceControlSignIn,
 } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
+import { makeWorkflowRunReader } from "./scientWorkflowRun.ts"; // SCIENT-FORK
 import * as Layer from "effect/Layer";
 import { HttpClient } from "effect/http";
 
@@ -118,6 +119,7 @@ const makeInstance = Effect.gen(function* () {
       starRepository: makeStarRepository,
       // SCIENT-FORK:START — Scient's GitHub connector borrows Source Control's credential.
       credential: ScientCredentials.make,
+      workflowRun: makeWorkflowRunReader,
       // SCIENT-FORK:END
       agentEnvironment: GitHubAgentEnvironment.make,
     }),

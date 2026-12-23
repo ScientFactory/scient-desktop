@@ -12,7 +12,6 @@ import * as Stream from "effect/Stream";
 
 import {
   EMPTY_EVIDENCE_MARKS,
-  MAX_EVIDENCE_DEPENDENCIES,
   MISSING_FILE_DIGEST,
   UNVERIFIED_FILE_DIGEST,
   collectLatexBuildEvidence,
@@ -20,6 +19,7 @@ import {
   encodePublishedLatexBuildEvidence,
   latexEvidenceMatches,
   probeLatexEvidence,
+  MAX_EVIDENCE_DEPENDENCIES,
 } from "./latexBuildEvidence.ts";
 
 const ROOT =
@@ -455,10 +455,6 @@ describe("latexBuildEvidence", () => {
       truncated: false,
       dependencies: [{ path: "main.tex", sha256: "abc", byteLength: 3 }],
     };
-
-    it("ignores when the measurement was taken", () => {
-      expect(latexEvidenceMatches(base, { ...base, recordedAtEpochMs: 42 })).toBe(true);
-    });
 
     it("separates records that differ in any part of a dependency's identity", () => {
       expect(

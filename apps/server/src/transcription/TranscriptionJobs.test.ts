@@ -35,6 +35,7 @@ import * as Jobs from "./TranscriptionJobs.ts";
 import { MediaTools, MediaToolsError, type MediaToolPaths } from "../scient/media/MediaTools.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { runMediaTool } from "./subtitleMedia.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 vi.mock("./media.ts", async (load) => ({
   ...(await load<typeof import("./media.ts")>()),
@@ -1315,6 +1316,7 @@ const startOutcome = (
     const analytics = Layer.succeed(
       AnalyticsService,
       AnalyticsService.of({
+        ...makeTestAnalytics(),
         record: (name, properties) =>
           Effect.sync(() => {
             sent.push(
@@ -1326,7 +1328,6 @@ const startOutcome = (
             return true;
           }),
         flush: Effect.void,
-        recordOwners: () => Effect.void,
       }),
     );
     const failure = yield* Effect.gen(function* () {

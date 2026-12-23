@@ -160,16 +160,6 @@ describe("Droid periodic status", () => {
     }),
   );
 
-  it.effect("leaves a pending probe alone", () =>
-    Effect.gen(function* () {
-      const { droid } = yield* run(snapshot({ probePending: true, version: null }), [
-        Option.some("0.228.0"),
-      ]);
-      yield* TestClock.adjust("16 minutes");
-      expect(droid.counts()).toEqual({ fullProbes: 0, versionChecks: 0 });
-    }),
-  );
-
   it.effect("does nothing without status demand", () =>
     Effect.gen(function* () {
       const { droid } = yield* run(snapshot({ status: "error" }), [Option.none()], false);

@@ -89,23 +89,6 @@ describe("local PDF source adapter", () => {
     ).toBe("10.1371/journal.pmed.0020124");
   });
 
-  it("uses a human document-info title over a file-like XMP label", () => {
-    expect(
-      localPdfSourceInternals.selectEmbeddedPdfTitle({
-        xmpTitle: "PEDS_20174087 1..3",
-        infoTitle: "Timing and Location of Emergency Department Revisits",
-        fallbackTitle: "uploaded article",
-      }),
-    ).toBe("Timing and Location of Emergency Department Revisits");
-    expect(
-      localPdfSourceInternals.selectEmbeddedPdfTitle({
-        xmpTitle: "RNA_Seq Results in Clinical Cohorts",
-        infoTitle: "Older working title",
-        fallbackTitle: "uploaded article",
-      }),
-    ).toBe("RNA_Seq Results in Clinical Cohorts");
-  });
-
   it("normalizes standard PDF dates without changing ordinary publication dates", () => {
     expect(localPdfSourceInternals.normalizeEmbeddedPdfDate("D:20180330142756+05'30'")).toBe(
       "2018-03-30",

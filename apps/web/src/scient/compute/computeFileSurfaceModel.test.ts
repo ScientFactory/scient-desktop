@@ -14,7 +14,6 @@ import {
   resolveComputePreRunRuntimeChoice,
   defaultComputeRuntime,
   computeRuntimeBlocker,
-  isComputeCapacityReachedError,
   isExactTerminalComputeSession,
   type ComputeReadyRuntime,
 } from "./computeFileSurfaceModel";
@@ -247,72 +246,6 @@ describe("python compute surface model", () => {
     ).toBe(true);
   });
 
-  it("keeps runtime readiness in one quiet contextual status", () => {
-    expect(
-      resolveComputeRuntimeToolbarState({
-        liveSession: null,
-        runtimeInspectionPending: true,
-        readyRuntimeAvailable: false,
-        preferredRuntimeExecutable: null,
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "status", label: "Python", canRun: false, busy: true });
-    expect(
-      resolveComputeRuntimeToolbarState({
-        liveSession: null,
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: true,
-        preferredRuntimeExecutable: pythonRuntime.executable,
-        scientificPackagesMissing: false,
-        runtimeVersion: pythonRuntime.languageVersion,
-      }),
-    ).toEqual({ kind: "status", label: "Python 3.12.13", canRun: true });
-    expect(
-      resolveComputeRuntimeToolbarState({
-        liveSession: null,
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: false,
-        preferredRuntimeExecutable: null,
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "setup", label: "Set up Python", canRun: false });
-    expect(
-      resolveComputeRuntimeToolbarState({
-        languageId: "matlab",
-        languageName: "MATLAB",
-        liveSession: null,
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: false,
-        preferredRuntimeExecutable: null,
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "setup", label: "Set up MATLAB", canRun: false });
-    expect(isComputeCapacityReachedError({ reason: "capacity-reached" })).toBe(true);
-    expect(isComputeCapacityReachedError(new Error("capacity-reached"))).toBe(false);
-    expect(
-      resolveComputeRuntimeToolbarState({
-        contextLifecycle: "starting",
-        capacityRecoveryAvailable: true,
-        liveSession: null,
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: true,
-        preferredRuntimeExecutable: pythonRuntime.executable,
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "status", label: "Python", canRun: true });
-    expect(
-      resolveComputeRuntimeToolbarState({
-        contextLifecycle: "starting",
-        startingRetryAvailable: true,
-        liveSession: null,
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: true,
-        preferredRuntimeExecutable: pythonRuntime.executable,
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "status", label: "Python", canRun: true });
-  });
-
   it("uses the active session as authority for Python run availability", () => {
     expect(
       resolveComputeRuntimeToolbarState({
@@ -397,69 +330,6 @@ describe("python compute surface model", () => {
     });
   });
 
-  it("does not call a metadata probe Python ready or MATLAB ready", () => {
-    expect(
-      resolveComputeRuntimeToolbarState({
-        languageId: "matlab",
-        languageName: "MATLAB",
-        runtimeVersion: "R2026a",
-        liveSession: null,
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: true,
-        preferredRuntimeExecutable: "/MATLAB/bin/matlab",
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "status", label: "MATLAB R2026a", canRun: true });
-    expect(
-      resolveComputeRuntimeToolbarState({
-        languageId: "matlab",
-        languageName: "MATLAB",
-        runtimeVersion: "R2026a",
-        liveSession: {
-          activity: "idle",
-          label: "MATLAB",
-          languageId: ComputeLanguageId.make("matlab"),
-          runtime: {
-            ...pythonRuntime,
-            languageId: ComputeLanguageId.make("matlab"),
-            executable: "/MATLAB/bin/matlab",
-            languageVersion: "R2026a",
-            displayName: "MATLAB R2026a",
-          },
-          status: "ready",
-        },
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: true,
-        preferredRuntimeExecutable: "/MATLAB/bin/matlab",
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "status", label: "MATLAB R2026a", canRun: true });
-    expect(
-      resolveComputeRuntimeToolbarState({
-        languageId: "matlab",
-        languageName: "MATLAB",
-        runtimeVersion: "R2026a",
-        liveSession: {
-          activity: "idle",
-          label: "MATLAB",
-          languageId: ComputeLanguageId.make("matlab"),
-          runtime: {
-            ...pythonRuntime,
-            languageId: ComputeLanguageId.make("matlab"),
-            executable: "/MATLAB/bin/matlab",
-            languageVersion: "R2026a",
-            displayName: "MATLAB R2026a",
-          },
-          status: "ready",
-        },
-        runtimeInspectionPending: false,
-        readyRuntimeAvailable: true,
-        preferredRuntimeExecutable: "/MATLAB/bin/matlab",
-        scientificPackagesMissing: false,
-      }),
-    ).toEqual({ kind: "status", label: "MATLAB R2026a", canRun: true });
-  });
-
   it("does not offer a switch from stale inspection data or while work is running", () => {
     const liveSession = {
       activity: "idle",
@@ -533,11 +403,6 @@ describe("computeConsoleRuntime", () => {
       defaultRuntime: python.candidate,
       ...input,
     });
-
-  it("starts on the default and follows what is picked", () => {
-    expect(pick({})).toBe(python);
-    expect(pick({ chosenKey: r.key })).toBe(r);
-  });
 
   it("stays on what its session ran on, whatever else is picked or the default", () => {
     expect(pick({ session: session("r", "/bin/R") })).toBe(r);

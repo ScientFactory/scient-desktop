@@ -32,7 +32,6 @@ import {
   ScientMcpProtocol,
   ScientMcpProtocol2026,
   hostToolVisibility,
-  makeScientToolCopy,
   makeScientToolListLayer,
 } from "./ScientMcpProtocol.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -253,17 +252,6 @@ it.effect("greets each session with only the domains it is granted, on both prot
     Effect.scoped,
   ),
 );
-
-it("copies each listed tool once for in-thread and outside sessions alike", () => {
-  const copy = makeScientToolCopy();
-  const tool = { name: "scient_sources_list", inputSchema: { type: "object", properties: {} } };
-  const inThread = copy(tool, false);
-  const outside = copy(tool, true);
-  expect(inThread.inputSchema.properties).not.toHaveProperty("projectId");
-  expect(outside.inputSchema.properties).toHaveProperty("projectId");
-  expect(copy(tool, false)).toBe(inThread);
-  expect(copy(tool, true)).toBe(outside);
-});
 
 it.effect("isolates concurrent MCP discovery and rejects calls outside each current view", () =>
   Effect.gen(function* () {

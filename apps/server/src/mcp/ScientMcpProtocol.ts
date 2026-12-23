@@ -48,7 +48,7 @@ function scientMcpInstructions(capabilities: ReadonlySet<McpCapability>): string
 }
 
 /** Listed tools are the server's registered descriptors, so each copy is made once per tool. */
-export function makeScientToolCopy() {
+function makeScientToolCopy() {
   const standard = new WeakMap<object, unknown>();
   const outside = new WeakMap<object, unknown>();
   return <T extends object>(tool: T, isOutside: boolean): T => {

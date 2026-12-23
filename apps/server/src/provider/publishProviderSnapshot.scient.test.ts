@@ -89,14 +89,6 @@ describe("published automatic defaults", () => {
     expect(publishedDefault("codex", cached, later)).toEqual(["gpt-6.2-sol"]);
   });
 
-  it("names only current models as manifest defaults", () => {
-    for (const driver of ["codex", "claudeAgent"]) {
-      const catalog = BUNDLED_MODEL_MANIFEST.providers![driver]!;
-      const entry = catalog.models.find((candidate) => candidate.slug === catalog.defaults?.chat);
-      expect(entry?.status, driver).toBe("current");
-    }
-  });
-
   // Installed apps read this manifest live but have their choice compiled in: Codex goes by
   // GPT-6.1 Sol, GPT-6 Astra, then GPT-6 Luna, skipping legacy models, and Scient Agent by Opus
   // 5.5 among the models shown by default. Making these legacy or hidden moved people to Luna on

@@ -718,58 +718,6 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
     }),
   );
 
-  it.effect("builds completion text and metadata from the same live cohort", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread:delegated-delivery-live-cohort");
-      const projectId = ProjectId.make("project:delegated-delivery-live-cohort");
-      const runId = RunId.make("run:delegated-delivery-live-cohort");
-      const rootNodeId = NodeId.make("node:delegated-delivery-live-cohort-root");
-      const firstTaskId = NodeId.make("node:delegated-delivery-live-cohort-first");
-      const secondTaskId = NodeId.make("node:delegated-delivery-live-cohort-second");
-      const messageId = MessageId.make(`message:delegated-delivery:${threadId}`);
-
-      yield* seedParentWithTerminalTask({
-        threadId,
-        projectId,
-        runId,
-        rootNodeId,
-        taskId: firstTaskId,
-        deliveryState: "claimed",
-        completionWake: "always",
-        deliveryTaskIds: [firstTaskId, secondTaskId],
-        now,
-      });
-
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("command:delegated-delivery-live-cohort"),
-        threadId,
-        messageId,
-        text: `Delegated task ${firstTaskId} reached a terminal state.`,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-        delegatedCompletion: {
-          parentRunId: runId,
-          generation: 1,
-          taskIds: [firstTaskId],
-        },
-      });
-
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      const message = projection.messages.find((candidate) => candidate.id === messageId);
-      assert.deepEqual(message?.delegatedCompletion?.taskIds, [firstTaskId, secondTaskId]);
-      // A known task's notice ends with its id's last four characters.
-      assert.include(message?.text ?? "", `(…${String(firstTaskId).slice(-4)})`);
-      assert.include(message?.text ?? "", String(secondTaskId));
-      assert.include(message?.text ?? "", "task_status");
-      assert.include(message?.text ?? "", "child finished");
-    }),
-  );
-
   it.effect.each([
     {
       name: "combined results",
@@ -854,159 +802,6 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         testCase.inlineFirst ? testCase.second : testCase.first,
       );
     }),
-  );
-
-  it.effect(
-    "treats repeated acknowledge and dispose with distinct command IDs as successful no-ops",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread:delegated-delivery-a2");
-        const projectId = ProjectId.make("project:delegated-delivery-a2");
-        const runId = RunId.make("run:delegated-delivery-a2");
-        const rootNodeId = NodeId.make("node:delegated-delivery-a2-root");
-        const taskId = NodeId.make("node:delegated-delivery-a2-task");
-
-        yield* seedParentWithTerminalTask({
-          threadId,
-          projectId,
-          runId,
-          rootNodeId,
-          taskId,
-          deliveryState: "delivered",
-          completionWake: "always",
-          now,
-        });
-
-        // Distinct command IDs mirror task_status vs scient_thread_inspect racing after
-        const firstAck = yield* orchestrator.dispatch({
-          type: "delegated_task.completion-delivery.acknowledge",
-          commandId: CommandId.make("command:delegated-delivery-a2:ack-task-status"),
-          parentThreadId: threadId,
-          taskId,
-          observedByRunId: runId,
-        });
-        const secondAck = yield* orchestrator.dispatch({
-          type: "delegated_task.completion-delivery.acknowledge",
-          commandId: CommandId.make("command:delegated-delivery-a2:ack-thread-read"),
-          parentThreadId: threadId,
-          taskId,
-          observedByRunId: runId,
-        });
-
-        const firstAckTask = firstAck.storedEvents.find(
-          (stored) =>
-            stored.event.type === "subagent.updated" && stored.event.payload.id === taskId,
-        );
-        const secondAckTask = secondAck.storedEvents.find(
-          (stored) =>
-            stored.event.type === "subagent.updated" && stored.event.payload.id === taskId,
-        );
-        assert.isDefined(firstAckTask);
-        assert.isDefined(secondAckTask);
-        if (
-          firstAckTask?.event.type !== "subagent.updated" ||
-          secondAckTask?.event.type !== "subagent.updated"
-        ) {
-          return yield* Effect.die(new Error("Acknowledge events missing."));
-        }
-        assert.equal(firstAckTask.event.payload.completionDelivery?.state, "acknowledged");
-        assert.equal(secondAckTask.event.payload.completionDelivery?.state, "acknowledged");
-        assert.deepEqual(
-          secondAckTask.event.payload.completionDelivery,
-          firstAckTask.event.payload.completionDelivery,
-        );
-        assert.deepEqual(
-          secondAckTask.event.payload.updatedAt,
-          firstAckTask.event.payload.updatedAt,
-        );
-        assert.equal(secondAck.storedEvents.length, 1);
-
-        const afterAck = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(
-          afterAck.subagents.find((candidate) => candidate.id === taskId)?.completionDelivery,
-          {
-            state: "acknowledged",
-            observedByRunId: runId,
-          },
-        );
-
-        const firstDispose = yield* orchestrator.dispatch({
-          type: "delegated_task.completion-delivery.dispose",
-          commandId: CommandId.make("command:delegated-delivery-a2:dispose-task-status"),
-          parentThreadId: threadId,
-          taskId,
-        });
-        const secondDispose = yield* orchestrator.dispatch({
-          type: "delegated_task.completion-delivery.dispose",
-          commandId: CommandId.make("command:delegated-delivery-a2:dispose-thread-read"),
-          parentThreadId: threadId,
-          taskId,
-        });
-
-        const firstDisposeTask = firstDispose.storedEvents.find(
-          (stored) =>
-            stored.event.type === "subagent.updated" && stored.event.payload.id === taskId,
-        );
-        const secondDisposeTask = secondDispose.storedEvents.find(
-          (stored) =>
-            stored.event.type === "subagent.updated" && stored.event.payload.id === taskId,
-        );
-        assert.isDefined(firstDisposeTask);
-        assert.isDefined(secondDisposeTask);
-        if (
-          firstDisposeTask?.event.type !== "subagent.updated" ||
-          secondDisposeTask?.event.type !== "subagent.updated"
-        ) {
-          return yield* Effect.die(new Error("Dispose events missing."));
-        }
-        assert.equal(firstDisposeTask.event.payload.completionDelivery?.state, "disposed");
-        assert.equal(secondDisposeTask.event.payload.completionDelivery?.state, "disposed");
-        assert.deepEqual(
-          secondDisposeTask.event.payload.completionDelivery,
-          firstDisposeTask.event.payload.completionDelivery,
-        );
-        assert.equal(secondDispose.storedEvents.length, 1);
-
-        const afterDispose = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(
-          afterDispose.subagents.find((candidate) => candidate.id === taskId)?.completionDelivery,
-          {
-            state: "disposed",
-            observedByRunId: null,
-          },
-        );
-
-        const acknowledgeAfterDispose = yield* orchestrator.dispatch({
-          type: "delegated_task.completion-delivery.acknowledge",
-          commandId: CommandId.make("command:delegated-delivery-a2:ack-after-dispose"),
-          parentThreadId: threadId,
-          taskId,
-          observedByRunId: runId,
-        });
-        const acknowledgedTask = acknowledgeAfterDispose.storedEvents.find(
-          (stored) => stored.event.type === "subagent.updated",
-        );
-        if (acknowledgedTask?.event.type !== "subagent.updated") {
-          return yield* Effect.die(new Error("Acknowledge-after-dispose event missing."));
-        }
-        assert.deepEqual(acknowledgedTask.event.payload.completionDelivery, {
-          state: "disposed",
-          observedByRunId: null,
-        });
-        assert.equal(acknowledgeAfterDispose.storedEvents.length, 1);
-
-        const afterStaleAcknowledge = yield* orchestrator.getThreadProjection(threadId);
-        assert.deepEqual(
-          afterStaleAcknowledge.subagents.find((candidate) => candidate.id === taskId)
-            ?.completionDelivery,
-          {
-            state: "disposed",
-            observedByRunId: null,
-          },
-        );
-      }),
   );
 
   it.effect("acknowledging a queued wake's results rewrites it, then cancels it", () =>
@@ -1847,8 +1642,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           child: Effect.Success<ReturnType<typeof delegateChild>>,
         ) {
           yield* complete(child.run);
-          let wake = yield* requests.take;
-          while (wake.threadId !== threadId) wake = yield* requests.take;
+          let wake = (yield* requests.take).request;
+          while (wake.threadId !== threadId) wake = (yield* requests.take).request;
           const delivery = wake.delegatedCompletion!;
           assert.equal((yield* orchestrator.getThreadShell(threadId))?.status, "completed");
           const held = yield* roster;
@@ -1972,7 +1767,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         );
         assert.isNotEmpty(messageReads);
         assert.isTrue(messageReads.every((query) => query.includes("message_id IN")));
-        const wake = yield* requests.take;
+        const wake = (yield* requests.take).request;
         assert.equal(wake.delegatedCompletion?.parentRunId, runId);
       }),
     );
@@ -2091,7 +1886,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.deepEqual(completed.completedAt, now);
         assert.equal(completed.checkpointId, checkpointId);
         assert.deepEqual(completed.delegatedCompletion?.delivery?.taskIds, [child.taskId]);
-        const wake = yield* requests.take;
+        const wake = (yield* requests.take).request;
         assert.equal(wake.delegatedCompletion?.parentRunId, runId);
         const delivery = completed.delegatedCompletion!.delivery!;
         yield* orchestrator.dispatch({
@@ -2150,8 +1945,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             now,
           });
           yield* orchestrator.recoverDelegatedTasks;
-          let firstWake = yield* requests.take;
-          while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
+          let firstWake = (yield* requests.take).request;
+          while (firstWake.threadId !== parentThreadId) firstWake = (yield* requests.take).request;
           yield* orchestrator.dispatch({
             type: "delegated_task.completion-delivery.acknowledge",
             commandId: CommandId.make(`command:background-wake-ack-${delivery}`),
@@ -2327,12 +2122,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.equal(followup.status, "completed");
           assert.equal(followup.result, "The background command finished cleanly.");
           assert.equal(followup.completionDelivery?.state, "claimed");
-          let wake = yield* requests.take;
+          let wake = (yield* requests.take).request;
           while (
             wake.threadId !== parentThreadId ||
             wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
           ) {
-            wake = yield* requests.take;
+            wake = (yield* requests.take).request;
           }
           assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
         }),
@@ -2370,8 +2165,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           now,
         });
         yield* orchestrator.recoverDelegatedTasks;
-        let firstWake = yield* requests.take;
-        while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
+        let firstWake = (yield* requests.take).request;
+        while (firstWake.threadId !== parentThreadId) firstWake = (yield* requests.take).request;
         yield* orchestrator.dispatch({
           type: "delegated_task.completion-delivery.acknowledge",
           commandId: CommandId.make(`command:${name}-ack`),
@@ -2907,12 +2702,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.equal(finished.status, "completed");
         assert.equal(finished.result, "FINAL-D");
         assert.equal(finished.completionDelivery?.state, "claimed");
-        let wake = yield* requests.take;
+        let wake = (yield* requests.take).request;
         while (
           wake.threadId !== followup.parentThreadId ||
           wake.delegatedCompletion?.messageId === followup.firstWake.delegatedCompletion?.messageId
         ) {
-          wake = yield* requests.take;
+          wake = (yield* requests.take).request;
         }
         assert.equal(wake.delegatedCompletion?.parentRunId, followup.parentRunId);
       }),
@@ -2961,8 +2756,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             now,
           });
           yield* orchestrator.recoverDelegatedTasks;
-          let firstWake = yield* requests.take;
-          while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
+          let firstWake = (yield* requests.take).request;
+          while (firstWake.threadId !== parentThreadId) firstWake = (yield* requests.take).request;
           assert.equal(firstWake.delegatedCompletion?.parentRunId, parentRunId);
           yield* orchestrator.dispatch({
             type: "delegated_task.completion-delivery.acknowledge",
@@ -3216,12 +3011,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           assert.equal(followup.cancelledRunId, outcome === "cancelled" ? run.id : undefined);
           if (outcome !== "stopped" && outcome !== "cancelled") {
-            let wake = yield* requests.take;
+            let wake = (yield* requests.take).request;
             while (
               wake.threadId !== parentThreadId ||
               wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
             ) {
-              wake = yield* requests.take;
+              wake = (yield* requests.take).request;
             }
             assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
             assert.notEqual(

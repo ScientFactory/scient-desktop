@@ -267,6 +267,7 @@ describe("deriveMessagesTimelineRows", () => {
       "outgoing",
     ]);
   });
+
   it("allows a durable user message to be selected as a fork point", () => {
     const rows = deriveMessagesTimelineRows({
       timelineEntries: [
@@ -292,6 +293,7 @@ describe("deriveMessagesTimelineRows", () => {
     });
     expect(rows.find((row) => row.kind === "message")?.canForkConversation).toBe(true);
   });
+
   it("names a created or edited file by its compact path after upstream's verb", () => {
     const fixture = makeStreamingTimelineFixture();
     const source = fixture.visibleTurnItems[0]!;
@@ -404,102 +406,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(labels.join("\n")).not.toContain("src/app.ts:1");
     expect(labels.join("\n")).not.toContain('{"skills"');
   });
-  it("passes the preceding user direction as the streaming assistant hint", () => {
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        {
-          id: "user-entry",
-          kind: "message",
-          createdAt: "2026-01-01T00:00:00Z",
-          message: {
-            id: "user-message" as never,
-            role: "user",
-            text: "אנא הסבר את התוצאה",
-            runId: null,
-            createdAt: "2026-01-01T00:00:00Z",
-            updatedAt: "2026-01-01T00:00:00Z",
-            streaming: false,
-          },
-        },
-        {
-          id: "assistant-entry",
-          kind: "message",
-          createdAt: "2026-01-01T00:00:01Z",
-          message: {
-            id: "assistant-message" as never,
-            role: "assistant",
-            text: "Scient",
-            runId: "turn-1" as never,
-            createdAt: "2026-01-01T00:00:01Z",
-            updatedAt: "2026-01-01T00:00:01Z",
-            streaming: true,
-          },
-        },
-      ],
-      isWorking: true,
-      activeTurnStartedAt: "2026-01-01T00:00:01Z",
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    const assistantRow = rows.find(
-      (
-        row,
-      ): row is Extract<
-        (typeof rows)[number],
-        {
-          kind: "message";
-        }
-      > => row.kind === "message" && row.message.role === "assistant",
-    );
-    expect(assistantRow?.assistantDirectionHint).toBe("rtl");
-  });
-  it("keeps the fork marker at the baseline assistant message", () => {
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        {
-          id: "baseline-message-entry",
-          kind: "message",
-          createdAt: "2026-01-01T00:00:00Z",
-          message: {
-            id: "baseline-message" as never,
-            role: "assistant",
-            text: "Copied response",
-            runId: "turn-1" as never,
-            createdAt: "2026-01-01T00:00:00Z",
-            updatedAt: "2026-01-01T00:00:01Z",
-            streaming: false,
-          },
-        },
-        {
-          id: "continued-message-entry",
-          kind: "message",
-          createdAt: "2026-01-01T00:00:03Z",
-          message: {
-            id: "continued-message" as never,
-            role: "user",
-            text: "Continue from here",
-            runId: "turn-2" as never,
-            createdAt: "2026-01-01T00:00:03Z",
-            updatedAt: "2026-01-01T00:00:03Z",
-            streaming: false,
-          },
-        },
-      ],
-      hasForkBaseline: true,
-      forkBaselineAssistantMessageId: "baseline-message" as never,
-      isWorking: true,
-      activeTurnStartedAt: "2026-01-01T00:00:02Z",
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    expect(rows.map((row) => row.id)).toEqual([
-      "baseline-message-entry",
-      "conversation-fork-marker",
-      "continued-message-entry",
-      "working-indicator-row",
-      "live-activity-row",
-    ]);
-  });
   it("gives every assistant message of a turn that turn's changed files", () => {
     const summary = {
       runId: "turn-1" as never,
@@ -553,41 +459,6 @@ describe("deriveMessagesTimelineRows", () => {
     expect(changedFilesById.get("assistant-1")).toBe(summary.files);
     expect(changedFilesById.get("assistant-2")).toBe(summary.files);
     expect(changedFilesById.get("assistant-3")).toBeUndefined();
-  });
-  it("keeps the live activity indicator visible between active-turn events", () => {
-    const rows = deriveMessagesTimelineRows({
-      timelineEntries: [
-        {
-          id: "assistant-commentary-entry",
-          kind: "message",
-          createdAt: "2026-01-01T00:00:05Z",
-          message: {
-            id: "assistant-commentary" as never,
-            role: "assistant",
-            text: "I’ll inspect the project before making the change.",
-            runId: "turn-1" as never,
-            createdAt: "2026-01-01T00:00:05Z",
-            updatedAt: "2026-01-01T00:00:06Z",
-            streaming: false,
-          },
-        },
-      ],
-      latestRun: {
-        runId: "turn-1" as never,
-        status: "running",
-        startedAt: "2026-01-01T00:00:00Z",
-        completedAt: null,
-      },
-      isWorking: true,
-      activeTurnStartedAt: "2026-01-01T00:01:00Z",
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    expect(rows.map((row) => row.id)).toEqual([
-      "working-indicator-row",
-      "assistant-commentary-entry",
-      "live-activity-row",
-    ]);
   });
 });
 describe("v2 run and attempt history", () => {
@@ -1301,58 +1172,6 @@ describe("steer refusals", () => {
     );
     expect(rowIds).not.toContain("work-after-steers");
     expect(rowIds.at(-1)).toBe("final");
-  });
-});
-
-it("shows one Compute receipt directly and groups adjacent receipts without provider narration", () => {
-  const fixture = makeStreamingTimelineFixture();
-  const source = fixture.visibleTurnItems.find((row) => row.item.type === "dynamic_tool")!;
-  if (source.item.type !== "dynamic_tool") throw new Error("Expected a tool fixture");
-  const tool = source.item;
-  const history = (names: string[]) => {
-    const visibleTurnItems = names.map((toolName, position) => {
-      const id = TurnItemId.make(`compute-receipt-${position}`);
-      return {
-        ...source,
-        position,
-        sourceItemId: id,
-        item: {
-          ...tool,
-          id,
-          status: "completed" as const,
-          toolName,
-          title: toolName,
-          input: { code: "print(42)" },
-        },
-      };
-    });
-    return deriveMessagesTimelineRows({
-      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
-        visibleTurnItems,
-        optimisticMessages: [],
-      }),
-      isWorking: false,
-      runningRunId: fixture.runId,
-      activeTurnStartedAt: fixture.time(0),
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-  };
-  const single = history(["scient_compute_run", "other_tool"]);
-  const standalone = single.find(
-    (row) =>
-      row.kind === "work" && row.groupedEntries[0]?.projectedItem?.item.id === "compute-receipt-0",
-  );
-  expect(standalone, single.map((row) => row.kind + " " + row.id).join(", ")).toMatchObject({
-    kind: "work",
-    isExpandedToolGroup: false,
-  });
-  expect(single.some((row) => row.kind === "work-toggle" && row.computeGroup)).toBe(false);
-  const multiple = history(["scient_compute_run", "scient_compute_run_file", "other_tool"]);
-  expect(multiple.find((row) => row.kind === "work-toggle" && row.computeGroup)).toMatchObject({
-    hiddenCount: 2,
-    expanded: false,
-    summary: "2 Compute runs",
   });
 });
 

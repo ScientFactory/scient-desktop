@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Duration from "effect/Duration";
@@ -89,6 +90,14 @@ const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")
   yield* runMigrations();
 }, Effect.scoped);
 
+/**
+ * The last database setup in this process: file check, open, pragmas and migrations. Full
+ * telemetry reports it with the startup event.
+ */
+export const lastSetup: { durationMs?: number; migrated?: boolean } = {};
+// Set when a database file starts to open, so the setup time includes the file check and the open.
+let openStartedAtMs: number | undefined;
+
 const makeLayerSetup = <E, R>(
   migrate: Effect.Effect<unknown, E, R>,
   // SCIENT-FORK: retired thread files are cleaned beside the database they belonged to.
@@ -97,6 +106,8 @@ const makeLayerSetup = <E, R>(
   Layer.effectDiscard(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
+      const startedAtMs = openStartedAtMs ?? (yield* Clock.currentTimeMillis);
+      openStartedAtMs = undefined;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkMigrations();
@@ -134,6 +145,8 @@ const makeLayerSetup = <E, R>(
       if (filesystemPaths !== undefined) {
         yield* cleanupRetiredThreadFilesystem(filesystemPaths);
       }
+      lastSetup.durationMs = Math.max(0, (yield* Clock.currentTimeMillis) - startedAtMs);
+      lastSetup.migrated = latest < BUILD_MIGRATION_HEAD;
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 
@@ -149,6 +162,7 @@ const makeLayerFromPath = <E, R>(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const sqliteClientLayer = yield* SqliteClientLayer;
+    openStartedAtMs = yield* Clock.currentTimeMillis;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
     const stateDir = path.dirname(dbPath);
@@ -202,10 +216,38 @@ export const layerFromPath = makeLayerFromPath((_dbPath, filesystemPaths) =>
   makeLayerSetup(runMigrations(), filesystemPaths),
 );
 
-export const layerMemory = Layer.provideMerge(
-  layerSetup,
-  NodeSqliteClient.layer({ filename: ":memory:" }),
+// SCIENT-FORK:START — only tests open memory databases, many in one process. Each after the first
+// starts from the first one's migrated image, taken before anything else could write to it.
+// Setup still runs, and finds no migration to do.
+let migratedImage: Uint8Array | undefined;
+// In Node's DatabaseSync, but not yet in @types/node.
+type WithImage = {
+  readonly serialize: () => Uint8Array;
+  readonly deserialize: (image: Uint8Array) => void;
+};
+
+export const layerMemory = Layer.unwrap(
+  Effect.sync(() => {
+    let keepImage = () => {};
+    return Layer.effectDiscard(Effect.sync(() => keepImage())).pipe(
+      Layer.provideMerge(layerSetup),
+      Layer.provideMerge(
+        NodeSqliteClient.layer({
+          filename: ":memory:",
+          onOpen: (opened) => {
+            const db = opened as typeof opened & WithImage;
+            if (migratedImage) db.deserialize(migratedImage);
+            else
+              keepImage = () => {
+                migratedImage ??= db.serialize();
+              };
+          },
+        }),
+      ),
+    );
+  }),
 );
+// SCIENT-FORK:END
 
 const makeLayerConfig = <E, R>(
   fromPath: (dbPath: string) => Layer.Layer<SqlClient.SqlClient, E, R>,

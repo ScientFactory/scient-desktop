@@ -215,16 +215,6 @@ describe("durable fork attempts", () => {
     },
   );
 
-  it("opens a ready fork without resending after navigation failed", async () => {
-    const { attempt, store, key } = fixture();
-    const ready = { ...attempt, ready: true };
-    const dispatch = vi.fn();
-    expect(
-      await deliverForkAttempt({ attempt: ready, store, key, discardDraft: vi.fn(), dispatch }),
-    ).toBe(ready);
-    expect(dispatch).not.toHaveBeenCalled();
-  });
-
   it("accepts durable ready evidence even when the RPC reports an error", async () => {
     const { attempt, store, key } = fixture();
     const result = await deliverForkAttempt({

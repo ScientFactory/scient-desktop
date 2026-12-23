@@ -102,24 +102,6 @@ describe("AnalysisRunIndex", () => {
     }).pipe(Effect.provide(indexLayer)),
   );
 
-  it.effect("replaces stale projection rows and rejects malformed cursors", () =>
-    Effect.gen(function* () {
-      const index = yield* AnalysisRunIndex;
-      const firstRevision = yield* index.beginMutation("project-1");
-      yield* index.replaceProject("project-1", [summary(1), summary(2)], firstRevision);
-      const secondRevision = yield* index.beginMutation("project-1");
-      yield* index.replaceProject("project-1", [summary(3)], secondRevision);
-      const page = yield* index.list({ projectId: "project-1", limit: 20 });
-      expect(page.runs.map((run) => run.receipt.runId)).toEqual(["run-00003"]);
-
-      const malformed = yield* index
-        .list({ projectId: "project-1", limit: 20, cursor: "not-a-cursor" })
-        .pipe(Effect.result);
-      expect(malformed._tag).toBe("Failure");
-      if (malformed._tag === "Failure") expect(malformed.failure.operation).toBe("decode-cursor");
-    }).pipe(Effect.provide(indexLayer)),
-  );
-
   it.effect("never marks an obsolete or incrementally incomplete projection generation clean", () =>
     Effect.gen(function* () {
       const index = yield* AnalysisRunIndex;

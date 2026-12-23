@@ -39,6 +39,7 @@ import {
 } from "./talkBridge.ts";
 import { answerFor, destination, matches, reviewOf, type TalkThreads } from "./talkThreads.ts";
 import type { TalkMessage, TalkSendGuard, WhatsAppTalkTransport } from "./talkTransport.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const isState = Schema.is(TalkState);
 const decodeState = Schema.decodeUnknownSync(TalkState);
@@ -1768,12 +1769,12 @@ it.effect("records a request and one final reply without conversation data or po
     const events: unknown[] = [];
     const f = yield* fixture.pipe(
       Effect.provideService(AnalyticsService, {
+        ...makeTestAnalytics(),
         record: (name, fields) =>
           Effect.sync(() => {
             events.push([name, fields]);
             return true;
           }),
-        recordOwners: () => Effect.void,
         flush: Effect.void,
       }),
     );
@@ -2297,12 +2298,12 @@ it.effect.each(["start", "receipt"] as const)(
     Effect.gen(function* () {
       const events: unknown[] = [];
       const analytics = AnalyticsService.of({
+        ...makeTestAnalytics(),
         record: (_name, fields) =>
           Effect.sync(() => {
             events.push(fields);
             return true;
           }),
-        recordOwners: () => Effect.void,
         flush: Effect.void,
       });
       const f = yield* setupMemory.pipe(Effect.provideService(AnalyticsService, analytics));

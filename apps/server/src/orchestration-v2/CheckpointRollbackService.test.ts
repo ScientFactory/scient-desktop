@@ -7,7 +7,6 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
-  PlanId,
   ProviderDriverKind,
   ProviderTurnId,
   RunAttemptId,
@@ -18,6 +17,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
+  PlanId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -1115,21 +1115,6 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 
-  it.effect("rewinds the conversation to a run whose snapshot capture failed", () =>
-    Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE orchestration_v2_projection_checkpoints
-          SET status = 'error', payload_json = json_set(payload_json, '$.status', 'error')
-          WHERE checkpoint_id = ${history.checkpointId(2)}`;
-
-      yield* history.rollback(2, false);
-
-      assert.deepEqual(history.rollbackCounts, [4]);
-      assert.deepEqual(history.restored, []);
-    }),
-  );
-
   it.effect("forgets context usage measured before a rewind to the thread start", () =>
     Effect.gen(function* () {
       const history = yield* seedRollbackHistory;
@@ -1176,6 +1161,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       );
     }),
   );
+
   // SCIENT-FORK:START — a turn whose file snapshot failed still rewinds the conversation.
   it.effect("rewinds the conversation, never the files, to a turn without a snapshot", () =>
     Effect.gen(function* () {

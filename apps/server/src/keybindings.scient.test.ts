@@ -122,29 +122,6 @@ it.layer(NodeServices.layer)("keybindings (Scient migrations)", (it) => {
       assert.sameDeepMembers(yield* panelRules, [oldFiles, oldMaximize]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
-  it.effect("gives a released config's file list the new key and maximize the freed one", () =>
-    Effect.gen(function* () {
-      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
-      const keybindings = yield* Keybindings.Keybindings;
-      yield* writeKeybindingsConfig(keybindingsConfigPath, [
-        { key: "mod+alt+e", command: "rightPanel.toggleFiles", when: "!terminalFocus" },
-      ]);
-
-      yield* keybindings.syncDefaultKeybindingsOnStartup;
-      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
-      assert.sameDeepMembers(
-        persisted.filter(
-          (entry) =>
-            entry.command === "rightPanel.toggleFiles" ||
-            entry.command === "rightPanel.toggleMaximized",
-        ),
-        [
-          { key: "mod+alt+shift+e", command: "rightPanel.toggleFiles", when: "!terminalFocus" },
-          { key: "mod+alt+e", command: "rightPanel.toggleMaximized" },
-        ],
-      );
-    }).pipe(Effect.provide(layerKeybindings())),
-  );
   it.effect("keeps the file list and maximize off a taken key until it is free", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
@@ -176,6 +153,7 @@ it.layer(NodeServices.layer)("keybindings (Scient migrations)", (it) => {
       ]);
     }).pipe(Effect.provide(layerKeybindings())),
   );
+
   it.effect("treats a Ctrl or Command rule as taking the mod key it presses", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;

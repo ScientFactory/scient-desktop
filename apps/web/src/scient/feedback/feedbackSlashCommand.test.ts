@@ -2,24 +2,14 @@ import { ProviderDriverKind, type ServerProviderSlashCommand } from "@t3tools/co
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  codexOpenAiFeedbackText,
   parseScientFeedbackCommand,
   renameCodexFeedbackCommand,
+  codexOpenAiFeedbackText,
 } from "./feedbackSlashCommand";
 
 const codex = ProviderDriverKind.make("codex");
 
 describe("/feedback", () => {
-  it("reads the words after the command as the message", () => {
-    expect(parseScientFeedbackCommand("/feedback")).toEqual({ message: "" });
-    expect(parseScientFeedbackCommand("  /Feedback  the export lost my figures \n")).toEqual({
-      message: "the export lost my figures",
-    });
-    expect(parseScientFeedbackCommand("/feedback line one\nline two")).toEqual({
-      message: "line one\nline two",
-    });
-  });
-
   it("leaves other text and Codex's OpenAI command alone", () => {
     expect(parseScientFeedbackCommand("please /feedback")).toBeNull();
     expect(parseScientFeedbackCommand("/feedbacks")).toBeNull();

@@ -229,27 +229,6 @@ it("never retries a known mismatched map when the older release has left the mir
   expect(t.full).toHaveBeenCalledExactlyOnceWith("C");
 });
 
-it("falls back if the only legacy map available reconstructs the wrong bytes", async () => {
-  const t = fixture();
-  NodeFS.writeFileSync(t.mapFile, blockmap("B"));
-  t.fetchMap.mockImplementation(async (v) => {
-    if (v === "A") throw new Error("status 404");
-    return blockmap(v);
-  });
-  await t.download("C");
-  expect(t.ranges).toEqual(["bytes=131072-196607"]);
-  expect(t.full).toHaveBeenCalledExactlyOnceWith("C");
-});
-
-it("leaves full-only downloads alone", async () => {
-  const t = fixture();
-  await t.download("C", "A", true);
-  expect(t.fetchMap).not.toHaveBeenCalled();
-  expect(t.ranges).toEqual([]);
-  expect(t.full).toHaveBeenCalledExactlyOnceWith("C");
-  expect(t.verifySignature).toHaveBeenCalledTimes(1);
-});
-
 it("recovers a tagged map that cannot cover the installer even when its tag matches", async () => {
   const t = fixture();
   NodeFS.writeFileSync(

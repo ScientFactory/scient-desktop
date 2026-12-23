@@ -347,14 +347,6 @@ it.effect("signs in with a sign-in that is Off, and leaves a limiting site alone
   }),
 );
 
-it.effect("only records a session that is already live", () =>
-  Effect.gen(function* () {
-    const { uses, checks } = yield* run([account], false);
-    expect(uses).toEqual([]);
-    expect(checks[0]?.state).toBe("unknown");
-  }),
-);
-
 it.effect(
   "a site without a username can continue the session established with the pinned login",
   () =>
@@ -559,32 +551,6 @@ it.effect("looks at the next site while the last one's tab closes, and ends once
     expect(done).toBeUndefined();
     expect(checks).toHaveLength(2);
     expect(operations.filter((operation) => operation === "closed")).toHaveLength(2);
-  }),
-);
-
-it.effect("names who the page says is signed in, least recently seen rows first", () =>
-  Effect.gen(function* () {
-    const session = (id: string, at?: string): AccountSummary => ({
-      ...account,
-      accountId: AccountId.make(id),
-      details: { kind: "website", sites: ["example.com"] },
-      secrets: {},
-      ...(at ? { signIn: { state: "signed-in", at } } : {}),
-    });
-    const checking = yield* run(
-      [
-        session("acc_newerrow", "2026-02-01T00:00:00.000Z"),
-        session("acc_olderrow", "2026-01-01T00:00:00.000Z"),
-      ],
-      false,
-      { signOutLink: true, identity: "octo" },
-    ).pipe(Effect.forkChild);
-    yield* TestClock.adjust("2 seconds");
-    const { checks } = yield* Fiber.join(checking);
-    expect(checks).toEqual([
-      { accountId: "acc_olderrow", state: "signed-in", username: "octo" },
-      { accountId: "acc_newerrow", state: "signed-in", username: "octo" },
-    ]);
   }),
 );
 

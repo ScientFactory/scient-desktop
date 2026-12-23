@@ -10,9 +10,10 @@ import { catalogModelLabel } from "./ProviderDimensions.ts";
  */
 export function reportedModelLabel(
   providers: ReadonlyArray<ServerProvider>,
+  driver: string,
   model: string,
 ): string {
-  return catalogModelLabel(providers, model) ?? modelKey(decodedModelSlug(model));
+  return catalogModelLabel(providers, driver, model) ?? modelKey(decodedModelSlug(model));
 }
 
 // Agent model slugs escape each `provider/model` segment.

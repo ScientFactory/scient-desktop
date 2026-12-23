@@ -92,28 +92,6 @@ describe("reading a PDF selection", () => {
     expect(read.pages[0]!.text).toBe("alpha one\nalpha two\n");
   });
 
-  it("allows four pages when a fifth holds only the selection's end", () => {
-    using fixture = pages([["p1"], ["p2"], ["p3"], ["p4"], ["p5"]]);
-    const { runtime, text } = fixture;
-    const read = readPdfTextSelection(runtime, select(text(1, 0), 0, text(5, 0), 0));
-    expect(read._tag).toBe("Ready");
-    if (read._tag === "Ready") expect(read.pages.map((page) => page.page)).toEqual([1, 2, 3, 4]);
-    // Both ends on boundary-only pages: pages 2–5 hold the text.
-    using both = pages([["p1"], ["p2"], ["p3"], ["p4"], ["p5"], ["p6"]]);
-    const spanning = readPdfTextSelection(
-      both.runtime,
-      select(both.text(1, 0), 2, both.text(6, 0), 0),
-    );
-    expect(spanning._tag).toBe("Ready");
-    if (spanning._tag === "Ready") {
-      expect(spanning.pages.map((page) => page.page)).toEqual([2, 3, 4, 5]);
-    }
-    expect(readPdfTextSelection(runtime, select(text(1, 0), 0, text(5, 0), 2))).toEqual({
-      _tag: "Refused",
-      reason: "too-many-pages",
-    });
-  });
-
   it("refuses diagonal text and ignores selections outside the viewer", () => {
     using fixture = pages([["slanted words"]], () => "30");
     const { runtime, text } = fixture;

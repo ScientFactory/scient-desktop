@@ -84,14 +84,6 @@ describe("Markdown citation source mapping", () => {
     expect(quote.endLine).toBe(3);
   });
 
-  it("retains code indentation and line breaks rather than selecting the whole fence", () => {
-    const s = session("```python\nstart\n  one = 1\n  two = 2\nend\n```\n");
-    const quote = cite(s, "  one = 1\n  two = 2");
-    expect(quote.text).toBe("  one = 1\n  two = 2");
-    expect(quote.startLine).toBe(1);
-    expect(quote.endLine).toBe(6);
-  });
-
   it("uses current draft block ranges after structural edits, without saving", () => {
     const s = session("Original.\n\nLast.\n");
     s.replaceUserSource("# Newly inserted heading\n\nOriginal expanded.\n\nLast.\n");

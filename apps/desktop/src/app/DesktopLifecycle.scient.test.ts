@@ -78,7 +78,6 @@ function layerElectronApp(
 
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    name: Effect.succeed("Scient"),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
@@ -91,8 +90,6 @@ function layerElectronApp(
     setAboutPanelOptions: () => Effect.void,
     setAppUserModelId: () => Effect.void,
     getAppMetrics: Effect.succeed([]),
-    setAsDefaultProtocolClient: () => Effect.succeed(true),
-    setDesktopName: () => Effect.void,
     setDockIcon: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
     removeCommandLineSwitch: () => Effect.void,
@@ -210,17 +207,6 @@ describe("Scient DesktopLifecycle background running", () => {
       }),
     ).pipe(Effect.provide(layer));
   });
-
-  it.effect.each(["darwin", "win32", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
-    "keeps running hidden after the last window closes on %s",
-    (platform) =>
-      Effect.gen(function* () {
-        assert.deepEqual(yield* closeLastWindow(platform, true, false), {
-          background: true,
-          quit: false,
-        });
-      }),
-  );
 
   it.effect.each([
     { platform: "win32", keepRunningInBackground: null, source: "read" },

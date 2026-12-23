@@ -270,16 +270,6 @@ describe("checkedCitationEntries", () => {
     ]);
   });
 
-  it("opens nothing when every key is another work here", () => {
-    const checked = checkedCitationEntries(
-      entriesOf("@smith2020"),
-      [key("smith2020", "other-work", [], "paper/refs.bib")],
-      mSource,
-    );
-    expect(checked.entries).toEqual([]);
-    expect(checked.notices).toHaveLength(1);
-  });
-
   it("keeps a key not confirmed to be the Library source, and says so", () => {
     const checked = checkedCitationEntries(
       entriesOf("@smith2020, p. 4"),

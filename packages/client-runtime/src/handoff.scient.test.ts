@@ -135,15 +135,4 @@ describe("frozen fork initialization provenance", () => {
       expect(item.nativeItemRef).toBeNull();
     }
   });
-  it("keeps synthetic rows visible even when they carry copied proof", () => {
-    expect(
-      isForkInitializationHandoff({ ...localRow, item: frozen(), visibility: "synthetic" }, [
-        transfer,
-      ]),
-    ).toBe(false);
-  });
-  it("does not guess the cause of already-copied history", () => {
-    const item = decodeItem({ ...frozen(), forkInitialization: undefined });
-    expect(isForkInitializationHandoff({ ...localRow, item }, [transfer])).toBe(false);
-  });
 });

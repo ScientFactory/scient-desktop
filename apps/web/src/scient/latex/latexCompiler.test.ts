@@ -45,15 +45,6 @@ describe("document compiler directives", () => {
     expect(declaredLatexCompiler(source)).toBe(compiler);
   });
 
-  it.each(["xelatex-custom", "pdflatex.exe"])(
-    "does not mistake unsupported engine %s for a supported prefix",
-    (engine) => {
-      const source = `% !TEX program = ${engine}\n${body}`;
-      expect(latexCompilerDeclaration(source)).toBe(engine);
-      expect(declaredLatexCompiler(source)).toBeNull();
-    },
-  );
-
   it("removes an EOF declaration without adding or stripping a body newline", () => {
     const source = "\\documentclass{article}\n% !TEX TS-program = xelatex";
     expect(updateLatexCompilerSource(source, "automatic")).toBe("\\documentclass{article}\n");

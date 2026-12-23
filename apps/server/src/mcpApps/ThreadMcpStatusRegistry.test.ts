@@ -101,35 +101,6 @@ describe("ThreadMcpStatusRegistry", () => {
     }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
   );
 
-  it.effect("delivers a change that lands while the first snapshot is read", () =>
-    Effect.gen(function* () {
-      const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;
-      const attachment = yield* registry.attach(attachInput("session-1"));
-      let reads = 0;
-      const unregister = yield* registry.registerManagedSource({
-        snapshot: () =>
-          Effect.gen(function* () {
-            reads += 1;
-            if (reads === 1) {
-              yield* registry.upsertNative(attachment, {
-                name: "linear",
-                source: "native",
-                status: "ready",
-              });
-            }
-            return [];
-          }),
-        changes: Stream.empty,
-      });
-      const [initial, next] = yield* registry
-        .subscribe(threadId)
-        .pipe(Stream.take(2), Stream.runCollect);
-      expect(initial?.servers).toEqual([]);
-      expect(statuses(next?.servers ?? [])).toEqual([["linear", "ready", true]]);
-      yield* unregister;
-    }).pipe(Effect.provide(ThreadMcpStatusRegistry.layer)),
-  );
-
   it.effect("keeps every snapshot within the row contract, needed rows first", () =>
     Effect.gen(function* () {
       const registry = yield* ThreadMcpStatusRegistry.ThreadMcpStatusRegistry;

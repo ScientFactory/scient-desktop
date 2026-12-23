@@ -8,10 +8,11 @@ import { AsyncResult } from "effect/reactivity";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { pdfBytes, waitForText } from "~/scient/pdf/anchors/pdfReaderTestKit";
 import { render } from "../../../test/render";
 import appCss from "~/index.css?inline";
+import richMarkdown from "../../../test/fixtures/markdown/rich.md?raw";
 
 // Scient's read result has a revision and its URL state a refresh, which T3's
 // fixtures leave out; the mocks hand them on as the real types.
@@ -699,5 +700,259 @@ describe("workspace video preview", () => {
     expect(state.assetResources).not.toContainEqual(
       expect.objectContaining({ _tag: "workspace-file" }),
     );
+  });
+});
+
+describe("an open Markdown document's two views", () => {
+  // An editable file with a known revision, as the draft test above opens one.
+  const notesPath = "/other/paired.md";
+  const notes = "# Field notes\n";
+  function openNotes() {
+    const file = {
+      relativePath: notesPath,
+      contents: notes,
+      byteLength: notes.length,
+      truncated: false,
+      outsideWorkspace: true,
+      readOnly: false,
+      revision: "sha256:6dee00912e04967cbd753e929428d5844cd40a9a7122df24484a0fd5cb4f4972",
+    };
+    state.file = file;
+    // Opening the document reads it through the same file commands a save would use.
+    state.writeFile.mockImplementation(async () => AsyncResult.success(file));
+  }
+  const paired = () => document.querySelector<HTMLElement>("[data-markdown-paired-views]");
+
+  it("switches to Source and back with the toggle, without saving or rebuilding either", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    openNotes();
+    await using screen = await render(sized(filePreview(notesPath)));
+    await expect.element(screen.getByText("Field notes")).toBeVisible();
+    const rich = screen.container.querySelector(".ProseMirror");
+    expect(rich).not.toBeNull();
+    expect(paired()?.dataset.activeView).toBe("rendered");
+    const fileCommands = state.writeFile.mock.calls.length;
+
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    await expect.poll(() => paired()?.dataset.activeView).toBe("source");
+    await expect.element(screen.getByRole("textbox")).toHaveTextContent("# Field notes");
+    // The rich editor stays, hidden, with its document; the switch saved nothing.
+    expect(rich?.isConnected).toBe(true);
+    expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show rendered markdown" }));
+    await expect.poll(() => paired()?.dataset.activeView).toBe("rendered");
+    expect(screen.container.querySelector(".ProseMirror")).toBe(rich);
+    expect(state.writeFile.mock.calls.length).toBe(fileCommands);
+  });
+
+  it("stops a switch the toggle started when it is pressed again while waiting", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    openNotes();
+    await using screen = await render(sized(filePreview(notesPath)));
+    await expect.element(screen.getByText("Field notes")).toBeVisible();
+    const rich = screen.container.querySelector<HTMLElement>(".ProseMirror")!;
+    const fileCommands = state.writeFile.mock.calls.length;
+    // An input method is composing in Rendered: the switch waits for it to finish.
+    rich.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    const stop = screen.getByRole("button", { name: "Stop opening markdown source" });
+    await expect.element(stop).toBeVisible();
+    expect(paired()?.dataset.activeView).toBe("rendered");
+    // The writer sees the wait, and a screen reader hears it.
+    await expect
+      .poll(() => document.querySelector('[data-markdown-switch-status="preparing"]')?.textContent)
+      .toContain("Opening markdown source…");
+    const announcement = document.querySelector("[data-markdown-switch-announcement]");
+    expect(announcement?.getAttribute("role")).toBe("status");
+    expect(announcement?.textContent).toBe("Opening markdown source…");
+
+    await userEvent.click(stop);
+    await expect
+      .element(screen.getByRole("button", { name: "Show markdown source" }))
+      .toBeVisible();
+    expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
+    // The composition ends, and nothing switches: the request is gone.
+    rich.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Show markdown source" }))
+      .toBeVisible();
+    expect(paired()?.dataset.activeView).toBe("rendered");
+    expect(state.writeFile.mock.calls.length).toBe(fileCommands);
+  });
+
+  it("keeps the Rendered controls while a line reveal waits for composition", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    openNotes();
+    await using screen = await render(sized(filePreview(notesPath)));
+    await expect.element(screen.getByText("Field notes")).toBeVisible();
+    const rich = screen.container.querySelector<HTMLElement>(".ProseMirror")!;
+    const wrap = screen.getByRole("button", { name: /word wrap/u });
+    rich.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+
+    await screen.rerender(sized(filePreview(notesPath, null, { line: 1, requestId: 1 })));
+    const stop = screen.getByRole("button", { name: "Stop opening markdown source" });
+    await expect.element(stop).toBeVisible();
+    expect(paired()?.dataset.activeView).toBe("rendered");
+    expect(wrap.query()).toBeNull();
+
+    await userEvent.click(stop);
+    rich.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    await expect.element(wrap).toBeVisible();
+    expect(paired()?.dataset.activeView).toBe("source");
+  });
+
+  it("opens a long document straight in Rendered, editable on the whole text", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    // Over the length Rendered opens at once: parsed off the main thread first.
+    const paragraphs = Array.from(
+      { length: 300 },
+      (_, i) => `Paragraph ${i} of a long field log, with words enough to pass the length.`,
+    );
+    const contents = `# Long notes\n\n${paragraphs.join("\n\n")}\n`;
+    expect(contents.length).toBeGreaterThan(16 * 1024);
+    const bytes = new TextEncoder().encode(contents);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const file = {
+      relativePath: "/other/long.md",
+      contents,
+      byteLength: bytes.length,
+      truncated: false,
+      outsideWorkspace: true,
+      readOnly: false,
+      revision: `sha256:${[...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
+    };
+    state.file = file;
+    state.writeFile.mockImplementation(async () => AsyncResult.success(file));
+    await using screen = await render(sized(filePreview(file.relativePath)));
+    const renderedText = () => screen.container.querySelector(".ProseMirror")?.textContent ?? "";
+    await expect
+      .poll(renderedText, { timeout: 10_000 })
+      .toContain("Paragraph 299 of a long field log");
+    expect(paired()?.dataset.activeView).toBe("rendered");
+    expect(document.querySelector("[data-markdown-rendered-opening]")).toBeNull();
+    expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
+    await userEvent.click(screen.getByText("Long notes"));
+    await userEvent.keyboard("{End}!");
+    await expect.poll(renderedText).toContain("Long notes!");
+  });
+
+  /** The shadow root of the Source editor (Pierre). */
+  function sourceRoot() {
+    const root = document.querySelector("diffs-container")?.shadowRoot;
+    if (!root) throw new Error("Source is not shown.");
+    return root as ShadowRoot & { getSelection(): Selection };
+  }
+
+  /** The row showing `needle` in Source, and where its last character ends in that row. */
+  function sourcePointAfter(needle: string) {
+    const walker = document.createTreeWalker(sourceRoot(), NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const at = node.textContent?.indexOf(needle) ?? -1;
+      const row = node.parentElement?.closest<HTMLElement>("[data-line]");
+      if (at < 0 || !row) continue;
+      const range = document.createRange();
+      range.setStart(node, at + needle.length - 1);
+      range.setEnd(node, at + needle.length);
+      const end = range.getBoundingClientRect();
+      const box = row.getBoundingClientRect();
+      return {
+        row,
+        top: box.top,
+        x: end.right - box.left - 1,
+        y: end.top + end.height / 2 - box.top,
+      };
+    }
+    return null;
+  }
+
+  /** A real click in Source right after `needle`, once its row stops moving. */
+  async function clickInSourceAfter(needle: string) {
+    sourcePointAfter(needle)?.row.scrollIntoView({ block: "center" });
+    let last: number | undefined;
+    await expect
+      .poll(() => {
+        const top = sourcePointAfter(needle)?.top;
+        const settled = top !== undefined && top === last;
+        last = top;
+        return settled;
+      })
+      .toBe(true);
+    const point = sourcePointAfter(needle)!;
+    point.row.dataset.testid = "source-row";
+    // Pierre draws its line button over the row's start; the click goes to the text under it.
+    await userEvent.click(page.getByTestId("source-row"), {
+      position: { x: point.x, y: point.y },
+      force: true,
+    });
+    delete point.row.dataset.testid;
+    const selection = sourceRoot().getSelection();
+    expect(selection.focusNode?.textContent?.slice(0, selection.focusOffset)).toMatch(
+      new RegExp(`${needle}$`, "u"),
+    );
+  }
+
+  it("carries Source's clicked caret through its own toggle only, typed after or not", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const bytes = new TextEncoder().encode(richMarkdown);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const file = {
+      relativePath: "/other/rich.md",
+      contents: richMarkdown,
+      byteLength: bytes.length,
+      truncated: false,
+      outsideWorkspace: true,
+      readOnly: false,
+      revision: `sha256:${[...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`,
+    };
+    state.file = file;
+    state.writeFile.mockImplementation(async () => AsyncResult.success(file));
+    await using screen = await render(sized(filePreview(file.relativePath)));
+    const renderedText = () => screen.container.querySelector(".ProseMirror")?.textContent ?? "";
+    await expect.poll(renderedText).toContain("Rich fixture");
+    // Rendered keeps a caret of its own at the top, which the switch must replace.
+    const steps = [
+      { needle: "⟦P02⟧ Footnote", typed: "" },
+      { needle: "⟦P03⟧ Inline", typed: "Zq" },
+      { needle: "⟦P07⟧ Emoji", typed: "" },
+      { needle: "⟦L07⟧ one", typed: "Zq" },
+    ];
+    for (const [index, { needle, typed }] of steps.entries()) {
+      await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+      await expect.poll(() => paired()?.dataset.activeView).toBe("source");
+      await expect.poll(() => sourceRoot().textContent).toContain(needle);
+      await clickInSourceAfter(needle);
+      if (typed !== "") {
+        await userEvent.keyboard(typed);
+        await expect.poll(() => sourceRoot().textContent).toContain(needle + typed);
+      }
+      await userEvent.click(screen.getByRole("button", { name: "Show rendered markdown" }));
+      await expect.poll(() => paired()?.dataset.activeView).toBe("rendered");
+      // No click: the switch hands Rendered the caret Source had.
+      const token = `Wv${index}V`;
+      await userEvent.keyboard(token);
+      await expect.poll(renderedText).toContain(needle + typed + token);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Show markdown source" }));
+    // Source can show the text before the switch places its caret, which would undo a click.
+    await expect.poll(() => paired()?.dataset.activeView).toBe("source");
+    for (const [index, { needle, typed }] of steps.entries())
+      await expect.poll(() => sourceRoot().textContent).toContain(`${needle}${typed}Wv${index}V`);
+
+    // Only the toggle keeps the caret: another press in the same toolbar still dismisses it.
+    await clickInSourceAfter("⟦END⟧ Final");
+    await userEvent.click(screen.getByRole("button", { name: /word wrap/u }));
+    expect(sourceRoot().getSelection().rangeCount).toBe(0);
+    await userEvent.click(screen.getByRole("button", { name: "Show rendered markdown" }));
+    await expect.poll(() => paired()?.dataset.activeView).toBe("rendered");
+    await userEvent.keyboard("Nx");
+    await expect.poll(renderedText).toContain("Nx");
+    expect(renderedText()).not.toContain("⟦END⟧ FinalNx");
   });
 });

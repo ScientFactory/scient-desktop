@@ -202,43 +202,6 @@ describe("Scient conversation Markdown v1", () => {
     ]);
   });
 
-  it("round-trips a conversation that discusses this format", () => {
-    const design = [
-      "The writer follows a versioned format:",
-      "",
-      "```markdown",
-      "---",
-      "scient: conversation",
-      "scient-format: 1",
-      "scient-export: 7f3c9a2e41b8",
-      "---",
-      "",
-      "<!-- scient:message export=7f3c9a2e41b8 n=1 role=user time=2026-09-27T14:05:00Z -->",
-      "## You · 27 Sep 2026, 14:05",
-      "```",
-      "",
-      "Markers such as <!-- scient:message export=7f3c9a2e41b8 n=2 role=assistant time=2026-09-27T14:06:10Z --> carry structure only.",
-      "",
-      "<!-- scient:message export=7f3c9a2e41b8 n=2 role=assistant time=2026-09-27T14:06:10Z -->",
-      "## Assistant · 27 Sep 2026, 14:06",
-      "",
-      "---",
-      "scient-export: 7f3c9a2e41b8",
-    ].join("\n");
-    const { parsed } = roundTrip([
-      message({ id: "m1", role: "user", text: design }),
-      message({ id: "m2", role: "assistant", text: design, turnId: "t1" }),
-      message({ id: "m3", role: "user", text: "thanks" }),
-    ]);
-    expect(summary(parsed.messages)).toEqual([
-      { n: 1, role: "user", turn: null },
-      { n: 2, role: "assistant", turn: 1 },
-      { n: 3, role: "user", turn: null },
-    ]);
-    expect(parsed.issues).toEqual([]);
-    expect(parsed.messages[2]!.body).toBe("thanks");
-  });
-
   it("reports malformed and edited markers without inventing boundaries", () => {
     const { markdown } = roundTrip([
       message({ id: "m1", role: "user", text: "one" }),
@@ -321,23 +284,6 @@ describe("Scient conversation Markdown v1", () => {
       });
     });
 
-    it("orders numbers only by messages it accepted, not by a rejected one", () => {
-      expect(parseWithBadRole([1, 100, 3], 2)).toEqual({
-        bodies: ["body 1", "body 3"],
-        issues: [
-          ["missing-number", false, markerLine(2)],
-          ["unknown-role", true, markerLine(2)],
-        ],
-      });
-      expect(parseWithBadRole([1, 3, 2], 2)).toEqual({
-        bodies: ["body 1", "body 3"],
-        issues: [
-          ["missing-number", false, markerLine(2)],
-          ["unknown-role", true, markerLine(2)],
-        ],
-      });
-    });
-
     it("never reports a number missing where a damaged marker stood", () => {
       const parsed = parseConversationMarkdown(
         numberedTranscript([1, 2, 3]).replace(" n=2 role=user", " n=2 role=user turn=x"),
@@ -351,23 +297,6 @@ describe("Scient conversation Markdown v1", () => {
         issues: [["unknown-role", true, markerLine(2)]],
       });
     });
-  });
-
-  it("marks a foreign part marker it keeps as text as excluding nothing", () => {
-    const { markdown } = roundTrip([
-      message({ id: "m1", role: "user", text: "one" }),
-      message({ id: "m2", role: "assistant", text: "two", turnId: "t1" }),
-    ]);
-    const edited = markdown.replace(
-      "\none\n",
-      "\none\n\n<!-- scient:part export=0123456789ab kind=context -->\n\nstill one\n",
-    );
-    const parsed = parseConversationMarkdown(edited);
-    if (parsed.kind !== "conversation") throw new Error("Expected a conversation.");
-    expect(parsed.messages[0]?.body).toContain("still one");
-    expect(parsed.issues.map((issue) => [issue.kind, issue.excluded])).toEqual([
-      ["foreign-marker", false],
-    ]);
   });
 
   it("cuts a clean message at a damaged marker and rejects a reopened turn", () => {

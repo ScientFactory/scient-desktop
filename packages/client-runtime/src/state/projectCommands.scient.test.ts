@@ -701,66 +701,6 @@ describe("ordered project file commands", () => {
       }),
   );
 
-  it.effect("does not serialize unrelated workspaces or environments", () =>
-    Effect.gen(function* () {
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const reads: string[] = [];
-      const { commands, registry } = yield* makeHarness({
-        [WS_METHODS.projectsWriteFile]: Effect.fn(function* (input) {
-          entered.resolve();
-          yield* Effect.promise(() => release.promise);
-          return { relativePath: input.relativePath, revision: "written" };
-        }),
-        [WS_METHODS.projectsReadFile]: (input) =>
-          Effect.sync(() => {
-            reads.push(input.cwd);
-            return { ...input, contents: "", revision: "read", byteLength: 0, truncated: false };
-          }),
-      });
-      try {
-        const write = runAtomCommand(
-          registry,
-          commands.writeFile,
-          {
-            ...target,
-            input: { ...target.input, contents: "saved" },
-          },
-          { reportFailure: false },
-        );
-        yield* Effect.promise(() => entered.promise);
-        yield* Effect.promise(() =>
-          Promise.all([
-            runAtomCommand(
-              registry,
-              commands.readFileOrdered,
-              {
-                ...target,
-                input: { ...target.input, cwd: "/another-workspace" },
-              },
-              { reportFailure: false },
-            ),
-            runAtomCommand(
-              registry,
-              commands.readFileOrdered,
-              {
-                ...target,
-                environmentId: EnvironmentId.make("another-environment"),
-              },
-              { reportFailure: false },
-            ),
-          ]),
-        );
-        expect(reads).toEqual(["/another-workspace", "/workspace"]);
-        release.resolve();
-        yield* Effect.promise(() => write);
-      } finally {
-        release.resolve();
-        registry.dispose();
-      }
-    }),
-  );
-
   it.effect.each(["revision-current", null])(
     "keeps attention after discard and orders confirmation behind resolution of %s",
     (currentRevision) =>

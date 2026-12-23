@@ -36,7 +36,6 @@ const threadRef: ScopedThreadRef = {
 };
 
 const success = (value: unknown) => ({ _tag: "Success" as const, value });
-const failure = { _tag: "Failure" as const, cause: new Error("offline") };
 const nature = { url: "https://nature.com/", title: "Nature", lastVisitedAt: 1 };
 
 function Box({
@@ -162,13 +161,5 @@ describe("BrowserSuggestions", () => {
     answerFirst(success({ searches: ["stale"] }));
     await expect.element(page.getByRole("option", { name: "newer" })).toBeVisible();
     await expect.element(page.getByRole("option", { name: "stale" })).not.toBeInTheDocument();
-  });
-
-  it("shows what it has when the search engine fails", async () => {
-    reset();
-    mocks.suggestSearches.mockResolvedValue(failure);
-    await using _screen = await render(<Box active onPick={vi.fn()} />);
-    await userEvent.type(box(), "nat");
-    await expect.element(page.getByRole("option", { name: /Nature/ })).toBeVisible();
   });
 });

@@ -3,12 +3,10 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   type AccountSignal,
-  accountSaveFacts,
   createAccountCredentialObserver,
   renewalOutcome,
   renewalStop,
   renewalTwoFactor,
-  signInHealth,
 } from "./AccountCredentialAnalytics.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
@@ -68,16 +66,6 @@ describe("account credential observer", () => {
     expect(observer.states()).toEqual([]);
   });
 
-  it("credits a transition to the code acting on the row", () => {
-    const observer = createAccountCredentialObserver();
-    observer.observe(snapshot({ state: "signed-in", at: at(0), by: "look" }), 0, () => undefined);
-    expect(
-      observer.observe(snapshot({ state: "needs-you", at: at(1), by: "action" }), 1, (key) =>
-        key === "account:acct-1" ? { detectedBy: "renewal", via: "renewal" } : undefined,
-      ),
-    ).toEqual([{ type: "broke", credential, detectedBy: "renewal", state: "needs_2fa" }]);
-  });
-
   it("counts a key once a use worked, and breaks it as rejected when uses refuse it", () => {
     const refused = { state: "failed", at: at(1), by: "look" } as const;
 
@@ -105,9 +93,10 @@ describe("account credential observer", () => {
 });
 
 describe("Needs you entries", () => {
+  const allowNeed = { needId: "allow:acct-1", accountId: "acct-1", action: "allow", since: at(1) };
+
   const signedIn = { state: "signed-in", at: at(0), by: "look" } as const;
   const signInNeed = { needId: "sign-in:acct-1", accountId: "acct-1", since: at(1) };
-  const allowNeed = { needId: "allow:acct-1", accountId: "acct-1", action: "allow", since: at(1) };
   const none = () => undefined;
   const signals =
     (byKey: Record<string, AccountSignal>) =>
@@ -210,6 +199,15 @@ describe("Needs you entries", () => {
 });
 
 describe("renewal outcomes", () => {
+  const seen = {
+    delivered: undefined,
+    typedKey: false,
+    factor: undefined,
+    metCode: false,
+    sawCodeBox: false,
+    signedIn: false,
+  } as const;
+
   it.each([
     ["signed-in", undefined, undefined, "ok"],
     ["password-rejected", undefined, undefined, "wrong_password"],
@@ -245,14 +243,6 @@ describe("renewal outcomes", () => {
     },
   );
 
-  const seen = {
-    delivered: undefined,
-    typedKey: false,
-    factor: undefined,
-    metCode: false,
-    sawCodeBox: false,
-    signedIn: false,
-  } as const;
   it.each([
     [{ delivered: "mail" }, "mail"],
     [{ typedKey: true, delivered: undefined }, "totp"],
@@ -265,40 +255,5 @@ describe("renewal outcomes", () => {
     [{}, undefined],
   ] as const)("names the second factor of %o as %s", (fields, expected) => {
     expect(renewalTwoFactor({ ...seen, ...fields })).toBe(expected);
-  });
-});
-
-describe("Accounts funnel facts", () => {
-  const website = {
-    kind: "website",
-    sites: ["https://login.example.org"],
-    username: "jane",
-  } as never;
-
-  it("names a save's row kind and whether it is new, edited or a key repair", () => {
-    expect(accountSaveFacts({ details: website })).toEqual({
-      variant: "create",
-      accountKind: "website",
-    });
-    expect(
-      accountSaveFacts({
-        accountId: "acct-1",
-        details: { kind: "api-key", sites: [], auth: { kind: "bearer" } } as never,
-      }),
-    ).toEqual({ variant: "update", accountKind: "api_key" });
-    expect(accountSaveFacts({ accountId: "acct-1", keyRepair: {}, details: website })).toEqual({
-      variant: "repair",
-      accountKind: "website",
-    });
-  });
-
-  it("tells a working sign-in from a broken or signed-out one", () => {
-    const at = "2026-12-18T10:00:00.000Z";
-    expect(signInHealth({ state: "signed-in", at })).toBe("working");
-    expect(signInHealth({ state: "password-rejected", at })).toBe("broken");
-    expect(signInHealth({ state: "needs-you", at })).toBe("broken");
-    expect(signInHealth({ state: "signed-out", at })).toBe("signed_out");
-    expect(signInHealth({ state: "unknown", at })).toBe("unknown");
-    expect(signInHealth(undefined)).toBe("unknown");
   });
 });

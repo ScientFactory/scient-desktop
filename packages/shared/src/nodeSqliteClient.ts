@@ -49,6 +49,8 @@ export interface SqliteClientConfig {
   readonly readerWorker?: boolean | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
+  // SCIENT-FORK: the in-process connection as it opens, to load or keep a migrated image.
+  readonly onOpen?: ((db: NodeSqlite.DatabaseSync) => void) | undefined;
 }
 
 // SqlClient masks transaction acquisition, so readOnly carries the caller's interruption policy.
@@ -1032,6 +1034,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     );
     // SCIENT-FORK: synchronous fallback and memory databases.
     registerHistoryFunctions(db);
+    options.onOpen?.(db);
     const statementReaderCache = new WeakMap<NodeSqlite.StatementSync, boolean>();
     const hasRows = (statement: NodeSqlite.StatementSync): boolean => {
       const cached = statementReaderCache.get(statement);

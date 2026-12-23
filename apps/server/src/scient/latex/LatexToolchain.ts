@@ -164,7 +164,7 @@ export function withoutHomeDirectory(text: string, environment: NodeJS.ProcessEn
  * such as MiKTeX's lead with a sentence ending in a colon and put the cause on
  * the next line, so a line introducing another is skipped.
  */
-export function latexProbeFailureReason(input: {
+function latexProbeFailureReason(input: {
   readonly stdout: string;
   readonly stderr: string;
   readonly code: number | null;

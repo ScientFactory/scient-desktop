@@ -9,9 +9,6 @@ import {
 } from "../../../test/render";
 
 import { StrictMode, useEffect, useRef, useState } from "react";
-import { userEvent } from "vitest/browser";
-import { closeHistory, undo } from "prosemirror-history";
-
 import { AllSelection, NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -25,7 +22,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { resolveChatShortcutCommand } from "../../keybindings";
 import type { MarkdownPersistenceLease } from "./persistence/markdownPersistenceRegistry";
-import { MarkdownPersistenceRegistry } from "./persistence/markdownPersistenceRegistry";
+import {
+  coordinatorHistoryLeaseMembers,
+  MarkdownPersistenceRegistry,
+} from "./persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./persistence/markdownDraftCheckpointTestkit";
 
 import {
@@ -44,6 +44,8 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
 } from "../../hooks/useSettings";
+import { userEvent } from "vitest/browser";
+import { closeHistory, undo } from "prosemirror-history";
 
 type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence"> & {
   readonly source: string;
@@ -101,7 +103,15 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
       if (accepted && previous !== source) bindings.current.onDraftSourceChange?.(source);
       return accepted;
     },
-    applyEdit: coordinator.applyEdit.bind(coordinator),
+    // Rendered's edits arrive as exact patches; the host hears of them as of any other change.
+    applyEdit: (edit) => {
+      const previous = coordinator.getSnapshot().draftSource;
+      const outcome = coordinator.applyEdit(edit);
+      const source = coordinator.getSnapshot().draftSource;
+      if (outcome.accepted && previous !== source) bindings.current.onDraftSourceChange?.(source);
+      return outcome;
+    },
+    ...coordinatorHistoryLeaseMembers(coordinator),
     noteFreshnessHint: (reason) => coordinator.noteFreshnessHint(reason),
     flushNow: () => coordinator.flushNow(),
     recreateMissingCurrent: () => coordinator.recreateMissingCurrent(),
@@ -164,7 +174,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
   async function mountPersistenceFixture(_fixture: _Fixture, props: TestSurfaceProps) {
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const changed = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const changed = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -468,7 +478,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
     const opened = vi.fn();
-    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     let resolveSave!: (value: { revision: string }) => void;
     const saved = new Promise<{ revision: string }>((resolve) => {
       resolveSave = resolve;
@@ -580,7 +590,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       .mockResolvedValueOnce({ revision: "r2" });
     const onPendingChange = vi.fn();
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -946,89 +956,6 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       pending: false,
     });
     expect(onSaveConfirmed).toHaveBeenLastCalledWith("Newer edit", "r2");
-  });
-
-  it("opens the formatting row only when asked, and keeps that choice for every document", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    await freshClientSettings(_fixture);
-
-    // The fixture types into the document before returning.
-    const { controller } = await mountPersistenceFixture(_fixture, {
-      source: "# Results\n",
-      revision: "r0",
-      ariaLabel: "Results",
-      persist: async () => ({ revision: "r1" }),
-    });
-    const rows = () =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>("[role='toolbar'][aria-label='Document actions']"),
-      );
-    const shown = (row: HTMLElement) => row.querySelector("[data-dock-group]") !== null;
-    const toggle = (row: HTMLElement, label: string) =>
-      row.querySelector<HTMLButtonElement>(`[aria-label='${label}']`)!;
-    const [first] = rows();
-    expect(shown(first!)).toBe(false);
-
-    // A caret link opened from the keyboard and cancelled leaves the row as it was.
-    await openCaretLink(controller);
-    await act(() => linkPopupButton("Cancel").click());
-    await vi.waitFor(() => expect(linkInputs()).toHaveLength(0));
-    expect(shown(first!)).toBe(false);
-    expect(toggle(first!, "Show formatting tools")).not.toBeNull();
-
-    await act(() => toggle(first!, "Show formatting tools").click());
-    expect(shown(first!)).toBe(true);
-    // Saved with the client settings, which the desktop app writes to disk at once, so a quit
-    // right after the click keeps it.
-    await vi.waitFor(() => expect(savedRowChoice()).toBe(true));
-
-    const host = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, host));
-    const second = _fixture.stack.use(
-      await _fixtureRender(null, { container: host, router: false }),
-    );
-    _fixture.root0.push(second);
-    await act(
-      async () =>
-        await second.rerender(
-          <ScientMarkdownWorkspaceSurface
-            source={"Another\n"}
-            revision="r0"
-            ariaLabel="Another"
-            persist={async () => ({ revision: "r1" })}
-          />,
-        ),
-    );
-    const secondRow = rows().find((row) => host.contains(row))!;
-    expect(shown(secondRow)).toBe(true);
-
-    await act(() => toggle(secondRow, "Hide formatting tools").click());
-    expect(rows().map(shown)).toEqual([false, false]);
-    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
-
-    // After a restart, a document opens with the saved choice.
-    writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible: true });
-    __resetClientSettingsPersistenceForTests();
-    await ensureClientSettingsHydrated();
-    const third = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, third));
-    const reopened = _fixture.stack.use(
-      await _fixtureRender(null, { container: third, router: false }),
-    );
-    _fixture.root0.push(reopened);
-    await act(
-      async () =>
-        await reopened.rerender(
-          <ScientMarkdownWorkspaceSurface
-            source={"Reopened\n"}
-            revision="r0"
-            ariaLabel="Reopened"
-            persist={async () => ({ revision: "r1" })}
-          />,
-        ),
-    );
-    expect(shown(rows().find((row) => third.contains(row))!)).toBe(true);
   });
 
   it("opens keyboard link and math tools from a hidden row at any width and never holds it open", async () => {

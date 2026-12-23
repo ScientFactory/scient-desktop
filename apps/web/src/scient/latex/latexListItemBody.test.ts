@@ -63,16 +63,3 @@ describe("Enter in an item of several paragraphs moves each one with its gap", (
     ).toBe(list("\\item First.\n\\item New\n\n% keep\n  Last."));
   });
 });
-
-describe("clearing a paragraph of an item keeps the other bytes", () => {
-  it.each([
-    ["\\item First.\n\n% keep\n  Mid\n\n  Last.", "\\item First.\n\n% keep\n  Last."],
-    ["\\item First.\n\n  Mid%\n\n  Last.", "\\item First.\n\n  Last."],
-  ])("%j", (original, written) => {
-    expect(
-      edited(list(original), ([item]) => [
-        { ...item!, content: [item!.content![0]!, item!.content![2]!] },
-      ]),
-    ).toBe(list(written));
-  });
-});

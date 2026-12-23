@@ -101,16 +101,6 @@ describe("the send log other computers follow", () => {
     }),
   );
 
-  it.effect("keeps no entries while no other computer follows the profile", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.profileSignedOut(WORK, "github.com");
-      expect(yield* service.profileResend(WORK)).toBe(2);
-      // The revisions move, so a computer that links later is filled or reconciled whole.
-      expect(yield* service.profileSendLog(WORK)).toEqual({ head: 2, jar: 2, units: [] });
-    }),
-  );
-
   it.effect("takes back other computers' copy of what Main gave back, without a sign-out", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

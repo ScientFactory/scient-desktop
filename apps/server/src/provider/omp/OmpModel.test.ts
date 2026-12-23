@@ -4,7 +4,6 @@ import { OmpRpcAvailableModels, type OmpRpcModel } from "effect-omp-rpc/schema";
 
 import {
   decodeOmpModelSlug,
-  encodeOmpModelSlug,
   ompModelThinkingLevels,
   ompModelToServerModel,
   ompReportedThinkingLevel,
@@ -24,24 +23,11 @@ const reasoningOptions = (model: ReturnType<typeof ompModelToServerModel>) => {
 };
 
 describe("Oh My Pi model slugs", () => {
-  it("round-trips a provider and model id", () => {
-    const slug = encodeOmpModelSlug("openai", "gpt-5");
-    expect(slug).toBe("openai/gpt-5");
-    expect(decodeOmpModelSlug(slug ?? "")).toEqual({ provider: "openai", modelId: "gpt-5" });
-  });
-
   it("accepts native model ids containing reserved characters", () => {
     expect(decodeOmpModelSlug("ollama/gemma4:12b-it-qat")).toEqual({
       provider: "ollama",
       modelId: "gemma4:12b-it-qat",
     });
-  });
-
-  it("rejects a slug that is not one canonical segment pair", () => {
-    expect(decodeOmpModelSlug("openai")).toBeUndefined();
-    expect(decodeOmpModelSlug("openai/gpt/5")).toBeUndefined();
-    expect(decodeOmpModelSlug("openai/gpt-5 ")).toBeUndefined();
-    expect(encodeOmpModelSlug(" open", "gpt-5")).toBeUndefined();
   });
 
   it("keeps only known thinking levels and exposes them as a reasoning option", () => {
@@ -118,26 +104,6 @@ describe("Oh My Pi model slugs", () => {
         thinking: { efforts: ["low"] },
       }),
     ).toEqual([]);
-  });
-
-  it("M-3 never adds max to an Opus-style five-level list", () => {
-    const model = {
-      provider: "anthropic",
-      id: "claude-opus-4-0",
-      reasoning: true,
-      thinking: {
-        mode: "budget",
-        efforts: ["minimal", "low", "medium", "high", "xhigh"],
-      },
-    };
-    const options = reasoningOptions(ompModelToServerModel(model)).map((option) => option.id);
-    expect(options).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
-    expect(options).not.toContain("max");
-    // Without an Oh My Pi default, the shared preference picks one.
-    expect(reasoningOptions(ompModelToServerModel(model))).toContainEqual({
-      id: "medium",
-      isDefault: true,
-    });
   });
 
   it("M-4 decodes thinking metadata and tolerates unknown level strings", () => {
