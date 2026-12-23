@@ -228,6 +228,25 @@ If the artifact is unavailable, installation runs the checks again.
 
 See the [Scient release runbook](../operations/scient-release.md) for the full release/signing setup checklist.
 
+## Test growth
+
+**Test growth** keeps Scient's suite from growing back after a cleanup. It fails a pull request that
+passes either limit, counting only test files T3's tree does not have:
+
+- **Cases:** 25 declared cases, net of removals, or 1.5 for every 100 lines of new code, up to 100.
+- **Time:** 20 seconds of added test time, all shards together. A changed file is charged for its
+  added cases, a shard on a slow runner is scaled back to the recorded [weights](#shard-weights), and
+  a deleted file counts as time saved.
+
+Replayed on the 293 merges between December 6 and 23, 2026, 34 pass a limit: 29 by cases and 5 only
+by time, such as 11 cases that took 62 seconds. Two pull requests had made 44% of the growth.
+
+The job reads the web and server shards' reports, so it starts when they finish. To grant an
+exception, write why the tests are worth keeping in the description as `Test growth: <reason>`, add
+the `test-growth-ok` label, and rerun the failed jobs; the tests themselves do not run again. The
+[testing rules](15_testing.md#scient-regression-coverage) say who may add the label. The merge queue
+does not check again. Limits and arithmetic are in `.github/scripts/test-growth.mjs`.
+
 ## Shard weights
 
 Server and web shards use longest-file-first allocation with package-relative path tie breaking and

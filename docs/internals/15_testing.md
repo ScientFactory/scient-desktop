@@ -89,6 +89,13 @@ tests a different boundary, such as a unit conversion in a service and the
 rounding a user sees in a report. Follow the [test placement rules](../../AGENTS.md#verification)
 to keep Scient coverage intact across upstream merges.
 
+CI limits how many tests, and how much test time, one pull request may add
+([Test growth](ci.md#test-growth)). Over the limit, first drop cases another test
+covers, fold repeats into a table, and move logic out of browser tests. Do not split
+a pull request, or merge distinct cases into one, to get under it. When every added
+test still earns its place, its independent reviewer may add `test-growth-ok` after
+reading the added tests; the author may not. Above 100 net cases, ask the owner.
+
 ## Scient browser-test helpers
 
 - A timed-out test can advance the next test’s fake clock. Use `advanceTestClock(signal, ms)` from `apps/web/test/testClock.ts`. Stop custom waits on abort.
