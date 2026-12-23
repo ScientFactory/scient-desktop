@@ -1,6 +1,9 @@
 import MarkdownIt from "markdown-it";
+import type StateBlock from "markdown-it/lib/rules_block/state_block.mjs";
 import type Token from "markdown-it/lib/token.mjs";
 import type { Attrs } from "prosemirror-model";
+
+import type { MarkdownParseEnvironment } from "./projection";
 
 export const referenceAttributes = {
   referenceLabel: { default: null },
@@ -62,7 +65,56 @@ export function preserveMarkdownReferences(tokenizer: MarkdownIt): void {
       return true;
     });
   }
+}
 
+/**
+ * Front matter and `$$` math as the source ledger reads them: nothing inside is Markdown.
+ * Unclosed math runs to the end of its container; unclosed front matter is ordinary text.
+ */
+function opaqueBlock(
+  state: StateBlock,
+  startLine: number,
+  endLine: number,
+  silent: boolean,
+): boolean {
+  if (state.sCount[startLine]! - state.blkIndent >= 4) return false;
+  const lineText = (line: number) =>
+    state.src.slice(state.bMarks[line]! + state.tShift[line]!, state.eMarks[line]).trimEnd();
+  const opening = lineText(startLine);
+  const isFrontMatter =
+    startLine === 0 &&
+    state.level === 0 &&
+    state.sCount[0] === 0 &&
+    (opening === "---" || opening === "+++");
+  const dollars = /^(\${2,})[^$]*$/u.exec(opening)?.[1];
+  if (!isFrontMatter && dollars === undefined) return false;
+  if (silent) return true;
+  for (let line = startLine + 1; line <= endLine; line += 1) {
+    const ended =
+      line === endLine || (!state.isEmpty(line) && state.sCount[line]! < state.blkIndent);
+    if (ended && isFrontMatter) return false;
+    const text = ended ? "" : lineText(line);
+    const closes = dollars
+      ? /^\$+$/u.test(text) && text.length >= dollars.length
+      : text === opening;
+    if (!ended && !closes) continue;
+    state.line = ended ? line : line + 1;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Reads a whole document's definitions. Unlike the editor's tokenizer it knows which blocks are
+ * not Markdown, so a definition or a code fence inside an HTML comment is not a live one.
+ */
+const definitionTokenizer = createDefinitionTokenizer();
+
+function createDefinitionTokenizer(): MarkdownIt {
+  const tokenizer = MarkdownIt("commonmark", { html: true }).enable("table");
+  tokenizer.block.ruler.before("table", "scient_opaque_block", opaqueBlock, {
+    alt: ["paragraph", "reference", "blockquote", "list"],
+  });
   const blocks = MarkdownIt("commonmark").block.ruler;
   blocks.enableOnly(["reference"]);
   const referenceRule = blocks.getRules("")[0];
@@ -90,19 +142,33 @@ export function preserveMarkdownReferences(tokenizer: MarkdownIt): void {
     }
     return matched;
   });
+  return tokenizer;
+}
+
+/** Definitions are block syntax, so markdown-it's inline pass is not needed. */
+function readDefinitions(source: string, environment: object): void {
+  // markdown-it's `normalize` core rule.
+  const normalized = source.replace(/\r\n?|\n/gu, "\n").replace(/\0/gu, "\uFFFD");
+  definitionTokenizer.block.parse(normalized, definitionTokenizer, environment, []);
+}
+
+/** The reference definitions markdown-it collects from a whole document. */
+export function scientMarkdownReferenceDefinitions(source: string): MarkdownParseEnvironment {
+  const environment: MarkdownParseEnvironment = {};
+  readDefinitions(source, environment);
+  return environment;
 }
 
 /** Locate the definition the parser actually uses, without rewriting its source. */
 export function findScientMarkdownReferenceDefinition(
-  tokenizer: MarkdownIt,
   source: string,
   label: string,
 ): ScientMarkdownReferenceDefinitionLocation | null {
   const request: ReferenceLocationRequest = {
-    label: tokenizer.utils.normalizeReference(label),
+    label: definitionTokenizer.utils.normalizeReference(label),
     location: null,
   };
-  tokenizer.parse(source, { [referenceLocationRequestKey]: request });
+  readDefinitions(source, { [referenceLocationRequestKey]: request });
   const location = request.location;
   if (!location) return null;
   // markdown-it normalizes CRLF/CR before tokenization. Resolve the recorded

@@ -130,4 +130,30 @@ describe("reference dependencies survive block serialization", () => {
     expect(session.session.draftSource).toContain("<https://example.org>");
     expect(session.session.draftSource).toContain("![alt](plot.png)");
   });
+
+  // regression: Rendered linked to a commented-out address, at the latest from the first keystroke.
+  it.each([
+    ["an HTML comment", "<!--\n\n[m]: old.md\n\n-->"],
+    ["a code fence in an HTML comment", "<!--\n\n```\n\n-->"],
+    ["front matter", "---\nabstract: |\n  See\n\n  [m]: old.md\n---"],
+    ["display math", "$$\n\n[m]: old.md\n\n$$"],
+  ])("reads no definition from %s", (_name, block) => {
+    for (const [definition, expected] of [
+      ["", []],
+      ["\n[m]: new.md\n", ["new.md"]],
+    ] as const) {
+      const source = `${block}\n${definition}\n[Methods][m]\n`;
+      const session = new ScientProseMirrorSession({ source, revision: "r0" });
+      expect(targets(session)).toEqual(expected);
+      session.applyTransaction(
+        session.state.tr.insertText("!", session.state.doc.content.size - 1),
+        "user",
+      );
+      expect(session.session.draftSource).toBe(`${source.trimEnd()}!\n`);
+      expect(targets(session)).toEqual(expected);
+      expect(session.referenceDefinitionForLabel("m")?.sourceOffset).toBe(
+        definition ? source.indexOf("[m]: new.md") : undefined,
+      );
+    }
+  });
 });

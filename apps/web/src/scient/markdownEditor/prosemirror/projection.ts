@@ -9,8 +9,8 @@ import { type Node as ProseMirrorNode } from "prosemirror-model";
 import { findScientBackslashMathSpans } from "~/scient/math/scientMathText";
 import { makeFaithfulMarkdownParse } from "./faithfulParse";
 import { scientMarkdownEnvironmentId, scientMarkdownParseContext } from "./parseContext";
+import { scientMarkdownReferenceDefinitions } from "./referenceLinks";
 import { scientMarkdownParser, scientMarkdownSchema, withMarkdownSourceId } from "./schema";
-import { scientMarkdownReferenceDefinitions } from "./writebackBlocks";
 import {
   ScientMarkdownWriteback,
   writebackSnapshotOf,

@@ -21,20 +21,6 @@ export function parseWithContext(source: string, environment: MarkdownParseEnvir
   return scientMarkdownParser.parse(source, scientMarkdownParseContext(environment));
 }
 
-/**
- * The reference definitions markdown-it collects from a whole document. Definitions are block
- * syntax, so only markdown-it's normalization and block pass run (the same rules and order as
- * `parse`, without the inline pass, which never defines references).
- */
-export function scientMarkdownReferenceDefinitions(source: string): MarkdownParseEnvironment {
-  const tokenizer = scientMarkdownParser.tokenizer;
-  const environment: MarkdownParseEnvironment = {};
-  // markdown-it's `normalize` core rule.
-  const normalized = source.replace(/\r\n?|\n/gu, "\n").replace(/\0/gu, "\uFFFD");
-  tokenizer.block.parse(normalized, tokenizer, environment, []);
-  return environment;
-}
-
 export function sourceIdOf(node: ProseMirrorNode): string | null {
   const sourceId = node.attrs.sourceId;
   return typeof sourceId === "string" && sourceId.length > 0 ? sourceId : null;

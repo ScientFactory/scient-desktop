@@ -13,13 +13,13 @@ import type {
   ScientMarkdownProjection,
   ScientMarkdownWritebackResult,
 } from "./projection";
+import { scientMarkdownReferenceDefinitions } from "./referenceLinks";
 import { scientMarkdownParser } from "./schema";
 import {
   hasSameProjectedContent,
   hasSameWritebackContent,
   parseWithContext,
   patchTextBlock,
-  scientMarkdownReferenceDefinitions,
   serializeNode,
   sourceCopyIdOf,
   sourceIdOf,

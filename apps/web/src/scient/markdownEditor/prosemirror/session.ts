@@ -50,7 +50,6 @@ import {
   type ScientMarkdownTransactionOrigin,
 } from "./plugins";
 import { findScientMarkdownReferenceDefinition } from "./referenceLinks";
-import { scientMarkdownParser } from "./schema";
 import { scientMarkdownHistoryIntentKey, type ScientMarkdownHistoryIntent } from "./historyIntent";
 import {
   applyScientSourceUpdate,
@@ -475,11 +474,7 @@ export class ScientProseMirrorSession {
   }
 
   referenceDefinitionForLabel(label: string) {
-    return findScientMarkdownReferenceDefinition(
-      scientMarkdownParser.tokenizer,
-      this.documentSession.draftSource,
-      label,
-    );
+    return findScientMarkdownReferenceDefinition(this.documentSession.draftSource, label);
   }
 
   sourceOffsetForDocumentPosition(position: number): number | null {
