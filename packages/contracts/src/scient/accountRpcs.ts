@@ -98,7 +98,9 @@ import {
   AccountsCheckInput,
   AccountsError,
   AccountsSetAgentAccessInput,
+  AccountsPinTaskInput,
   AccountsSetRenewAutomaticallyInput,
+  AccountsSortInput,
   AccountsExternalIdentitiesResult,
   AccountsSnapshot,
   AccountKeyCheck,
@@ -166,6 +168,8 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsMoveVaultToKeychain: "accounts.moveVaultToKeychain",
   accountsSetAgentAccess: "accounts.setAgentAccess",
   accountsSetRenewAutomatically: "accounts.setRenewAutomatically",
+  accountsSort: "accounts.sort",
+  accountsPinTask: "accounts.pinTask",
   accountsProfileUpdate: "accounts.profiles.update",
   accountsProfileRemove: "accounts.profiles.remove",
   accountsProfilesStoreDone: "accounts.profiles.storeDone",
@@ -478,6 +482,18 @@ export const WsAccountsSetRenewAutomaticallyRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsSetRenewAutomatically,
   { payload: AccountsSetRenewAutomaticallyInput, success: Empty, error: AccountsRpcError },
 );
+
+export const WsAccountsSortRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSort, {
+  payload: AccountsSortInput,
+  success: Empty,
+  error: AccountsRpcError,
+});
+
+export const WsAccountsPinTaskRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsPinTask, {
+  payload: AccountsPinTaskInput,
+  success: Empty,
+  error: AccountsRpcError,
+});
 
 export const WsAccountsProfileUpdateRpc = Rpc.make(
   SCIENT_ACCOUNT_WS_METHODS.accountsProfileUpdate,

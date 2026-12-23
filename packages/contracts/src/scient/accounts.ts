@@ -925,6 +925,55 @@ export const AccountTarget = Schema.Union([
 ]);
 export type AccountTarget = typeof AccountTarget.Type;
 
+/** One way into an account: a saved row, or a connector by its `ConnectorId`. */
+export const AccountWayRef = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("account"), accountId: AccountId }),
+  Schema.Struct({ type: Schema.Literal("connector"), connectorId: TrimmedNonEmptyString }),
+]);
+export type AccountWayRef = typeof AccountWayRef.Type;
+
+/**
+ * Ways the person said are one account, or one they said is none of the others'. `as`: what the
+ * way was then (`wayMark`); once it no longer is, it stays shown there but confirms nothing.
+ */
+export const AccountSet = Schema.Struct({
+  ways: Schema.Array(
+    Schema.Struct({
+      way: AccountWayRef,
+      as: Schema.String.check(Schema.isMaxLength(4096)),
+    }),
+  ).check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+});
+export type AccountSet = typeof AccountSet.Type;
+
+/** Takes `ways` out of the sets they are in, then adds `sets`: sorting, and its Undo. */
+export const AccountsSortInput = Schema.Struct({
+  ways: Schema.Array(AccountWayRef).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
+  sets: Schema.Array(AccountSet).check(Schema.isMaxLength(200)),
+});
+export type AccountsSortInput = typeof AccountsSortInput.Type;
+
+/** A scheduled task that runs as one account, as Accounts and the task show it. */
+export const AccountTaskPin = Schema.Struct({
+  scheduledTaskId: TrimmedNonEmptyString,
+  /** Absent for a pin that couldn't be read: its task stays blocked until it is pinned again. */
+  accountId: Schema.optional(AccountId),
+  /** It may use any confirmed way into the account; otherwise only this row. */
+  anyWay: Schema.Boolean,
+  /** Another computer's sign-in: the task can't run here. */
+  environmentId: Schema.optional(TrimmedNonEmptyString),
+  waiting: Schema.optional(IsoDateTime),
+});
+export type AccountTaskPin = typeof AccountTaskPin.Type;
+
+/** `accountId: null` unpins. `only`: that row alone, not any confirmed way into its account. */
+export const AccountsPinTaskInput = Schema.Struct({
+  scheduledTaskId: TrimmedNonEmptyString,
+  accountId: Schema.NullOr(AccountId),
+  only: Schema.optional(Schema.Boolean),
+});
+export type AccountsPinTaskInput = typeof AccountsPinTaskInput.Type;
+
 export const AccountUseAction = Schema.Literals([
   "sign-in",
   "credentials",
@@ -2037,7 +2086,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 13;
+export const ACCOUNTS_PROTOCOL = 14;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -2080,6 +2129,11 @@ export const ACCOUNTS_PROTOCOL_11 = 11;
 export const ACCOUNTS_PROTOCOL_12 = 12;
 /** Per-connection university browsing profiles. */
 export const ACCOUNTS_PROTOCOL_13 = 13;
+/**
+ * 14: the account a way in belongs to (`accounts.sort`, `accountSets`), the account a scheduled
+ * task runs as (`accounts.pinTask`, `taskPins`), and Undo of a changed access (`allowedProjects`).
+ */
+export const ACCOUNTS_PROTOCOL_14 = 14;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2141,6 +2195,9 @@ export const AccountsSnapshot = Schema.Struct({
   accounts: Schema.Array(AccountSummary),
   profiles: Schema.Array(BrowserProfileRecord),
   profileChoices: Schema.optional(BrowserProfileChoices),
+  /** What the person said about which ways in are one account (`scientAccountIdentity`). */
+  accountSets: Schema.optional(Schema.Array(AccountSet)),
+  taskPins: Schema.optional(Schema.Array(AccountTaskPin)),
   codeSources: Schema.optional(AccountCodeSources),
   /**
    * "Renew sign-ins automatically", on unless the person turned it off. Absent from a server that
@@ -2371,6 +2428,8 @@ export const AccountSetControlsInput = Schema.Struct({
   /** For a grouped login, check the exact copy shown before changing access. */
   updatedAt: Schema.optional(IsoDateTime),
   access: Schema.optional(AccountAccess),
+  /** With `access`: the projects where Ask counts as Allowed, put back by Undo. Otherwise none. */
+  allowedProjects: Schema.optional(Schema.Array(ProjectId)),
   permission: Schema.optional(AccountPermission),
   visibility: Schema.optional(AccountVisibility),
   scope: Schema.optional(GrantScope),

@@ -26,9 +26,13 @@ import { AccountsService } from "./AccountsService.ts";
 import { awaitsPerson } from "./awaitPerson.ts";
 import { lookBeforeRun } from "./checkAccounts.ts";
 import {
+  otherWays,
   pinBinds,
+  pinInUse,
+  pinnedAs,
   profileOf,
   samePin,
+  stillPinned,
   taskNeedId,
   UNREADABLE_PIN,
   usernameOf,
@@ -59,19 +63,18 @@ export const pinFor = (
   account: AccountSummary,
   environmentId: string,
   projectId: ProjectId | undefined,
-): TaskPin | undefined => {
-  const username = usernameOf(account);
-  return username === undefined || username === ""
-    ? undefined
-    : {
+  /** This sign-in alone, not any confirmed way into its account. */
+  only = false,
+): TaskPin | undefined =>
+  usernameOf(account)
+    ? {
         scheduledTaskId,
-        accountId: account.accountId,
-        profileId: profileOf(account),
+        ...pinnedAs(account),
         environmentId,
-        username,
         ...(projectId === undefined ? {} : { projectId }),
-      };
-};
+        ...(only ? {} : { anyWay: true as const }),
+      }
+    : undefined;
 
 export type PinVerdict =
   | { readonly class: Exclude<PinClass, "worked">; readonly reason: string }
@@ -96,6 +99,9 @@ export function pinVerdict(input: {
     return notAllowed(`${account.name} moved to another browser profile.`);
   if (loginUserKey(pin.username) !== loginUserKey(usernameOf(account)))
     return notAllowed(`${account.name} now signs in as someone else.`);
+  const { name } = account;
+  if (!stillPinned(pin, account))
+    return notAllowed(`${name} now signs in at another address of its site.`);
   if (agentAccessOff(input.agentAccess, account.controls.access))
     return notAllowed(`${account.name} is off for agents.`);
   if (!inScope(account.controls.scope, input.projectId))
@@ -129,7 +135,10 @@ export const lookClass = (state: AccountSignInState, unreachable: boolean): PinC
 /** The same record field for field: a run that changes nothing writes, and publishes, nothing. */
 const sameRecord = (a: TaskPin, b: TaskPin) => {
   const keys = Object.keys(a) as Array<keyof TaskPin>;
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]))
+  );
 };
 
 /** A run, or a trigger change, that would open Accounts while nobody can answer its dialog. */
@@ -218,10 +227,12 @@ export const scheduledRunGateLayer = Layer.effect(
     const broker = yield* PreviewAutomationBroker;
     /** The wait each task's run in its gate settled; a run holds its task's slot until it ends. */
     const settled = new Map<string, { readonly before: TaskPin; readonly after: TaskPin }>();
-    const decide = Effect.fn("ScheduledRunGate.decide")(function* (
+    /** What one sign-in says of a run; `quiet`: only a look, which never signs in. */
+    const decideOn = Effect.fn("ScheduledRunGate.decideOn")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
       pin: TaskPin,
       check: PinCheck,
+      quiet = false,
     ) {
       const environmentId = yield* environment.getEnvironmentId;
       const currentVerdict = accounts.snapshot.pipe(
@@ -240,11 +251,11 @@ export const scheduledRunGateLayer = Layer.effect(
       );
       const verdict = yield* currentVerdict;
       if (verdict.class !== "look") return verdict;
-      const look = yield* lookBeforeRun(verdict.account, environmentId, task.id).pipe(
+      const look = yield* lookBeforeRun(verdict.account, environmentId, task.id, quiet).pipe(
         Effect.provideService(AccountsService, accounts),
         Effect.provideService(PreviewAutomationBroker, broker),
       );
-      check.looked = look.looked;
+      check.looked = check.looked || look.looked;
       const found = lookClass(look.state, look.unreachable);
       const name = verdict.account.name;
       if (look.state === "unknown" && !look.unreachable)
@@ -268,6 +279,39 @@ export const scheduledRunGateLayer = Layer.effect(
               ? `${name} is limiting access from this network.`
               : `${name} is signed out.`,
       };
+    });
+    /**
+     * The chosen sign-in, with its one renewal. When it doesn't work and the person allowed any way
+     * into the account, the others already signed in: looked at, never signed in to, and only those
+     * this run may use with nobody there. `using` is the one that was seen to be that person.
+     */
+    const decide = Effect.fn("ScheduledRunGate.decide")(function* (
+      task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
+      pin: TaskPin,
+      check: PinCheck,
+    ) {
+      const chosen = yield* decideOn(task, pin, check);
+      if (chosen.class === "worked" || pin.environmentId !== (yield* environment.getEnvironmentId))
+        return chosen;
+      const account = check.account;
+      const scope = { projectId: task.projectId, unattended: true };
+      for (const way of otherWays(pin, yield* accounts.snapshot)) {
+        const state = way.signIn?.state;
+        if (state !== undefined && state !== "signed-in" && state !== "unknown") continue;
+        const allowed = Effect.all([
+          accounts.authorizeUse(scope, { type: "account", accountId: way.accountId }),
+          accounts.authorizeUse(scope, { type: "profile", profileId: profileOf(way) }),
+        ]).pipe(Effect.isSuccess);
+        if (!(yield* allowed)) continue;
+        const using = pinnedAs(way);
+        const { tenant: _tenant, ...rest } = pin;
+        const found = yield* decideOn(task, { ...rest, ...using }, check, true);
+        const still =
+          pinInUse({ ...pin, using }, yield* accounts.snapshot) !== undefined && (yield* allowed);
+        if (found.class === "worked" && still) return { ...found, using };
+      }
+      check.account = account;
+      return chosen;
     });
     const nowIso = Clock.currentTimeMillis.pipe(
       Effect.map((ms) => DateTime.formatIso(DateTime.makeUnsafe(ms))),
@@ -343,11 +387,12 @@ export const scheduledRunGateLayer = Layer.effect(
           pin.replayedFor !== undefined &&
           current.replayedFor === pin.replayedFor;
         asked = waitingFor !== undefined && waitReason(current) === waitingFor && !answered;
-        const { waiting, waitingFor: _was, replayedFor, ...rest } = current;
+        const { waiting, waitingFor: _was, replayedFor, using: _using, ...rest } = current;
         const since = answered ? undefined : waiting;
         const next: TaskPin = {
           ...rest,
           last: verdict.class,
+          ...("using" in verdict ? { using: verdict.using } : {}),
           ...(waitingFor === undefined
             ? {}
             : {
@@ -371,7 +416,12 @@ export const scheduledRunGateLayer = Layer.effect(
       }
       if (settledNow !== undefined) settled.set(task.id, settledNow);
       // Asked once per wait: a Dismiss holds until the task waits anew or for another reason.
-      if ("awaiting" in verdict && verdict.awaiting !== undefined && !asked && verdict.reason)
+      if (
+        verdict.class !== "worked" &&
+        "awaiting" in verdict &&
+        verdict.awaiting !== undefined &&
+        !asked
+      )
         yield* taskNeed(task, pin.accountId, verdict.reason);
       if (waitingFor === "computer" && !asked)
         yield* taskNeed(

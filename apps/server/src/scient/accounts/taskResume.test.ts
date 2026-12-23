@@ -10,7 +10,7 @@ import { ScheduledTaskService } from "../../scheduledTasks/ScheduledTaskService.
 import type { TaskPin } from "./AccountPersistence.ts";
 import { fakeAccounts } from "./Accounts.testkit.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { taskResumeLayer } from "./taskResume.ts";
+import { resumablePins, taskResumeLayer } from "./taskResume.ts";
 
 const WAITED = "2026-11-26T11:00:00.000Z";
 const pin = (scheduledTaskId: string, waiting = true): TaskPin => ({
@@ -163,6 +163,42 @@ const watchTask = Effect.fn("watchTask")(function* (initial: "paused" | "busy") 
         return Queue.offer(switched, undefined);
       }),
   };
+});
+
+describe("resumablePins", () => {
+  it("wakes on a sign-in seen on any way the task may use, and only on those", () => {
+    const row = (accountId: string, signIn?: object, more: object = {}) => ({
+      accountId,
+      name: accountId,
+      details: {
+        kind: "website",
+        sites: ["https://hours.example.test"],
+        username: "dana@example.test",
+        profileId: accountId === "acc_hours0001" ? "work" : "home",
+      },
+      controls: { access: "allowed", scope: { type: "all-projects" } },
+      ...(signIn ? { signIn } : {}),
+      ...more,
+    });
+    const seen = (at: string, by = "look") => ({ state: "signed-in", at, by });
+    const LATER = "2026-11-26T12:00:00.000Z";
+    const woken = (waits: Partial<TaskPin>, ...accounts: object[]) =>
+      resumablePins([{ ...pin("task:hours"), ...waits }], { accounts } as never).map(
+        ({ at }) => at,
+      );
+    const other = row("acc_other0001", seen(LATER));
+    expect(woken({ anyWay: true }, row("acc_hours0001"), other)).toEqual([LATER]);
+    expect(woken({}, row("acc_hours0001"), other)).toEqual([]);
+    expect(woken({ anyWay: true, replayedFor: LATER }, row("acc_hours0001"), other)).toEqual([]);
+    expect(woken({ anyWay: true, waitingFor: "identity" }, row("acc_hours0001"), other)).toEqual(
+      [],
+    );
+    // One it may not use wakes nothing: the run would only wait again.
+    const asks = { controls: { access: "ask", scope: { type: "all-projects" } } };
+    expect(
+      woken({ anyWay: true }, row("acc_hours0001"), row("acc_other0001", seen(LATER), asks)),
+    ).toEqual([]);
+  });
 });
 
 describe("taskResumeLayer", () => {

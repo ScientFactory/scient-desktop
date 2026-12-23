@@ -1,5 +1,4 @@
 import {
-  AccountsError,
   PROFILE_IMPORT_CAUSE_COPY,
   INCOGNITO_BROWSER_PROFILE_ID,
   type AccountId,
@@ -30,10 +29,7 @@ import { UNDO_FOR_MS } from "../removedAccounts.ts";
 import { accountSessionScope } from "./scope.ts";
 import { sourceName } from "../browserSources.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
-import { pinBinds } from "../taskPinRules.ts";
-import { pinFor } from "../taskPins.ts";
-import type { TaskPin } from "../AccountPersistence.ts";
-import { ScheduledTaskService } from "../../../scheduledTasks/ScheduledTaskService.ts";
+import { pinTask } from "../pinTask.ts";
 import type { ScientAccountsToolkit } from "./tools.ts";
 
 type Tools = (typeof ScientAccountsToolkit)["tools"];
@@ -132,61 +128,15 @@ export const manageAccount = Effect.fn("AccountsAgent.manage")(function* <E, R>(
     const scheduledTaskId = input.scheduledTaskId;
     if (scheduledTaskId === undefined)
       return yield* fail("invalid-input", "Pass the scheduledTaskId from schedule_task.");
-    // The task is checked where it lives: this project's, and not run by a webhook, whose
-    // deliveries can't be replayed once a signed-out run skipped one.
-    // The task's trigger read and the pin written as one edit, never across a trigger change.
-    return yield* accounts.withTaskEdit(
+    const { environmentId } = yield* AgentInvocationContext;
+    const { message } = yield* pinTask({
       scheduledTaskId,
-      Effect.gen(function* () {
-        const scheduler = yield* Effect.serviceOption(ScheduledTaskService);
-        if (Option.isNone(scheduler))
-          return yield* fail("unavailable", "Scheduled tasks aren't available on this computer.");
-        const task = (yield* scheduler.value.list().pipe(
-          Effect.mapError(
-            () =>
-              new AccountsError({
-                reason: "unavailable",
-                message: "Scheduled tasks couldn't be read.",
-              }),
-          ),
-        )).tasks.find((candidate) => candidate.id === scheduledTaskId);
-        if (task === undefined || task.projectId !== scope.projectId)
-          return yield* fail(
-            "not-found",
-            "Use a scheduledTaskId of this project's from list_scheduled_tasks.",
-          );
-        if (input.action === "pin_task" && task.schedule.type === "webhook")
-          return yield* fail(
-            "invalid-input",
-            "A webhook task can't be pinned: its deliveries can't wait for a sign-in.",
-          );
-        let foreign = false;
-        // Another project's pin is that project's, checked in the same locked write.
-        const unlessForeign = (next: TaskPin | undefined) => (current: TaskPin | undefined) => {
-          foreign = current !== undefined && !pinBinds(current, scope.projectId);
-          return foreign ? current : next;
-        };
-        if (input.action === "unpin_task") {
-          yield* accounts.updateTaskPin(scheduledTaskId, unlessForeign(undefined));
-          if (foreign) return yield* fail("denied", "That task is pinned from another project.");
-          return { message: "Unpinned: the task runs as it did before." };
-        }
-        if (account.details.kind !== "website")
-          return yield* fail("invalid-input", "Pin a task to a website or university sign-in.");
-        const { environmentId } = yield* AgentInvocationContext;
-        const pin = pinFor(scheduledTaskId, account, environmentId, scope.projectId);
-        if (pin === undefined)
-          return yield* fail(
-            "invalid-input",
-            `${account.name} has no username yet, so its identity can't be checked. Check it first.`,
-          );
-        yield* accounts.updateTaskPin(scheduledTaskId, unlessForeign(pin));
-        if (foreign) return yield* fail("denied", "That task is pinned from another project.");
-        return {
-          message: `Pinned: each run uses only ${account.name}, in its profile on this computer, and checks it first.`,
-        };
-      }),
-    );
+      account: input.action === "pin_task" ? account : undefined,
+      environmentId,
+      only: input.only === true,
+      by: { projectId: scope.projectId },
+    });
+    return { message };
   }
   if (input.action === "activity") {
     const target = { type: "account" as const, accountId: account.accountId };

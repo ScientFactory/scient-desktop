@@ -1,0 +1,289 @@
+import type {
+  AccountSet,
+  AccountSummary,
+  AccountWayRef,
+  ConnectorSummary,
+} from "@t3tools/contracts";
+
+import { loginSiteKey, loginTenant, loginUserKey } from "./scientLoginIdentity.ts";
+import { siteHost, siteOf, siteUnder } from "./scientSiteMatch.ts";
+
+/**
+ * Which ways in (saved sign-ins, sessions, keys, connectors) are one account at its service.
+ * `accountServices` puts them together to look at, guesses included; only `confirmedWays` may be
+ * acted on.
+ */
+
+/** A connector, as far as whose it is goes. */
+export type IdentityConnector = Pick<
+  ConnectorSummary,
+  "connectorId" | "displayName" | "accountLabel" | "url" | "auth" | "authRevision" | "enabled"
+> & {
+  readonly local?:
+    | {
+        readonly signIn?:
+          | { readonly site: string; readonly accountId?: string | undefined }
+          | undefined;
+        readonly setup: ReadonlyArray<{ readonly field: { readonly sensitive: boolean } }>;
+      }
+    | undefined;
+};
+
+type IdentityRow = Pick<AccountSummary, "accountId" | "name" | "details">;
+
+export const wayKey = (way: AccountWayRef): string =>
+  way.type === "account" ? `account:${way.accountId}` : `connector:${way.connectorId}`;
+
+/** Domains of one service whose addresses share no registrable domain. */
+const ALSO: ReadonlyArray<readonly [domain: string, service: string]> = [
+  ["googleapis.com", "google.com"],
+  ["gmail.com", "google.com"],
+  ["youtube.com", "google.com"],
+  ["live.com", "microsoft.com"],
+  ["microsoftonline.com", "microsoft.com"],
+  ["office.com", "microsoft.com"],
+  ["microsoft365.com", "microsoft.com"],
+  ["outlook.com", "microsoft.com"],
+  ["icloud.com", "apple.com"],
+  ["notion.so", "notion.com"],
+];
+
+/** The service a site belongs to: its registrable domain, such as `huji.ac.il`. */
+export function serviceOf(site: string): string {
+  return ALSO.find(([domain]) => siteUnder(site, domain))?.[1] ?? siteOf(siteHost(site));
+}
+
+const queryOf = (url: string | undefined) => (url && URL.canParse(url) ? new URL(url).search : "");
+
+/** What a row is right now: who it signs in as, and the tenant. `AccountSet` remembers it. */
+export function rowMark({ details }: Pick<IdentityRow, "details">): string {
+  return details.kind === "website"
+    ? JSON.stringify([loginUserKey(details.username), loginTenant(details.loginUrl)])
+    : details.kind;
+}
+
+/** Signed in again, a connector may be anyone's: its grant's own number says so. */
+export const connectorMark = (connector: Pick<IdentityConnector, "authRevision">) =>
+  String(connector.authRevision);
+
+/**
+ * The same sign-in kept twice, in two profiles or two rows: one username, exactly the same sites,
+ * and the same address on them. No username, or a university's own rules: never the same as another.
+ */
+function signInKey({ details }: Pick<IdentityRow, "details">): string | undefined {
+  if (details.kind !== "website" || details.institution || details.proxyUrl) return undefined;
+  const username = loginUserKey(details.username?.trim());
+  const sites = details.sites.map(loginSiteKey);
+  if (username === "" || sites.length === 0 || sites.includes(undefined)) return undefined;
+  return JSON.stringify([
+    username,
+    loginTenant(details.loginUrl),
+    queryOf(details.loginUrl),
+    [...new Set(sites)].sort(),
+  ]);
+}
+
+/** The one saved row a connector acts as: its key, or the sign-in it uses and nothing else. */
+export function connectorRow(connector: IdentityConnector): string | undefined {
+  if (connector.auth.type === "credential") return connector.auth.accountId;
+  return connector.auth.type === "none" &&
+    !connector.local?.setup.some(({ field }) => field.sensitive)
+    ? connector.local?.signIn?.accountId
+    : undefined;
+}
+
+export interface IdentityInput {
+  readonly accounts: ReadonlyArray<IdentityRow>;
+  readonly connectors?: ReadonlyArray<IdentityConnector> | undefined;
+  readonly sets?: ReadonlyArray<AccountSet> | undefined;
+}
+
+/** What the person said, by way: the first set naming it, and whether it still is what it was. */
+function sorting({ accounts, connectors, sets }: IdentityInput) {
+  const marks = new Map<string, string>([
+    ...accounts.map((row) => [`account:${row.accountId}`, rowMark(row)] as const),
+    ...(connectors ?? []).map(
+      (connector) => [`connector:${connector.connectorId}`, connectorMark(connector)] as const,
+    ),
+  ]);
+  const saidOf = new Map<string, { readonly set: AccountSet; readonly current: boolean }>();
+  for (const set of sets ?? [])
+    for (const { way, as } of set.ways) {
+      const key = wayKey(way);
+      if (marks.has(key) && !saidOf.has(key))
+        saidOf.set(key, { set, current: marks.get(key) === as });
+    }
+  return saidOf;
+}
+
+/**
+ * The ways certainly into the same account as one, itself first: the same sign-in kept again, a
+ * connector that acts as one of those rows, and what the person put together and hasn't changed
+ * since. What the person set apart is never added.
+ */
+export function confirmedWays(input: IdentityInput): (way: AccountWayRef) => AccountWayRef[] {
+  const saidOf = sorting(input);
+  const keyOf = new Map<string, string>();
+  const rowsBy = new Map<string, AccountWayRef[]>();
+  for (const row of input.accounts) {
+    const key = signInKey(row);
+    if (key === undefined) continue;
+    const way: AccountWayRef = { type: "account", accountId: row.accountId };
+    keyOf.set(wayKey(way), key);
+    if (!saidOf.has(wayKey(way))) rowsBy.set(key, [...(rowsBy.get(key) ?? []), way]);
+  }
+  const connectorsBy = new Map<string, AccountWayRef[]>();
+  const rowOf = new Map<string, AccountWayRef>();
+  const ids = new Map(input.accounts.map(({ accountId }) => [accountId as string, accountId]));
+  for (const connector of input.connectors ?? []) {
+    const accountId = ids.get(connectorRow(connector) ?? "");
+    const way: AccountWayRef = { type: "connector", connectorId: connector.connectorId };
+    if (accountId === undefined || saidOf.has(wayKey(way))) continue;
+    const row: AccountWayRef = { type: "account", accountId };
+    rowOf.set(wayKey(way), row);
+    connectorsBy.set(wayKey(row), [...(connectorsBy.get(wayKey(row)) ?? []), way]);
+  }
+  return (way) => {
+    const found = new Map<string, AccountWayRef>();
+    const add = (more: ReadonlyArray<AccountWayRef>) => {
+      for (const each of more) found.set(wayKey(each), each);
+    };
+    add([way]);
+    // A connector the person didn't sort is whoever its row is.
+    const start = rowOf.get(wayKey(way)) ?? way;
+    add([start]);
+    const said = saidOf.get(wayKey(start));
+    if (said?.current)
+      add(
+        said.set.ways
+          .map((member) => member.way)
+          .filter((member) => {
+            const own = saidOf.get(wayKey(member));
+            return own?.set === said.set && own.current;
+          }),
+      );
+    // One set apart is only its own.
+    if (said?.set.ways.length !== 1)
+      for (const key of Array.from(found.keys())) add(rowsBy.get(keyOf.get(key) ?? "") ?? []);
+    for (const key of Array.from(found.keys())) add(connectorsBy.get(key) ?? []);
+    return [...found.values()];
+  };
+}
+
+export interface ServiceAccount {
+  /** Stable while its ways are: the first way's key. */
+  readonly id: string;
+  readonly username?: string;
+  readonly ways: ReadonlyArray<AccountWayRef>;
+}
+
+export interface AccountService {
+  /** `huji.ac.il`; a key or login with no site has its own name. */
+  readonly service: string;
+  readonly accounts: ReadonlyArray<ServiceAccount>;
+}
+
+interface Way {
+  readonly key: string;
+  readonly ref: AccountWayRef;
+  readonly service: string;
+  readonly username: string | undefined;
+  /** The way it is only another form of. */
+  readonly under: string | undefined;
+}
+
+function rowWay(row: IdentityRow): Way {
+  const { details } = row;
+  const site = "sites" in details ? details.sites[0] : undefined;
+  return {
+    key: `account:${row.accountId}`,
+    ref: { type: "account", accountId: row.accountId },
+    service:
+      site !== undefined ? serviceOf(site) : details.kind === "database" ? details.host : row.name,
+    username: details.kind === "website" ? details.username?.trim() || undefined : undefined,
+    under: undefined,
+  };
+}
+
+function connectorWay(connector: IdentityConnector): Way {
+  const { auth } = connector;
+  const site =
+    connector.local?.signIn?.site ??
+    (auth.type === "source-control" ? auth.host : connector.local ? undefined : connector.url);
+  const row = connectorRow(connector);
+  return {
+    key: `connector:${connector.connectorId}`,
+    ref: { type: "connector", connectorId: connector.connectorId },
+    service:
+      site === undefined
+        ? connector.displayName
+        : serviceOf(URL.canParse(site) ? new URL(site).hostname : site),
+    username: auth.type === "source-control" ? auth.account : undefined,
+    under: row === undefined ? undefined : `account:${row}`,
+  };
+}
+
+/**
+ * Every way in, by service and account, to look at: what the person sorted first, then ways of one
+ * service with one username, and a connector beside the row it acts as. A way that says no name is
+ * an account of its own.
+ */
+export function accountServices(input: IdentityInput): AccountService[] {
+  const saidOf = sorting(input);
+  const ways = [...input.accounts.map(rowWay), ...(input.connectors ?? []).map(connectorWay)];
+  const nameKey = (way: Way) =>
+    way.username === undefined
+      ? undefined
+      : JSON.stringify([way.service, loginUserKey(way.username)]);
+  const groups: Way[][] = [];
+  const groupOf = new Map<string, Way[]>();
+  const named = new Map<string, Way[]>();
+  const bySet = new Map<AccountSet, Way[]>();
+  const put = (way: Way, group: Way[] | undefined) => {
+    const target = group ?? [];
+    if (!group) groups.push(target);
+    target.push(way);
+    groupOf.set(way.key, target);
+    return target;
+  };
+  for (const way of ways) {
+    const said = saidOf.get(way.key);
+    if (!said) continue;
+    bySet.set(said.set, put(way, bySet.get(said.set)));
+  }
+  // A row like one the person sorted with others is that account's too; one set apart takes none.
+  for (const [set, group] of bySet)
+    if (set.ways.length > 1)
+      for (const way of group) {
+        const key = nameKey(way);
+        if (key !== undefined && !named.has(key)) named.set(key, group);
+      }
+  const free = ways.filter((way) => !saidOf.has(way.key));
+  for (const way of free.filter(({ under }) => under === undefined)) {
+    const key = nameKey(way);
+    const group = put(way, key === undefined ? undefined : named.get(key));
+    if (key !== undefined) named.set(key, group);
+  }
+  for (const way of free.filter(({ under }) => under !== undefined))
+    put(way, groupOf.get(way.under!));
+  const services = new Map<string, ServiceAccount[]>();
+  for (const group of groups) {
+    // A connector can live at an address of its own; the saved sign-in says whose service it is.
+    const lead = group.find(({ username }) => username !== undefined) ?? group[0]!;
+    const username = lead.username;
+    services.set(lead.service, [
+      ...(services.get(lead.service) ?? []),
+      { id: lead.key, ...(username ? { username } : {}), ways: group.map(({ ref }) => ref) },
+    ]);
+  }
+  return [...services]
+    .map(([service, accounts]) => ({
+      service,
+      accounts: [...accounts].sort(
+        (a, b) =>
+          Number(a.username === undefined) - Number(b.username === undefined) ||
+          (a.username ?? "").localeCompare(b.username ?? ""),
+      ),
+    }))
+    .sort((a, b) => a.service.localeCompare(b.service));
+}

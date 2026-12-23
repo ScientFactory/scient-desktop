@@ -17,6 +17,7 @@
     "./scientAccountSecretRequest": "./src/scientAccountSecretRequest.ts",
     "./scientAccountAuthorization": "./src/scientAccountAuthorization.ts",
     "./scientAccountSignIn": "./src/scientAccountSignIn.ts",
+    "./scientAccountIdentity": "./src/scientAccountIdentity.ts",
     "./scientLoginIdentity": "./src/scientLoginIdentity.ts",
     "./scientLoginFields": "./src/scientLoginFields.ts",
     "./scientAuthenticatorExport": "./src/scientAuthenticatorExport.ts",

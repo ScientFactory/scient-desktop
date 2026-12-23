@@ -132,6 +132,7 @@ it.effect("an app's own Accounts request opens the store only with someone at a 
       observeRpcStream: (_method, stream) => stream,
       check: unused,
       linkKey: unused,
+      pinTask: unused,
       restoreKeptKeys: unused,
       paperForSource: unused,
       plainKeys: { find: unused, keep: unused },

@@ -27,10 +27,12 @@ import {
   type AccountPlainKey,
   type AccountPlainKeyInput,
   type AccountsCheckInput,
+  type AccountsPinTaskInput,
   type EnvironmentId,
   type BrowserProfileId,
   ThreadId,
 } from "@t3tools/contracts";
+import { pinTask } from "./pinTask.ts";
 import { Clock, Effect, FileSystem, Option, Path, Redacted, Schema, Stream } from "effect";
 import { PreviewManager } from "../../preview/Manager.ts";
 import { isGoogleSessionRow } from "./AccountDecisions.ts";
@@ -166,6 +168,7 @@ export const makeAccountsRpcHandlers = ({
   paperForSource,
   papers,
   pageSealKey,
+  pinTask,
   plainKeys,
   restoreKeptKeys,
   speechConsumers,
@@ -193,6 +196,8 @@ export const makeAccountsRpcHandlers = ({
     { checked: number; skipped?: number; alreadyRunning?: boolean },
     AccountsError
   >;
+  /** Sets or clears the account a scheduled task runs as. */
+  readonly pinTask: (input: AccountsPinTaskInput) => Effect.Effect<object, AccountsError>;
   readonly linkKey: (input: AccountLinkKeyInput) => Effect.Effect<void, AccountsError>;
   readonly restoreKeptKeys: (
     input: AccountRestoreKeptKeysInput,
@@ -591,6 +596,10 @@ export const makeAccountsRpcHandlers = ({
         WS_METHODS.accountsSetRenewAutomatically,
         accounts.setRenewAutomatically(input.enabled),
       ),
+    [WS_METHODS.accountsSort]: (input) =>
+      observeEmpty(WS_METHODS.accountsSort, accounts.sort(input)),
+    [WS_METHODS.accountsPinTask]: (input) =>
+      observeEmpty(WS_METHODS.accountsPinTask, pinTask(input)),
     [WS_METHODS.accountsProfileUpdate]: (input) =>
       observeEmpty(WS_METHODS.accountsProfileUpdate, accounts.updateProfile(input)),
     [WS_METHODS.accountsProfileRemove]: (input) =>
@@ -937,6 +946,25 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
           Effect.map(({ verified: _, restored: _restored, ...result }) => result),
         ),
       ),
+    pinTask: Effect.fn("AccountsRpc.pinTask")(
+      function* ({ scheduledTaskId, accountId, only }: AccountsPinTaskInput) {
+        const { accounts: rows } = yield* accounts.snapshot;
+        const account =
+          accountId === null ? undefined : rows.find((row) => row.accountId === accountId);
+        if (accountId !== null && account === undefined)
+          return yield* new AccountsError({
+            reason: "not-found",
+            message: "This account no longer exists.",
+          });
+        return yield* pinTask({
+          scheduledTaskId,
+          account,
+          environmentId: yield* environment.getEnvironmentId,
+          only: only === true,
+        });
+      },
+      Effect.provideService(AccountsService, accounts),
+    ),
     paperForSource: (input: AccountPaperForSourceInput) =>
       run((environmentId) =>
         getPaperForSource(input, environmentId).pipe(
@@ -1029,6 +1057,7 @@ export const accountsForRpc = Effect.serviceOption(AccountsService).pipe(
         moveVaultToKeychain: unavailable(),
         setAgentAccess: unavailable,
         setRenewAutomatically: unavailable,
+        sort: unavailable,
         renewAutomatically: Effect.succeed(false),
         updateProfile: unavailable,
         removeProfile: unavailable,

@@ -6106,6 +6106,7 @@ export const layerWsRpc = (
               observeRpcEffect,
               observeRpcStream,
               check: accountUserRuns.check,
+              pinTask: accountUserRuns.pinTask,
               tabShows: accountUserRuns.tabShows,
               paperForSource: accountUserRuns.paperForSource,
               papers: accountUserRuns.papers,

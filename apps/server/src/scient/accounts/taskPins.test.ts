@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { AccountSummary, ProjectId } from "@t3tools/contracts";
+import { type IdentityConnector, rowMark } from "@t3tools/shared/scientAccountIdentity";
 
+import { connectorIsSomeoneElse } from "./taskPinRules.ts";
 import { AWAITS_PERSON, lookClass, pinCheckFields, pinFor, pinVerdict } from "./taskPins.ts";
 
 const PROJECT = "project-a" as ProjectId;
@@ -111,5 +113,46 @@ describe("pinCheckFields", () => {
     ],
   ] as const)("reads %o (run goes: %s) as %o", (check, runProceeds, expected) => {
     expect(pinCheckFields(check, runProceeds)).toEqual({ ...expected, runProceeds });
+  });
+});
+
+describe("connectorIsSomeoneElse", () => {
+  const drive = {
+    connectorId: "con_drive0001",
+    displayName: "Drive",
+    url: "https://mcp.example.org",
+    auth: { type: "oauth", usesOwnClient: false },
+    authRevision: 3,
+    enabled: true,
+  } as unknown as IdentityConnector;
+  const noa = row({ accountId: "acc_noa000001" }, { username: "noa@example.test" });
+  const elsewhere = row(
+    { accountId: "acc_else00001" },
+    { username: "noa@other.test", sites: ["other.test"] },
+  );
+  const refused = (account: AccountSummary | undefined, authRevision = 3) =>
+    connectorIsSomeoneElse(
+      pin,
+      {
+        accounts: [row(), noa, elsewhere],
+        accountSets: account && [
+          {
+            ways: [
+              { way: { type: "account", accountId: account.accountId }, as: rowMark(account) },
+              { way: { type: "connector", connectorId: drive.connectorId }, as: "3" },
+            ],
+          },
+        ],
+      },
+      { ...drive, authRevision },
+    );
+
+  it("refuses only what the person said is another account of that service, as it is now", () => {
+    expect(refused(undefined)).toBe(false);
+    expect(refused(row())).toBe(false);
+    expect(refused(noa)).toBe(true);
+    // Another service's account says nothing of this one; signed in again, it may be anyone's.
+    expect(refused(elsewhere)).toBe(false);
+    expect(refused(noa, 4)).toBe(false);
   });
 });

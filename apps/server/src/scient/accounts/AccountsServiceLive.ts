@@ -48,6 +48,7 @@ import {
   type AccountsSnapshot,
   type AccountSummary,
   type AccountChange,
+  type AccountSet,
   type AccountSetControlsInput,
   isCustomModelAccountOrigin,
   isSpeechAccountOrigin,
@@ -123,12 +124,16 @@ import { onSignOutSites, signedOutOfSite, withoutSignOuts, withSignOut } from ".
 import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
+  pinInUse,
   pinRefusal,
   taskPinIn,
   readTaskPins,
+  shownTaskPins,
   UNKNOWN_RUN,
   UNKNOWN_RUN_REFUSAL,
   UNREADABLE_PIN,
+  WAY_GONE,
+  withPinsMoved,
 } from "./taskPinRules.ts";
 import { clientProfile, issueJar, issueUnit, withSendLog, withShared } from "./sendLog.ts";
 import { capturedCredentialAnalytics, keyCredential } from "./accountCredentialAnalytics.ts";
@@ -229,6 +234,7 @@ import {
   sameLoginKey,
   type LoginKey,
 } from "@t3tools/shared/scientLoginIdentity";
+import { wayKey } from "@t3tools/shared/scientAccountIdentity";
 import type { CustomModelAccountResolver } from "../../customModels.ts";
 
 const missing = () => fail("not-found", "The account no longer exists.");
@@ -1323,6 +1329,8 @@ export const layer = Layer.effect(
             : clientProfile(profile),
         ),
         ...(state.profileChoices ? { profileChoices: state.profileChoices } : {}),
+        ...(state.accountSets?.length ? { accountSets: state.accountSets } : {}),
+        ...(state.taskPins?.length ? { taskPins: shownTaskPins(state.taskPins) } : {}),
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
         signInFactors: factorsNow(),
@@ -1688,7 +1696,9 @@ export const layer = Layer.effect(
       const revised = withRevisions(
         state,
         withNeedsYouSettled(
-          withCurrentRefusals(withRemovedInUse(withUnreadableReleased(state, historied))),
+          withCurrentRefusals(
+            withRemovedInUse(withUnreadableReleased(state, withPinsMoved(state, historied))),
+          ),
         ),
       );
       // An escrow whose row is gone goes, unless its token is held for a record that didn't read
@@ -1910,13 +1920,15 @@ export const layer = Layer.effect(
         const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
         return row !== undefined && row.details.kind !== "website" ? undefined : UNREADABLE_PIN;
       }
-      return pin === undefined || !pinBinds(pin, scope.projectId)
-        ? undefined
-        : pinRefusal(
-            pin,
-            target,
-            target.type === "account" ? findAccount(target.accountId)?.summary : undefined,
-          );
+      if (pin === undefined || !pinBinds(pin, scope.projectId)) return undefined;
+      const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
+      const inUse = pinInUse(pin, {
+        accounts: pin.using ? state.accounts.map(({ summary }) => summary) : [],
+        accountSets: state.accountSets,
+      });
+      if (inUse === undefined)
+        return row !== undefined && row.details.kind !== "website" ? undefined : WAY_GONE;
+      return pinRefusal(inUse, target, row);
     };
     /** `authorizeUse`'s check, for a caller already holding the lock. */
     const useRefusal = (
@@ -2083,6 +2095,7 @@ export const layer = Layer.effect(
           yield* Deferred.succeed(answer, "deny");
       }
     });
+    const namedWays = (set: AccountSet) => set.ways.map(({ way }) => way);
     /** The person's controls write; an agent's goes through `agentControls` first. */
     const applyControls = Effect.fn("AccountsService.applyControls")(function* (
       input: AccountSetControlsInput,
@@ -2105,7 +2118,9 @@ export const layer = Layer.effect(
         return yield* fail("conflict", "This copy changed. Review it and try again.");
       const next = {
         ...controls,
-        ...(input.access ? { access: input.access, allowedProjects: [] } : {}),
+        ...(input.access
+          ? { access: input.access, allowedProjects: input.allowedProjects ?? [] }
+          : {}),
         ...(input.scope ? { scope: input.scope } : {}),
       };
       if (input.target.type === "account") {
@@ -6122,6 +6137,25 @@ export const layer = Layer.effect(
           Effect.suspend(() => {
             const { renewAutomatically: _previous, ...rest } = state;
             return commit(enabled ? rest : { ...rest, renewAutomatically: false });
+          }),
+        ),
+      ),
+      sort: Effect.fn("AccountsService.sort")(({ ways, sets }) =>
+        locked(
+          Effect.suspend(() => {
+            const taken = new Set([...ways, ...sets.flatMap(namedWays)].map(wayKey));
+            const { accountSets = [], ...rest } = state;
+            const kept = accountSets.flatMap((set) => {
+              const left = set.ways.filter(({ way }) => !taken.has(wayKey(way)));
+              // One way left of several says nothing about it; one set apart alone does.
+              return left.length === set.ways.length
+                ? [set]
+                : left.length > 1
+                  ? [{ ways: left }]
+                  : [];
+            });
+            const next = [...kept, ...sets];
+            return commit(next.length === 0 ? rest : { ...rest, accountSets: next });
           }),
         ),
       ),

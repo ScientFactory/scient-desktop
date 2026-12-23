@@ -3,7 +3,7 @@
  * session, delivery to that credential, and a still-live connected/enabled/project grant before
  * forwarding.
  */
-import { ConnectorId } from "@t3tools/contracts";
+import { ConnectorId, type ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -16,7 +16,8 @@ import { CONNECTOR_FORWARDED_REQUEST_HEADERS, ConnectorRuntime } from "../Extens
 import { CONNECTOR_MAX_REQUEST_BYTES } from "./ConnectorOutbound.ts";
 import { connectorUnavailableResponse } from "./ConnectorRuntime.ts";
 import { deriveAccountSessionScope } from "../../accounts/agent/scope.ts";
-import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
+import { AccountsService } from "../../accounts/AccountsService.ts";
+import { connectorIsSomeoneElse, pinBinds, UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
 
 const CONNECTOR_PROXY_ROUTE_PREFIX = "/mcp/connectors";
 
@@ -55,6 +56,26 @@ const readBoundedBody = Effect.fn("ConnectorProxyRoute.readBoundedBody")(functio
   );
   return Buffer.concat(chunks);
 });
+
+const SOMEONE_ELSE =
+  "This connected service is signed in to another account than the one this scheduled task runs as.";
+
+/** The person said this connector is another account than the one the task runs as. */
+const actsAsSomeoneElse = Effect.fn("ConnectorProxyRoute.actsAsSomeoneElse")(
+  function* (connectorId: ConnectorId, scheduledTaskId: string, projectId: ProjectId) {
+    const accounts = yield* Effect.serviceOption(AccountsService);
+    if (Option.isNone(accounts)) return false;
+    const pin = yield* accounts.value.taskPinOf(scheduledTaskId);
+    if (pin === undefined || pin === "unreadable" || !pinBinds(pin, projectId)) return false;
+    const snapshot = yield* accounts.value.snapshot;
+    if (!snapshot.accountSets?.length) return false;
+    const connector = (yield* (yield* ConnectorRuntime).listStored()).connectors.find(
+      (item) => item.connectorId === connectorId,
+    );
+    return connector !== undefined && connectorIsSomeoneElse(pin, snapshot, connector);
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 const handler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -152,6 +173,11 @@ const handler = Effect.gen(function* () {
         records.value.messages,
       ).scheduledTaskId
     : UNKNOWN_RUN;
+  if (
+    scheduledTaskId !== undefined &&
+    (yield* actsAsSomeoneElse(connectorId, scheduledTaskId, thread.projectId))
+  )
+    return toServerResponse(connectorUnavailableResponse({ method, body }, SOMEONE_ELSE));
   yield* registry.touch(scope.thread.threadId);
   const response = yield* runtime.forward({
     connectorId,

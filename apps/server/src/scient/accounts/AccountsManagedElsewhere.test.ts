@@ -385,6 +385,7 @@ it.effect(
         observeRpcStream: (_method, stream) => stream,
         check: () => Effect.die("unused"),
         linkKey: () => Effect.die("unused"),
+        pinTask: () => Effect.die("unused"),
         restoreKeptKeys: () => Effect.die("unused"),
         paperForSource: () => Effect.die("unused"),
         plainKeys: {

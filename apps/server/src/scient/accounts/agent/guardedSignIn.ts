@@ -76,7 +76,7 @@ import {
 } from "../AccountsService.ts";
 import { AccountCookies, pinnedSessionDigests } from "./cookies.ts";
 import { checkAddress, checkAccountNow } from "../checkAccounts.ts";
-import { pinBinds } from "../taskPinRules.ts";
+import { otherWays, pinBinds } from "../taskPinRules.ts";
 import {
   MANAGED_DEVICE_MESSAGE,
   MANAGED_DEVICE_STEP,
@@ -1003,7 +1003,15 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
   let visible = caller.kind !== "person" || !caller.onInteraction;
   /** The attempt tab's profile, as the engine opened it. */
   let tabProfile: string | undefined;
-  // Only for a login already pinned by the user. A changed session can never reuse this evidence.
+  // Only for a login already pinned by the user, or another way its task may use. A changed session
+  // can never reuse this evidence.
+  const pinnedRow = Effect.fnUntraced(function* ({ accountId }: AccountSummary) {
+    const pins = yield* accounts.taskPins;
+    if (pins.some((pin) => pin.accountId === accountId)) return true;
+    if (!pins.some((pin) => pin.anyWay)) return false;
+    const snapshot = yield* accounts.snapshot;
+    return pins.some((pin) => otherWays(pin, snapshot).some((way) => way.accountId === accountId));
+  });
   const pinnedUrl =
     (!resume ||
       (resume.accountId === account.accountId &&
@@ -1011,7 +1019,7 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
     !handOver &&
     account.details.kind === "website" &&
     account.details.username &&
-    (yield* accounts.taskPins).some((pin) => pin.accountId === account.accountId)
+    (yield* pinnedRow(account))
       ? checkAddress(account)
       : undefined;
   let persistentKey: string | undefined;

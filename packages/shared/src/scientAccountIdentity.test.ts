@@ -1,0 +1,237 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  type AccountDetails,
+  AccountId,
+  type AccountSet,
+  type AccountWayRef,
+  ConnectorId,
+} from "@t3tools/contracts";
+
+import {
+  accountServices,
+  confirmedWays,
+  connectorMark,
+  type IdentityConnector,
+  rowMark,
+  serviceOf,
+  wayKey,
+} from "./scientAccountIdentity.ts";
+
+const row = (id: string, details: Partial<Extract<AccountDetails, { kind: "website" }>> = {}) => ({
+  accountId: AccountId.make(`acc_${id.padEnd(8, "0")}`),
+  name: id,
+  details: {
+    kind: "website" as const,
+    sites: ["https://example.com"],
+    username: "dana@example.com",
+    ...details,
+  },
+});
+const key = (id: string, sites = ["api.example.com"]) => ({
+  accountId: AccountId.make(`acc_${id.padEnd(8, "0")}`),
+  name: id,
+  details: {
+    kind: "api-key" as const,
+    sites,
+    auth: { type: "header" as const, name: "Authorization" },
+  } as AccountDetails,
+});
+const connector = (
+  id: string,
+  auth: IdentityConnector["auth"] = { type: "oauth", usesOwnClient: false },
+  more: Partial<IdentityConnector> = {},
+): IdentityConnector => ({
+  connectorId: ConnectorId.make(`con_${id.padEnd(8, "0")}`),
+  displayName: id,
+  url: "https://mcp.example.com/mcp",
+  auth,
+  authRevision: 1,
+  enabled: true,
+  ...more,
+});
+type Row = ReturnType<typeof row> | ReturnType<typeof key>;
+const of = (item: Row | IdentityConnector): AccountWayRef =>
+  "connectorId" in item
+    ? { type: "connector", connectorId: item.connectorId }
+    : { type: "account", accountId: item.accountId };
+const set = (...items: Array<Row | IdentityConnector>): AccountSet => ({
+  ways: items.map((item) => ({
+    way: of(item),
+    as: "connectorId" in item ? connectorMark(item) : rowMark(item),
+  })),
+});
+const names = (ways: ReadonlyArray<AccountWayRef>) =>
+  ways
+    .map((way) =>
+      wayKey(way)
+        .replace(/^\w+:\w+_/u, "")
+        .replace(/0+$/u, ""),
+    )
+    .toSorted();
+
+describe("confirmedWays", () => {
+  const confirmed = (
+    from: Row | IdentityConnector,
+    accounts: ReadonlyArray<Row>,
+    more: { connectors?: IdentityConnector[]; sets?: AccountSet[] } = {},
+  ) => names(confirmedWays({ accounts, ...more })(of(from)));
+
+  it("knows one sign-in kept twice, and nothing short of it", () => {
+    const main = row("main", { profileId: "default" as never });
+    const work = row("work", { profileId: "work" as never, username: "Dana@Example.com" });
+    const others = [
+      row("other", { username: "noa@example.com" }),
+      row("wider", { sites: ["https://example.com", "https://other.example.com"] }),
+      row("tenant", { loginUrl: "https://example.com/acme" }),
+      row("query", { loginUrl: "https://example.com/?org=acme" }),
+      row("session", { username: undefined }),
+      row("campus", { institution: { name: "U", domain: "example.com" } as never }),
+    ];
+    expect(confirmed(main, [main, work, ...others])).toEqual(["main", "work"]);
+    // No name is nobody's: two such rows are never one account.
+    const [a, b] = [row("a", { username: undefined }), row("b", { username: " " })];
+    expect(confirmed(a, [a, b])).toEqual(["a"]);
+  });
+
+  it("never joins two sign-ins through a third that holds both their sites", () => {
+    const a = row("a", { sites: ["https://a.example.com"] });
+    const both = row("both", { sites: ["https://a.example.com", "https://b.example.com"] });
+    const b = row("b", { sites: ["https://b.example.com"] });
+    expect(confirmed(a, [a, both, b])).toEqual(["a"]);
+  });
+
+  it("follows what the person said, until it changes", () => {
+    const site = row("site");
+    const twin = row("twin");
+    const idp = row("idp", { sites: ["https://idp.example.com"] });
+    const drive = connector("drive");
+    const sets = [set(site, idp, drive)];
+    const accounts = [site, twin, idp];
+    expect(confirmed(idp, accounts, { connectors: [drive], sets })).toEqual([
+      "drive",
+      "idp",
+      "site",
+      "twin",
+    ]);
+    // Signed in again, the connector may be anyone's; another username is someone else.
+    const again = { ...drive, authRevision: 2 };
+    expect(confirmed(idp, accounts, { connectors: [again], sets })).not.toContain("drive");
+    expect(confirmed(again, accounts, { connectors: [again], sets })).toEqual(["drive"]);
+    const renamed = { ...site, details: { ...site.details, username: "noa@example.com" } };
+    expect(confirmed(idp, [renamed, twin, idp], { sets })).toEqual(["idp"]);
+  });
+
+  it("keeps apart what the person set apart, even one sign-in", () => {
+    const [a, b, c] = [row("a"), row("b"), row("c")];
+    const sets = [set(b)];
+    expect(confirmed(a, [a, b, c], { sets })).toEqual(["a", "c"]);
+    expect(confirmed(b, [a, b, c], { sets })).toEqual(["b"]);
+  });
+
+  it("takes a connector for the one row it acts as", () => {
+    const token = key("token");
+    const byKey = connector("bykey", {
+      type: "credential",
+      strategy: "bearer",
+      storage: "bound",
+      accountId: token.accountId,
+    });
+    expect(confirmed(byKey, [token], { connectors: [byKey] })).toEqual(["bykey", "token"]);
+    const site = row("site");
+    const local = (sensitive: boolean) =>
+      connector(
+        "local",
+        { type: "none" },
+        {
+          local: {
+            signIn: { site: "https://example.com", accountId: site.accountId },
+            setup: [{ field: { sensitive } }],
+          },
+        },
+      );
+    expect(confirmed(site, [site], { connectors: [local(false)] })).toEqual(["local", "site"]);
+    // It also takes a key, which may be another person's.
+    expect(confirmed(site, [site], { connectors: [local(true)] })).toEqual(["site"]);
+  });
+});
+
+describe("accountServices", () => {
+  it("names one service for the addresses it signs in at", () => {
+    expect(serviceOf("https://idp.cc.huji.ac.il")).toBe("huji.ac.il");
+    expect(serviceOf("drive.googleapis.com")).toBe("google.com");
+    expect(serviceOf("login.microsoftonline.com")).toBe("microsoft.com");
+    expect(serviceOf("localhost")).toBe("localhost");
+  });
+
+  it("puts ways of one service and name together to look at, and says nothing of who they are", () => {
+    const accounts = [
+      row("idp", { sites: ["https://idp.example.com"] }),
+      row("site"),
+      row("noa", { username: "noa@example.com" }),
+      row("session", { username: undefined }),
+      key("token"),
+    ];
+    const uses = connector("uses", {
+      type: "credential",
+      strategy: "bearer",
+      storage: "bound",
+      accountId: accounts[4]!.accountId,
+    });
+    const shown = accountServices({ accounts, connectors: [uses] });
+    expect(shown.map(({ service }) => service)).toEqual(["example.com"]);
+    expect(shown[0]!.accounts.map(({ username, ways }) => [username, names(ways)])).toEqual([
+      ["dana@example.com", ["idp", "site"]],
+      ["noa@example.com", ["noa"]],
+      [undefined, ["session"]],
+      [undefined, ["token", "uses"]],
+    ]);
+  });
+
+  it("shows what the person sorted, and adds a later copy to it", () => {
+    const [a, late] = [row("a"), row("late")];
+    const other = row("other", { username: "noa@example.com" });
+    const drive = connector("drive", undefined, { url: "https://mcp.elsewhere.org" });
+    const input = { accounts: [a, late, other], connectors: [drive], sets: [set(a, drive)] };
+    const [service, ...rest] = accountServices(input);
+    expect(rest).toEqual([]);
+    expect(service!.accounts.map(({ ways }) => names(ways))).toEqual([
+      ["a", "drive", "late"],
+      ["other"],
+    ]);
+    // One set apart is alone, and takes no later copy with it.
+    const apart = accountServices({ accounts: [a, late, other], sets: [set(a)] });
+    expect(apart[0]!.accounts.map(({ ways }) => names(ways))).toEqual([["a"], ["late"], ["other"]]);
+  });
+
+  it("shows every way exactly once, whatever the sorting says", () => {
+    const accounts = Array.from({ length: 60 }, (_, index) =>
+      index % 7 === 0
+        ? key(`key${index}x`)
+        : row(`row${index}x`, {
+            username: index % 5 === 0 ? undefined : `person${index % 4}@example.com`,
+            sites: [`https://${["a", "b", "c"][index % 3]}.example${index % 2}.com`],
+          }),
+    );
+    const connectors = accounts.slice(0, 6).map((item, index) =>
+      connector(`con${index}x`, {
+        type: "credential",
+        strategy: "bearer",
+        storage: "bound",
+        accountId: item.accountId,
+      }),
+    );
+    const sets = [
+      set(accounts[1]!, accounts[2]!, connectors[0]!),
+      // Named twice, and one that is gone: the first set naming a way has it.
+      set(accounts[2]!, accounts[3]!),
+      set(row("gone")),
+      set(accounts[4]!),
+    ];
+    const shown = accountServices({ accounts, connectors, sets })
+      .flatMap((service) => service.accounts)
+      .flatMap((account) => account.ways.map(wayKey));
+    expect(shown.toSorted()).toEqual(
+      [...accounts, ...connectors].map((item) => wayKey(of(item))).toSorted(),
+    );
+  });
+});

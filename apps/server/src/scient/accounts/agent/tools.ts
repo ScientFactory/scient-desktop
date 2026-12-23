@@ -86,6 +86,8 @@ const list = metadata(
           reason: Schema.optional(Schema.String),
           lastWorked: Schema.optional(Schema.String),
           profileId: Schema.optional(Schema.String),
+          /** Other rows certainly into the same account. */
+          sameAccount: Schema.optional(Schema.Array(AccountId)),
           /** Scient won't sign in by itself until the person does or the saved value changes. */
           held: Schema.optional(Schema.Boolean),
           /** A 2FA key is stored; Scient types its codes. */
@@ -773,7 +775,7 @@ const accountManage = metadata(
   Tool.make("scient_account_manage", {
     ...common,
     description:
-      "Manage a saved account, never its value: get (returns its version), activity, edit (name, a website's username, fewer sites, oneSession: a new sign-in there ends the other session, so Scient won't sign in by itself), controls (tighter only), remove (returns undo), undo, check_all (never signs in), save_offer, pin_task/unpin_task (the scheduledTaskId runs only as this sign-in, in its profile, on this computer). Writes take the version from get.",
+      "Manage a saved account, never its value: get (returns its version), activity, edit (name, a website's username, fewer sites, oneSession: a new sign-in there ends the other session, so Scient won't sign in by itself), controls (tighter only), remove (returns undo), undo, check_all (never signs in), save_offer, pin_task/unpin_task (the task runs as this account; only: this sign-in). Writes take the version from get.",
     parameters: Schema.Struct({
       action: Schema.Literals([
         "get",
@@ -789,6 +791,7 @@ const accountManage = metadata(
       ]),
       accountId: Schema.optional(AccountId),
       scheduledTaskId: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+      only: Schema.optional(Schema.Boolean),
       version: Schema.optional(Schema.String),
       name: Schema.optional(AccountSummary.fields.name),
       username: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),

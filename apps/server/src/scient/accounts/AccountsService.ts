@@ -178,6 +178,7 @@ import type {
   AccountPendingInput,
   AccountPendingResult,
   AccountSetControlsInput,
+  AccountsSortInput,
   AccountsExternalIdentitiesResult,
   AccountsSnapshot,
   AccountStoresStatus,
@@ -570,6 +571,8 @@ export interface AccountsServiceShape {
   readonly setAgentAccess: (enabled: boolean) => Effect.Effect<void, AccountsError>;
   /** "Renew sign-ins automatically": off, renewal only looks. */
   readonly setRenewAutomatically: (enabled: boolean) => Effect.Effect<void, AccountsError>;
+  /** What the person says about which ways in are one account (`scientAccountIdentity`). */
+  readonly sort: (input: AccountsSortInput) => Effect.Effect<void, AccountsError>;
   readonly renewAutomatically: Effect.Effect<boolean>;
   readonly updateProfile: (
     input: BrowserProfileRecordUpdateInput,

@@ -1,15 +1,24 @@
 /** What a task pin allows, read wherever an account is used: the scheduler and Accounts alike. */
 import {
   DEFAULT_BROWSER_PROFILE_ID,
+  type AccountSet,
   type AccountSummary,
   type AccountTarget,
+  type AccountTaskPin,
   type ProjectId,
 } from "@t3tools/contracts";
-import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import {
+  confirmedWays,
+  serviceOf,
+  type IdentityConnector,
+} from "@t3tools/shared/scientAccountIdentity";
+import { loginSiteKey, loginTenant, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import { siteUnder } from "@t3tools/shared/scientSiteMatch";
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { inScope } from "./AccountDecisions.ts";
 import { TaskPin } from "./AccountPersistence.ts";
 
 export const profileOf = (account: AccountSummary) =>
@@ -18,6 +27,35 @@ export const profileOf = (account: AccountSummary) =>
 
 export const usernameOf = (account: AccountSummary) =>
   account.details.kind === "website" ? account.details.username : undefined;
+
+/** The address a row signs in at, once it has one: another tenant there is another account. */
+export const tenantOf = (account: AccountSummary) =>
+  account.details.kind === "website" && account.details.loginUrl !== undefined
+    ? loginTenant(account.details.loginUrl)
+    : undefined;
+
+/** The one sign-in a pin or its `using` names, as `row` is now. */
+export const pinnedAs = (row: AccountSummary) => {
+  const tenant = tenantOf(row);
+  return {
+    accountId: row.accountId,
+    profileId: profileOf(row),
+    username: usernameOf(row) ?? "",
+    ...(tenant === undefined ? {} : { tenant }),
+  };
+};
+
+/** Whether `row` still is the sign-in `pin` names; a pin made before tenants were kept names none. */
+export const stillPinned = (
+  pin: Pick<TaskPin, "accountId" | "profileId" | "username" | "tenant">,
+  row: AccountSummary | undefined,
+): row is AccountSummary =>
+  row !== undefined &&
+  row.details.kind === "website" &&
+  row.accountId === pin.accountId &&
+  profileOf(row) === pin.profileId &&
+  loginUserKey(pin.username) === loginUserKey(usernameOf(row)) &&
+  (pin.tenant === undefined || pin.tenant === loginTenant(row.details.loginUrl));
 
 /** A pin only binds the tasks of the project that made it. */
 export const pinBinds = (pin: TaskPin, projectId: ProjectId | undefined) =>
@@ -29,7 +67,139 @@ export const samePin = (a: TaskPin, b: TaskPin) =>
   a.profileId === b.profileId &&
   a.environmentId === b.environmentId &&
   a.username === b.username &&
-  a.projectId === b.projectId;
+  a.projectId === b.projectId &&
+  a.tenant === b.tenant &&
+  a.anyWay === b.anyWay;
+
+/** The saved rows, and what the person said about them, that a pin's other ways are read from. */
+export interface PinnedAmong {
+  readonly accounts: ReadonlyArray<AccountSummary>;
+  readonly accountSets?: ReadonlyArray<AccountSet> | undefined;
+}
+
+/** Whether `row` opens every site `chosen` does, at the same address where both name one. */
+const opensAll = (chosen: AccountSummary, row: AccountSummary) => {
+  if (chosen.details.kind !== "website" || row.details.kind !== "website") return false;
+  const { sites, loginUrl } = row.details;
+  const [here, there] = [chosen.details.loginUrl, loginUrl];
+  return (
+    chosen.details.sites.every((site) =>
+      sites.some(
+        (own) =>
+          loginSiteKey(own) === loginSiteKey(site) ||
+          (!own.includes("://") && siteUnder(site, own)),
+      ),
+    ) &&
+    (here === undefined ||
+      there === undefined ||
+      loginSiteKey(here) !== loginSiteKey(there) ||
+      loginTenant(here) === loginTenant(there))
+  );
+};
+
+/**
+ * The other sign-ins a run of `pin` may use when its chosen one doesn't work: confirmed the same
+ * account, opening the same sites, and allowed without asking. None once the chosen one changed.
+ */
+export function otherWays(
+  pin: TaskPin,
+  { accounts, accountSets }: PinnedAmong,
+): ReadonlyArray<AccountSummary> {
+  if (!pin.anyWay) return [];
+  const chosen = accounts.find((row) => row.accountId === pin.accountId);
+  if (!stillPinned(pin, chosen)) return [];
+  const confirmed = new Set(
+    confirmedWays({ accounts, sets: accountSets })({
+      type: "account",
+      accountId: pin.accountId,
+    }).flatMap((way) => (way.type === "account" ? [way.accountId] : [])),
+  );
+  return accounts.filter(
+    (row) =>
+      row !== chosen &&
+      confirmed.has(row.accountId) &&
+      row.details.kind === "website" &&
+      !row.details.institution &&
+      !row.details.proxyUrl &&
+      Boolean(usernameOf(row)) &&
+      row.controls.access === "allowed" &&
+      (pin.projectId === undefined || inScope(row.controls.scope, pin.projectId as ProjectId)) &&
+      opensAll(chosen, row),
+  );
+}
+
+/**
+ * Whether the person put this connector, as it is signed in now, with someone else at the service
+ * a pinned task runs at. One nobody has said that of may be anyone's, and stays usable.
+ */
+export function connectorIsSomeoneElse(
+  pin: TaskPin,
+  { accounts, accountSets }: PinnedAmong,
+  connector: IdentityConnector,
+): boolean {
+  const chosen = accounts.find((row) => row.accountId === pin.accountId);
+  if (chosen?.details.kind !== "website" || !chosen.details.sites[0]) return false;
+  const service = serviceOf(chosen.details.sites[0]);
+  const names = confirmedWays({ accounts, connectors: [connector], sets: accountSets })({
+    type: "connector",
+    connectorId: connector.connectorId,
+  }).flatMap((way) => {
+    const row =
+      way.type === "account"
+        ? accounts.find((item) => item.accountId === way.accountId)
+        : undefined;
+    return row?.details.kind === "website" &&
+      row.details.username &&
+      row.details.sites.some((site) => serviceOf(site) === service)
+      ? [loginUserKey(row.details.username)]
+      : [];
+  });
+  return names.length > 0 && !names.includes(loginUserKey(pin.username));
+}
+
+/**
+ * The pin as its runs use it: the chosen sign-in, or the other way its last check verified. None
+ * when that way no longer is one: a run is then refused, never moved to a sign-in nobody checked.
+ */
+export function pinInUse(pin: TaskPin, among: PinnedAmong): TaskPin | undefined {
+  const { using, ...chosen } = pin;
+  if (using === undefined) return chosen;
+  const row = otherWays(pin, among).find((way) => way.accountId === using.accountId);
+  if (!stillPinned(using, row)) return undefined;
+  const { tenant: _tenant, ...rest } = chosen;
+  return { ...rest, ...using };
+}
+
+/**
+ * Pins whose chosen sign-in this write removed, moved to another way into the same account when
+ * the person allowed any. One with none stays, and its task stops, as a locked one does.
+ */
+export function withPinsMoved<
+  S extends {
+    readonly accounts: ReadonlyArray<{ readonly summary: AccountSummary }>;
+    readonly accountSets?: ReadonlyArray<AccountSet> | undefined;
+    readonly taskPins?: ReadonlyArray<unknown> | undefined;
+  },
+>(before: S, after: S): S {
+  if (!after.taskPins?.length || before.accounts === after.accounts) return after;
+  const kept = new Set(after.accounts.map(({ summary }) => summary.accountId));
+  const among = {
+    accounts: before.accounts.map(({ summary }) => summary),
+    accountSets: before.accountSets,
+  };
+  let moved = false;
+  const taskPins = after.taskPins.map((entry) => {
+    const pin = Option.getOrUndefined(decodePin(entry));
+    if (!pin?.anyWay || kept.has(pin.accountId)) return entry;
+    const ways = otherWays(pin, among).filter(({ accountId }) => kept.has(accountId));
+    const next = ways.find(({ accountId }) => accountId === pin.using?.accountId) ?? ways[0];
+    if (next === undefined) return entry;
+    moved = true;
+    const { using: _using, tenant: _tenant, ...rest } = pin;
+    return { ...rest, ...pinnedAs(next) };
+  });
+  return moved ? { ...after, taskPins } : after;
+}
 
 /**
  * Why a pinned run may not use `target`: a website sign-in or browser profile other than its pin,
@@ -47,12 +217,7 @@ export function pinRefusal(
   if (row !== undefined && row.details.kind !== "website") return undefined;
   if (target.accountId !== pin.accountId)
     return "This scheduled task runs only as its pinned sign-in.";
-  if (
-    row === undefined ||
-    profileOf(row) !== pin.profileId ||
-    loginUserKey(pin.username) !== loginUserKey(usernameOf(row))
-  )
-    return "This scheduled task's pinned sign-in changed. Pin it again.";
+  if (!stillPinned(pin, row)) return "This scheduled task's pinned sign-in changed. Pin it again.";
   return undefined;
 }
 
@@ -106,6 +271,24 @@ export function taskPinIn(
 }
 
 export const UNREADABLE_PIN = "This scheduled task's pin couldn't be read. Pin it again.";
+/** Its run was checked on a way into the account that is one no longer. */
+export const WAY_GONE =
+  "The sign-in this scheduled task was using is no longer available to it. Its next run checks again.";
+
+/** The pins as the person's clients show them. */
+export function shownTaskPins(stored: ReadonlyArray<unknown>): ReadonlyArray<AccountTaskPin> {
+  const { pins, unreadable } = readTaskPins(stored);
+  return [
+    ...pins.map((pin) => ({
+      scheduledTaskId: pin.scheduledTaskId,
+      accountId: pin.accountId,
+      anyWay: pin.anyWay === true,
+      environmentId: pin.environmentId,
+      ...(pin.waiting === undefined ? {} : { waiting: pin.waiting }),
+    })),
+    ...unreadable.map(({ scheduledTaskId }) => ({ scheduledTaskId, anyWay: false })),
+  ];
+}
 
 /** A waiting task's own Needs you, for a wait no sign-in entry covers (`waitingFor` other). */
 export const taskNeedId = (scheduledTaskId: string) =>

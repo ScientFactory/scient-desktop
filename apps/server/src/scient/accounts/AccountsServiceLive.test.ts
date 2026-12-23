@@ -6358,6 +6358,30 @@ describe("AccountsService grants and approvals", () => {
         ).toEqual({ decision: "denied", reason: "declined" });
       }),
   );
+  it.effect("puts a login's access back as it was, its project approvals too", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const allowedProjects = [ProjectId.make("project-a")];
+      const { accountId } = yield* service.save({
+        ...website(),
+        controls: { ...defaultAccountControls("website"), access: "ask", allowedProjects },
+      });
+      const target = { type: "account" as const, accountId };
+      const controls = Effect.map(service.snapshot, ({ accounts }) => accounts[0]!);
+      const before = yield* controls;
+      yield* service.setControls({ target, access: "off", updatedAt: before.updatedAt });
+      const off = yield* controls;
+      expect(off.controls).toMatchObject({ access: "off", allowedProjects: [] });
+      const undo = { target, access: "ask" as const, allowedProjects };
+      // Changed since the Off this undoes: it stays as the person left it.
+      expect(
+        (yield* service.setControls({ ...undo, updatedAt: before.updatedAt }).pipe(Effect.flip))
+          .reason,
+      ).toBe("conflict");
+      yield* service.setControls({ ...undo, updatedAt: off.updatedAt });
+      expect((yield* controls).controls).toEqual(before.controls);
+    }),
+  );
   it.effect("revokes pending approvals and cleans up cancelled requests", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();

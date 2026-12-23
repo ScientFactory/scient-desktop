@@ -29,6 +29,7 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import { confirmedWays } from "@t3tools/shared/scientAccountIdentity";
 import { HUJI_SIGN_IN_FIELDS } from "@t3tools/shared/scientLoginIdentity";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
@@ -220,11 +221,15 @@ export const accountAgentOperations = {
         )
       : new Map();
     const now = yield* Clock.currentTimeMillis;
+    const saved = yield* accounts.snapshot.pipe(Effect.orElseSucceed(() => undefined));
     const health = new Map(
-      (
-        (yield* accounts.snapshot.pipe(Effect.orElseSucceed(() => undefined)))?.passwordHealth ?? []
-      ).map((entry) => [entry.accountId, entry.finding] as const),
+      (saved?.passwordHealth ?? []).map((entry) => [entry.accountId, entry.finding] as const),
     );
+    const confirmed = confirmedWays({ accounts: session.accounts, sets: saved?.accountSets });
+    const sameAccount = (account: AccountSummary) =>
+      confirmed({ type: "account", accountId: account.accountId }).flatMap((way) =>
+        way.type === "account" && way.accountId !== account.accountId ? [way.accountId] : [],
+      );
     return {
       accounts: session.agentAccess
         ? session.accounts.map((account) => ({
@@ -250,6 +255,7 @@ export const accountAgentOperations = {
             ...(account.details.kind === "website" && account.details.profileId
               ? { profileId: account.details.profileId }
               : {}),
+            ...(sameAccount(account).length ? { sameAccount: sameAccount(account) } : {}),
             ...(signInHeld(account, now) ? { held: true } : {}),
             ...(account.secrets.totp ? { twoFactor: true } : {}),
             ...(account.secrets["recovery"]?.left

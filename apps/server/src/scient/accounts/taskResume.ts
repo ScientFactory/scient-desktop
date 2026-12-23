@@ -19,7 +19,7 @@ import {
 } from "../../telemetry/CredentialAnalytics.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { pinBinds } from "./taskPinRules.ts";
+import { otherWays, pinBinds, type PinnedAmong } from "./taskPinRules.ts";
 
 /** The latest moment a waiting pin's evidence is used up to: its wait start, or a replay's sign-in. */
 const usedUpTo = (pin: TaskPin & { readonly waiting: string }) =>
@@ -28,19 +28,26 @@ const usedUpTo = (pin: TaskPin & { readonly waiting: string }) =>
     pin.replayedFor === undefined ? Number.NEGATIVE_INFINITY : Date.parse(pin.replayedFor),
   );
 
-/** Waiting pins whose sign-in was seen signed in after the wait began and after any replay used. */
-const resumablePins = (
-  pins: ReadonlyArray<TaskPin>,
-  accounts: ReadonlyArray<Pick<AccountSummary, "accountId" | "signIn">>,
-) =>
+/**
+ * Waiting pins with a way into their account seen signed in after the wait began and after any
+ * replay used, by the newest such moment.
+ */
+export const resumablePins = (pins: ReadonlyArray<TaskPin>, among: PinnedAmong) =>
   pins.flatMap((pin) => {
-    const signIn = accounts.find((row) => row.accountId === pin.accountId)?.signIn;
-    return pin.waiting !== undefined &&
-      signIn?.state === "signed-in" &&
-      (pin.waitingFor !== "identity" || signIn.by === "action") &&
-      Date.parse(signIn.at) > usedUpTo({ ...pin, waiting: pin.waiting })
-      ? [{ pin, at: signIn.at }]
-      : [];
+    if (pin.waiting === undefined) return [];
+    const after = usedUpTo({ ...pin, waiting: pin.waiting });
+    const seen = [
+      ...among.accounts.filter((row) => row.accountId === pin.accountId),
+      ...otherWays(pin, among),
+    ]
+      .flatMap(({ signIn }) =>
+        signIn?.state === "signed-in" && (pin.waitingFor !== "identity" || signIn.by === "action")
+          ? [signIn.at]
+          : [],
+      )
+      .filter((at) => Date.parse(at) > after)
+      .toSorted((a, b) => Date.parse(b) - Date.parse(a))[0];
+    return seen === undefined ? [] : [{ pin, at: seen }];
   });
 
 export const taskResumeLayer = Layer.effectDiscard(
@@ -78,9 +85,10 @@ export const taskResumeLayer = Layer.effectDiscard(
       );
     }, Effect.ignoreCause());
     const resume = Effect.fn("TaskResume.resume")(function* (
-      rows: ReadonlyArray<AccountSummary>,
+      among: PinnedAmong,
       woken: "sign-in" | "scheduler",
     ) {
+      const rows = among.accounts;
       // Pins before tasks: a pin is written only for a task that exists, so one seen here whose
       // task the later list lacks was deleted, never one not yet listed.
       const pins = yield* accounts.taskPins;
@@ -100,7 +108,7 @@ export const taskResumeLayer = Layer.effectDiscard(
         if (!pins.some((pin) => pin.scheduledTaskId === taskId && pin.waiting !== undefined))
           busy.delete(taskId);
       // A sign-in not yet used, on any wake: a paused task turned back on is a scheduler change.
-      for (const { pin, at } of resumablePins(pins, rows)) {
+      for (const { pin, at } of resumablePins(pins, among)) {
         if (woken === "sign-in" && busy.has(pin.scheduledTaskId)) continue;
         busy.delete(pin.scheduledTaskId);
         const task = tasksById.get(pin.scheduledTaskId);
@@ -159,7 +167,7 @@ export const taskResumeLayer = Layer.effectDiscard(
     });
     // A sign-in seen, or a scheduler change such as a run ending, which frees a replay it refused.
     const wakes = Stream.merge(
-      accounts.changes.pipe(Stream.map((snapshot) => [snapshot.accounts, "sign-in"] as const)),
+      accounts.changes.pipe(Stream.map((snapshot) => [snapshot, "sign-in"] as const)),
       tasks.subscribeList().pipe(
         // A run ending may come with nobody there: a store whose key would ask stays closed.
         Stream.filterEffect(() =>
@@ -167,15 +175,15 @@ export const taskResumeLayer = Layer.effectDiscard(
         ),
         Stream.mapEffect(() =>
           accounts.snapshot.pipe(
-            Effect.map((snapshot) => [snapshot.accounts, "scheduler"] as const),
-            Effect.orElseSucceed(() => [[], "scheduler"] as const),
+            Effect.map((snapshot) => [snapshot, "scheduler"] as const),
+            Effect.orElseSucceed(() => [{ accounts: [] }, "scheduler"] as const),
           ),
         ),
         Stream.catch(() => Stream.empty),
       ),
     );
     yield* forkParked(
-      wakes.pipe(Stream.runForEach(([rows, woken]) => resume(rows, woken).pipe(Effect.ignore))),
+      wakes.pipe(Stream.runForEach(([among, woken]) => resume(among, woken).pipe(Effect.ignore))),
     );
   }),
 );
