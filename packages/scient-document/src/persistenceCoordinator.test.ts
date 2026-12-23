@@ -692,6 +692,29 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
+  it("asks, rather than bring back undone text, when an earlier session's save had landed", async () => {
+    const landed: DocumentSaveIntent = {
+      mutationId: "landed-before-restart",
+      source: "a=2\nb=1\n",
+      expectedRevision: "r0",
+      editVersion: 1,
+    };
+    // The person undid a=2 before the app closed, and another program then set b=9.
+    const h = fixture({
+      initialPublication: landed,
+      draftSource: "a=1\nb=1\n",
+      keepLocalOverConflicts: true,
+    });
+    h.setDisk("a=2\nb=9\n");
+    expect(await h.coordinator.flushNow()).toBe(false);
+    expect(h.disk().source).toBe("a=2\nb=9\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      draftSource: "a=1\nb=1\n",
+      restoredDraft: true,
+      conflict: { externalSource: "a=2\nb=9\n" },
+    });
+  });
+
   it.each(["target_changed", "operation"] as const)(
     "goes on saving after %s, showing the failure only once it lasts",
     async (kind) => {

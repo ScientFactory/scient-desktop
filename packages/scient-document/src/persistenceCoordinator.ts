@@ -430,6 +430,7 @@ export class DocumentPersistenceCoordinator<
     this.tracking = options.trackSourceChanges !== false;
     this.ambiguousIntent = options.initialPublication ?? null;
     this.publicationUncertain = this.ambiguousIntent !== null;
+    this.mayHaveLanded = this.ambiguousIntent;
     this.missingCreationHold =
       options.initialCurrentMissing === true && this.ambiguousIntent === null;
     const draftSource = options.draftSource ?? options.source;
