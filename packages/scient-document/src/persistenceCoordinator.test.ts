@@ -634,6 +634,34 @@ describe("DocumentPersistenceCoordinator.replaceIo", () => {
     expect(io.write).toHaveBeenCalledOnce();
     expect(h.write).not.toHaveBeenCalled();
   });
+
+  it("forgets a save sent to the old path", async () => {
+    installSaveClock();
+    const h = fixture({ keepLocalOverConflicts: true });
+    h.write.mockRejectedValueOnce("lost");
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(debounceMs);
+    h.coordinator.change("a=1\nb=1\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const release = h.coordinator.holdForRename()!;
+    const { write, read } = h;
+    expect(h.coordinator.replaceIo(release, { write, read, classifyFailure })).toBe(true);
+    release();
+    // The same text at the new path is someone else's.
+    h.setDisk("a=2\nb=1\n");
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.coordinator.getSnapshot().draftSource).toBe("a=2\nb=1\n");
+    // So a change there merges with typing that goes on past the save it refuses.
+    h.write.mockImplementationOnce(async () => {
+      h.setDisk("a=2\nb=9\n");
+      h.coordinator.change("a=4\nb=1\n");
+      throw "conflict";
+    });
+    h.coordinator.change("a=3\nb=1\n");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(h.disk().source).toBe("a=4\nb=9\n");
+  });
 });
 
 describe("DocumentPersistenceCoordinator mutation outcomes", () => {
@@ -812,6 +840,13 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       "a=5\nb=1\n",
       "a=5\nb=9\n",
     ],
+    [
+      "changed nothing, so an undo takes the same text from elsewhere",
+      ["unchanged"],
+      "a=2\nb=1\n",
+      "a=1\nb=1\n",
+      "a=2\nb=1\n",
+    ],
     ["changed nothing, so an undo merges", ["unchanged"], "a=1\nb=9\n", "a=1\nb=1\n", "a=1\nb=9\n"],
     [
       "may have landed before a try that changed nothing",
@@ -839,8 +874,34 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       draftSource: saved,
       pending: false,
       // What a save replaced is offered back.
-      recoverySource: saved.includes("b=9") ? null : theirs,
+      recoverySource: saved === next ? theirs : null,
     });
+  });
+
+  it("saves once a merge the view put off is taken, however long the save had failed", async () => {
+    installSaveClock();
+    let full = true;
+    let composing = true;
+    const h = fixture({
+      classifyFailure: () => "transient",
+      describeOutcome: () => "unchanged",
+      prepareExternalUpdate: () => (composing ? "defer" : () => {}),
+    });
+    const save = h.write.getMockImplementation()!;
+    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.coordinator.getSnapshot().error).toBe("full");
+    h.coordinator.change("a=3\nb=1\n");
+    h.setDisk("a=1\nb=9\n");
+    full = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.write).toHaveBeenCalledTimes(4);
+    composing = false;
+    h.coordinator.resumeExternalUpdates();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=3\nb=9\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
   });
 
   async function waitingToRetry() {

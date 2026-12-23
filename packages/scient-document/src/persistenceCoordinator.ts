@@ -1120,6 +1120,8 @@ export class DocumentPersistenceCoordinator<
     if (this.disposed || this.renameHold === null || this.renameRelease !== renameRelease)
       return false;
     this.io = { ...io };
+    // A save sent to the old path can't land at the new one.
+    this.mayHaveLanded = null;
     return true;
   }
 
@@ -1656,11 +1658,13 @@ export class DocumentPersistenceCoordinator<
       }
       this.reconciledGeneration = operation.generation;
       this.readFailures = 0;
+      const failing = this.failingSaveError;
       const accepted = this.acceptRead(disk, purpose);
+      // The save this check was for is still due, now or once a view takes the merge.
+      if (failing !== null && this.snapshot.error === failing) this.savingAgain = true;
       if (this.snapshot.draftSource === this.snapshot.baselineSource) this.saveFailures = 0;
       operation.request.resolve?.(accepted);
       this.scheduleDraft();
-      // The check passed and the save it was for is still due.
       if (this.savingAgain) this.drive();
     } catch (error) {
       if (this.readOperation?.id !== operation.id) return;
@@ -1954,14 +1958,13 @@ export class DocumentPersistenceCoordinator<
       return disk.source === current.draftSource;
     }
     const matchesDraft = disk.source === current.draftSource;
-    const matchesAttempt = attempted !== null && disk.source === attempted.source;
+    // A refused save wrote nothing: the same text on disk is someone else's, and an undo of it
+    // leaves nothing unsaved.
+    const refused = attempted !== null && attempted !== this.mayHaveLanded;
+    const matchesAttempt = attempted !== null && !refused && disk.source === attempted.source;
     const matchesBaseline = disk.source === current.baselineSource;
-    const clean = !current.pending;
-    // A save that still fails keeps its message through the check, instead of it blinking.
-    const failing =
-      this.saveFailures > 0 && this.stoppedWrite === null && current.error !== this.readFailure
-        ? current.error
-        : null;
+    const clean = !current.pending || (refused && current.draftSource === current.baselineSource);
+    const failing = this.failingSaveError;
     // Text the person has since moved on from may or may not be on disk, so a merge can't
     // tell their undo from someone else's change.
     const canReconcile =
@@ -1974,8 +1977,6 @@ export class DocumentPersistenceCoordinator<
       this.publicationUncertain = false;
       const adopt = matchesDraft || clean;
       if (matchesAttempt) this.saveFailures = 0;
-      const error = adopt || matchesAttempt ? null : failing;
-      if (error !== null) this.savingAgain = true;
       if (!adopt && matchesAttempt && !matchesBaseline)
         this.confirmedBaselineVersion =
           attempted !== null && this.issuedIntents.has(attempted) ? attempted.editVersion : null;
@@ -1992,7 +1993,7 @@ export class DocumentPersistenceCoordinator<
             ? Math.max(current.confirmedEditVersion, attempted.editVersion)
             : current.confirmedEditVersion,
         conflict: null,
-        error,
+        error: adopt || matchesAttempt ? null : failing,
       });
       return true;
     }
@@ -2022,6 +2023,8 @@ export class DocumentPersistenceCoordinator<
             return false;
           }
           if (prepared === "defer") {
+            // Nothing is settled yet, so the save this check was for is still the one due.
+            this.ambiguousIntent = attempted;
             this.reconciliationDeferred = true;
             this.verificationNeeded = true;
             this.publish();
@@ -2048,8 +2051,6 @@ export class DocumentPersistenceCoordinator<
               exact = null;
             }
             this.nextChange = { patches: exact, origin: "external", kind: "external" };
-            const error = merged.source === disk.source ? null : failing;
-            if (error !== null) this.savingAgain = true;
             this.update({
               baselineSource: disk.source,
               baselineRevision: disk.revision,
@@ -2057,7 +2058,7 @@ export class DocumentPersistenceCoordinator<
               editVersion: update.editVersion,
               ...(clean ? { confirmedEditVersion: update.editVersion } : {}),
               conflict: null,
-              error,
+              error: merged.source === disk.source ? null : failing,
             });
             return true;
           }
@@ -2124,6 +2125,14 @@ export class DocumentPersistenceCoordinator<
     } catch {
       return "terminal";
     }
+  }
+
+  /** What a save that still fails shows. It stays up through the check before the next try. */
+  private get failingSaveError(): unknown {
+    const { error } = this.snapshot;
+    return this.saveFailures > 0 && this.stoppedWrite === null && error !== this.readFailure
+      ? error
+      : null;
   }
 
   /** A read now is the check before a failed or refused save goes again, so it is one of its tries. */
