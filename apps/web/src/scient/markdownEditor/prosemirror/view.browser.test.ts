@@ -51,12 +51,14 @@ describe("ScientMarkdownEditorView", () => {
       onUserSourceChange,
       onWritebackRefusal,
     });
-    second.restorePendingWriteback(pending!);
+    second.restorePendingWriteback(pending!, first.session.session);
     _fixture.mounted.push(second);
     const nextHost = document.createElement("div");
     document.body.append(_ownDOM(_fixture, nextHost));
     second.mount(nextHost);
-    expect(second.session.state).toBe(retainedState);
+    // The held document, under the new editor's own plugins.
+    expect(second.session.state.doc).toBe(retainedState.doc);
+    expect(second.session.state.selection.eq(retainedState.selection)).toBe(true);
     expect(second.session.state.doc.nodeAt(citationPosition)?.attrs.source).toBe("@smith\n@jones");
     await act(() => expect(second.executeKeyboardCommand("markdown.undo")).toBe(true));
     expect(second.session.pendingWriteback).toBeNull();

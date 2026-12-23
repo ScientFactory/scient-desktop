@@ -656,8 +656,14 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       const canEdit = lease.canEditPendingInput(pendingEditorOwner);
       if (input && canEdit && lease.claimPendingInput(pendingEditorOwner)) {
         const pending = input.payload as ScientMarkdownPendingWriteback;
-        if (controller.session.pendingWriteback !== pending)
-          controller.restorePendingWriteback(pending);
+        if (controller.session.pendingWriteback !== pending) {
+          // It was refused on the accepted text, which this view (dormant, or still catching up)
+          // may not show yet. The document takes no other edit while it is held.
+          const accepted = lease.getSnapshot();
+          controller.restorePendingWriteback(pending, accepted);
+          recordShownVersion(accepted.editVersion);
+          catchUpRef.current?.synchronize();
+        }
         if (activeViewRef.current) setPendingWriteback(pending);
       } else if (activeViewRef.current) setPendingWriteback(null);
       const snapshot = lease.getSnapshot();
@@ -675,7 +681,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       unsubscribe();
       props.persistence.releasePendingInputClaim(pendingEditorOwner);
     };
-  }, [controller, props.persistence, pendingEditorOwner]);
+  }, [controller, props.persistence, pendingEditorOwner, recordShownVersion]);
 
   const synchronizeEditorPersistence = useEffectEvent((..._changes: readonly unknown[]) => {
     if (!isViewActive()) return;

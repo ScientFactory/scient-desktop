@@ -1204,11 +1204,16 @@ export class ScientMarkdownEditorView {
     return true;
   }
 
-  restorePendingWriteback(pending: ScientMarkdownPendingWriteback): void {
-    const state = this.session.restorePendingWriteback(pending);
+  restorePendingWriteback(
+    pending: ScientMarkdownPendingWriteback,
+    accepted: ScientProseMirrorSession["session"],
+  ): void {
+    const state = this.session.restorePendingWriteback(pending, accepted);
+    this.invalidateImageEditing();
     this.editorView?.updateState(state);
     this.refreshImageContexts();
     this.refreshFootnoteNodeViews();
+    this.syncViewProps();
     this.publishSnapshot(false);
   }
 

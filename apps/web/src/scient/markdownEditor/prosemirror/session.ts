@@ -376,6 +376,7 @@ export class ScientProseMirrorSession {
   private pending: ScientMarkdownPendingWriteback | null = null;
   private documentSession: MarkdownDocumentSession;
   private editorState: EditorState;
+  private readonly plugins: EditorState["plugins"];
   private projectedBlockRanges: ReadonlyArray<{ readonly from: number; readonly to: number }>;
 
   private sourceState: ScientMarkdownSourceState;
@@ -405,18 +406,28 @@ export class ScientProseMirrorSession {
       draftSource: options.source,
       ...(options.mode === undefined ? {} : { mode: options.mode }),
     });
-    this.editorState = createEditorState(this.projection.document, [
+    this.plugins = [
       ...buildScientMarkdownPlugins(options.history ? { history: options.history } : {}),
-    ]);
+    ];
+    this.editorState = createEditorState(this.projection.document, this.plugins);
   }
 
   get pendingWriteback(): ScientMarkdownPendingWriteback | null {
     return this.pending;
   }
 
-  restorePendingWriteback(pending: ScientMarkdownPendingWriteback): EditorState {
+  /**
+   * Take over refused edits another editor of the document held when it closed. `accepted` is
+   * the document they were refused on, which this editor may not have shown yet.
+   */
+  restorePendingWriteback(
+    pending: ScientMarkdownPendingWriteback,
+    accepted: MarkdownDocumentSession,
+  ): EditorState {
+    this.cancelPendingUpdate();
     this.pending = pending;
-    this.editorState = pending.state;
+    this.documentSession = { ...accepted, mode: this.documentSession.mode };
+    this.editorState = this.underOwnPlugins(pending.state);
     this.projection = withProjectedDocument(pending.projection, pending.document);
     this.projectedBlockRanges = pending.blockRanges;
     return this.editorState;
@@ -431,11 +442,22 @@ export class ScientProseMirrorSession {
     const accepted = this.pending?.accepted;
     if (!accepted) return false;
     this.cancelPendingUpdate();
-    this.editorState = accepted.state;
+    this.editorState = this.underOwnPlugins(accepted.state);
     this.projection = accepted.projection;
     this.projectedBlockRanges = accepted.blockRanges;
     this.setPendingWriteback(null);
     return true;
+  }
+
+  /**
+   * A state another editor made, under this one's plugins: its keys and undo act here, not on the
+   * closed editor. Plugin states with the same key (ProseMirror's own history) carry over.
+   */
+  private underOwnPlugins(state: EditorState): EditorState {
+    const same =
+      state.plugins.length === this.plugins.length &&
+      state.plugins.every((plugin, index) => plugin === this.plugins[index]);
+    return same ? state : state.reconfigure({ plugins: this.plugins });
   }
 
   private setPendingWriteback(pending: ScientMarkdownPendingWriteback | null): void {

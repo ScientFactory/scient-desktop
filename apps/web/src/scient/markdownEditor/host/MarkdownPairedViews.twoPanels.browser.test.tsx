@@ -13,6 +13,7 @@ import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurfac
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
 import { markdownViewGroup } from "../persistence/useMarkdownPersistenceLease";
+import { scientMarkdownSchema } from "../prosemirror/schema";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
 import { MarkdownPairedViews } from "./MarkdownPairedViews";
 import type { MarkdownViewKind, MarkdownViewSwitch } from "./markdownViewSwitch";
@@ -149,6 +150,22 @@ async function typeInSource(panel: Panel, text: string) {
   await userEvent.keyboard(text);
 }
 
+/** Makes the first paragraph a heading, which its line break in the equation does not allow. */
+async function makeRefusedHeading(panel: Panel) {
+  await expect.poll(panel.rich).not.toBeNull();
+  const view = panel.rich()!.view!;
+  view.dispatch(
+    view.state.tr.setBlockType(
+      0,
+      view.state.doc.firstChild!.nodeSize,
+      scientMarkdownSchema.nodes.heading!,
+      { level: 2 },
+    ),
+  );
+  expect(panel.rich()!.session.pendingWriteback).not.toBeNull();
+  expect(panel.lease.getPendingInput()).not.toBeNull();
+}
+
 const undo = () => userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
 const redo = () => userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
 
@@ -231,6 +248,65 @@ describe("one Markdown document open in the side panel and the file dialog", () 
     await expect.poll(draft).toBe("alpha\n\nSecond paragraph.\n");
     await expect.poll(() => document_.disk.source, { timeout: 5_000 }).toBe(draft());
   });
+
+  it.each(["rendered", "source", "source opened after it"] as const)(
+    "takes over an edit the closed dialog could not write (panel in %s)",
+    async (start) => {
+      const math = "Result \\(x\n+y\\).";
+      const text = (last: string) => `${math}\n\n${last}\n`;
+      const document_ = openDocument(`held-${start}`, text("Following"));
+      const view = start === "rendered" ? "rendered" : "source";
+      const early = start.endsWith("after it")
+        ? null
+        : await openPanel(document_, "panel", "rendered");
+      if (start === "source") {
+        await expect.poll(early!.rich).not.toBeNull();
+        await early!.show("source");
+      }
+      const dialog = await openPanel(document_, "dialog", "rendered");
+      // An accepted edit the panel's dormant view has not shown, then one Rendered cannot write.
+      await expect.poll(dialog.rich).not.toBeNull();
+      const rich = dialog.rich()!.view!;
+      rich.dispatch(
+        rich.state.tr.setSelection(
+          TextSelection.create(rich.state.doc, rich.state.doc.content.size - 1),
+        ),
+      );
+      rich.focus();
+      await userEvent.keyboard("!");
+      await expect.poll(() => dialog.lease.getSnapshot().draftSource).toBe(text("Following!"));
+      await makeRefusedHeading(dialog);
+      await using panel = early ?? (await openPanel(document_, "panel", view));
+      await dialog.close();
+      const draft = () => panel.lease.getSnapshot().draftSource;
+      expect(panel.lease.getPendingInput()).not.toBeNull();
+
+      if (view === "source") await panel.show("rendered");
+      await expect.poll(panel.rich).not.toBeNull();
+      const controller = panel.rich()!;
+      const shown = () => controller.view!.state.doc;
+      // The edit is here as the writer left it, still not in the document.
+      expect(shown().firstChild?.type.name).toBe("heading");
+      expect(shown().lastChild?.textContent).toBe("Following!");
+      expect(draft()).toBe(text("Following!"));
+      // Undo takes it back first, then the accepted edit, in the document's one history.
+      controller.view!.focus();
+      await undo();
+      await expect.poll(() => panel.lease.getPendingInput()).toBeNull();
+      expect(shown().firstChild?.type.name).toBe("paragraph");
+      expect(draft()).toBe(text("Following!"));
+      await undo();
+      await expect.poll(draft).toBe(text("Following"));
+      await expect.poll(() => shown().lastChild?.textContent).toBe("Following");
+      await redo();
+      await expect.poll(draft).toBe(text("Following!"));
+      // Both views take input again, and the file has the text.
+      await panel.show("source");
+      await typeInSource(panel, " More.");
+      await expect.poll(draft).toBe(text("Following!").replace("(x", "(x More."));
+      await expect.poll(() => document_.disk.source, { timeout: 5_000 }).toBe(draft());
+    },
+  );
 });
 
 describe("a Markdown document in a popped-out window", () => {

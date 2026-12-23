@@ -91,8 +91,9 @@ export function richViewParticipant(
     // and the switch waits for it.
     isComposing: () => controller.isComposing(),
     holdReason: () => controller.session.pendingWriteback?.message ?? null,
+    // Also while the view holds a refused edit: that edit stays, on the version it was made on, and
+    // only this view can correct it or take it back.
     shownVersion: () => {
-      if (controller.session.pendingWriteback !== null) return null;
       const snapshot = bindings.persistence().getSnapshot();
       return controller.session.session.draftSource === snapshot.draftSource
         ? snapshot.editVersion
