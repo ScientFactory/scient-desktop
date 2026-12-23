@@ -234,12 +234,18 @@ See the [Scient release runbook](../operations/scient-release.md) for the full r
 passes either limit, counting only test files T3's tree does not have:
 
 - **Cases:** 25 declared cases, net of removals, or 1.5 for every 100 lines of new code, up to 100.
-- **Time:** 20 seconds of added test time, all shards together. A changed file is charged for its
-  added cases, a shard on a slow runner is scaled back to the recorded [weights](#shard-weights), and
-  a deleted file counts as time saved.
+- **Time:** 40 seconds of added web and server test time, all shards together: about 1% of what those
+  suites take. A new file counts in full and a deleted one as time saved. An existing file counts
+  only once it takes more than 2.5 times its recorded [weight](#shard-weights), because one unchanged
+  file can vary that much between runs. A shard on a slow runner is scaled back to the weights.
 
-Replayed on the 293 merges between December 6 and 23, 2026, 34 pass a limit: 29 by cases and 5 only
-by time, such as 11 cases that took 62 seconds. Two pull requests had made 44% of the growth.
+A changed web or server test file that no report timed fails the job, and an exception does not cover
+it. An existing file without a recorded weight is named in the summary and not charged.
+
+Replayed on the 293 merges between December 6 and 23, 2026, 29 pass the case limit. With the timings
+of two later CI runs, 10 or 11 pass the time limit, 9 of them in both, and 4 or 5 pass only that one.
+Those runs time each test file as it is today, so the time figures are estimates. Two pull requests
+had made 44% of the growth.
 
 The job reads the web and server shards' reports, so it starts when they finish. To grant an
 exception, write why the tests are worth keeping in the description as `Test growth: <reason>`, add

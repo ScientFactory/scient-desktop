@@ -95,6 +95,7 @@ covers, fold repeats into a table, and move logic out of browser tests. Do not s
 a pull request, or merge distinct cases into one, to get under it. When every added
 test still earns its place, its independent reviewer may add `test-growth-ok` after
 reading the added tests; the author may not. Above 100 net cases, ask the owner.
+CI checks the label and the reason, not who added them.
 
 ## Scient browser-test helpers
 

@@ -14,14 +14,16 @@ export const LIMITS = {
   freeCases: 25,
   casesPer100Lines: 1.5,
   maxCases: 100,
-  // Seconds of test time, all shards added up.
-  seconds: 20,
+  // Seconds of test time, all shards added up: about 1% of what the web and server suites take.
+  seconds: 40,
+  // One unchanged file can take 2.5 times as long in the next run, so an existing file is charged
+  // only past that.
+  noise: 2.5,
 };
 export const LABEL = "test-growth-ok";
-export const REASON = /^\s*(?:[-*]\s+)?\**Test growth:?\**:?[ \t]+(\S.{14,})$/im;
+export const REASON = /^\s*(?:[-*]\s+)?\**Test growth:?\**:?[ \t]+([^\s<].{14,}?)\s*$/im;
 
 const TEST = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/;
-const CASE = /^\s*(?:it|test)(?:\.\w+)*\s*[(<]/gm;
 const SOURCE = /\.(?:[cm]?[jt]sx?|css|py|rs|swift|kt)$/;
 const TEST_SUPPORT = /(?:^|\/)(?:tests?|__tests__|testkit|testUtils|fixtures|generated)\//;
 
@@ -31,26 +33,33 @@ export const allowedCases = (sourceLines) =>
     Math.max(LIMITS.freeCases, Math.floor((sourceLines * LIMITS.casesPer100Lines) / 100)),
   );
 
-/** Scient's test files with the cases each gained or lost, and the source lines added. */
-export function readDiff(diff, isUpstream) {
-  const files = [];
-  let sourceLines = 0;
-  for (const chunk of diff.split(/^(?=diff --git )/m)) {
-    const name = (prefix) => new RegExp(`^${prefix} [ab]/(.+?)\\t?$`, "m").exec(chunk)?.[1];
-    const target = name("\\+\\+\\+");
-    const path = target ?? name("---");
-    if (!path) continue;
-    if (!TEST.test(path)) {
-      if (target && SOURCE.test(path) && !TEST_SUPPORT.test(path))
-        sourceLines += chunk.slice(chunk.indexOf("\n+++ ") + 5).match(/^\+/gm)?.length ?? 0;
-      continue;
-    }
-    if (isUpstream(path)) continue;
-    const { net } = countTestDelta(chunk);
-    if (net !== 0) files.push({ path, net, deleted: !target });
-  }
-  return { files, sourceLines };
+const pathsOf = (chunk) => {
+  const name = (prefix) => new RegExp(`^${prefix} [ab]/(.+?)\\t?$`, "m").exec(chunk)?.[1];
+  return { source: name("---"), target: name("\\+\\+\\+") };
+};
+const chunksOf = (diff) => diff.split(/^(?=diff --git )/m).filter(Boolean);
+
+/**
+ * Scient's changed test files with the cases each gained or lost. T3's files are the ones in its
+ * tree: the old tree for a file the change deletes, the new one for a file it leaves.
+ */
+export function changedTests(diff, { upstreamBefore, upstreamAfter }) {
+  return chunksOf(diff).flatMap((chunk) => {
+    const { source, target } = pathsOf(chunk);
+    const path = target ?? source;
+    if (!path || !TEST.test(path)) return [];
+    if (target ? upstreamAfter.has(path) : upstreamBefore.has(path)) return [];
+    return [{ path, net: countTestDelta(chunk).net, added: !source, deleted: !target }];
+  });
 }
+
+export const addedSourceLines = (diff) =>
+  chunksOf(diff).reduce((total, chunk) => {
+    const { target } = pathsOf(chunk);
+    if (!target || !SOURCE.test(target) || TEST.test(target) || TEST_SUPPORT.test(target))
+      return total;
+    return total + (chunk.slice(chunk.indexOf("\n+++ ") + 5).match(/^\+/gm)?.length ?? 0);
+  }, 0);
 
 /**
  * Each test file's seconds from the run's reports. A slow runner makes every file in its shard
@@ -64,7 +73,8 @@ export function measuredSeconds(reports, weights) {
       const name = result.name.replaceAll("\\", "/");
       return [
         `apps/${suite}/${name.slice(name.lastIndexOf(marker) + marker.length)}`,
-        (result.endTime - result.startTime) / 1_000,
+        // A file whose tests are all skipped has no end time.
+        (result.endTime - result.startTime) / 1_000 || 0,
       ];
     });
     const ratios = files
@@ -77,16 +87,32 @@ export function measuredSeconds(reports, weights) {
   return seconds;
 }
 
-/** A changed file's seconds are shared out by case, so a file is charged for what was added. */
-export function addedSeconds(files, { seconds, weights, casesNow }) {
-  return files.map((file) => {
-    if (file.deleted) return { ...file, seconds: -(weights.get(file.path) ?? 0) };
-    const measured = seconds.get(file.path) ?? 0;
-    return { ...file, seconds: (measured * file.net) / Math.max(1, file.net, casesNow(file.path)) };
+/**
+ * What each file adds in seconds: all of a new file, minus a deleted file's recorded time, and an
+ * existing file's growth once it is past the noise. `untimed` are files a suite should have
+ * reported and did not; `unrecorded` are existing files with no recorded time to compare with.
+ */
+export function timeFiles(files, { seconds, weights, ran }) {
+  const untimed = [];
+  const unrecorded = [];
+  const timed = files.map((file) => {
+    const suite = /^apps\/(web|server)\//.exec(file.path)?.[1];
+    const recorded = weights.get(file.path);
+    if (file.deleted) return { ...file, seconds: -(recorded ?? 0) };
+    const measured = seconds.get(file.path);
+    if (measured === undefined) {
+      if (suite && ran[suite]) untimed.push(file.path);
+      return { ...file, seconds: 0 };
+    }
+    if (file.added) return { ...file, seconds: measured };
+    if (recorded === undefined) unrecorded.push(file.path);
+    const grew = recorded !== undefined && measured > recorded * LIMITS.noise;
+    return { ...file, seconds: grew ? measured - recorded : 0 };
   });
+  return { files: timed, untimed, unrecorded };
 }
 
-export function judge({ files, sourceLines }) {
+export function judge({ files, sourceLines, untimed = [] }) {
   const sum = (key) => files.reduce((total, file) => total + (file[key] ?? 0), 0);
   const cases = sum("net");
   const seconds = sum("seconds");
@@ -100,7 +126,7 @@ export function judge({ files, sourceLines }) {
     problems.push(
       `Its new tests take ${Math.round(seconds)} s of CI time. The limit is ${LIMITS.seconds} s.`,
     );
-  return { cases, seconds, allowed, problems };
+  return { cases, seconds, allowed, problems, untimed };
 }
 
 /** The label alone is not enough: the description must say why the tests are worth keeping. */
@@ -110,11 +136,23 @@ export function exception({ labels, body }) {
   return { accepted: labelled && reason !== null, labelled, reason };
 }
 
-export function render(files, verdict, granted) {
+export function render({ files, unrecorded = [] }, verdict, granted) {
   const lines = [
     `Scient tests: ${verdict.cases >= 0 ? "+" : ""}${verdict.cases} cases (limit ${verdict.allowed}), ` +
       `${verdict.seconds >= 0 ? "+" : ""}${verdict.seconds.toFixed(1)} s (limit ${LIMITS.seconds} s).`,
   ];
+  if (unrecorded.length > 0)
+    lines.push(
+      "",
+      `Not timed, no recorded time yet: ${unrecorded.map((p) => `\`${p}\``).join(", ")}.`,
+    );
+  if (verdict.untimed.length > 0)
+    lines.push(
+      "",
+      "These changed tests have no timing in this run's reports, so their time is unknown:",
+      ...verdict.untimed.map((path) => `- \`${path}\``),
+      "Fix a failed test shard first; if none failed, rerun this job.",
+    );
   if (verdict.problems.length === 0) return lines.join("\n");
   const top = (key, unit) =>
     files
@@ -165,14 +203,21 @@ function readReports(directory) {
 }
 
 /** Reads the change from `base` to `head` and the reports, and returns the verdict and its text. */
-export function check({ base, head, reports, pull }) {
+export function check({ base, head, reports, ran, pull }) {
   const show = (ref, path) => git("show", `${ref}:${path}`);
-  const { integrationBase } = JSON.parse(show(head, "upstream-state.json"));
-  const upstream = new Set(
-    git("ls-tree", "-r", "--name-only", "-z", integrationBase).split("\0").filter(Boolean),
-  );
-  const diff = git("diff", "-U0", "-M", "--no-ext-diff", base, head, "--", ":!.repos");
-  const change = readDiff(diff, (path) => upstream.has(path));
+  const upstream = (ref) => {
+    const { integrationBase } = JSON.parse(show(ref, "upstream-state.json"));
+    const listed = git("ls-tree", "-r", "--name-only", "-z", integrationBase);
+    return new Set(listed.split("\0").filter(Boolean));
+  };
+  // Tests without rename detection, so a T3 test moved to a Scient name counts as Scient's; a
+  // Scient test that only moves is a removal and an addition that cancel out.
+  const diff = (renames, ...paths) =>
+    git("diff", "-U0", renames, "--no-ext-diff", base, head, "--", ...paths);
+  const changed = changedTests(diff("--no-renames", "*.test.*", "*.spec.*", "*.story.*"), {
+    upstreamBefore: upstream(base),
+    upstreamAfter: upstream(head),
+  });
   const weights = new Map(
     ["web", "server"].flatMap((suite) =>
       Object.entries(JSON.parse(show(base, `apps/${suite}/src/testUtils/shardWeights.json`))).map(
@@ -180,22 +225,23 @@ export function check({ base, head, reports, pull }) {
       ),
     ),
   );
-  const files = addedSeconds(change.files, {
-    seconds: measuredSeconds(reports, weights),
-    weights,
-    casesNow: (path) => show(head, path).match(CASE)?.length ?? 0,
+  const timing = timeFiles(changed, { seconds: measuredSeconds(reports, weights), weights, ran });
+  const verdict = judge({
+    files: timing.files,
+    sourceLines: addedSourceLines(diff("-M", ":!.repos")),
+    untimed: timing.untimed,
   });
-  const verdict = judge({ files, sourceLines: change.sourceLines });
   const granted = exception(pull);
   return {
-    ok: verdict.problems.length === 0 || granted.accepted,
-    text: render(files, verdict, granted),
+    // An exception covers known growth, not time nobody measured.
+    ok: verdict.untimed.length === 0 && (verdict.problems.length === 0 || granted.accepted),
+    text: render(timing, verdict, granted),
     verdict,
   };
 }
 
 if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]).href) {
-  const { GITHUB_REPOSITORY, PR_NUMBER, REPORTS, GITHUB_STEP_SUMMARY } = process.env;
+  const { GITHUB_REPOSITORY, PR_NUMBER, REPORTS, WEB, SERVER, GITHUB_STEP_SUMMARY } = process.env;
   // Read live: the event still holds the labels and text from before an exception was granted.
   const pull = JSON.parse(
     NodeChildProcess.execFileSync("gh", ["api", `repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}`], {
@@ -208,13 +254,17 @@ if (process.argv[1] && import.meta.url === NodeURL.pathToFileURL(process.argv[1]
     base: "HEAD^1",
     head: "HEAD",
     reports: readReports(REPORTS),
+    // Only a release-notes change skips a suite.
+    ran: { web: WEB !== "skipped", server: SERVER !== "skipped" },
     pull: { labels: pull.labels.map(({ name }) => name), body: pull.body },
   });
   console.log(text);
   if (GITHUB_STEP_SUMMARY)
     NodeFS.appendFileSync(GITHUB_STEP_SUMMARY, `## Test growth\n\n${text}\n`);
   if (!ok) {
-    console.log("::error::This pull request adds more tests than its limit. See the job summary.");
+    console.log(
+      "::error::This pull request adds more tests than its limit, or tests that were not timed. See the job summary.",
+    );
     process.exitCode = 1;
   }
 }
