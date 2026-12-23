@@ -956,6 +956,8 @@ export const makeAntigravityInstancePlugins = Effect.fn("makeAntigravityInstance
       // Activation and removal settle here; progress in between changes nothing yet.
       runtimeChanges: input.installation.changes.pipe(
         Stream.filter((state) => state.phase === "succeeded" || state.phase === "idle"),
+        // Resolving announces the state even when it is the same, and `unavailable` resolves.
+        Stream.changes,
       ),
       pluginHome: platform === "win32" ? pluginHome.toLowerCase() : pluginHome,
     });

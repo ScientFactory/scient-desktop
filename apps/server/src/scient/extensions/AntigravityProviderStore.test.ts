@@ -9,13 +9,17 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
 import type { ChildProcessSpawner } from "effect/process";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
+import { AntigravityInstallationError } from "../../provider/AntigravityInstallation.ts";
 import { ANTIGRAVITY_MARKETPLACES } from "./AntigravityPluginCatalog.ts";
 import {
   antigravityPluginCommandEnvironment,
+  makeAntigravityInstancePlugins,
   makeAntigravityPluginActions,
 } from "./AntigravityProviderStore.ts";
 import { makeZip, renameInZip } from "./AntigravityPluginArchive.testkit.ts";
@@ -725,6 +729,58 @@ describe("AntigravityProviderStore", () => {
     ),
   );
 });
+
+it.effect(
+  "checks for Antigravity once per change, though each check announces the state again",
+  () =>
+    provide(
+      Effect.gen(function* () {
+        const state = yield* SubscriptionRef.make<ProviderInstallState>({
+          driver: ProviderDriverKind.make("antigravity"),
+          operationId: null,
+          phase: "idle",
+          downloadedBytes: 0,
+          totalBytes: null,
+          version: null,
+          installedVersion: null,
+          canRemove: false,
+          message: null,
+        });
+        let checks = 0;
+        const resolve = () =>
+          Effect.sync(() => void checks++).pipe(
+            Effect.andThen(SubscriptionRef.update(state, (current) => current)),
+            Effect.andThen(
+              new AntigravityInstallationError({ operation: "resolve", detail: "Not installed." }),
+            ),
+          );
+        yield* makeAntigravityInstancePlugins({
+          installation: {
+            resolve,
+            acquire: resolve,
+            changes: SubscriptionRef.changes(state),
+            latestRelease: Effect.succeed(null),
+          },
+          binaryPath: "",
+          environment: { HOME: "/home/a" },
+          stateDir: yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped(),
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("no request expected")),
+          ),
+        );
+        const rounds = Effect.forEach(Array.from({ length: 200 }), () => Effect.yieldNow, {
+          discard: true,
+        });
+        yield* rounds;
+        yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
+        yield* rounds;
+        expect(checks).toBeGreaterThan(1);
+        expect(checks).toBeLessThan(6);
+      }),
+    ),
+);
 
 it("passes agy only what it needs to find the user's home", () => {
   expect(
