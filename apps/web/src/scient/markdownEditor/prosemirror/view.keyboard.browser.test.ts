@@ -189,6 +189,32 @@ describe("Library citations in the Markdown editor", () => {
     expect(controller.getSnapshot().citationItems).toEqual([]);
   });
 
+  // The menu once stayed closed at that position for good.
+  it("keeps a dismissed citation menu closed only while its text is being typed", async () => {
+    await using editor = mount("See\n");
+    const { controller, view } = editor;
+    const offered = () => controller.getSnapshot().citationItems.length;
+    await act(() => {
+      view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
+      view.dispatch(view.state.tr.insertText(" [@t"));
+    });
+    expect(offered()).toBeGreaterThan(0);
+    await act(() => expect(keyDown(view, "Escape")).toBe(true));
+    await act(() => view.dispatch(view.state.tr.insertText("u")));
+    expect(offered()).toBe(0);
+    expect(keyDown(view, "ArrowDown")).toBe(false);
+
+    const { from } = view.state.selection;
+    await act(() => view.dispatch(view.state.tr.delete(from - 4, from)));
+    await act(() => view.dispatch(view.state.tr.insertText("[@t")));
+    expect(offered()).toBeGreaterThan(0);
+
+    // Text added earlier in the document moves a dismissed one along.
+    await act(() => expect(keyDown(view, "Escape")).toBe(true));
+    await act(() => view.dispatch(view.state.tr.insertText("Do ", 1)));
+    expect(offered()).toBe(0);
+  });
+
   it("opens the source of a clicked citation while reading", async () => {
     const onOpenCitation = vi.fn(() => true);
     await using editor = mount("See [@lovelace1843notes; @other].\n", onOpenCitation, "read");

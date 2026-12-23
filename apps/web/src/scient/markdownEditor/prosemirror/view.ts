@@ -575,6 +575,7 @@ export class ScientMarkdownEditorView {
   private slashActiveIndex = 0;
   private citationCandidates: ReadonlyArray<LibraryCitationCandidate> = [];
   private citationActiveIndex = 0;
+  /** Where the `[@` starts whose menu Escape closed, for as long as the caret stays in it. */
   private citationDismissedFrom: number | null = null;
   private findOpen = false;
   private findFocusRequest = 0;
@@ -1161,6 +1162,8 @@ export class ScientMarkdownEditorView {
     const wasEmpty = documentIsEmpty(previousDoc);
     const state = this.session.applyTransaction(transaction, origin);
     this.editorView.updateState(state);
+    if (this.citationDismissedFrom !== null)
+      this.citationDismissedFrom = transaction.mapping.map(this.citationDismissedFrom);
     if (state.doc !== transaction.before) {
       this.refreshImageContexts();
       // Node views read positions lazily; only a change to which footnotes exist, or their order,
@@ -2790,6 +2793,7 @@ export class ScientMarkdownEditorView {
       return;
     }
     this.snapshotStale = false;
+    this.forgetDismissedCitation();
     this.snapshotVersion += 1;
     this.snapshot = this.createSnapshot();
     this.listeners.forEach((listener) => listener());
@@ -2835,6 +2839,13 @@ export class ScientMarkdownEditorView {
     const state = this.editorView?.state ?? this.session.state;
     const request = citationOpenRequest(state.doc, position, at);
     return request !== null && open(request);
+  }
+
+  /** The caret left the dismissed `[@`: one typed there later, or a return to it, asks again. */
+  private forgetDismissedCitation(): void {
+    if (this.citationDismissedFrom === null) return;
+    const query = libraryCitationQuery(this.editorView?.state ?? this.session.state);
+    if (query?.from !== this.citationDismissedFrom) this.citationDismissedFrom = null;
   }
 
   private citationMenu(): {
