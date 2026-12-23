@@ -578,6 +578,7 @@ export class ChromeTabs {
         },
         { once: true },
       );
+      Page.watchPage(loan.page);
       loan.page.on("dialog", (dialog) => {
         loan.dialog = dialog;
       });

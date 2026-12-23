@@ -211,6 +211,9 @@ const refsFor = (page: Page) => {
   return state;
 };
 
+// SCIENT-FORK: Called as a tab is attached, so requests under way before its first snapshot count.
+export const watchPage = (page: Page) => void refsFor(page);
+
 // SCIENT-FORK: Chrome uploads use the same strict locator and snapshot references.
 export const targetLocator = (
   page: Page,
@@ -1110,7 +1113,7 @@ export const snapshotMetadata = (input: SnapshotInput) =>
 /** How long a click or typing waits for its target when the agent gives no timeout. */
 export const TARGET_WAIT_MS = 3_000;
 interface TargetWait {
-  /** How long to wait for a usable target before refusing. Unset, Playwright waits it out. */
+  /** How long to wait for a usable target before refusing. Unset, Playwright waits the timeout. */
   readonly targetWaitMs?: number | undefined;
 }
 const NEARBY_CONTROLS = rawAsset("preview/nearbyControls.raw.js");
@@ -1204,8 +1207,6 @@ const requireTarget = async (
   waitMs: number,
 ) => {
   const until = Date.now() + waitMs;
-  // Watches the page's requests from here, if no snapshot has yet.
-  refsFor(page);
   let reason: string | undefined;
   try {
     await locator.waitFor({ state, timeout: waitMs });
@@ -1223,6 +1224,9 @@ const requireTarget = async (
 
 const isDownloadLink = (node: unknown) =>
   (node as { closest(selector: string): unknown }).closest("a[download], area[download]") !== null;
+/** False when the page cannot say, so this check never fails a click. */
+const onDownloadLink = async (locator: Locator) =>
+  (await answered((async () => locator.evaluate(isDownloadLink))())) === true;
 // SCIENT-FORK:END
 
 /** Return when a dialog opens; waiting for the action to finish would block until dialog resolution. */
@@ -1233,7 +1237,7 @@ export const click = async (
   pointer: PointerReporter = noPointer,
   // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
   assertCurrent: () => void = constVoid,
-  // SCIENT-FORK: With a target wait, whether the click was on a link that saves a file.
+  // SCIENT-FORK: Whether the click was on a link that saves a file.
 ): Promise<{ readonly x: number; readonly y: number; readonly downloadLink?: boolean }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -1289,14 +1293,12 @@ const clickTarget = async (
   assertCurrent: () => void,
   // SCIENT-FORK:END
 ) => {
-  // SCIENT-FORK:START
-  const forAgent = locator !== null && input.targetWaitMs !== undefined;
-  if (forAgent)
+  // SCIENT-FORK
+  if (locator !== null && input.targetWaitMs !== undefined)
     await requireTarget(page, locator, input, "visible", Math.min(input.targetWaitMs, timeout()));
-  // SCIENT-FORK:END
   const point = await targetPoint(page, locator, input, timeout);
   // SCIENT-FORK
-  const downloadLink = forAgent && (await answered(locator.evaluate(isDownloadLink))) === true;
+  const downloadLink = locator !== null && (await onDownloadLink(locator));
   await pointer(point, "click");
   // SCIENT-FORK: Stop before dispatch when control changed during the pointer move.
   assertCurrent();

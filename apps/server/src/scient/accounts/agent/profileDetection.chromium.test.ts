@@ -56,6 +56,11 @@ it.each([
     result: "denied",
   },
   {
+    page: "a refusal in an alert among long menus",
+    html: `<nav>${"<a href=x>Department</a> ".repeat(300)}</nav><div role="alert">Access denied</div>`,
+    result: "denied",
+  },
+  {
     page: "a refusal in a dialog over a long page",
     html: `${article}<div role="dialog">You need access</div>`,
     result: "denied",

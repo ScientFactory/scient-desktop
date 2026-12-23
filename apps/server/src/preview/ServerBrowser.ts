@@ -1771,6 +1771,7 @@ const make = Effect.gen(function* () {
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
     const cdp = await context.newCDPSession(page);
     // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
+    ServerBrowserPage.watchPage(page);
     await networkStudyOf(page).watch(cdp);
     // SCIENT-FORK:END
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.

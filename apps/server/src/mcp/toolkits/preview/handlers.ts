@@ -615,8 +615,9 @@ const handlers = {
           const result = yield* resumeAfterGesture(
             invokeTargeted<Pick<PreviewAutomationStatus, "dialog" | "download">>(
               action,
-              action === "click" || action === "type"
-                ? { ...decoded, targetWaitMs: timeoutMs ?? TARGET_WAIT_MS }
+              // An agent that gives a timeout asked to wait that long.
+              timeoutMs === undefined && (action === "click" || action === "type")
+                ? { ...decoded, targetWaitMs: TARGET_WAIT_MS }
                 : decoded,
               timeoutMs,
             ),

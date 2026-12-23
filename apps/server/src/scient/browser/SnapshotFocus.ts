@@ -181,9 +181,12 @@ class Selection {
     // Controls before options and prose, so neither crowds out Save or Cancel.
     for (const node of this.nodes)
       if (CONTROL.test(node.role) && closest(node, DIALOG)) this.add(node, { reserve });
+    // A long list of options leaves room for the controls around it.
+    const forRest = Math.max(reserve, this.left / 2);
     for (const node of active) {
       if (!CONTROL.test(node.role)) continue;
-      for (const option of this.nodes.slice(node.index, node.end)) this.add(option, { reserve });
+      for (const option of this.nodes.slice(node.index, node.end))
+        this.add(option, { reserve: forRest });
     }
     for (const node of this.nodes) if (closest(node, DIALOG)) this.add(node, { reserve });
     const forStatus = Math.max(reserve, this.left - 900);
@@ -320,6 +323,7 @@ export const selectSnapshotTree = (
   const onScreen = new Map<Node, boolean>();
   const content = new Set<Node>();
   const navigation = new Set<Node>();
+  const options = new Set<Node>();
   let below = 0;
   /** What a line is shown with: its record, or its link's text and address. */
   const unitOf = (node: Node) => node.record ?? closest(node, /^link$/) ?? node;
@@ -337,7 +341,7 @@ export const selectSnapshotTree = (
     if (!seen || isWrapper(node)) continue;
     const unit = unitOf(node);
     const isContent = !closest(unit, SITE_CHROME);
-    (isContent ? content : navigation).add(unit);
+    (!isContent ? navigation : unit.role === "option" ? options : content).add(unit);
     if (isContent) below = node.index + 1;
   }
   const seenFirst = usefulFirst((node) => onScreen.get(node) === true);
@@ -345,11 +349,12 @@ export const selectSnapshotTree = (
     unit.record
       ? selection.addRecord(unit, seenFirst, reserve)
       : selection.add(unit, { reserve, ...(unit.role === "link" ? { end: unit.end } : {}) });
-  // Content first, holding back enough to keep some navigation reachable.
+  // Content first, holding back enough to keep some navigation reachable. A select's options, which
+  // count as on screen with it, come after the controls they would crowd out.
   const reserve = navigation.size > 0 ? 500 : 0;
   const deferred = [...content].filter((unit) => !publish(unit, reserve));
   for (const unit of navigation) publish(unit);
-  for (const unit of deferred) publish(unit);
+  for (const unit of [...deferred, ...options]) publish(unit);
 
   // The rest of the page in reading order from the screen, its menus last.
   const kept = Math.max(0, budget - OFF_SCREEN_BYTES);

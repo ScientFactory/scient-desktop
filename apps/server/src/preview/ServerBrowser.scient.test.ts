@@ -3448,7 +3448,7 @@ it.effect("a click on a download link waits for its file, which no navigation an
         scope,
         tabId,
         operation: "click",
-        input: { selector: "a", targetWaitMs: 3_000 },
+        input: { selector: "a" },
       });
       expect(clicked?.download).toMatchObject({ state: "saved", fileName: "b.csv", sizeBytes: 4 });
     }),

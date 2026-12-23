@@ -280,9 +280,11 @@ describe("server browser pages in Chromium", () => {
         await new Promise((resolve) => setTimeout(resolve, 500));
         return route.fulfill({ body: "[]" });
       });
+      ServerBrowserPage.watchPage(page);
       await page.goto("https://app.test/");
-      await ServerBrowserPage.snapshotMetadata({ page, cdp, renderScale: 2, ...timeline });
       await page.evaluate(`void fetch("/results").then(() => { ${show} })`);
+      // regression: only requests sent after the first snapshot counted.
+      await ServerBrowserPage.snapshotMetadata({ page, cdp, renderScale: 2, ...timeline });
       expect(await click()).toBe("sent");
       for (const busy of ["<p>Searching…</p>", '<ul aria-busy="true"><li>Trips</li></ul>']) {
         await page.setContent(busy);
