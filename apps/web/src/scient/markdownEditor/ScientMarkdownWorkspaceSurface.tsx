@@ -17,7 +17,6 @@ import { registerRenameParticipant } from "~/scient/markdownEditor/persistence/r
 import { editorCompositions } from "../editorFlush/editorComposition";
 import { Button } from "~/components/ui/button";
 import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { attachShortcutHost } from "../keyboard/host";
 import type { FileCitation, LocalApi } from "@t3tools/contracts";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import type { MarkdownCitationSource, MarkdownCiteHandler } from "./markdownCitation";
@@ -32,7 +31,6 @@ import {
 } from "./linkContextMenu";
 import type { ScientMarkdownLinkOpenHandler } from "./linkOpen";
 import type { ScientMarkdownImageSourceResolver } from "./nodes";
-import type { ScientMarkdownBlockAction } from "./prosemirror/blocks";
 import {
   MarkdownLedgerCancelledError,
   type MarkdownLedgerParser,
@@ -52,14 +50,10 @@ import {
   type ScientMarkdownEditorViewOptions,
 } from "./prosemirror/view";
 import { showScientRichFenceContextMenu } from "./richFenceContextMenu";
-import {
-  SCIENT_MARKDOWN_COMMAND_SHORTCUTS,
-  matchesScientMarkdownShortcut,
-  type ScientMarkdownShortcutId,
-} from "./shortcuts";
 import { showScientMarkdownTableContextMenu } from "./tableContextMenu";
 import { ScientMarkdownControls } from "./ui/ScientMarkdownControls";
 import { ScientMarkdownFooter } from "./ui/ScientMarkdownFooter";
+import { useDocumentShortcuts } from "./useDocumentShortcuts";
 import { useFinalUnmount } from "./useFinalUnmount";
 import {
   documentIdentity,
@@ -102,22 +96,6 @@ async function showNativeMenu<A, R>(
   const api = readLocalApi();
   if (!api) return null;
   return show(arg, (items, position) => api.contextMenu.show(items, position), m);
-}
-
-const CHROME_BLOCK_SHORTCUTS = [
-  ["moveBlockUp", "move-up"],
-  ["moveBlockDown", "move-down"],
-  ["duplicateBlock", "duplicate"],
-] as const satisfies ReadonlyArray<readonly [ScientMarkdownShortcutId, ScientMarkdownBlockAction]>;
-
-// A task checkbox sits inside the editable document but edits no text, like a button.
-function targetOwnsTextEditing(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    !target.matches("input[type='checkbox']") &&
-    target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !==
-      null
-  );
 }
 
 export interface ScientMarkdownWorkspaceSurfaceProps {
@@ -277,7 +255,6 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     null,
   );
   const controllerRef = useRef<ScientMarkdownEditorView | null>(null);
-  const shortcutHost = useRef<HTMLDivElement>(null);
   const activeViewRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the mounted view in activeViewRef for persistence callbacks
   useLayoutEffect(() => {
@@ -689,35 +666,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     readBindings().viewBinding.reportUploads([], () => {});
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this surface with the DOM shortcut host and detaches on unmount
-  useEffect(() => {
-    const host = shortcutHost.current;
-    return host
-      ? attachShortcutHost(host, "markdown", {
-          native: (event, command) =>
-            targetOwnsTextEditing(event.target) &&
-            command !== "markdown.find" &&
-            command !== "markdown.link",
-          execute: (command, event) => {
-            if (command === "markdown.find") {
-              controller.requestFind(
-                event.target instanceof HTMLElement && targetOwnsTextEditing(event.target)
-                  ? event.target
-                  : null,
-              );
-              return true;
-            }
-            if (targetOwnsTextEditing(event.target)) return true;
-            return controller.executeKeyboardCommand(command);
-          },
-          accepts: (event) =>
-            !(
-              event.target instanceof Element &&
-              event.target.closest("[data-keybinding-capture]:not([data-document-shortcut-host])")
-            ),
-        })
-      : undefined;
-  }, [controller]);
+  const { shortcutHost, onShortcutKeyDown } = useDocumentShortcuts(controller);
   if (handedOff !== null) throw handedOff.error;
   return (
     <div
@@ -725,55 +674,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       data-document-shortcut-host=""
       className="scient-markdown-workspace"
       data-keybinding-capture=""
-      onKeyDown={(event) => {
-        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-        if (matchesScientMarkdownShortcut(event, "find")) {
-          // Find spans the rendered document even when a nested math/code
-          // source field or a portaled control currently owns text focus.
-          event.preventDefault();
-          event.stopPropagation();
-          const returnFocus =
-            event.target instanceof HTMLElement &&
-            event.target !== controller.view?.dom &&
-            targetOwnsTextEditing(event.target)
-              ? event.target
-              : null;
-          controller.requestFind(returnFocus);
-          return;
-        }
-        if (matchesScientMarkdownShortcut(event, "link")) {
-          event.preventDefault();
-          event.stopPropagation();
-          // Nested source fields own text editing and must not mutate the
-          // outer document, but the app palette must not claim their Mod-K.
-          if (!targetOwnsTextEditing(event.target)) controller.requestLinkEdit();
-          return;
-        }
-        // ProseMirror and nested source/input editors own their direct text
-        // commands. This fallback is only for non-text Markdown chrome whose
-        // focus would otherwise strand document shortcuts on a button/menu.
-        if (targetOwnsTextEditing(event.target)) return;
-        if (matchesScientMarkdownShortcut(event, "selectAll")) {
-          event.preventDefault();
-          event.stopPropagation();
-          controller.selectAll();
-          return;
-        }
-        for (const [shortcutId, command] of SCIENT_MARKDOWN_COMMAND_SHORTCUTS) {
-          if (!matchesScientMarkdownShortcut(event, shortcutId)) continue;
-          event.preventDefault();
-          event.stopPropagation();
-          controller.execute(command);
-          return;
-        }
-        for (const [shortcutId, action] of CHROME_BLOCK_SHORTCUTS) {
-          if (!matchesScientMarkdownShortcut(event, shortcutId)) continue;
-          event.preventDefault();
-          event.stopPropagation();
-          controller.executeBlock(action);
-          return;
-        }
-      }}
+      onKeyDown={onShortcutKeyDown}
     >
       {props.uploadImage ? (
         <input
