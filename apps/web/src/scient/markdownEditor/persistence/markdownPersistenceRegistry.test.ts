@@ -15,6 +15,7 @@ vi.mock("./markdownPersistenceTransport", () => ({ createMarkdownPersistenceTran
 import {
   adoptRendererRegistry,
   documentKeepsCheckpoint,
+  documentReconcileStrategy,
   MarkdownPersistenceRegistry,
   type MarkdownPersistenceTarget,
 } from "./markdownPersistenceRegistry";
@@ -1661,29 +1662,41 @@ describe("durable publication admission", () => {
     },
   );
 
+  /** Registries that share a disk and recovery storage, as an app's windows do. */
+  function windows() {
+    const { store, values } = durableStore();
+    const world = {
+      disk: { source: "one\n\ntwo\n", revision: "r1" },
+      values,
+      open: () => registry(),
+    };
+    const registry = () =>
+      new MarkdownPersistenceRegistry({
+        checkpointStore: store,
+        reconcile: documentReconcileStrategy,
+        createTransport: () => ({
+          ...transport(
+            async (intent) => {
+              if (intent.expectedRevision !== world.disk.revision)
+                throw new Error("revision conflict");
+              world.disk = { source: intent.source, revision: `r:${intent.source}` };
+              return { revision: world.disk.revision };
+            },
+            async () => world.disk,
+          ),
+          classifyFailure: () => "conflict",
+        }),
+      });
+    return world;
+  }
+
   it.each(["neither had unsaved text", "the first had unsaved text"])(
     "saves both windows' edits, one after the other, when %s as the second opened",
     async (order) => {
-      const { store, values } = durableStore();
-      let disk = { source: "one\n\ntwo\n", revision: "r1" };
-      const window = () =>
-        new MarkdownPersistenceRegistry({
-          checkpointStore: store,
-          createTransport: () => ({
-            ...transport(
-              async (intent) => {
-                if (intent.expectedRevision !== disk.revision) throw new Error("revision conflict");
-                disk = { source: intent.source, revision: `r:${intent.source}` };
-                return { revision: disk.revision };
-              },
-              async () => disk,
-            ),
-            classifyFailure: () => "conflict",
-          }),
-        });
-      const a = await window().open(target);
+      const world = windows();
+      const a = await world.open().open(target);
       if (order.startsWith("neither")) {
-        const b = await window().open(target);
+        const b = await world.open().open(target);
         a.change("one A\n\ntwo\n", 0);
         b.change("one\n\ntwo B\n", 0);
         await vi.advanceTimersByTimeAsync(60_000);
@@ -1692,15 +1705,37 @@ describe("durable publication admission", () => {
       } else {
         a.change("one A\n\ntwo\n", 0);
         await vi.advanceTimersByTimeAsync(210);
-        expect(values.size).toBe(1);
-        await window().open(target);
+        expect(world.values.size).toBe(1);
+        await world.open().open(target);
         await vi.advanceTimersByTimeAsync(60_000);
         a.change("one A\n\ntwo B\n", a.getSnapshot().editVersion);
         await vi.advanceTimersByTimeAsync(60_000);
         expect(a.getSnapshot()).toMatchObject({ pending: false, error: null });
       }
-      expect(disk.source).toBe("one A\n\ntwo B\n");
-      expect(values.size).toBe(0);
+      expect(world.disk.source).toBe("one A\n\ntwo B\n");
+      expect(world.values.size).toBe(0);
+    },
+  );
+
+  it.each([
+    ["notes.md", "one A\n\ntwo\n"],
+    ["paper.tex", "one\n\ntwo B\n"],
+  ])(
+    "takes the other window's save of %s after undoing one that had to wait for it",
+    async (relativePath, undone) => {
+      const world = windows();
+      const a = await world.open().open({ ...target, relativePath });
+      const b = await world.open().open({ ...target, relativePath });
+      a.change("one A\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(210);
+      b.change(undone, 0);
+      expect(await b.flushNow()).toBe(false);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(world.disk.source).toBe("one A\n\ntwo\n");
+      b.change("one\n\ntwo\n", b.getSnapshot().editVersion);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe("one A\n\ntwo\n");
+      expect(b.getSnapshot()).toMatchObject({ draftSource: "one A\n\ntwo\n", pending: false });
     },
   );
 
