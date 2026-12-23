@@ -294,7 +294,7 @@ then the sections by name; when there are many, the ones you used most recently 
 If no section has the name you typed, choose **Create “name”** to make it and file the thread in
 one step. With one project selected, the picker lists that project's sections; searching also
 finds other projects' sections, under **Other projects**. A fork of a thread in a section starts
-in the same section. With several threads selected, **Move to section** files them together.
+in the same section, and so does a thread that an agent in that section starts on the same machine. With several threads selected, **Move to section** files them together.
 Each move shows **Undo** in the sidebar, and `mod+z` restores the previous section.
 
 Click **Group by section** next to search to see the sidebar by section; the button stays
@@ -302,8 +302,7 @@ highlighted while it is on. Click it again to return to the default Pinned and A
 Sections view:
 
 - Each section lists its pinned threads first, then the rest in your arranged order. Threads
-  without a section, including new ones, appear in **General**, which comes first until you move
-  it. You can drag **General** like any section, but not rename or delete it.
+  without a section appear in **General**, which comes first until you move it. You can drag **General** like any section, but not rename or delete it.
 - Snoozed and settled threads stay on their own shelves. A settled or snoozed thread keeps its
   section and returns to it when you un-settle or wake it.
 - Drag a thread to a spot in any section to file it there at that position, or onto a section's
@@ -323,6 +322,12 @@ Sections view:
   that project was selected. A section holding threads from two projects appears under both, each
   time with that project's threads only.
 - **New section**, after the last section, adds one at the end.
+- With [thread groups](#thread-groups-beta) on, a group shows its heading inside the section. If
+  its threads are in several sections, each section shows its own part. Drag the heading to move
+  that part to another section or place. Drop a thread under a heading or between the group's
+  threads to add it. Drag it elsewhere in the same section to take it out. A thread you move to
+  another section stays in its group. Older settled threads this device has not loaded stay where
+  they are when you drag a heading.
 - Section names start with a capital letter, capitalized as you type. A first word that mixes case
   on purpose, such as _mRNA_ or _iOS_, is kept as written: paste it, or type it and then change the
   first letter back.
@@ -414,7 +419,7 @@ Enable **Settings → Labs → Thread groups** for each machine. The setting bel
 - **Add threads** (mobile): Long press a thread and open **More** (iOS) or **More → Organize** (Android). **Add to group** lists the groups to join and **New group…**, which asks for a name. When there is no group to join, **Add to group…** asks for a name right away. For a thread already in a group, **More → Group** (iOS) lists the other groups, **New group…**, and **Remove from group**; on Android, **Move to group** and **Remove from group** show.
 - **Add several threads** (web/desktop): Select the threads and right-click one of them. Choose **Add to group**, then pick a group or **New group…**. When there is no group to join, **Add to group…** opens the same dialog. In both menus, **Add** becomes **Move** when the thread, or any selected thread, is already in a group.
 - **Start a thread in a group** (web/desktop): Choose **New thread in group** in the group's **⋯** menu. It opens a draft that joins the group when you send it. When the group's threads are in more than one project or on more than one machine, pick where the thread starts. The draft is separate from the project's normal new-thread draft.
-- **Drag** (web/desktop): In **Pinned** and **Active**, drop a thread on a group's heading or between its threads to add it. Drag a thread out of the group to remove it. Drag the heading to move the whole group. In **Active**, groups list above ungrouped threads.
+- **Drag** (web/desktop): In **Pinned** and **Active**, drop a thread on a group's heading or between its threads to add it. Drag a thread out of the group to remove it. Drag the heading to move the whole group. In **Active**, groups list above ungrouped threads. See [Group threads into sections](#group-threads-into-sections) for dragging in the Sections view.
 - **Threads an agent starts**: When a thread starts another thread, the new thread joins its group. If the first thread has no group, both join a new group named after it. This also applies to a thread started on a linked machine when both machines have the setting on. A fork joins the group of the thread you forked, and a thread with no group joins a new group with its first fork. Subagents, side chats, delegated tasks, and workflow steps do not join groups, and a thread one of them starts gets no new group. A thread you take out of a group stays out. If you take the first thread out, the next thread it starts joins a new group with it.
 - **Ask an agent**: Agents can read each thread's group and add or remove threads, on this machine and on linked machines. Ask one to organize your threads, or schedule a task that keeps them organized. Agents can also choose an icon for a group.
 - **What each row shows**: On web and desktop, grouped rows follow your sidebar row settings and show the provider icon without the model name. On mobile, rows show only the details that differ between the group's threads.

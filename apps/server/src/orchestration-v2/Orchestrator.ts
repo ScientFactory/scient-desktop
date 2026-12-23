@@ -380,6 +380,7 @@ import {
 } from "./scient-fork/NativeWorkflowOwnership.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 // SCIENT-FORK: sidebar filing checks its project and target section under the command lock.
+import { launchedThreadSection } from "../scient/threadSections/launchSection.ts";
 import { FilingCatalog, withFilingCatalog } from "../scient/threadSections/settingsGate.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
@@ -5503,6 +5504,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled
         ? command.group
         : undefined;
+    // SCIENT-FORK: a thread an agent launches starts in its launcher's section.
+    const sectionId = yield* launchedThreadSection(command.launchedFrom, findThread);
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5518,6 +5521,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
+      // SCIENT-FORK
+      ...(sectionId === null ? {} : { sectionId }),
       activeProviderThreadId: null,
       pullRequests:
         command.reviewPullRequest === undefined

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EnvironmentId,
   type OrchestrationV2LinkOrigin,
   ProjectId,
   ThreadId,
@@ -21,6 +22,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadSectionsToolkit } from "../scient/threadSections/tools.ts";
 import {
   codexSelection,
+  decodeCreateThreadsResult,
   makeWithToolkit,
   parentThreadId,
   projectId,
@@ -360,4 +362,54 @@ it.live(
         });
       }),
     ),
+);
+
+it.live("starts a thread an agent launches in the section of the thread that launched it", () =>
+  withToolkit((fx) =>
+    Effect.gen(function* () {
+      yield* fx.startParent;
+      const sectionId = yield* createSection(fx, "Research");
+      const launch = (requestId: string) =>
+        fx
+          .invoke("create_threads", { clientRequestId: requestId, threads: [{ title: requestId }] })
+          .pipe(
+            Effect.flatMap((call) => decodeCreateThreadsResult(call.structuredContent)),
+            Effect.flatMap(({ threads }) => fx.orchestrator.getThreadShell(threads[0]!.threadId)),
+          );
+      expect((yield* launch("from-general"))?.sectionId ?? null).toBeNull();
+      yield* fx.invoke(tools.scient_thread_sections_move.name, {
+        sectionId,
+        threadIds: [parentThreadId],
+      });
+      const child = yield* launch("from-research");
+      expect(child?.sectionId).toBe(sectionId);
+      // A retry leaves the thread where the user has since put it.
+      yield* fx.invoke(tools.scient_thread_sections_move.name, {
+        sectionId: general,
+        threadIds: [child!.id],
+      });
+      expect((yield* launch("from-research"))?.sectionId ?? null).toBeNull();
+      // A launcher on another machine names a section of that machine's catalog.
+      const elsewhere = ThreadId.make("thread:launched-elsewhere");
+      yield* fx.orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("elsewhere:create"),
+        threadId: elsewhere,
+        projectId,
+        title: "Launched elsewhere",
+        modelSelection: codexSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "mcp",
+        launchedFrom: {
+          threadId: parentThreadId,
+          environmentId: EnvironmentId.make("another-machine"),
+        },
+      });
+      expect((yield* fx.orchestrator.getThreadShell(elsewhere))?.sectionId ?? null).toBeNull();
+    }),
+  ),
 );
