@@ -90,7 +90,9 @@ exact publication intent to its recovery journal. This applies to Markdown,
 LaTeX and bibliography files. Ordinary draft-copy failures are diagnostic, but
 `MarkdownDraftCheckpointWriter.flushPublication` is strict: unavailable storage,
 quota/capacity failures or lost checkpoint ownership can refuse transport
-admission. Retrying a save does not bypass that requirement. LaTeX Visual also
+admission. Retrying a save does not bypass that requirement. Two windows on one
+file share its copy: while one holds unsaved text there, the other's saves wait,
+and each retry looks again until the copy is gone or holds nothing. LaTeX Visual also
 has a separate recovery workflow that pauses editing while an offer that could
 not be parked awaits comparison and a choice. This includes stored live-slot
 offers and copies that could not be stored; see
