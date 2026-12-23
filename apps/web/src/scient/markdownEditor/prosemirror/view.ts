@@ -28,8 +28,6 @@ import type { ScientRichFenceContextMenuHandler } from "~/scient/presentation/Ri
 import {
   ScientProseMirrorSession,
   scientMarkdownTransactionOriginKey,
-  type ScientExternalSourceResult,
-  type ScientExternalConflictResolution,
   type ScientMarkdownTransactionOrigin,
   type ScientMarkdownPendingWriteback,
   type ScientProseMirrorSessionOptions,
@@ -1174,20 +1172,6 @@ export class ScientMarkdownEditorView {
     this.publishSnapshot();
   }
 
-  replaceUserSource(source: string): void {
-    const wasEmpty = this.editorView ? documentIsEmpty(this.editorView.state.doc) : true;
-    this.invalidateImageEditing();
-    const state = this.session.replaceUserSource(source);
-    this.editorView?.updateState(state);
-    this.refreshImageContexts();
-    this.refreshFootnoteNodeViews();
-    if (wasEmpty !== documentIsEmpty(state.doc)) {
-      this.syncViewProps();
-    }
-    this.slashActiveIndex = 0;
-    this.publishSnapshot(false);
-  }
-
   /**
    * Takes back the refused edits the rich view holds, showing the text as it was before the first
    * of them (the draft never had them). With a shared history there is no ProseMirror undo to roll
@@ -1215,10 +1199,6 @@ export class ScientMarkdownEditorView {
     this.refreshFootnoteNodeViews();
     this.syncViewProps();
     this.publishSnapshot(false);
-  }
-
-  confirmSave(intent: MarkdownSaveIntent, revision: string): void {
-    this.session.confirmSave(intent, revision);
   }
 
   synchronizePersistence(snapshot: ScientProseMirrorSession["session"]): void {
@@ -1262,53 +1242,6 @@ export class ScientMarkdownEditorView {
   /** The session replaced the editor's state outside a transaction of this view. */
   private showSessionState(): void {
     this.editorView?.updateState(this.session.state);
-    this.refreshImageContexts();
-    this.refreshFootnoteNodeViews();
-    this.syncViewProps();
-    this.publishSnapshot(false);
-  }
-
-  /** A save intent for the current draft against the current baseline revision. */
-  createSaveIntent(): MarkdownSaveIntent | null {
-    return this.session.createSaveIntent();
-  }
-
-  receiveExternalSource(input: {
-    readonly source: string;
-    readonly revision: string;
-  }): ScientExternalSourceResult {
-    const result = this.session.receiveExternalSource(input);
-    if (result === "adopted") {
-      this.invalidateImageEditing();
-      this.editorView?.updateState(this.session.state);
-      this.refreshImageContexts();
-      this.refreshFootnoteNodeViews();
-      this.syncViewProps();
-      this.slashActiveIndex = 0;
-      this.publishSnapshot(false);
-    }
-    return result;
-  }
-
-  resolveExternalConflict(resolution: ScientExternalConflictResolution): void {
-    if (resolution === "disk") this.invalidateImageEditing();
-    const state = this.session.resolveExternalConflict(resolution);
-    this.editorView?.updateState(state);
-    this.refreshImageContexts();
-    this.refreshFootnoteNodeViews();
-    this.syncViewProps();
-    this.publishSnapshot(false);
-  }
-
-  /** Adopt a complete disk snapshot as the CAS baseline without replacing the local document. */
-  rebaseLocalChanges(input: { readonly source: string; readonly revision: string }): void {
-    this.session.rebaseLocalChanges(input);
-  }
-
-  discardLocalChanges(input: { readonly source: string; readonly revision: string }): void {
-    this.invalidateImageEditing();
-    const state = this.session.discardLocalChanges(input);
-    this.editorView?.updateState(state);
     this.refreshImageContexts();
     this.refreshFootnoteNodeViews();
     this.syncViewProps();
