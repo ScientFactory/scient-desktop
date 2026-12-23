@@ -152,6 +152,10 @@ const sharedUnitTestProject = {
     name: "unit-pure",
     include: pureUnitFiles,
     isolate: false,
+    setupFiles: [
+      ...unitTestProject.test.setupFiles,
+      "../../packages/shared/src/testing/leavesNothingBehind.ts",
+    ],
     benchmark: { exclude: ["**/*"] },
   },
 } satisfies TestProjectInlineConfiguration;

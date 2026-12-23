@@ -11,12 +11,13 @@ import shardWeights from "./shardWeights.json" with { type: "json" };
 const UNRECORDED_FILE_SECONDS = 0.6;
 // Measured on CI shards: what a file costs before its first test, beyond its recorded time.
 const FILE_START_SECONDS = 2.2;
-// SCIENT-FORK: a file that shares a process finds its modules loaded.
+// SCIENT-FORK:START — a file that shares a process finds its modules loaded.
 const SHARED_FILE_START_SECONDS = 0.1;
-// SCIENT-FORK: the last shard also runs the performance checks: about 44 s, in which it would run
+// The last shard also runs the performance checks: about 44 s, in which it would run
 // this many seconds of files.
 const LAST_SHARD_OTHER_WORK_SECONDS = 145;
 const sharedFiles = new Set<string>(pureUnitFiles);
+// SCIENT-FORK:END
 
 const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
 
@@ -24,6 +25,7 @@ const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
 export class WeightedShardSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
+    // SCIENT-FORK:START — a run that names some projects would leave the others' files in no shard.
     const keys = new Set(
       files.map((spec) =>
         NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/"),
@@ -35,6 +37,7 @@ export class WeightedShardSequencer extends BaseSequencer {
         `${absent.length} files that share a process are not in this run, such as ${absent[0]}. ` +
           "A shard must split every project's files, or some run in no shard.",
       );
+    // SCIENT-FORK:END
     const weighted = files
       .map((spec) => {
         const key = NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");

@@ -31,6 +31,10 @@ NodeTest.test("a file that mocks modules or shares a stateful helper keeps its o
     sharedFileProblem("server", "src/orchestration-v2/RunMetrics.test.ts") ?? "",
     /Metric\.snapshot/,
   );
+  NodeAssert.match(
+    sharedFileProblem("web", "src/scient/documents/userTemplates.test.ts") ?? "",
+    /fake-indexeddb/,
+  );
   // Its helper builds one native tool per process and removes it after the first file.
   NodeAssert.match(
     sharedFileProblem("server", "src/scient/overleaf/OverleafCoordinator.privacy.test.ts") ?? "",

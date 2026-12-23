@@ -12,17 +12,47 @@ export const LISTS = {
 };
 
 /** Files the rule accepts but that were seen to depend on having a process of their own. */
-export const NEEDS_OWN_PROCESS = new Map([]);
+const LOADS_PDFJS = "pdf.js fills in missing browser globals";
+const REFRESHES_PATH = "it reads PATH from a login shell into this process";
+export const NEEDS_OWN_PROCESS = new Map([
+  ["apps/server/src/mcp/toolkits/annotations/handlers.test.ts", LOADS_PDFJS],
+  ["apps/server/src/provider/ProviderRegistryNativeInventory.test.ts", REFRESHES_PATH],
+  ["apps/server/src/provider/ProviderRegistryTransientState.test.ts", REFRESHES_PATH],
+  ["apps/server/src/scient/annotations/ScientAnnotations.test.ts", LOADS_PDFJS],
+  ["apps/server/src/scient/execution/LocalDuplexProcess.test.ts", "it leaves a variable set"],
+  [
+    "apps/server/src/scient/extensions/connectors/connectorTemplate.test.ts",
+    "the template server replaces the console",
+  ],
+  ["apps/server/src/scient/sources/ScientSourcesCoordinator.test.ts", LOADS_PDFJS],
+  ["apps/server/src/scient/sources/SourceFullText.test.ts", LOADS_PDFJS],
+  ["apps/server/src/scient/sources/agentAdd.test.ts", LOADS_PDFJS],
+  ["apps/server/src/secrets/SecretCheck.test.ts", REFRESHES_PATH],
+  ["apps/server/src/sourceControl/SourceControlDiscovery.test.ts", REFRESHES_PATH],
+  ["apps/server/src/speech/MathSpeech.test.ts", "its XPath library installs a global"],
+  [
+    "apps/server/src/workflows/WorkflowRuntime.scient.test.ts",
+    "the workflow runtime puts its API on the global object",
+  ],
+  ["apps/web/src/scient/annotations/pdfRegionGeometry.test.ts", LOADS_PDFJS],
+  [
+    "apps/web/src/scient/markdownEditor/host/sharedHistoryLease.test.ts",
+    "it fills the editor registry that every copy of the module shares",
+  ],
+  ["apps/web/src/scient/pdf/pdfEditor.test.ts", LOADS_PDFJS],
+  ["apps/web/src/scient/sources/sourceTextReveal.test.ts", LOADS_PDFJS],
+]);
 
 // Starting a process is a small part of a file this long, and its leftovers would be larger.
 const LONGEST_SECONDS = 3;
 const TEST_FILE = /\.test\.tsx?$/;
 const OWN_PROCESS_NAME =
-  /\.(?:browser|integration|live|native|stress)\.|(?:^|\/)(?:replays|benchmarks)\//;
+  /\.(?:browser|chromium|integration|live|native|stress)\.|(?:^|\/)(?:replays|benchmarks)\//;
 // Module mocks, global stubs, fake clocks and process-wide changes reach the next file.
 // Effect's metrics are process-wide too, so reading them counts what earlier files recorded.
+// packages/shared/src/testing/leavesNothingBehind.ts catches what this cannot see, as it runs.
 const REACHES_NEXT_FILE =
-  /\bvi\s*\.\s*(?:mock|doMock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers|spyOn)\b|\bprocess\.env(?:\.\w+|\[[^\]]+\])\s*=[^=]|\bdelete process\.env|\bprocess\.(?:chdir|on|once|umask)\b|\bglobalThis\.[\w.]+\s*=[^=]|\bObject\.(?:defineProperty|assign)\(\s*(?:globalThis|window|process|navigator)\b|\bMetric\.(?:snapshot|value|dump)\b/;
+  /\bvi\s*\.\s*(?:mock|doMock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers|spyOn)\b|\bprocess\.env(?:\.\w+|\[[^\]]+\])\s*=[^=]|\bdelete process\.env|\bprocess\.(?:chdir|on|once|umask)\b|\bglobalThis\.[\w.]+\s*=[^=]|\bObject\.(?:defineProperty|assign)\(\s*(?:globalThis|window|process|navigator)\b|\bMetric\.(?:snapshot|value|dump)\b|\bimport\s*\(?\s*["']fake-indexeddb\/auto["']/;
 // A helper module is evaluated once per process, so a hook it registers runs for the first file
 // that loads it and never again: the next file would find what the hook cleaned up.
 const HELPER = /testkit|test-support|test-?utils|fixture|harness|testing|\/test\//i;
