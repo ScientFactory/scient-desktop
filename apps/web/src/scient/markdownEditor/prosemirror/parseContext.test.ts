@@ -234,7 +234,7 @@ describe("Scient Markdown block cache", () => {
       }
       return process.memoryUsage().heapUsed;
     };
-    // About 1.1 MB of two-byte text: short blocks the cache keeps (one links through a titled
+    // About 0.6 MB of two-byte text: short blocks the cache keeps (one links through a titled
     // definition, read from a normalized copy of the whole text), and code too long to cache.
     const document = (index: number) => {
       const line = `שלום עולם ${index} `.repeat(80) + "\r\n";
@@ -243,14 +243,14 @@ describe("Scient Markdown block cache", () => {
         `Paragraph ${index}, long enough to be a slice of the document's text.`,
         `See [the report][r${index}] for document ${index}.`,
         `[r${index}]: https://example.test/report/${index} "Report ${index}, with a title"`,
-        ...Array.from({ length: 8 }, () => code),
+        ...Array.from({ length: 4 }, () => code),
       ].join("\r\n\r\n");
     };
     createScientMarkdownProjection(document(0));
     const before = await heapUsed();
     for (let index = 1; index <= 6; index += 1) createScientMarkdownProjection(document(index));
-    // Kept alive, each closed document would add over 2 MB: its text and the normalized copy.
-    expect((await heapUsed()) - before).toBeLessThan(4 * 1024 * 1024);
+    // Kept alive, each closed document would add about 0.6 MB: its text, or the normalized copy.
+    expect((await heapUsed()) - before).toBeLessThan(2 * 1024 * 1024);
   });
 
   it("bounds what it keeps by the nodes it holds, not only by source length", () => {
