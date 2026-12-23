@@ -373,20 +373,20 @@ class ScientReferenceNodeView implements NodeView {
 
     this.dom.id = scientMarkdownFootnoteDefinitionId(label);
     this.label.textContent = number === null || number === undefined ? "•" : `${number}.`;
-    this.renderBacklinks(entry?.referencePositions ?? [], label, number);
+    this.renderBacklinks(entry?.referencePositions.length ?? 0, label, number);
     this.syncField();
   }
 
   private renderBacklinks(
-    referencePositions: readonly number[],
+    referenceCount: number,
     label: string,
     number: number | null | undefined,
   ): void {
     this.dom.querySelector(".scient-markdown-footnote-backlinks")?.remove();
-    if (referencePositions.length === 0) return;
+    if (referenceCount === 0) return;
     const backlinks = document.createElement("span");
     backlinks.className = "scient-markdown-footnote-backlinks";
-    referencePositions.forEach((position, index) => {
+    for (let index = 0; index < referenceCount; index += 1) {
       const backlink = document.createElement("button");
       backlink.type = "button";
       backlink.className = "scient-markdown-footnote-backlink";
@@ -402,9 +402,9 @@ class ScientReferenceNodeView implements NodeView {
       );
       backlink.setAttribute("aria-controls", scientMarkdownFootnoteReferenceId(label, index + 1));
       backlink.addEventListener("mousedown", (event) => event.preventDefault());
-      backlink.addEventListener("click", () => this.navigateToReference(position));
+      backlink.addEventListener("click", () => this.navigateToReference(label, index));
       backlinks.append(backlink);
-    });
+    }
     (this.sourceEditor ?? this.label).after(backlinks);
   }
 
@@ -415,9 +415,10 @@ class ScientReferenceNodeView implements NodeView {
     dom.focus({ preventScroll: true });
   }
 
-  private navigateToReference(position: number): void {
-    const node = this.view.state.doc.nodeAt(position);
-    if (!node) return;
+  /** Edits above a reference move it without renumbering, so its position is read on use. */
+  private navigateToReference(label: string, index: number): void {
+    const position = this.presentation().get(label)?.referencePositions[index];
+    if (position === undefined) return;
     this.view.dispatch(
       this.view.state.tr
         .setSelection(NodeSelection.create(this.view.state.doc, position))

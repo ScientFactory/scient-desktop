@@ -65,7 +65,7 @@ function footnoteFixture(
     ),
   } as unknown as EditorView;
   const register: ScientMarkdownFootnoteNodeViewRegistrar = (registration) => {
-    registration.refresh(() => scientMarkdownFootnotePresentation(doc));
+    registration.refresh(() => scientMarkdownFootnotePresentation(state.doc));
     return vi.fn();
   };
   const nodeView = createScientReferenceNodeView(
@@ -135,7 +135,7 @@ describe("Scient reference node view", () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-    const { nodeView, state, definitionPosition } = footnoteFixture(_fixture, {
+    const { dispatch, nodeView, state, definitionPosition } = footnoteFixture(_fixture, {
       viewDefinition: true,
     });
     const editor = nodeView.dom.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -165,6 +165,12 @@ describe("Scient reference node view", () => {
     });
     nodeView.deselectNode?.();
     expect(editor.hidden).toBe(false);
+
+    // regression: text typed above the reference sent "Back to text" to where it had been.
+    dispatch(state().tr.insertText("Typed above. ", 1));
+    nodeView.dom.querySelector<HTMLButtonElement>(".scient-markdown-footnote-backlink")!.click();
+    expect(state().selection).toBeInstanceOf(NodeSelection);
+    expect(state().selection.$from.nodeAfter?.type.name).toBe("footnote_reference");
 
     nodeView.destroy?.();
   });
