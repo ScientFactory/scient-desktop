@@ -282,7 +282,6 @@
   "src/orchestration-v2/RunFinalizationService.scient.test.ts",
   "src/orchestration-v2/RunFinalizationService.test.ts",
   "src/orchestration-v2/RunMetrics.scient.test.ts",
-  "src/orchestration-v2/RunMetrics.test.ts",
   "src/orchestration-v2/RuntimePolicy.test.ts",
   "src/orchestration-v2/ScientCurrentInput.test.ts",
   "src/orchestration-v2/SecretRequestRecord.test.ts",

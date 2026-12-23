@@ -20,8 +20,9 @@ const TEST_FILE = /\.test\.tsx?$/;
 const OWN_PROCESS_NAME =
   /\.(?:browser|integration|live|native|stress)\.|(?:^|\/)(?:replays|benchmarks)\//;
 // Module mocks, global stubs, fake clocks and process-wide changes reach the next file.
+// Effect's metrics are process-wide too, so reading them counts what earlier files recorded.
 const REACHES_NEXT_FILE =
-  /\bvi\s*\.\s*(?:mock|doMock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers|spyOn)\b|\bprocess\.env(?:\.\w+|\[[^\]]+\])\s*=[^=]|\bdelete process\.env|\bprocess\.(?:chdir|on|once|umask)\b|\bglobalThis\.[\w.]+\s*=[^=]|\bObject\.(?:defineProperty|assign)\(\s*(?:globalThis|window|process|navigator)\b/;
+  /\bvi\s*\.\s*(?:mock|doMock|hoisted|stubGlobal|stubEnv|resetModules|useFakeTimers|spyOn)\b|\bprocess\.env(?:\.\w+|\[[^\]]+\])\s*=[^=]|\bdelete process\.env|\bprocess\.(?:chdir|on|once|umask)\b|\bglobalThis\.[\w.]+\s*=[^=]|\bObject\.(?:defineProperty|assign)\(\s*(?:globalThis|window|process|navigator)\b|\bMetric\.(?:snapshot|value|dump)\b/;
 // A helper module is evaluated once per process, so a hook it registers runs for the first file
 // that loads it and never again: the next file would find what the hook cleaned up.
 const HELPER = /testkit|test-support|test-?utils|fixture|harness|testing|\/test\//i;

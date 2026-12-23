@@ -13,6 +13,9 @@ const UNRECORDED_FILE_SECONDS = 0.6;
 const FILE_START_SECONDS = 2.2;
 // SCIENT-FORK: a file that shares a process finds its modules loaded.
 const SHARED_FILE_START_SECONDS = 0.1;
+// SCIENT-FORK: the last shard also runs the performance checks: about 44 s, in which it would run
+// this many seconds of files.
+const LAST_SHARD_OTHER_WORK_SECONDS = 145;
 const sharedFiles = new Set<string>(pureUnitFiles);
 
 const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
@@ -21,6 +24,17 @@ const recordedSeconds: Readonly<Record<string, number>> = shardWeights;
 export class WeightedShardSequencer extends BaseSequencer {
   override async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
+    const keys = new Set(
+      files.map((spec) =>
+        NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/"),
+      ),
+    );
+    const absent = pureUnitFiles.filter((file) => !keys.has(file));
+    if (absent.length > 0)
+      throw new Error(
+        `${absent.length} files that share a process are not in this run, such as ${absent[0]}. ` +
+          "A shard must split every project's files, or some run in no shard.",
+      );
     const weighted = files
       .map((spec) => {
         const key = NodePath.relative(this.ctx.config.root, spec.moduleId).replaceAll("\\", "/");
@@ -31,6 +45,7 @@ export class WeightedShardSequencer extends BaseSequencer {
       .toSorted((a, b) => b.seconds - a.seconds || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
     const loads = Array.from({ length: count }, () => 0);
+    loads[count - 1] = LAST_SHARD_OTHER_WORK_SECONDS;
     const picked: TestSpecification[] = [];
     for (const file of weighted) {
       const least = Math.min(...loads);
