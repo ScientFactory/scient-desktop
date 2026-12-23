@@ -23,12 +23,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { confirmSavedProjectFile } from "~/scient/files/confirmSavedProjectFile";
 import { projectEnvironment } from "~/state/projects";
 import { normalizeMarkdownReadSnapshot } from "./markdownReadSnapshot";
-import {
-  describeDocumentPublicationAttention,
-  documentCurrentMissingReview,
-  documentPublicationOutcome,
-  isProjectFileFailure,
-} from "./documentFailureReason";
+import { documentCurrentMissingReview, isProjectFileFailure } from "./documentFailureReason";
 
 export interface MarkdownPersistenceTarget {
   readonly environmentId: EnvironmentId;
@@ -103,8 +98,6 @@ export interface MarkdownPersistenceTransport {
   readonly read: () => Promise<DocumentPersistenceReadResult>;
   readonly readForReview?: () => Promise<DocumentPersistenceCurrentReview>;
   readonly resolve?: DocumentPersistenceOptions["resolve"];
-  readonly describeAttention?: DocumentPersistenceOptions["describeAttention"];
-  readonly describeOutcome?: DocumentPersistenceOptions["describeOutcome"];
   readonly classifyFailure: typeof classifyMarkdownPersistenceFailure;
   readonly subscribe: (callbacks: {
     readonly hint: (reason: string) => void;
@@ -188,8 +181,6 @@ export function createMarkdownPersistenceTransport(
       if (result._tag === "Failure") throw result.cause;
       return { revision: result.value.revision };
     },
-    describeAttention: describeDocumentPublicationAttention,
-    describeOutcome: documentPublicationOutcome,
     classifyFailure: classifyMarkdownPersistenceFailure,
     subscribe(callbacks) {
       const changes = projectEnvironment.fileChanges({

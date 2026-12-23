@@ -118,9 +118,6 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
     noteMutationFailure: (error, mutationId) => coordinator.noteMutationFailure(error, mutationId),
     resolveRetainedAttention: (recoveryId, currentRevision) =>
       coordinator.resolveRetainedAttention(recoveryId, currentRevision),
-    reviewRetainedCurrent: (recoveryId) => coordinator.reviewRetainedCurrent(recoveryId),
-    reviewUnchangedRefusal: (currentRevision) =>
-      coordinator.reviewUnchangedRefusal(currentRevision),
     retry: () => coordinator.retry(),
     refresh: () => coordinator.refresh(),
     resolveWithLocal: (revision) => coordinator.resolveWithLocal(revision),

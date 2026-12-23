@@ -3299,7 +3299,7 @@ function FilePreviewPanelContent({
                       }
                       acknowledgeRefusal={(currentRevision) =>
                         markdownLease
-                          ? markdownLease.reviewUnchangedRefusal(currentRevision)
+                          ? Promise.resolve(false)
                           : genericSaveCoordinator.reviewUnchangedRefusal(currentRevision)
                       }
                       {...(isRichMarkdown
@@ -3476,16 +3476,8 @@ function FilePreviewPanelContent({
               }
               onOpenFile={onOpenFile}
               {...(publicationAttention == null ? {} : { publicationAttention })}
-              reviewRequired={
-                markdownLease
-                  ? markdownSnapshot?.publicationOutcome === "unchanged"
-                  : genericSaveCoordinator.reviewRequired
-              }
-              onReviewCurrent={(currentRevision) =>
-                markdownLease
-                  ? markdownLease.reviewUnchangedRefusal(currentRevision)
-                  : genericSaveCoordinator.reviewUnchangedRefusal(currentRevision)
-              }
+              reviewRequired={!markdownLease && genericSaveCoordinator.reviewRequired}
+              onReviewCurrent={genericSaveCoordinator.reviewUnchangedRefusal}
               {...(markdownLease || genericSaveEnabled
                 ? {
                     onAcceptCurrent: (recoveryId: string, currentRevision: string | null) =>

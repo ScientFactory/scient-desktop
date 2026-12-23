@@ -179,9 +179,6 @@ describe("ScientMarkdownFileSurface", () => {
         coordinator.noteMutationFailure(error, mutationId),
       resolveRetainedAttention: (recoveryId: string, currentRevision: string | null) =>
         coordinator.resolveRetainedAttention(recoveryId, currentRevision),
-      reviewRetainedCurrent: (recoveryId: string) => coordinator.reviewRetainedCurrent(recoveryId),
-      reviewUnchangedRefusal: (currentRevision: string | null) =>
-        coordinator.reviewUnchangedRefusal(currentRevision),
       holdForRename: () => coordinator.holdForRename(),
       registerExternalProjection: () => () => {},
       resumeExternalUpdates: () => coordinator.resumeExternalUpdates(),

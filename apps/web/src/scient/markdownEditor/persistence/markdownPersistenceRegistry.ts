@@ -6,7 +6,6 @@ import {
   type DocumentHistoryPlan,
   type DocumentHistoryStepOptions,
   type DocumentPatchReconciliation,
-  type DocumentPersistenceCurrentReview,
   type DocumentPersistenceOptions,
   type DocumentReconciliation,
   type DocumentSourceChange,
@@ -171,10 +170,6 @@ export interface MarkdownPersistenceLease {
     recoveryId: string,
     currentRevision: string | null,
   ) => Promise<boolean>;
-  readonly reviewRetainedCurrent: (
-    recoveryId: string,
-  ) => Promise<DocumentPersistenceCurrentReview | null>;
-  readonly reviewUnchangedRefusal: (currentRevision: string | null) => Promise<boolean>;
   readonly resolveWithLocal: (revision: string) => Promise<boolean>;
   readonly resolveWithDisk: () => Promise<boolean>;
   readonly resolveRestoredDraft: (choice: "keep" | "file") => Promise<boolean>;
@@ -460,8 +455,6 @@ export class MarkdownPersistenceRegistry {
     | "read"
     | "readForReview"
     | "classifyFailure"
-    | "describeAttention"
-    | "describeOutcome"
     | "resolve"
     | "persistAuthorizedCurrentReview"
   > {
@@ -516,8 +509,6 @@ export class MarkdownPersistenceRegistry {
       read: transport.read,
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
-      ...(transport.describeAttention ? { describeAttention: transport.describeAttention } : {}),
-      ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
     };
   }
 
@@ -1012,18 +1003,6 @@ export class MarkdownPersistenceRegistry {
       },
       recreateMissingCurrent: () =>
         whenNoInput(() => ownedEntry.coordinator.recreateMissingCurrent()),
-      reviewUnchangedRefusal: (currentRevision) =>
-        guarded(async () =>
-          this.finishRenameReview(
-            ownedEntry,
-            ownedEntry.pendingInput === null &&
-              (await ownedEntry.coordinator.reviewUnchangedRefusal(currentRevision)),
-          ),
-        ),
-      reviewRetainedCurrent: (recoveryId) =>
-        isActive() && ownedEntry.pendingInput === null
-          ? ownedEntry.coordinator.reviewRetainedCurrent(recoveryId)
-          : Promise.resolve(null),
       resolveRetainedAttention: (recoveryId, currentRevision) =>
         guarded(async () =>
           this.finishRenameReview(
