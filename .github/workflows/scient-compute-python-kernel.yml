@@ -8,16 +8,13 @@
 # is conditionally called by CI and remains manually dispatchable.
 #
 # Every proof runs on the four computers Scient ships for: Apple Silicon, Intel
-# Mac, Windows x64 and Linux x64. Macs run theirs in the `macos` job.
+# Mac, Windows x64 and Linux x64. Macs run theirs in the `macos` job. The Intel Mac
+# runs nightly, and in pull requests that change how Compute is installed or set up.
 name: Scient Compute Python Kernel
 
 on:
   workflow_call:
     inputs:
-      intel_tier:
-        description: Toolkit coverage on the Intel Mac
-        type: string
-        default: full
       real_kernel:
         type: boolean
         default: true
@@ -30,7 +27,8 @@ on:
         type: boolean
         default: false
       # `linux` when only broad inputs (dependencies, configuration, workspace
-      # code) changed; see compute-ci-gate.mjs. Anything else runs all four.
+      # code) changed, `no-intel` when nothing about installing or setting up Compute did;
+      # see compute-ci-gate.mjs. Anything else runs all four.
       platforms:
         type: string
         default: all
@@ -130,7 +128,6 @@ jobs:
         env:
           SCIENT_TEST_MANAGED_PYTHON: "1"
           MPLBACKEND: Agg
-          SCIENT_TOOLKIT_TIER: ${{ matrix.runner == 'macos-15-intel' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && inputs.intel_tier == 'pairwise' && 'pairwise' || 'full' }}
         run: vp test bench --run src/scient/compute/ManagedPythonProduct.bench.ts --maxWorkers=1
 
   managed_recipes:
@@ -362,7 +359,7 @@ jobs:
       # One job per computer (Apple Silicon runs these in `macos`). The three proofs share only
       # setup: each runs from a clean start (compute-roles.mjs) whatever an earlier one did.
       matrix:
-        include: ${{ fromJSON(inputs.platforms == 'linux' && '[{"runner":"ubuntu-24.04"}]' || '[{"runner":"ubuntu-24.04"},{"runner":"windows-2025"},{"runner":"macos-15-intel"}]') }}
+        include: ${{ fromJSON(inputs.platforms == 'linux' && '[{"runner":"ubuntu-24.04"}]' || inputs.platforms == 'no-intel' && '[{"runner":"ubuntu-24.04"},{"runner":"windows-2025"}]' || '[{"runner":"ubuntu-24.04"},{"runner":"windows-2025"},{"runner":"macos-15-intel"}]') }}
     defaults:
       run:
         shell: bash
@@ -532,13 +529,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            target: darwin-arm64
-            languages: true
-          - runner: macos-15-intel
-            target: darwin-x64
-            languages: false
+        include: ${{ fromJSON(inputs.platforms == 'no-intel' && '[{"runner":"macos-15","target":"darwin-arm64","languages":true}]' || '[{"runner":"macos-15","target":"darwin-arm64","languages":true},{"runner":"macos-15-intel","target":"darwin-x64","languages":false}]') }}
     defaults:
       run:
         shell: bash
@@ -689,7 +680,6 @@ jobs:
         env:
           SCIENT_TEST_MANAGED_PYTHON: "1"
           MPLBACKEND: Agg
-          SCIENT_TOOLKIT_TIER: ${{ matrix.runner == 'macos-15-intel' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && inputs.intel_tier == 'pairwise' && 'pairwise' || 'full' }}
         run: vp test bench --run src/scient/compute/ManagedPythonProduct.bench.ts --maxWorkers=1
       # The seal rewrote recipe metadata in the checkout; the end step restores it. Real Python
       # reuses the plain 3.12 the people role saved, so the end checks it unchanged here too.

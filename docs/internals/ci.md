@@ -298,16 +298,17 @@ The required `Check` gate includes applicable native Compute suites, selected by
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture
   `ComputeRpcServerTests.ts` run neither, as do unrelated UI and docs changes. Mixed changes take
   the union; uncertain diffs run everything.
+- The Intel Mac runs only for changes to how Compute is installed or set up (`COMPUTE_SETUP` in the
+  gate): managed Python, its recipes and toolkits, the R, Julia and bridge kernels, the shared
+  download code, and the native jobs themselves. Other Compute changes run on Apple Silicon,
+  Windows and Linux, and the nightly run finds a problem only the Intel Mac has.
 
 Both suites stay enabled on every platform by default for reusable callers and manual dispatch,
 which can also select either suite. The nightly run, and any main push that cannot reuse queue
 qualification, runs both on all four computers.
 
-On Intel Mac PR and merge-group runs, routine Compute changes exercise six single-toolkit
-transitions. Every pair of toolkits visits all four on/off combinations, and the all-on
-kernel must still work after the environment returns to base. Managed lock, recipe,
-provisioner and benchmark changes keep the eight-transition sequence. The other computers,
-fresh main, nightly, manual and recipe promotion runs use all eight.
+Managed Python goes through every combination of the three optional toolkits, one change at a time,
+and the all-on kernel must still work after the environment returns to base.
 
 Mac runner slots are the scarcest (15 macOS jobs at a time, shared by every repository in the
 organization), so a full run uses three of them. `Compute on Mac / macos-15` runs real R and

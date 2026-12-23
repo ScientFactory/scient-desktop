@@ -19,7 +19,6 @@ describe("Compute CI suite selection", () => {
             managed_python: { type: "boolean", default: true },
             python_product: { type: "boolean", default: false },
             platforms: { type: "string", default: "all" },
-            intel_tier: { type: "string", default: "full" },
           },
         },
         workflow_dispatch: {
@@ -41,7 +40,6 @@ describe("Compute CI suite selection", () => {
       jobs: {
         changes: {
           outputs: {
-            intel_tier: "${{ steps.compute.outputs.intel_tier }}",
             compute_changed:
               "${{ (github.event_name != 'pull_request' && github.event_name != 'merge_group') && 'true' || steps.compute.outputs.changed }}",
             real_kernel:
@@ -63,7 +61,7 @@ describe("Compute CI suite selection", () => {
             managed_python: "${{ needs.changes.outputs.managed_python != 'false' }}",
             python_product: "${{ needs.changes.outputs.python_product != 'false' }}",
             platforms:
-              "${{ needs.changes.outputs.compute_platforms == 'linux' && 'linux' || 'all' }}",
+              "${{ needs.changes.outputs.compute_platforms == 'linux' && 'linux' || needs.changes.outputs.compute_platforms == 'no-intel' && 'no-intel' || 'all' }}",
           },
         },
         check: {
@@ -207,8 +205,11 @@ describe("Compute CI suite selection", () => {
   };
   // The runners each proof the inputs select must run on.
   const selected = ({ real_kernel, managed_python, python_product, platforms }: Inputs) => {
-    const on = (proof: boolean) =>
-      proof ? (platforms === "linux" ? ["ubuntu-24.04"] : all) : undefined;
+    const runners =
+      platforms === "linux"
+        ? ["ubuntu-24.04"]
+        : all.filter((runner) => platforms !== "no-intel" || runner !== "macos-15-intel");
+    const on = (proof: boolean) => (proof ? runners : undefined);
     return Object.fromEntries(
       Object.entries({
         managed: on(managed_python),
@@ -224,12 +225,12 @@ describe("Compute CI suite selection", () => {
     for (const real_kernel of [true, false])
       for (const managed_python of [true, false])
         for (const python_product of [true, false, undefined])
-          for (const platforms of ["all", "linux", undefined]) {
+          for (const platforms of ["all", "no-intel", "linux", undefined]) {
             const inputs = { real_kernel, managed_python, python_product, platforms };
             expect(runnersOf(inputs), JSON.stringify(inputs)).toEqual(selected(inputs));
           }
     // Only the product case changed: one Linux leg on the interpreter its step uses.
-    for (const platforms of ["linux", "all"]) {
+    for (const platforms of ["linux", "no-intel", "all"]) {
       const inputs = { real_kernel: false, managed_python: false, python_product: true, platforms };
       expect(legsOf("real_kernel", inputs)).toEqual([{ runner: "ubuntu-24.04", python: "3.12" }]);
       expect(legsOf("macos", inputs)).toEqual([]);
@@ -442,40 +443,31 @@ describe("Compute CI suite selection", () => {
     });
   });
 
-  it("shortens only an opted-in Intel PR or queue benchmark", () => {
-    const caller = workflow("ci.yml") as {
-      jobs: { compute_native: { with: { intel_tier: string } } };
+  it("runs the Intel Mac nightly and on fresh main pushes, and unless a change is known not to need it", () => {
+    const { jobs: ci } = workflow("ci.yml") as {
+      jobs: {
+        changes: { outputs: { compute_platforms: string } };
+        compute_native: { with: { platforms: string } };
+      };
     };
-    const input = caller.jobs.compute_native.with.intel_tier;
-    const bench = jobs.macos!.steps.find((step) => step.id === "managed-bench")!;
-    const setting = bench.env!.SCIENT_TOOLKIT_TIER!;
-    for (const runner of all) {
-      for (const event of [
-        "pull_request",
-        "merge_group",
-        "schedule",
-        "push",
-        "workflow_dispatch",
-      ]) {
-        for (const detected of ["pairwise", "full", ""]) {
-          const tier = evaluate(input, {
-            needs: { changes: { outputs: { intel_tier: detected } } },
-          });
-          expect(
-            evaluate(setting, {
-              matrix: { runner },
-              github: { event_name: event },
-              inputs: { intel_tier: tier },
-            }),
-          ).toBe(
-            runner === "macos-15-intel" &&
-              ["pull_request", "merge_group"].includes(event) &&
-              detected === "pairwise"
-              ? "pairwise"
-              : "full",
-          );
-        }
-      }
+    const platformsFor = (event: string, detected: string) =>
+      evaluate(ci.compute_native.with.platforms, {
+        needs: {
+          changes: {
+            outputs: {
+              compute_platforms: evaluate(ci.changes.outputs.compute_platforms, {
+                github: { event_name: event },
+                steps: { compute: { outputs: { platforms: detected } } },
+              }),
+            },
+          },
+        },
+      }) as string;
+    for (const detected of ["all", "no-intel", "linux", ""]) {
+      for (const event of ["schedule", "push", "workflow_dispatch"])
+        expect(platformsFor(event, detected), `${event} ${detected}`).toBe("all");
+      for (const event of ["pull_request", "merge_group"])
+        expect(platformsFor(event, detected), `${event} ${detected}`).toBe(detected || "all");
     }
   });
 

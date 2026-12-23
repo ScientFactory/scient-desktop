@@ -7,8 +7,7 @@ import * as NodeURL from "node:url";
 import * as NodeTest from "node:test";
 import {
   computeQualificationSuites,
-  intelToolkitTier,
-  toolkitTransitions,
+  TOOLKIT_TRANSITIONS,
   testGatePasses,
 } from "./compute-ci-gate.mjs";
 
@@ -19,62 +18,59 @@ const suites = (realKernel, managedPython, pythonProduct, platforms) => ({
   platforms,
 });
 const neither = suites(false, false, false, "none");
-const kernel = suites(true, false, false, "all");
+const kernel = suites(true, false, false, "no-intel");
 const managed = suites(false, true, false, "all");
-const both = suites(true, true, false, "all");
+const both = suites(true, true, false, "no-intel");
 const linux = suites(true, true, false, "linux");
 const product = "apps/server/src/scient/compute/ComputeProduct.integration.test.ts";
 
-NodeTest.test(
-  "both managed sequences flip one toolkit at a time, retain all-on and end at base",
-  () => {
-    const full = toolkitTransitions();
-    NodeAssert.deepEqual(new Set(full), new Set([0, 1, 2, 3, 4, 5, 6, 7]));
-    const pairwise = toolkitTransitions("pairwise");
-    NodeAssert.throws(() => toolkitTransitions("unknown"), /Unknown managed toolkit tier/);
-    for (const [sequence, length] of [
-      [full, 8],
-      [pairwise, 6],
-    ]) {
-      NodeAssert.equal(sequence.length, length);
-      NodeAssert.ok(sequence.includes(7));
-      NodeAssert.equal(sequence.at(-1), 0);
-      let previous = 0;
-      for (const mask of sequence) {
-        NodeAssert.ok([1, 2, 4].includes(previous ^ mask), `transition ${previous} -> ${mask}`);
-        previous = mask;
-      }
-      for (const pair of [3, 5, 6]) {
-        NodeAssert.equal(new Set(sequence.map((mask) => mask & pair)).size, 4, `pair ${pair}`);
-      }
-    }
-    NodeAssert.deepEqual(pairwise, [1, 3, 7, 6, 4, 0]);
-  },
-);
+NodeTest.test("the toolkit sequence flips one toolkit at a time through every combination", () => {
+  NodeAssert.equal(TOOLKIT_TRANSITIONS.length, 8);
+  NodeAssert.deepEqual(new Set(TOOLKIT_TRANSITIONS), new Set([0, 1, 2, 3, 4, 5, 6, 7]));
+  NodeAssert.equal(TOOLKIT_TRANSITIONS.at(-1), 0);
+  let previous = 0;
+  for (const mask of TOOLKIT_TRANSITIONS) {
+    NodeAssert.ok([1, 2, 4].includes(previous ^ mask), `transition ${previous} -> ${mask}`);
+    previous = mask;
+  }
+});
 
-NodeTest.test("a managed input promotes the entire Intel diff to full", () => {
-  const runtime = "apps/server/src/scient/compute/PythonComputeRuntime.ts";
-  NodeAssert.equal(intelToolkitTier([runtime]), "pairwise");
+NodeTest.test("only a change to how Compute is installed or set up runs the Intel Mac", () => {
+  const compute = "apps/server/src/scient/compute";
+  const runtime = `${compute}/PythonComputeRuntime.ts`;
+  NodeAssert.equal(computeQualificationSuites([runtime]).platforms, "no-intel");
   for (const path of [
-    "managed-python/bridge-host/uv.lock",
-    "managed-python/bundled-recipes.json",
-    "ComputeRecipeSource.ts",
-    "ManagedPythonProvisioner.ts",
-    "ManagedPythonProduct.bench.ts",
-    "PythonToolkitCatalog.ts",
-  ])
-    NodeAssert.equal(
-      intelToolkitTier([runtime, `apps/server/src/scient/compute/${path}`]),
-      "full",
-      path,
-    );
-  for (const path of [
+    `${compute}/managed-python/bridge-host/uv.lock`,
+    `${compute}/managed-python/bundled-recipes.json`,
+    `${compute}/managed-python/uv.lock`,
+    `${compute}/ComputeRecipeSource.ts`,
+    `${compute}/ManagedPythonProvisioner.ts`,
+    `${compute}/ManagedPythonProduct.bench.ts`,
+    `${compute}/PythonToolkitCatalog.ts`,
+    `${compute}/ArkKernel.ts`,
+    `${compute}/RComputeRuntime.ts`,
+    `${compute}/JuliaComputeRuntime.ts`,
+    `${compute}/BridgeHost.ts`,
+    "packages/scient-provider-runtime/src/runtimeFiles.ts",
+    "packages/scient-provider-runtime/src/target.ts",
     "apps/server/scripts/compute-recipes.ts",
+    "apps/server/scripts/publish-compute-recipe.ts",
+    ".github/scripts/compute-ci-gate.mjs",
+    ".github/scripts/compute-roles.mjs",
+    ".github/workflows/scient-compute-python-kernel.yml",
     ".github/workflows/scient-compute-recipes.yml",
   ]) {
-    NodeAssert.equal(intelToolkitTier([path]), "full", path);
-    NodeAssert.equal(computeQualificationSuites([path]).managedPython, true, path);
+    NodeAssert.ok(NodeFS.existsSync(new URL(`../../${path}`, import.meta.url)), path);
+    // One setup file is enough, whatever else the change touches.
+    NodeAssert.equal(computeQualificationSuites([runtime, path]).platforms, "all", path);
+    NodeAssert.equal(computeQualificationSuites([path]).platforms, "all", path);
   }
+  // Setup's own unit tests and documents run no native suite, so they do not add the Intel Mac.
+  for (const path of [
+    `${compute}/ManagedPythonProvisioner.test.ts`,
+    "docs/internals/compute-recipes.md",
+  ])
+    NodeAssert.equal(computeQualificationSuites([runtime, path]).platforms, "no-intel", path);
 });
 
 NodeTest.test("known suite-specific inputs select only their consumer", () => {
@@ -123,7 +119,7 @@ NodeTest.test(
     );
     NodeAssert.deepEqual(
       computeQualificationSuites([product, "apps/server/src/scient/compute/Kernel.ts"]),
-      suites(true, true, true, "all"),
+      suites(true, true, true, "no-intel"),
     );
     NodeAssert.deepEqual(
       computeQualificationSuites([product, "pnpm-lock.yaml"]),
@@ -132,7 +128,7 @@ NodeTest.test(
   },
 );
 
-NodeTest.test("Compute's own code and how it runs select both suites on every platform", () => {
+NodeTest.test("Compute's own code and how it runs select both suites on every system", () => {
   for (const path of [
     "apps/server/src/scient/compute/ComputeSessionService.ts",
     "apps/server/src/scient/compute/ManagedPythonEnvironment.ts",
@@ -163,8 +159,11 @@ NodeTest.test("Compute's own code and how it runs select both suites on every pl
     "apps/server/src/scient/analysis/batchLogOutput.ts",
     "packages/contracts/src/scient/computeRunTable.ts",
     "packages/scient-analysis/src/index.ts",
-  ])
-    NodeAssert.deepEqual(computeQualificationSuites([path]), both, path);
+  ]) {
+    const { platforms, ...selected } = computeQualificationSuites([path]);
+    NodeAssert.deepEqual({ ...selected, platforms: "no-intel" }, both, path);
+    NodeAssert.ok(["all", "no-intel"].includes(platforms), path);
+  }
 });
 
 NodeTest.test("dependencies, configuration and workspace code select both suites on Linux", () => {
@@ -181,7 +180,7 @@ NodeTest.test("dependencies, configuration and workspace code select both suites
     ".github/workflows/ci.yml",
   ])
     NodeAssert.deepEqual(computeQualificationSuites([path]), linux, path);
-  // An alignment's lockfile beside a Compute file still runs every platform.
+  // An alignment's lockfile beside a Compute file still runs every system.
   NodeAssert.deepEqual(
     computeQualificationSuites(["pnpm-lock.yaml", "apps/server/src/scient/compute/Kernel.ts"]),
     both,
@@ -213,11 +212,9 @@ NodeTest.test("selection is a union: adding files never removes required coverag
     for (const second of paths) {
       const a = computeQualificationSuites([first]);
       const b = computeQualificationSuites([second]);
-      const platforms = [a.platforms, b.platforms].includes("all")
-        ? "all"
-        : [a.platforms, b.platforms].includes("linux")
-          ? "linux"
-          : "none";
+      const platforms = ["all", "no-intel", "linux", "none"].find((choice) =>
+        [a.platforms, b.platforms].includes(choice),
+      );
       NodeAssert.deepEqual(computeQualificationSuites([first, second]), {
         realKernel: a.realKernel || b.realKernel,
         managedPython: a.managedPython || b.managedPython,
@@ -291,7 +288,6 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       real_kernel: "false",
       managed_python: "false",
       python_product: "false",
-      intel_tier: "full",
       platforms: "none",
     });
     NodeFS.renameSync(
@@ -301,25 +297,18 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
     git("add", "apps", "moved.txt");
     git("-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "move out of scope");
     const head = git("rev-parse", "HEAD");
-    const all = {
+    const runtime = {
       changed: "true",
       real_kernel: "true",
       managed_python: "true",
       python_product: "false",
-      intel_tier: "full",
-      platforms: "all",
+      platforms: "no-intel",
     };
-    // A comparison that can't be resolved runs everything, the product case included.
-    const failOpen = { ...all, python_product: "true" };
-    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: base } } }, head), {
-      ...all,
-      intel_tier: "pairwise",
-    });
-    NodeAssert.deepEqual(detect({ merge_group: { base_sha: base } }, head), {
-      ...all,
-      intel_tier: "pairwise",
-    });
-    NodeAssert.deepEqual(detect({ before: base }, head), all);
+    // A comparison that can't be resolved runs everything, the product case and Intel Mac included.
+    const failOpen = { ...runtime, python_product: "true", platforms: "all" };
+    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: base } } }, head), runtime);
+    NodeAssert.deepEqual(detect({ merge_group: { base_sha: base } }, head), runtime);
+    NodeAssert.deepEqual(detect({ before: base }, head), runtime);
     NodeAssert.deepEqual(detect({ before: "0".repeat(40) }, head), failOpen);
     NodeAssert.deepEqual(detect({}, head), failOpen);
     // A normal PR and a post-merge push select the same relevant suites.
@@ -336,14 +325,10 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       real_kernel: "true",
       managed_python: "false",
       python_product: "false",
-      intel_tier: "full",
-      platforms: "all",
+      platforms: "no-intel",
     };
     NodeAssert.deepEqual(detect({ before: head }, scannerHead), scanner);
-    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: head } } }, scannerHead), {
-      ...scanner,
-      intel_tier: "pairwise",
-    });
+    NodeAssert.deepEqual(detect({ pull_request: { base: { sha: head } } }, scannerHead), scanner);
     NodeFS.mkdirSync(NodePath.join(directory, "apps/server/src/scient/compute/managed-python"), {
       recursive: true,
     });
@@ -359,7 +344,6 @@ NodeTest.test("detector handles PRs, pushes, deletions/renames and unresolved co
       real_kernel: "false",
       managed_python: "true",
       python_product: "true",
-      intel_tier: "full",
       platforms: "all",
     };
     NodeAssert.deepEqual(detect({ before: scannerHead }, recipeHead), recipe);
