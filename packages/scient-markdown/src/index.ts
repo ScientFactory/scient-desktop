@@ -9,13 +9,7 @@ export {
 } from "./sourceLedger.ts";
 export {
   applyUserMarkdownSource,
-  beginMarkdownSave,
-  confirmMarkdownSave,
   createMarkdownDocumentSession,
-  receiveExternalMarkdownSource,
-  rebaseLocalMarkdownDraft,
-  resolveMarkdownConflictWithDisk,
-  resolveMarkdownConflictWithLocal,
   setMarkdownDocumentMode,
   type MarkdownDocumentMode,
   type MarkdownDocumentSession,
