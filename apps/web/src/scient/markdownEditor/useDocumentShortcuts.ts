@@ -1,7 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { attachShortcutHost } from "../keyboard/host";
-import type { ScientMarkdownBlockAction } from "./prosemirror/blocks";
 import type { ScientMarkdownEditorView } from "./prosemirror/view";
 import {
   SCIENT_MARKDOWN_COMMAND_SHORTCUTS,
@@ -9,11 +8,16 @@ import {
   type ScientMarkdownShortcutId,
 } from "./shortcuts";
 
-const CHROME_BLOCK_SHORTCUTS = [
-  ["moveBlockUp", "move-up"],
-  ["moveBlockDown", "move-down"],
-  ["duplicateBlock", "duplicate"],
-] as const satisfies ReadonlyArray<readonly [ScientMarkdownShortcutId, ScientMarkdownBlockAction]>;
+/** What `onShortcutKeyDown` answers, in this order. */
+const CHROME_SHORTCUTS: readonly ScientMarkdownShortcutId[] = [
+  "find",
+  "link",
+  "selectAll",
+  ...SCIENT_MARKDOWN_COMMAND_SHORTCUTS.map(([id]) => id),
+  "moveBlockUp",
+  "moveBlockDown",
+  "duplicateBlock",
+];
 
 // A task checkbox sits inside the editable document but edits no text, like a button.
 function targetOwnsTextEditing(target: EventTarget | null): boolean {
@@ -25,33 +29,48 @@ function targetOwnsTextEditing(target: EventTarget | null): boolean {
   );
 }
 
+/** A field that edits text keeps every shortcut but Find and Link. */
+function leftToField(id: string | undefined, target: EventTarget | null): boolean {
+  return targetOwnsTextEditing(target) && id !== "find" && id !== "link";
+}
+
+function runShortcut(
+  controller: ScientMarkdownEditorView,
+  id: string,
+  target: EventTarget | null,
+): boolean {
+  if (id === "find") {
+    // Find spans the rendered document even when a nested math/code
+    // source field or a portaled control currently owns text focus.
+    const returnFocus =
+      target instanceof HTMLElement &&
+      target !== controller.view?.dom &&
+      targetOwnsTextEditing(target);
+    controller.requestFind(returnFocus ? target : null);
+    return true;
+  }
+  // Nested source fields own text editing and must not mutate the
+  // outer document, but the app palette must not claim their Mod-K.
+  if (targetOwnsTextEditing(target)) return true;
+  return id === "selectAll" ? controller.selectAll() : controller.executeKeyboardCommand(id);
+}
+
 /**
- * Document shortcuts pressed outside the document text: on the buttons and menus around it. The
- * text itself and its nested fields handle their own keys first.
+ * Document shortcuts pressed outside the document text, on the buttons and menus around it; the
+ * text and its nested fields answer their own keys first. The DOM listener knows the writer's own
+ * shortcuts, including sequences. Open menus are drawn outside this element, where only React's
+ * event reaches, so that handler covers them, and the keys nobody can change (undo, select all).
  */
 export function useDocumentShortcuts(controller: ScientMarkdownEditorView) {
   const shortcutHost = useRef<HTMLDivElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this surface with the DOM shortcut host and detaches on unmount
   useEffect(() => {
     const host = shortcutHost.current;
+    const idOf = (command: string) => command.replace(/^markdown\./u, "");
     return host
       ? attachShortcutHost(host, "markdown", {
-          native: (event, command) =>
-            targetOwnsTextEditing(event.target) &&
-            command !== "markdown.find" &&
-            command !== "markdown.link",
-          execute: (command, event) => {
-            if (command === "markdown.find") {
-              controller.requestFind(
-                event.target instanceof HTMLElement && targetOwnsTextEditing(event.target)
-                  ? event.target
-                  : null,
-              );
-              return true;
-            }
-            if (targetOwnsTextEditing(event.target)) return true;
-            return controller.executeKeyboardCommand(command);
-          },
+          native: (event, command) => leftToField(command && idOf(command), event.target),
+          execute: (command, event) => runShortcut(controller, idOf(command), event.target),
           accepts: (event) =>
             !(
               event.target instanceof Element &&
@@ -62,52 +81,11 @@ export function useDocumentShortcuts(controller: ScientMarkdownEditorView) {
   }, [controller]);
   const onShortcutKeyDown = (event: ReactKeyboardEvent) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-    if (matchesScientMarkdownShortcut(event, "find")) {
-      // Find spans the rendered document even when a nested math/code
-      // source field or a portaled control currently owns text focus.
-      event.preventDefault();
-      event.stopPropagation();
-      const returnFocus =
-        event.target instanceof HTMLElement &&
-        event.target !== controller.view?.dom &&
-        targetOwnsTextEditing(event.target)
-          ? event.target
-          : null;
-      controller.requestFind(returnFocus);
-      return;
-    }
-    if (matchesScientMarkdownShortcut(event, "link")) {
-      event.preventDefault();
-      event.stopPropagation();
-      // Nested source fields own text editing and must not mutate the
-      // outer document, but the app palette must not claim their Mod-K.
-      if (!targetOwnsTextEditing(event.target)) controller.requestLinkEdit();
-      return;
-    }
-    // ProseMirror and nested source/input editors own their direct text
-    // commands. This fallback is only for non-text Markdown chrome whose
-    // focus would otherwise strand document shortcuts on a button/menu.
-    if (targetOwnsTextEditing(event.target)) return;
-    if (matchesScientMarkdownShortcut(event, "selectAll")) {
-      event.preventDefault();
-      event.stopPropagation();
-      controller.selectAll();
-      return;
-    }
-    for (const [shortcutId, command] of SCIENT_MARKDOWN_COMMAND_SHORTCUTS) {
-      if (!matchesScientMarkdownShortcut(event, shortcutId)) continue;
-      event.preventDefault();
-      event.stopPropagation();
-      controller.execute(command);
-      return;
-    }
-    for (const [shortcutId, action] of CHROME_BLOCK_SHORTCUTS) {
-      if (!matchesScientMarkdownShortcut(event, shortcutId)) continue;
-      event.preventDefault();
-      event.stopPropagation();
-      controller.executeBlock(action);
-      return;
-    }
+    const id = CHROME_SHORTCUTS.find((shortcut) => matchesScientMarkdownShortcut(event, shortcut));
+    if (id === undefined || leftToField(id, event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    runShortcut(controller, id, event.target);
   };
   return { shortcutHost, onShortcutKeyDown };
 }
