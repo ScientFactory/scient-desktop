@@ -38,6 +38,7 @@ import {
   collapsedSections,
   focusSnapshot,
   selectSnapshotTree,
+  treeBudget,
 } from "../scient/browser/SnapshotFocus.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
@@ -170,7 +171,15 @@ const timeoutSteps = (cause: Error): ReadonlyArray<string> => {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
 
-const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
+const pageRefs = new WeakMap<
+  Page,
+  {
+    generation: string;
+    refs: Map<string, string>;
+    // SCIENT-FORK: Requests the page awaits an answer to, which may yet bring an action's target.
+    readonly unanswered: Set<unknown>;
+  }
+>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
@@ -188,7 +197,13 @@ export const invalidateRefs = (page: Page) => {
 const refsFor = (page: Page) => {
   let state = pageRefs.get(page);
   if (!state) {
-    state = { generation: nextRefGeneration(), refs: new Map<string, string>() };
+    // SCIENT-FORK:START
+    const unanswered = new Set<unknown>();
+    state = { generation: nextRefGeneration(), refs: new Map<string, string>(), unanswered };
+    page.on("request", (request) => unanswered.add(request));
+    page.on("response", (response) => unanswered.delete(response.request()));
+    page.on("requestfailed", (request) => unanswered.delete(request));
+    // SCIENT-FORK:END
     pageRefs.set(page, state);
     page.on("framenavigated", () => invalidateRefs(page));
     page.on("framedetached", () => invalidateRefs(page));
@@ -992,42 +1007,45 @@ const capture = async (
   const taken = await picture;
   const image = taken !== undefined && "data" in taken ? taken : undefined;
   // SCIENT-FORK:END
+  if (state.generation !== generation) throw pageChanged();
   const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
   // Redacted before the cut, so a payload crossing it can't leave its start showing, and before
   // masking, which could hide the `data:` scheme behind a password value's dots.
   const redacted = withoutTreeDataPayloads(tree);
-  // SCIENT-FORK:START — Choose what to show from the whole masked page, before any cut.
-  const masked = dotted ? maskTree(redacted, dotted) : redacted;
-  const focused = input.query
-    ? focusSnapshot(masked, mask(page.visibleText), input.query)
-    : undefined;
-  let selected =
-    focused?.accessibilityTree ??
-    selectSnapshotTree(
-      masked,
-      rendering.cssWidth,
-      (viewport.height * rendering.cssWidth) / viewport.width,
-    );
-  if (input.query && focused?.matches === 0) {
-    const sections = await answered(input.page.evaluate(collapsedSections, input.query));
-    if (sections?.length)
-      selected += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name).slice(0, 60))).join(", ")}; click to expand ...`;
-  }
-  if (state.generation !== generation) throw pageChanged();
-  // SCIENT-FORK:END
-  const accessibilityTree = selected
-    .slice(0, MAX_VISIBLE_TEXT_LENGTH)
-    .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
+  // SCIENT-FORK:START — Choose what to show from the whole masked page, not its first characters.
+  const wholeTree = (dotted ? maskTree(redacted, dotted) : redacted).replace(
+    /\[ref=((?:f\d+)?e\d+)\]/g,
+    (_match, nativeRef: string) => {
       const ref = `t3-${generation}-${nativeRef}`;
       state.refs.set(ref, nativeRef);
       return `[ref=${ref}]`;
-    });
+    },
+  );
+  const visibleText = mask(page.visibleText);
+  const focused = input.query ? focusSnapshot(wholeTree, visibleText, input.query) : undefined;
+  let accessibilityTree =
+    focused?.accessibilityTree ??
+    selectSnapshotTree(
+      wholeTree,
+      {
+        width: rendering.cssWidth,
+        height: (viewport.height * rendering.cssWidth) / viewport.width,
+      },
+      treeBudget({ ...page, visibleText }),
+    );
+  if (input.query && focused?.matches === 0) {
+    const sections = await answered(input.page.evaluate(collapsedSections, input.query));
+    if (state.generation !== generation) throw pageChanged();
+    if (sections?.length)
+      accessibilityTree += `\n... found in collapsed ${sections.map((name) => JSON.stringify(mask(name).slice(0, 60))).join(", ")}; click to expand ...`;
+  }
+  // SCIENT-FORK:END
   return {
     ...page,
     url: withoutDataPayload(page.url),
     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
     // SCIENT-FORK: A query's text is its matching lines.
-    visibleText: focused?.visibleText ?? mask(page.visibleText).slice(0, MAX_VISIBLE_TEXT_LENGTH),
+    visibleText: focused?.visibleText ?? visibleText.slice(0, MAX_VISIBLE_TEXT_LENGTH),
     accessibilityTree,
     consoleEntries: [...input.consoleEntries],
     networkEntries: [...input.networkEntries],
@@ -1096,27 +1114,32 @@ interface TargetWait {
   readonly targetWaitMs?: number | undefined;
 }
 const NEARBY_CONTROLS = rawAsset("preview/nearbyControls.raw.js");
+/** Text a page shows while it works on what it was asked. */
+export const WORKING_TEXT = /\b(?:loading|searching|checking|saving)(?:…|\.{3})/i;
 
 /**
  * Why an action can't be sent, naming the controls closest to what its target asked for. Nothing
- * for a page still loading, or too busy to answer: it may yet show the target.
+ * for a page still loading, fetching or too busy to answer: it may yet show the target, so the
+ * action waits as long as Playwright lets it.
  */
 const targetRefusal = async (
   page: Page,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
   reason: string,
 ) => {
-  const [nearby, dotted] = await Promise.all([
+  const [nearby, working, dotted] = await Promise.all([
     answered(
       page.evaluate(NEARBY_CONTROLS) as Promise<{
-        readonly loaded: boolean;
+        readonly idle: boolean;
         readonly dialog: boolean;
         readonly controls: ReadonlyArray<{ readonly role: string; readonly name: string }>;
       }>,
     ),
+    answered(page.getByText(WORKING_TEXT).filter({ visible: true }).count()),
     answered(page.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>),
   ]);
-  if (!nearby?.loaded || !dotted) return undefined;
+  if (!nearby?.idle || working !== 0 || !dotted || refsFor(page).unanswered.size > 0)
+    return undefined;
   const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
   const asked = words(input.locator ?? input.selector ?? "");
   const pattern = dottedPattern(dotted);
@@ -1181,6 +1204,8 @@ const requireTarget = async (
   waitMs: number,
 ) => {
   const until = Date.now() + waitMs;
+  // Watches the page's requests from here, if no snapshot has yet.
+  refsFor(page);
   let reason: string | undefined;
   try {
     await locator.waitFor({ state, timeout: waitMs });

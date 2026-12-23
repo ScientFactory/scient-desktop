@@ -2,10 +2,12 @@ import { expect, it } from "vite-plus/test";
 
 import { focusSnapshot, selectSnapshotTree } from "./SnapshotFocus.ts";
 
+const screen = { width: 800, height: 800 };
+
 const filler = (count: number) =>
   Array.from({ length: count }, (_, i) => `- text "filler ${i} padding padding"`).join("\n");
 
-it("keeps whole on-screen records, the footer and some navigation of a large page", () => {
+it("keeps whole on-screen records and some navigation of a page with more than fits", () => {
   const links = Array.from(
     { length: 60 },
     (_, i) => `  - link "Category ${i}" [ref=e${2000 + i}] [box=0,${i * 10},80,10]`,
@@ -24,9 +26,9 @@ it("keeps whole on-screen records, the footer and some navigation of a large pag
     ...items,
     '- button "Export" [ref=e999] [box=0,770,100,30]',
   ].join("\n");
-  const result = selectSnapshotTree(tree, 800, 800);
+  const result = selectSnapshotTree(tree, screen, 5_000);
 
-  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(7_000);
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(5_000);
   expect(result).toMatch(/^\.\.\. \d+ tree lines omitted; preview_snapshot with query/);
   expect(result).toContain('heading "Study 250"');
   expect(result).not.toContain('"Study 249"');
@@ -50,7 +52,7 @@ it("keeps a dialog's controls and the focus ahead of its options, prose and the 
     '    - button "Save" [ref=e2]',
   ].join("\n");
   for (const result of [
-    selectSnapshotTree(tree, 800, 800),
+    selectSnapshotTree(tree, screen, 7_000),
     focusSnapshot(tree, "", "filler").accessibilityTree,
   ]) {
     expect(result).toContain('combobox "Site" [active] [ref=e1]');
@@ -58,9 +60,23 @@ it("keeps a dialog's controls and the focus ahead of its options, prose and the 
   }
 });
 
-it("leaves a page that fits unchanged", () => {
-  const tree = '- heading "Hello"\n- button "Save" [ref=e1] [box=0,9000,10,10]';
-  expect(selectSnapshotTree(tree, 800, 800)).toBe(tree);
+it("leaves a page that fits unchanged, and fills a cut one with what follows the screen", () => {
+  const tree = Array.from(
+    { length: 300 },
+    (_, i) => `- button "Item ${i}" [ref=e${i}] [box=0,${(i - 100) * 40},90,30]`,
+  ).join("\n");
+  const size = Buffer.byteLength(JSON.stringify(tree));
+  expect(selectSnapshotTree(tree, screen, size)).toBe(tree);
+
+  // regression: a cut page stopped at the edge of the screen, with most of the reply unused.
+  const shown = [...selectSnapshotTree(tree, screen, size - 1).matchAll(/"Item (\d+)"/g)].map(
+    ([, i]) => Number(i),
+  );
+  expect(shown.length).toBeGreaterThan(150);
+  expect(shown).toEqual(Array.from(shown, (_, i) => 100 + i));
+  // What is off screen never costs more than 10 KB, however much room is left.
+  const long = `${tree}\n${filler(2_000)}`;
+  expect(selectSnapshotTree(long, screen, 40_000).length).toBeLessThan(10_500);
 });
 
 it("finds one record by its text, never by a ref or position", () => {
@@ -119,8 +135,8 @@ it("shows what is on screen of an article larger than the budget", () => {
       ...sections,
       '- button "After" [ref=e999] [box=0,790,50,10]',
     ].join("\n"),
-    800,
-    800,
+    screen,
+    7_000,
   );
   for (const name of ["Reply 199", "Reply 206", "After"])
     expect(result).toContain(`button "${name}"`);

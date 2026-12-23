@@ -6,13 +6,13 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { WORKING_TEXT } from "../../../preview/ServerBrowserPage.ts";
 
 /** How long a page may take to finish what an action started before it is read as it is. */
 const SETTLE_MS = 1_200;
 const SETTLE_POLL_MS = 100;
 /** Kept for the final read, so a page that never settles is still read. */
 const READ_MARGIN_MS = 1_000;
-const WORKING = /\b(?:loading|searching|checking|saving)(?:…|\.{3})/i;
 
 /** The page an action left, read in the same call. */
 export const ObservationFields = {
@@ -54,7 +54,7 @@ export const observeAfterAction = Effect.fn("PreviewToolkit.observeAfterAction")
     const settleBy = Math.min(SETTLE_MS, budgetMs - READ_MARGIN_MS);
     // A query's matches can hide "Loading…" elsewhere, so the whole page says when it settled.
     let page = yield* readNow();
-    const working = () => page.loading || WORKING.test(page.visibleText);
+    const working = () => page.loading || WORKING_TEXT.test(page.visibleText);
     while (working() && (yield* elapsed) < settleBy) {
       yield* Effect.sleep(SETTLE_POLL_MS);
       page = yield* readNow();

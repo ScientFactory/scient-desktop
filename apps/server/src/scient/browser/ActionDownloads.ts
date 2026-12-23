@@ -109,34 +109,32 @@ export class ActionDownloads {
   }
 
   /**
-   * The download the action started: begun after it with no use by the person between, and
+   * The first download the action started: begun after it with no use by the person between, and
    * from a navigation the action started if it ended one. Waits up to DOWNLOAD_START_WAIT_MS while
    * `mayStart` holds, then DOWNLOAD_SAVE_WAIT_MS for the file; never past `deadline`.
-   * Nothing when several fit, as a page can save files of its own; preview_status lists them all.
    */
   async after(
     action: DownloadAction,
     deadline: number,
     mayStart: () => boolean,
   ): Promise<PreviewAutomationDownload | undefined> {
-    const candidates = () =>
-      this.started.filter(
+    const first = () =>
+      this.started.find(
         (download) =>
           download.at >= action.since &&
           download.personAt < action.since &&
           (download.navigation === null || download.navigation > action.navigation),
       );
-    const startBy = Math.min(this.now() + DOWNLOAD_START_WAIT_MS, deadline);
-    await this.until(() => candidates().length > 0 || !mayStart(), startBy);
-    const [download] = candidates();
+    await this.until(
+      () => first() !== undefined || !mayStart(),
+      Math.min(this.now() + DOWNLOAD_START_WAIT_MS, deadline),
+    );
+    const download = first();
     if (download === undefined) return undefined;
     await this.until(
       () => download.outcome !== undefined,
       Math.min(download.at + DOWNLOAD_SAVE_WAIT_MS, deadline),
     );
-    // A file no navigation ties to the action may be the page's own, with the action's to come.
-    if (download.navigation === null) await this.until(() => candidates().length > 1, startBy);
-    if (candidates().length > 1) return undefined;
     const { fileName, url, mimeType, outcome } = download;
     const type = mimeType === undefined ? {} : { mimeType };
     if (outcome === undefined)

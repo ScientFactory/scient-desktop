@@ -103,7 +103,6 @@ it("returns the saved file an action started, not one an earlier action started"
     linkSave,
   );
   started.saved(saved("https://example.test/export", "export"));
-  await advance(DOWNLOAD_START_WAIT_MS);
 
   expect(await answer).toEqual({
     state: "saved",
@@ -162,25 +161,6 @@ it("claims only a file the action itself started, not the person's or an older n
     })
     .saved(saved("https://example.test/report.csv", "report.csv"));
 
-  await advance(DOWNLOAD_START_WAIT_MS);
   // regression: the action took the first file to start after it, whoever started it.
   expect(await answer).toMatchObject({ state: "saved", fileName: "report.csv" });
-});
-
-it("claims no file when two could be the action's, even with the first already saved", async () => {
-  const downloads = new ActionDownloads(() => time);
-  // Nothing else is expected of a click at a point, yet the first file may not be its own.
-  let expected = true;
-  const answer = downloads.after(
-    { since: time, navigation: 0 },
-    Number.POSITIVE_INFINITY,
-    () => expected,
-  );
-  for (const fileName of ["background.csv", "report.csv"]) {
-    const url = `https://example.test/${fileName}`;
-    downloads.begin({ url, fileName }, "", linkSave).saved(saved(url, fileName));
-    expected = false;
-    await advance(100);
-  }
-  expect(await answer).toBeUndefined();
 });

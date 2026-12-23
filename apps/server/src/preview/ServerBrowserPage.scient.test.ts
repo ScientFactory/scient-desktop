@@ -269,6 +269,28 @@ describe("server browser pages in Chromium", () => {
       ).toMatch(/^The target is hidden/);
     });
 
+    it("keeps waiting while the page fetches or says it is working", async () => {
+      const show = `document.body.innerHTML = '<button onclick="document.title += 1">Go</button>'`;
+      const click = () =>
+        refusal(ServerBrowserPage.click(page, { selector: "button", targetWaitMs: 100 }));
+      await page.route("https://app.test/**", async (route) => {
+        if (route.request().resourceType() === "document")
+          return route.fulfill({ contentType: "text/html", body: "<main>Results</main>" });
+        // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- Real Chromium must still be fetching when the wait ends.
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return route.fulfill({ body: "[]" });
+      });
+      await page.goto("https://app.test/");
+      await ServerBrowserPage.snapshotMetadata({ page, cdp, renderScale: 2, ...timeline });
+      await page.evaluate(`void fetch("/results").then(() => { ${show} })`);
+      expect(await click()).toBe("sent");
+      for (const busy of ["<p>Searching…</p>", '<ul aria-busy="true"><li>Trips</li></ul>']) {
+        await page.setContent(busy);
+        await page.evaluate(`void setTimeout(() => { ${show} }, 500)`);
+        expect(await click()).toBe("sent");
+      }
+    });
+
     it("keeps waiting while the page loads", async () => {
       await page.route("https://slow.test/**", async (route) => {
         if (route.request().resourceType() === "document")
@@ -288,6 +310,30 @@ describe("server browser pages in Chromium", () => {
       ).toBe("sent");
       expect(await page.title()).toBe("1");
     });
+  });
+
+  it("shows a whole form that fits the reply, and what is on screen of a page that does not", async () => {
+    const fields = (count: number) =>
+      page.setContent(
+        Array.from(
+          { length: count },
+          (_, i) => `<p><label>Field ${i} <input></label> <button>Reset ${i}</button></p>`,
+        ).join(""),
+      );
+    const read = async () =>
+      String(
+        (await ServerBrowserPage.snapshotMetadata({ page, cdp, renderScale: 2, ...timeline }))
+          .accessibilityTree,
+      );
+    await fields(60);
+    // regression: a form of this size lost two thirds of its controls.
+    expect((await read()).match(/- (?:textbox|button) /g)).toHaveLength(120);
+
+    await fields(600);
+    await page.evaluate("document.querySelectorAll('button')[300].scrollIntoView()");
+    const tree = await read();
+    expect(tree).toContain('button "Reset 300"');
+    expect(tree).not.toContain('button "Reset 299"');
   });
 
   it("finds a query's record anywhere on a page, with a ref that acts on it alone", async () => {

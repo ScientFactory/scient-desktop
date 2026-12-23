@@ -593,7 +593,7 @@ export const PreviewAutomationActInput = Schema.Struct({
   // SCIENT-FORK
   observe: Schema.optional(TrimmedNonEmptyString).annotate({
     description:
-      "Also read the page after the action, instead of a separate preview_snapshot: 'page', or text to find as in its query. Skipped when the action opens a dialog or saves a file.",
+      "Saves a preview_snapshot after the action: 'page', or text to find as in its `query`. Skipped if the action opens a dialog or saves a file.",
   }),
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),
@@ -738,7 +738,7 @@ export const PreviewAutomationSnapshotInput = Schema.Struct({
   // SCIENT-FORK
   query: Schema.optional(TrimmedNonEmptyString).annotate({
     description:
-      "Return only what matches this text or role, from anywhere on the page: whole rows and cards with their refs, a heading's section, a table's rows. Case-insensitive.",
+      "Return only what matches this text or role, from anywhere on the page: whole rows and cards, a heading's section, a table's rows.",
   }),
   fullScreenshot: Schema.optional(Schema.Boolean),
   pixelsRequired: Schema.optional(Schema.Boolean),

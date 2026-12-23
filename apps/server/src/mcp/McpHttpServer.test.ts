@@ -71,6 +71,8 @@ import { layerNoWorkspaceBindings } from "../scient/projectScope/WorkspaceBindin
 import { makeScientToolListLayer } from "./ScientMcpProtocol.ts";
 // SCIENT-FORK:END
 import * as McpClientInput from "./McpClientInput.ts";
+// SCIENT-FORK
+import { selectSnapshotTree, treeBudget } from "../scient/browser/SnapshotFocus.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
@@ -774,6 +776,39 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+// SCIENT-FORK:START
+it.effect("never cuts again a tree already chosen to fit the reply", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const page = {
+        url: `https://example.test/${"長".repeat(3_000)}`,
+        title: "見出し".repeat(1_000),
+        visibleText: "本文\n".repeat(4_000),
+      };
+      const accessibilityTree = selectSnapshotTree(
+        Array.from({ length: 2_000 }, (_, i) => `- button "削除 ${i}" [ref=t3-a-1-e${i}]`).join(
+          "\n",
+        ),
+        { width: 1_280, height: 800 },
+        treeBudget(page),
+      );
+      yield* serveSnapshots("mcp-chosen-tree", {
+        ...snapshotResult,
+        ...page,
+        accessibilityTree,
+        consoleEntries: Array.from({ length: 100 }, () => ({
+          level: "log",
+          text: "entry ".repeat(80),
+          timestamp: "t",
+        })),
+      });
+      const result = yield* callSnapshot({ includeImage: false });
+      expect(result.structuredContent).toMatchObject({ accessibilityTree });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+// SCIENT-FORK:END
 
 it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   Effect.scoped(

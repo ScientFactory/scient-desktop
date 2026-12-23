@@ -6,9 +6,11 @@
   // Opening a dialog focuses it, so of several the focused one is on top.
   const dialog =
     document.activeElement?.closest("dialog:modal") ?? document.querySelector("dialog:modal");
+  const visible = (element) =>
+    element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   const found = new Map();
   for (const element of (dialog ?? document).querySelectorAll(controls)) {
-    if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    if (!visible(element)) continue;
     if (element.matches(":disabled") || element.closest("[inert], [aria-hidden='true']")) continue;
     // A field's own text may be private, so only its label names it.
     const isField = element.matches(fields);
@@ -25,7 +27,9 @@
     found.set(`${role} ${plain}`, { role, name: plain });
   }
   return {
-    loaded: document.readyState === "complete",
+    idle:
+      document.readyState === "complete" &&
+      ![...document.querySelectorAll('[aria-busy="true"]')].some(visible),
     dialog: dialog !== null,
     controls: [...found.values()].slice(0, 200),
   };

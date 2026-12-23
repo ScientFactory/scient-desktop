@@ -1,10 +1,17 @@
 /**
- * Chooses which parts of a page's accessibility tree an agent reads: on a large page, what is on
- * screen or in use; for a query, the matching records. Whole records keep their refs usable.
+ * Chooses which parts of a page's accessibility tree an agent reads when it can't have them all:
+ * what is in use or on screen, then what follows; for a query, the matching records. Whole records
+ * keep a row's text beside its buttons.
  */
 
-/** Encoded bytes a tree may take. */
-const TREE_BUDGET = 7_000;
+/** The bytes a snapshot's reply may take, and its page text at the least: McpHttpServer's limits. */
+const REPLY_BYTES = 20_000;
+const REPLY_TEXT_CHARS = 2_000;
+const REPLY_NAME_CHARS = 2_048;
+/** Kept for what a reply adds to the page itself: its tab, picture size and emptied logs. */
+const REPLY_FIELDS_BYTES = 600;
+/** How much of a cut tree what is off screen may fill; what is on screen may take all the room. */
+const OFF_SCREEN_BYTES = 10_000;
 const FOCUSED_TREE_BUDGET = 5_000;
 const FOCUSED_TEXT_BUDGET = 2_000;
 const MAX_TABLE_ROWS = 18;
@@ -17,13 +24,23 @@ const SITE_CHROME = /^(?:complementary|navigation|banner|contentinfo)$/;
 const DIALOG = /^(?:dialog|alertdialog)$/;
 const CONTROL =
   /^(?:button|link|textbox|combobox|listbox|checkbox|radio|switch|slider|spinbutton|searchbox|menuitem|tab)$/;
-const REF = /\[ref=(?:f\d+)?e\d+\]/g;
-/** What Playwright adds to a line, which is not the page's own text. */
-const GENERATED = /\[(?:ref=(?:f\d+)?e\d+|box=-?\d+,-?\d+,\d+,\d+)\]/g;
+/** What a snapshot adds to a line, which is not the page's own text. */
+const GENERATED = /\[(?:ref=[\w-]+|box=-?\d+,-?\d+,\d+,\d+)\]/g;
 
-/** A line's size in the reply's JSON. Publishing a ref adds the snapshot's name to it. */
-const lineBytes = (line: string) =>
-  Buffer.byteLength(JSON.stringify(line)) + 24 * (line.match(REF)?.length ?? 0);
+/** A line's size in the reply's JSON, where its quotes stand for the escaped line break. */
+const lineBytes = (line: string) => Buffer.byteLength(JSON.stringify(line));
+
+/** What a snapshot's reply has room for beside the page's address and the text it always keeps. */
+export const treeBudget = (page: {
+  readonly url: string;
+  readonly title: string;
+  readonly visibleText: string;
+}) =>
+  REPLY_BYTES -
+  REPLY_FIELDS_BYTES -
+  lineBytes(page.url.slice(0, REPLY_NAME_CHARS)) -
+  lineBytes(page.title.slice(0, REPLY_NAME_CHARS)) -
+  lineBytes(page.visibleText.slice(0, REPLY_TEXT_CHARS));
 
 /** Shortens a long line around a match, keeping the role at its start and the ref at its end. */
 const excerpt = (line: string, match: number) => {
@@ -104,6 +121,8 @@ class Selection {
   private readonly picked = new Set<Node>();
   private readonly nodes: ReadonlyArray<Node>;
   private readonly budget: number;
+  /** The size of every line before each one, so a subtree's size is a subtraction. */
+  private readonly sizeBefore = [0];
   private left: number;
   private hasRecord = false;
 
@@ -111,6 +130,12 @@ class Selection {
     this.nodes = nodes;
     this.budget = budget;
     this.left = budget;
+    for (const { line } of nodes) this.sizeBefore.push(this.sizeBefore.at(-1)! + lineBytes(line));
+  }
+
+  /** Whether a node's lines could never all be shown, such as an article holding the page. */
+  oversized(node: Node) {
+    return this.sizeBefore[node.end]! - this.sizeBefore[node.index]! > this.budget;
   }
 
   has(node: Node) {
@@ -141,9 +166,8 @@ class Selection {
     const first = !this.hasRecord;
     this.hasRecord = true;
     if (whole) return true;
+    if (!first && !this.oversized(record)) return false;
     const inside = this.nodes.slice(record.index, record.end);
-    if (!first && inside.reduce((sum, { line }) => sum + lineBytes(line), 0) <= this.budget)
-      return false;
     for (const part of parts)
       for (const node of inside) if (part(node)) this.add(node, { reserve });
     return this.picked.has(record);
@@ -277,32 +301,44 @@ export const focusSnapshot = (tree: string, text: string, query: string) => {
   };
 };
 
-/** A large page's tree cut to what is on screen or in use, in whole records. */
-export const selectSnapshotTree = (tree: string, width: number, height: number) => {
-  const size = tree.split("\n").reduce((sum, line) => sum + lineBytes(line), 0);
-  if (size <= TREE_BUDGET) return tree;
+/**
+ * A page's tree, whole if `budget` holds it. A larger one is cut to what is in use, then what is
+ * on screen, then what follows it on the page, for as long as there is room.
+ */
+export const selectSnapshotTree = (
+  tree: string,
+  screen: { readonly width: number; readonly height: number },
+  budget: number,
+) => {
+  if (lineBytes(tree) <= budget) return tree;
   const nodes = parse(tree);
   const notice = (count: number) =>
     `... ${count} tree lines omitted; preview_snapshot with query finds rows, links or text anywhere on the page ...`;
-  const selection = new Selection(nodes, TREE_BUDGET - lineBytes(notice(nodes.length)));
+  const selection = new Selection(nodes, budget - lineBytes(notice(nodes.length)));
   selection.addCurrent();
 
   const onScreen = new Map<Node, boolean>();
   const content = new Set<Node>();
   const navigation = new Set<Node>();
+  let below = 0;
+  /** What a line is shown with: its record, or its link's text and address. */
+  const unitOf = (node: Node) => node.record ?? closest(node, /^link$/) ?? node;
+  // A wrapper comes with its children. A line without a box may still say something useful.
+  const isWrapper = (node: Node) => node.end > node.index + 1 && !isUseful(node) && !node.record;
   for (const node of nodes) {
     const box = /\[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/.exec(node.line)?.slice(1).map(Number);
     let seen = node.parent && onScreen.get(node.parent);
     // A box inside a frame is measured from the frame, whose own box says whether it shows.
     if (box && !closest(node.parent, /^iframe$/)) {
       const [x, y, w, h] = box as [number, number, number, number];
-      seen = w > 0 && h > 0 && x < width && y < height && x + w > 0 && y + h > 0;
+      seen = w > 0 && h > 0 && x < screen.width && y < screen.height && x + w > 0 && y + h > 0;
     }
     if (seen !== undefined) onScreen.set(node, seen);
-    // A wrapper comes with its children. A line without a box may still say something useful.
-    if (seen === false || (seen === undefined && node.end > node.index + 1)) continue;
-    const unit = node.record ?? closest(node, /^link$/) ?? node;
-    (closest(unit, SITE_CHROME) ? navigation : content).add(unit);
+    if (!seen || isWrapper(node)) continue;
+    const unit = unitOf(node);
+    const isContent = !closest(unit, SITE_CHROME);
+    (isContent ? content : navigation).add(unit);
+    if (isContent) below = node.index + 1;
   }
   const seenFirst = usefulFirst((node) => onScreen.get(node) === true);
   const publish = (unit: Node, reserve = 0) =>
@@ -314,6 +350,20 @@ export const selectSnapshotTree = (tree: string, width: number, height: number) 
   const deferred = [...content].filter((unit) => !publish(unit, reserve));
   for (const unit of navigation) publish(unit);
   for (const unit of deferred) publish(unit);
+
+  // The rest of the page in reading order from the screen, its menus last.
+  const kept = Math.max(0, budget - OFF_SCREEN_BYTES);
+  const rest = [...nodes.slice(below), ...nodes.slice(0, below)];
+  const tried = new Set<Node>();
+  for (const chrome of [false, true])
+    for (const node of rest) {
+      if (selection.has(node) || isWrapper(node)) continue;
+      if ((closest(node, SITE_CHROME) !== undefined) !== chrome) continue;
+      const unit = unitOf(node);
+      if (selection.oversized(unit)) selection.add(node, { reserve: kept });
+      else if (!tried.has(unit)) selection.add(unit, { end: unit.end, reserve: kept });
+      tried.add(unit);
+    }
   return [notice(selection.omitted), ...selection.render()].join("\n");
 };
 
