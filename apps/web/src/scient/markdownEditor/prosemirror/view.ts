@@ -1361,7 +1361,7 @@ export class ScientMarkdownEditorView {
     at: ResultInsertionPoint | null = null,
   ): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
     if (input.kind === "table") {
       const slice = resultTableSlice(input);
       if (slice === null) return false;
@@ -1403,7 +1403,7 @@ export class ScientMarkdownEditorView {
 
   updateResults(updates: ReadonlyArray<ResultUpdate>): boolean {
     const view = this.editorView;
-    if (!view || !modeIsEditable(this.mode)) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode)) return false;
     const transaction = updateResults(view.state, updates);
     if (transaction === null) return false;
     view.dispatch(transaction);
@@ -2857,7 +2857,8 @@ export class ScientMarkdownEditorView {
   }): boolean {
     const view = this.editorView;
     const { blockquote, paragraph, citation } = scientMarkdownSchema.nodes;
-    if (!view || !modeIsEditable(this.mode) || !blockquote || !paragraph) return false;
+    if (!view || !this.active || !modeIsEditable(this.mode) || !blockquote || !paragraph)
+      return false;
     const inline =
       quote.citation && citation
         ? [scientMarkdownSchema.text(`${quote.text} `), citation.create({ source: quote.citation })]

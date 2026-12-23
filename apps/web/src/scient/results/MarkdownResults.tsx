@@ -30,6 +30,7 @@ import {
 } from "./ResultAttemptStatus";
 import { ResultRunEvidence } from "./ResultRunEvidence";
 import { Popover, PopoverPopup } from "~/components/ui/popover";
+import { toastManager } from "~/components/ui/toast";
 import { computeEnvironment } from "~/state/compute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -866,10 +867,16 @@ function MarkdownResultPicker(props: {
   const resolve = useAtomCommand(computeEnvironment.resultsResolve, { reportFailure: false });
   const gt = useGT();
 
+  // The dialog may be closed by now, and the document may have turned to Source or read-only.
+  const insert = (...[result, at]: Parameters<ScientMarkdownEditorView["insertResult"]>) => {
+    if (!props.controller.insertResult(result, at))
+      toastManager.add({ type: "error", title: gt`The result could not be inserted.` });
+  };
+
   const pick = async (choice: ResultChoice): Promise<string | null> => {
     const revision = choice.script.latest.revision;
     if (choice.kind === "value") {
-      props.controller.insertResult({
+      insert({
         kind: "value",
         href: formatResultTarget({
           revision,
@@ -891,7 +898,7 @@ function MarkdownResultPicker(props: {
       const rows = resolution?._tag === "resolved" ? resolution.table : null;
       if (rows == null) return gt`${{ output: choice.output }} is not a table Scient can show.`;
       props.onClose();
-      props.controller.insertResult(
+      insert(
         {
           kind: "table",
           href: formatResultTarget(target),
@@ -910,7 +917,7 @@ function MarkdownResultPicker(props: {
     if (result._tag !== "Success")
       return resultErrorMessage(result, gt`The figure could not be copied.`);
     props.onClose();
-    props.controller.insertResult(
+    insert(
       {
         kind: "figure",
         href: formatResultTarget({ revision, output: choice.output, pointer: null }),

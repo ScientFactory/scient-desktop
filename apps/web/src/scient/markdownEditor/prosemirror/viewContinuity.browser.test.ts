@@ -232,6 +232,15 @@ describe("rich view continuity", () => {
     expect(controller.execute("bold")).toBe(false);
     expect(controller.executeKeyboardCommand("markdown.undo")).toBe(false);
     expect(controller.selectAll()).toBe(false);
+    // A result that arrives late is refused, so its caller can say so; it once reported success.
+    expect(
+      controller.insertResult({
+        kind: "figure",
+        href: "scient-result:r/plot.png",
+        src: "assets/plot.png",
+        alt: "Plot",
+      }),
+    ).toBe(false);
     // A late callback from a nested field or upload cannot write.
     await act(() => view.dispatch(view.state.tr.insertText("late ", 1)));
     expect(view.state.doc.textContent).toBe("Alpha beta.");
