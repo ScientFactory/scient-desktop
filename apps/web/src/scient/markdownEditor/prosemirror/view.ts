@@ -2874,6 +2874,8 @@ export class ScientMarkdownEditorView {
       event.preventDefault();
       return true;
     }
+    // The sequence above leaves AltGraph and dead keys to typing. Firefox on macOS reports
+    // AltGraph with every Option key press, so these still answer Option+Up and the like.
     if (matchesScientMarkdownShortcut(event, "find")) {
       event.preventDefault();
       this.requestFind();
