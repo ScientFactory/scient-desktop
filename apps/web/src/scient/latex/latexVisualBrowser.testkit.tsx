@@ -6,6 +6,7 @@ import { page, userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
 
@@ -136,9 +137,16 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
     await expect.poll(read, SOON).toBeTruthy();
     editor = read()!;
   }
+  // The first page layout can move the caret of an act that comes before it settles.
   await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { ...SOON, timeout: 15000 })
-    .toBe(false);
+    .poll(
+      () =>
+        !editor.view.dom.hasAttribute("data-latex-loading") &&
+        !!latexPagedKey.getState(editor.state)?.plan &&
+        pagedLayoutSettled(editor.view),
+      { ...SOON, timeout: 15000 },
+    )
+    .toBe(true);
   return editor;
 }
 

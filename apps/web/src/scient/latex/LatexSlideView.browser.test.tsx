@@ -8,6 +8,10 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+vi.mock("./editorBackgroundTask", async (importOriginal) => {
+  const { pausableTasks } = await import("./latexTypingPause.testkit");
+  return pausableTasks(await importOriginal<typeof import("./editorBackgroundTask")>());
+});
 import {
   article as articleDocument,
   mountVisual,
@@ -15,6 +19,7 @@ import {
   type MountedVisual,
 } from "./latexVisualBrowser.testkit";
 import { LATEX_WRAPPER_MARK_NAMES } from "./latexBeamer";
+import { typingPaused } from "./latexTypingPause.testkit";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import "~/index.css";
 import "./scient-latex.css";
@@ -419,7 +424,9 @@ async function pressKeys(visual: MountedVisual, steps: readonly string[], speed:
     await userEvent.keyboard(burst);
     burst = "";
     // Its save is written once the source holds it.
-    if (!editor.state.doc.eq(before)) await expect.poll(() => visual.source, SOON).not.toBe(saved);
+    if (editor.state.doc.eq(before)) return;
+    typingPaused();
+    await expect.poll(() => visual.source, SOON).not.toBe(saved);
   };
   for (const step of steps) {
     if (step.startsWith("paste:")) {
@@ -446,6 +453,7 @@ function firstTwo(editor: Editor, text: string) {
 }
 
 async function expectSource(visual: MountedVisual, saved: string, message?: string) {
+  typingPaused();
   await expect
     .poll(() => visual.source, message === undefined ? SOON : { ...SOON, message })
     .toBe(saved);
@@ -619,20 +627,6 @@ it.each(["burst", "saves"] as const)(
   },
 );
 
-// Re-check R26 as written.
-it("types over a selection across a wrapper's right edge where Backspace leaves the key", async () => {
-  for (const wrapper of ["\\colorbox{red}", "\\only<2>"]) {
-    const input = overlayDeck(`Before ${wrapper}{High} after`);
-    await checkEdit(
-      input,
-      (editor) => firstTwo(editor, "h a"),
-      ["W"],
-      overlayDeck(`Before ${wrapper}{Hig}Wafter`),
-      wrapper,
-    );
-  }
-});
-
 // The word deletion key of the platform the test runs on: Option on macOS, Control elsewhere.
 const WORD_KEY = /Mac/u.test(navigator.platform) ? "Alt" : "Control";
 
@@ -773,7 +767,7 @@ async function checkEntries(emptied: boolean) {
     }
 }
 
-// Re-check R32 and R36 as written: text entered over a selection across a wrapper's right edge
+// Re-check R26, R32 and R36 as written: text entered over a selection across a wrapper's right edge
 // lands where Backspace then the same text puts it, in a frame as in an article.
 it("enters text over a selection across a wrapper's edge where Backspace leaves it", () =>
   checkEntries(false));

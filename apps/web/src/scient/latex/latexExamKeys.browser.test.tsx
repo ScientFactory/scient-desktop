@@ -8,15 +8,24 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+vi.mock("./editorBackgroundTask", async (importOriginal) => {
+  const { pausableTasks } = await import("./latexTypingPause.testkit");
+  return pausableTasks(await importOriginal<typeof import("./editorBackgroundTask")>());
+});
 
 import "~/index.css";
 import { latexPagedKey, pagedLayoutSettled } from "./latexPagedGeometry";
+import { typingPaused } from "./latexTypingPause.testkit";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import { mountVisual, position, key, SOON, type MountedVisual } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
 const mount = (source: string) => mountVisual("browser-exam-keys", source);
-const waitFor = <T,>(check: () => T | Promise<T>) => vi.waitFor(check, SOON);
+/** Waits for what typing so far leads to: no key comes meanwhile. */
+const waitFor = <T,>(check: () => T | Promise<T>) => {
+  typingPaused();
+  return vi.waitFor(check, SOON);
+};
 
 const conditionalExam = (key: string, branch = "\\printanswers") =>
   `\\documentclass{exam}
