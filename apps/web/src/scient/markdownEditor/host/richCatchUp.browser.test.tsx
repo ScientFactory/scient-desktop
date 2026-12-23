@@ -476,6 +476,8 @@ describe("a shown paired Rendered view the writer undoes in", () => {
     });
     controller.view!.focus();
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    // Its own parse starts at once, not after the one for the outside change.
+    expect(parses.state.waiting).toHaveLength(2);
     await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
     parses.release();
     // The undo and the redo behind it, then the outside change: none lost, none out of order.
