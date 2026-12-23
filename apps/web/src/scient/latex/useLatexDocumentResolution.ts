@@ -36,70 +36,70 @@ export function useLatexDocumentResolution(input: {
   const [attempt, setAttempt] = useState(0);
   const retry = () => setAttempt((previous) => previous + 1);
   const [state, setState] = useState<StoredLatexDocumentResolution | null>(null);
-  const request = {
-    environmentId: input.environmentId,
-    documentKey: JSON.stringify([
-      input.environmentId,
-      input.workspaceRoot,
-      input.sourceRelativePath,
-      input.contextRootRelativePath ?? null,
-    ]),
-    key: JSON.stringify([
-      attempt,
-      input.environmentId,
-      input.workspaceRoot,
-      input.sourceRelativePath,
-      input.sourceRevision,
-      input.contextRootRelativePath ?? null,
-    ]),
-    payload: {
-      workspaceRoot: input.workspaceRoot,
-      sourceRelativePath: input.sourceRelativePath,
-      ...(input.contextRootRelativePath === undefined
-        ? {}
-        : { contextRootRelativePath: input.contextRootRelativePath }),
-    },
-  };
+  const { environmentId, workspaceRoot, sourceRelativePath, contextRootRelativePath } = input;
+  const documentKey = JSON.stringify([
+    environmentId,
+    workspaceRoot,
+    sourceRelativePath,
+    contextRootRelativePath ?? null,
+  ]);
+  const requestKey = JSON.stringify([attempt, documentKey, input.sourceRevision]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests document resolution over the environment connection, ignoring stale request replies
   useEffect(() => {
     const requestId = requestRef.current + 1;
     requestRef.current = requestId;
-    void requestLatexResolution(request.environmentId, request.payload)
-      .then((result) => {
-        if (requestRef.current !== requestId) return;
-        setState({
-          requestKey: request.key,
-          documentKey: request.documentKey,
-          result,
-          error: null,
-        });
+    // Dev replays mount effects. Let cleanup retire a superseded open
+    // before it starts another scan of the project on the server.
+    queueMicrotask(() => {
+      if (requestRef.current !== requestId) return;
+      void requestLatexResolution(environmentId, {
+        workspaceRoot,
+        sourceRelativePath,
+        ...(contextRootRelativePath === undefined ? {} : { contextRootRelativePath }),
       })
-      .catch((error: unknown) => {
-        if (requestRef.current !== requestId) return;
-        setState({
-          requestKey: request.key,
-          documentKey: request.documentKey,
-          result: null,
-          error:
-            error instanceof Error ? error.message : m(msg("LaTeX document resolution failed.")),
+        .then((result) => {
+          if (requestRef.current !== requestId) return;
+          setState({
+            requestKey,
+            documentKey,
+            result,
+            error: null,
+          });
+        })
+        .catch((error: unknown) => {
+          if (requestRef.current !== requestId) return;
+          setState({
+            requestKey,
+            documentKey,
+            result: null,
+            error:
+              error instanceof Error ? error.message : m(msg("LaTeX document resolution failed.")),
+          });
         });
-      });
+    });
     return () => {
       if (requestRef.current === requestId) requestRef.current += 1;
     };
-  }, [request]);
+  }, [
+    requestKey,
+    documentKey,
+    environmentId,
+    workspaceRoot,
+    sourceRelativePath,
+    contextRootRelativePath,
+  ]);
 
   // Saving a chapter changes its revision, not its document identity. Keep the
   // established root visible while refreshing that resolution.
-  const current = state?.documentKey === request.documentKey ? state : null;
+  const current = state?.documentKey === documentKey ? state : null;
   const carried =
     current === null && input.movedFrom !== undefined
       ? carriedResolution(state, input, input.movedFrom)
       : null;
   return {
     retry,
-    pending: current?.requestKey !== request.key,
+    pending: current?.requestKey !== requestKey,
     result: current?.result ?? carried,
     error: current?.error ?? null,
   };

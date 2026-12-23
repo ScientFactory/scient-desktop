@@ -133,8 +133,10 @@ export function installLatexTableEditingGuides(root: HTMLElement): () => void {
         lines.push(edge.horizontal ? `M${start} ${at}H${end}` : `M${at} ${start}V${end}`);
       }
     }
-    svg.setAttribute("viewBox", `0 0 ${bounds.width} ${bounds.height}`);
-    path.setAttribute("d", lines.join(""));
+    const viewBox = `0 0 ${bounds.width} ${bounds.height}`;
+    const segments = lines.join("");
+    if (svg.getAttribute("viewBox") !== viewBox) svg.setAttribute("viewBox", viewBox);
+    if (path.getAttribute("d") !== segments) path.setAttribute("d", segments);
   };
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(paint);

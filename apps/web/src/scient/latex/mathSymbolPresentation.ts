@@ -14,7 +14,9 @@ export interface MathSymbolOutline {
 
 const glyphs: Readonly<Record<string, MathSymbolOutline & { latex: string }>> = glyphAtlas;
 
-let macros: Record<string, { def: string; args?: number; expand: false }> | undefined;
+let macros:
+  | Record<string, { def: string; args?: number; expand: false; captureSelection?: boolean }>
+  | undefined;
 
 export function mathSymbolMacros() {
   if (macros) return macros;
@@ -30,6 +32,13 @@ export function mathSymbolMacros() {
   }
   // amsmath's interjected text between display rows; MathLive draws it as text in the row.
   macros.intertext = { def: "\\text{#1}", args: 1, expand: false };
+  // Keep the row separators inside one argument and preserve its authored spelling.
+  macros.substack = {
+    def: "\\begin{smallmatrix}#1\\end{smallmatrix}",
+    args: 1,
+    expand: false,
+    captureSelection: true,
+  };
   return macros;
 }
 

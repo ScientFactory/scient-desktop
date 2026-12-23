@@ -142,14 +142,16 @@ it("shows a selected prose macro's source on Enter instead of splitting the para
   expect(editor.state.doc.childCount).toBe(1);
 });
 
-it("selects a chip on the first click and opens it on the next", async () => {
+it("keeps selection passive on both clicks and opens from the footer", async () => {
   await using stack = new AsyncDisposableStack();
   const { editor, chip } = await renderHarness(stack);
   await chip.click();
   expect(editor.state.selection).toBeInstanceOf(NodeSelection);
-  const field = page.getByRole("textbox", { name: "Piece LaTeX source" });
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   await expect.element(field).not.toBeInTheDocument();
   await chip.click();
+  await expect.element(field).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Edit LaTeX", exact: true }).click();
   await expect.element(field).toBeVisible();
 });
 
@@ -158,6 +160,7 @@ it("shows a selected chip's exact source from its footer", async () => {
   const { editor, chip } = await renderHarness(stack);
   await chip.click();
   expect(editor.state.selection).toBeInstanceOf(NodeSelection);
+  await page.getByRole("button", { name: "Edit LaTeX", exact: true }).click();
   await page.getByRole("button", { name: "Open Source" }).click();
   await vi.waitFor(() => expect(mocks.reveal).toHaveBeenCalled());
   const owner = mocks.reveal.mock.calls[0]![0] as { source: string; from: number; to: number };

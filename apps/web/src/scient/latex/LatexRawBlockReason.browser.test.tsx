@@ -45,10 +45,11 @@ it("gives a source box's reason to keyboard and screen reader users", async () =
   expect(reason).toBeTruthy();
   // No sentence is added to the page: the reason shows only when asked for.
   expect(container.textContent).not.toContain(reason!);
-  // Tab from the box's Delete button to its source.
-  container
-    .querySelector<HTMLElement>(".scient-latex-visual-raw-label button:last-of-type")!
-    .focus();
+  // Source actions now live in the contextual toolbar. Check that the
+  // block itself remains in the document's keyboard navigation order.
+  control()!.focus();
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).not.toBe(control());
   await userEvent.tab();
   await expect.poll(() => document.activeElement).toBe(control());
   await expect

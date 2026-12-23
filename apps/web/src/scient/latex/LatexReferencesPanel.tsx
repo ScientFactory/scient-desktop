@@ -261,13 +261,20 @@ export function LatexReferencesPanel(props: {
   const [containerIndex, setContainerIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const paths = bibliographyPaths(props.setupSource, props.rootRelativePath);
+  // Selection and formula focus refresh the parent with new callbacks. Cache
+  // only the parse of the main text, never its writer or a checked revision.
+  const mainSource = props.documents[0]?.source;
+  const mainIndex = mainSource === undefined ? null : manualBibliography(mainSource);
   const updateFile = useStableCallback((file: BibliographyDocument) =>
     setFiles((current) => ({ ...current, [file.id]: file })),
   );
   // A supplied document is parsed once: the manual parse that admits it also indexes it.
   const indexed = [
     ...props.documents.flatMap((document) => {
-      const manual = manualBibliography(document.source);
+      const manual =
+        mainIndex && document.source === mainSource
+          ? mainIndex
+          : manualBibliography(document.source);
       if (manual.containers.length === 0) return [];
       return [
         { document, parsed: document.kind === "bibtex" ? bibtexEntries(document.source) : manual },
@@ -529,7 +536,12 @@ export function LatexReferencesPanel(props: {
   };
   const writable = !!target && !target.readOnly && !props.disabled;
   const parserError = indexed.find(({ document }) => document.id === target?.id)?.parsed.error;
-  const containers = target?.kind === "bibitem" ? manualBibliography(target.source).containers : [];
+  const containers =
+    target?.kind !== "bibitem"
+      ? []
+      : mainIndex && target.source === mainSource
+        ? mainIndex.containers
+        : manualBibliography(target.source).containers;
   const filtered = candidates.filter(({ document, entry }) =>
     `${entry.key} ${entry.body} ${document.path}`.toLowerCase().includes(query.toLowerCase()),
   );

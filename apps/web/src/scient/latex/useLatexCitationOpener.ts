@@ -44,7 +44,16 @@ export function useLatexCitationOpener(input: {
   return {
     opens: (items) => resolveCitationEntries(candidates, items).length > 0,
     open: (items, quote, at) => {
-      openCitation({ environmentId, threadRef, root, documentPath, candidates, items, quote, at });
+      openCitation({
+        environmentId,
+        threadRef,
+        root,
+        documentPath,
+        candidates,
+        items,
+        quote,
+        at,
+      });
     },
   };
 }

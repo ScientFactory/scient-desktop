@@ -1053,13 +1053,7 @@ function ChatViewContent(props: ChatViewProps) {
       ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
       : null;
   });
-  // SCIENT-FORK:START — an unpicked draft follows a changed default; a typed draft holds compaction.
   const setComposerDraftModelSelection = useComposerDraftStore((store) => store.setModelSelection);
-  const composerHasDraftContent = useComposerDraftStore((store) => {
-    const draft = store.getComposerDraft(composerDraftTarget);
-    return draft ? composerDraftHasUserContent(draft) : false;
-  });
-  // SCIENT-FORK:END
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
@@ -3836,8 +3830,9 @@ function ChatViewContent(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0;
   // A typed /compact queues behind a running turn, so only the immediate compaction waits for idle.
-  const compactDisabled =
-    compactThreadUnavailable || composerHasDraftContent || isWorking || missingWorkspace !== null;
+  // Draft content only gates the imperative Compact action. Reading it there keeps
+  // the first keystroke and clearing a prompt from re-rendering the conversation.
+  const compactDisabled = compactThreadUnavailable || isWorking || missingWorkspace !== null;
   // The context window is the current conversation's, so neither a handoff destination nor
   // the fresh session armed by /clear inherits it.
   const resumeCompactionDeadlineMs =
@@ -4505,7 +4500,13 @@ function ChatViewContent(props: ChatViewProps) {
     forkTarget || frozenReplyForkable || scientRunningTurnForkable ? forkLatest : undefined;
   // SCIENT-FORK:END
   const onCompactContext = () => {
-    if (compactDisabled) return;
+    if (
+      compactDisabled ||
+      composerDraftHasUserContent(
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      )
+    )
+      return;
     void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
   };
 

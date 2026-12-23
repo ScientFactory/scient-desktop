@@ -4,6 +4,20 @@ import { useEffect, useState } from "react";
 import { readScientSources } from "./client";
 import { libraryCitationCandidates, type LibraryCitationCandidate } from "./libraryCitations";
 
+// Source, Visual and link navigation often mount together. Share their
+// identical read only within this round of effects. Later refreshes and
+// reopens must get a fresh Library even if an older request is still pending.
+const starting = new Map<string, ReturnType<typeof readScientSources>>();
+
+function readForMount(environmentId: EnvironmentId, root: string, request: string) {
+  const existing = starting.get(request);
+  if (existing) return existing;
+  const read = readScientSources(environmentId, root);
+  starting.set(request, read);
+  queueMicrotask(() => starting.delete(request));
+  return read;
+}
+
 /**
  * The Library sources a document in this project can cite, or null while the
  * first read is pending. A new `refresh` value reads the Library again.
@@ -29,10 +43,10 @@ export function useLibraryCitations(input: {
     let current = true;
     // A disconnected environment throws before any request; it just has no Library yet.
     Promise.resolve()
-      .then(() => readScientSources(environmentId, input.root))
+      .then(() => (current ? readForMount(environmentId, input.root, request) : null))
       .then(
         (overview) => {
-          if (!current) return;
+          if (!current || !overview) return;
           setLoaded({ context, request, candidates: libraryCitationCandidates(overview.records) });
         },
         () => {

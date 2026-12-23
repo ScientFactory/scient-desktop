@@ -662,6 +662,20 @@ it.each(["burst", "saves"] as const)(
   },
 );
 
+it("preserves the space after a boxed word through forward deletion, replacement and undo", async () => {
+  const input = overlayDeck("A \\colorbox{red}{AX} tail");
+  await using visual = await mount(input);
+  const { editor } = visual;
+  await select(editor, textRange(editor, "AX").from);
+  await userEvent.keyboard(`{${WORD_KEY}>}{Delete}{/${WORD_KEY}}Z`);
+  const replaced = input.replace("{AX}", "{Z}");
+  await expect.poll(() => visual.source).toBe(replaced);
+  await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+  await expect.poll(() => visual.source).toBe(input);
+  expect(editor.commands.redo()).toBe(true);
+  await expect.poll(() => visual.source).toBe(replaced);
+});
+
 // An empty wrapper in the source prints or counts: it opens as a locked piece showing its
 // source, writes back unchanged, and is selected and removed like every locked piece.
 it("shows an empty wrapper as a piece and removes it like one", async () => {

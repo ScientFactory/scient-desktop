@@ -9,6 +9,8 @@ export type VisualProcessingInput =
       kind: "change";
       source: string;
       snapshotId: string;
+      localBase?: string | undefined;
+      liveDefinitions?: boolean;
       setupSource: string;
       projection: LatexVisualDocument;
       content: JSONContent;
@@ -21,7 +23,7 @@ export type VisualProcessingInput =
   | { kind: "bibliography"; source: string; path: string };
 
 export type VisualProcessingOutput =
-  | { kind: "project"; projection: LatexVisualDocument }
+  | { kind: "project"; projection: LatexVisualDocument; projectionBytes?: number }
   | {
       kind: "change";
       snapshotId: string;

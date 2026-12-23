@@ -2,7 +2,8 @@ import { afterEditorPaint } from "./afterEditorPaint";
 
 /** Coalesce bookkeeping after input; the native editor continues painting immediately. */
 export function createEditorBackgroundTask(quietMs = 120, maximumWaitMs = 1000) {
-  let started: number | null = null;
+  let deadline: number | null = null;
+  let due = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelPaint: (() => void) | undefined;
   let pending: (() => void) | undefined;
@@ -12,26 +13,31 @@ export function createEditorBackgroundTask(quietMs = 120, maximumWaitMs = 1000) 
     timer = undefined;
     cancelPaint = undefined;
     pending = undefined;
-    started = null;
+    deadline = null;
+  };
+  // Keep one wake-up for a burst. A key arriving between the timer and
+  // paint may extend the quiet period, but never the publication deadline.
+  const wake = () => {
+    timer = undefined;
+    const remaining = due - performance.now();
+    if (remaining > 0) {
+      timer = setTimeout(wake, Math.ceil(remaining));
+      return;
+    }
+    cancelPaint = afterEditorPaint(() => {
+      cancelPaint = undefined;
+      if (performance.now() < due) return wake();
+      const work = pending;
+      cancel();
+      work?.();
+    });
   };
   const schedule = (callback: () => void) => {
+    const now = performance.now();
     pending = callback;
-    started ??= performance.now();
-    clearTimeout(timer);
-    cancelPaint?.();
-    cancelPaint = undefined;
-    const remaining = Math.max(0, maximumWaitMs - (performance.now() - started));
-    timer = setTimeout(
-      () => {
-        timer = undefined;
-        cancelPaint = afterEditorPaint(() => {
-          const work = pending;
-          cancel();
-          work?.();
-        });
-      },
-      Math.min(quietMs, remaining),
-    );
+    deadline ??= now + maximumWaitMs;
+    due = Math.min(now + quietMs, deadline);
+    if (timer === undefined && !cancelPaint) timer = setTimeout(wake, Math.ceil(due - now));
   };
   return { schedule, cancel };
 }

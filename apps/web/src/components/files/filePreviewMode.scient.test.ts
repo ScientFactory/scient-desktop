@@ -27,6 +27,16 @@ describe("bounded source view", () => {
     }
   });
 
+  it("streams only the explicitly admitted LaTeX reader, never a citation or other session", () => {
+    for (const path of ["paper.tex", "book.LTX", "part.latex"]) {
+      expect(keepsBoundedSourceView(path, false, true)).toBe(false);
+      expect(keepsBoundedSourceView(path, true, true)).toBe(true);
+    }
+    for (const path of ["refs.bib", "run.py"]) {
+      expect(keepsBoundedSourceView(path, false, true)).toBe(true);
+    }
+  });
+
   it("keeps the current source while a citation is revealed", () => {
     expect(keepsBoundedSourceView("results.csv", true)).toBe(true);
   });

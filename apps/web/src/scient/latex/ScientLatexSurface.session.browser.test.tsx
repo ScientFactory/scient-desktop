@@ -218,6 +218,7 @@ import {
 import { createMarkdownPersistenceTransport } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
 import { resolveShortcutCommand } from "~/keybindings";
 
+import { latexDocumentInputs } from "./latexDocumentInputs";
 import { ScientLatexSurface } from "./ScientLatexSurface";
 import { flushVisualDraft, readPersistedVisualDraft } from "./visualDrafts";
 
@@ -673,6 +674,135 @@ describe("the LaTeX surface on a document session", () => {
     expect(exportMenu.props!.wordDisabled).toBe(false);
     await act(async () => exportMenu.props!.onWordExport());
     expect(await exportDialog.savedRevision!()).toBe(revisionOf(typed("Typed.")));
+  });
+
+  it("keeps the editor mounted on dock changes and calls the latest handlers", async () => {
+    await using screen = await setup();
+    const current = (mode: Mode) =>
+      surface(lease, lease.getSnapshot().draftSource, lease.getSnapshot().baselineRevision, mode)
+        .props;
+    let props = current("visual");
+    const first = vi.fn(() => false);
+    const latest = vi.fn(() => true);
+    const updateDock = async (cite: typeof first, wrap = false) => {
+      await act(async () => {
+        await screen.rerender(
+          <ScientLatexSurface
+            {...props}
+            startBar={<span data-template-version>{cite === first ? "first" : "latest"}</span>}
+            templateActions={<span>Template actions</span>}
+            onCite={cite}
+            onPostRender={cite}
+            wordWrap={wrap}
+          />,
+        );
+      });
+    };
+    await updateDock(first);
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    const mounted = visual.props;
+    expect(mounted).toBeTruthy();
+    await updateDock(latest);
+    expect(visual.props).toBe(mounted);
+    expect(screen.container.querySelector("[data-template-version]")?.textContent).toBe("latest");
+
+    // Split uses the linked-file pane. Source forwards both callbacks.
+    props = current("source");
+    await updateDock(first);
+    const source = sourcePane.props!;
+    expect(source).toBeTruthy();
+    await updateDock(latest);
+    expect(sourcePane.props).toBe(source);
+    expect((source.onCite as () => boolean)()).toBe(true);
+    (source.onPostRender as () => void)();
+    expect(latest).toHaveBeenCalledTimes(2);
+    expect(first).not.toHaveBeenCalled();
+    await updateDock(latest, true);
+    expect(sourcePane.props?.wordWrap).toBe(true);
+  });
+
+  it("keeps the new document's file actions when replacing a keyed surface", async () => {
+    await using screen = await setup();
+    const downloads = vi.fn();
+    const rename = vi.fn();
+    const replace = async (key: string) => {
+      await act(async () => {
+        await screen.rerender(
+          <ScientLatexSurface
+            key={key}
+            {...surface(lease, disk.source, disk.revision, "source").props}
+            onDownloadActions={downloads}
+            onRenameContext={rename}
+          />,
+        );
+      });
+      expect(downloads).toHaveBeenLastCalledWith(
+        expect.objectContaining({ word: expect.any(Function) }),
+      );
+      expect(rename).toHaveBeenLastCalledWith(
+        expect.objectContaining({ blocked: expect.any(Boolean) }),
+      );
+    };
+    await replace("first");
+    await replace("second");
+    await act(async () => await screen.rerender(null));
+    expect(downloads).toHaveBeenLastCalledWith(null);
+    expect(rename).toHaveBeenLastCalledWith(null);
+  });
+
+  it("protects typing before the header paints without remounting Visual", async () => {
+    await using screen = await setup();
+    const protection = vi.fn();
+    const downloads = vi.fn();
+    const rename = vi.fn();
+    await screen.rerender(
+      <ScientLatexSurface
+        {...surface(lease, disk.source, disk.revision, "visual").props}
+        onDownloadActions={downloads}
+        onRenameContext={rename}
+        onFileProtection={protection}
+      />,
+    );
+    await act(() => vi.dynamicImportSettled());
+    const editor = visual.props!;
+    const report = editor.onLocalDraftChange!;
+    const pending = () => latexDocumentInputs.pending(lease.target, new Set([relativePath]));
+    const field = screen.container.querySelector('[data-testid="visual-editor"]')!;
+    expect(downloads).toHaveBeenLastCalledWith(expect.objectContaining({ wordDisabled: false }));
+    protection.mockClear();
+    await act(() => {
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, data: "x" }));
+      report(true, true);
+      expect(pending()).toBe(true);
+      expect(protection).not.toHaveBeenCalled();
+      report(false);
+      expect(pending()).toBe(false);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(32));
+    expect(protection).not.toHaveBeenCalled();
+    expect(visual.props).toBe(editor);
+
+    await act(async () => {
+      report(true, true);
+      await vi.advanceTimersByTimeAsync(32);
+    });
+    expect(protection).toHaveBeenLastCalledWith(expect.objectContaining({ label: "Draft" }));
+    expect(downloads).toHaveBeenLastCalledWith(
+      expect.objectContaining({ wordDisabled: true, pdfDisabled: true }),
+    );
+    expect(rename).toHaveBeenLastCalledWith(
+      expect.objectContaining({ blocked: true, movable: false }),
+    );
+    expect(visual.props).toBe(editor);
+    await act(() => report(false));
+    expect(protection).toHaveBeenLastCalledWith(null);
+    expect(downloads).toHaveBeenLastCalledWith(expect.objectContaining({ wordDisabled: false }));
+    expect(rename).toHaveBeenLastCalledWith(expect.objectContaining({ blocked: false }));
+    expect(pending()).toBe(false);
+    expect(visual.props).toBe(editor);
+    expect(requestLatexRebuild).not.toHaveBeenCalled();
   });
 
   it("takes a Visual edit only on the working source it was made on", async () => {

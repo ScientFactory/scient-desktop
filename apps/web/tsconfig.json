@@ -23,6 +23,7 @@
     "test",
     "scripts/verify-built-boot.ts",
     "scripts/verify-eager-chunks.ts",
+    "scripts/latex-visual-benchmark.ts",
     "scripts/warm-dep-cache.ts",
     "scripts/scientOcrAssets.ts",
     "scripts/scientPdfAssets.ts",

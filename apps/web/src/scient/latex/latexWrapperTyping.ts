@@ -61,6 +61,48 @@ function sharedMarks(nodes: readonly ProseMirrorNode[], names?: readonly string[
 const wrapperCount = (node: ProseMirrorNode | null | undefined, names: readonly string[]) =>
   node?.marks.filter((mark) => names.includes(mark.type.name)).length ?? 0;
 
+// Chromium can include spaces in the following plain run in a forward word
+// deletion. Preserve that separator and the wrapper's next typing position.
+// Keep native behavior for ranges, composition and every other target shape.
+function deleteToWrapperEdge(view: EditorView, event: InputEvent, names: readonly string[]) {
+  if (
+    !event.cancelable ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    view.composing ||
+    !view.editable ||
+    !view.hasFocus() ||
+    !view.state.selection.empty
+  )
+    return false;
+  const { $from } = view.state.selection;
+  const word = $from.nodeAfter;
+  if (!word?.isText || !wrapperCount(word, names)) return false;
+  const end = $from.pos + word.nodeSize;
+  const next = view.state.doc.resolve(end).nodeAfter;
+  if (!next?.isText || next.marks.length || !next.text?.startsWith(" ")) return false;
+  const ranges = event.getTargetRanges?.();
+  const target = ranges?.length === 1 ? ranges[0] : undefined;
+  if (
+    !target ||
+    !view.dom.contains(target.startContainer) ||
+    !view.dom.contains(target.endContainer)
+  )
+    return false;
+  let stop: number;
+  try {
+    if (view.posAtDOM(target.startContainer, target.startOffset) !== $from.pos) return false;
+    stop = view.posAtDOM(target.endContainer, target.endOffset);
+  } catch {
+    return false;
+  }
+  if (stop <= end || stop > end + next.nodeSize || !/^ +$/u.test(next.text.slice(0, stop - end)))
+    return false;
+  event.preventDefault();
+  view.dispatch(view.state.tr.delete($from.pos, end).scrollIntoView());
+  return true;
+}
+
 /** The marks a key gets at a place, with `added`. */
 function withMarks(marks: readonly Mark[], added: readonly Mark[]) {
   let set = marks;
@@ -314,6 +356,8 @@ export function latexWrapperTypingPlugin(names: readonly string[] = LATEX_WRAPPE
       handleDOMEvents: {
         // A key is typed here before the browser edits the page, which would lose the marks.
         beforeinput(view, event) {
+          if (event.inputType === "deleteWordForward")
+            return deleteToWrapperEdge(view, event, names);
           if (event.inputType !== "insertText" || event.isComposing || !event.data) return false;
           const { from, to } = view.state.selection;
           if (enterText(view, from, to, event.data, names) === "none") return false;

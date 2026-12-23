@@ -23,40 +23,139 @@ export function resetNaturalMeasurement(view: EditorView) {
   hosts.delete(view);
 }
 
+const breakHints = new Map<number, number[]>();
+export interface OpeningLines {
+  previous: Map<number, number[]>;
+  measured: Map<number, number[]>;
+  reused: number;
+}
+const sessions = new WeakMap<EditorView, OpeningLines>();
+export function trackOpeningLines(view: EditorView, lines: OpeningLines) {
+  sessions.set(view, lines);
+  return () => {
+    if (sessions.get(view) === lines) sessions.delete(view);
+  };
+}
+
+function runKey(text: string) {
+  let key = text.length;
+  for (let index = 0; index < text.length; index++)
+    key = Math.imul(key ^ text.charCodeAt(index), 16777619);
+  return key;
+}
+
 /** Find line starts with logarithmic searches, including wrapped runs inside formatting marks. */
 export function naturalTextLines(
   text: globalThis.Node,
   range: Range,
+  view?: EditorView,
 ): { offset: number; top: number; bottom: number; right: number; hyphenated: boolean }[] {
   const value = text.textContent ?? "";
   const length = value.length;
   if (!length) return [];
   range.selectNodeContents(text);
-  const rectangles = range.getClientRects();
+  const rectangles = [...range.getClientRects()].filter(
+    (rect) => rect.width > 0 && rect.height > 0,
+  );
+  const key =
+    length >= 48 && rectangles.length > 1 && rectangles.length <= 128 ? runKey(value) : undefined;
+  const session = view && key !== undefined ? sessions.get(view) : undefined;
+  const memory = key === undefined ? undefined : breakHints.get(key);
+  const restored = memory || key === undefined ? undefined : session?.previous.get(key);
+  let candidate = 1;
+  const glyphs = (offset: number) => {
+    range.setStart(text, offset);
+    range.setEnd(text, offset + 1);
+    return [...range.getClientRects()].filter((box) => box.width > 0);
+  };
   let start = 0;
-  return [...rectangles].flatMap(({ width, height, top, bottom, right }) => {
-    if (!width || !height) return [];
-    // One visible run can start after a collapsed break. Only skip the
-    // offset search for a single box without leading whitespace or breaks.
+  const lines = rectangles.flatMap((rect, index) => {
+    // Most inline runs fit on a single line. Confirm that the first glyph
+    // belongs to this box before paying for a binary search through the run.
+    if (index === 0 && rectangles.length === 1 && /^\S/.test(value) && !/[\r\n]/.test(value))
+      return [
+        { offset: 0, top: rect.top, bottom: rect.bottom, right: rect.right, hyphenated: false },
+      ];
+    if (index === 0 && length > 2) {
+      range.setStart(text, 0);
+      range.setEnd(text, 1);
+      const first = [...range.getClientRects()].findLast((box) => box.width > 0);
+      if (first && Math.abs(first.top - rect.top) < 0.5)
+        return [
+          { offset: 0, top: rect.top, bottom: rect.bottom, right: rect.right, hyphenated: false },
+        ];
+    }
+    // Recheck the first glyph and its predecessor against current layout.
+    // Multiple rectangles can share a line, so advance by text position.
+    while (restored && candidate < restored.length && restored[candidate]! <= start) candidate++;
+    const hint = memory?.[index] ?? restored?.[candidate];
+    if (hint !== undefined && hint > start && hint < length && index > 0) {
+      const current = glyphs(hint);
+      const top = current.at(-1)?.top;
+      // A collapsed trailing space can have no positive-width glyph. Use
+      // the same range boundary as the binary search in that case.
+      if (
+        top !== undefined &&
+        Math.abs(top - rect.top) < 0.5 &&
+        (glyphs(hint - 1).at(-1)?.top ?? range.getBoundingClientRect().top) < rect.top - 0.5
+      ) {
+        if (!memory && session) session.reused++;
+        start = hint;
+        return [
+          {
+            offset: start,
+            top: rect.top,
+            bottom: rect.bottom,
+            right: rect.right,
+            hyphenated: current.length > 1,
+          },
+        ];
+      }
+    }
     let low = start,
-      high = rectangles.length === 1 && /^\S/.test(value) && !/[\r\n]/.test(value) ? 0 : length;
+      high = length;
+    // Each new upper bound is itself a measured glyph. When the bounds
+    // meet, the last such probe already describes the winning offset.
     let hyphenated = false;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
       range.setStart(text, middle);
-      range.setEnd(text, middle + 1);
-      // At a hyphenated break the previous line's hyphen precedes the
-      // actual glyph. Keep this evidence when we narrow the upper bound.
-      const boxes = [...range.getClientRects()].filter((box) => box.width > 0);
-      if ((boxes.at(-1) ?? range.getBoundingClientRect()).top < top - 0.5) low = middle + 1;
+      range.setEnd(text, Math.min(length, middle + 1));
+      // The first letter after a hyphenation break also reports the hyphen
+      // left on the previous line; its own glyph box is the last with width.
+      const boxes = range.getClientRects();
+      let glyph: DOMRect | undefined;
+      let multiple = false;
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const box = boxes[i]!;
+        if (box.width <= 0) continue;
+        if (glyph) {
+          multiple = true;
+          break;
+        }
+        glyph = box;
+      }
+      if ((glyph ?? range.getBoundingClientRect()).top < rect.top - 0.5) low = middle + 1;
       else {
         high = middle;
-        hyphenated = middle > 0 && boxes.length > 1;
+        hyphenated = middle > 0 && multiple;
       }
     }
     start = low;
-    return start < length ? [{ offset: start, top, bottom, right, hyphenated }] : [];
+    if (start >= length) return [];
+    return [{ offset: start, top: rect.top, bottom: rect.bottom, right: rect.right, hyphenated }];
   });
+  if (key !== undefined && lines.length === rectangles.length) {
+    if (breakHints.size >= 2048 && !memory) breakHints.delete(breakHints.keys().next().value!);
+    const offsets = lines.map((line) => line.offset);
+    breakHints.set(key, offsets);
+    if (session && session.measured.size < 2048 && offsets[0] === 0) {
+      const starts = offsets.filter((offset, i) => !i || offset !== offsets[i - 1]);
+      if (starts.length > 1 && starts.every((offset, i) => !i || offset > starts[i - 1]!))
+        session.measured.set(key, starts);
+    }
+  }
+  return lines;
 }
 
 /** Reveal a bounded run for one synchronous layout. Restore it before the next paint. */
@@ -210,6 +309,10 @@ export function measureNatural<T>(
           attr.name === "data-paged-passive-root")
       )
         copy.setAttribute(attr.name, attr.value);
+    // A detached statement loses its preceding sibling and the combined
+    // environment skip. Carry over the resolved margin from the live pair.
+    if (node.matches(".scient-latex-scientific-structure") && node.parentElement === original)
+      copy.style.marginBlockStart = getComputedStyle(node).marginBlockStart;
     // Tags, classes and authored inline styles preserve descendant formatting.
     // Only the detached root and atoms need their inherited browser typography captured.
     if (

@@ -1,3 +1,4 @@
+import { ArtworkTools } from "./LatexLocalSourcePanel";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { renderEnvironmentLatexArtwork } from "@t3tools/client-runtime/state/scient-latex";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -152,6 +153,7 @@ export function LatexTikzArtwork(props: {
   readonly relativePath: string | null;
   readonly algorithmNumber?: number | undefined;
   readonly label?: string | undefined;
+  readonly schematic?: React.ReactNode;
 }) {
   const gt = useGT();
   const root = useRef<HTMLDivElement>(null);
@@ -253,49 +255,53 @@ export function LatexTikzArtwork(props: {
     rasterPixelRatio,
   ]);
   return (
-    <div ref={root} className="scient-latex-tikz" contentEditable={false}>
-      {!admitted && (
-        <div className="scient-latex-tikz-admission">
-          <p>
-            <T>
-              Preview runs this drawing and its document preamble with host TeX/Lua. It has the
-              environment’s filesystem authority; this is not a sandbox. Only run source you trust.
-            </T>
-          </p>
+    <div ref={root} tabIndex={0} className="scient-latex-tikz" contentEditable={false}>
+      {status !== null && (props.schematic ?? <pre>{props.source}</pre>)}
+      <ArtworkTools root={root}>
+        {!admitted && (
+          <div>
+            <p>
+              <T>
+                Preview runs this drawing and its document preamble with host TeX/Lua. It has the
+                environment’s filesystem authority; this is not a sandbox. Only run source you
+                trust.
+              </T>
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAdmittedSource(sourceIdentity);
+                setActionNumber((action) => action + 1);
+              }}
+            >
+              <T>Run this drawing preview</T>
+            </Button>
+          </div>
+        )}
+        {admitted && (
           <Button
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => {
-              setAdmittedSource(sourceIdentity);
-              setActionNumber((action) => action + 1);
-            }}
+            onClick={() => setActionNumber((action) => action + 1)}
           >
-            <T>Run this drawing preview</T>
+            <T>Run drawing preview again</T>
           </Button>
-        </div>
-      )}
-      {admitted && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => setActionNumber((action) => action + 1)}
-        >
-          <T>Run drawing preview again</T>
-        </Button>
-      )}
+        )}
+        {status !== null && (
+          <div className="scient-latex-tikz-status" role="status">
+            {status}
+          </div>
+        )}
+      </ArtworkTools>
       <canvas
         ref={canvas}
         role="img"
         aria-label={props.label ?? gt`TikZ drawing`}
         hidden={status !== null}
       />
-      {status !== null && (
-        <div className="scient-latex-tikz-status" role="status">
-          {status}
-        </div>
-      )}
     </div>
   );
 }

@@ -1,3 +1,5 @@
+import { latexDocumentInputs } from "../../latex/latexDocumentInputs";
+import { restoreComparedText } from "../../fileSurfaces/restoreComparedText";
 import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -92,6 +94,137 @@ describe("MarkdownPersistenceRegistry", () => {
     vi.clearAllTimers();
     vi.useRealTimers();
   });
+
+  it("shows a locked TeX write as pending and saves the exact bytes on explicit retry", async () => {
+    const { registry, transport } = setup();
+    const file = { ...target, relativePath: "locked.tex" };
+    const lease = await registry.open(file);
+    try {
+      vi.mocked(transport.write).mockRejectedValueOnce(new Error("EBUSY"));
+      expect(lease.change("% held\r\n", 0)).toBe(true);
+      expect(await lease.flushNow()).toBe(false);
+      expect(lease.getSnapshot()).toMatchObject({ pending: true, draftSource: "% held\r\n" });
+      expect(await transport.read()).toMatchObject({ source: "A" });
+      expect(await lease.retry()).toBe(true);
+      expect(await transport.read()).toMatchObject({ source: "% held\r\n" });
+      expect(lease.getSnapshot()).toMatchObject({ pending: false, error: null });
+    } finally {
+      lease.release();
+    }
+  });
+
+  it("restores only the two compared complete TeX versions through the existing lease", async () => {
+    const { registry, transport } = setup();
+    const file = { ...target, relativePath: "paper.tex" };
+    const lease = await registry.open(file);
+    const a = { contents: "A", revision: "rA", truncated: false };
+    const b = { contents: "% opaque\r\n\\mystery{🌍}\n", revision: "history", truncated: false };
+    const attempt = (disk = a, retained = b, available = true) =>
+      restoreComparedText(
+        lease,
+        file.relativePath,
+        a,
+        "old.tex",
+        b,
+        async (path) => (path === "old.tex" ? retained : disk),
+        () => available,
+      );
+    try {
+      expect(await attempt({ ...a, revision: "rB" })).toBe(false);
+      expect(await attempt(a, { ...b, contents: "mutated inode" })).toBe(false);
+      expect(await attempt(a, { ...b, truncated: true })).toBe(false);
+      expect(await attempt(a, b, false)).toBe(false);
+      let pending = true;
+      const unregister = latexDocumentInputs.register({
+        target: file,
+        root: file.relativePath,
+        finish: () => false,
+        pending: () => pending,
+        inspect: () => "unconverted",
+        commit: () => "unconverted",
+      });
+      try {
+        expect(await attempt()).toBe(false);
+        pending = false;
+        const restoring = attempt();
+        pending = true;
+        expect(await restoring).toBe(false);
+      } finally {
+        unregister();
+      }
+      expect(transport.write).not.toHaveBeenCalled();
+      expect(await attempt()).toBe(true);
+      expect(await transport.read()).toMatchObject({ source: b.contents });
+      expect(await attempt()).toBe(false);
+      expect(transport.write).toHaveBeenCalledTimes(1);
+    } finally {
+      lease.release();
+    }
+  });
+
+  it.each(["before comparison reads", "during the final read"])(
+    "blocks a chapter restore if the root pane holds Visual input %s",
+    async (when) => {
+      const { registry, transport } = setup();
+      const chapter = { ...target, relativePath: "walk-details.tex" };
+      const root = { ...target, relativePath: "Complex paper.tex" };
+      const lease = await registry.open(chapter);
+      const current = { contents: "A", revision: "rA", truncated: false };
+      const retained = { contents: "B\r\n", revision: "old", truncated: false };
+      const finish = vi.fn(() => false);
+      const commit = vi.fn(() => "unconverted" as const);
+      const register = (owner: MarkdownPersistenceTarget, pending: () => boolean) =>
+        latexDocumentInputs.register({
+          target: owner,
+          root: owner.relativePath,
+          pending,
+          finish,
+          commit,
+          inspect: () => "unconverted",
+        });
+      let pending = when === "before comparison reads";
+      const releases = [
+        register(chapter, () => false),
+        register(root, () => pending),
+        register({ ...root, cwd: "/other" }, () => true),
+        register({ ...root, environmentId: EnvironmentId.make("other") }, () => true),
+      ];
+      const read = vi.fn(async (path: string) => {
+        if (path === "old.tex") return retained;
+        pending = true;
+        return current;
+      });
+      const attempt = (reader: (path: string) => Promise<typeof current>) =>
+        restoreComparedText(
+          lease,
+          chapter.relativePath,
+          current,
+          "old.tex",
+          retained,
+          reader,
+          () => true,
+        );
+      try {
+        expect(await attempt(read)).toBe(false);
+        expect(read).toHaveBeenCalledTimes(when === "before comparison reads" ? 0 : 2);
+        expect(transport.write).not.toHaveBeenCalled();
+        expect(lease.getSnapshot()).toMatchObject({
+          draftSource: "A",
+          editVersion: 0,
+          pending: false,
+        });
+        pending = false;
+        expect(await attempt(async (path) => (path === "old.tex" ? retained : current))).toBe(true);
+        expect(transport.write).toHaveBeenCalledTimes(1);
+        expect(await transport.read()).toMatchObject({ source: retained.contents });
+        expect(finish).not.toHaveBeenCalled();
+        expect(commit).not.toHaveBeenCalled();
+      } finally {
+        for (const release of releases) release();
+        lease.release();
+      }
+    },
+  );
 
   it("settles a cached clean session on reopen instead of assuming equal disk bytes are clean", async () => {
     const { registry, transport } = setup();
@@ -635,6 +768,156 @@ describe("a merge strategy per file", () => {
   afterEach(() => {
     vi.clearAllTimers();
     vi.useRealTimers();
+  });
+
+  it.each(["paper.tex", "paper.latex", "paper.LTX"])(
+    "keeps both versions of %s on restart and binds both choices to a fresh read",
+    async (relativePath) => {
+      let disk = { source: "A\n", revision: "r1" };
+      const io = transport(() => ({ ...disk }));
+      io.write.mockImplementation(async (intent) => {
+        if (intent.expectedRevision !== disk.revision) throw "conflict";
+        disk = { source: intent.source, revision: "saved" };
+        return { revision: disk.revision };
+      });
+      const { store, values } = durableStore();
+      const open = () =>
+        new MarkdownPersistenceRegistry({
+          checkpointStore: store,
+          createTransport: () => io,
+          reconcile: () => conflictOnly,
+          keepsCheckpoint: documentKeepsCheckpoint,
+        }).open({ ...texTarget, relativePath });
+      const lease = await open();
+      const local = "A\r\n% kept  \n";
+      expect(lease.change(local, 0)).toBe(true);
+      disk = { source: "external", revision: "r2" };
+      expect(await lease.flushNow()).toBe(false);
+      await vi.advanceTimersByTimeAsync(500);
+      expect([...values.values()][0]).toMatchObject({ draftSource: local, conflict: true });
+      lease.release();
+      await vi.advanceTimersByTimeAsync(500);
+      const reopened = await open();
+      try {
+        expect(reopened.getSnapshot()).toMatchObject({
+          draftSource: local,
+          conflict: { externalSource: "external" },
+        });
+        disk = { source: "second external", revision: "r3" };
+        expect(await reopened.resolveWithDisk("r2")).toBe(false);
+        expect(await reopened.resolveWithLocal("r2")).toBe(false);
+        expect(disk.source).toBe("second external");
+        expect(await reopened.resolveWithLocal("r3")).toBe(true);
+        expect(disk.source).toBe(local);
+        expect(reopened.getSnapshot().pending).toBe(false);
+      } finally {
+        reopened.release();
+      }
+    },
+  );
+
+  it.each([
+    ["paper.bib", "paper.tex"],
+    ["paper.latex", "paper.bib"],
+  ] as const)(
+    "adopts the destination conflict policy on rename from %s to %s",
+    async (from, to) => {
+      let disk = { source: "A", revision: "r1" };
+      const io = transport(() => disk);
+      const registry = new MarkdownPersistenceRegistry({
+        checkpointStore: durableStore().store,
+        createTransport: () => io,
+        reconcile: () => conflictOnly,
+        keepsCheckpoint: documentKeepsCheckpoint,
+      });
+      const lease = await registry.open({ ...target, relativePath: from }, {});
+      try {
+        const move = lease.beginMove({ ...target, relativePath: to })!;
+        try {
+          expect(await move.preflight()).toBe("empty");
+          const intent = await move.admitRename();
+          expect(
+            await move.acknowledgeRename({
+              destinationRelativePath: to,
+              revision: intent.expectedRevision,
+            }),
+          ).toBe(true);
+          expect(await move.commit()).toBe(true);
+        } finally {
+          move.finish();
+        }
+        expect(lease.target.relativePath).toBe(to);
+        expect(lease.change("B", lease.getSnapshot().editVersion)).toBe(true);
+        disk = { source: "external", revision: "r2" };
+        await vi.advanceTimersByTimeAsync(2000);
+        if (to === "paper.tex") {
+          expect(lease.getSnapshot().conflict?.externalSource).toBe("external");
+          expect(io.write).toHaveBeenCalledTimes(1);
+        } else {
+          expect(io.write).toHaveBeenCalledTimes(2);
+          expect(lease.getSnapshot().pending).toBe(false);
+        }
+      } finally {
+        lease.release();
+      }
+    },
+  );
+
+  it("refuses TeX publication with full storage and keeps the working bytes", async () => {
+    const io = transport(() => ({ source: "A", revision: "r1" }));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const lease = await new MarkdownPersistenceRegistry({
+      checkpointStore: {
+        read: async () => undefined,
+        replace: async () => {
+          throw new Error("QuotaExceededError");
+        },
+      },
+      createTransport: () => io,
+      keepsCheckpoint: documentKeepsCheckpoint,
+    }).open(texTarget);
+    try {
+      expect(lease.change("ours", 0)).toBe(true);
+      expect(await lease.flushNow()).toBe(false);
+      expect(lease.getSnapshot()).toMatchObject({ pending: true, draftSource: "ours" });
+      expect(io.write).not.toHaveBeenCalled();
+    } finally {
+      lease.release();
+      logged.mockRestore();
+    }
+  });
+
+  it("holds a TeX autosave conflict through retry and rejects stale choices", async () => {
+    const disk = { source: "original", revision: "r0" };
+    const io = transport(() => ({ ...disk }));
+    const registry = new MarkdownPersistenceRegistry({
+      checkpointStore: durableStore().store,
+      createTransport: () => io,
+      reconcile: () => conflictOnly,
+    });
+    const lease = await registry.open(texTarget);
+    try {
+      lease.change("mine", 0);
+      Object.assign(disk, { source: "theirs", revision: "r1" });
+      expect(await lease.flushNow()).toBe(false);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(await lease.flushNow()).toBe(false);
+      expect(io.write).toHaveBeenCalledTimes(1);
+      expect(lease.getSnapshot().conflict?.externalSource).toBe("theirs");
+      Object.assign(disk, { source: "changed again", revision: "r2" });
+      expect(await lease.resolveWithLocal("r1")).toBe(false);
+      expect(lease.getSnapshot().draftSource).toBe("mine");
+      expect(lease.getSnapshot().conflict?.externalRevision).toBe("r2");
+      Object.assign(disk, { source: "latest", revision: "r3" });
+      expect(await lease.resolveWithDisk()).toBe(false);
+      expect(lease.getSnapshot().draftSource).toBe("mine");
+      expect(lease.getSnapshot().conflict?.externalRevision).toBe("r3");
+      expect(await lease.resolveWithDisk()).toBe(true);
+      expect(lease.getSnapshot()).toMatchObject({ draftSource: "latest", recoverySource: "mine" });
+      expect(io.write).toHaveBeenCalledTimes(1);
+    } finally {
+      lease.release();
+    }
   });
 
   it("uses the file's own strategy for an outside change, and Markdown's for other files", async () => {

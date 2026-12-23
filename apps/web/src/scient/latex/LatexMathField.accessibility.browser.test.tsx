@@ -113,3 +113,32 @@ function _createFixture() {
   };
 }
 type _Fixture = ReturnType<typeof _createFixture>;
+
+it.each([
+  ["\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}", "Cell"],
+  ["\\begin{aligned}a&=b\\\\c&=d\\end{aligned}", "Cell"],
+  ["\\frac{n}{x^{2}}", "Superscript"],
+])("exposes caret context to the keyboard sink in %s", async (formula, label) => {
+  await using fixture = _createFixture();
+  fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+  const old = localStorage.getItem("scient.live");
+  try {
+    localStorage.setItem("scient.live", "on");
+    const { math, source } = await mount(fixture, formula, true);
+    const seen = new Set<string>();
+    for (let pos = 0; pos <= math.lastOffset; pos++) {
+      math.position = pos;
+      math.dispatchEvent(new Event("selection-change"));
+      const description = math.getAttribute("aria-description") ?? "";
+      expect(
+        math.shadowRoot?.querySelector(".ML__keyboard-sink")?.getAttribute("aria-description"),
+      ).toBe(description);
+      seen.add(description);
+    }
+    expect([...seen].some((item) => item.includes(label))).toBe(true);
+    expect(source.value).toBe(formula);
+  } finally {
+    if (old === null) localStorage.removeItem("scient.live");
+    else localStorage.setItem("scient.live", old);
+  }
+});

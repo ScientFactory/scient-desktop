@@ -46,6 +46,35 @@ Here $\smashoperator{\sum_{i \in I}} a_i$ is finite.
 A closing paragraph.`;
 
 describe("maths inside statements", () => {
+  it("edits a split proof and keeps a substack's print-only spacing and label", () => {
+    const input = document(r`\begin{proof}
+\begin{equation}\begin{split}A&\lhd B\\C&\unrhd D\end{split}\end{equation}
+\begin{align}
+f &= \sum_{\substack{i\\\cdot\vspace{-2pt}\\j}} x_i \label{eq:a}\\
+  &= y
+\end{align}
+\end{proof}`);
+    for (const [index, before, after] of [
+      [0, "B", "B7"],
+      [1, "x_i", "x_k"],
+    ] as const) {
+      expect(
+        edited(input, (nodes) => {
+          const attrs = nodes.filter((n) => n.type === "latexDisplayMath")[index]!.attrs!;
+          expect(attrs.locked || attrs.lockedSource).toBeFalsy();
+          expect(attrs.tex).not.toContain("\\vspace");
+          attrs.tex = attrs.tex.replace(before, after);
+        }),
+      ).toBe(input.replace(before, after));
+    }
+    expect(
+      edited(input, (nodes) => {
+        const attrs = nodes.filter((n) => n.type === "latexDisplayMath")[1]!.attrs!;
+        attrs.tex = attrs.tex.replace("\\cdot\\\\j", "k");
+      }),
+    ).toBeNull();
+  });
+
   const source = document(statements);
 
   it("opens every statement without raw source and locks only the unsupported formulas", () => {

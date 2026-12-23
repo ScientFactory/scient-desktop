@@ -29,7 +29,8 @@ export function appendLatexProsePreview(
     ["text", "hardBreak", "latexInlineMath"].includes(String(node.type)) ||
     (!!editor &&
       node.type === "latexInlineCommand" &&
-      ["ref", "eqref"].includes(String(node.attrs?.name))) ||
+      (["ref", "eqref"].includes(String(node.attrs?.name)) ||
+        (node.attrs?.name === "cite" && /^\\cite\{[^{}]+\}$/u.test(String(node.attrs.raw))))) ||
     ((node.type === "paragraph" ||
       (node.type === "latexScientific" && node.attrs?.layout?.kind === "contentGroup")) &&
       (node.content ?? []).every(supported));
@@ -85,6 +86,10 @@ export function appendLatexProsePreview(
       child = formula;
     }
     if (node.type === "latexInlineCommand" && editor) {
+      if (node.attrs?.name === "cite") {
+        parent.appendChild(document.createTextNode("[" + String(node.attrs.argument) + "]"));
+        return;
+      }
       const key = String(node.attrs?.argument ?? "");
       const target = latexEquationReferencesKey.getState(editor.state)?.labels.get(key);
       const reference = document.createElement("button");
@@ -98,7 +103,7 @@ export function appendLatexProsePreview(
       reference.onclick = (event) => {
         event.stopPropagation();
         const current = latexEquationReferencesKey.getState(editor.state)?.labels.get(key);
-        if (current) navigateToEquation(editor.view, current);
+        if (current) navigateToEquation(editor.view, current, reference);
       };
       child = reference;
     }

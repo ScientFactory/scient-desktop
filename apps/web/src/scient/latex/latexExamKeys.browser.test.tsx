@@ -58,11 +58,10 @@ it.each(["true", "false"])(
     const edit = dom.querySelector<HTMLButtonElement>("[data-latex-answer-setting] button")!;
     expect(edit).not.toBeNull();
     edit.click();
-    await vi.waitFor(() =>
-      expect(dom.querySelector("textarea")?.value).toBe("\\unless\\ifkey\n\\printanswers\n\\fi"),
-    );
+    const field = page.getByRole("textbox", { name: "Selection LaTeX" });
+    await expect.element(field).toHaveValue("\\unless\\ifkey\n\\printanswers\n\\fi");
     await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(dom.querySelector(".scient-latex-visual-raw")).toBeNull());
+    await expect.element(field).not.toBeInTheDocument();
     expect(visual.source).toBe(original);
     const pos = position(editor, "even?");
     editor.commands.insertContentAt(pos, " More.");
@@ -74,7 +73,7 @@ const settle = (editor: Editor) =>
   expect.poll(() => pagedLayoutSettled(editor.view), { timeout: 15000 }).toBe(true);
 const openSetting = () => page.getByRole("button", { name: "Edit this block’s LaTeX" }).click();
 
-it.each([1200, 360])("makes room for the open answer setting at %i px", async (width) => {
+it.each([1200, 360])("edits the answer setting outside the paper at %i px", async (width) => {
   const original = conditionalExam("false");
   await using visual = await mountVisual("browser-exam-setting-room", original, { width });
   const { editor } = visual;
@@ -107,7 +106,7 @@ it.each([1200, 360])("makes room for the open answer setting at %i px", async (w
   expect(pages()).toBe(1);
 
   await openSetting();
-  const field = page.getByRole("textbox", { name: "Block LaTeX source" });
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   await expect.element(field).toHaveFocus();
   await laidOut();
   expect(gap()).toBeGreaterThanOrEqual(0);
@@ -115,10 +114,12 @@ it.each([1200, 360])("makes room for the open answer setting at %i px", async (w
   await expect.element(field).toHaveValue("% one\n% two\n\\unless\\ifkey\n\\printanswers\n\\fi");
   await laidOut();
   expect(gap()).toBeGreaterThanOrEqual(0);
-  // The field can be dragged taller, past the end of the page.
-  dom.querySelector("textarea")!.style.height = "700px";
+  // The local panel sits outside the page flow even when resized.
+  const input = document.querySelector<HTMLTextAreaElement>(".scient-local-panel textarea")!;
+  expect(dom.contains(input)).toBe(false);
+  input.style.height = "700px";
   await laidOut();
-  expect(pages()).toBe(2);
+  expect(pages()).toBe(1);
   expect(gap()).toBeGreaterThanOrEqual(0);
 
   await userEvent.keyboard("{Escape}");
@@ -129,8 +130,13 @@ it.each([1200, 360])("makes room for the open answer setting at %i px", async (w
   expect(visual.source).toBe(original);
 
   await openSetting();
+  const apply = page.getByRole("button", { name: "Apply", exact: true });
+  await field.fill("\\unless\\ifother\n\\noprintanswers\n\\fi");
+  await apply.click();
+  await expect.element(field).toBeInTheDocument();
+  expect(visual.source).toBe(original);
   await field.fill("\\unless\\ifkey\n\\noprintanswers\n\\fi");
-  await page.getByRole("button", { name: "Apply LaTeX" }).click();
+  await apply.click();
   await vi.waitFor(() =>
     expect(visual.source).toBe(original.replace("\\printanswers", "\\noprintanswers")),
   );
@@ -156,10 +162,11 @@ it("draws source cards in the paper's own colours under a dark app", async () =>
     expect(colours()).toEqual(light);
     return light.map(([tag]) => tag);
   };
-  expect(inBothThemes()).toEqual(["BUTTON", "PRE"]);
-  await openSetting();
-  await expect.element(page.getByRole("textbox", { name: "Block LaTeX source" })).toHaveFocus();
-  expect(inBothThemes()).toEqual(["BUTTON", "BUTTON", "BUTTON", "TEXTAREA"]);
+  expect(inBothThemes()).toEqual(["PRE"]);
+  await userEvent.click(dom.querySelector<HTMLElement>(".scient-latex-visual-raw pre")!);
+  await page.getByRole("button", { name: "View LaTeX", exact: true }).click();
+  await expect.element(page.getByRole("textbox", { name: "Selection LaTeX" })).toHaveFocus();
+  expect(inBothThemes()).toEqual(["PRE"]);
 });
 
 it("keeps the source card for conditional answer settings with text or an unknown flag", async () => {

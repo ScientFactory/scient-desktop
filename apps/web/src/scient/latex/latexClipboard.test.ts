@@ -6,7 +6,10 @@ import type { LatexSourceEdit } from "./latexSourceEditPlan";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";
 import {
   LATEX_PASTE_MARKER,
+  copiedMathFieldSource,
+  latexMathClipboardSource,
   latexClipboardBlocks,
+  latexEquationPasteSource,
   latexClipboardContent,
   latexExactPasteEdit,
   latexSelectedBlocksSource,
@@ -355,4 +358,26 @@ After.`);
     expect(latexSelectionClipboard(slice)).toBe("fore.\n\n\\setcounter{section}{3}\n\nAfte");
     expect(latexSelectionHoldsProtectedSource(slice)).toBe(true);
   });
+});
+
+it("reserves existing and unresolved keys and rewrites references only in the pasted copy", () => {
+  const equation = "\\begin{equation}\\label{eq:x}x=1\\end{equation}";
+  const paper = equation + "\n\nSee \\ref{eq:x} and \\ref{eq:x-copy}.";
+  const payload = "See \\eqref{eq:x}.\n\n" + equation;
+  expect(latexEquationPasteSource(payload, paper, paper, () => "")).toBe(
+    payload.replaceAll("eq:x", "eq:x-copy-2"),
+  );
+  expect(latexEquationPasteSource(payload, paper, paper, () => equation)).toBe(payload);
+  const section = "\\section{Example}\\label{eq:x}";
+  expect(latexEquationPasteSource(section, paper, paper, () => "")).toBe(section);
+});
+
+it.each(["alignat", "alignat*"])("copies %s with its required pair count", (env) => {
+  const original = "\\begin{" + env + "}{2}a&=b&c&=d\\end{" + env + "}";
+  const { attributes } = latexMathClipboardSource(original)!;
+  for (const selection of ["a", attributes.tex]) {
+    const copy = copiedMathFieldSource(attributes, selection, true);
+    expect(copy).toContain("\\begin{" + env + "}{2}");
+    expect(latexMathClipboardSource(copy)?.attributes.tex.trim()).toBe(selection.trim());
+  }
 });

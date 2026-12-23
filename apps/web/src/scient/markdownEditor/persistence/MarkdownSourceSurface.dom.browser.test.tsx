@@ -5,6 +5,20 @@ import { EditStateManager, type Editor } from "@pierre/diffs/edit";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import {
+  editProjectedSource,
+  sourceProjectionMatches,
+} from "../../fileSurfaces/scientFileEditorBindings";
+
+it("round trips a mixed-EOL editor projection without accepting stale text", () => {
+  const draft = "One\nTwo\r\nThree\n";
+  const shown = "One\nTwo\nThree\n";
+  expect(sourceProjectionMatches(draft, shown)).toBe(true);
+  expect(editProjectedSource(draft, shown, "One\nTwo\n3\n")).toBe("One\nTwo\r\n3\n");
+  expect(editProjectedSource(draft, shown, "One!\nTwo\nThree\n")).toBe("One!\nTwo\r\nThree\n");
+  expect(editProjectedSource(draft, "One\nTwo!\nThree\n", shown)).toBeNull();
+});
+
 type ObservedEditor = Pick<
   Editor<"file", unknown, undefined>,
   | "applyEdits"

@@ -593,3 +593,34 @@ describe("strict reviewed-current phase checkpoints", () => {
     expect(value()?.draftSource).toBe("working source");
   });
 });
+
+it("admits a full TeX publication and a newer draft through the IndexedDB journal", async () => {
+  const key = JSON.stringify(["test", "/synthetic", "large.LATEX"]);
+  const source = "a".repeat(2 * 1024 * 1024);
+  const writer = new MarkdownDraftCheckpointWriter(key, indexedDbMarkdownDrafts);
+  const publicationIntent = {
+    mutationId: "large",
+    source,
+    expectedRevision: "base",
+    editVersion: 1,
+  };
+  const draft = "b" + source.slice(1);
+  await writer.flushPublication({
+    ...snapshot(draft, "c" + source.slice(1)),
+    baselineRevision: "base",
+    publicationIntent,
+    publicationSource: source,
+  });
+  const saved = await indexedDbMarkdownDrafts.read(key);
+  expect(saved?.draftSource === draft).toBe(true);
+  expect(saved?.publicationIntent?.source === source).toBe(true);
+  await indexedDbMarkdownDrafts.replace(key, saved!.token, undefined);
+  await expect(
+    indexedDbMarkdownDrafts.replace("other", undefined, {
+      token: "t",
+      baselineRevision: "base",
+      baselineSource: source,
+      draftSource: draft,
+    }),
+  ).rejects.toThrow("storage budget");
+});

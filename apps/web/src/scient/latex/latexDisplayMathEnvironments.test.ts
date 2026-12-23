@@ -1,7 +1,7 @@
 /**
  * Display maths beyond equation, align and gather: `multline`, `flalign` and `displaymath` edit
- * like the others; `alignat`, `eqnarray` and `subequations` render with their numbering and stay
- * locked. None of them falls back to raw source, and saving keeps every untouched byte.
+ * like the others. A single alignment can keep its subequations wrapper, while
+ * alignat and eqnarray keep their authored column counts.
  */
 import type { JSONContent } from "@tiptap/core";
 import { Schema } from "@tiptap/pm/model";
@@ -10,6 +10,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { edited, openWhole } from "./latexVisualDocument.testkit";
 import { latexMathClipboardSource, latexMathNodeSource } from "./latexClipboard";
 import { mathPlacementAttributes } from "./latexMathLayout";
+import { mathRowSourceRange } from "./latexMathNumbering";
 import { latexEquationReferences, latexEquationReferencesKey } from "./latexEquationReferences";
 import { latexVisualMathSource, projectLatexVisualDocument } from "./latexVisualDocument";
 
@@ -19,6 +20,51 @@ const document = (body: string) =>
 
 const math = (content: JSONContent) =>
   content.content!.find((node) => node.type === "latexDisplayMath")!;
+
+it("patches objects and labels in a rectangular diagram without rewriting the arrows", () => {
+  const source = document(r`\[
+  \begin{tikzcd}[row sep=large]
+    A \ar[r, "f"] \ar[d, "p"] & B \ar[d, "q"]\\
+    C \ar[r, "g"] & D
+  \end{tikzcd}
+\]`);
+  const replace = (before: string, after: string) =>
+    edited(source, (content) => {
+      const attrs = math(content).attrs!;
+      expect(attrs.lockedSource).toBeFalsy();
+      expect(attrs.tex).toContain("\\begin{matrix}");
+      // The editor schema fills in a null environment for bracketed displays.
+      attrs.environment = null;
+      attrs.tex = attrs.tex.replace(before, after);
+    });
+  expect(replace("A", "A_1")).toBe(source.replace("A ", "A_1 "));
+  expect(replace("{f}", "{h}")).toBe(source.replace('"f"', '"h"'));
+  expect(replace("^{p}", "^{p_2}")).toBe(source.replace('"p"', '"p_2"'));
+  expect(replace("\\rightarrow", "\\leftarrow")).toBeNull();
+  expect(replace("A", "A & X")).toBeNull();
+  const bent = source.replace('r, "f"', 'r, bend left, "f"');
+  expect(math(projectLatexVisualDocument(bent).content).attrs?.lockedSource).toBeTruthy();
+  const commented = bent.replace("\\end{tikzcd}", "\\end{tikzcd}%\\qedhere");
+  expect(math(projectLatexVisualDocument(commented).content).attrs?.lockedSource).toContain(
+    "%\\qedhere",
+  );
+});
+
+it("patches a diagonal label past an empty cell and refuses crossing arrows or missing endpoints", () => {
+  const source = document(r`\[\begin{tikzcd}
+    & B \ar[d, "p"]\\
+    A \ar[ur, "f"] \ar[r, "g"'] & C
+  \end{tikzcd}\]`);
+  expect(
+    edited(source, (content) => {
+      const attrs = math(content).attrs!;
+      expect(attrs.tex).toContain("\\nearrow");
+      attrs.tex = attrs.tex.replace("{f}", "{f_1}").replace("B", "B_2");
+    }),
+  ).toBe(source.replace('"f"', '"f_1"').replace("B", "B_2"));
+  for (const bad of [source.replace("ur,", "u,"), source.replace("& B", "D \\ar[dr] & B")])
+    expect(math(projectLatexVisualDocument(bad).content).attrs?.lockedSource).toBeTruthy();
+});
 
 const multline = r`\begin{multline}\label{eq:long}
 a + b + c \\
@@ -102,11 +148,24 @@ describe("more display maths environments", () => {
     );
   });
 
-  it("locks alignat, eqnarray and subequations and refuses a body change", () => {
-    for (const body of [alignat, eqnarray, subequations]) {
+  it("changes cells in fixed grids and refuses to replace the grid structure", () => {
+    for (const body of [
+      alignat,
+      eqnarray,
+      ...[alignat, eqnarray].map(
+        (grid) => "\\begin{subequations}\\label{parent}\n" + grid + "\n\\end{subequations}",
+      ),
+    ]) {
       const source = document(body);
       const node = math(projectLatexVisualDocument(source).content);
-      expect(node.attrs?.lockedSource).toBe(body);
+      expect(node.attrs?.numberingSource).toBe(body);
+      expect(node.attrs?.lockedSource).toBeFalsy();
+      expect(
+        edited(source, (content) => {
+          const a = math(content).attrs!;
+          a.tex = a.tex.replace(" 2", " 27");
+        }),
+      ).toBe(source.replace(" 2", " 27"));
       expect(latexVisualMathSource(node.attrs as never, true)).toBe(body);
       expect(
         edited(source, (content) => {
@@ -114,9 +173,65 @@ describe("more display maths environments", () => {
         }),
       ).toBeNull();
     }
-    const nested = math(projectLatexVisualDocument(document(subequations)).content);
+  });
+
+  it("patches a single alignment within subequations and keeps both levels of labels", () => {
+    const source = document(subequations);
+    const nested = math(projectLatexVisualDocument(source).content);
+    expect(nested.attrs?.lockedSource).toBeFalsy();
+    expect(nested.attrs?.numberingSource).toBe(subequations);
     expect(nested.attrs).toMatchObject({ environment: "align" });
     expect(nested.attrs?.numbering).toEqual([["\\label{eq:w0}"], ["\\label{eq:wpm}"]]);
+    const next = edited(source, (content) => {
+      const a = math(content).attrs!;
+      a.tex = a.tex.replace("8\\cos", "9\\cos");
+    });
+    expect(next).toBe(source.replace("8\\cos", "9\\cos"));
+    const range = mathRowSourceRange(subequations, 1, 2, "aligned", { column: 0, columns: 2 });
+    expect(subequations.slice(range!.from, range!.to)).toBe("\\omega_\\pm(\\bm{q})");
+    for (const change of [{ groupLabel: "other" }, { environment: "align*" }, { tex: "x&=1" }])
+      expect(edited(source, (content) => Object.assign(math(content).attrs!, change))).toBeNull();
+  });
+
+  it.each(["gather", "gather*", "flalign", "flalign*"])(
+    "edits grouped %s with both labels",
+    (env) => {
+      const row = env.startsWith("flalign") ? "x&=1&&" : "x=1";
+      const source = document(
+        "\\begin{subequations}\\label{parent}\n\\begin{" +
+          env +
+          "}\n" +
+          row +
+          "\\label{child}\\\\[3pt]\n" +
+          row +
+          "\n\\end{" +
+          env +
+          "}\n\\end{subequations}",
+      );
+      expect(
+        edited(source, (content) => {
+          const a = math(content).attrs!;
+          expect(a.lockedSource).toBeFalsy();
+          a.tex = a.tex.replace("=1", "=12");
+        }),
+      ).toBe(source.replace("=1", "=12"));
+    },
+  );
+
+  it.each(["align", "align*"])("preserves whitespace and row spacing in a grouped %s", (env) => {
+    const source = document(
+      "\\begin{subequations}\n  \\begin{" +
+        env +
+        "}\n a &= 1 \\\\[3pt]\n b &= 2\n \\end{" +
+        env +
+        "}\n\\end{subequations}",
+    );
+    expect(
+      edited(source, (content) => {
+        const a = math(content).attrs!;
+        a.tex = a.tex.replace("b &= 2", "b &= 23");
+      }),
+    ).toBe(source.replace("b &= 2", "b &= 23"));
   });
 
   it("keeps displays with unknown wrappers or a missing column count as source", () => {
@@ -127,14 +242,14 @@ describe("more display maths environments", () => {
       expect(projectLatexVisualDocument(document(body)).rawBlocks).toBe(1);
   });
 
-  it("draws a display with comments without them and keeps it locked", () => {
+  it("keeps comments outside editable equation array cells", () => {
     const body = r`\begin{eqnarray}x&=&1 % note
 \end{eqnarray}`;
     const source = document(body);
     expect(math(projectLatexVisualDocument(source).content).attrs).toMatchObject({
       tex: "x&=&1",
       environment: "eqnarray",
-      lockedSource: body,
+      numberingSource: body,
     });
     expect(edited(source, () => {})).toBe(source);
   });
@@ -153,6 +268,7 @@ const schema = new Schema({
         environment: { default: null },
         numbering: { default: null },
         lockedSource: { default: null },
+        numberingSource: { default: null },
         groupLabel: { default: null },
       },
     },
@@ -169,6 +285,7 @@ function numbers(body: string) {
           environment: node.attrs?.environment ?? null,
           numbering: node.attrs?.numbering ?? null,
           lockedSource: node.attrs?.lockedSource ?? null,
+          numberingSource: node.attrs?.numberingSource ?? null,
           groupLabel: node.attrs?.groupLabel ?? null,
         })
       : schema.node("paragraph"),
@@ -228,7 +345,7 @@ describe("interjected text", () => {
     expect(math(projectLatexVisualDocument(document(body)).content).attrs).toMatchObject({
       tex: "a &=b \\\\\n\\text{and} \\\\\nc &=d",
       numbering: [[], [r`\notag`], [r`\label{c}`]],
-      lockedSource: align,
+      numberingSource: align,
     });
   });
 
@@ -241,7 +358,7 @@ describe("interjected text", () => {
     });
     expect(math(projectLatexVisualDocument(document(group)).content).attrs).toMatchObject({
       tex: "a&=b \\\\\n\\text{and} \\\\\nc&=d",
-      lockedSource: group,
+      numberingSource: group,
       groupLabel: "p",
     });
     expect(edited(document(group), () => {})).toBe(document(group));
@@ -262,6 +379,12 @@ c &= d
         const node = math(content);
         node.attrs!.tex = String(node.attrs!.tex).replace("c &= d", "c &= e");
       }),
+    ).toBe(source.replace("c &= d", "c &= e"));
+    expect(
+      edited(source, (content) => {
+        const a = math(content).attrs!;
+        a.tex = a.tex.replace("and", "or");
+      }),
     ).toBeNull();
   });
 });
@@ -269,18 +392,23 @@ c &= d
 describe("comments inside a display", () => {
   const firstMath = (body: string) => math(projectLatexVisualDocument(document(body)).content);
 
-  it("locks an unlabelled equation with a comment and keeps later numbers", () => {
+  it("edits beside a comment and keeps later numbers", () => {
     const commented = "\\begin{equation}a % note\n+ b + c\\end{equation}";
     const body = `${commented}\n\n${r`\begin{equation}g\label{last}\end{equation}`}`;
     expect(firstMath(body).attrs).toMatchObject({
       tex: "a + b + c",
       environment: "equation",
-      lockedSource: commented,
+      numberingSource: commented,
     });
     expect(edited(document(body), () => {})).toBe(document(body));
     expect(
       edited(document(body), (content) => {
         math(content).attrs!.tex = "a + b + d";
+      }),
+    ).toBe(document(body.replace("+ c", "+ d")));
+    expect(
+      edited(document(body), (content) => {
+        math(content).attrs!.tex = "z";
       }),
     ).toBeNull();
     expect(numbers(body)).toEqual({ rows: [["1"], ["2"]], labels: { last: "2" } });
@@ -291,7 +419,7 @@ describe("comments inside a display", () => {
     expect(firstMath(commented).attrs).toMatchObject({
       tex: r`\alpha x`,
       numbering: [[r`\label{x}`]],
-      lockedSource: commented,
+      numberingSource: commented,
     });
     expect(numbers(commented).labels).toEqual({ x: "1" });
   });
@@ -304,10 +432,26 @@ describe("comments inside a display", () => {
       tex: r`x&=10\%`,
       environment: "alignat",
       numbering: [[r`\label{x}`]],
-      lockedSource: body,
+      numberingSource: body,
     });
     expect(edited(source, () => {})).toBe(source);
     expect(numbers(body).labels).toEqual({ x: "1" });
+  });
+
+  it("maps through a comment and short interjection without moving the proof mark", () => {
+    const source = document(
+      "\\begin{align*}\r\n a&=1\\\\[2pt]% keep\r\n  \\shortintertext{next}\r\n b&=2\\qedhere\r\n\\end{align*}",
+    );
+    for (const digit of ["1", "2"]) {
+      expect(
+        edited(source, (content) => {
+          const a = math(content).attrs!;
+          expect(a.lockedSource).toBeFalsy();
+          expect(a.tex).not.toContain("qedhere");
+          a.tex = a.tex.replace("=" + digit, "=" + digit + "7");
+        }),
+      ).toBe(source.replace("=" + digit, "=" + digit + "7"));
+    }
   });
 });
 
@@ -400,7 +544,7 @@ describe("changing where a multline sits", () => {
 });
 
 describe("a locked display outside statements", () => {
-  const body = r`\begin{alignat}{1}x&=1\label{x}\end{alignat}`;
+  const body = r`\begin{alignat}{1}x&=1&y&=2\label{x}\end{alignat}`;
   const source = document(`Before.\n\n${body}\n\nAfter.`);
   const at = (content: JSONContent) =>
     content.content!.findIndex((block) => block.type === "latexDisplayMath");

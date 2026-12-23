@@ -45,6 +45,20 @@ describe("PDF-visible automatic builds", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+  it("keeps the opening request through an edit undone before the header paints", async () => {
+    await using fixture = _createFixture();
+    fixture.cleanup.defer(() => _cleanupFixture1(fixture));
+    await _setupFixture0(fixture);
+    let pending = false;
+    fixture.input.inputPending = () => pending;
+    await render(fixture);
+    pending = true;
+    await tick(0);
+    expect(requestBuild).not.toHaveBeenCalled();
+    pending = false;
+    await tick(LATEX_AUTO_COMPILE_DELAY_MS * 2);
+    expect(requestBuild).toHaveBeenCalledTimes(1);
+  });
   it("builds a stale PDF immediately on open and re-entry", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

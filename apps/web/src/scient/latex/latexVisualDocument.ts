@@ -1,3 +1,4 @@
+import { liveEnabled, traceLive } from "./scientTeXSchedule";
 import { isLatexListCompared } from "./latexListAttributes";
 import type { JSONContent } from "@tiptap/core";
 import { latexWrappingPatches } from "./latexWrappingPatches";
@@ -16,6 +17,7 @@ import {
   prepareLatexParagraphDirectionSetup,
 } from "./latexParagraphDirectionSetup";
 import { latexDirectionMark, latexDocumentLanguage } from "./latexLanguage";
+import { unsupportedMathOption } from "./mathOptionalMacros";
 import {
   latexClassCommand,
   latexDocumentOwnNames,
@@ -73,6 +75,7 @@ import {
 } from "./latexTableAuthoring";
 import { latexGraphicsOptions, latexGraphicsLength } from "./latexGraphics";
 import { isLatexTikz, latexTikzEnd } from "./latexTikz";
+import { commutativeDiagram } from "./latexCommutativeDiagram";
 import {
   latexAlgorithmWordsDefined,
   parseLatexAlgorithm,
@@ -99,6 +102,7 @@ import {
 } from "./latexColorBoxes";
 import { latexBasicBoxOpening } from "./latexBasicBoxes";
 import { latexFramedFigureOpening } from "./latexFramedFigure";
+import { latexMacroLayout, latexClassPanel, scopedTextTemplate } from "./latexMacroLayouts";
 import {
   latexContentWrapper,
   latexContentFloat,
@@ -122,7 +126,7 @@ import {
 import {
   isOuterLatexDisplayEnvironment,
   isEditableLatexDisplayEnvironment,
-  isLockedLatexDisplayEnvironment,
+  isFixedMathGrid,
 } from "./latexDisplayMathKinds";
 import {
   latexBodyDefinitionRun,
@@ -298,7 +302,9 @@ import {
 } from "./latexTextFormatting";
 import {
   patchNumberedMathSource,
+  fixedMathGrid,
   projectMathNumbering,
+  subequationAlignment,
   singleMathReferenceLabel,
   withMathReferenceLabel,
   withMathNumbering,
@@ -415,6 +421,8 @@ interface LatexOpaqueNames {
   readonly commands: ReadonlyMap<string, LatexBodyDefinition | null>;
   /** Names whose calls may change what follows them. */
   readonly leaky?: ReadonlySet<string>;
+  /** Opaque zero-argument bodies to check for scoped font changes at a metadata call. */
+  readonly styled?: ReadonlyMap<string, string>;
 }
 
 // Keyed by an owned preamble copy; `characters` is its JSON-escaped length.
@@ -513,6 +521,31 @@ export function latexVisualBlockSourceEdit(
   return { source, patches: patch ? [patch] : [] };
 }
 
+/** Use the same occurrence order and reading setup as the checked piece writer.
+ * Some display pieces cannot be mapped as inline text runs. Never pick the first
+ * textual match when their spelling occurs more than once. */
+export function latexPieceSourceSpan(
+  projection: LatexVisualDocument,
+  blockIndex: number,
+  occurrence: number,
+  raw: string,
+) {
+  const block = projection.blocks[blockIndex];
+  if (!block || !raw || isLatexBodyDefinition(block.node)) return null;
+  const atoms = lockedAtoms(block.sourceNode ?? block.node);
+  if (atoms[occurrence]?.attrs?.raw !== raw) return null;
+  const definitions = projection.blocks
+    .slice(0, blockIndex)
+    .flatMap((item) => (isLatexBodyDefinition(item.node) ? [item.source + "\u0000"] : []))
+    .join("");
+  const spans = blockLockedSpans(block, blockReadingSetups(projection)[blockIndex]!, definitions);
+  if (spans) return spans[occurrence] ?? null;
+  const copies = atomCopies(block, atoms, occurrence);
+  if (copies.length !== 1) return null;
+  const from = block.from + copies[0]!;
+  return { from, to: from + raw.length };
+}
+
 /**
  * The explicit edit of one locked atom: the `occurrence`-th in its block, in document
  * order, replaced by `replacement`. Null unless the atom still holds exactly `original`.
@@ -590,7 +623,7 @@ function atomCopies(
   const raw = String(atoms[occurrence]!.attrs?.raw ?? "");
   const equal = atoms.filter((atom) => atom.attrs?.raw === raw);
   const before = atoms.slice(0, occurrence).filter((atom) => atom.attrs?.raw === raw).length;
-  const places = atomPlaces(maskLatexSource(block.source, { literals: true }), raw);
+  const places = atomPlaces(block.source, maskLatexSource(block.source, { literals: true }), raw);
   return places.slice(before, places.length - (equal.length - before - 1));
 }
 
@@ -598,6 +631,26 @@ function atomCopies(
 function readingUnits(nodes: readonly JSONContent[], atom?: JSONContent): string[] {
   return nodes.flatMap((node): string[] => {
     if (node === atom) return ["\u0000atom"];
+    // ASCII needs no grapheme iterator. Use the same signatures as mixed
+    // runs so inserting a Unicode character can still merge adjacent text.
+    if (
+      node.type === "text" &&
+      !node.marks?.length &&
+      !node.attrs &&
+      !node.content?.length &&
+      node.text &&
+      /^[\x00-\x7f]+$/u.test(node.text)
+    ) {
+      const units: string[] = [];
+      for (const text of node.text)
+        units.push(
+          /\s/u.test(text)
+            ? " "
+            : (asciiSignatures[text.charCodeAt(0)] ??
+                latexVisualNodeSignature({ type: "text", text })),
+        );
+      return units;
+    }
     if (node.type === "text")
       return Array.from(textGraphemes.segment(node.text ?? ""), ({ segment }) =>
         /^\s+$/u.test(segment) ? " " : latexVisualNodeSignature({ ...node, text: segment }),
@@ -681,10 +734,9 @@ function readsAsBefore(
     ),
     ...units.slice(at + 1),
   ];
-  return (
-    JSON.stringify(collapsedSpaces(expected)) ===
-    JSON.stringify(collapsedSpaces(readingUnits([edited.node])))
-  );
+  const before = collapsedSpaces(expected);
+  const after = collapsedSpaces(readingUnits([edited.node]));
+  return before.length === after.length && before.every((unit, index) => unit === after[index]);
 }
 
 /** `label` is a `msg()` string: resolve it with `useMessages()` where it is shown. */
@@ -1094,7 +1146,7 @@ function textNode(text: string, marks: readonly string[]): JSONContent | null {
   };
 }
 
-function closingBrace(source: string, opening: number): number | null {
+export function closingBrace(source: string, opening: number): number | null {
   let depth = 1;
   for (let index = opening + 1; index < source.length; index++) {
     if (source[index] === "%") {
@@ -1319,8 +1371,9 @@ function inlineTextToken(
   if (/^[\\%{}&#^_$]/u.test(source)) return null;
   // Consume ordinary prose together rather than allocating and merging one
   // text node per character. Stop before TeX syntax, punctuation transforms,
-  // whitespace, and an ASCII base followed by a Unicode combining mark.
-  const plain = /^(?:(?![\\%{}&#^_$~\t\r\n '`-])[\x00-\x7f])+/u.exec(source)?.[0];
+  // collapsible whitespace, and a base followed by a combining mark. A
+  // single space before a word maps exactly to one source character.
+  const plain = /^(?: (?=[A-Za-z0-9])|(?![\\%{}&#^_$~\t\r\n '`-])[\x00-\x7f])+/u.exec(source)?.[0];
   if (plain) {
     let end = plain.length;
     if (/^\p{Mark}/u.test(source.slice(end))) end--;
@@ -1564,6 +1617,20 @@ function inlinePiece(
       }),
     };
   }
+  const spaced = /^\\\\\[\s*(\d+(?:\.\d+)?)\s*pt\s*\][\t ]*(?:\r?\n[\t ]*)?/u.exec(rest);
+  if (spaced && Number(spaced[1]) <= 72) {
+    return {
+      end: at + spaced[0].length,
+      node: marked({
+        type: "latexInlineCommand",
+        attrs: {
+          name: "spacedBreak",
+          argument: spaced[1],
+          raw: spaced[0],
+        },
+      }),
+    };
+  }
   const lineBreak = /^(?:\\\\|\\newline(?![A-Za-z]))[\t ]*(?:\r?\n[\t ]*)?/u.exec(rest);
   if (lineBreak) {
     // Optional lengths and starred breaks need their own layout support.
@@ -1797,6 +1864,114 @@ function documentBody(source: string, boundary = latexDocumentBoundary(source)):
   return boundary ? source.slice(boundary.bodyFrom, boundary.bodyTo) : source;
 }
 
+// Derived only from the immutable projection. No ownership, history or
+// serialization state. The original setup is shared by worker projections.
+interface DefinitionContext {
+  readonly setup: LatexVisualSetup;
+  readonly bodyFrom: number;
+  readonly names: LatexDocumentNames;
+  readonly own: ReturnType<typeof documentOwnDefinitions>;
+  readonly plainFrom: number;
+  readings?: (() => LatexVisualSetup)[];
+  unread?: ReturnType<typeof latexUnreadEffects>;
+}
+const definitionContexts = new WeakMap<LatexVisualDocument, DefinitionContext>();
+
+function definitionContext(doc: LatexVisualDocument, setup: LatexVisualSetup) {
+  const cached = definitionContexts.get(doc);
+  if (cached?.setup === setup) return cached;
+  const boundary = latexDocumentBoundary(doc.source);
+  const bodyFrom = boundary?.bodyFrom ?? 0;
+  const body = doc.source.slice(bodyFrom, boundary?.bodyTo);
+  const names = latexDocumentNames(setup.math.packages.preamble, body);
+  // Only carry a context past edits in plain paragraphs following the
+  // final control sequence and group. No definitions or offsets can move.
+  let plainFrom = Infinity;
+  if (boundary && !names.hasLocalSites && !setup.opaque && !doc.generated) {
+    let i = body.length;
+    // Cap cold discovery even in all-prose files. Earlier edits widen.
+    const limit = Math.max(0, i - 32768);
+    while (i > limit && /[A-Za-z0-9 .,!?\r\n\t]/u.test(body[i - 1]!)) i--;
+    const separation = /\r?\n[ \t]*\r?\n/u.exec(body.slice(i));
+    if (separation) plainFrom = bodyFrom + i + separation.index + separation[0].length;
+  }
+  const context: DefinitionContext = {
+    setup,
+    bodyFrom,
+    names,
+    plainFrom,
+    own: documentOwnDefinitions(doc.source, setup),
+  };
+  definitionContexts.set(doc, context);
+  return context;
+}
+
+function carryDefinitionContext(
+  before: LatexVisualDocument,
+  change: LatexVisualDocumentChange,
+  context: DefinitionContext,
+) {
+  const { projection: after, edit } = change;
+  if (
+    change.structural ||
+    edit.root ||
+    edit.physical?.length ||
+    edit.patches.length !== 1 ||
+    after.setup !== context.setup ||
+    after.blocks.length !== before.blocks.length ||
+    after.source !== change.source ||
+    edit.source !== before.source
+  )
+    return;
+  const patch = edit.patches[0]!;
+  const start = patch.start - context.bodyFrom,
+    end = patch.end - context.bodyFrom;
+  const body = context.names.body;
+  if (
+    patch.expected === undefined ||
+    patch.start < context.plainFrom ||
+    end > body.length ||
+    !/^[A-Za-z0-9 ]*$/u.test(patch.replacement) ||
+    !/^[A-Za-z0-9 ]*$/u.test(patch.expected) ||
+    body.slice(start, end) !== patch.expected
+  )
+    return;
+  traceLive("definition-reuse", [after.blocks.length, context.names.names.size]);
+  definitionContexts.set(after, {
+    ...context,
+    names: { ...context.names, body: body.slice(0, start) + patch.replacement + body.slice(end) },
+  });
+}
+
+/** Read the same sites as the scoped lookup, without touching any math fields. */
+export function visualDefinitionReading(doc: LatexVisualDocument) {
+  if (!doc.setup || doc.generated || doc.setup.standaloneFragment || doc.setup.opaque) return null;
+  const { names, bodyFrom } = definitionContext(doc, doc.setup);
+  return { names, bodyFrom };
+}
+
+/** Exact assembled UTF-16 position, read-only. Unknown effects stop lookup. */
+export function visualDefinitionAt(doc: LatexVisualDocument, at: number, name: string) {
+  if (!doc.setup || doc.generated || doc.setup.standaloneFragment || !Number.isSafeInteger(at))
+    return null;
+  const context = definitionContext(doc, doc.setup);
+  const { names, bodyFrom } = context;
+  const offset = at - bodyFrom;
+  if (offset < 0 || offset >= names.body.length) return null;
+  const effects = (context.unread ??= latexUnreadEffects(
+    doc.setup.math.packages.preamble,
+    names.body,
+  ));
+  if (
+    effects.preamble ||
+    effects.firstUse.size ||
+    effects.stops.some((stop) => stop <= offset) ||
+    names.changesState(name)
+  )
+    return { kind: "unknown" } as const;
+  return names.scopedMeaning(name, offset);
+}
+
 /** The document's own definitions and the meaning of each name by place, for one reading. */
 function withDocumentDefinitions<T>(
   source: string,
@@ -1864,8 +2039,12 @@ function sourcePieceArguments(name: string, setup: LatexVisualSetup): string | n
   const preamble = preambleLiteralDefinitions(setup);
   if (preamble.has(name)) {
     const definition = preamble.get(name);
-    return definition && inertReplacement(definition.body, setup, opaque)
-      ? "m".repeat(definition.args)
+    if (!definition) return null;
+    if (inertReplacement(definition.body, setup, opaque)) return "m".repeat(definition.args);
+    return definition.args === 1 &&
+      definition.body.startsWith("{") &&
+      scopedTextTemplate(name, layoutContext(setup))
+      ? "m"
       : null;
   }
   if (opaque.has(name)) return null;
@@ -1876,6 +2055,7 @@ function sourcePieceArguments(name: string, setup: LatexVisualSetup): string | n
       ? "m".repeat(definition.args)
       : null;
   }
+  if (name === "qedhere" && signaturePackages(setup).has("amsthm")) return "";
   return (
     latexCommandSignature(name, signaturePackages(setup)) ??
     latexExamCommandSignature(name, setup.exam)
@@ -1931,7 +2111,23 @@ function drawnMacroAt(
   const raw = source.slice(at, read.end);
   if (maskLatexSource(raw, { literals: true }) !== raw || /\\verb|\\(?:begin|end)\b/u.test(raw))
     return null;
-  if (!inertReplacement(definition.body, setup, opaque)) return null;
+  // A literal internal-link wrapper prints its label, never its target. Only
+  // interpolate a simple key and keep the complete invocation as the source atom.
+  const link =
+    definition.args === 1 &&
+    /^\\hyperlink\{[\w:-]*#1\}\{(\\textcolor\{[\w-]+\}\{\\textbf\{\[#1\]\}\}|\[#1\])\}$/u.exec(
+      definition.body,
+    );
+  let template = link ? link[1]! : definition.body;
+  if (!link && !inertReplacement(definition.body, setup, opaque)) {
+    const scoped =
+      definition.args === 1 &&
+      definition.body.startsWith("{") &&
+      scopedTextTemplate(call[1]!, layoutContext(setup));
+    if (!scoped || !scoped.preview || !inertReplacement(raw.slice(call[0].length), setup, opaque))
+      return null;
+    template = scoped.preview;
+  }
   const values: string[] = [];
   for (let cursor = at + call[0].length; values.length < definition.args;) {
     const argument = latexSourceArgument(source, cursor);
@@ -1944,7 +2140,8 @@ function drawnMacroAt(
   // space would read on or swallow it, and a lone backslash would start a new command.
   if (definition.body.includes("##")) return null;
   let expansion = "";
-  for (const part of definition.body.split(/(#[1-9])/u)) {
+  if (link && !/^[A-Za-z0-9:-]+$/u.test(values[0]!)) return null;
+  for (const part of template.split(/(#[1-9])/u)) {
     const value = /^#[1-9]$/u.test(part) ? values[Number(part[1]) - 1]! : part;
     if (!value) continue;
     if (
@@ -2057,6 +2254,78 @@ function skippedSpacesEnd(source: string, at: number) {
   return at + /^[\t ]*(?:\r?\n[\t ]*)?/u.exec(source.slice(at))![0].length;
 }
 
+// Recognize only literal, one-argument wrappers. Keep their calls intact so
+// a paragraph can be edited without expanding a publisher's macros.
+function retainedProseCall(
+  source: string,
+  at: number,
+  setup: LatexVisualSetup,
+  marks: readonly string[],
+): InlinePiece | null {
+  const call = LATEX_CONTROL_WORD.exec(source.slice(at));
+  if (!call) return null;
+  const name = call[1]!;
+  if (setup.opaque?.commands.has(name)) return null;
+  const definition = preambleLiteralDefinitions(setup).get(name);
+  const body = definition?.args === 1 ? definition.body : "";
+  const note = body === "\\endnote{#1}";
+  const label = /^\\label\{[A-Za-z0-9:.-]*#1\}$/u.test(body);
+  const font = /^\{\\protect\\([A-Za-z]+?)(?:\\bslash)?#1\}$/u.exec(body)?.[1];
+  const code =
+    font && preambleLiteralDefinitions(setup).get(font)?.body === "\\normalfont\\ttfamily";
+  const margin =
+    name === "footnote" &&
+    latexDocumentNamesInForce()?.count(name) === 1 &&
+    /\\renewcommand\s*\{\\footnote\}\[1\]\{\\refstepcounter\{([A-Za-z]+)\}\\textsuperscript\{\\the\1\}\\marginpar\{(?:\\color\{[A-Za-z]+\})?\\raggedright\\footnotesize\\textsuperscript\{\\the\1\}#1\}\}/u.test(
+      setup.math.packages.preamble,
+    );
+  if (!note && !label && !code && !margin) return null;
+  const arg = latexSourceArgument(source, at + call[0].length);
+  if (
+    !arg ||
+    (label && !/^[A-Za-z0-9:._-]+$/u.test(arg.value)) ||
+    (code && !/^[A-Za-z0-9.*@_-]+$/u.test(arg.value)) ||
+    /\\(?:verb|begin|end|input|include|catcode|global|[egx]?def|let|newcommand|renewcommand)\b/u.test(
+      arg.value,
+    )
+  )
+    return null;
+  const raw = source.slice(at, arg.end);
+  return { end: arg.end, node: sourcePieceNode(raw, call[0], "m", marks) };
+}
+
+// Pandoc templates replace these readers to wrap long code and links. Keep
+// the complete call protected instead of interpreting it as standard markup.
+function wrappedProseCall(
+  source: string,
+  at: number,
+  setup: LatexVisualSetup,
+  marks: readonly string[],
+): InlinePiece | null {
+  const link = source.startsWith("\\href{", at);
+  if (!link && !source.startsWith("\\texttt{", at)) return null;
+  const name = link ? "href" : "texttt";
+  if (setup.opaque?.commands.has(name)) return null;
+  const { preamble, loaded } = setup.math.packages;
+  const template = link
+    ? /\\def\s*\\href#1#2\{\s*\\IfBeginWith\{#1\}\{https:\/\/doi\.org\}\s*\{\\href@Urllike\{#1\}\{#2\}\}\{\\href@Notdoi\{#1\}\{#2\}\}\}/u
+    : /\\def\s*\\texttt#1\{\s*\\expandafter\\textttOrig\{\\seqsplit\{#1\}\}\s*\}/u;
+  if (!loaded.has(link ? "hyperref" : "seqsplit") || !template.test(preamble)) return null;
+  const first = latexSourceArgument(source, at + name.length + 1);
+  const last = link && first ? latexSourceArgument(source, first.end) : first;
+  if (
+    !first ||
+    !last ||
+    !/^[^\\{}%$\r\n]+$/u.test(first.value) ||
+    !/^[^\\{}%$\r\n]+$/u.test(last.value.replace(/\\texttt\{[^\\{}%$\r\n]+\}/gu, "X"))
+  )
+    return null;
+  return {
+    end: last.end,
+    node: sourcePieceNode(source.slice(at, last.end), "\\" + name, link ? "mm" : "m", marks),
+  };
+}
+
 /** A call with a known argument grammar, kept as an exact source piece. */
 function sourcePieceAt(
   source: string,
@@ -2119,6 +2388,28 @@ function conditionalPieceAt(
     : { end, node: sourcePieceNode(source.slice(at, end), call[0], "", marks) };
 }
 
+// A TeX drawing inside math is not a MathLive formula. Keep its delimiters
+// and arguments together so that Source can still open the original call.
+const picture = /\\(?:tikz(?![A-Za-z])|begin\s*\{(?:tikzpicture|pgfpicture)\})/u;
+const drawingMacros = new WeakMap<object, Set<string>>();
+function containsMathDrawing(source: string, setup: LatexVisualSetup): boolean {
+  if (picture.test(source)) return true;
+  if (!source.includes("\\")) return false;
+  let names = drawingMacros.get(setup.math);
+  if (!names) {
+    names = new Set<string>();
+    if (picture.test(setup.math.packages.preamble))
+      for (const [name, definition] of preambleLiteralDefinitions(setup))
+        if (definition && picture.test(definition.body)) names.add(name);
+    drawingMacros.set(setup.math, names);
+  }
+  if (!names.size) return false;
+  for (const call of source.matchAll(/\\([A-Za-z@]+)/gu)) {
+    if (names.has(call[1]!)) return true;
+  }
+  return false;
+}
+
 function parseInline(source: string, setup?: LatexVisualSetup, depth = 0): JSONContent[] | null {
   return readInline(source, setup, depth) ?? null;
 }
@@ -2173,7 +2464,9 @@ function readInline(
     if (
       setup &&
       piece?.node?.type === "latexInlineMath" &&
-      usesOpaqueName(source.slice(at, piece.end), setup)
+      (unsupportedMathOption(source.slice(at, piece.end), setup.math.macros) ||
+        usesOpaqueName(source.slice(at, piece.end), setup) ||
+        containsMathDrawing(source.slice(at, piece.end), setup))
     )
       piece = {
         end: piece.end,
@@ -2208,6 +2501,10 @@ function readInline(
     if (!piece && setup) piece = drawnMacroAt(source, at, setup, currentMarks, depth);
     if (!piece && setup && !own) piece = kernelTextAt(source, at, setup, currentMarks);
     if (!piece && setup && !own) piece = delimitedUrlAt(source, at, setup, currentMarks);
+    if (!piece && setup && own)
+      piece =
+        retainedProseCall(source, at, setup, currentMarks) ??
+        wrappedProseCall(source, at, setup, currentMarks);
     if (!piece && setup) piece = sourcePieceAt(source, at, setup, currentMarks);
     if (!piece) return null;
     if (piece.ignored) {
@@ -2293,8 +2590,8 @@ interface LatexListSource {
   readonly items: readonly LatexListItemSource[];
 }
 
-/** The empty first line of an exam item that opens with a formula or a box: it writes nothing. */
-const EXAM_ITEM_LEAD: LatexVisualSourceBlock = {
+/** The empty first line of an item that opens with a formula or a box writes nothing. */
+const ITEM_LEAD: LatexVisualSourceBlock = {
   id: "exam-item-lead",
   from: 0,
   to: 0,
@@ -2473,7 +2770,8 @@ function parseList(
     const projected = projectLatexItemBody(item, depth + 1, setup, environment);
     // An exam item keeps what Visual cannot draw locked in place, not its whole list raw. One
     // that opens with a formula or a box gets an empty first line, which writes nothing.
-    const lead = !!exam && projected.blocks[0]?.node.type !== "paragraph";
+    const firstType = projected.blocks[0]?.node.type;
+    const lead = firstType === "latexDisplayMath" || (!!exam && firstType !== "paragraph");
     if (
       (projected.rawBlocks > 0 && !exam) ||
       (!lead && projected.blocks[0]?.node.type !== "paragraph")
@@ -2484,7 +2782,7 @@ function parseList(
       to: bodyFrom + end,
       bodyFrom: bodyFrom + trimFrom,
       bodyTo: bodyFrom + trimTo,
-      blocks: lead ? [EXAM_ITEM_LEAD, ...projected.blocks] : projected.blocks,
+      blocks: lead ? [ITEM_LEAD, ...projected.blocks] : projected.blocks,
     };
     itemRanges.push(range);
     const label = matches[index]!.label;
@@ -2524,7 +2822,7 @@ function parseList(
           ...(label === null ? {} : { itemLabel: latexItemLabelText(label), itemSource: label }),
         },
       },
-      content: [...(lead ? [EXAM_ITEM_LEAD.node] : []), ...(projected.content.content ?? [])],
+      content: [...(lead ? [ITEM_LEAD.node] : []), ...(projected.content.content ?? [])],
     });
   }
   return {
@@ -2579,8 +2877,7 @@ export function latexVisualMathSource(
   if (display && attributes.lockedSource) return attributes.lockedSource;
   if (display && attributes.numberingSource)
     return (
-      patchNumberedMathSource(attributes.numberingSource, attributes.tex) ??
-      attributes.numberingSource
+      patchDisplaySource(attributes.numberingSource, attributes.tex) ?? attributes.numberingSource
     );
   const tex = attributes.tex;
   if (display && attributes.environment)
@@ -2599,19 +2896,24 @@ export function parseLatexVisualMathSource(
   if (/\\(?:newcommand|renewcommand|def|catcode)\b/u.test(trimmed)) return null;
   if (!display) {
     if (/\\(?:label|tag|notag|nonumber)\b/u.test(trimmed)) return null;
-    if (trimmed.startsWith("\\(") && trimmed.endsWith("\\)"))
+    if (
+      trimmed.startsWith("\\(") &&
+      findDelimiter(trimmed, "\\)", 2) === trimmed.length - 2 &&
+      trimmed.length >= 4
+    )
       return { tex: trimmed.slice(2, -2), wrapper: "paren" };
     if (
       trimmed.startsWith("$") &&
       !trimmed.startsWith("$$") &&
-      trimmed.endsWith("$") &&
+      trimmed.length >= 2 &&
+      findDelimiter(trimmed, "$", 1) === trimmed.length - 1 &&
       !trimmed.endsWith("$$")
     )
       return { tex: trimmed.slice(1, -1), wrapper: "dollar" };
     return null;
   }
   const project = (attributes: LatexVisualMathAttributes): LatexVisualMathAttributes | null => {
-    if (!/\\(?:label|tag|notag|nonumber)\b/u.test(attributes.tex)) return attributes;
+    if (!/\\(?:label|tag|notag|nonumber|qedhere)\b/u.test(attributes.tex)) return attributes;
     const numbered = projectMathNumbering(attributes.tex);
     if (!numbered) return null;
     if (!numbered.commands.some((row) => row.length > 0)) return attributes;
@@ -2622,10 +2924,18 @@ export function parseLatexVisualMathSource(
       numberingSource: trimmed,
     };
   };
-  if (trimmed.startsWith("\\[") && trimmed.endsWith("\\]")) {
+  if (
+    trimmed.startsWith("\\[") &&
+    trimmed.length >= 4 &&
+    findDelimiter(trimmed, "\\]", 2) === trimmed.length - 2
+  ) {
     return project({ tex: trimmed.slice(2, -2).trim(), wrapper: "bracket" });
   }
-  if (trimmed.startsWith("$$") && trimmed.endsWith("$$") && trimmed.length >= 4) {
+  if (
+    trimmed.startsWith("$$") &&
+    trimmed.length >= 4 &&
+    findDelimiter(trimmed, "$$", 2) === trimmed.length - 2
+  ) {
     return project({ tex: trimmed.slice(2, -2).trim(), wrapper: "double-dollar" });
   }
   const environment = /^\\begin\{([^}]+)\}([\s\S]*)\\end\{\1\}$/u.exec(trimmed);
@@ -2642,8 +2952,23 @@ function serializeNumberedMath(
   attributes: LatexVisualMathAttributes,
   source: string,
 ): string | null {
-  const original = parseLatexVisualMathSource(source, true);
+  const original = parseLatexVisualDisplayMath(source);
   if (!original?.numberingSource) return null;
+  if (
+    source.includes("\\begin{tikzcd}") ||
+    subequationAlignment(source) ||
+    fixedMathGrid(source) ||
+    hasDisplayDrawingEdits(source)
+  ) {
+    if (
+      (original.environment ?? null) !== (attributes.environment ?? null) ||
+      (original.wrapper ?? "bracket") !== (attributes.wrapper ?? "bracket") ||
+      (original.groupLabel ?? null) !== (attributes.groupLabel ?? null) ||
+      JSON.stringify(original.numbering ?? null) !== JSON.stringify(attributes.numbering ?? null)
+    )
+      return null;
+    return patchDisplaySource(source, attributes.tex);
+  }
   if (
     original.environment !== (attributes.environment ?? undefined) ||
     (original.wrapper ?? "bracket") !== (attributes.wrapper ?? "bracket")
@@ -2681,25 +3006,31 @@ function serializeNumberedMath(
 }
 
 /**
- * Displays whose wrappers the editing path cannot keep byte for byte: `alignat` (its column
- * count), `eqnarray`, `subequations` around one display, and numbered displays with comments.
- * They render with their rows and numbering, stay locked, and their source is written back
- * unchanged.
+ * Some displays have a wrapper or hidden material outside the field's editable rows.
+ * Reuse the numbered-row patcher on their drawing, then map back to physical text.
  */
-const LOCKED_DISPLAY_MATH = /^\\begin\{([A-Za-z]+\*?)\}/u;
+const WRAPPED_DISPLAY_MATH = /^\\begin\{([A-Za-z]+\*?)\}/u;
+
+interface DrawingGap {
+  from: number;
+  to: number;
+  originalLength: number;
+}
 
 /**
  * A display with its comments removed as TeX reads it: a comment also ends its line and the next
  * line's indentation, and a control word before it stays apart from the next letter.
  */
-function mathDrawingSource(source: string): string {
+function mathDrawingSource(source: string, gaps?: DrawingGap[]): string {
   let result = "";
   let cursor = 0;
   for (const range of latexCommentRanges(source)) {
     result += source.slice(cursor, range.from);
     cursor = range.to;
     while (source[cursor] === " " || source[cursor] === "\t") cursor++;
+    const from = result.length;
     if (/\\[A-Za-z]+$/u.test(result)) result += " ";
+    gaps?.push({ from, to: result.length, originalLength: cursor - range.from });
   }
   return result + source.slice(cursor);
 }
@@ -2708,12 +3039,13 @@ function mathDrawingSource(source: string): string {
  * amsmath's `\intertext{…}` ends a row and sets its prose between rows. The drawing gives the
  * prose its own unnumbered row, so the rows around it keep their numbers. Null: none present.
  */
-function interjectedRowsSource(source: string): string | null {
+function interjectedRowsSource(source: string, gaps?: DrawingGap[]): string | null {
   if (!/\\(?:short)?intertext\b/u.test(source)) return null;
   let result = "";
   let cursor = 0;
   let depth = 0;
   let environments = 0;
+  const outer = subequationAlignment(source) ? 2 : 1;
   for (let at = 0; at < source.length; at++) {
     const char = source[at];
     if (char === "{") depth++;
@@ -2731,55 +3063,150 @@ function interjectedRowsSource(source: string): string | null {
       at++;
       continue;
     }
-    if (depth !== 0 || environments !== 1) return null;
+    if (depth !== 0 || environments !== outer) return null;
     const argument = at + command[0].length;
     const end = source[argument] === "{" ? closingBrace(source, argument) : null;
     if (end === null) return null;
     const before = source.slice(cursor, at);
+    const start = cursor + before.trimEnd().length;
+    const from = result.length + before.trimEnd().length;
     const broken = /\\\\\*?(?:\s*\[[^[\]]*\])?\s*$/u.test(before);
     result += `${before.trimEnd()}${broken ? "" : " \\\\"}\n\\text${source.slice(argument, end + 1)}\\notag \\\\\n`;
     cursor = end + 1;
     while (/\s/u.test(source[cursor] ?? "")) cursor++;
+    gaps?.push({ from, to: result.length, originalLength: cursor - start });
     at = cursor - 1;
   }
   return result + source.slice(cursor);
 }
 
-/** Any display maths source: editable when Visual can keep its bytes, locked otherwise. */
-export function parseLatexVisualDisplayMath(source: string): LatexVisualMathAttributes | null {
-  if (latexCommentRanges(source).length || /\\(?:short)?intertext\b/u.test(source))
-    return parseLockedDisplayMath(source);
-  return parseLatexVisualMathSource(source, true) ?? parseLockedDisplayMath(source);
+function hasDisplayDrawingEdits(source: string) {
+  return (
+    source.includes("%") ||
+    /\\(?:short)?intertext\b/u.test(source) ||
+    (source.includes("\\substack") && source.includes("\\vspace"))
+  );
 }
 
-function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | null {
+// A literal row-spacing adjustment in a substack affects print layout only.
+// Keep it in the source map, never consume general lengths or other uses of \vspace.
+function stackDrawingSource(source: string, gaps?: DrawingGap[]) {
+  if (!source.includes("\\vspace") || !source.includes("\\substack")) return source;
+  let cursor = 0;
+  let result = "";
+  let end = -1;
+  for (const match of source.matchAll(/\\(?:[A-Za-z]+|[^\r\n])/gu)) {
+    const at = match.index;
+    if (match[0] === "\\substack" && at >= end) {
+      end = latexSourceArgument(source, at + match[0].length)?.to ?? -1;
+    } else if (match[0] === "\\vspace" && at < end) {
+      const length = /^\\vspace\s*\{[+-]?\d+(?:\.\d+)?(?:pt|em|ex)\}(?=\s*\\\\)/u.exec(
+        source.slice(at, end),
+      );
+      if (!length) continue;
+      result += source.slice(cursor, at);
+      gaps?.push({ from: result.length, to: result.length, originalLength: length[0].length });
+      cursor = at + length[0].length;
+    }
+  }
+  return result + source.slice(cursor);
+}
+
+// Only an edit within a continuous, authored slice can pass hidden layout,
+// comments or interjected prose. Never write synthetic commands.
+function patchDisplaySource(source: string, tex: string): string | null {
+  if (source.includes("\\begin{tikzcd}")) return commutativeDiagram(source)?.patch(tex) ?? null;
+  if (!hasDisplayDrawingEdits(source)) return patchNumberedMathSource(source, tex);
+  const comments: DrawingGap[] = [];
+  const spacing: DrawingGap[] = [];
+  const prose: DrawingGap[] = [];
+  const clean = stackDrawingSource(mathDrawingSource(source, comments), spacing);
+  const plain = interjectedRowsSource(clean, prose) ?? clean;
+  const edited = patchNumberedMathSource(plain, tex);
+  if (edited === null || edited === plain) return edited === null ? null : source;
+  let from = 0;
+  while (from < plain.length && plain[from] === edited[from]) from++;
+  let to = plain.length;
+  let end = edited.length;
+  while (to > from && end > from && plain[to - 1] === edited[end - 1]) {
+    to--;
+    end--;
+  }
+  const insert = edited.slice(from, end);
+  for (const gaps of [prose, spacing, comments]) {
+    let shift = 0;
+    for (const gap of gaps) {
+      if (to <= gap.from) break;
+      if (from < gap.to) return null;
+      shift += gap.originalLength - (gap.to - gap.from);
+    }
+    from += shift;
+    to += shift;
+  }
+  const result = source.slice(0, from) + insert + source.slice(to);
+  const check = stackDrawingSource(mathDrawingSource(result));
+  return (interjectedRowsSource(check) ?? check) === edited ? result : null;
+}
+
+/** Any display maths source: editable when Visual can keep its bytes, locked otherwise. */
+export function parseLatexVisualDisplayMath(source: string): LatexVisualMathAttributes | null {
+  if (source.includes("\\begin{tikzcd}")) {
+    const raw = source.trim();
+    if (latexCommentRanges(raw).length) return parseWrappedDisplayMath(raw);
+    const display = parseLatexVisualMathSource(raw, true);
+    if (!display) return parseWrappedDisplayMath(raw);
+    const diagram = commutativeDiagram(raw);
+    return diagram
+      ? { ...display, tex: diagram.tex, numberingSource: raw }
+      : { ...display, lockedSource: raw };
+  }
+  if (
+    latexCommentRanges(source).length ||
+    /\\(?:short)?intertext\b/u.test(source) ||
+    stackDrawingSource(source) !== source
+  )
+    return parseWrappedDisplayMath(source);
+  return parseLatexVisualMathSource(source, true) ?? parseWrappedDisplayMath(source);
+}
+
+function parseWrappedDisplayMath(source: string): LatexVisualMathAttributes | null {
   const trimmed = source.trim();
-  const uncommented = mathDrawingSource(trimmed);
+  const uncommented = stackDrawingSource(mathDrawingSource(trimmed));
   const plain = interjectedRowsSource(uncommented) ?? uncommented;
   if (plain !== trimmed) {
-    // Comments or interjected text: draw it without them and keep its source as written.
-    const display = parseLatexVisualMathSource(plain, true) ?? parseLockedDisplayMath(plain);
+    const display = parseLatexVisualMathSource(plain, true) ?? parseWrappedDisplayMath(plain);
+    if (display && !display.lockedSource && patchDisplaySource(trimmed, display.tex) === trimmed)
+      return { ...display, numberingSource: trimmed };
     return display && { ...display, numberingSource: null, lockedSource: trimmed };
   }
-  const opening = LOCKED_DISPLAY_MATH.exec(trimmed);
+  const opening = WRAPPED_DISPLAY_MATH.exec(trimmed);
   const name = opening?.[1];
   if (
     !opening ||
     !name ||
-    (name !== "subequations" && !isLockedLatexDisplayEnvironment(name)) ||
+    (name !== "subequations" && !isFixedMathGrid(name)) ||
     /\\(?:newcommand|renewcommand|def|catcode)\b/u.test(trimmed)
   )
     return null;
   if (matchingEnvironmentEnd(trimmed, 0) !== trimmed.length) return null;
-  const columns = name.startsWith("alignat")
-    ? /^[\t ]*\{[\t ]*[1-9]\d?[\t ]*\}/u.exec(trimmed.slice(opening[0].length))
-    : null;
-  if (name.startsWith("alignat") && !columns) return null;
-  const body = trimmed.slice(
-    opening[0].length + (columns?.[0].length ?? 0),
-    -`\\end{${name}}`.length,
-  );
+  const grid = fixedMathGrid(trimmed);
+  if (name !== "subequations" && !grid) return null;
+  const body = trimmed.slice(grid?.head.length ?? opening[0].length, -`\\end{${name}}`.length);
   if (name === "subequations") {
+    const group = subequationAlignment(trimmed);
+    if (group && !/\\(?:short)?intertext\b/u.test(group.inner)) {
+      // Require one complete, independently editable display. Keep the outer
+      // wrapper in the same lossless source path used for individual row labels.
+      const aligned = fixedMathGrid(group.inner)
+        ? parseWrappedDisplayMath(group.inner)
+        : parseLatexVisualMathSource(group.inner, true);
+      if (
+        aligned &&
+        !aligned.lockedSource &&
+        patchNumberedMathSource(group.inner, aligned.tex) === group.inner
+      )
+        return { ...aligned, numberingSource: trimmed, groupLabel: group.label };
+    }
     // One labelled display; its rows take the letters of the shared number.
     const label = /^\s*(?:\\label\{([^{}\\%\s]+)\}\s*)?/u.exec(body)!;
     const inner = body.slice(label[0].length).trim();
@@ -2796,14 +3223,16 @@ function parseLockedDisplayMath(source: string): LatexVisualMathAttributes | nul
     };
   }
   const tex = body.trim();
-  const commands = /\\(?:label|tag|notag|nonumber)\b/u.test(tex);
+  const commands = /\\(?:label|tag|notag|nonumber|qedhere)\b/u.test(tex);
   const numbered = commands ? projectMathNumbering(tex) : null;
   if (commands && numbered === null) return null;
   return {
     tex: numbered?.tex ?? tex,
     environment: name,
     ...(numbered ? { numbering: numbered.commands } : {}),
-    lockedSource: trimmed,
+    ...(patchNumberedMathSource(trimmed, numbered?.tex ?? tex) === trimmed
+      ? { numberingSource: trimmed }
+      : { lockedSource: trimmed }),
   };
 }
 
@@ -2817,7 +3246,7 @@ function nestsOuterDisplay(node: JSONContent): boolean {
 }
 
 /** Where a display's body sits between its own opening and closing delimiters. */
-function displayMathBodyRange(source: string): { from: number; to: number } | null {
+export function displayMathBodyRange(source: string): { from: number; to: number } | null {
   const lead = source.length - source.trimStart().length;
   const raw = source.trim();
   const environment = /^\\begin\{([^{}]+)\}/u.exec(raw);
@@ -2969,7 +3398,12 @@ function parseDisplayMath(source: string): JSONContent | null {
 export function parseStructuredMathEnvironment(source: string): string | null {
   const trimmed = source.trim();
   const environment = /^\\begin\{([^}]+)\}([\s\S]*)\\end\{\1\}$/u.exec(trimmed);
-  if (!environment || !STRUCTURED_MATH_ENVIRONMENT.test(environment[1]!)) return null;
+  if (
+    !environment ||
+    !STRUCTURED_MATH_ENVIRONMENT.test(environment[1]!) ||
+    matchingEnvironmentEnd(trimmed, 0) !== trimmed.length
+  )
+    return null;
   if (/\\(?:label|tag|newcommand|renewcommand|def|catcode)\b/u.test(trimmed)) return null;
   return trimmed;
 }
@@ -3055,6 +3489,32 @@ function drawnInlineCall(
   return nodes?.length === 1 && nodes[0]!.attrs?.name === "proseMacro";
 }
 
+// TeX skips an inactive branch by tokens, irrespective of brace depth. A stray
+// opening group around an otherwise complete environment can swallow the rest
+// of the document. Keep that branch as source. Only recover at a standalone
+// terminator with one literal environment and no other executable material.
+function isolatedConditionalEnd(source: string, own: ReadonlySet<string>): number | null {
+  const start = /^\\(if[A-Za-z]+)(?![A-Za-z@])/u.exec(source);
+  if (
+    !start ||
+    /^(?:iff|iftrue|ifcase|ifnum|ifdim|ifcat|ifx|ifdefined|ifcsname)$/u.test(start[1]!) ||
+    own.has(start[1]!) ||
+    own.has("fi")
+  )
+    return null;
+  const end = /^\\fi[\t ]*(?=%|\r?$)/mu.exec(source);
+  if (!end) return null;
+  const branch = withoutVisualComments(source.slice(start[0].length, end.index));
+  const match = /^\s*\{\s*\\begin\{([A-Za-z]+)\}([^{}]*)\\end\{\1\}\s*$/u.exec(branch);
+  if (!match || match[1] === "document" || own.has(match[1]!)) return null;
+  const text = match[2]!;
+  if (/[#$&^_]/u.test(text) || /\\(?![A-Za-z]+| )/u.test(text)) return null;
+  for (const name of calledNames(text))
+    if (!name || (name !== " " && (!Object.hasOwn(TEXT_SYMBOLS, name) || own.has(name))))
+      return null;
+  return end.index + end[0].length;
+}
+
 function nextBlockEnd(
   body: string,
   from: number,
@@ -3069,6 +3529,11 @@ function nextBlockEnd(
   if (declarations.from > 0 && Object.keys(declarations.style).length > 0) {
     const end = findDelimiter(body, "\\end{document}", from);
     return end < 0 ? body.length : end;
+  }
+  if (body[from] === "\\" && setup) {
+    const panel = latexClassPanel(body.slice(from), signaturePackages(setup));
+    if (panel && !own.has(panel.name) && !(panel.column && own.has(panel.column)))
+      return from + panel.end;
   }
   const contentBoundary = latexContentBoundary(
     body.slice(from),
@@ -3170,6 +3635,10 @@ function nextBlockEnd(
       }
     }
     if (depth === 0 && index > from) {
+      if (setup && body[index] === "\\" && /\n[\t ]*$/u.test(body.slice(from, index))) {
+        const panel = latexClassPanel(body.slice(index), signaturePackages(setup));
+        if (panel && !own.has(panel.name) && !(panel.column && own.has(panel.column))) return index;
+      }
       const call = latexContentBoundary(
         body.slice(index),
         setup?.contentHeadings,
@@ -4124,7 +4593,10 @@ function parseBibliographyPreview(source: string): JSONContent | null {
       raw: source,
       items: entries.map((entry) => ({ label: entry.key, body: entry.body })),
       widestLabel: opening[1],
-      editable: !masked.slice(0, firstEntry).trim(),
+      editable:
+        /^(?:\s|\\(?:raggedright|small|footnotesize)(?![A-Za-z@])|\\markright\{[^{}\\%]*\})*$/u.test(
+          masked.slice(0, firstEntry),
+        ),
       sourceMeta: {
         bibliographySource: true,
         header: source.slice(0, opening[0].length) + body.slice(0, firstEntry),
@@ -4194,8 +4666,11 @@ function requiredArgument(
     : { source: source.slice(cursor + 1, close), from: cursor + 1, to: close, next: close + 1 };
 }
 
-function tabularBody(source: string): TabularBody | null {
-  const shape = latexTableSourceShape(source);
+function tabularBody(
+  source: string,
+  types?: LatexVisualSetup["tableColumnTypes"],
+): TabularBody | null {
+  const shape = latexTableSourceShape(source, types);
   if (!shape) return null;
   return {
     source: source.slice(shape.from, shape.to),
@@ -4225,7 +4700,8 @@ export function latexVisualFloatHasCaption(node: JSONContent) {
 
 /** Read presentation from the preserved table source; never serialize it as edits. */
 export function latexVisualTablePresentation(source: string, rootSource = "") {
-  const body = tabularBody(source);
+  const types = latexTableColumnTypes(rootSource.slice(0, latexPreambleEnd(rootSource)));
+  const body = tabularBody(source, types);
   const prefix = body ? source.slice(0, body.openingFrom) : "";
   const declarations = latexWithoutComments(
     rootSource.slice(0, latexPreambleEnd(rootSource)) + "\n" + prefix,
@@ -4252,11 +4728,7 @@ export function latexVisualTablePresentation(source: string, rootSource = "") {
   ].at(-1)?.[1];
   const size = declaredSize ?? "normalsize";
   const spec = body?.columnSpec ?? "";
-  const columns =
-    latexTableColumns(
-      spec,
-      latexTableColumnTypes(rootSource.slice(0, latexPreambleEnd(rootSource))),
-    ) ?? [];
+  const columns = latexTableColumns(spec, types) ?? [];
   const columnWidths = columns.map((column) =>
     "pmbwW".includes(column.kind) ? latexLengthInches(column.width) : null,
   );
@@ -5007,18 +5479,83 @@ function parseLongTablePreview(
   return table;
 }
 
+/** AASTeX uses named delimiters around ordinary table cells. Keep their
+ * offsets in the float, including the braces of each column heading. */
+function parseDeluxeTable(source: string, setup: LatexVisualSetup): JSONContent | null {
+  const open =
+    /^\\begin\{floattable\}\s*\\begin\{deluxetable\}\{([lcr]{1,20})\}\s*\\tablecaption/u.exec(
+      source,
+    );
+  if (!open || source.length > 100_000) return null;
+  const title = latexSourceArgument(source, open[0].length);
+  if (!title) return null;
+  const label = /\\label\{[^{}\\\s]+\}\s*$/u.exec(title.value);
+  const caption = editableTableCell(title.value.slice(0, label?.index), title.from);
+  const head = /^\s*\\tablehead/u.exec(source.slice(title.end));
+  if (!caption || !head) return null;
+  const fields = latexSourceArgument(source, title.end + head[0].length);
+  if (!fields) return null;
+  const start = /^\s*\\startdata(?![A-Za-z@])/u.exec(source.slice(fields.end));
+  const end = /\\enddata\s*\\end\{deluxetable\}\s*\\end\{floattable\}$/u.exec(source);
+  if (!start || !end || end.index <= fields.end + start[0].length) return null;
+  const data = source.slice(fields.end + start[0].length, end.index);
+  if (/\\(?:startdata|enddata|tablehead|caption|label|begin|end)\b/u.test(data) || /%/u.test(data))
+    return null;
+  const headings = splitTable(fields.value, "cell");
+  if (headings.length !== open[1]!.length) return null;
+  let header = "";
+  for (const field of headings) {
+    const match = /^(\s*\\colhead\{)([^{}&%\\]+)(\}\s*)$/u.exec(field.source);
+    if (!match || !match[2]!.trim()) return null;
+    if (header) header += "&";
+    header += " ".repeat(match[1]!.length) + match[2] + " ".repeat(match[3]!.length);
+  }
+  // Substitute spaces for wrapper bytes and a row terminator for the
+  // boundary. Every cell in this view still points into the physical source.
+  const grid = header + "\\\\".padEnd(start[0].length + 1) + data;
+  const table = parseTablePreview(source, setup, {
+    environment: "deluxetable",
+    columnSpec: open[1]!,
+    width: null,
+    long: false,
+    from: fields.from,
+    to: end.index,
+    source: grid,
+    openingFrom: 0,
+    openingTo: fields.from,
+    endingFrom: end.index,
+    endingTo: source.length,
+  });
+  const attrs = table?.attrs;
+  if (!attrs?.editable || !attrs.sourceMeta || attrs.rows.length < 2) return null;
+  attrs.hasHeader = true;
+  attrs.caption = caption.display;
+  attrs.sourceMeta = {
+    ...attrs.sourceMeta,
+    preserveStructure: true,
+    originalHasHeader: true,
+    rawDigest: tableSourceDigest(source),
+    originalAttributes: Object.fromEntries(
+      TABLE_STRUCTURE_ATTRIBUTES.map((key) => [key, attrs[key]]),
+    ),
+    captionRange: { from: caption.from, to: caption.to, original: caption.display },
+  };
+  return table;
+}
+
 function parseTablePreview(
   source: string,
   setup = visualSetup(source),
   preparedBody?: TabularBody,
 ): JSONContent | null {
   if (
+    !preparedBody &&
     !/\\begin\{(?:table\*?|tabular[*xy]?|longtable|xltabular|(?:mp)?supertabular\*?)\}/u.test(
       source,
     )
   )
     return null;
-  const body = preparedBody ?? tabularBody(source);
+  const body = preparedBody ?? tabularBody(source, setup.tableColumnTypes);
   if (body === null || body.source.length > 100_000) return null;
   // An unclosed literal changes how TeX reads the rest of the grid.
   if (latexTableHasUnclosedLiteral(body.source)) return null;
@@ -5513,6 +6050,7 @@ function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent
   let pendingRowBreak = false;
   const items: { body: string; path: string; caption: string; label: string }[] = [];
   const outer: {
+    captionLocked?: boolean;
     captionRange: LatexFigurePanel["captionRange"];
     labelRange: LatexFigurePanel["labelRange"];
   } = { captionRange: null, labelRange: null };
@@ -5574,8 +6112,47 @@ function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent
   };
   let cursor = opening[0].length;
   cursor += /^\s*(?:\\centering\b\s*)?/u.exec(source.slice(cursor, end))![0].length;
-  if (source.startsWith("\\begin{subfigure}", cursor)) {
-    while (source.startsWith("\\begin{subfigure}", cursor)) {
+  // A pair of fixed half-width images can use the same panel editor.
+  // Only the two path arguments belong to the call, never the layout.
+  const pair = /^\\([A-Za-z]+)\s*\{/u.exec(source.slice(cursor, end));
+  const definition =
+    pair && !["begin", "includegraphics"].includes(pair[1]!)
+      ? preambleLiteralDefinitions(setup).get(pair[1]!)
+      : null;
+  const paired =
+    pair &&
+    definition?.args === 2 &&
+    /^\\begin\{center\}\s*\\includegraphics\[width=0?\.5\\textwidth\]\{#1\}\s*\\includegraphics\[width=0?\.5\\textwidth\]\{#2\}\s*\\end\{center\}$/u.test(
+      latexWithoutComments(definition.body).trim(),
+    );
+  if (paired) {
+    if (["includegraphics", "center", "endcenter"].some((name) => documentDefines(name, setup)))
+      return null;
+    cursor += pair[0].length - 1;
+    for (let i = 0; i < 2; i++) {
+      const arg = requiredArgument(source, cursor);
+      if (!arg) return null;
+      const path = graphicsPathCell(arg.source, arg.from);
+      if (!path) return null;
+      panels.push({
+        frame: false,
+        width: "100%",
+        height: null,
+        vertical: "center",
+        angle: 0,
+        path: path.display,
+        panelWidth: "50%",
+        subfigure: false,
+        captionRange: null,
+        labelRange: null,
+        textRange: { from: path.from, to: path.to, original: path.display },
+      });
+      items.push({ body: "", path: path.display, caption: "", label: "" });
+      cursor = arg.next;
+    }
+  }
+  if (paired || source.startsWith("\\begin{subfigure}", cursor)) {
+    while (!paired && source.startsWith("\\begin{subfigure}", cursor)) {
       if (panels.length >= 26) return null;
       const alignment = optionalArgumentRange(source, cursor + "\\begin{subfigure}".length);
       if (alignment && !["t", "c", "b"].includes(alignment.source.trim())) return null;
@@ -5619,8 +6196,39 @@ function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent
       ["label", label],
     ] as const) {
       if (!range) continue;
-      const value = figureField(name, range.argument, cursor);
-      if (!value) return null;
+      const cell = editableTableCell(range.argument.source, cursor + range.argument.from);
+      if (paired && !cell && name === "caption") {
+        const from = cursor + range.argument.from;
+        outer.captionRange = {
+          from,
+          to: from + range.argument.source.length,
+          original: range.argument.source,
+        };
+        outer.captionLocked = true;
+        continue;
+      }
+      // A subreference is derived, never a writable substring of a plain
+      // caption. Retain the complete outer argument and bind only the
+      // simple panel captions. More complex constructs stay in Source.
+      if (
+        !cell &&
+        name === "caption" &&
+        panels.length > 0 &&
+        panels.every((panel) => panel.tikz) &&
+        /\\subref\{[A-Za-z0-9:._-]+\}/u.test(range.argument.source) &&
+        !/[\\{}%$#&^_]/u.test(range.argument.source.replace(/\\subref\{[A-Za-z0-9:._-]+\}/gu, ""))
+      ) {
+        const from = cursor + range.argument.from;
+        outer.captionRange = {
+          from,
+          to: from + range.argument.source.length,
+          original: range.argument.source,
+        };
+        outer.captionLocked = true;
+        continue;
+      }
+      if (!cell || (name === "label" && safeLatexLabel(cell.display) === null)) return null;
+      const value = { from: cell.from, to: cell.to, original: cell.display };
       if (name === "caption") outer.captionRange = value;
       else outer.labelRange = value;
     }
@@ -5638,9 +6246,16 @@ function parseFigureLayout(source: string, setup: LatexVisualSetup): JSONContent
       caption: outer.captionRange?.original ?? "",
       label: outer.labelRange?.original ?? "",
       editable: true,
-      sourceMeta: { panels, spreadPanels, ...outer },
+      sourceMeta: { panels, spreadPanels, ...(paired ? { pairedImages: true } : {}), ...outer },
     },
   };
+}
+
+/** Only the plain lead is a field. Never serialize a resolved panel
+ * letter back over the source reference or absorb its nonbreaking space. */
+export function panelCaptionParts(value: string) {
+  const match = /^([^\\{}%$#&^_~\r\n]+?)([ ~]*\\subref\{[A-Za-z0-9:._-]+\}[.,;:!?]?)$/u.exec(value);
+  return match && match[1]!.trim() === match[1] ? { lead: match[1]!, tail: match[2]! } : null;
 }
 
 function serializeFigureLayout(node: JSONContent): string | null {
@@ -5648,6 +6263,7 @@ function serializeFigureLayout(node: JSONContent): string | null {
   const meta = node.attrs?.sourceMeta as
     | {
         panels: LatexFigurePanel[];
+        captionLocked?: boolean;
         captionRange: LatexFigurePanel["captionRange"];
         labelRange: LatexFigurePanel["labelRange"];
       }
@@ -5692,15 +6308,57 @@ function serializeFigureLayout(node: JSONContent): string | null {
     if (!patch(panel.captionRange, item.caption) || !patch(panel.labelRange, item.label, "label"))
       return null;
   }
-  if (
-    !patch(meta.captionRange, node.attrs?.caption) ||
-    !patch(meta.labelRange, node.attrs?.label, "label")
-  )
-    return null;
-  return patchDisjointFields(raw, patches);
+  if (meta.captionLocked && meta.captionRange?.original !== node.attrs?.caption) {
+    const range = meta.captionRange;
+    const before = range && panelCaptionParts(range.original);
+    const after = typeof node.attrs?.caption === "string" && panelCaptionParts(node.attrs.caption);
+    if (
+      !range ||
+      !before ||
+      !after ||
+      before.tail !== after.tail ||
+      raw.slice(range.from, range.to) !== range.original ||
+      !patch({ ...range, original: before.lead, to: range.from + before.lead.length }, after.lead)
+    )
+      return null;
+  } else if (!patch(meta.captionRange, node.attrs?.caption)) return null;
+  if (!patch(meta.labelRange, node.attrs?.label, "label")) return null;
+  let result = raw;
+  let boundary = raw.length;
+  for (const patch of patches.sort((a, b) => b.from - a.from)) {
+    if (patch.to > boundary) return null;
+    result = result.slice(0, patch.from) + patch.value + result.slice(patch.to);
+    boundary = patch.from;
+  }
+  return result;
 }
 
-function parseFigurePreview(source: string): JSONContent | null {
+interface ImageAlias {
+  name: string;
+  options: string;
+}
+
+// Only a single literal path passed once and unchanged to includegraphics.
+// A formatter, multiple graphics or a computed file name requires Source.
+function imageAlias(name: string, setup: LatexVisualSetup): ImageAlias | null {
+  if (["includegraphics", "center", "endcenter"].some((command) => documentDefines(command, setup)))
+    return null;
+  const def = preambleLiteralDefinitions(setup).get(name);
+  if (def?.args !== 1) return null;
+  const body = latexWithoutComments(def.body).trim();
+  const inner = /^\\begin\{center\}\s*([\s\S]*?)\s*\\end\{center\}$/u.exec(body)?.[1] ?? body;
+  const match =
+    /^\\includegraphics(?:\[(width=(?:0?\.\d+|1)\\(?:textwidth|linewidth))\])?\s*\{#1\}$/u.exec(
+      inner,
+    );
+  return match ? { name, options: match[1] ?? "" } : null;
+}
+
+function parseFigurePreview(
+  source: string,
+  setup?: LatexVisualSetup,
+  saved?: ImageAlias,
+): JSONContent | null {
   const opening = /^\\begin\{(figure\*?)\}(?:\[([^\]]*)\])?/u.exec(source);
   if (!opening) return null;
   const environment = opening[1]!;
@@ -5709,7 +6367,17 @@ function parseFigurePreview(source: string): JSONContent | null {
   const live = latexWithoutComments(source);
   const endingFrom = live.lastIndexOf(endingSource);
   if (endingFrom < opening[0].length) return null;
-  const include = /\\includegraphics(?:\[([^\]]*)\])?\s*\{/u.exec(live);
+  let include = /\\includegraphics(?:\[([^\]]*)\])?\s*\{/u.exec(live);
+  let alias: ImageAlias | null = null;
+  if (!include && (setup || saved)) {
+    const call = /\\([A-Za-z]+)\s*\{/gu;
+    call.lastIndex = opening[0].length;
+    const match = call.exec(live);
+    if (!match || live.slice(opening[0].length, match.index).trim()) return null;
+    alias = setup ? imageAlias(match[1]!, setup) : saved && saved.name === match[1] ? saved : null;
+    if (!alias) return null;
+    include = match;
+  }
   if (!include || live.slice(include.index + include[0].length).includes("\\includegraphics"))
     return null;
   const pathOpening = include.index + include[0].lastIndexOf("{");
@@ -5732,7 +6400,7 @@ function parseFigurePreview(source: string): JSONContent | null {
   const captionCell = caption ?? richCaption;
   const captionLocked = captionRange !== null && captionCell === null;
   const label = labelRange ? labelKeyCell(labelRange.source, labelRange.from) : null;
-  const options = include[1] ?? "";
+  const options = alias?.options ?? include[1] ?? "";
   if (!latexGraphicsOptions(options)) return null;
   // A label written inside the caption is part of the caption's source.
   const labelInCaption =
@@ -5753,7 +6421,12 @@ function parseFigurePreview(source: string): JSONContent | null {
   residual = withoutVisualComments(residual)
     .replace(/\\(?:centering|raggedleft|raggedright)\b/gu, "")
     .trim();
-  const editable = path !== null && (labelRange === null || label !== null) && residual === "";
+  const centered =
+    /^\\begin\{center\}\s*\\end\{center\}$/u.test(residual) &&
+    /\\begin\{center\}\s*$/u.test(live.slice(opening[0].length, include.index)) &&
+    /\\end\{center\}/u.test(live.slice(pathClose + 1, endingFrom));
+  const editable =
+    path !== null && (labelRange === null || label !== null) && (residual === "" || centered);
   const alignment = /\\raggedleft\b/u.test(live)
     ? "right"
     : /\\raggedright\b/u.test(live)
@@ -5779,6 +6452,8 @@ function parseFigurePreview(source: string): JSONContent | null {
             pathRange: fieldRange(path!),
             captionRange: captionCell ? fieldRange(captionCell) : null,
             labelRange: label ? fieldRange(label) : null,
+            ...(alias ? { imageAlias: alias } : {}),
+            ...(centered ? { centered: true } : {}),
             ...(captionLocked ? { captionLocked: true } : {}),
             ...(richCaption ? { captionRich: true } : {}),
             ...(labelInCaption ? { labelInCaption: true } : {}),
@@ -5884,10 +6559,11 @@ function parseRichPreview(
     parseSimpleLayout(source, setup.math.packages.preamble) ??
     parseBibliographyPreview(source) ??
     parseDescriptionPreview(source) ??
+    parseDeluxeTable(source, setup) ??
     parseTablePreview(source, setup) ??
     parseTikzPreview(source, setup) ??
     parseFigureLayout(source, setup) ??
-    parseFigurePreview(source) ??
+    parseFigurePreview(source, setup) ??
     parseScientificEnvironment(source)
   );
 }
@@ -5924,6 +6600,15 @@ function parseTikzPreview(source: string, setup: LatexVisualSetup): JSONContent 
   };
 }
 
+/** The plain title field cannot round-trip formulas or citation commands. */
+export function protectedStatementTitle(source: string) {
+  return (
+    hasLiveCommand(source, "cite") ||
+    (/[\\$]/u.test(source) &&
+      !!parseInline(source)?.some((node) => node.type === "latexInlineMath"))
+  );
+}
+
 function scientificSourceRanges(source: string, setup: LatexVisualSetup) {
   // The command form of an abstract (sn-jnl and many thesis classes): only its argument changes.
   const command = /^\\abstract(?![A-Za-z@*])[\t ]*/u.exec(source);
@@ -5957,8 +6642,11 @@ function scientificSourceRanges(source: string, setup: LatexVisualSetup) {
   const richTitle = titleContent?.every(
     (node) =>
       node.type === "text" ||
+      node.type === "latexInlineMath" ||
       node.type === "hardBreak" ||
-      (node.type === "latexInlineCommand" && ["ref", "eqref"].includes(String(node.attrs?.name))),
+      (node.type === "latexInlineCommand" &&
+        (["ref", "eqref"].includes(String(node.attrs?.name)) ||
+          (node.attrs?.name === "cite" && /^\\cite\{[^{}]+\}$/u.test(String(node.attrs.raw))))),
   );
   const title = titleRange
     ? (editableTableCell(titleRange.source, titleRange.from) ??
@@ -5970,20 +6658,42 @@ function scientificSourceRanges(source: string, setup: LatexVisualSetup) {
               .map(
                 (node) =>
                   node.text ??
-                  (node.type === "hardBreak" ? " " : `[${String(node.attrs?.argument)}]`),
+                  (node.type === "hardBreak"
+                    ? " "
+                    : node.type === "latexInlineMath"
+                      ? latexMathGlyphs(String(node.attrs?.tex ?? "")) ||
+                        String(node.attrs?.tex ?? "")
+                      : `[${String(node.attrs?.argument)}]`),
               )
               .join(""),
           }
         : null))
     : null;
   if (titleRange && !title) return null;
-  const from = titleRange?.end ?? opening[0].length;
+  const afterTitle = titleRange?.end ?? opening[0].length;
+  // Keep the line-start instruction before a theorem's list in its original header.
+  const lead = /^\s*\\leavevmode(?=\s*\\begin\{(?:enumerate|itemize)\})/u.exec(
+    source.slice(afterTitle),
+  );
+  const from =
+    lead && !documentDefines("leavevmode", setup) ? afterTitle + lead[0].length : afterTitle;
   const to = source.lastIndexOf("\\end{" + environment + "}");
   if (to < from || source.slice(to + environment.length + 6).trim()) return null;
   return { environment, title, titleRange, openingTo: opening[0].length, from, to, command: false };
 }
 
 const scientificMathCommands = new Set([
+  // These formatting commands are round-tripped by the math field, including in macro bodies.
+  "bm",
+  "boldsymbol",
+  "mathbf",
+  "rightarrow",
+  "leftarrow",
+  "hookrightarrow",
+  "hookleftarrow",
+  "uparrow",
+  "downarrow",
+  "allowbreak",
   ...MATH_SYMBOLS.flatMap((symbol) => latexCommands(symbol.latex).map((match) => match[1]!)),
   "le",
   "ge",
@@ -6006,6 +6716,12 @@ const scientificMathCommands = new Set([
   "nolimits",
   "displaylimits",
   "substack",
+  "lhd",
+  "rhd",
+  "unlhd",
+  "unrhd",
+  "gtrsim",
+  "lesssim",
   "overset",
   "underset",
   "mathop",
@@ -6024,6 +6740,12 @@ const scientificMathCommands = new Set([
   "tt",
   "cal",
   "bigl",
+  "vert",
+  "Vert",
+  "big",
+  "Big",
+  "bigg",
+  "Bigg",
   "bigr",
   "bigm",
   "Bigl",
@@ -6039,12 +6761,14 @@ const scientificMathCommands = new Set([
 
 function supportedScientificMath(node: JSONContent, setup: LatexVisualSetup): boolean {
   const supportedEnvironments = (tex: string) =>
-    [...tex.matchAll(/\\(?:begin|end)\{([^}]+)\}/gu)].every((match) =>
-      STRUCTURED_MATH_ENVIRONMENT.test(match[1]!),
+    [...tex.matchAll(/\\(?:begin|end)\{([^}]+)\}/gu)].every(
+      (match) =>
+        STRUCTURED_MATH_ENVIRONMENT.test(match[1]!) || /^(?:split|smallmatrix)$/u.test(match[1]!),
     );
   const supportedCommand = (name: string, depth = 0): boolean => {
     const macro = Object.hasOwn(setup.math.macros, name) ? setup.math.macros[name] : undefined;
     if (!macro) return !setup.math.unsupported.includes(name) && scientificMathCommands.has(name);
+    if (macro.nativeSymbol || macro.unit || macro.quantity) return true;
     return (
       depth < 32 &&
       supportedEnvironments(macro.def) &&
@@ -6113,6 +6837,49 @@ function layoutBlock(
   };
 }
 
+function readMacroLayout(source: string, setup: LatexVisualSetup) {
+  const name = LATEX_CONTROL_WORD.exec(source)?.[1];
+  if (!name) return null;
+  if (name === "begin") {
+    const env = /^\\begin\{([A-Za-z]+)\}/u.exec(source)?.[1];
+    if (
+      !env ||
+      (!setup.declarations.unsupported.has(env) &&
+        !(setup.contentCalls.size && (env === "tabular" || env === "tabularx")))
+    )
+      return null;
+  } else if ((setup.contentCalls.get(name) ?? 0) < 2) {
+    const panel = latexClassPanel(source, signaturePackages(setup));
+    if (!panel || panel.end !== source.length) return null;
+    const ctx = layoutContext(setup);
+    return [name, panel.name].some((key) => ctx.uncertain(key) || ctx.definitions.has(key))
+      ? null
+      : panel.template;
+  }
+  return latexMacroLayout(source, layoutContext(setup));
+}
+
+function layoutContext(setup: LatexVisualSetup) {
+  const preamble = setup.math.packages.preamble;
+  const names = latexDocumentNamesInForce();
+  return {
+    uncertain: (key: string) => {
+      if (setup.opaque?.commands.has(key)) return true;
+      const meaning = names?.meaning(key, null);
+      if (meaning?.kind === "unknown" || (names?.count(key) ?? 0) > 1) return true;
+      return (
+        meaning?.kind === "defined" &&
+        (!meaning.created || !preambleLiteralDefinitions(setup).get(key))
+      );
+    },
+    preamble,
+    definitions: preambleLiteralDefinitions(setup),
+    colors: setup.colors,
+    columns: setup.tableColumnTypes,
+    topLevel: latexTopLevelReader(preamble),
+  };
+}
+
 function parsePageLayoutStructure(
   source: string,
   depth: number,
@@ -6129,6 +6896,22 @@ function parsePageLayoutStructure(
     if ("color" in owned.layout && !latexColorCss(String(owned.layout.color), setup.colors))
       return null;
     return layoutBlock(source, owned.layout.kind, owned.layout, projectBody(owned));
+  }
+  const template = readMacroLayout(source, setup);
+  if (template) {
+    const content = template.fields.map(({ range, style }, index) =>
+      layoutBlock(
+        source.slice(range.open, range.end),
+        "macroField",
+        { kind: "macroField", index, ...style },
+        projectBody(range),
+      ),
+    );
+    return {
+      type: "latexScientific",
+      attrs: { environment: "macroLayout", title: "", raw: source, layout: template.layout },
+      content,
+    };
   }
   const figure = latexFramedFigureOpening(source);
   if (figure) {
@@ -6154,7 +6937,7 @@ function parsePageLayoutStructure(
     !(
       float.layout.floatType === "table"
         ? parseTablePreview(source, setup)
-        : (parseFigureLayout(source, setup) ?? parseFigurePreview(source))
+        : (parseFigureLayout(source, setup) ?? parseFigurePreview(source, setup))
     )?.attrs?.editable
   ) {
     const caption = float.caption ? metadataText(float.caption.value) : "";
@@ -6332,7 +7115,12 @@ function patchNestedBody(
   live?: JSONContent,
   group?: { id: string; children?: readonly JSONContent[] },
 ): string | null {
-  const read = projectLatexVisualDocument(source, 0, setup);
+  // Definitions inside a layout are local. A top-level reread would turn
+  // a protected declaration into a live definition and make unrelated
+  // paragraphs appear changed. Use the same scope for both passes.
+  const nested = !group && frontmatterBodyDepth !== 0 && source.search(BODY_STATEMENT_LINE) >= 0;
+  const readBody = (text: string) => projectLatexVisualDocument(text, nested ? 1 : 0, setup);
+  const read = readBody(source);
   const parsed = group ? withColumnGroupIds(read, group.id, group.children) : read;
   const before =
     live && roundTripSignature(live) === roundTripSignature(parsed.content)
@@ -6343,7 +7131,12 @@ function patchNestedBody(
       source,
       before,
       { type: "doc", content: next.content ?? [] },
-      { rootSource, allowRootUpdates: false, origins: latexInnerOrigins(next) },
+      {
+        rootSource,
+        allowRootUpdates: false,
+        origins: latexInnerOrigins(next),
+        ...(nested ? { read: readBody } : {}),
+      },
     )?.source ?? null
   );
 }
@@ -6355,6 +7148,31 @@ function patchPageLayoutStructure(
   rootSource: string | null,
   previous?: JSONContent,
 ): string | null {
+  if (next.attrs?.layout?.kind === "macroLayout") {
+    const template = readMacroLayout(raw, setup);
+    if (
+      !template ||
+      template.fields.length !== next.content?.length ||
+      JSON.stringify(template.layout) !== JSON.stringify(next.attrs.layout)
+    )
+      return null;
+    const patches: FieldPatch[] = [];
+    for (const [index, { range }] of template.fields.entries()) {
+      const child = next.content[index]!;
+      if (
+        child.type !== "latexScientific" ||
+        child.attrs?.layout?.kind !== "macroField" ||
+        child.attrs.layout.index !== index
+      )
+        return null;
+      const prior = previous?.content?.[index];
+      if (prior && latexVisualNodeSignature(prior) === latexVisualNodeSignature(child)) continue;
+      const value = patchNestedBody(range.value, child, setup, rootSource);
+      if (value === null) return null;
+      patches.push({ from: range.from, to: range.to, value });
+    }
+    return applyPatches(raw, patches);
+  }
   if (next.attrs?.layout?.kind === "environment")
     return patchEnvironmentContainer(raw, next, setup, rootSource, previous);
   if (isLatexSlideLayout(next.attrs?.layout?.kind))
@@ -6665,7 +7483,12 @@ function resolveLetterValues(
   for (const [index, block] of blocks.entries()) {
     const range =
       block.node.type === "latexScientific" && block.node.attrs?.environment === "letter"
-        ? latexEnvironmentContainer(block.source, setup.environmentDefinitions, setup.exam)
+        ? latexEnvironmentContainer(
+            block.source,
+            setup.environmentDefinitions,
+            setup.exam,
+            signaturePackages(setup),
+          )
         : null;
     if (range) {
       blocks[index] = {
@@ -6704,7 +7527,12 @@ function parseEnvironmentContainer(
   setup: LatexVisualSetup,
 ): JSONContent | null {
   if (depth >= 32) return null;
-  const range = latexEnvironmentContainer(source, setup.environmentDefinitions, setup.exam);
+  const range = latexEnvironmentContainer(
+    source,
+    setup.environmentDefinitions,
+    setup.exam,
+    signaturePackages(setup),
+  );
   if (
     !range ||
     SCIENTIFIC_ENVIRONMENTS.has(range.environment) ||
@@ -6732,7 +7560,12 @@ function patchEnvironmentContainer(
   rootSource: string | null,
   previous?: JSONContent,
 ): string | null {
-  const range = latexEnvironmentContainer(raw, setup.environmentDefinitions, setup.exam);
+  const range = latexEnvironmentContainer(
+    raw,
+    setup.environmentDefinitions,
+    setup.exam,
+    signaturePackages(setup),
+  );
   // Whether a solution prints is read from the whole document, which a block in a list is
   // written without; it changes no bytes.
   const shape = (layout: unknown) =>
@@ -6768,7 +7601,18 @@ function parseScientificStructure(
   const ranges = scientificSourceRanges(source, setup);
   if (!ranges) return null;
   const body = projectLatexVisualDocument(source.slice(ranges.from, ranges.to), depth + 1, setup);
-  if (body.rawBlocks > 0) return null;
+  // A self-contained, protected subenvironment need not lock its siblings.
+  // Unbound fragments still make the statement ambiguous. The nested edit
+  // checks the sequence of protected sources before accepting a patch.
+  if (
+    body.rawBlocks > 0 &&
+    (!body.blocks.some((block) => block.editable) ||
+      protectedLatexSources(body.content.content ?? []).some(
+        (raw) =>
+          !/^\\begin\{(tikzpicture|verbatim\*?|lstlisting|minted)\}[\s\S]*\\end\{\1\}$/u.test(raw),
+      ))
+  )
+    return null;
   return {
     type: "latexScientific",
     attrs: {
@@ -6808,6 +7652,41 @@ function writtenDisplay(node: JSONContent, body: LatexVisualDocument): { lockedS
   return source && parseLatexVisualDisplayMath(source)?.tex === node.attrs?.tex
     ? { lockedSource: source }
     : {};
+}
+
+/** Review may target literal prose in a statement with locked math siblings.
+ * Reproduce the statement reader's locks before comparing the entire body.
+ * Only the unmodified paragraph reader determines the character offsets. */
+export function statementReviewRange(
+  block: LatexVisualSourceBlock,
+  from: number,
+  to: number,
+  setup: LatexVisualSetup,
+) {
+  if (block.node.type !== "latexScientific" || block.node.attrs?.layout) return null;
+  const range = scientificSourceRanges(block.source, setup);
+  if (!range) return null;
+  const body = projectLatexVisualDocument(block.source.slice(range.from, range.to), 1, setup);
+  const locked = lockUnsupportedMath(body.content.content ?? [], setup, body);
+  const nodes = block.node.content;
+  if (
+    body.rawBlocks ||
+    !nodes ||
+    nodes.length !== body.blocks.length ||
+    locked.length !== nodes.length ||
+    nodes.some((node, i) => latexVisualNodeSignature(node) !== latexVisualNodeSignature(locked[i]!))
+  )
+    return null;
+  const paragraph = body.blocks[0];
+  if (nodes.length !== 1 || !paragraph || paragraph.node.type !== "paragraph") return null;
+  const start = block.from + range.from;
+  return latexVisualNodeSourceRange(
+    { ...paragraph, from: start + paragraph.from, to: start + paragraph.to },
+    from - 1,
+    to - 1,
+    setup,
+    1,
+  );
 }
 
 interface StatementUnit {
@@ -7002,7 +7881,7 @@ function readerKnowsCommand(name: string): boolean {
   );
 }
 
-function visualInterpretsCommand(name: string): boolean {
+function visualInterpretsCommand(name: string, dimension = false): boolean {
   return (
     VISUAL_STRUCTURE_COMMANDS.has(name) ||
     INLINE_ATOMS.has(name) ||
@@ -7014,7 +7893,8 @@ function visualInterpretsCommand(name: string): boolean {
     latexTextDeclarationAt(`\\${name} `) !== null ||
     latexCitationParts(`\\${name}{x}`) !== null ||
     // Counter formats, list labels, fixed names and font defaults shape drawn output.
-    /^(?:the|label)[A-Za-z]|(?:name|default|stretch|style|font|sep|skip|width|height)$/u.test(name)
+    /^(?:the|label)[A-Za-z]|(?:name|default|stretch|style|font|sep|skip)$/u.test(name) ||
+    (!dimension && /(?:width|height)$/u.test(name))
   );
 }
 
@@ -7041,6 +7921,7 @@ const INERT_ARGUMENT_COUNTS: Readonly<Record<string, number>> = {
       .map((name) => [name, 1]),
   ),
   frac: 2,
+  textcolor: 2,
   dfrac: 2,
   tfrac: 2,
 };
@@ -7119,6 +8000,12 @@ function inertReplacement(
     if (latexTextDeclarationAt(`\\${name} `) !== null) return false;
     if (
       INERT_REPLACEMENT_COMMANDS.has(name) ||
+      ((name === "TeX" || name === "LaTeX") &&
+        !definitions.has(name) &&
+        !preambleLiteralDefinitions(setup).has(name)) ||
+      (name === "textcolor" &&
+        !definitions.has(name) &&
+        !preambleLiteralDefinitions(setup).has(name)) ||
       packageSignature(name, setup, definitions) !== null ||
       Object.hasOwn(LATEX_INLINE_MARKS, name) ||
       Object.hasOwn(TEXT_SYMBOLS, name) ||
@@ -7192,7 +8079,7 @@ const KERNEL_PRIMITIVES = new Set(
 
 // A line that starts a run of body definitions or counter changes.
 const BODY_STATEMENT_LINE =
-  /(?:^|\n)([\t ]*)(?=(?:\\(?:long|protected)\s*)*\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|def|gdef|let|setcounter|addtocounter|stepcounter|refstepcounter|makeatletter)(?![A-Za-z@]))/gu;
+  /(?:^|\n)([\t ]*)(?=(?:\\(?:long|protected)\s*)*\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|def|gdef|edef|let|setcounter|addtocounter|stepcounter|refstepcounter|makeatletter)(?![A-Za-z@]))/gu;
 
 /** The meaning `\let` gives a name: a copy of a body definition, nothing, or the command. */
 function copiedDefinition(
@@ -7238,8 +8125,26 @@ function bodyDefinitionSpan(
     if (run.statements.every((statement) => statement.name === null)) return { ...span, setup };
     const commands = new Map(setup.opaque?.commands);
     const leaky = new Set(setup.opaque?.leaky);
-    for (const { name, definition, copies, replacement, created } of run.statements) {
+    const styled = new Map(setup.opaque?.styled);
+    for (const {
+      name,
+      definition,
+      copies,
+      replacement,
+      created,
+      counterSnapshot,
+      dimension,
+    } of run.statements) {
       if (name === null) continue;
+      styled.delete(name);
+      if (
+        counterSnapshot &&
+        (!place ||
+          ["arabic", "@arabic", "number", "c@" + counterSnapshot].some(
+            (key) => commands.has(key) || place.names.names.has(key),
+          ))
+      )
+        return null;
       if (place?.names.meaning(name, place.at + span.to).kind === "builtin") {
         commands.delete(name);
         leaky.delete(name);
@@ -7252,10 +8157,15 @@ function bodyDefinitionSpan(
         KERNEL_PRIMITIVES.has(name) ||
         READER_INTERNALS.has(name) ||
         name === "par" ||
-        (created && visualInterpretsCommand(name))
+        (created && visualInterpretsCommand(name, dimension))
       )
         return null;
       const presentation = PRESENTATION_NAMES.test(name);
+      if (counterSnapshot) {
+        commands.set(name, null);
+        leaky.delete(name);
+        continue;
+      }
       if (copies !== undefined && commands.get(copies) === null) {
         commands.set(name, null);
         if (leaky.has(copies)) leaky.add(name);
@@ -7282,7 +8192,10 @@ function bodyDefinitionSpan(
         (copies !== undefined && !!place && quietOriginal(copies, place.names))
       )
         leaky.delete(name);
-      else leaky.add(name);
+      else {
+        leaky.add(name);
+        if (definition?.args === 0 && !presentation) styled.set(name, definition.body);
+      }
     }
     // A macro reads what its names mean when it is called: one that refers to a changed
     // name, its arguments or delimiters included, is read again.
@@ -7320,7 +8233,7 @@ function bodyDefinitionSpan(
     for (const use of latexCommands(activeLatexSource(setup.math.packages.preamble)))
       if (leaky.has(use[1]!) && !PRESENTATION_NAMES.test(use[1]!) && !literal.has(use[1]!))
         return null;
-    return { ...span, setup: { ...setup, opaque: { commands, leaky } } };
+    return { ...span, setup: { ...setup, opaque: { commands, leaky, styled } } };
   }
   return null;
 }
@@ -7397,7 +8310,25 @@ function groupDepth(masked: string, to: number): number {
 /** Whether active source uses a body definition whose effect Visual cannot bound. */
 function usesLeakyName(source: string, setup: LatexVisualSetup): boolean {
   const leaky = setup.opaque?.leaky;
-  return !!leaky?.size && calledNames(source).some((name) => mayCallAny(name) || leaky.has(name!));
+  if (!leaky?.size) return false;
+  // The kernel typesets title metadata inside a group. A font switch in a
+  // title can escape the replacement, but not that group. Keep the metadata
+  // opaque and require a fresh proof with the definitions at this call.
+  const field = /^\\(title|author|date)\s*\{\s*\\([A-Za-z]+)\s*\}\s*$/u.exec(source);
+  if (field && setup.opaque?.styled?.size) {
+    const commands = setup.opaque.commands;
+    const replacement = setup.opaque.styled.get(field[2]!);
+    const defined = latexPreambleDefinedNames(setup.math.packages.preamble);
+    const builtin = (name: string) => !commands.has(name) && !defined.has(name);
+    if (replacement && builtin(field[1]!)) {
+      const plain = replacement.replace(
+        /\\(tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge|bfseries|itshape|rmfamily|sffamily)(?![A-Za-z@])/gu,
+        (call, name: string) => (builtin(name) ? " " : call),
+      );
+      if (plain !== replacement && inertReplacement(plain, setup, commands)) return false;
+    }
+  }
+  return calledNames(source).some((name) => mayCallAny(name) || leaky.has(name!));
 }
 
 /**
@@ -7496,6 +8427,7 @@ function unaccountedSource(
   raw: string,
   node: JSONContent,
   proved: (name: string, at: number, literal?: string) => boolean,
+  forwardsHeading: (name: string, short?: boolean) => boolean,
 ): string {
   // Formulas are drawn by the math reader with the document's macros, and kept as written.
   let masked = callMask(raw).replace(MATH_TEXT, (math, environment?: string) => {
@@ -7515,6 +8447,19 @@ function unaccountedSource(
     const attrs = item.attrs ?? {};
     const name = String(attrs.name ?? "");
     const itemRaw = String(attrs.raw ?? "");
+    if (
+      item.type === "heading" &&
+      typeof attrs.latexCommand === "string" &&
+      forwardsHeading(
+        attrs.latexCommand,
+        !!latexHeadingSource(String(attrs.latexSource ?? ""))?.shortTitle,
+      )
+    ) {
+      blank(
+        "\\" + attrs.latexCommand,
+        (at) => !/[A-Za-z@]/u.test(raw[at + attrs.latexCommand.length + 1] ?? ""),
+      );
+    }
     if (item.type === "latexInlineCommand" && name === LATEX_SOURCE_PIECE) return blank(itemRaw);
     if (item.type === "latexInlineCommand" && name === "proseMacro") {
       const call = LATEX_CONTROL_WORD.exec(itemRaw)?.[1] ?? "";
@@ -7568,13 +8513,20 @@ function readsUnprovedName(raw: string, node: JSONContent | null, block: number 
       !/[\\{}#$%&^_~\r\n]/u.test(literal)
     );
   };
-  const masked = node ? unaccountedSource(raw, node, proved) : callMask(raw);
+  const masked = node ? unaccountedSource(raw, node, proved, names.forwardsHeading) : callMask(raw);
   // A name only ever created by the document has no built-in meaning for a reader to assume.
   // A reader draws a name from its built-in reading or from the document's lasting definition.
   const drawn = (name: string) => readerKnowsCommand(name) || names.names.has(name);
   // One definition in force is the meaning of a name it creates, or of a command no reader
   // or kernel reads as its own; every environment has a container reader.
   const unproved = namedCalls(masked, drawn).filter((call) => {
+    if (
+      call.environment &&
+      call.name === "figure" &&
+      (node?.attrs?.kind === "figure" || node?.attrs?.sourceMeta?.pairedImages) &&
+      names.forwardsFigure()
+    )
+      return false;
     const found = meaning(call.name, call.at);
     return (
       found.kind === "unknown" ||
@@ -7776,6 +8728,23 @@ export function projectLatexVisualDocument(
   }
 }
 
+/** A restored ScientTeX tree owns only parsed blocks. Rebuild the setup
+ * from the current inputs, including Maps, Sets and fragment semantics. */
+export function bindCompiledLatexBlocks(
+  source: string,
+  root: string,
+  blocks: LatexVisualSourceBlock[],
+): LatexVisualDocument {
+  const setup = visualSetup(root);
+  return documentFromBlocks(
+    source,
+    root === source && !latexDocumentBoundary(source)
+      ? { ...setup, standaloneFragment: true }
+      : setup,
+    blocks,
+  );
+}
+
 function projectWithSettings(
   source: string,
   depth: number,
@@ -7838,7 +8807,7 @@ function projectWithSetup(
       };
   }
   const bodyFrom = boundary?.bodyFrom ?? 0;
-  const body = source.slice(bodyFrom, boundary?.bodyTo);
+  let body = source.slice(bodyFrom, boundary?.bodyTo);
   const blocks: LatexVisualSourceBlock[] = [];
   const manualContents: { from: number; level: number; number: string; title: string }[] = [];
   // The meanings of the document's own names by place, when they were read from this body.
@@ -7850,7 +8819,10 @@ function projectWithSetup(
   const preamble = setup.standaloneFragment ? "" : setup.math.packages.preamble;
   const unread = depth === 0 ? latexUnreadEffects(preamble, body) : null;
   let dynamicSyntax =
-    !!unread?.preamble || /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom)));
+    !!unread?.preamble ||
+    (bodyFrom > 0 &&
+      /\\catcode\b/u.test(withoutVisualComments(source.slice(0, bodyFrom))) &&
+      maskLatexSource(source.slice(0, boundary?.from)) !== maskLatexSource(preamble));
   // Body definitions extend this copy; the returned setup stays the preamble's.
   let blockSetup: LatexVisualSetup = unread?.firstUse.size
     ? {
@@ -7891,7 +8863,26 @@ function projectWithSetup(
       cursor = entry.end;
       continue;
     }
-    let relativeEnd = nextBlockEnd(body, cursor, setup, blockNames);
+    let conditional =
+      depth === 0 &&
+      !dynamicSyntax &&
+      boundary?.bodyTo === source.length &&
+      body.startsWith("\\if", cursor)
+        ? isolatedConditionalEnd(body.slice(cursor), blockNames)
+        : null;
+    if (conditional !== null) {
+      // The skipped branch left the original scanner at the wrong brace
+      // depth. Resume at depth zero and bound even a paragraph that runs
+      // directly into the terminator. Comments and literals cannot end it.
+      const start = cursor + conditional;
+      const opener = "\\begin{document}";
+      const suffix = opener + body.slice(start);
+      const end = latexDocumentBoundary(suffix)?.bodyTo;
+      if (end === undefined || end === suffix.length) conditional = null;
+      else body = body.slice(0, start + end - opener.length);
+    }
+    let relativeEnd =
+      conditional === null ? nextBlockEnd(body, cursor, setup, blockNames) : cursor + conditional;
     // A run of definitions holds together even where one of its lines, such as `\clearpage`,
     // would end a block.
     if (
@@ -8022,7 +9013,20 @@ function projectWithSetup(
     }
     // Code settings in the body count for this block's code up to its end.
     const atPlace = <T>(read: () => T) => withLatexLiteralPlace(source, to, read);
-    let classified = dynamicSyntax ? null : atPlace(() => classifyBlock(raw, depth, blockSetup));
+    let classified =
+      dynamicSyntax || conditional !== null
+        ? null
+        : atPlace(() => classifyBlock(raw, depth, blockSetup));
+    if (
+      classified?.type === "latexDisplayMath" &&
+      unsupportedMathOption(raw, blockSetup.math.macros)
+    )
+      classified = {
+        ...classified,
+        attrs: { ...classified.attrs, locked: true, lockedSource: raw },
+      };
+    if (classified?.type === "latexDisplayMath" && containsMathDrawing(raw, blockSetup))
+      classified = { type: "paragraph", content: [sourcePieceNode(raw, "", "", [])] };
     // A use of a body definition stays only inside an exact source piece; a name the
     // document overrides only there or drawn by its own definition, never by a built-in reader.
     let opaqueUse =
@@ -8061,6 +9065,15 @@ function projectWithSetup(
     if ((preview ?? container) && readsUnprovedName(raw, preview ?? container, place)) {
       preview = container = null;
       opaqueUse = true;
+    }
+    // The grid's cell previews have their own math reader. A drawing macro
+    // there can expand to an arbitrarily wide formula. Keep the grid, wrappers
+    // and layout commands together in a single, explicitly editable source atom.
+    if ((classified ?? preview)?.attrs?.kind === "table" && containsMathDrawing(raw, blockSetup)) {
+      classified = {
+        type: "paragraph",
+        content: [sourcePieceNode(raw, "", "drawing-table", [])],
+      };
     }
     // A bare switch in front of content that would otherwise open as source stays a small
     // protected piece; what follows it is projected on its own.
@@ -8298,6 +9311,14 @@ function projectWithSetup(
         documentOwn?.source === source ? ownTextAt(from) : ownText(setup, source),
       ),
     );
+  return documentFromBlocks(source, setup, blocks);
+}
+
+function documentFromBlocks(
+  source: string,
+  setup: LatexVisualSetup,
+  blocks: LatexVisualSourceBlock[],
+): LatexVisualDocument {
   return {
     source,
     setup,
@@ -8566,6 +9587,7 @@ export function latexInlineCommandSource(
     if (/^\\([A-Za-z]+)/u.exec(unprotected)?.[1] === name)
       return protection[0] + latexInlineCommandSource(name, argument, linkText, unprotected);
   }
+  if (name === "spacedBreak" && /^\\\\\[\s*\d+(?:\.\d+)?\s*pt\s*\]\s*$/u.test(raw)) return raw;
   if (name === "columnbreak")
     return /^\\columnbreak\b(?:[\t ]*\[4\])?\s*$/u.test(raw) ? raw : "\\columnbreak";
   // The field writes `raw` where it knows the context; here a delimiter never changes.
@@ -9777,6 +10799,7 @@ function patchFigurePreviewFields(
   original: NonNullable<JSONContent["attrs"]>,
 ): string | null | undefined {
   const meta = original.sourceMeta;
+  if (meta.centered && node.attrs?.figureAlignment !== original.figureAlignment) return null;
   const locked = meta.captionLocked === true;
   const removeCaption = node.attrs?.captionRemoved === true;
   // A read-only caption holds a comment that a rebuilt figure would move.
@@ -10027,10 +11050,14 @@ function spliceFigureAppearance(
 
 function serializeFigurePreview(node: JSONContent): string | null {
   const raw = node.attrs?.raw;
-  const original = typeof raw === "string" ? parseFigurePreview(raw) : null;
+  const alias: ImageAlias | undefined = node.attrs?.sourceMeta?.imageAlias;
+  const original = typeof raw === "string" ? parseFigurePreview(raw, undefined, alias) : null;
+  // An image macro owns its formatting. Only splice verified fields into its original call.
+  if (alias && !original?.attrs?.sourceMeta?.imageAlias) return null;
   if (original?.attrs?.editable && original.attrs.sourceMeta) {
     const fields = patchFigurePreviewFields(node, raw, original.attrs);
     if (fields !== undefined) return fields;
+    if (alias) return null;
     const spliced = spliceFigureAppearance(node, raw, original.attrs);
     if (spliced !== undefined) return spliced;
   }
@@ -10788,7 +11815,24 @@ function retainedSource(value: JSONContent): unknown {
   ];
 }
 
+// Source maps create a fresh node for every grapheme. Reuse the same
+// comparison for plain ASCII without retaining document text or formatting.
+const asciiSignatures: string[] = [];
 export function latexVisualNodeSignature(node: JSONContent): string {
+  if (
+    node.type === "text" &&
+    node.text?.length === 1 &&
+    !node.attrs &&
+    !node.marks?.length &&
+    !node.content?.length
+  ) {
+    const code = node.text.charCodeAt(0);
+    if (code < 128)
+      return (asciiSignatures[code] ??= JSON.stringify([
+        comparableNode(node),
+        retainedSource(node),
+      ]));
+  }
   const cached = nodeSignatures.get(node);
   if (cached !== undefined) return cached;
   const signature = JSON.stringify([comparableNode(node), retainedSource(node)]);
@@ -11695,8 +12739,14 @@ export function latexVisualInlineSourceRange(
   from: number,
   to: number,
 ) {
-  if (!["paragraph", "heading"].includes(block.node.type ?? "") || from < 0 || to < from)
-    return null;
+  if (from < 0 || to < from) return null;
+  return latexVisualInlineSourceMapper(block)?.(from, to) ?? null;
+}
+
+/** Bind a single immutable paragraph to its spelling once per indexing pass.
+ * Do not carry this function across revisions, even when the text looks the same. */
+export function latexVisualInlineSourceMapper(block: LatexVisualSourceBlock) {
+  if (!["paragraph", "heading"].includes(block.node.type ?? "")) return null;
   const heading = block.node.type === "heading" ? latexHeadingSource(block.source) : null;
   const trimmed = trimSourceRange(block.source, 0, block.source.length);
   const prefix =
@@ -11722,15 +12772,22 @@ export function latexVisualInlineSourceRange(
       ? match(0, block.source.length)
       : null) ?? match(start, end);
   if (!units) return null;
-  let position = 0;
-  const selected = units.filter((unit) => {
-    const start = position;
-    position += unit.node.type === "text" ? (unit.node.text?.length ?? 0) : 1;
-    return from === to ? start <= from && position > from : position > from && start < to;
-  });
-  return selected.length
-    ? { from: block.from + selected[0]!.from, to: block.from + selected.at(-1)!.to }
-    : null;
+  const matched = units;
+  return (from: number, to: number) => {
+    if (from < 0 || to < from) return null;
+    let position = 0;
+    let first: InlineSourceUnit | undefined;
+    let last: InlineSourceUnit | undefined;
+    for (const unit of matched) {
+      const start = position;
+      position += unit.node.type === "text" ? (unit.node.text?.length ?? 0) : 1;
+      if (position <= from) continue;
+      if (from === to ? start > from : start >= to) break;
+      first ??= unit;
+      last = unit;
+    }
+    return first && last ? { from: block.from + first.from, to: block.from + last.to } : null;
+  };
 }
 
 /** Map model positions through authored containers, rather than matching repeated text. */
@@ -11816,6 +12873,20 @@ export function latexVisualNodeSourceRange(
   }
   if (block.node.type !== "latexScientific") return null;
   const kind = block.node.attrs?.layout?.kind;
+  if (kind === "macroLayout") {
+    const template = readMacroLayout(block.source, setup);
+    if (!template || template.fields.length !== children.length) return null;
+    let at = 1;
+    for (const [index, child] of children.entries()) {
+      const end = at + size(child);
+      if (from < end && to > at) {
+        const { range } = template.fields[index]!;
+        return mapBody(range.from, range.to, child.content ?? [], at + 1);
+      }
+      at = end;
+    }
+    return null;
+  }
   if (kind === "sourceColumns") return mapBody(0, block.source.length, children, 1);
   const scientific = !kind ? scientificSourceRanges(block.source, setup) : null;
   const content = ["contentGroup", "fullWidthTitle", "macroHeading", "contentFloat"].includes(
@@ -11948,8 +13019,13 @@ function exactlyJoinedParagraphs(
 ): string | null {
   const units = (nodes: readonly JSONContent[]) =>
     inlineEditorUnits(nodes).map(latexVisualNodeSignature).join("\u0000");
-  if (units(blocks.flatMap((block) => block.node.content ?? [])) !== units(next.content ?? []))
-    return null;
+  const left = blocks.flatMap((block) => block.node.content ?? []);
+  const right = next.content ?? [];
+  // Plain joins have no mark boundaries. Avoid serializing every grapheme twice.
+  const plain = (node: JSONContent) => node.type === "text" && !node.marks?.length;
+  if (left.every(plain) && right.every(plain)) {
+    if (left.map((n) => n.text).join("") !== right.map((n) => n.text).join("")) return null;
+  } else if (units(left) !== units(right)) return null;
   const reads = (node: JSONContent | null) =>
     roundTripSignature({ type: "paragraph", content: node?.content ?? [] });
   for (const keep of [
@@ -12398,9 +13474,9 @@ function serializeLosslessList(
       const unchanged =
         block &&
         latexVisualNodeSignature(accepted ?? block.node) === latexVisualNodeSignature(child);
-      // Text typed on an exam item's empty first line goes on a line of its own.
+      // Text typed on an item's empty first line goes on a line of its own.
       const lead =
-        block?.id === EXAM_ITEM_LEAD.id && !unchanged ? serializeLatexVisualBlock(child) : null;
+        block?.id === ITEM_LEAD.id && !unchanged ? serializeLatexVisualBlock(child) : null;
       const value =
         lead !== null
           ? `${lead}${eol}`
@@ -12851,6 +13927,40 @@ function minimallyPatchedBlock(
     return null;
   const heading = next.type === "heading" ? latexHeadingSource(block.source) : null;
   if (next.type === "heading") {
+    // A single paste can change both prose and a formula inside the printed
+    // branch of a PDF title. Patch those two spans separately so the gap
+    // (including the wrapper and bookmark) never needs to be serialized.
+    const parts = block.node.content;
+    if (
+      parts &&
+      parts.length === next.content?.length &&
+      block.source.includes("\\texorpdfstring{") &&
+      !latexProseEdit(next)
+    ) {
+      const changed = parts.filter(
+        (part, i) => latexVisualNodeSignature(part) !== latexVisualNodeSignature(next.content![i]!),
+      );
+      const formula = changed.find(
+        (part) =>
+          part.type === "latexInlineMath" &&
+          part.marks?.some((mark) => mark.attrs?.command === "texorpdfstring"),
+      );
+      if (formula && changed.length === 2 && changed.some((part) => part.type === "text")) {
+        const middle = {
+          ...block.node,
+          content: parts.map((part, i) => (part === formula ? next.content![i]! : part)),
+        };
+        const updated = minimallyPatchedBlock(block, middle, preserveIslands, onCommandPart);
+        return updated === null
+          ? null
+          : minimallyPatchedBlock(
+              { ...block, source: updated, node: middle },
+              next,
+              preserveIslands,
+              onCommandPart,
+            );
+      }
+    }
     // A level, star or label change patches only those bytes; the title,
     // short title and the separator before a label keep their spelling.
     const command = LATEX_HEADING_STYLES.find(
@@ -13327,6 +14437,12 @@ function patchScientificStructure(
     return environment === "abstract" && !title && next.attrs?.titleRemoved !== true
       ? block.source.slice(0, ranges.from) + changedBody + block.source.slice(ranges.to)
       : null;
+  if (
+    ranges.titleRange &&
+    protectedStatementTitle(ranges.titleRange.source) &&
+    (title !== (ranges.title?.display ?? "") || next.attrs?.titleRemoved === true)
+  )
+    return null;
   const head = block.source.slice(0, ranges.from);
   const patches = [{ from: 7, to: 7 + ranges.environment.length, value: environment }];
   if (
@@ -13530,6 +14646,21 @@ function projectLocalSourceEdit(
     for (let suffix = 1; occupiedIds.has(id); suffix++)
       id = `${candidate}:edit:${from}:${index}:${suffix}`;
     occupiedIds.add(id);
+    // Re-reading the two neighbours verifies paragraph boundaries. Preserve their
+    // node identity only when the parser agrees including source-owned metadata.
+    const range = ranges[index]!;
+    if (
+      retained &&
+      id === prior.id &&
+      prior.node === live &&
+      !prior.sourceNode &&
+      range.source === prior.source &&
+      JSON.stringify(prior.node) ===
+        JSON.stringify({ ...block.node, attrs: { ...block.node.attrs, sourceId: id } })
+    ) {
+      const start = from + range.from;
+      return start === prior.from ? prior : { ...prior, from: start, to: from + range.to };
+    }
     if (live.attrs?.sourceId !== id)
       reboundNodes[first + index] = { ...live, attrs: { ...live.attrs, sourceId: id } };
     return {
@@ -13679,9 +14810,23 @@ const extendedSetups = new WeakMap<LatexVisualSetup, Map<string, LatexVisualSetu
 
 /** The setup each block was read with: the preamble's, extended by earlier body definitions. */
 function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisualSetup)[] {
+  const context =
+    definitionContexts.get(projection) ??
+    (projection.setup &&
+    !projection.generated &&
+    !projection.setup.standaloneFragment &&
+    !projection.setup.opaque &&
+    liveEnabled() &&
+    projection.blocks.some((b) => isLatexBodyDefinition(b.node))
+      ? definitionContext(projection, projection.setup)
+      : null);
+  if (context?.readings) {
+    traceLive("definition-readings-hit", [context.readings.length]);
+    return context.readings;
+  }
   let setup: LatexVisualSetup | null = null;
   let current = () => (setup ??= projection.setup ?? visualSetup(projection.source));
-  return projection.blocks.map((block) => {
+  const readings = projection.blocks.map((block) => {
     const read = current;
     if (isLatexBodyDefinition(block.node)) {
       const before = current;
@@ -13689,6 +14834,16 @@ function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisual
       current = () => {
         if (extended) return extended;
         const base = before();
+        if (context) {
+          const place = projection.generated
+            ? null
+            : {
+                names: context.names,
+                at: block.from - context.bodyFrom,
+              };
+          extended = bodyDefinitionSpan(block.source, 0, base, place)?.setup ?? base;
+          return extended;
+        }
         const known = extendedSetups.get(base) ?? new Map<string, LatexVisualSetup>();
         extendedSetups.set(base, known);
         const key = `${block.from}\u0000${block.source}`;
@@ -13711,6 +14866,8 @@ function blockReadingSetups(projection: LatexVisualDocument): (() => LatexVisual
     }
     return read;
   });
+  if (context) context.readings = readings;
+  return readings;
 }
 
 const atomOffsetCache = new Map<string, readonly number[] | null>();
@@ -13719,7 +14876,12 @@ const atomOffsetCache = new Map<string, readonly number[] | null>();
  * Where the source holds these bytes as a whole token: never as the start of a longer
  * control word, nor after a backslash that makes them part of another (`\\data`).
  */
-function atomPlaces(masked: string, raw: string): number[] {
+function atomPlaces(source: string, masked: string, raw: string): number[] {
+  // An atom can contain its own comments or literal text. Match the
+  // physical bytes, then check visibility with the same mask on both.
+  if (!raw) return [];
+  const visible = maskLatexSource(raw, { literals: true });
+  if (!visible.trim()) return [];
   const word = /\\[A-Za-z]+$/u.test(raw);
   const escaped = (at: number) => {
     let slashes = 0;
@@ -13727,8 +14889,9 @@ function atomPlaces(masked: string, raw: string): number[] {
     return slashes % 2 === 1;
   };
   const found: number[] = [];
-  for (let at = masked.indexOf(raw); at >= 0; at = masked.indexOf(raw, at + 1))
+  for (let at = source.indexOf(raw); at >= 0; at = source.indexOf(raw, at + 1))
     if (
+      masked.startsWith(visible, at) &&
       (!word || !/[A-Za-z]/u.test(masked[at + raw.length] ?? "")) &&
       !(raw.startsWith("\\") && escaped(at))
     )
@@ -13751,7 +14914,7 @@ function lockedAtomOffsets(
   if (raws.some((raw) => !raw)) return null;
   const masked = maskLatexSource(source, { literals: true });
   const places = new Map<string, number[]>();
-  for (const raw of new Set(raws)) places.set(raw, atomPlaces(masked, raw));
+  for (const raw of new Set(raws)) places.set(raw, atomPlaces(source, masked, raw));
   const counts = new Map<string, number>();
   for (const raw of raws) counts.set(raw, (counts.get(raw) ?? 0) + 1);
   const offsets = () => {
@@ -13870,7 +15033,7 @@ function blockCopySpans(
   }
   const spans: LatexLockedSpan[] = [];
   for (const [raw, equal] of atoms) {
-    const places = raw ? atomPlaces(masked, raw) : [];
+    const places = atomPlaces(block.source, masked, raw);
     if (places.length < equal.length) return null;
     for (const at of places) spans.push(lockedSpan(equal[0]!, block.from + at));
   }
@@ -13945,8 +15108,11 @@ function splitAroundLockedCaptions(
   projection: LatexVisualDocument,
   patches: readonly DocumentSourcePatch[],
 ): readonly DocumentSourcePatch[] {
-  if (patches.every((patch) => patch.start === patch.end || !patch.replacement)) return patches;
-  const captions = projection.blocks.flatMap(lockedCaptionSpans);
+  // Only a replacement containing an entire caption can be split below.
+  // The independent lock check still protects edits touching part of one.
+  const captions = projection.blocks.flatMap((block) =>
+    patches.some((p) => p.start < block.to && p.end > block.from) ? lockedCaptionSpans(block) : [],
+  );
   if (!captions.length) return patches;
   const source = projection.source;
   const split = patches.flatMap((patch): DocumentSourcePatch[] => {
@@ -14074,6 +15240,97 @@ function sourceEditLocks(projection: LatexVisualDocument, source: string): Latex
   ];
 }
 
+// Evidence about one immutable reading, never about a source string or a
+// block ID alone. A worker delta preserves the untouched content references.
+// A full transfer must establish these facts again.
+const plainReadings = new WeakMap<LatexVisualDocument, boolean>();
+
+function plainParagraph(node: JSONContent) {
+  return (
+    node.type === "paragraph" &&
+    !node.attrs?.lockedSource &&
+    !!node.content?.length &&
+    node.content.every(
+      (part) =>
+        (part.type === "text" || part.type === "latexInlineMath") &&
+        !part.marks?.length &&
+        !part.content?.length &&
+        !guardedAtom(part),
+    )
+  );
+}
+
+function plainBlock(block: LatexVisualSourceBlock) {
+  return (
+    block.editable &&
+    plainParagraph(block.node) &&
+    (!block.sourceNode || plainParagraph(block.sourceNode))
+  );
+}
+
+// A positive result proves there is no emptied paragraph to normalize,
+// no body definition, no locked atom and no caption anywhere in this base.
+// Still run the ordinary writer, scope, label and command-boundary checks.
+// Only the writer can determine the changed block or approve a source patch.
+function plainReading(
+  before: LatexVisualDocument,
+  content: JSONContent,
+  context: NonNullable<Parameters<typeof planLatexVisualDocumentChange>[4]>,
+) {
+  const { source, blocks } = before;
+  const { rootSource: root, origins } = context;
+  if (
+    !context.localRoot ||
+    !root ||
+    context.setupSource !== source ||
+    !root.startsWith(source) ||
+    !/^[\r\n]*$/u.test(root.slice(source.length)) ||
+    before.generated ||
+    before.setup?.standaloneFragment ||
+    before.setup?.opaque
+  )
+    return "unverified owner, setup or assembly";
+  const next = content.content;
+  // MathLive supplies an empty list proof even outside a list.
+  if (
+    context.pasted ||
+    context.read ||
+    context.items?.removed.length ||
+    context.items?.edited.size ||
+    !next?.length ||
+    next.length !== blocks.length ||
+    (origins &&
+      (origins.at.length !== blocks.length ||
+        origins.inner.length !== blocks.length ||
+        origins.place.length !== blocks.length))
+  )
+    return "structure or transaction";
+  // The submitted JSON and parsed block nodes may differ after adoption.
+  // Reuse submitted nodes only when that exact array was checked.
+  const submitted = plainReadings.get(before);
+  const warm = submitted !== undefined;
+  if (
+    !warm &&
+    /\\(?:[egx]?def|(?:re)?newcommand|providecommand|let|input|include|global|csname|catcode|[a-zA-Z@]*(?:counter|ref|cite|label))/iu.test(
+      source,
+    )
+  )
+    return "scope, binding, counter or reference";
+  let checked = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!;
+    if (origins?.inner[i] != null || (origins && origins.place[i] !== i))
+      return "changed correspondence";
+    if (!warm && !plainBlock(block)) return "nonliteral or protected block";
+    if (next[i] !== block.node && !(submitted && next[i] === before.content.content?.[i])) {
+      if (!plainParagraph(next[i]!)) return "empty or structured paragraph";
+      checked++;
+    }
+  }
+  context.onCompile?.("validation", blocks.length, warm ? 0 : blocks.length, checked);
+  return warm ? "retained" : "checked";
+}
+
 export function applyLatexVisualDocumentChange(
   source: string,
   projection: LatexVisualDocument,
@@ -14081,38 +15338,99 @@ export function applyLatexVisualDocumentChange(
   context?: Parameters<typeof planLatexVisualDocumentChange>[4],
 ): LatexVisualDocumentChange | null {
   // A list item's body, read its own way, always has its first slot.
-  const emptied = latexWithoutEmptiedParagraphs(
-    nextContent,
-    projection.content,
-    !!context?.read,
-    context?.origins ?? null,
-  );
-  nextContent = emptied.content;
-  if (context?.origins) context = { ...context, origins: emptied.origins };
+  const live = import.meta.env.DEV && context && (context.liveDefinitions ?? liveEnabled());
+  // A stable reading may prove plain prose, independently of the live
+  // experiment's definition cache and empty-paragraph normalization.
+  const checkPlain = live || (import.meta.env.DEV && context?.stableLocalBase);
+  const reason =
+    checkPlain && context && source === projection.source
+      ? plainReading(projection, nextContent, context)
+      : null;
+  const plain = reason === "checked" || reason === "retained";
+  if (reason) context?.onCompile?.(reason);
+  if (!plain) {
+    const emptied = latexWithoutEmptiedParagraphs(
+      nextContent,
+      projection.content,
+      !!context?.read,
+      context?.origins ?? null,
+    );
+    nextContent = emptied.content;
+    if (context?.origins) context = { ...context, origins: emptied.origins };
+  }
   const declarations = context?.setupSource ?? context?.rootSource;
   const setup = declarations
     ? visualSetup(declarations)
     : (projection.setup ?? visualSetup(source));
+  const scoped =
+    source === projection.source &&
+    setup === projection.setup &&
+    !projection.generated &&
+    !setup.standaloneFragment &&
+    !setup.opaque &&
+    (context?.liveDefinitions ?? liveEnabled())
+      ? definitionContext(projection, setup)
+      : null;
+  const read = (run: (boundary: DocumentBoundary) => LatexVisualDocumentChange | null) =>
+    scoped
+      ? withLatexDocumentDefinitions(
+          scoped.own.definitions,
+          () => run(latexDocumentBoundary(source)),
+          scoped.names,
+        )
+      : withDocumentDefinitions(source, setup, run);
   // Inline readers do not carry the document setup: the deck and code settings are set for this run.
-  return withLatexBeamerSetup(setup.beamer, () =>
-    withDocumentDefinitions(source, setup, (boundary) =>
+  const result = withLatexBeamerSetup(setup.beamer, () =>
+    read((boundary) =>
       withLatexLiteralSettings(
         setup.math.packages.preamble,
         literalSettingsBody(source, declarations ?? source),
         () => {
+          const start = context?.onCompile ? performance.now() : 0;
+          let single = -1;
           const change = planLatexVisualDocumentChange(
             source,
             projection,
             nextContent,
             boundary,
             context,
+            (index) => {
+              single = index;
+            },
           );
+          context?.onCompile?.("plan", performance.now() - start, !!change);
           if (!change) return null;
+          if (
+            plain &&
+            single >= 0 &&
+            !change.edit.root &&
+            !change.edit.physical &&
+            change.edit.patches.length === 1 &&
+            change.projection.blocks.length === projection.blocks.length &&
+            plainBlock(change.projection.blocks[single]!)
+          ) {
+            const patch = change.edit.patches[0]!;
+            const block = projection.blocks[single]!;
+            if (
+              patch.start >= block.from &&
+              patch.end <= block.to &&
+              patch.expected !== undefined &&
+              /^[\p{L}\p{M}\d .,!?]*$/u.test(patch.expected) &&
+              /^[\p{L}\p{M}\d .,!?]*$/u.test(patch.replacement)
+            ) {
+              plainReadings.set(
+                change.projection,
+                change.projection.content.content === nextContent.content,
+              );
+              context?.onCompile?.("carry", single);
+            }
+          }
           const patches =
-            change.edit.source === projection.source
+            !plain && change.edit.source === projection.source
               ? splitAroundLockedCaptions(projection, change.edit.patches)
               : change.edit.patches;
           if (
+            !plain &&
             !keepsLockedSpans(lockedSourceSpans(projection), patches, source, change.source, true)
           )
             return null;
@@ -14138,6 +15456,8 @@ export function applyLatexVisualDocumentChange(
       ),
     ),
   );
+  if (scoped && result) carryDefinitionContext(projection, result, scoped);
+  return result;
 }
 
 /**
@@ -14205,6 +15525,11 @@ function planLatexVisualDocumentChange(
     setupSource?: string | null;
     allowRootUpdates?: boolean;
     onMissingRequirement?: (message: string) => void;
+    localRoot?: boolean;
+    stableLocalBase?: boolean;
+    onCompile?: (...detail: (string | number | boolean)[]) => void;
+    /** Dedicated workers cannot read the renderer's opt-in setting. */
+    liveDefinitions?: boolean;
     /** A paste or drop: the locked pieces it brings may be new here. */
     pasted?: boolean;
     items?: LatexItemProof;
@@ -14215,6 +15540,7 @@ function planLatexVisualDocumentChange(
     /** What follows this container's source in its file. */
     after?: string;
   },
+  singleBlock?: (index: number) => void,
 ): LatexVisualDocumentChange | null {
   if (projection.source !== source) return null;
   // Reopening the entire document must read the new offsets. A nested fragment still
@@ -15033,6 +16359,8 @@ function planLatexVisualDocumentChange(
       !isLatexBodyDefinition(parsed.blocks[0]!.node) &&
       roundTripSignature(parsed.blocks[0]!.node) === roundTripSignature(newChanged[0]!)
     ) {
+      singleBlock?.(prefix);
+      context?.onCompile?.("single", prefix);
       const parsedBlock = parsed.blocks[0]!;
       const live = adoptLatexNode(newChanged[0]!, parsedBlock.node, false);
       const blocks = replaceBlock({
@@ -15080,6 +16408,7 @@ function planLatexVisualDocumentChange(
       edit.patches,
       setupSource ?? setup,
     );
+    context?.onCompile?.(local ? "window" : "reopen", prefix);
     if (local)
       return {
         source: changedSource,

@@ -7,7 +7,8 @@ import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { chromium, type CDPSession, type Page } from "playwright";
+import * as NodeModule from "node:module";
+import { chromium, _electron, type CDPSession, type Page } from "playwright";
 
 const web = NodePath.resolve(import.meta.dirname, "..");
 const argv = process.argv.slice(2);
@@ -26,8 +27,13 @@ const shots = option("shots");
 
 if (!flag("skip-build")) {
   const result = NodeChildProcess.spawnSync(
-    NodePath.join(web, "../../node_modules/.bin/vp"),
-    ["build", "--config", "latexVisualBenchmark.config.ts"],
+    process.execPath,
+    [
+      NodePath.join(web, "../../node_modules/vite-plus/bin/vp"),
+      "build",
+      "--config",
+      "latexVisualBenchmark.config.ts",
+    ],
     {
       cwd: web,
       env: { ...process.env, SCIENT_LATEX_BENCHMARK_OUT: out },
@@ -74,7 +80,7 @@ function instrument() {
     events: { name: string; start: number; duration: number; interaction: number }[];
     scrolls: { t: number; kind: string; delta: number; caret: boolean; stack: string }[];
     harness: boolean;
-    keyFrames: { t: number; ms: number }[];
+    keyFrames: { t: number; first: number; ms: number }[];
   };
   const bench: Bench = { loaf: [], events: [], scrolls: [], harness: false, keyFrames: [] };
   Object.assign(window, { __bench: bench });
@@ -84,9 +90,10 @@ function instrument() {
     "keydown",
     () => {
       const t = performance.now();
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => bench.keyFrames.push({ t, ms: performance.now() - t })),
-      );
+      requestAnimationFrame(() => {
+        const first = performance.now() - t;
+        requestAnimationFrame(() => bench.keyFrames.push({ t, first, ms: performance.now() - t }));
+      });
     },
     { capture: true },
   );
@@ -173,13 +180,33 @@ function instrument() {
 /** Page-side readiness of what the reader can see now. Cheap: it inspects only
  * the top-level blocks that intersect the viewport, found by binary search. */
 function visibleState() {
-  const editor = (
-    window as unknown as { latexBenchmark: { editor(): any; settled(): boolean } }
-  ).latexBenchmark.editor();
+  const bench = (
+    window as unknown as {
+      latexBenchmark: {
+        editor(): import("@tiptap/core").Editor | null;
+        settled(): boolean;
+        opened: { at: number; outcome: string } | null;
+      };
+    }
+  ).latexBenchmark;
+  const editor = bench.editor();
   const scroll = editor?.view.dom.closest(".scient-latex-visual-scroll") as HTMLElement | null;
-  if (!editor || !scroll) return { exists: false, ready: false, editable: false, paged: false };
+  const opening = !!editor?.view.dom.closest("[data-latex-staging], [inert]");
+  // Reading geometry here would force layout of each growing, concealed slice.
+  if (!editor || !scroll || opening)
+    return {
+      exists: !!editor,
+      opening,
+      ready: false,
+      editable: false,
+      paged: !!editor?.view.dom.closest("[data-paged]"),
+      failure:
+        bench.opened?.outcome === "open-error" || bench.opened?.outcome === "unavailable"
+          ? bench.opened.outcome
+          : null,
+    };
   const box = scroll.getBoundingClientRect();
-  const blocks = [...(editor.view.dom as HTMLElement).children] as HTMLElement[];
+  const blocks = editor.view.dom.children;
   let low = 0;
   let high = scroll.scrollTop === 0 ? 0 : blocks.length - 1;
   while (low < high) {
@@ -191,7 +218,8 @@ function visibleState() {
   for (let index = low; index < blocks.length; index++) {
     const rect = blocks[index]!.getBoundingClientRect();
     if (rect.top >= box.bottom) break;
-    if (rect.height > 0) visible.push(blocks[index]!);
+    const block = blocks[index];
+    if (rect.height > 0 && block instanceof HTMLElement) visible.push(block);
   }
   const within = (element: Element) => {
     const rect = element.getBoundingClientRect();
@@ -219,7 +247,6 @@ function visibleState() {
   }
   const busy = [...scroll.querySelectorAll("[aria-busy='true']")].filter(within).length;
   const text = visible.some((block) => (block.textContent ?? "").trim().length > 0);
-  const opening = editor.view.dom.dataset.latexOpening === "true";
   const loading = editor.view.dom.dataset.latexLoading === "true";
   return {
     exists: true,
@@ -229,9 +256,8 @@ function visibleState() {
     paged: !!editor.view.dom.closest("[data-paged]"),
     editable: editor.view.editable && !loading && !opening,
     loading,
-    planSettled: (
-      window as unknown as { latexBenchmark: { settled(): boolean } }
-    ).latexBenchmark.settled(),
+    planSettled: bench.settled(),
+    opened: bench.opened,
     closed,
     busy,
     hidden,
@@ -289,81 +315,73 @@ async function open(page: Page, source: string, key: string, settle = true) {
   let firstReadable = NaN;
   let editable = NaN;
   let pagedReady = NaN;
+  let failure: string | null = null;
+  let formulasReady = NaN;
+  let fullyReady = NaN;
+  let settled = NaN;
+  // The editor's own opening receipt follows all preview, font and pagination
+  // checks. Independently verify the whole paper once revealed, before waiting
+  // for long frames to stop. Never include the idle observation in readiness.
+  const complete = (state: Awaited<ReturnType<typeof visibleState>>) =>
+    state.ready &&
+    state.editable &&
+    state.paged &&
+    state.planSettled &&
+    !state.loading &&
+    (state.opened?.outcome === "editable" || state.opened?.outcome === "source-only-content");
+  const inspectPaper = () =>
+    page.evaluate(() => {
+      const root = document.querySelector(".scient-latex-visual-document.ProseMirror");
+      if (!root || root.closest("[data-latex-staging], [inert]")) return null;
+      for (const preview of root.querySelectorAll(".scient-latex-math-preview")) {
+        if (
+          !preview.hasAttribute("data-math-preview-ready") &&
+          !preview.shadowRoot?.querySelector("[data-math-preview-content][data-math-preview-ready]")
+        )
+          return null;
+      }
+      return performance.now();
+    });
   for (;;) {
     const state = await page.evaluate(visibleState);
-    const now = await page.evaluate(() => performance.now());
-    progress(now - t0, state);
-    if (state.ready && Number.isNaN(firstReadable)) firstReadable = now - t0;
-    if (state.editable && Number.isNaN(editable)) editable = now - t0;
-    if (state.paged && Number.isNaN(pagedReady)) pagedReady = now - t0;
-    if (!Number.isNaN(editable) || now - t0 > 120_000) break;
-    await page.waitForTimeout(50);
-  }
-  // Settled: no long frame for 3 s and the whole document loaded.
-  let settled = editable;
-  if (settle)
-    for (;;) {
-      const quiet = await page.evaluate(() => {
-        const bench = (
-          window as unknown as { __bench: { loaf: { start: number; duration: number }[] } }
-        ).__bench;
-        const last = bench.loaf.at(-1);
-        return { now: performance.now(), lastEnd: last ? last.start + last.duration : 0 };
-      });
-      const state = await page.evaluate(visibleState);
-      progress(quiet.now - t0, state);
-      if (state.ready && Number.isNaN(firstReadable)) firstReadable = quiet.now - t0;
-      if (state.editable && Number.isNaN(editable)) editable = quiet.now - t0;
-      if (state.paged && Number.isNaN(pagedReady)) pagedReady = quiet.now - t0;
-      if (quiet.lastEnd > t0) settled = Math.max(settled, quiet.lastEnd - t0);
-      if (
-        quiet.now - Math.max(quiet.lastEnd, t0 + editable) > 3000 &&
-        !state.loading &&
-        state.paged &&
-        state.ready &&
-        state.editable &&
-        state.planSettled
-      ) {
-        settled = quiet.now - t0;
-        break;
-      }
-      if (quiet.now - t0 > 180_000) break;
-      await page.waitForTimeout(200);
-    }
-  // Every formula rendered (they render visible-first in a worker).
-  let formulasReady = NaN;
-  for (;;) {
-    const formulas = await page.evaluate(() => {
-      const previews = [...document.querySelectorAll(".scient-latex-math-preview")];
-      return {
-        now: performance.now(),
-        pending: previews.filter(
-          (preview) =>
-            !(preview.shadowRoot ?? preview)
-              .querySelector("[data-math-preview-content]")
-              ?.hasAttribute("data-math-preview-ready"),
-        ).length,
-      };
+    const clock = await page.evaluate(() => {
+      const bench = (
+        window as unknown as { __bench: { loaf: { start: number; duration: number }[] } }
+      ).__bench;
+      const last = bench.loaf.at(-1);
+      return { now: performance.now(), lastEnd: last ? last.start + last.duration : 0 };
     });
-    if (formulas.pending === 0) {
-      formulasReady = formulas.now - t0;
+    const elapsed = clock.now - t0;
+    progress(elapsed, state);
+    if (state.failure) {
+      failure = state.failure;
       break;
     }
-    if (formulas.now - t0 > 120_000) break;
-    await page.waitForTimeout(250);
-  }
-  // Math completion can schedule another plan after the first page receipt.
-  if (settle)
-    for (;;) {
-      const state = await page.evaluate(visibleState);
-      const now = await page.evaluate(() => performance.now());
-      if (state.planSettled) {
-        settled = now - t0;
-        break;
+    if (state.ready && Number.isNaN(firstReadable)) firstReadable = elapsed;
+    if (state.editable && Number.isNaN(editable)) editable = elapsed;
+    if (state.paged && Number.isNaN(pagedReady)) pagedReady = elapsed;
+    if (complete(state)) {
+      if (Number.isNaN(fullyReady)) {
+        const verifiedAt = await inspectPaper();
+        if (verifiedAt !== null) {
+          formulasReady = verifiedAt - t0;
+          fullyReady = state.opened!.at - t0;
+        }
       }
-      if (now - t0 > 180_000) break;
-      await page.waitForTimeout(50);
+      if (!Number.isNaN(fullyReady)) {
+        if (!settle) break;
+        if (clock.now - Math.max(clock.lastEnd, t0 + formulasReady) >= 3000) {
+          settled = elapsed;
+          break;
+        }
+      }
     }
+    if (elapsed > (Number.isNaN(fullyReady) ? 120_000 : 180_000)) {
+      failure = Number.isNaN(fullyReady) ? "readiness-timeout" : "settling-timeout";
+      break;
+    }
+    await page.waitForTimeout(Number.isNaN(fullyReady) ? 50 : 200);
+  }
   const published = await page.evaluate(
     () => (window as unknown as { latexBenchmark: { published: string } }).latexBenchmark.published,
   );
@@ -371,21 +389,148 @@ async function open(page: Page, source: string, key: string, settle = true) {
   return {
     t0,
     firstReadableMs: Math.round(firstReadable),
+    failure,
     editableMs: Math.round(editable),
     pagedReadyMs: Math.round(pagedReady),
+    editorReadyMs: Math.round(fullyReady),
     readyForInteraction:
-      finalState.ready &&
-      finalState.editable &&
-      finalState.paged &&
-      finalState.planSettled &&
-      !Number.isNaN(formulasReady) &&
-      !finalState.loading,
-    settledMs: finalState.planSettled ? Math.round(settled) : NaN,
+      !failure &&
+      complete(finalState) &&
+      !Number.isNaN(fullyReady) &&
+      (await inspectPaper()) !== null &&
+      published === source,
+    settledMs: Math.round(settled),
     formulasReadyMs: Math.round(formulasReady),
     sourceUnchanged: published === source,
     readiness: finalState,
     ...(await frames(page, t0)),
   };
+}
+
+/** Exercise a real pointer and an immediate key on the second of two identical
+ * fractions. Only the in-memory variant changes. No fixture is written back. */
+async function firstEquation(page: Page, cdp: CDPSession, source: string) {
+  const begin = "\\begin{document}";
+  const at = source.indexOf(begin);
+  if (at < 0 || source.indexOf(begin, at + begin.length) >= 0)
+    return { failure: "needs-one-document-body" };
+  const tex = "\\frac{1}{2}";
+  const pair = (second: string) => "\n\nFirst $" + tex + "$ and second $" + second + "$.\n\n";
+  const split = at + begin.length;
+  const variant = (second: string) => source.slice(0, split) + pair(second) + source.slice(split);
+  const opening = await open(page, variant(tex), "benchmark-first-equation", false);
+  if (!opening.readyForInteraction) return { failure: "opening-incomplete", opening };
+
+  const target = await page.evaluateHandle((label) => {
+    const previews = document.querySelectorAll(
+      ".scient-latex-visual-document .scient-latex-math-preview",
+    );
+    const host = [...previews].filter((element) => element.getAttribute("aria-label") === label)[1];
+    const node = host?.closest(".node-latexInlineMath");
+    if (!host || !node) return null;
+    const digit = [...(host.shadowRoot?.querySelectorAll("*") ?? [])].find(
+      (element) =>
+        !element.childElementCount &&
+        element.textContent?.trim() === "2" &&
+        element.getBoundingClientRect().width > 0,
+    );
+    if (!digit) return null;
+    const rect = digit.getBoundingClientRect();
+    const x = rect.left + rect.width * 0.8;
+    const y = rect.top + rect.height / 2;
+    if (!node.contains(document.elementFromPoint(x, y))) return null;
+    let start: number | undefined;
+    let focused: number | undefined;
+    let key: number | undefined;
+    let done: number | undefined;
+    const listener = new AbortController();
+    const options = { capture: true, once: true, signal: listener.signal };
+    document.addEventListener(
+      "keydown",
+      () => {
+        key = performance.now();
+      },
+      options,
+    );
+    document.addEventListener(
+      "pointerdown",
+      (event) => {
+        if (!event.composedPath().includes(node)) return;
+        start = performance.now();
+        const check = () => {
+          const field = node.querySelector<import("mathlive").MathfieldElement>("math-field");
+          if (
+            field?.hasFocus() &&
+            field.dataset.scientMathReady === "true" &&
+            !field.closest("[data-math-editor-staging]")
+          ) {
+            focused ??= performance.now();
+            if (
+              field.value === "\\frac{1}{27}" &&
+              field.position > 0 &&
+              field.getValue(field.position - 1, field.position, "latex") === "7"
+            ) {
+              done = performance.now();
+              return;
+            }
+          }
+          if (!listener.signal.aborted && performance.now() - start! < 8000)
+            requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      },
+      options,
+    );
+    return { x, y, stop: () => listener.abort(), read: () => ({ start, focused, key, done }) };
+  }, tex);
+  try {
+    const point = await target.evaluate((probe) => probe && { x: probe.x, y: probe.y });
+    if (!point) return { failure: "denominator-not-visible" };
+    // Send in protocol order without waiting for a focus or readiness signal.
+    const mouse = { ...point, button: "left", clickCount: 1 } as const;
+    const key = { key: "7", code: "Digit7", windowsVirtualKeyCode: 55 };
+    await Promise.all([
+      cdp.send("Input.dispatchMouseEvent", { ...mouse, type: "mousePressed", buttons: 1 }),
+      cdp.send("Input.dispatchMouseEvent", { ...mouse, type: "mouseReleased", buttons: 0 }),
+      cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyDown", text: "7" }),
+      cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" }),
+    ]);
+    const verified = await page
+      .waitForFunction(
+        (expected) =>
+          (window as unknown as { latexBenchmark: { published: string } }).latexBenchmark
+            .published === expected,
+        variant("\\frac{1}{27}"),
+        { timeout: 10000, polling: 100 },
+      )
+      .then(
+        () => true,
+        (error: Error) => {
+          if (error.name !== "TimeoutError") throw error;
+          return false;
+        },
+      );
+    if (verified)
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+      );
+    const { start, focused, key: pressed, done } = await target.evaluate((probe) => probe!.read());
+    const delta = (end?: number, from?: number) =>
+      end === undefined || from === undefined ? null : round(end - from);
+    return {
+      failure:
+        !verified || pressed === undefined || done === undefined
+          ? "unverified-input-or-source"
+          : null,
+      pointerToFocusMs: delta(focused, start),
+      pointerToCorrectFrameMs: delta(done, start),
+      keyToCorrectFrameMs: delta(done, pressed),
+      exactSource: verified,
+    };
+  } finally {
+    await target.evaluate((probe) => probe?.stop());
+    await target.dispose();
+  }
 }
 
 async function jump(page: Page, fraction: number) {
@@ -425,8 +570,7 @@ async function jump(page: Page, fraction: number) {
       }
     };
     const top0 = top();
-    let drift = 0;
-    return { t0, set, top0, anchor, drift };
+    return { t0, set, top0, anchor, height: scroll.scrollHeight };
   }, fraction);
   let ready = NaN;
   let drift = 0;
@@ -469,6 +613,11 @@ async function jump(page: Page, fraction: number) {
       } catch {}
       return {
         drift: Number.isFinite(top) && Number.isFinite(top0) ? Math.abs(top - top0) : 0,
+        scrollTop: (editor.view.dom.closest(".scient-latex-visual-scroll") as HTMLElement)
+          .scrollTop,
+        height: (editor.view.dom.closest(".scient-latex-visual-scroll") as HTMLElement)
+          .scrollHeight,
+        top,
         writes: bench.scrolls.slice(from).length,
       };
     },
@@ -477,7 +626,13 @@ async function jump(page: Page, fraction: number) {
   return {
     fraction,
     readyMs: Math.round(ready),
-    contentDriftPx: round(Math.max(drift, after.drift)),
+    contentDriftPx:
+      Number.isFinite(result.top0) && Number.isFinite(after.top)
+        ? round(Math.max(drift, after.drift))
+        : null,
+    scrollDeltaPx: round(after.scrollTop - result.set),
+    heightDeltaPx: after.height - result.height,
+    anchorLayoutDeltaPx: round(after.top - result.top0 + after.scrollTop - result.set),
     appScrollWrites: after.writes,
     ...(await frames(page, result.t0)),
   };
@@ -633,34 +788,37 @@ async function interactions(page: Page, from: number, keys: number) {
             event.interaction,
             Math.max(byInteraction.get(event.interaction) ?? 0, event.duration),
           );
+      // A hidden Electron surface may never emit Event Timing. A missing
+      // entry alone cannot prove that the interaction took less than 16 ms.
       const slow = [...byInteraction.values()];
-      // Event Timing reports only interactions of at least 16 ms: the others
-      // are known to be faster, not how much faster. A percentile among them
-      // is reported as "<16".
+      const round = (value: number) => Math.round(value * 10) / 10;
+      const observed = (
+        window as unknown as {
+          __bench: { keyFrames: { t: number; first: number; ms: number }[] };
+        }
+      ).__bench.keyFrames.filter((frame) => frame.t >= start);
+      const stats = (durations: number[]) => {
+        const sorted = durations.sort((a, b) => a - b);
+        const at = (p: number) => round(sorted[Math.ceil(p * sorted.length) - 1]!);
+        return sorted.length ? { p50: at(0.5), p95: at(0.95), max: at(1) } : null;
+      };
       const fast = Math.max(0, count - slow.length);
-      const sorted = [...Array.from({ length: fast }, () => 0), ...slow].toSorted((a, b) => a - b);
+      const sorted = [...Array.from({ length: fast }, () => 0), ...slow].sort((a, b) => a - b);
       const at = (p: number) => {
-        const value = sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0;
-        return value === 0 ? "<16" : value;
+        if (!slow.length || observed.length !== count) return null;
+        const value = sorted[Math.ceil(p * sorted.length) - 1];
+        return value ? round(value) : "<16";
       };
       return {
         keys: count,
-        under16: fast,
+        frameSamples: observed.length,
+        eventTimingSamples: slow.length,
         p50Ms: at(0.5),
         p95Ms: at(0.95),
         maxMs: at(1),
-        over32: slow.filter((d) => d > 32).length,
-        keyToSecondFrameMs: (() => {
-          const frames = (
-            window as unknown as { __bench: { keyFrames: { t: number; ms: number }[] } }
-          ).__bench.keyFrames
-            .filter((frame) => frame.t >= start)
-            .map((frame) => frame.ms)
-            .toSorted((a, b) => a - b);
-          const pick = (p: number) =>
-            Math.round(frames[Math.min(frames.length - 1, Math.floor(p * frames.length))] ?? 0);
-          return { p50: pick(0.5), p90: pick(0.9), max: pick(1) };
-        })(),
+        over32: slow.length ? slow.filter((d) => d > 32).length : null,
+        keyToFirstFrameMs: stats(observed.map((frame) => frame.first)),
+        keyToSecondFrameMs: stats(observed.map((frame) => frame.ms)),
       };
     },
     [from, keys] as const,
@@ -922,14 +1080,21 @@ async function memory(page: Page, cdp: CDPSession, browserCdp: CDPSession, sourc
   /** Every document loaded and every formula rendered. */
   const loaded = (count: number) => () =>
     page.evaluate((expected) => {
-      const documents = [...document.querySelectorAll(".scient-latex-visual-document")];
+      const documents = [...document.querySelectorAll(".scient-latex-visual-document.ProseMirror")];
       return (
         documents.length === expected &&
-        documents.every((element) => !element.hasAttribute("data-latex-loading")) &&
-        [...document.querySelectorAll(".scient-latex-math-preview")].every((preview) =>
-          (preview.shadowRoot ?? preview)
-            .querySelector("[data-math-preview-content]")
-            ?.hasAttribute("data-math-preview-ready"),
+        documents.every(
+          (element) =>
+            !element.hasAttribute("data-latex-loading") &&
+            !element.closest("[data-latex-staging], [inert]"),
+        ) &&
+        [...document.querySelectorAll(".scient-latex-math-preview")].every(
+          (preview) =>
+            preview.hasAttribute("data-math-preview-ready") ||
+            !!preview.closest("[data-math-editor-staging]") ||
+            (preview.shadowRoot ?? preview)
+              .querySelector("[data-math-preview-content]")
+              ?.hasAttribute("data-math-preview-ready"),
         )
       );
     }, count);
@@ -994,81 +1159,221 @@ async function memory(page: Page, cdp: CDPSession, browserCdp: CDPSession, sourc
   };
 }
 
-const browser = await chromium.launch({ headless: !flag("headed") });
-const context = await browser.newContext({
-  viewport: { width: 1300, height: 950 },
-  deviceScaleFactor: Number(option("dpr") ?? 1),
-});
-await context.addInitScript(instrument);
-const page = await context.newPage();
-page.on("pageerror", (error) => console.error("[page error]", error.message));
-const cdp = await context.newCDPSession(page);
-await cdp.send("Performance.enable");
-await page.goto(`http://127.0.0.1:${port}/`);
-await page.waitForFunction(() => "latexBenchmark" in window);
-await page.evaluate(() => {
-  const host = document.getElementById("root")!;
-  host.style.cssText = "display:flex;flex-direction:column;width:1100px;height:900px";
-});
-
-const fixture = option("fixture");
-const source = fixture
-  ? NodeFS.readFileSync(fixture, "utf8")
-  : await page.evaluate(
-      (pages) =>
-        (
-          window as unknown as { latexBenchmark: { synthetic(options: { pages: number }): string } }
-        ).latexBenchmark.synthetic({ pages }),
-      Number(option("pages") ?? 100),
-    );
-
-const report: Record<string, unknown> = {
-  fixture: fixture ? NodePath.basename(fixture) : `synthetic-${option("pages") ?? 100}`,
-  bytes: source.length,
-};
-const stopOpenProfile = await profile(cdp, "open");
-const opening = await open(page, source, "benchmark");
-report.open = { ...opening, profile: await stopOpenProfile() };
-if (!opening.readyForInteraction)
-  report.incomplete = "Initialization did not finish; interaction scenarios were skipped.";
-if (shots) {
-  NodeFS.mkdirSync(shots, { recursive: true });
-  await page.screenshot({ path: NodePath.join(shots, "open.png") });
-}
-if (scenarios.has("scroll") && opening.readyForInteraction) {
-  const jumps = [];
-  for (const fraction of [0.25, 0.5, 0.75, 0.95, 0.1]) {
-    jumps.push(await jump(page, fraction));
-    await page.waitForTimeout(1000);
+// A plain adjacent writer isolates contention for the renderer from the
+// cost of chat itself. Drive it from Node so a blocked renderer cannot also
+// silently postpone the intended keystroke schedule.
+async function adjacentInput(page: Page, cdp: CDPSession, source: string) {
+  const distribution = (values: number[]) => {
+    values.sort((a, b) => a - b);
+    const at = (p: number) => round(values[Math.ceil(p * values.length) - 1]!);
+    return { p50: at(0.5), p95: at(0.95), max: at(1) };
+  };
+  const writer = await page.evaluateHandle(() => {
+    const input = document.createElement("div");
+    input.className = "composer-tiptap";
+    input.contentEditable = "true";
+    input.style.cssText = "position:fixed;right:0;top:0;width:150px;overflow:hidden";
+    document.body.append(input);
+    input.focus();
+    const keys: number[] = [];
+    const frames: number[] = [];
+    input.addEventListener("keydown", () => {
+      const index = keys.push(performance.now()) - 1;
+      requestAnimationFrame(() => {
+        frames[index] = performance.now();
+      });
+    });
+    return { input, keys, frames };
+  });
+  try {
+    const before = performance.now();
+    const clock = await now(page);
+    const roundTrip = performance.now() - before;
+    const start = before + roundTrip / 2;
+    const text = "abcdefghijklmnopqrstuvwxyzabcd";
+    const opening = open(page, source, "benchmark-adjacent", false);
+    const send = async (key: string, index: number) => {
+      const delay = start + 100 * (index + 1) - performance.now();
+      await new Promise((resolve) => setTimeout(resolve, Math.max(0, delay)));
+      const data = {
+        key,
+        code: "Key" + key.toUpperCase(),
+        windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0),
+      };
+      await Promise.all([
+        cdp.send("Input.dispatchKeyEvent", { ...data, type: "keyDown", text: key }),
+        cdp.send("Input.dispatchKeyEvent", { ...data, type: "keyUp" }),
+      ]);
+    };
+    const [result] = await Promise.all([opening, Promise.all([...text].map(send))]);
+    const sample = await writer.evaluate(async ({ input, keys, frames }) => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      return { keys, frames, text: input.textContent, focused: document.activeElement === input };
+    });
+    const ok =
+      result.readyForInteraction &&
+      sample.focused &&
+      sample.text === text &&
+      sample.keys.length === text.length &&
+      sample.frames.filter(Number.isFinite).length === text.length;
+    return {
+      complete: ok,
+      keys: sample.keys.length,
+      clockRoundTripMs: round(roundTrip),
+      editorReadyMs: result.editorReadyMs,
+      keysDuringOpening: sample.keys.filter((t) => t < result.t0 + result.editorReadyMs).length,
+      scheduledToFrame: ok
+        ? distribution(sample.frames.map((t, i) => t - clock - 100 * (i + 1)))
+        : null,
+      dispatchToFrame: ok ? distribution(sample.frames.map((t, i) => t - sample.keys[i]!)) : null,
+    };
+  } finally {
+    await writer.evaluate(({ input }) => input.remove());
+    await writer.dispose();
   }
-  report.scroll = jumps;
 }
-// A busy laptop: the person's machine also runs the rest of the app.
-const throttle = Number(option("cpu-throttle") ?? 1);
-if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
-if (scenarios.has("wheel") && opening.readyForInteraction) {
-  const stopWheelProfile = await profile(cdp, "wheel");
-  report.wheel = { ...(await wheel(page)), profile: await stopWheelProfile() };
-}
-if (scenarios.has("typing") && opening.readyForInteraction) {
-  const stopTypingProfile = await profile(cdp, "typing");
-  report.typing = { ...(await typing(page)), profile: await stopTypingProfile() };
-  if (shots) await page.screenshot({ path: NodePath.join(shots, "typing.png") });
-}
-if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-if (scenarios.has("structure") && opening.readyForInteraction) {
-  // Reopen so Undo history covers only this scenario.
-  await open(page, source, "benchmark-structure");
-  const stopStructureProfile = await profile(cdp, "structure");
-  report.structure = { ...(await structure(page)), profile: await stopStructureProfile() };
-  if (shots) await page.screenshot({ path: NodePath.join(shots, "structure.png") });
-}
-if (scenarios.has("memory") && opening.readyForInteraction)
-  report.memory = await memory(page, cdp, await browser.newBrowserCDPSession(), source);
 
-await browser.close();
-server.close();
+async function measure(page: Page) {
+  const context = page.context();
+  await context.addInitScript(instrument);
+  page.on("pageerror", (error) => console.error("[page error]", error.message));
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Performance.enable");
+  if (flag("electron")) await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await page.goto(`http://127.0.0.1:${port}/`);
+  await page.waitForFunction(() => "latexBenchmark" in window);
+  const frameMedianMs = await page.evaluate(async () => {
+    const frames: number[] = [];
+    let last = performance.now();
+    for (let i = 0; i < 10; i++) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const t = performance.now();
+      if (i) frames.push(t - last);
+      last = t;
+    }
+    return frames.sort((a, b) => a - b)[4]!;
+  });
+  if (frameMedianMs > 50)
+    throw new Error("Renderer is throttled, idle frame median " + round(frameMedianMs) + " ms");
+  await page.evaluate(() => {
+    const host = document.getElementById("root")!;
+    host.style.cssText = "display:flex;flex-direction:column;width:1100px;height:900px";
+  });
 
+  const fixture = option("fixture");
+  const source = fixture
+    ? NodeFS.readFileSync(fixture, "utf8")
+    : await page.evaluate(
+        (pages) =>
+          (
+            window as unknown as {
+              latexBenchmark: { synthetic(options: { pages: number }): string };
+            }
+          ).latexBenchmark.synthetic({ pages }),
+        Number(option("pages") ?? 100),
+      );
+
+  const report: Record<string, unknown> = {
+    fixture: fixture ? NodePath.basename(fixture) : `synthetic-${option("pages") ?? 100}`,
+    bytes: Buffer.byteLength(source, "utf8"),
+    eagerBlocks: flag("eager-blocks"),
+    renderer: flag("electron") ? "Electron" : "Chromium",
+    idleFrameMedianMs: round(frameMedianMs),
+  };
+  // Diagnostic control for browser-skipped blocks, never applied in the app.
+  if (flag("eager-blocks"))
+    await page.addStyleTag({
+      content: ".scient-latex-visual-document > * { content-visibility: visible !important }",
+    });
+  const stopOpenProfile = await profile(cdp, "open");
+  const opening = await open(page, source, "benchmark");
+  report.open = { ...opening, profile: await stopOpenProfile() };
+  if (!opening.readyForInteraction)
+    report.incomplete = "Initialization did not finish; interaction scenarios were skipped.";
+  if (shots) {
+    NodeFS.mkdirSync(shots, { recursive: true });
+    await page.screenshot({ path: NodePath.join(shots, "open.png") });
+  }
+  if (scenarios.has("scroll") && opening.readyForInteraction) {
+    const jumps = [];
+    for (const fraction of [0.25, 0.5, 0.75, 0.95, 0.1]) {
+      jumps.push(await jump(page, fraction));
+      await page.waitForTimeout(1000);
+    }
+    report.scroll = jumps;
+  }
+  // A busy laptop: the person's machine also runs the rest of the app.
+  const throttle = Number(option("cpu-throttle") ?? 1);
+  if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+  if (scenarios.has("wheel") && opening.readyForInteraction) {
+    const stopWheelProfile = await profile(cdp, "wheel");
+    report.wheel = { ...(await wheel(page)), profile: await stopWheelProfile() };
+  }
+  if (scenarios.has("typing") && opening.readyForInteraction) {
+    const stopTypingProfile = await profile(cdp, "typing");
+    report.typing = { ...(await typing(page)), profile: await stopTypingProfile() };
+    if (shots) await page.screenshot({ path: NodePath.join(shots, "typing.png") });
+  }
+  if (throttle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  if (scenarios.has("structure") && opening.readyForInteraction) {
+    // Reopen so Undo history covers only this scenario.
+    await open(page, source, "benchmark-structure");
+    const stopStructureProfile = await profile(cdp, "structure");
+    report.structure = { ...(await structure(page)), profile: await stopStructureProfile() };
+    if (shots) await page.screenshot({ path: NodePath.join(shots, "structure.png") });
+  }
+  if (scenarios.has("adjacent") && opening.readyForInteraction)
+    report.adjacent = await adjacentInput(page, cdp, source);
+  if (scenarios.has("equation") && opening.readyForInteraction)
+    report.equation = await firstEquation(page, cdp, source);
+  if (scenarios.has("memory") && opening.readyForInteraction) {
+    const browser = context.browser();
+    report.memory =
+      browser && !flag("electron")
+        ? await memory(page, cdp, await browser.newBrowserCDPSession(), source)
+        : { skipped: "Browser process sampling is Chromium-only" };
+  }
+  return report;
+}
+
+async function run() {
+  if (!flag("electron")) {
+    const browser = await chromium.launch({ headless: !flag("headed") });
+    try {
+      return await measure(
+        await browser.newPage({
+          viewport: { width: 1300, height: 950 },
+          deviceScaleFactor: Number(option("dpr") ?? 1),
+        }),
+      );
+    } finally {
+      await browser.close();
+    }
+  }
+  const desktop = NodeModule.createRequire(NodePath.resolve(web, "../desktop/package.json"));
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key !== "ELECTRON_RUN_AS_NODE" && value !== undefined) env[key] = value;
+  }
+  const profile = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-visual-electron-"));
+  try {
+    const app = await _electron.launch({
+      env,
+      executablePath: desktop("electron") as string,
+      args: [NodePath.join(web, "scripts/latex-visual-window.cjs"), "--user-data-dir=" + profile],
+    });
+    try {
+      return await measure(await app.firstWindow());
+    } finally {
+      await app.close();
+    }
+  } finally {
+    if (NodePath.dirname(NodeFS.realpathSync(profile)) === NodeFS.realpathSync(NodeOS.tmpdir()))
+      NodeFS.rmSync(profile, { recursive: true, force: true, maxRetries: 8 });
+  }
+}
+
+const report = await run().finally(() => server.close());
 const json = JSON.stringify(report, null, 2);
 const jsonPath = option("json");
 if (jsonPath) NodeFS.writeFileSync(jsonPath, `${json}\n`);

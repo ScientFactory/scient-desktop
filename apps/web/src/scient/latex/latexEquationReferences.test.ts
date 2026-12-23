@@ -1,6 +1,7 @@
 import { Schema } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { LATEX_VISUAL_LOADING } from "./latexProgressiveLoading";
 import {
   latexEquationReferences,
   latexEquationReferencesKey,
@@ -18,6 +19,7 @@ const schema = new Schema({
       atom: true,
       attrs: { name: { default: "label" }, argument: { default: "" }, raw: { default: "" } },
     },
+    latexRawBlock: { group: "block", atom: true, attrs: { raw: { default: "" } } },
     latexScientific: {
       group: "block",
       content: "block+",
@@ -64,6 +66,46 @@ const source = (body: string) =>
   `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}`;
 
 describe("reference counter dependencies", () => {
+  it("reuses the whole count only when the last slice and setup match", () => {
+    const heading = (title: string) => schema.node("heading", null, schema.text(title));
+    const first = heading("A");
+    const full = schema.node("doc", null, [first, heading("B")]);
+    for (const change of ["none", "source", "node", "prepend"]) {
+      let setup = source("\\section{A}\\section{B}");
+      const start = change === "prepend" ? 1 : 0;
+      const state = EditorState.create({
+        doc: schema.node("doc", null, full.child(start)),
+        plugins: [
+          latexEquationReferences(
+            () => setup,
+            () => null,
+            () => ({
+              document: full.toJSON(),
+              start,
+            }),
+          ),
+        ],
+      });
+      const initial = latexEquationReferencesKey.getState(state)!;
+      if (change === "source") setup = setup.replace("\\begin", "\\setcounter{section}{5}\\begin");
+      const final = state.apply(
+        state.tr
+          .insert(
+            start ? 0 : first.nodeSize,
+            start ? first : change === "node" ? paragraph("x") : full.lastChild!,
+          )
+          .setMeta(LATEX_VISUAL_LOADING, "done"),
+      );
+      const counted = latexEquationReferencesKey.getState(final)!;
+      if (change === "none") expect(counted).toBe(initial);
+      const control = EditorState.create({
+        doc: final.doc,
+        plugins: [latexEquationReferences(() => setup)],
+      });
+      expect(counted.headings).toEqual(latexEquationReferencesKey.getState(control)!.headings);
+    }
+  });
+
   it("numbers no heading after a body definition that changes a counter", () => {
     const definition = String.raw`\renewcommand*{\thesection}{S\arabic{section}}`;
     const heading = (text: string) => schema.node("heading", null, schema.text(text));
@@ -112,6 +154,39 @@ describe("reference counter dependencies", () => {
     expect(number("\\stepcounter{claim}")).toBeNull();
     expect(number("\\refstepcounter{claim}")).toBeNull();
     expect(number("\\setcounter{claim}{8}")).toBeNull();
+  });
+
+  it("counts a cited raw theorem across a drawing and stops at an unknown command", () => {
+    vi.stubGlobal("localStorage", { getItem: () => "on" });
+    try {
+      const raw = (value: string) => schema.node("latexRawBlock", { raw: value });
+      const first = "\\begin{thm}[{\\cite[p.3]{book}}]\\label{one}X\\end{thm}";
+      const picture =
+        "\\begin{figure}\\begin{tikzpicture}\\draw (0,0);\\end{tikzpicture}\\end{figure}";
+      const second = schema.node("latexScientific", { environment: "thm" }, [
+        schema.node("paragraph", null, [schema.node("latexInlineCommand", { argument: "two" })]),
+      ]);
+      for (const [middle, expected] of [
+        [picture, "2"],
+        ["\\unknown", null],
+      ] as const) {
+        const native =
+          "\\documentclass{article}\\newtheorem{thm}{Theorem}\\begin{document}" +
+          first +
+          middle +
+          "\\begin{thm}\\label{two}\\end{thm}\\end{document}";
+        const state = EditorState.create({
+          schema,
+          doc: schema.node("doc", null, [raw(first), raw(middle), second]),
+          plugins: [latexEquationReferences(() => native)],
+        });
+        const refs = latexEquationReferencesKey.getState(state);
+        expect(refs?.labels.get("one")?.number).toBe("1");
+        expect(refs?.labels.get("two")?.number).toBe(expected);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("rechecks label ownership when a label moves out of its statement", () => {

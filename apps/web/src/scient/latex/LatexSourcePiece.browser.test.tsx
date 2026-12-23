@@ -24,8 +24,11 @@ import "./scient-latex.css";
 const environmentId = EnvironmentId.make("latex-source-piece");
 const SOURCE = String.raw`\documentclass{article}
 \usepackage{todonotes}
+\newcommand{\city}[1]{City #1}
 \begin{document}
 Alpha \todo{check this} beta.
+
+Visit \city{York} again.
 \end{document}
 `;
 let latest = SOURCE;
@@ -85,13 +88,29 @@ async function renderHarness(stack: AsyncDisposableStack) {
   return { editor, piece, chip };
 }
 
+it("edits one argument through the rendered call and keeps its definition", async () => {
+  await using stack = new AsyncDisposableStack();
+  await renderHarness(stack);
+  const call = page.getByRole("button", { name: String.raw`LaTeX source \city{York}` });
+  await expect.element(call).toHaveTextContent("City York");
+  await call.click();
+  await userEvent.keyboard("{Enter}");
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
+  await expect.element(field).toHaveValue(String.raw`\city{York}`);
+  await userEvent.fill(field, String.raw`\city{Bath}`);
+  await userEvent.keyboard(
+    isMacPlatform(navigator.platform) ? "{Meta>}{Enter}{/Meta}" : "{Control>}{Enter}{/Control}",
+  );
+  await vi.waitFor(() => expect(latest).toBe(SOURCE.replace("York", "Bath")));
+});
+
 it("opens a selected piece's source with Enter, cancels with Escape and applies explicitly", async () => {
   await using stack = new AsyncDisposableStack();
   const { editor, piece } = await renderHarness(stack);
   editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, piece)));
   editor.view.focus();
   await userEvent.keyboard("{Enter}");
-  const field = page.getByRole("textbox", { name: "Piece LaTeX source" });
+  const field = page.getByRole("textbox", { name: "Selection LaTeX" });
   await expect.element(field).toHaveFocus();
   await expect.element(field).toHaveValue(String.raw`\todo{check this}`);
 
@@ -115,6 +134,8 @@ it("opens a selected piece's source with Enter, cancels with Escape and applies 
       SOURCE.replace(String.raw`\todo{check this}`, String.raw`\todo[inline]{done}`),
     ),
   );
+  expect(editor.state.selection.empty).toBe(true);
+  expect(editor.view.hasFocus()).toBe(true);
 });
 
 it("selects a piece on the first Backspace and deletes exactly its source on the second", async () => {

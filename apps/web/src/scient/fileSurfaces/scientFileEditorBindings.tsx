@@ -87,13 +87,26 @@ export function useScientFileEditorBindings<Annotation>({
     () =>
       externalPersistence?.registerExternalProjection((update) => {
         if (!editor || !editor.getFile() || editor.isComposing) return "defer";
+        const shown = editor.getText();
+        if (!sourceProjectionMatches(update.previousSource, shown)) return null;
+        const projected = shown !== update.previousSource;
+        const next = projected ? update.source : null;
         const prepared = editor.prepareExternalEdits(
-          update.previousSource,
-          update.patches.map((patch) => ({
-            start: patch.start,
-            end: patch.end,
-            text: patch.replacement,
-          })),
+          shown,
+          next !== null
+            ? [
+                minimalSourceEdit(
+                  shown,
+                  next
+                    .replaceAll("\r\n", "\n")
+                    .replaceAll("\n", shown.includes("\r\n") ? "\r\n" : "\n"),
+                ),
+              ]
+            : update.patches.map((patch) => ({
+                start: patch.start,
+                end: patch.end,
+                text: patch.replacement,
+              })),
         );
         if (!prepared) return null;
         return () => {
@@ -209,6 +222,39 @@ export function useScientFileEditorBindings<Annotation>({
       onRunShortcut(editor?.getViewState().selections?.at(-1) ?? null);
     },
   };
+}
+
+// Pierre chooses one line ending for the whole view. Accept only this
+// projection of a mixed file, never arbitrary whitespace or content changes.
+export function sourceProjectionMatches(source: string, shown: string) {
+  return (
+    source === shown ||
+    (source.includes("\r\n") &&
+      /(^|[^\r])\n/.test(source) &&
+      source.replaceAll("\r\n", "\n") === shown.replaceAll("\r\n", "\n"))
+  );
+}
+
+export function editProjectedSource(source: string, shown: string, next: string) {
+  if (source === shown) return next;
+  if (!sourceProjectionMatches(source, shown)) return null;
+  const before = shown.replaceAll("\r\n", "\n");
+  const after = next.replaceAll("\r\n", "\n");
+  const edit = minimalSourceEdit(before, after);
+  // Map the two boundaries back to the physical draft. Keep every untouched
+  // line break verbatim. Use the view's convention for newly inserted lines.
+  function physical(offset: number) {
+    let pos = 0;
+    for (let i = 0; i < offset; i++) {
+      if (source[pos] === "\r" && source[pos + 1] === "\n") pos++;
+      pos++;
+    }
+    return pos;
+  }
+  const inserted = next.includes("\r\n") ? edit.text.replaceAll("\n", "\r\n") : edit.text;
+  const result =
+    source.slice(0, physical(edit.start)) + inserted + source.slice(physical(edit.end));
+  return result.replaceAll("\r\n", "\n") === after ? result : null;
 }
 
 /** The smallest edit from one source to another, so a caret elsewhere stays where it is. */

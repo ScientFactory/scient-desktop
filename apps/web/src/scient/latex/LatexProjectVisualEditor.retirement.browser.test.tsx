@@ -1,3 +1,4 @@
+import { SourceSessionHistory } from "./sourceSessionHistory";
 import { render as renderScreen, act, fakeTimers } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
@@ -213,6 +214,7 @@ describe("retiring the project's recovery copy", () => {
 
   /** The surface's wiring around the project editor: the open file's session and its pending flag. */
   function Surface(props: {
+    history?: SourceSessionHistory;
     lease: MarkdownPersistenceLease;
     echo?: LatexEditorSourceSnapshot;
     /** The root the open file is shown through; the open file itself by default. */
@@ -272,6 +274,7 @@ describe("retiring the project's recovery copy", () => {
           return outcome;
         }}
         flushReferenceEdits={props.lease.flushNow}
+        sourceSession={props.history}
         documentPersistence={[props.lease]}
         onEditingChange={() => {}}
         onOpenSource={() => {}}
@@ -415,6 +418,51 @@ describe("retiring the project's recovery copy", () => {
     await mount(fixture, <Surface lease={selected} />);
     return selected;
   }
+
+  it.each(["owned", "another window"])(
+    "checks the persisted project predecessor on a rapid twin undo (%s)",
+    async (writer) => {
+      await using fixture = await setup();
+      const source = tex("First $\\frac{1}{2}$.\n\nTwin $\\frac{1}{2}$ here.");
+      disk.set(path, { source, revision: "r1" });
+      const selected = await openRoot(fixture);
+      const other = JSON.stringify({ source: RECOVERED, baseRevision: "r2" });
+      const checkpoint = (result: LatexVisualEditOutcome) => {
+        const accepted = expectAccepted(result);
+        // Echo the editor checkpoint after the owner accepts the source.
+        visual.props!.projectRecovery!.checkpoint(accepted.snapshot);
+        return accepted;
+      };
+      for (const label of ["First", "Twin"]) {
+        const from = label + " $\\frac{1}{2}";
+        const to = label + " $\\frac{1}{27}";
+        const changed = source.replace(from, to);
+        let edit!: Extract<LatexVisualEditOutcome, { accepted: true }>;
+        await act(async () => {
+          edit = checkpoint(replaceVisualText(source, from, to));
+        });
+        expect(selected.getSnapshot().draftSource).toBe(changed);
+        expect(flushVisualDraft(KEY)).toBe(true);
+        expect(readPersistedVisualDraft(KEY)?.source).toBe(changed);
+        if (writer === "another window" && label === "Twin") localStorage.setItem(SLOT, other);
+        await act(async () => {
+          checkpoint(undo(edit));
+        });
+        // Idle project confirmation must beat the queued 200 ms replacement.
+        await settle(40);
+        expect(selected.getSnapshot()).toMatchObject({ pending: false, draftSource: source });
+        expect(writePaths).toEqual([]);
+        expect(disk.get(path)?.source).toBe(source);
+        if (writer === "another window" && label === "Twin") {
+          expect(localStorage.getItem(SLOT)).toBe(other);
+          expect(readStartupRecovery(KEY, { source }).recovery?.source).toBe(RECOVERED);
+        } else {
+          expect(readStartupRecovery(KEY, { source }).recovery).toBeNull();
+          expect(localStorage.getItem(SLOT)).toBeNull();
+        }
+      }
+    },
+  );
 
   it("keeps a prepared owned edit and its exact undo across a same-owner filename rename", async () => {
     await using fixture = await setup();
@@ -1106,6 +1154,26 @@ describe("retiring the project's recovery copy", () => {
     expect(visual.props?.sourceError).toBeNull();
   });
 
+  it("names a missing preamble input until it arrives in the declared search folder", async () => {
+    await using fixture = await setup();
+    const main = String.raw`\documentclass{article}
+\makeatletter\def\input@path{{shared/}}\makeatother
+\input{setup}
+\begin{document}
+Read $x$.
+\end{document}`;
+    disk.set(path, { source: main, revision: "r1" });
+    await openRoot(fixture);
+    expect(visual.props?.missingPreambleInput).toBe("setup");
+    const header = "\\newcommand{\\held}{x}\n";
+    await changed(() => disk.set("shared/setup.tex", { source: header, revision: "h1" }));
+    expect(visual.props?.missingPreambleInput).toBeUndefined();
+    expect(visual.props?.source).toContain(header);
+    await changed(() => disk.delete("shared/setup.tex"));
+    expect(visual.props?.missingPreambleInput).toBe("setup");
+    expect(visual.props?.source).toBe(main);
+  });
+
   it("lets a clean chapter deleted on disk go and keeps the rest editable", async () => {
     await using fixture = await setup();
 
@@ -1341,6 +1409,34 @@ describe("retiring the project's recovery copy", () => {
     expect(disk.get("data.txt")!.source).toBe("Plain data.\n");
   });
 
+  it.each(["\\input{chapter}", "\\include{gone}"])(
+    "releases shared history after project discovery settles for %s",
+    async (addition) => {
+      await using fixture = await setup();
+      const root = tex("Intro.\n\n\\input{chapter}");
+      disk.set(path, { source: root, revision: "r1" });
+      disk.set("chapter.tex", { source: "Chapter.\n", revision: "c1" });
+      const lease = acquire(path, {});
+      const history = new SourceSessionHistory(lease);
+      await mount(fixture, <Surface lease={lease} history={history} />);
+      await settle(20);
+      expect(visual.props!.sourceOwner).toBeDefined();
+      history.registerHistory(() => true);
+      history.registerHistory(null);
+      expect(history.ownsHistory).toBe(true);
+      await act(async () => {
+        expect(
+          lease.change(
+            tex("Intro.\n\n\\input{chapter}\n" + addition),
+            lease.getSnapshot().editVersion,
+          ),
+        ).toBe(true);
+      });
+      await settle(20);
+      expect(visual.props!.sourceOwner).toBeUndefined();
+      expect(history.historyState()).toEqual({ shared: false, generation: 1 });
+    },
+  );
   it("updates repeated appearances from one native edit and undoes exact bytes before rendering", async () => {
     await using fixture = await setup();
 

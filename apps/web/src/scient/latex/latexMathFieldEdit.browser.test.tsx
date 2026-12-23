@@ -228,6 +228,119 @@ describe("an edit in the mounted math field", () => {
   );
 });
 
+// SCIENT-FORK:START ? use the mounted owner and admission clock above.
+describe("live math history", () => {
+  async function start(fixture: _Fixture) {
+    const previous = localStorage.getItem("scient.live");
+    localStorage.setItem("scient.live", "on");
+    fixture.cleanup.defer(() => {
+      if (previous === null) localStorage.removeItem("scient.live");
+      else localStorage.setItem("scient.live", previous);
+    });
+    fixture.cleanup.defer(() => _cleanupFixture0(fixture));
+    await mount(fixture, "Twin $\\frac{1}{2}$.\n\n\\[\\frac{1}{2}\\]\n\nAfter.");
+  }
+
+  it.each(["immediate", "published", "backward", "forward"])(
+    "restores the same denominator before the next key (%s)",
+    async (mode) => {
+      await using fixture = _createFixture();
+      await start(fixture);
+      const original = fixture.source;
+      const field = await openField(fixture);
+      await userEvent.keyboard("{ArrowLeft}");
+      if (mode === "backward") await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
+      if (mode === "forward") await userEvent.keyboard("{ArrowLeft}{Shift>}{ArrowRight}{/Shift}");
+      const selection = structuredClone(field.selection);
+      const selected = !field.selectionIsCollapsed;
+      expect(selected).toBe(mode === "backward" || mode === "forward");
+      const expected = (key: string) =>
+        original.replace("\\frac{1}{2}\\]", "\\frac{1}{" + (selected ? "" : "2") + key + "}\\]");
+      await userEvent.keyboard("7");
+      if (mode !== "immediate") {
+        await advanceAdmissionClock(600);
+        expect(fixture.source).toBe(expected("7"));
+      }
+      await userEvent.keyboard("{Control>}z{/Control}");
+      expect(fixture.source).toBe(original);
+      expect(field.selection).toEqual(selection);
+      expect(document.activeElement).toBe(field);
+      await userEvent.keyboard("8");
+      await advanceAdmissionClock(600);
+      expect(fixture.source).toBe(expected("8"));
+    },
+  );
+
+  it("enters inline math from the near edge in both directions", async () => {
+    await using fixture = _createFixture();
+    await start(fixture);
+    const initial = fixture.source;
+    const owner = editor(fixture);
+    const pos = 1 + "Twin ".length;
+    for (const forward of [true, false, true]) {
+      owner.commands.setTextSelection(forward ? pos : pos + 1);
+      owner.view.focus();
+      await userEvent.keyboard(forward ? "{ArrowRight}" : "{ArrowLeft}");
+      await vi.waitFor(async () => {
+        await advanceAdmissionClock(80);
+        const math = fixture.host.querySelector<MathfieldElement>("math-field");
+        expect(document.activeElement).toBe(math);
+        expect(math?.position).toBe(forward ? 0 : math!.lastOffset);
+      });
+      await userEvent.keyboard("{Escape}");
+      await advanceAdmissionClock(200);
+    }
+    expect(fixture.source).toBe(initial);
+  });
+
+  it("hands the keyboard to the mounted field in the pointer task", async () => {
+    await using fixture = _createFixture();
+    await start(fixture);
+    const field = await openField(fixture);
+    await userEvent.keyboard("{Escape}");
+    await advanceAdmissionClock(300);
+    editor(fixture).view.focus();
+    expect(document.activeElement).not.toBe(field);
+    const box = field.getBoundingClientRect();
+    const event = {
+      isPrimary: true,
+      button: 0,
+      pointerId: 8,
+      pointerType: "mouse",
+      clientX: box.x + box.width / 2,
+      clientY: box.y + box.height / 2,
+      bubbles: true,
+      composed: true,
+      cancelable: true,
+    };
+    field.dispatchEvent(new PointerEvent("pointerdown", event));
+    expect(document.activeElement).toBe(field);
+    field.dispatchEvent(new PointerEvent("pointerup", event));
+  });
+
+  it("admits a Retry after a controlled readiness timeout without touching source", async () => {
+    await using fixture = _createFixture();
+    await start(fixture);
+    const original = fixture.source;
+    readiness.hold = true;
+    editor(fixture).commands.setNodeSelection(1 + "Twin ".length);
+    await advanceAdmissionClock(4000);
+    const retry = [...fixture.host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Retry",
+    );
+    expect(retry).toBeDefined();
+    expect(fixture.source).toBe(original);
+    readiness.hold = false;
+    retry!.click();
+    await vi.waitFor(async () => {
+      await advanceAdmissionClock(100);
+      expect(document.activeElement?.tagName).toBe("MATH-FIELD");
+    });
+    expect(fixture.source).toBe(original);
+  });
+});
+// SCIENT-FORK:END
+
 async function mount(_fixture: _Fixture, body: string, preamble = "") {
   await page.viewport(1400, 900);
   _fixture.publishSource(

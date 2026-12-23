@@ -30,25 +30,47 @@ synthetic 300-page manuscript.
 ```bash
 node apps/web/scripts/latex-visual-benchmark.ts --pages 300
 node apps/web/scripts/latex-visual-benchmark.ts --fixture path/to/paper.tex --json out.json
+node apps/web/scripts/latex-visual-benchmark.ts --electron --pages 10 --scenarios open,adjacent,equation
 ```
 
 The script builds `latex-visual-benchmark.html` with
 `latexVisualBenchmark.config.ts` (the app's Vite config, unminified), serves it,
 and drives Chromium with Playwright. Without `--fixture` it generates a
 deterministic manuscript (`visualBenchmark/latexBenchmarkDocument.ts`); a
-fixture is read locally and never copied. Scenarios (`--scenarios`):
+fixture stays local. With `--electron` the same page runs in a hidden desktop
+Electron window with a disposable profile, offscreen rendering at 60 Hz
+and background throttling disabled. A median idle frame interval above
+50 ms aborts the run before measurements start.
+It excludes the file panel, actual chat, disk persistence and app startup.
+Memory sampling needs Chromium. Available scenarios include the following.
 
-- **open**: first readable screen, editable, page plan available, settled
-  (the planner's completion receipt and no long frame for 3 s), every formula
-  rendered; long frames and blocking time. Formula completion must also leave
-  the planner settled before interaction scenarios begin. A timeout records an
-  incomplete opening and skips those scenarios. Readability and editability have
-  separate timestamps; an unfinished planner has no settled timestamp.
+- **open** uses the same staged reveal as standard Visual. The clock starts
+  when the harness supplies the source. `editorReadyMs` records the editor's
+  first successful opening callback. `formulasReadyMs` is when the harness
+  first confirms the revealed paper is editable, pagination has settled and
+  all equation previews report completion. The separate `settledMs` includes
+  three seconds of observation without a long frame. A timeout or a changed
+  source prevents the interaction scenarios from starting.
+- **equation** is opt-in with `--scenarios open,equation`. It opens a fresh
+  in-memory copy with two identical fractions at the start of the document
+  body. It clicks after the denominator of the second fraction and sends 7
+  immediately. The report separates focus, the first animation callback
+  showing the expected field value and caret, and exact source acceptance.
+  This measures a warm reopen. No physical presentation or disk save is timed.
+- **adjacent** drives a separate contenteditable with 30 scheduled keys
+  during a reopen. It checks focus and text and reports how many keys
+  overlapped preparation. Scheduled latency includes waiting for dispatch
+  and clock alignment uncertainty. Dispatch latency starts in the renderer.
+  Both end at an animation callback. Use desktop timing below for real chat.
 - **scroll**: jumps to 25/50/75/95/10 % as a scrollbar drag would; time until
   the screen is ready, drift of the content under the reader from the first
-  painted frame, and app scroll writes.
-- **typing**: 68 keystrokes in a mid-document paragraph; Event Timing latency,
-  movement of the edited paragraph and of the block above it, scroll writes.
+  painted frame, and app scroll writes. Compare the change in scroll offset
+  with the change in the anchor's document position. To isolate the effect
+  of skipped layout, repeat with `--eager-blocks`, which forces top-level
+  document blocks to stay visible for that benchmark run.
+- **typing** sends a burst to a mid-document paragraph and reports Event
+  Timing, frame callbacks, paragraph movement and scroll writes. Missing
+  Event Timing coverage can leave the latency percentiles null.
 - **structure**: reopen the original document, then Enter, typing, Backspace,
   undo and redo; latency, stability, and that undo restores the scenario's
   starting source exactly. Undo stops at that source receipt.
@@ -73,6 +95,31 @@ cd apps/web && vp test bench --run --project browser --maxWorkers=1 \
 
 `LatexVisualEditor.typingRenders.browser.test.tsx` holds the cheap guard: typing
 renders no React component per key.
+
+## Local desktop timing
+
+In a Scient Dev window, set `sessionStorage["scient.visual.timings"] = "on"`
+before opening standard Visual. Type in chat during opening and again after
+the paper appears. Click a formula and immediately type. Read the local
+performance timeline in that window.
+
+```js
+console.table(
+  performance
+    .getEntriesByType("measure")
+    .filter((entry) => entry.name.startsWith("scient-visual:"))
+    .map(({ name, startTime, duration }) => ({ name, startTime, duration })),
+);
+```
+
+`ready` starts at the Visual surface commit, so earlier file selection and
+file reads can be outside the interval. `chat` and `paper` record keydown
+to dispatch and to the next animation callback. `opening` means a Visual
+session was still preparing when the key arrived. `after` covers later keys.
+`equation-with-input` measures successful pointer handoff with queued input.
+Use the equation scenario above to verify the actual digit and source.
+Durations are in milliseconds. Each series resets after 256 samples.
+Remove the session storage key and close Visual to stop recording.
 
 ## Results
 

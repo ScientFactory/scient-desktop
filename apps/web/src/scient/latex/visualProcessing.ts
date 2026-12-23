@@ -51,10 +51,19 @@ function finish(output: VisualProcessingOutput | null) {
 
 function send(owner: Worker, job: Job, retry = false) {
   clearTimeout(timeout);
+  // Only a full open may take a manuscript-sized budget. Keep interactive
+  // changes bounded, and keep cancellation immediate when switching files.
+  const budget =
+    job.input.kind === "project"
+      ? Math.min(
+          30_000,
+          3_000 + Math.ceil(Math.max(job.input.source.length, job.input.setupSource.length) / 100),
+        )
+      : 3_000;
   timeout = setTimeout(() => {
     stop();
     finish(null);
-  }, 3000);
+  }, budget);
   try {
     const { input } = job;
     const delta =
@@ -96,10 +105,14 @@ function receive(owner: Worker, { id, output, needsFull, retained }: VisualProce
   finish(output);
 }
 
-function pump() {
+export function warmVisualProcessing() {
+  if (!worker && typeof Worker !== "undefined") pump(true);
+}
+
+function pump(warm = false) {
   if (active) return;
   clearTimeout(idle);
-  if (!pending.size) {
+  if (!warm && !pending.size) {
     idle = setTimeout(stop, 30_000);
     return;
   }
@@ -126,14 +139,16 @@ function pump() {
           } else receive(owner, event.data);
         },
       );
-      worker.addEventListener("error", (event) => {
+      const failed = (event: Event) => {
         event.preventDefault();
         if (worker !== owner) return;
         if (active) {
           stop();
           finish(null);
         } else unavailable();
-      });
+      };
+      worker.addEventListener("error", failed);
+      worker.addEventListener("messageerror", failed);
       timeout = setTimeout(unavailable, import.meta.env.DEV ? 60_000 : 15_000);
     } catch {
       unavailable();

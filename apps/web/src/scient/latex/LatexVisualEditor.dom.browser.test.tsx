@@ -14,6 +14,7 @@ vi.mock("./LatexMathField", () => ({
   LatexMathField: ({ value, ref }: { value: string; ref: Ref<LatexMathFieldHandle> }) => {
     useImperativeHandle(ref, () => ({
       flush: () => true,
+      syncHistory: () => {},
       getSource: () => value,
       focus: () => {},
       isEmpty: () => value.length === 0,
@@ -933,7 +934,10 @@ describe("writing editor source transactions", () => {
     await mount(_fixture, "Alpha.");
     const undo = () =>
       _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Undo"]')!;
+    const redo = () =>
+      _fixture.container.querySelector<HTMLButtonElement>('button[aria-label="Redo"]')!;
     expect(undo().disabled).toBe(true);
+    expect(redo().disabled).toBe(true);
     const published = nextWriteReceipt(_fixture, (source) => source === tex("New Alpha."));
     await act(() => editor(_fixture).commands.setTextSelection(textPosition(_fixture, "Alpha")));
     await typeAtCaret(_fixture, "New ");
@@ -946,6 +950,12 @@ describe("writing editor source transactions", () => {
     await advance();
     expect(current).toBe(tex("Alpha."));
     expect(undo().disabled).toBe(true);
+    expect(redo().disabled).toBe(false);
+    await act(() => redo().click());
+    await advance();
+    expect(current).toBe(tex("New Alpha."));
+    expect(undo().disabled).toBe(false);
+    expect(redo().disabled).toBe(true);
   });
 
   it("aligns the current paragraph from the Text menu, shows it, and a second choice removes it", async (testContext) => {
@@ -2008,9 +2018,13 @@ describe("writing editor source transactions", () => {
     await act(() =>
       _fixture.container.querySelector<HTMLElement>(".scient-latex-visual-raw pre")!.click(),
     );
+    expect(_fixture.container.querySelector(".scient-local-panel")).toBeNull();
+    await act(() =>
+      _fixture.container.querySelector<HTMLButtonElement>(".scient-local-action")!.click(),
+    );
     const field = () =>
       _fixture.container.querySelector<HTMLTextAreaElement>(
-        "textarea[aria-label='Block LaTeX source']",
+        "textarea[aria-label='Selection LaTeX']",
       );
     await setField(field()!, draft);
     expect(readStoredRecovery("synthetic-editor-test")?.text).toContain(draft);
@@ -2021,7 +2035,7 @@ describe("writing editor source transactions", () => {
       [..._fixture.container.querySelectorAll<HTMLButtonElement>("button")].find(
         (item) => item.textContent === name,
       )!;
-    await act(() => button("Apply LaTeX").click());
+    await act(() => button("Apply").click());
     await advance();
     expect(current).toBe(tex(draft));
     expect(writes).toHaveBeenCalledOnce();

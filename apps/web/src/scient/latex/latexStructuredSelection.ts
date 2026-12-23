@@ -332,7 +332,7 @@ export const LatexStructuredSelection = Extension.create<{
         view(view) {
           const observed = new Map<Element, () => void>();
           const refreshGeometry = () => {
-            if (!view.dom.hasAttribute("data-scient-active-slot")) {
+            if (!session.isPresented()) {
               for (const stop of observed.values()) stop();
               observed.clear();
               return;
@@ -350,8 +350,13 @@ export const LatexStructuredSelection = Extension.create<{
             },
             capture: () => {
               const doc = view.state.doc;
-              const { from, to } = view.state.selection;
-              bookmark = view.state.selection.getBookmark();
+              const captured = view.state.selection;
+              const { from, to } = captured;
+              bookmark = captured.getBookmark();
+              // Resolving a text bookmark snaps block endpoints into prose, dropping
+              // an equation at either edge. Only remap after an actual document edit.
+              const heldSelection = () =>
+                view.state.doc === doc ? captured : bookmark?.resolve(view.state.doc);
               capturedMarks = view.state.storedMarks;
               const scopes = proseScopes(view, source(view.state.selection.$head.parent));
               return {
@@ -392,10 +397,21 @@ export const LatexStructuredSelection = Extension.create<{
                   }
                 },
                 selection: () => {
-                  const selection = bookmark?.resolve(view.state.doc);
+                  const selection = heldSelection();
                   const measured = new Set<Element>([view.dom]);
+                  // While the receiver owns a click, the node selection just
+                  // anchors the incoming caret. Real document ranges still paint.
+                  const mathNode =
+                    selection instanceof NodeSelection &&
+                    (selection.node.type.name === "latexInlineMath" ||
+                      selection.node.type.name === "latexDisplayMath")
+                      ? view.nodeDOM(selection.from)
+                      : null;
+                  const enteringMath =
+                    mathNode instanceof HTMLElement &&
+                    mathNode.matches('[data-math-editor-admission="pending"], :focus-within');
                   const rects =
-                    selection && !selection.empty
+                    selection && !selection.empty && !enteringMath
                       ? documentRangeRects(view, selection.from, selection.to, measured)
                       : [];
                   for (const [element, stop] of observed)
@@ -409,13 +425,11 @@ export const LatexStructuredSelection = Extension.create<{
                   return rects;
                 },
                 restore: (focus) => {
-                  if (!bookmark || view.isDestroyed) return false;
+                  if (view.isDestroyed) return false;
+                  const held = heldSelection();
+                  if (!held) return false;
                   applying = true;
-                  view.dispatch(
-                    view.state.tr
-                      .setSelection(bookmark.resolve(view.state.doc))
-                      .setStoredMarks(capturedMarks),
-                  );
+                  view.dispatch(view.state.tr.setSelection(held).setStoredMarks(capturedMarks));
                   applying = false;
                   if (focus) view.focus();
                   return true;

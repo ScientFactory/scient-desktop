@@ -160,6 +160,20 @@ afterEach(() => {
 });
 
 describe("latexBuildStore", () => {
+  it("ignores a delayed toolchain reply from a previous opening of the same file", async () => {
+    const delayed = Promise.withResolvers<ReturnType<typeof missingToolchain>>();
+    readLatexToolchain.mockReturnValueOnce(delayed.promise);
+    const first = startWatchingLatexBuild(target);
+    first();
+    const second = startWatchingLatexBuild(target);
+    await settle();
+    expect(readLatexBuild(target).toolchainReport?.kind).toBe("latexmk");
+    delayed.resolve(missingToolchain());
+    await settle();
+    expect(readLatexBuild(target).toolchainReport?.kind).toBe("latexmk");
+    second();
+  });
+
   it("builds an unbuilt document, then polls until the build is terminal", async () => {
     openUnbuilt();
     readLatexBuildStatus

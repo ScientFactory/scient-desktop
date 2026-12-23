@@ -43,6 +43,7 @@ import {
 } from "./rightPanelSurfacePreload";
 // SCIENT-FORK:START — the file panel props Scient adds, and its document shelf parking.
 import type { ScientFilePanelProps } from "../../scient/fileSurfaces/scientFilePanelProps";
+import { useSelectedFilePending } from "../../scient/markdownEditor/persistence/useMarkdownPersistenceGuards";
 import { useLastWorkspacePdf } from "../../scient/documentShelf/useLastWorkspacePdf";
 import { ShelfParked } from "../../scient/documentShelf/ScientDocumentShelf";
 // SCIENT-FORK:END
@@ -237,6 +238,10 @@ function FilePanel(
   },
 ) {
   const { surface, files, threadRef, shown } = props;
+  const documentPending = useSelectedFilePending(
+    { environmentId: props.environmentId, cwd: files.workspaceRoot },
+    surface.kind === "file" ? surface.id : null,
+  );
   const attachment = surface.kind === "file" ? surface.attachment : undefined;
   // A panel nobody sees does not refetch on every workspace change; it catches up when shown.
   const [workspaceMutationId, setWorkspaceMutationId] = useState(props.workspaceMutationId);
@@ -269,7 +274,9 @@ function FilePanel(
       }
       folderTrail={surface.folderTrail}
       onPendingChange={files.onPendingChange}
-      selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
+      selectedFilePending={
+        documentPending || (surface.kind === "file" && files.pendingSurfaceIds.has(surface.id))
+      }
       workspaceMutationId={shown ? props.workspaceMutationId : workspaceMutationId}
     />
   );

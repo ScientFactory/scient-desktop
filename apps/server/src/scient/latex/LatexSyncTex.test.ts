@@ -480,6 +480,40 @@ SyncTeX result end`),
   );
 
   it.effect(
+    "refuses an inverse position shared by two compiled source files",
+    navigationTest(function* () {
+      const harness = yield* makeHarness;
+      const path = yield* Path.Path;
+      yield* harness.publish(firstRevisionId);
+      const service = yield* harness.navigator;
+      yield* Ref.set(
+        harness.navigationOutput,
+        processOutput(`SyncTeX result begin
+Output:main.pdf
+Input:${harness.bodyPath}
+Line:51
+Column:-1
+Output:main.pdf
+Input:${path.join(harness.workspaceRoot, "main.tex")}
+Line:20
+Column:-1
+SyncTeX result end`),
+      );
+      expect(
+        yield* service.inverse({
+          workspaceRoot: harness.workspaceRoot,
+          rootRelativePath: "main.tex",
+          artifactId,
+          revisionId: firstRevisionId,
+          page: 1,
+          x: 100,
+          y: 600,
+        }),
+      ).toMatchObject({ _tag: "unavailable", reason: "position-unmapped" });
+    }),
+  );
+
+  it.effect(
     "uses the bundled runtime and ignores legacy persisted command paths",
     navigationTest(function* () {
       const harness = yield* makeHarness;

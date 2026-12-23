@@ -3412,6 +3412,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       compactDisabled ||
+      composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) ||
       noProviderAvailable ||
       activePendingApproval !== null ||
       pendingUserInputs.length > 0 ||

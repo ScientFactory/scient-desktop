@@ -4,6 +4,46 @@ import { EditorState, type Plugin } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { expect, it } from "vite-plus/test";
 import { LatexPagedPresentation, latexPagedKey } from "./latexPagedPresentation";
+import { orderedPageRanges } from "./latexPagedGeometry";
+
+it("shares stable ranges across a local edit and remaps changed boundaries", () => {
+  const schema = new Schema({
+    nodes: { doc: { content: "paragraph+" }, paragraph: { content: "text*" }, text: {} },
+  });
+  const doc = schema.node("doc", null, schema.node("paragraph", null, schema.text("abcdefghij")));
+  const plugins = getExtensionField<() => Plugin[]>(
+    LatexPagedPresentation,
+    "addProseMirrorPlugins",
+    { options: LatexPagedPresentation.options },
+  )();
+  const empty = EditorState.create({ doc, plugins });
+  const geometry = [1, 6].map((from, page) => ({ from, to: from + 5, page, column: 0, top: page }));
+  orderedPageRanges.add(geometry);
+  const initial = empty.apply(
+    empty.tr.setMeta(latexPagedKey, {
+      ...latexPagedKey.getState(empty)!,
+      geometry,
+    }),
+  );
+  const ranges = (state: EditorState) => latexPagedKey.getState(state)!.geometry;
+  expect(ranges(initial.apply(initial.tr.insertText("X", 2, 3)))).toBe(geometry);
+  for (const edit of [
+    initial.tr.insertText("YYY", 4, 7),
+    initial.tr.insertText("z", 3),
+    initial.tr.delete(1, 9),
+    initial.tr.insertText("!", 6),
+  ]) {
+    const mapped = ranges(initial.apply(edit));
+    expect(mapped).toEqual(
+      geometry.map((part) => ({
+        ...part,
+        from: edit.mapping.map(part.from),
+        to: edit.mapping.map(part.to),
+      })),
+    );
+    expect(mapped).not.toBe(geometry);
+  }
+});
 
 it("planned negative offsets map only to retained paragraphs", () => {
   const schema = new Schema({

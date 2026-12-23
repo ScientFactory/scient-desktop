@@ -19,6 +19,17 @@ export const LATEX_PROJECTION_METADATA_REPAIR = "latexProjectionMetadataRepair";
 
 /** A locked atom or a definition is a hard match boundary: Find and Replace never span one. */
 function unlocked(doc: ProseMirrorNode, match: { readonly from: number; readonly to: number }) {
+  // Restrict prose search to one visible text run. Never bridge an atom,
+  // overwrite a code mark or consume formatting at a run boundary.
+  const start = doc.resolve(match.from);
+  const run = start.nodeAfter;
+  if (
+    !["paragraph", "heading"].includes(start.parent.type.name) ||
+    !run?.isText ||
+    match.to - match.from > run.nodeSize ||
+    run.marks.some((mark) => mark.type.name === "code")
+  )
+    return false;
   let locked = false;
   doc.nodesBetween(match.from, match.to, (node) => {
     locked = locked || isLatexLockedAtom(node) || isLatexBodyDefinition(node);
@@ -30,7 +41,7 @@ function unlocked(doc: ProseMirrorNode, match: { readonly from: number; readonly
 /** Reuse document-text search without sending search transactions through the save lane. */
 export const LatexVisualSearch = Extension.create({
   name: "latexVisualSearch",
-  addProseMirrorPlugins: () => [scientMarkdownSearchPlugin(unlocked)],
+  addProseMirrorPlugins: () => [scientMarkdownSearchPlugin(unlocked, { blockLocal: true })],
 });
 
 /**
@@ -101,6 +112,7 @@ export function useLatexVisualSearch(
   editor: Editor | null,
   editable = false,
   commit: () => boolean = () => true,
+  ownsRange: (from: number, to: number) => boolean = () => true,
 ) {
   const [open, setOpen] = useState(false);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -166,7 +178,9 @@ export function useLatexVisualSearch(
       const targets = (
         all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1)
       ).filter((match) => unlocked(doc, match));
-      if (targets.length === 0) return false;
+      if (!targets.length || !commit() || editor.state.doc !== doc) return false;
+      // Reject a batch crossing an include before publishing its last block.
+      if (!ownsRange(targets[0]!.from, targets[targets.length - 1]!.to)) return false;
       stopReplacing.current();
       stopReplacing.current = replaceByBlock(editor, targets, replacement, commit);
       return true;

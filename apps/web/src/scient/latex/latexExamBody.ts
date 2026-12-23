@@ -19,6 +19,25 @@ const answerInstruction = new RegExp(
   "u",
 );
 
+// Only the switch itself is writable in a recognized exam setting. Keep the
+// conditional, flag, spacing and comments byte-for-byte.
+export function examAnswerReplacement(before: string, after: string): boolean {
+  const switches = new RegExp(answerSwitch, "gu");
+  const signature = (raw: string) => {
+    const masked = latexWithoutComments(raw);
+    if (!answerInstruction.test(masked)) return null;
+    const parts: string[] = [];
+    let cursor = 0;
+    for (const match of masked.matchAll(switches)) {
+      parts.push(raw.slice(cursor, match.index));
+      cursor = match.index + match[0].length;
+    }
+    return JSON.stringify([...parts, raw.slice(cursor)]);
+  };
+  const original = signature(before);
+  return original !== null && original === signature(after);
+}
+
 /** The source text a block that draws no other block runs: its own and its inline pieces'. */
 function leafSource(node: JSONContent): string {
   const own = typeof node.attrs?.raw === "string" ? node.attrs.raw : "";
