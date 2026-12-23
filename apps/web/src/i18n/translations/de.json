@@ -21411,11 +21411,7 @@
   "ad5cf53e6d3976aa": "Gerendertes Markdown konnte nicht angezeigt werden",
   "b81f96ab7d1114b9": "Ihr Text ist unverändert.",
   "71c155fa5f841a81": "Ihr Text ist unverändert und kann im Quelltext weiter bearbeitet werden.",
-  "f48a1658b2d7ab46": [
-    "„",
-    ["file"],
-    "“ wird eingefügt, sobald Sie das gerenderte Markdown anzeigen"
-  ],
+  "f48a1658b2d7ab46": ["„", ["file"], "“ wird eingefügt, sobald Sie das gerenderte Markdown anzeigen"],
   "24df1fdbe83e9e06": ["„", ["file"], "“ wird hinzugefügt…"],
   "33d4601849d44844": ["Hinzufügen von „", ["file"], "“ abbrechen"],
   "8d57b2bdb72043b5": "Stoppen",

@@ -22687,11 +22687,7 @@
   "ad5cf53e6d3976aa": "Nie udało się wyświetlić wyrenderowanego Markdown",
   "b81f96ab7d1114b9": "Tekst pozostał bez zmian.",
   "71c155fa5f841a81": "Tekst pozostał bez zmian i nadal można go edytować w widoku źródła.",
-  "f48a1658b2d7ab46": [
-    "Plik „",
-    ["file"],
-    "” zostanie wstawiony po wyświetleniu wyrenderowanego Markdown"
-  ],
+  "f48a1658b2d7ab46": ["Plik „", ["file"], "” zostanie wstawiony po wyświetleniu wyrenderowanego Markdown"],
   "24df1fdbe83e9e06": ["Dodawanie pliku „", ["file"], "”…"],
   "33d4601849d44844": ["Anuluj dodawanie pliku „", ["file"], "”"],
   "8d57b2bdb72043b5": "Zatrzymaj",
