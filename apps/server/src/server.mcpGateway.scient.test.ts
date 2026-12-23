@@ -3,8 +3,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { expectTypeOf } from "vite-plus/test";
 
-import { MCP_GATEWAY_PATH_PREFIX } from "./mcp/McpGateway.ts";
+import type { McpClientOAuth } from "./mcp/McpClientOAuth.ts";
+import { MCP_GATEWAY_PATH_PREFIX, type McpGateway } from "./mcp/McpGateway.ts";
+import type { AgentMcpServers } from "./mcp/AgentMcpServers.ts";
+import type { layerApplication } from "./server.ts";
 import {
   buildAppUnderTest,
   fetchEffect,
@@ -35,3 +39,12 @@ it.effect("doesn't serve T3's MCP gateway", () =>
     ),
   ),
 );
+
+// Sessions look both services up as optional, so mounting them in server.ts alone would compile and
+// start routing. The type check is what catches it: this fails when either is provided there.
+it("doesn't provide T3's gateway services to the real server", () => {
+  type Provided = Layer.Success<typeof layerApplication>;
+  expectTypeOf<Extract<Provided, McpGateway | McpClientOAuth>>().toBeNever();
+  // A service mounted the same way is visible, so the check above can't pass on an empty type.
+  expectTypeOf<Extract<Provided, AgentMcpServers>>().not.toBeNever();
+});

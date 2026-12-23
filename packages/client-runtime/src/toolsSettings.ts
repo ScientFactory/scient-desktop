@@ -299,9 +299,13 @@ export function mcpServerNote(
         return { kind: "unreachable", tone: "error", unreachableReason: server.unreachableReason };
       }
       if (server.signIn === "no-sign-in") {
-        return config?.transport.type === "http" && config.transport.headers.length > 0
-          ? { kind: "headers", tone: "ready" }
-          : { kind: "no-sign-in", tone: "ready" };
+        if (config?.transport.type === "http" && config.transport.headers.length > 0) {
+          return { kind: "headers", tone: "ready" };
+        }
+        // SCIENT-FORK: Scient doesn't run T3's gateway, so nothing asked the server. Its agent may
+        // still need a sign-in, so the row makes no claim.
+        if (server.unavailable === "labs-off") return null;
+        return { kind: "no-sign-in", tone: "ready" };
       }
       return null;
   }

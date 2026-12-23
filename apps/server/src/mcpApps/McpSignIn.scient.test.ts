@@ -65,10 +65,12 @@ it.effect("lets a settings server be moved or removed without T3's gateway", () 
     const refused = yield* Effect.flip(service.gatewaySignOut({ server, expected: stale }));
     assert.include(refused.detail, "changed elsewhere");
     assert.include((yield* Effect.flip(service.gatewaySignInStart({ server }))).server, "logs");
+    // Nothing asked the server about a sign-in, so clients must learn that the gateway is off.
     const listed = yield* service.gatewayServers({});
+    assert.isFalse(listed.enabled);
     assert.deepStrictEqual(
-      listed.servers.map(({ name, signIn }) => ({ name, signIn })),
-      [{ name: server, signIn: "no-sign-in" as const }],
+      listed.servers.map(({ name, unavailable }) => ({ name, unavailable })),
+      [{ name: server, unavailable: "labs-off" as const }],
     );
   }).pipe(Effect.provide(layerWithoutGateway)),
 );

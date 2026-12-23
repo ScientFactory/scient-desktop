@@ -534,7 +534,9 @@ const make = Effect.gen(function* () {
     const summaries = new Map(
       saved.map((server) => [server.name, mcpServerTransportSummary(server.transport)] as const),
     );
-    return { enabled: gatewayDenial === undefined, servers, switchedOn, summaries };
+    // SCIENT-FORK: only with T3's gateway running can the list say it is on.
+    const enabled = Option.isSome(oauth) && gatewayDenial === undefined;
+    return { enabled, servers, switchedOn, summaries };
   });
   const serversFor = ({ server, projectId }: McpGatewayServerInput) =>
     configuredServers(projectId).pipe(
