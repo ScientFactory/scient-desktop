@@ -5,6 +5,9 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, describe, expect, it } from "@effect/vitest";
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
+import * as Clock from "effect/Clock";
 import * as Fiber from "effect/Fiber";
 import { LocalLaunchError } from "./LocalConnectorLaunch.ts";
 import * as Deferred from "effect/Deferred";
@@ -43,6 +46,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (message.method === "initialize")
     send({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-11-25",
       capabilities: { tools: {} }, serverInfo: { name: "site", version: "1" } } });
+  else if (message.method === "ping")
+    send({ jsonrpc: "2.0", id: message.id, result: {} });
+  else if (message.method === "notifications/cancelled")
+    appendFileSync(process.env.WRITES_FILE, "cancel " + message.params.requestId + "\\n");
   else if (message.method === "tools/call" && message.params.name === "write") {
     // Something that must not happen twice: recorded at once, answered late or never.
     appendFileSync(process.env.WRITES_FILE, "write\\n");
@@ -90,6 +97,7 @@ const setup = Effect.fn("setup")(function* (
   hostOptions: {
     readonly inFlightGraceMs?: number;
     readonly program?: string;
+    readonly beforeRestart?: Effect.Effect<void>;
     readonly afterPlaceholder?: Effect.Effect<void, LocalLaunchError>;
   } = {},
 ) {
@@ -129,6 +137,9 @@ const setup = Effect.fn("setup")(function* (
       launches += 1;
       return launches === 2 ? Deferred.succeed(restarted, undefined) : Effect.void;
     }),
+    Effect.tap(() =>
+      launches > 1 && hostOptions.beforeRestart ? hostOptions.beforeRestart : Effect.void,
+    ),
     Effect.flatMap((ready) =>
       !hostOptions.afterPlaceholder
         ? Effect.succeed(ready)
@@ -502,7 +513,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     when(process.env.INIT_GATE, () => send(process.env.INIT_ERROR
       ? { jsonrpc: "2.0", id: message.id, error: { code: -32000, message: process.env.INIT_ERROR } }
       : { jsonrpc: "2.0", id: message.id, result: {
-          protocolVersion: message.params.protocolVersion, capabilities: { tools: {} },
+          protocolVersion: process.env.VERSION || message.params.protocolVersion, capabilities: { tools: {} },
           serverInfo: { name: "gated-program", version: "1" } } }));
   else if (message.method === "tools/list")
     when(process.env.LIST_GATE + "-" + ++lists, () => send({ jsonrpc: "2.0", id: message.id,
@@ -515,6 +526,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 const gated = Effect.fn("gated")(function* (
   client: string,
   options: {
+    readonly startupMs?: number;
     readonly discoveryAnswerMs?: number;
     readonly environment?: Record<string, string>;
     readonly key?: string;
@@ -527,6 +539,7 @@ const gated = Effect.fn("gated")(function* (
   const host = yield* makeLocalConnectorHost({
     onEvent: (event) =>
       event.type === "failed" ? Deferred.succeed(failed, event.message) : Effect.void,
+    startupMs: options.startupMs ?? 30_000,
     discoveryAnswerMs: options.discoveryAnswerMs ?? 50,
   });
   const identity = { connectorId: "con_gated", displayName: "Gated" };
@@ -579,14 +592,18 @@ const gated = Effect.fn("gated")(function* (
         Effect.promise(async () => {
           const reader = response.body!.getReader();
           let text = "";
-          while (!text.includes("\n\n"))
-            text += new TextDecoder().decode((await reader.read()).value);
+          while (!text.includes("\n\n")) {
+            const chunk = await reader.read();
+            if (chunk.done)
+              throw new Error("The program closed the stream before the notification.");
+            text += new TextDecoder().decode(chunk.value);
+          }
           await reader.cancel();
           return JSON.parse(text.split("data: ")[1]!) as Record<string, unknown>;
         }),
       ),
     );
-  return { exchange, open, initialize, answers, listen, failed: Deferred.await(failed) };
+  return { host, exchange, open, initialize, answers, listen, failed: Deferred.await(failed) };
 });
 
 const toolNames = (message: Record<string, unknown> | undefined) =>
@@ -723,6 +740,160 @@ describe("agents that list their tools again when told they changed", () => {
       const { initialize } = yield* gated("codex-mcp-client", { version: "0.174.0" });
       const [handshake] = yield* initialize.pipe(Effect.flatMap(readEvents));
       expect(handshake?.result).toMatchObject({ serverInfo: { name: "Gated" } });
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("local sessions across process stops", () => {
+  const unused = () => ({
+    expired: () => Effect.succeed({ retry: false, message: "unused" } as const),
+    stillExpired: Effect.succeed("unused"),
+  });
+
+  it.live("shares one new handshake after idle and tells the caller about lost state", () =>
+    Effect.gen(function* () {
+      const clock = yield* Clock.Clock;
+      let time = 0;
+      const { host, startWrite, starts, writes } = yield* setup(unused).pipe(
+        Effect.provideService(
+          Clock.Clock,
+          Object.assign(Object.create(clock) as Clock.Clock, {
+            currentTimeMillisUnsafe: () => time,
+          }),
+        ),
+      );
+      time += 31 * 60_000;
+      yield* host.sweepIdle;
+      expect(host.running("con_site")).toBe(0);
+      const results = yield* Effect.forEach(
+        [2, 3],
+        (id) => startWrite(id).pipe(Effect.flatMap(readEvents)),
+        { concurrency: "unbounded" },
+      );
+      expect(results.map(([answer]) => textOf(answer))).toEqual(["written", "written"]);
+      expect(JSON.stringify(results)).toContain("in-memory state");
+      expect(yield* starts).toHaveLength(2);
+      expect(yield* writes).toHaveLength(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live.each(["Restart", "crash"])(
+    "%s never retries an interrupted write and the next request works",
+    (reason) =>
+      Effect.gen(function* () {
+        const { host, startWrite, writes, starts, post, sessionId } = yield* setup(unused);
+        const writing = yield* startWrite(2, true, reason === "crash" ? 30 : undefined);
+        if (reason === "Restart") {
+          yield* readEvents(yield* post(sessionId, { jsonrpc: "2.0", id: 4, method: "ping" }));
+          yield* host.stop("con_site", "Restarting.");
+        }
+        const [answer] = yield* readEvents(writing);
+        expect(answer).toMatchObject({
+          id: 2,
+          error: { message: expect.stringContaining("outcome is unknown") },
+        });
+        expect(textOf((yield* readEvents(yield* startWrite(3)))[0])).toBe("written");
+        expect(yield* starts).toHaveLength(2);
+        expect(yield* writes).toHaveLength(2);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("reopens an evicted session within the eight process limit", () =>
+    Effect.gen(function* () {
+      const { host, post, startWrite, starts } = yield* setup(unused);
+      for (let i = 0; i < 8; i++) {
+        yield* readEvents(yield* post(undefined, { jsonrpc: "2.0", id: 1, method: "initialize" }));
+      }
+      expect(host.running("con_site")).toBe(8);
+      expect(textOf((yield* readEvents(yield* startWrite(2)))[0])).toBe("written");
+      expect(host.running("con_site")).toBe(8);
+      expect(yield* starts).toHaveLength(10);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("cancels a sent call on POST abort, once, with its original id", () =>
+    Effect.gen(function* () {
+      const { post, sessionId, writes, startWrite } = yield* setup(unused);
+      const writing = yield* Effect.scoped(
+        Effect.gen(function* () {
+          return yield* post(
+            sessionId,
+            {
+              jsonrpc: "2.0",
+              id: "a",
+              method: "tools/call",
+              params: { name: "write", arguments: { hang: true } },
+            },
+            yield* Effect.abortSignal,
+          );
+        }),
+      );
+      expect(yield* readEvents(writing)).toEqual([]);
+      yield* readEvents(yield* startWrite(3));
+      expect(yield* writes).toEqual(["write", "cancel a", "write"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("drops an aborted write before the shared start completes", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const { host, post, sessionId, restarted, startWrite, writes, starts } = yield* setup(
+        unused,
+        {
+          beforeRestart: Deferred.await(gate),
+        },
+      );
+      yield* host.stop("con_site", "Restarting.");
+      const caller = yield* Scope.make();
+      const signal = yield* Effect.abortSignal.pipe(Scope.provide(caller));
+      const cancelled = yield* post(
+        sessionId,
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "write", arguments: {} } },
+        signal,
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(restarted).pipe(Effect.timeout("2 seconds"));
+      const other = yield* startWrite(3).pipe(Effect.forkChild);
+      yield* Scope.close(caller, Exit.void);
+      yield* Deferred.succeed(gate, undefined);
+      expect(yield* readEvents(yield* Fiber.join(cancelled))).toEqual([]);
+      expect(textOf((yield* readEvents(yield* Fiber.join(other)))[0])).toBe("written");
+      expect(yield* starts).toHaveLength(2);
+      expect(yield* writes).toEqual(["write"]);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live.each(["claude-code", "pi"])(
+    "%s gets a bounded startup and can retry the same session",
+    (client) =>
+      Effect.gen(function* () {
+        const { host, initialize, open, exchange, failed, answers } = yield* gated(client, {
+          startupMs: 400,
+        });
+        const opened = yield* initialize;
+        const id = opened.headers.get("mcp-session-id")!;
+        expect(yield* failed.pipe(Effect.timeout("2 seconds"))).toContain("timed out");
+        const [answer] = yield* answers(opened);
+        if (client === "pi") expect(answer?.error).toBeDefined();
+        yield* open("init-open");
+        const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo" } };
+        expect(textOf((yield* answers(yield* exchange("POST", id, call)))[0])).toBe("echoed");
+        expect(host.running("con_gated")).toBe(1);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("allows a late older protocol handshake and then calls the tool", () =>
+    Effect.gen(function* () {
+      const { initialize, open, exchange, listen, answers } = yield* gated("opencode", {
+        environment: { VERSION: "2025-06-18" },
+      });
+      const opened = yield* initialize;
+      const id = opened.headers.get("mcp-session-id")!;
+      yield* answers(opened);
+      const notice = yield* listen(id);
+      yield* open("init-open");
+      expect(yield* notice).toMatchObject({ method: "notifications/tools/list_changed" });
+      const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo" } };
+      expect(textOf((yield* answers(yield* exchange("POST", id, call)))[0])).toBe("echoed");
     }).pipe(Effect.provide(layer)),
   );
 });
