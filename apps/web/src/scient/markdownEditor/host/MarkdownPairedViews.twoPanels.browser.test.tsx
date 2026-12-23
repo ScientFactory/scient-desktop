@@ -4,7 +4,7 @@ import "../../../index.css";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import { RetainedSourceUndoContext } from "~/scient/fileSurfaces/retainedSourceUndo";
@@ -62,6 +62,7 @@ async function openPanel(
   const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
   let handle: MarkdownViewSwitch | null = null;
   container.style.cssText = "display:flex;width:800px;height:240px";
+  container.dataset.testid = `two-panels-${kind}`;
   const screen = await render(
     <RetainedSourceUndoContext value={kind === "panel"}>
       <MarkdownPairedViews
@@ -107,6 +108,10 @@ async function openPanel(
     container
       .querySelector("diffs-container")
       ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]') ?? null;
+  // Both panels' Source views have the file's name; an element would be clicked by that name,
+  // which stops naming one when the other panel's view appears first.
+  const clickSource = () =>
+    userEvent.click(page.getByTestId(`two-panels-${kind}`).getByLabelText(target.relativePath));
   let open = true;
   const close = async () => {
     if (!open) return;
@@ -118,6 +123,7 @@ async function openPanel(
     lease,
     rich,
     source,
+    clickSource,
     async show(next: MarkdownViewKind) {
       handle!.request(next);
       await expect
@@ -145,7 +151,7 @@ async function typeInRendered(panel: Panel, text: string) {
 /** Types at the end of the first line of the panel's Source view. */
 async function typeInSource(panel: Panel, text: string) {
   await expect.poll(panel.source).not.toBeNull();
-  await userEvent.click(panel.source()!);
+  await panel.clickSource();
   await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}");
   await userEvent.keyboard(text);
 }
@@ -196,7 +202,7 @@ describe("one Markdown document open in the side panel and the file dialog", () 
     await expect.poll(draft).toBe(text("alpha1"));
     await expect.poll(() => panel.source()?.textContent).not.toContain("alpha12");
     // The panel redoes what the dialog undid, and undoes everything.
-    await userEvent.click(panel.source()!);
+    await panel.clickSource();
     await redo();
     await expect.poll(draft).toBe(text("alpha12"));
     await undo();

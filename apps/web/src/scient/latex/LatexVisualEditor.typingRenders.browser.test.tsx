@@ -2,7 +2,7 @@ import "../../index.css";
 import "./scient-latex.css";
 import { Profiler, useState } from "react";
 import type { Editor } from "@tiptap/core";
-import { closeHistory } from "@tiptap/pm/history";
+import { closeHistory, undoDepth } from "@tiptap/pm/history";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vitest/browser";
@@ -230,8 +230,9 @@ describe("typing in LaTeX Visual", () => {
     expect(mounted.shown.source).toBe(saved);
     expect(mounted.shown.edits).toBe(edits);
     // Undo takes the deletion back with its wrapper, as after leaving focus.
+    // The two keys are one undo step only when they come within half a second of each other.
     await act(() => {
-      mounted.editor.commands.undo();
+      while (undoDepth(view.state) > 0) expect(mounted.editor.commands.undo()).toBe(true);
       expect(mounted.save()).toBe(true);
     });
     expect(mounted.shown.source).toBe(colored(String.raw`A \textcolor{red}{ab} z.`));
