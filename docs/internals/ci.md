@@ -228,6 +228,33 @@ If the artifact is unavailable, installation runs the checks again.
 
 See the [Scient release runbook](../operations/scient-release.md) for the full release/signing setup checklist.
 
+## Test growth
+
+**Test growth** keeps Scient's suite from growing back after a cleanup. It fails a pull request that
+exceeds either limit, counting only test files T3's tree does not have:
+
+- **Cases:** 25 declared cases, net of removals, or 1.5 for every 100 lines of new code, up to 100.
+- **Time:** 40 seconds of added web and server test time, all shards together: about 1% of what those
+  suites take. A new file counts in full and a deleted one as time saved; moving or splitting a file
+  costs nothing. An existing file counts only once it takes more than 2.5 times its recorded
+  [weight](#shard-weights), because one unchanged file can vary that much between runs. So real
+  growth below that in a slow file is missed until the weights are updated. A shard on a slow runner
+  is scaled back to the weights.
+
+A changed web or server test file that no report timed fails the job, and an exception does not cover
+it. An existing file without a recorded weight is named in the summary and not charged.
+
+Replayed on the 293 merges between December 6 and 23, 2026, 29 exceed the case limit. With the
+timings of two later CI runs, 11 exceed the time limit in each, 10 of them in both, and 5 exceed only
+that one. Those runs time each test file as it is today, so the time figures are estimates. Two pull
+requests had made 44% of the growth.
+
+The job reads the web and server shards' reports, so it starts when they finish. To grant an
+exception, write why the tests are worth keeping in the description as `Test growth: <reason>`, add
+the `test-growth-ok` label, and rerun the failed jobs; the tests themselves do not run again. The
+[testing rules](15_testing.md#scient-regression-coverage) say who may add the label. The merge queue
+does not check again. Limits and arithmetic are in `.github/scripts/test-growth.mjs`.
+
 ## Shard weights
 
 Server and web shards use longest-file-first allocation with package-relative path tie breaking and

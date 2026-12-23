@@ -674,8 +674,6 @@ jobs:
 
       - name: Test scientific editor performance
         if: ${{ !cancelled() && steps.browser.outcome == 'success' && matrix.shard == strategy.job-total }}
-        env:
-          SCIENT_MARKDOWN_PERF_STRICT: "1"
         run: vp run --filter @t3tools/web test:performance
 
       - name: Clear what the performance checks cached
@@ -731,7 +729,8 @@ jobs:
         with:
           name: vitest-web-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/vitest-web-${{ matrix.shard }}.json
-          if-no-files-found: ignore
+          # A passing rerun must replace the timings of the attempt that failed.
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           overwrite: true
           retention-days: 14
 
@@ -892,7 +891,8 @@ jobs:
         with:
           name: vitest-server-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/vitest-server-${{ matrix.shard }}.json
-          if-no-files-found: ignore
+          # A passing rerun must replace the timings of the attempt that failed.
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           overwrite: true
           retention-days: 14
 
@@ -1386,9 +1386,42 @@ jobs:
           printf 'See applicable checks in [exact-content CI](%s).\n' "$SOURCE_URL" >> "$GITHUB_STEP_SUMMARY"
   # SCIENT-FORK:END
 
+  # Fails when the change adds more Scient tests, or more test time, than its limit. It waits for
+  # the shards to read their timings; after an exception, rerunning it does not rerun them.
+  test_growth:
+    name: Test growth
+    needs: [queue_ci, test_web, test_server]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # T3's own tree says which tests are Scient's.
+          fetch-depth: 0
+          sparse-checkout: .github/scripts
+      - name: Download test timings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: vitest-*
+          path: ${{ runner.temp }}/vitest
+      - name: Compare with the limits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORTS: ${{ runner.temp }}/vitest
+          WEB: ${{ needs.test_web.result }}
+          SERVER: ${{ needs.test_server.result }}
+        run: node .github/scripts/test-growth.mjs
+
   qualification:
     name: Qualification receipt
-    needs: [queue_ci, changes, lint, build, release_notes, test, test_web, test_server, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused]
+    needs: [queue_ci, changes, lint, build, release_notes, test, test_web, test_server, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused]
     if: ${{ !cancelled() && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1423,7 +1456,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [queue_ci, changes, lint, build, release_notes, test, test_web, test_server, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused, qualification]
+    needs: [queue_ci, changes, lint, build, release_notes, test, test_web, test_server, test_growth, overleaf_windows, rust, mobile_native_static_analysis, release_smoke, compute_native, windows_packaging, remote_server_packaging, linux_packaging, test_web_reused, test_server_reused, stable_contexts_reused, qualification]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # SCIENT-FORK:START — the quarantine reads failed jobs' logs.

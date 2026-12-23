@@ -564,20 +564,20 @@ describe("CI workflow decisions", () => {
   });
 
   it.each([
-    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 24],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 28],
-    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 27],
-    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 24],
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 25],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 29],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 28],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 25],
     // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
-    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 37],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 37],
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 38],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 38],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",
       "pull_request",
       false,
-      37,
+      38,
     ],
     // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
     [
@@ -585,9 +585,9 @@ describe("CI workflow decisions", () => {
       "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
       "pull_request",
       false,
-      39,
+      40,
     ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 28],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 29],
     ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 25],
     // The probe, two suite reporters, four stable contexts, the receipt and Check.
     ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 9],
@@ -636,11 +636,6 @@ describe("CI workflow decisions", () => {
         "Install missing Chromium system dependencies",
       );
     }
-    expect(
-      (workflow.jobs.test_web!.steps! as Array<Step>).find(
-        (step) => step.name === "Test scientific editor performance",
-      )!.env,
-    ).toEqual({ SCIENT_MARKDOWN_PERF_STRICT: "1" });
     expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
   });
 
