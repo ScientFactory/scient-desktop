@@ -280,7 +280,7 @@ describe("server browser pages in Chromium", () => {
         await new Promise((resolve) => setTimeout(resolve, 500));
         return route.fulfill({ body: "[]" });
       });
-      ServerBrowserPage.watchPage(page);
+      ServerBrowserPage.watchPage(page, cdp);
       await page.goto("https://app.test/");
       await page.evaluate(`void fetch("/results").then(() => { ${show} })`);
       // regression: only requests sent after the first snapshot counted.
@@ -294,19 +294,24 @@ describe("server browser pages in Chromium", () => {
     });
 
     it("stops waiting for what a page left behind had asked for", async () => {
-      await page.route("https://left.test/**", (route) =>
-        route.request().resourceType() === "document"
-          ? route.fulfill({ contentType: "text/html", body: "<main>Results</main>" })
-          : undefined,
-      );
-      ServerBrowserPage.watchPage(page);
+      await page.route("https://left.test/**", (route) => {
+        if (route.request().resourceType() !== "document") return undefined;
+        return route.request().url().endsWith("/file")
+          ? route.fulfill({ headers: { "Content-Disposition": "attachment" }, body: "a,b" })
+          : route.fulfill({ contentType: "text/html", body: "<main>Results</main>" });
+      });
+      await cdp.send("Page.enable");
+      ServerBrowserPage.watchPage(page, cdp);
       const click = () =>
         refusal(
           ServerBrowserPage.click(page, { selector: "button", targetWaitMs: 100, timeoutMs: 700 }),
         );
       await page.goto("https://left.test/first");
       await page.evaluate("void fetch('/never')");
-      // A new address on the same page keeps what it asked for.
+      // A download and a new address leave the page, and what it asked for, in place.
+      const file = page.waitForEvent("download");
+      await page.evaluate("void (location.href = '/file')");
+      await file;
       await page.evaluate("history.pushState(null, '', '/still')");
       expect(await click()).not.toMatch(/^No element matches/);
       await page.goto("https://left.test/second");

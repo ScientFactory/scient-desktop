@@ -171,15 +171,7 @@ const timeoutSteps = (cause: Error): ReadonlyArray<string> => {
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TARGET_COUNT_MS = 250;
 
-const pageRefs = new WeakMap<
-  Page,
-  {
-    generation: string;
-    refs: Map<string, string>;
-    // SCIENT-FORK: Requests the page awaits an answer to, which may yet bring an action's target.
-    readonly unanswered: Set<unknown>;
-  }
->();
+const pageRefs = new WeakMap<Page, { generation: string; refs: Map<string, string> }>();
 // A compact runtime namespace prevents old refs from aliasing after a server restart.
 const refNamespace = NodeCrypto.randomUUID().slice(0, 8);
 let snapshotSequence = 0;
@@ -197,23 +189,7 @@ export const invalidateRefs = (page: Page) => {
 const refsFor = (page: Page) => {
   let state = pageRefs.get(page);
   if (!state) {
-    // SCIENT-FORK:START
-    const unanswered = new Set<unknown>();
-    state = { generation: nextRefGeneration(), refs: new Map<string, string>(), unanswered };
-    page.on("request", (request) => unanswered.add(request));
-    page.on("requestfailed", (request) => unanswered.delete(request));
-    let opening = false;
-    page.on("response", (response) => {
-      const request = response.request();
-      unanswered.delete(request);
-      opening ||= request.isNavigationRequest();
-    });
-    // A new document abandons what the last one awaited, and nothing reports it.
-    page.on("framenavigated", (frame) => {
-      if (opening && frame === page.mainFrame()) unanswered.clear();
-      opening = false;
-    });
-    // SCIENT-FORK:END
+    state = { generation: nextRefGeneration(), refs: new Map<string, string>() };
     pageRefs.set(page, state);
     page.on("framenavigated", () => invalidateRefs(page));
     page.on("framedetached", () => invalidateRefs(page));
@@ -221,8 +197,21 @@ const refsFor = (page: Page) => {
   return state;
 };
 
-// SCIENT-FORK: Called as a tab is attached, so requests under way before its first snapshot count.
-export const watchPage = (page: Page) => void refsFor(page);
+// SCIENT-FORK:START — Requests a page awaits an answer to, which may yet bring an action's target.
+const unanswered = new WeakMap<Page, Set<unknown>>();
+/** Called as a tab is attached, so the page's first requests count. `cdp` has its Page domain on. */
+export const watchPage = (page: Page, cdp: CDPSession) => {
+  const requests = new Set<unknown>();
+  unanswered.set(page, requests);
+  page.on("request", (request) => requests.add(request));
+  page.on("response", (response) => requests.delete(response.request()));
+  page.on("requestfailed", (request) => requests.delete(request));
+  // A new document abandons what the last one awaited, and nothing reports those requests.
+  cdp.on("Page.frameNavigated", ({ frame }) => {
+    if (!frame.parentId) requests.clear();
+  });
+};
+// SCIENT-FORK:END
 
 // SCIENT-FORK: Chrome uploads use the same strict locator and snapshot references.
 export const targetLocator = (
@@ -1151,7 +1140,7 @@ const targetRefusal = async (
     answered(page.getByText(WORKING_TEXT).filter({ visible: true }).count()),
     answered(page.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>),
   ]);
-  if (!nearby?.idle || working !== 0 || !dotted || refsFor(page).unanswered.size > 0)
+  if (!nearby?.idle || working !== 0 || !dotted || (unanswered.get(page)?.size ?? 0) > 0)
     return undefined;
   const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
   const asked = words(input.locator ?? input.selector ?? "");
