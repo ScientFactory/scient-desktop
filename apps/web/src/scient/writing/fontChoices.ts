@@ -41,14 +41,14 @@ export const FONT_GROUPS: ReadonlyArray<FontGroup> = (
 
 const CSS_PIXELS_PER_POINT = 96 / 72;
 
-function selectionElement(): Element | null {
-  const anchor = window.getSelection()?.anchorNode;
+function selectionElement(ownerWindow: Window): Element | null {
+  const anchor = ownerWindow.getSelection()?.anchorNode;
   return anchor instanceof Element ? anchor : (anchor?.parentElement ?? null);
 }
 
-/** The size in points that the selected text is drawn at now, or null without a selection in the page. */
-export function measureSelectionSize(): number | null {
-  const element = selectionElement();
+/** The size in points that the text selected in the window is drawn at now, or null without a selection. */
+export function measureSelectionSize(ownerWindow: Window): number | null {
+  const element = selectionElement(ownerWindow);
   return element === null ? null : pointsOf(element);
 }
 

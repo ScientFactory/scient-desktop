@@ -6,9 +6,12 @@ import "../scient-markdown-editor.css";
 import { act, render } from "../../../../test/render";
 
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
+import { createPortal } from "react-dom";
 import { undo } from "prosemirror-history";
 import { TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { PortalContainerContext } from "~/components/ui/portal-container";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
 import { ScientMarkdownControls } from "./ScientMarkdownControls";
 
@@ -1034,4 +1037,56 @@ describe("selection toolbar host", () => {
     await resources.disposeAsync();
     expect(host.isConnected).toBe(false);
   });
+});
+
+// A thread pop-out is drawn by this page into another window: its scrolling and size
+// are not this window's.
+it("keeps the selection toolbar at the selection while a thread pop-out scrolls", async () => {
+  const popout = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popout === null) throw new Error("expected pop-out window to open");
+  await using resources = new AsyncDisposableStack();
+  resources.defer(() => popout.close());
+  const { body } = popout.document;
+  const area = popout.document.createElement("div");
+  Object.assign(area.style, { height: "200px", overflow: "auto", marginTop: "120px" });
+  const editorHost = popout.document.createElement("div");
+  const controlsHost = popout.document.createElement("div");
+  area.append(editorHost);
+  body.append(controlsHost, area);
+  const controller = new ScientMarkdownEditorView({
+    messages: () => mSource,
+    source: manyParagraphs("Some words to select"),
+    revision: "r0",
+    mode: "write",
+    ariaLabel: "Document",
+  });
+  resources.defer(() => controller.destroy());
+  const view = controller.mount(editorHost);
+  resources.use(
+    await render(
+      createPortal(
+        <OwnerWindowContext value={popout}>
+          <PortalContainerContext value={body}>
+            <ScientMarkdownControls
+              controller={controller}
+              expanded
+              onExpandedChange={() => undefined}
+            />
+          </PortalContainerContext>
+        </OwnerWindowContext>,
+        controlsHost,
+      ),
+      { router: false },
+    ),
+  );
+  await act(() =>
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6, 11))),
+  );
+  const toolbar = () => body.querySelector<HTMLElement>(".scient-markdown-selection-toolbar");
+  const topOf = () => Number.parseFloat(toolbar()!.style.top);
+  await vi.waitFor(() => expect(toolbar()).not.toBeNull());
+  const top = topOf();
+
+  area.scrollTop = 10;
+  await vi.waitFor(() => expect(topOf()).toBeCloseTo(top - 10, 0));
 });
