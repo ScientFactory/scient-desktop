@@ -6,12 +6,13 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
-import { cdp, page } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
@@ -307,4 +308,89 @@ it("recovers when a held message ran after the run whose ending was missed", asy
   publishThreadShells([ended]);
   await vi.waitFor(() => expect(stop()).toBeNull(), { timeout: 8000 });
   expect(requestedThreadSubscriptions().filter((id) => id === thread.id)).toHaveLength(3);
+});
+
+it("offers Scroll to end when tall trailing work keeps the actions out of the page", async () => {
+  await page.viewport(1360, 876);
+  const history = threadWithHistory("distant-actions", 3);
+  const answer = history.items.at(-1)!;
+  if (answer.type !== "assistant_message") throw new Error("Expected a reply");
+  const { messageId, text: _text, streaming: _streaming, ...itemBase } = answer;
+  const thread: FakeThread = {
+    ...history,
+    items: [
+      ...history.items,
+      // A compaction between the commands gives each command its own row.
+      ...Array.from({ length: 80 }, (_, index) => ({
+        ...itemBase,
+        id: TurnItemId.make(`trailing-${index}`),
+        ordinal: answer.ordinal + 1 + index,
+        ...(index % 2 === 0
+          ? { type: "compaction" as const, driver: null }
+          : {
+              type: "command_execution" as const,
+              input: `check ${index}`,
+              output: "ok",
+              exitCode: 0,
+            }),
+      })),
+    ],
+  };
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openReplyThread(thread);
+  const viewport = await vi.waitFor(() => {
+    const element = document.querySelector(".messages-timeline-scroll");
+    expect(element?.querySelector(`[data-message-id="${messageId}"]`)).toBeTruthy();
+    expect(document.querySelector("[data-timeline-opening-cover]")).toBeNull();
+    return element!;
+  });
+  await userEvent.click(page.getByRole("button", { name: /^Worked for/ }).last());
+  const answerRow = `[data-timeline-row-kind="message"][data-message-id="${messageId}"]`;
+  await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(2500));
+  // Read the answer to its end, well above the composer.
+  const textEnd = viewport.querySelector(`${answerRow} .chat-markdown`)!.getBoundingClientRect();
+  viewport.scrollTop += textEnd.bottom - viewport.getBoundingClientRect().top - 400;
+  await vi.waitFor(() => expect(document.querySelector("[data-scroll-to-end]")).toBeTruthy());
+  expect(viewport.querySelector(answerRow)).toBeTruthy();
+  expect(viewport.querySelector('[data-timeline-row-kind="assistant-meta"]')).toBeNull();
+});
+
+it("offers Scroll to end for covered actions without moving the reader", async () => {
+  await page.viewport(1360, 876);
+  const thread = threadWithHistory("covered-actions", 9);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openReplyThread(thread);
+  const answer = thread.items.at(-1)!;
+  if (answer.type !== "assistant_message") throw new Error("Expected a reply");
+  const row = () => document.querySelector(`[data-message-id="${answer.messageId}"]`)!;
+  const pill = () => document.querySelector<HTMLButtonElement>("[data-scroll-to-end]");
+  await vi.waitFor(() => expect(row()?.querySelector('[aria-label="Copy message"]')).toBeTruthy());
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-timeline-opening-cover]")).toBeNull(),
+  );
+  const viewport = document.querySelector(".messages-timeline-scroll")!;
+  const bottom = () => viewport.scrollHeight - viewport.clientHeight;
+  await vi.waitFor(() => expect(viewport.scrollTop).toBeCloseTo(bottom(), 0));
+  const before = bottom() - 64;
+  viewport.scrollTop = before;
+  await vi.waitFor(() => expect(pill()).toBeTruthy(), { timeout: 2000 });
+  expect(viewport.scrollTop).toBeCloseTo(before, 0);
+  // The control stays while the reader scrolls on up, out of the end's allowance.
+  let vanished = false;
+  const watch = new MutationObserver(() => {
+    vanished ||= pill() === null;
+  });
+  watch.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("pointerdown", () => watch.disconnect(), { capture: true, once: true });
+  viewport.scrollTop = before - 240;
+  await userEvent.click(pill()!);
+  expect(vanished).toBe(false);
+  await vi.waitFor(() => expect(pill()).toBeNull());
+  const box = row().querySelector(".chat-markdown")!.getBoundingClientRect();
+  await cdp().send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: box.x + 50,
+    y: box.bottom - 15,
+  });
+  await vi.waitFor(() => expectReachable(row()));
 });

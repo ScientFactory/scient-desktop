@@ -3309,6 +3309,7 @@ function ChatViewContent(props: ChatViewProps) {
     showScrollToBottom,
     unreadBelowCount,
     setUnreadBelowCount,
+    setAnswerActionsHiddenBelow,
     timelinePositioningPending,
     responseFollow,
     isTimelineAtLogicalEndStable,
@@ -3357,6 +3358,7 @@ function ChatViewContent(props: ChatViewProps) {
     readerAtEnd: isTimelineAtLogicalEndStable,
     following: responseFollow.promptId !== null,
   });
+  const showEndControl = showScrollToBottom || queuedRunsHiddenBelow;
   // SCIENT-FORK:END
 
   // SCIENT-FORK:START — the same thread re-resolving (a reconnect) must not pull the caret out of
@@ -3619,7 +3621,7 @@ function ChatViewContent(props: ChatViewProps) {
     isDraftHeroState,
     publishComposerOverlayHeightStable,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The scroll-to-bottom button changes the overlay's height without resizing the observed node first.
-    showScrollToBottom,
+    showEndControl,
   ]);
   const readActiveThreadReferenceCopyTarget = useActiveCopyReferenceReader({
     panelRef: embedded ? null : activeThreadRef,
@@ -5437,6 +5439,7 @@ function ChatViewContent(props: ChatViewProps) {
                   // SCIENT-FORK:END
                   onIsAtEndChange={onIsAtEndChange}
                   // SCIENT-FORK:START — the unread count below, for the Scroll to end control.
+                  onActionsBelowChange={setAnswerActionsHiddenBelow}
                   onUnreadBelowChange={setUnreadBelowCount}
                   // SCIENT-FORK:END
                   onViewportAttach={attachTimelineViewport}
@@ -5458,8 +5461,8 @@ function ChatViewContent(props: ChatViewProps) {
                 />
               </WorkspaceMutationIdContext>
 
-              {/* SCIENT-FORK: a queue hidden below the reading area shows the control too. */}
-              {(showScrollToBottom || queuedRunsHiddenBelow) && !isThreadFindActive && (
+              {/* SCIENT-FORK: include covered reply actions and queued messages. */}
+              {showEndControl && !isThreadFindActive && (
                 <div
                   className="chat-scroll-to-bottom pointer-events-none absolute z-30 flex justify-center py-1.5"
                   style={{ bottom: scrollToEndClearance + 4 }}
