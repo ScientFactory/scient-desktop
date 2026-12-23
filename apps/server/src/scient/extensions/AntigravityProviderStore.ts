@@ -38,9 +38,10 @@ import {
   antigravityReleaseIdentity,
   type AntigravityManagedRelease,
 } from "../providerLifecycle/antigravityRuntimeRelease.ts";
-import type {
-  AntigravityExecutable,
-  AntigravityInstallationError,
+import {
+  AnnounceUnchangedState,
+  type AntigravityExecutable,
+  type AntigravityInstallationError,
 } from "../../provider/AntigravityInstallation.ts";
 import {
   ANTIGRAVITY_MARKETPLACES,
@@ -938,6 +939,8 @@ export const makeAntigravityInstancePlugins = Effect.fn("makeAntigravityInstance
       Effect.orElseSucceed((): AntigravityStoreAvailability => ({
         reason: "Install Antigravity to add its plugins.",
       })),
+      // Runs again on every announced state, so it must not announce one that is the same.
+      Effect.provideService(AnnounceUnchangedState, false),
     );
     // The same home agy and the chat runtime resolve, so every instance writing one plugin
     // folder shares its lock; Windows paths compare case-insensitively.
@@ -956,8 +959,6 @@ export const makeAntigravityInstancePlugins = Effect.fn("makeAntigravityInstance
       // Activation and removal settle here; progress in between changes nothing yet.
       runtimeChanges: input.installation.changes.pipe(
         Stream.filter((state) => state.phase === "succeeded" || state.phase === "idle"),
-        // Resolving announces the state even when it is the same, and `unavailable` resolves.
-        Stream.changes,
       ),
       pluginHome: platform === "win32" ? pluginHome.toLowerCase() : pluginHome,
     });
