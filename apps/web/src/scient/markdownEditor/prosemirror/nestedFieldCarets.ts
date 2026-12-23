@@ -6,8 +6,11 @@ import type { EditorView } from "prosemirror-view";
 import {
   nestedFieldContaining,
   nestedFieldOf,
+  selectTextareaRange,
+  textareaSelection,
   type ScientNestedField,
   type ScientNestedFieldSelection,
+  type TextField,
 } from "../nodes/nestedField";
 import {
   alignFieldText,
@@ -68,6 +71,48 @@ export function mapFieldSelection(
   const { start, end, afterEnd } = sourceStringChange(before, after);
   const patches = [{ start, end, replacement: after.slice(start, afterEnd) }];
   return { anchor: mapSourceOffset(anchor, patches), head: mapSourceOffset(head, patches) };
+}
+
+/** Replaces a field's text, mapping a focused field's selection through the change. */
+export function replaceFieldText(field: TextField, next: string): void {
+  if (field.value === next) return;
+  const previous = field.value;
+  const selection = field === field.ownerDocument.activeElement ? textareaSelection(field) : null;
+  field.value = next;
+  if (selection) selectTextareaRange(field, mapFieldSelection(previous, next, selection));
+}
+
+/**
+ * The field's edit of `base` into `typed`, made to `current` instead: the new text and the caret
+ * after the edit. Where both changed the same words, the typed text goes in beside the others.
+ */
+function rebaseFieldEdit(base: string, typed: string, current: string) {
+  const { start, end, afterEnd } = sourceStringChange(base, typed);
+  const other = sourceStringChange(base, current);
+  const insert = typed.slice(start, afterEnd);
+  const mapped = mapFieldSelection(base, current, { anchor: start, head: end });
+  const apart = end <= other.start || start >= other.end;
+  return {
+    value:
+      current.slice(0, mapped.anchor) + insert + current.slice(apart ? mapped.head : mapped.anchor),
+    caret: mapped.anchor + insert.length,
+  };
+}
+
+/**
+ * The node's text became `current` while an input method held the field, which still shows an
+ * edit of `base`: only the writer's own edit goes onto the new text, never the old text around it.
+ */
+export function rebaseFieldText(field: TextField, base: string, current: string): void {
+  const typed = field.value;
+  if (base === current || typed === current) return;
+  if (typed === base) {
+    replaceFieldText(field, current);
+    return;
+  }
+  const { value, caret } = rebaseFieldEdit(base, typed, current);
+  field.value = value;
+  field.setSelectionRange(caret, caret);
 }
 
 /** Where a node's field text is written, and the source selections that map into it. */
