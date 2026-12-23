@@ -474,6 +474,20 @@ describe("composition in nested fields", () => {
     expect(view.state).toBe(controller.session.state);
   });
 
+  it("merges composed text with an outside insertion right before what it typed over", async () => {
+    await using fixture = createFixture();
+    const { controller, view, field } = await composingInEquation(fixture);
+    field.setRangeText("3", 2, 3);
+    controller.applyTransaction(
+      view.state.tr
+        .setNodeAttribute(mathPositions(view)[0]!, "tex", "x^y2")
+        .setMeta(scientMarkdownTransactionOriginKey, "external"),
+      "external",
+    );
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "3" }));
+    expect(controller.session.session.draftSource).toContain("$x^y3$");
+  });
+
   it("ends a nested field's composition when an outside update removes the field", async () => {
     await using fixture = createFixture();
     const { controller, view } = await composingInEquation(fixture);

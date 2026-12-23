@@ -49,28 +49,42 @@ interface SourcePatch {
 }
 
 /**
- * A source offset after non-overlapping patches; one at an insertion stays before it, one inside
- * a replaced range goes to its start.
+ * A source offset after non-overlapping patches; one at an insertion stays before it unless
+ * `after`, one inside a replaced range goes to its start.
  */
-function mapSourceOffset(offset: number, patches: ReadonlyArray<SourcePatch>): number {
+function mapSourceOffset(
+  offset: number,
+  patches: ReadonlyArray<SourcePatch>,
+  after: boolean,
+): number {
   let shift = 0;
   for (const patch of [...patches].sort((a, b) => a.start - b.start)) {
-    if (offset <= patch.start) break;
+    if (offset < patch.start || (offset === patch.start && !(after && patch.end === offset))) break;
     if (offset < patch.end) return patch.start + shift;
     shift += patch.replacement.length - (patch.end - patch.start);
   }
   return offset + shift;
 }
 
+/** A selection after patches. Text put right before it stays out, or typing would replace it. */
+function mapSourceSelection(
+  { anchor, head }: SourceSelection,
+  patches: ReadonlyArray<SourcePatch>,
+): SourceSelection {
+  return {
+    anchor: mapSourceOffset(anchor, patches, anchor < head),
+    head: mapSourceOffset(head, patches, head < anchor),
+  };
+}
+
 /** A field's selection after its text changed from `before` to `after`, placed as in the source. */
 export function mapFieldSelection(
   before: string,
   after: string,
-  { anchor, head }: ScientNestedFieldSelection,
+  selection: ScientNestedFieldSelection,
 ): ScientNestedFieldSelection {
   const { start, end, afterEnd } = sourceStringChange(before, after);
-  const patches = [{ start, end, replacement: after.slice(start, afterEnd) }];
-  return { anchor: mapSourceOffset(anchor, patches), head: mapSourceOffset(head, patches) };
+  return mapSourceSelection(selection, [{ start, end, replacement: after.slice(start, afterEnd) }]);
 }
 
 /** Replaces a field's text, mapping a focused field's selection through the change. */
@@ -237,10 +251,7 @@ export class ScientNestedFieldCarets {
     patches: ReadonlyArray<SourcePatch>,
   ): void {
     if (this.captureFocused(view)) return;
-    const source = {
-      anchor: mapSourceOffset(before.anchor, patches),
-      head: mapSourceOffset(before.head, patches),
-    };
+    const source = mapSourceSelection(before, patches);
     this.handoff = null;
     if (this.place(view, source) && this.focusHandoff(view)) return;
     const mapped = this.map.documentSelectionForSourceSelection(source.anchor, source.head);

@@ -178,6 +178,7 @@ describe("Scient reference node view", () => {
   it.each([
     ["apart from it", "see @old", "see @oldש", 9, "see @old, p. 2", "see @oldש, p. 2", 9],
     ["before it", "@old", "@oldש", 5, "see @old", "see @oldש", 9],
+    ["right before what it typed over", "see old", "see ש", 5, "see my old", "see my ש", 8],
     ["over it", "@old", "@oשld", 3, "@new", "@שnew", 2],
     ["to nothing it typed over", "@old", "@old", 4, "@new", "@new", 4],
   ])(

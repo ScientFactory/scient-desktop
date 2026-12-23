@@ -467,9 +467,12 @@ class ScientMathNodeView implements NodeView {
     }
     const selection = textareaSelection(field);
     field.value = next;
+    // Text put right before a selection stays out of it, or typing would replace it.
+    const map = (offset: number, other: number) =>
+      mapFieldOffset(previous, next, offset, after || offset < other);
     selectTextareaRange(field, {
-      anchor: mapFieldOffset(previous, next, selection.anchor, after),
-      head: mapFieldOffset(previous, next, selection.head, after),
+      anchor: map(selection.anchor, selection.head),
+      head: map(selection.head, selection.anchor),
     });
   }
 
@@ -631,7 +634,9 @@ function mapFieldOffset(previous: string, next: string, offset: number, after: b
 function mergeFieldEdits(base: string, mine: string, theirs: string): string | null {
   const own = fieldChange(base, mine);
   const other = fieldChange(base, theirs);
-  const [first, second] = own.from <= other.from ? [own, other] : [other, own];
+  // From the same place, an insertion goes before what the other replaced.
+  const ownFirst = own.from < other.from || (own.from === other.from && own.to <= other.to);
+  const [first, second] = ownFirst ? [own, other] : [other, own];
   if (first.to > second.from) return null;
   return (
     base.slice(0, first.from) +
