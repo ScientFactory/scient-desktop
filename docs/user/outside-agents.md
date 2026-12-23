@@ -171,6 +171,7 @@ without a sign-in:
 ```sh
 id=$(scient thread start . "Find why the tests are slow")
 scient thread send "$id" "Now fix it" --wait
+scient thread send "$id" "Start over: review the diff" --fresh
 scient thread show "$id"
 scient thread configure "$id" --provider codex --model gpt-5.5
 scient thread list
@@ -185,6 +186,11 @@ started in the app are. `send` never interrupts: a busy thread gets the message
 as its next turn, unless the thread is waiting on a question: `scient thread list`
 shows such a thread as `needs input`, and `send` answers the question. Pass `-`
 as the message to read it from stdin.
+
+To start a fresh agent session in the same thread, add `--fresh` to `send`. Typing
+`/clear` as the message does not do this; it reaches the agent as ordinary text.
+If the thread is waiting on a question, `--fresh` exits with an error until the
+question is answered.
 
 To choose the model, pass `--provider <instance-id> --model <slug>`. Add
 `--option id=value` for each model option. For reasoning effort, Codex uses

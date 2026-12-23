@@ -1004,6 +1004,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
                 // Nothing to copy from, so the capture runs and fails.
                 copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
                 restoreCheckpoint: () => Effect.die("Rejected capture must not restore a checkout"),
+                saveIndex: () => Effect.die("Rejected capture must not save an index"),
                 diffCheckpoints: () => Effect.die("Rejected capture must not read a diff"),
                 deleteCheckpointRefs: () => Effect.die("Rejected capture must not publish cleanup"),
                 listAuthoredPaths: () =>

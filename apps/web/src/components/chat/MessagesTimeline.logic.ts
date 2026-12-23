@@ -42,6 +42,7 @@ import {
   workEntryFileAction,
   toolGroupSummaryKind,
   contextCompactionTokenCounts,
+  latestRunningWork,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
@@ -2179,6 +2180,7 @@ export function deriveMessagesTimelineRows(
   const leadingForkMarker = leadingForkMarkerRow(input);
   if (leadingForkMarker) nextRows.push(leadingForkMarker);
   // SCIENT-FORK:END
+  const pendingSecrets: MessagesTimelineRow[] = [];
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
@@ -2398,8 +2400,8 @@ export function deriveMessagesTimelineRows(
   const latestVisibleToolEntry = visibleActiveToolEntries.findLast(
     (entry) => entry.entry.itemType !== "notification",
   );
-  const latestRunningToolEntry = visibleActiveToolEntries.findLast((entry) =>
-    workEntryIsActiveTurnActivity(entry.entry),
+  const latestRunningToolEntry = latestRunningWork(visibleActiveToolEntries, ({ entry }) =>
+    workEntryIsActiveTurnActivity(entry) ? entry : null,
   );
   const latestToolKeepsActivityLive =
     latestRunningToolEntry !== undefined ||
@@ -2826,11 +2828,12 @@ export function deriveMessagesTimelineRows(
         ),
       );
       if (visibleGroupedEntries.length > 0) {
-        const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
-        if (activeInProgressToolEntries.length > 0) {
+        const latestActiveToolEntry = latestRunningWork(visibleGroupedEntries, (entry) =>
+          workEntryIsInActiveRun(entry) ? entry : null,
+        );
+        if (latestActiveToolEntry !== undefined) {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
-          const latestActiveToolEntry = activeInProgressToolEntries.at(-1)!;
           nextRows.push({
             kind: "work-live",
             id: `work-live:${timelineEntry.id}`,
@@ -3023,8 +3026,12 @@ export function deriveMessagesTimelineRows(
         };
         continue;
       }
-      const { item } = timelineEntry.projectedItem;
-      nextRows.push({
+      const { item, visibility } = timelineEntry.projectedItem;
+      const rows =
+        visibility === "local" && item.type === "secret_request" && item.secretStatus === "pending"
+          ? pendingSecrets
+          : nextRows;
+      rows.push({
         kind: "event",
         id: timelineEntry.id,
         createdAt: timelineEntry.createdAt,
@@ -3256,6 +3263,7 @@ export function deriveMessagesTimelineRows(
     }
   }
 
+  nextRows.push(...pendingSecrets);
   for (const steer of pendingSteers) {
     nextRows.push({
       ...steer,

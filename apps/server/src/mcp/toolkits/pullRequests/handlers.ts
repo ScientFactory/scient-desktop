@@ -1079,6 +1079,11 @@ const make = Effect.gen(function* () {
                 : {}),
               ...(wantsComments
                 ? {
+                    ...(activity.currentApprovers === undefined
+                      ? {}
+                      : {
+                          currentApprovers: activity.currentApprovers.map((actor) => actor.login),
+                        }),
                     comments: page.value.comments.map((comment) => ({
                       id: comment.id,
                       kind: comment.kind,
@@ -1088,6 +1093,9 @@ const make = Effect.gen(function* () {
                       ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                       path: comment.path,
                       reviewState: comment.reviewState,
+                      ...(comment.approvalConfirmed === undefined
+                        ? {}
+                        : { approvalConfirmed: comment.approvalConfirmed }),
                     })),
                   }
                 : {}),
@@ -1439,7 +1447,7 @@ const make = Effect.gen(function* () {
             cursor === undefined ? input.artifact : undefined,
           )),
         };
-      }),
+      }).pipe(pullRequests.withSharedProjectReads),
     ),
     pull_request_list: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -1777,8 +1785,9 @@ const make = Effect.gen(function* () {
           input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
             ? yield* stackMergeScope(ref, input)
             : {};
-        yield* pullRequests
+        const summary = yield* pullRequests
           .runAction({
+            replyWithSummary: true,
             ...ref,
             action: input.auto === true ? "enable-auto-merge" : "merge",
             expectedHeadSha: input.expectedHeadSha,
@@ -1786,6 +1795,7 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
+        if (summary?.state === "merged") return { ...identityOf(target), state: summary.state };
         // The host has acted by now, so a failed read is not a failed merge: an error here
         // would invite a second merge.
         return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(

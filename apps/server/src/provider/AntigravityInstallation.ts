@@ -1409,7 +1409,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   processesClosed = true;
                 }),
               ),
-              Effect.orDie,
+              // SCIENT-FORK: a process that already exited does not undo a passed check.
+              Effect.ignore,
             ),
           ),
         );

@@ -508,6 +508,7 @@ export const buildAppUnderTest = (options?: {
         copyCheckpointRefIfUnchanged: () =>
           Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         restoreCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        saveIndex: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         diffCheckpoints: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         listAuthoredPaths: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         deleteCheckpointRefs: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),

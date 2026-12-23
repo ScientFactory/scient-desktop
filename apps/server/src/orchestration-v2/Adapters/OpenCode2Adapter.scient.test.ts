@@ -97,6 +97,12 @@ const mcpRules = [
   rule("t3-code-*", "*", "deny"),
   rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
   rule("t3u-*", "*", "deny"),
+  // OpenCode's own scheduler stays out of every session.
+  rule("automation_create", "*", "deny"),
+  rule("automation_update", "*", "deny"),
+  rule("automation_pause", "*", "deny"),
+  rule("automation_resume", "*", "deny"),
+  rule("automation_delete", "*", "deny"),
 ];
 const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
 const buildPaths = [
@@ -622,7 +628,7 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
         t3Rules[0],
         mcpRules[0],
         rule("t3-code-5647c758f75b4d13_*", "*", "allow"),
-        mcpRules[2],
+        ...mcpRules.slice(2),
       ];
       const harness = yield* openHarness([
         ...opening,

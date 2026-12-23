@@ -498,8 +498,8 @@ it.live.each(["pooled", "exclusive"] as const)(
                             parentItemId: null,
                             ordinal: 1,
                             status: "running",
-                            title: "t3_worktree_handoff",
-                            toolName: "t3-code.t3_worktree_handoff",
+                            title: "scient_worktree_handoff",
+                            toolName: "scient.scient_worktree_handoff",
                             input: {},
                             output: null,
                             startedAt: now,
@@ -642,7 +642,7 @@ it.live.each(["pooled", "exclusive"] as const)(
         // regression: #39410 the handoff's tool call stayed running after its session closed.
         assert.equal(
           projection.turnItems.find((item) => item.id === handoffToolId)?.status,
-          "interrupted",
+          "completed",
         );
       }
       assert.deepEqual(

@@ -575,6 +575,8 @@ export const migrationEntries = [
     () => import("./Migrations/187_ProviderAutoUpdateReleases.ts"),
   ],
   [188, "ScheduledTaskCreatedFrom", () => import("./Migrations/188_ScheduledTaskCreatedFrom.ts")],
+  // T3's 179, renumbered after Scient's own steps.
+  [189, "ContextHandoffWindowIndex", () => import("./Migrations/189_ContextHandoffWindowIndex.ts")],
   // SCIENT-FORK:END
 ] as const;
 
