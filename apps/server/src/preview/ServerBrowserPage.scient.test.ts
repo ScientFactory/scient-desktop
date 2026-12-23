@@ -271,13 +271,14 @@ describe("server browser pages in Chromium", () => {
 
     it("keeps waiting while the page fetches or says it is working", async () => {
       const show = `document.body.innerHTML = '<button onclick="document.title += 1">Go</button>'`;
-      const click = () =>
-        refusal(ServerBrowserPage.click(page, { selector: "button", targetWaitMs: 100 }));
+      const click = (targetWaitMs = 100) =>
+        refusal(ServerBrowserPage.click(page, { selector: "button", targetWaitMs }));
+      let answerMs = 500;
       await page.route("https://app.test/**", async (route) => {
         if (route.request().resourceType() === "document")
           return route.fulfill({ contentType: "text/html", body: "<main>Results</main>" });
         // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- Real Chromium must still be fetching when the wait ends.
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        await new Promise((resolve) => setTimeout(resolve, answerMs));
         return route.fulfill({ body: "[]" });
       });
       ServerBrowserPage.watchPage(page, cdp);
@@ -286,6 +287,11 @@ describe("server browser pages in Chromium", () => {
       // regression: only requests sent after the first snapshot counted.
       await ServerBrowserPage.snapshotMetadata({ page, cdp, renderScale: 2, ...timeline });
       expect(await click()).toBe("sent");
+      // regression: idle at the limit, though drawing what a request had just brought.
+      await page.setContent("<main>Results</main>");
+      answerMs = 1_000;
+      await page.evaluate(`void fetch("/results").then(() => setTimeout(() => { ${show} }, 400))`);
+      expect(await click(1_200)).toBe("sent");
       for (const busy of ["<p>Searching…</p>", '<ul aria-busy="true"><li>Trips</li></ul>']) {
         await page.setContent(busy);
         await page.evaluate(`void setTimeout(() => { ${show} }, 500)`);

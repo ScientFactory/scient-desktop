@@ -197,14 +197,17 @@ const refsFor = (page: Page) => {
   return state;
 };
 
-// SCIENT-FORK:START — Requests a page awaits an answer to, which may yet bring an action's target.
+// SCIENT-FORK:START — Requests a page awaits the whole answer to, which may yet bring a target.
 const unanswered = new WeakMap<Page, Set<unknown>>();
 /** Called as a tab is attached, so the page's first requests count. `cdp` has its Page domain on. */
 export const watchPage = (page: Page, cdp: CDPSession) => {
   const requests = new Set<unknown>();
   unanswered.set(page, requests);
-  page.on("request", (request) => requests.add(request));
-  page.on("response", (response) => requests.delete(response.request()));
+  // An event stream stays open for as long as the page does.
+  page.on("request", (request) => {
+    if (request.resourceType() !== "eventsource") requests.add(request);
+  });
+  page.on("requestfinished", (request) => requests.delete(request));
   page.on("requestfailed", (request) => requests.delete(request));
   // A new document abandons what the last one awaited, and nothing reports those requests.
   cdp.on("Page.frameNavigated", ({ frame }) => {
@@ -1196,29 +1199,45 @@ const coveredByDialog = async (node: unknown, waitMs: number) => {
   return covered();
 };
 
-/** Waits for a target a person could use, and refuses the action if a loaded page has none. */
-const requireTarget = async (
-  page: Page,
+/** Why a person could not use the target within `waitMs`, if they could not. */
+const targetProblem = async (
   locator: Locator,
-  input: Parameters<typeof targetRefusal>[1],
   // Editors take typing in a field too small to see, so typing needs it only attached.
   state: "visible" | "attached",
   waitMs: number,
 ) => {
   const until = Date.now() + waitMs;
-  let reason: string | undefined;
   try {
     await locator.waitFor({ state, timeout: waitMs });
     if (await answered(locator.evaluate(coveredByDialog, until - Date.now()), waitMs + 250))
-      reason = "An open dialog covers the target";
+      return "An open dialog covers the target";
+    return undefined;
   } catch (cause) {
     if (!isTimeout(cause)) throw cause;
-    reason = (await answered(locator.count()))
+    return (await answered(locator.count()))
       ? "The target is hidden, perhaps in a closed menu or section"
       : "No element matches the target";
   }
-  const refusal = reason && (await targetRefusal(page, input, reason));
-  if (refusal) throw refusal;
+};
+
+/** How long an idle page has to draw what its last answer brought. */
+const TARGET_DRAW_MS = 500;
+/** Waits for a target a person could use, and refuses the action if an idle page has none. */
+const requireTarget = async (
+  page: Page,
+  locator: Locator,
+  input: Parameters<typeof targetRefusal>[1],
+  state: "visible" | "attached",
+  waitMs: number,
+) => {
+  const drawMs = Math.min(TARGET_DRAW_MS, waitMs / 2);
+  let refusal: ServerBrowserOperationError | undefined;
+  for (const partMs of [waitMs - drawMs, drawMs]) {
+    const problem = await targetProblem(locator, state, partMs);
+    refusal = problem === undefined ? undefined : await targetRefusal(page, input, problem);
+    if (!refusal) return;
+  }
+  throw refusal;
 };
 
 const isDownloadLink = (node: unknown) =>
