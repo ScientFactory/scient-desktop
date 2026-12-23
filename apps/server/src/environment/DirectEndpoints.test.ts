@@ -451,6 +451,8 @@ describe("DirectEndpoints over T3 Connect", () => {
             Layer.succeed(HostProcess.Platform, "darwin"),
             Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
             FileSystem.layerNoop({}),
+            // SCIENT-FORK: hosted CI runs on cloud machines, whose metadata service answers.
+            Layer.succeed(DirectEndpoints.CloudVmProbe, Effect.succeed(false)),
             layerTailscaleUp,
             Layer.succeed(
               HttpClient.HttpClient,

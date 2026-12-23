@@ -59,7 +59,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       // Delivery is the first write of a retry handoff, so it must carry the body.
       Story.projection(t, ({ contextHandoffs }) => {
         assert.equal(contextHandoffs.at(-1)?.delivery?.status, "inline");
-        assert.isNotEmpty(contextHandoffs.at(-1)?.history?.messages ?? []);
+        // SCIENT-FORK: Scient keeps the body in the handoff's history source.
+        assert.isAbove(contextHandoffs.at(-1)?.historySource?.itemCount ?? 0, 0);
       }),
       Story.emit(Provider.assistantMessage(t, "Which action do you mean?")),
       Story.emit(Provider.turnCompleted(t)),
@@ -130,10 +131,12 @@ describe("Spec: Provider Switch & Context Handoff", () => {
         model: "claude-sonnet-4-6",
       }),
       Story.projection(t1, ({ contextHandoffs, runs }) => {
-        const history = contextHandoffs.at(-1)?.history;
+        const handoff = contextHandoffs.at(-1);
+        const history = handoff?.history;
         assert.isDefined(history);
         // Every item is still accounted for; the unread ones are covered by their run, not by ID.
-        assert.equal(history.messages.length + history.omittedItems, 302);
+        // SCIENT-FORK: Scient keeps the messages in the handoff's history source.
+        assert.equal((handoff?.historySource?.itemCount ?? 0) + history.omittedItems, 302);
         assert.equal(history.omittedItems - (history.omittedItemIds?.length ?? 0), 300 - 256);
         assert.deepEqual(
           history.omittedRuns?.map((run) => run.runId),
@@ -391,8 +394,8 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           assert.notInclude(handoff.summaryText, "TOP_SECRET_EARLIER_CONTEXT");
           // Delivery events leave the body out; the stored record keeps it.
           assert.equal(handoff.delivery?.status, "inline");
-          assert.include(handoff.summaryText, "Fresh answer only");
-          assert.isNotEmpty(handoff.history?.messages ?? []);
+          // SCIENT-FORK: the record's summary and messages are in its history source.
+          assert.isAbove(handoff.historySource?.itemCount ?? 0, 0);
           assert.isUndefined(handoff.bodyOmitted);
         }),
         Story.events(t1, (events) => {

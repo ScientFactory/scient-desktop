@@ -148,4 +148,34 @@ describe("MCP server form", () => {
     expect(removed.result).toBeNull();
     expect(steps).toEqual([]);
   });
+
+  // SCIENT-FORK:START
+  it("tells a server that checks which version of the server the form was read from", async () => {
+    const mode = { kind: "edit", name: "tracker", config: saved } as const;
+    const moved = { ...draftOf("tracker", saved.transport), url: "https://new.example/mcp" };
+    const run = async (
+      sent: Parameters<typeof saveServerDraft>[0],
+      refusesStaleChanges: boolean,
+    ) => {
+      const inputs: unknown[] = [];
+      await saveServerDraft(sent, moved, {
+        signOut: async (input) => {
+          inputs.push(input.expected);
+          return AsyncResult.success(undefined);
+        },
+        save: async (patch) => {
+          inputs.push(patch.mcpServersExpected);
+          return AsyncResult.success(undefined);
+        },
+        hasServer: () => true,
+        refusesStaleChanges,
+      });
+      return inputs;
+    };
+    expect(await run(mode, true)).toEqual([saved, { tracker: saved }]);
+    expect(await run({ kind: "add" }, true)).toEqual([{}]);
+    // An older server drops what it does not know, so nothing extra is sent.
+    expect(await run(mode, false)).toEqual([undefined, undefined]);
+  });
+  // SCIENT-FORK:END
 });

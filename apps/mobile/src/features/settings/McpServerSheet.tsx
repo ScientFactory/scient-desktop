@@ -104,6 +104,11 @@ export function McpServerSheet(props: {
           appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
           server,
         ),
+      // SCIENT-FORK:START
+      refusesStaleChanges:
+        appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))
+          ?.mcpServersExpected === true,
+      // SCIENT-FORK:END
     });
     if (result === null) {
       setSaving(false);

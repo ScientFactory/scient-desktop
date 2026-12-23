@@ -180,6 +180,14 @@ export const probeCloudMetadata = (host = CLOUD_METADATA_ADDRESS, port = 80) =>
     return Effect.sync(() => socket.destroy());
   });
 
+// SCIENT-FORK:START — a test replaces the probe, since a hosted CI machine answers the real one.
+/** @public */
+export const CloudVmProbe = Context.Reference<Effect.Effect<boolean>>(
+  "scient/environment/DirectEndpoints/CloudVmProbe",
+  { defaultValue: () => probeCloudMetadata() },
+);
+// SCIENT-FORK:END
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
@@ -194,7 +202,7 @@ export const make = Effect.gen(function* () {
   // Only a listener nobody asked for checks once whether it runs in a cloud.
   const onCloudVm =
     config.privateNetworkOnly || config.loopbackByDefault
-      ? yield* Effect.cached(probeCloudMetadata())
+      ? yield* Effect.cached(yield* CloudVmProbe) // SCIENT-FORK
       : Effect.succeed(false);
   // Starts now so the first client does not wait for its timeout.
   if (config.privateNetworkOnly) yield* Effect.forkDetach(onCloudVm);

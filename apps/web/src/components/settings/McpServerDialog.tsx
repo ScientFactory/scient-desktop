@@ -135,31 +135,9 @@ function McpServerForm({
     setSaving(true);
     setFailure(null);
     const { name, config, result } = await saveServerDraft(mode, draft, {
-      // SCIENT-FORK:START — the server refuses a change from a form read before a newer edit; an
-      // add expects no server of this name.
-      signOut: (input) =>
-        signOut({
-          environmentId,
-          input: {
-            ...input,
-            ...(refusesStaleChanges && mode.kind === "edit" ? { expected: mode.config } : {}),
-          },
-        }),
-      save: (patch) =>
-        save({
-          environmentId,
-          input: {
-            patch: {
-              ...patch,
-              ...(refusesStaleChanges
-                ? {
-                    mcpServersExpected: mode.kind === "edit" ? { [mode.name]: mode.config } : {},
-                  }
-                : {}),
-            },
-          },
-        }),
-      // SCIENT-FORK:END
+      signOut: (input) => signOut({ environmentId, input }),
+      save: (patch) => save({ environmentId, input: { patch } }),
+      refusesStaleChanges, // SCIENT-FORK
       hasServer: (server) =>
         Object.hasOwn(
           appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},

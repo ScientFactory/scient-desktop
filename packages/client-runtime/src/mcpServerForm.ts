@@ -321,9 +321,14 @@ export async function saveServerDraft(
     signOut,
     save,
     hasServer,
+    refusesStaleChanges = false, // SCIENT-FORK
   }: McpServerCommands & {
     /** Whether the environment has the server now, not when the form last rendered. */
     readonly hasServer: (name: string) => boolean;
+    // SCIENT-FORK:START — the server then refuses a change from a form read before a newer edit;
+    // an add expects no server of this name.
+    readonly refusesStaleChanges?: boolean;
+    // SCIENT-FORK:END
   },
 ): Promise<{
   readonly name: string;
@@ -345,9 +350,23 @@ export async function saveServerDraft(
     previous?.type === "http" &&
     (config.transport.type !== "http" || config.transport.url !== previous.url)
   ) {
-    const result = await signOut({ server: name });
+    const result = await signOut({
+      server: name,
+      ...(refusesStaleChanges && mode.kind === "edit" ? { expected: mode.config } : {}), // SCIENT-FORK
+    });
     if (result._tag === "Failure") return { name, config, result };
     if (!hasServer(name)) return { name, config, result: null };
   }
-  return { name, config, result: await save({ mcpServers: { [name]: config } }) };
+  return {
+    name,
+    config,
+    result: await save({
+      mcpServers: { [name]: config },
+      // SCIENT-FORK:START
+      ...(refusesStaleChanges
+        ? { mcpServersExpected: mode.kind === "edit" ? { [mode.name]: mode.config } : {} }
+        : {}),
+      // SCIENT-FORK:END
+    }),
+  };
 }
