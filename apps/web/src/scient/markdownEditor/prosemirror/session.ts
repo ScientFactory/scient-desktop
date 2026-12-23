@@ -582,72 +582,86 @@ export class ScientProseMirrorSession {
     return { state: { ledger: update.ledger, environment: known.environment }, touched };
   }
 
-  /** The rich document shows `source` again, as a fresh projection would; nothing kept. */
-  private freshResult(source: string): ScientSourceUpdateResult {
-    const projection = createScientMarkdownProjection(source);
+  /** The rich document built anew from its parsed text; nothing kept. */
+  private freshResult(ledger: ScientMarkdownSourceState["ledger"]): ScientSourceUpdateResult {
+    const projection = createScientMarkdownProjectionFromLedger(ledger);
     return {
       state: createEditorState(projection.document, this.editorState.plugins),
       projection,
       blockRanges: blockRanges(projection),
-      sourceState: { ledger: projection.ledger, environment: projection.parseEnvironment },
+      sourceState: { ledger, environment: projection.parseEnvironment },
     };
   }
 
-  /**
-   * Bring the rich document from `previousSource` (what it shows) to `source` now, keeping
-   * unchanged blocks. Throws when the parser refuses `source`.
-   */
-  private updateNow(
-    previousSource: string,
+  /** The update for a bounded edit, by a window parse; null when it takes a whole parse. */
+  private planBounded(
+    caught: ReturnType<ScientProseMirrorSession["sourceStateFor"]>,
     source: string,
-    patches?: ReadonlyArray<MarkdownSourcePatch>,
+    patches: ReadonlyArray<MarkdownSourcePatch>,
+  ): ScientSourceUpdatePlan | null {
+    if (!caught) return null;
+    const update = updateMarkdownSourceLedger(caught.state.ledger, patches, source);
+    if (update.status !== "incremental") return null;
+    return planScientSourceUpdate({
+      document: this.editorState.doc,
+      ranges: this.projectedBlockRanges,
+      previous: caught.state,
+      nextLedger: update.ledger,
+      patches,
+      change: update.change,
+      definitionsTouched: caught.touched,
+    });
+  }
+
+  /** The update to a text parsed whole. */
+  private planWhole(
+    previous: ScientMarkdownSourceState,
+    nextLedger: ScientMarkdownSourceState["ledger"],
+    patches: ReadonlyArray<MarkdownSourcePatch>,
+  ): ScientSourceUpdatePlan {
+    return planScientSourceUpdate({
+      document: this.editorState.doc,
+      ranges: this.projectedBlockRanges,
+      previous,
+      nextLedger,
+      patches,
+    });
+  }
+
+  /** Builds a planned update at once; null when it does not fit the document. */
+  private buildNow(plan: ScientSourceUpdatePlan): ScientSourceUpdateResult | null {
+    return applyScientSourceUpdate(this.editorState, plan, buildScientSourceUpdateNodesNow(plan));
+  }
+
+  /** The parse of `source`, which the rich document shows; null when it is not known. */
+  private shownState(
+    source: string,
+    caught: ReturnType<ScientProseMirrorSession["sourceStateFor"]>,
+  ): ScientMarkdownSourceState | null {
+    if (caught) return caught.state;
+    const { ledger, parseEnvironment } = this.projection;
+    return ledger.source === source ? { ledger, environment: parseEnvironment } : null;
+  }
+
+  /** The update from `previousSource` by a whole parse, now. Throws when `source` is refused. */
+  private updateWhole(
+    previousSource: string,
+    shown: ScientMarkdownSourceState | null,
+    source: string,
+    patches: ReadonlyArray<MarkdownSourcePatch>,
   ): ScientSourceUpdateResult {
-    const before = this.editorState;
-    const changes = patches ?? [minimalSourcePatch(previousSource, source)];
-    const caught = this.sourceStateFor(previousSource);
-    if (caught) {
-      const update = updateMarkdownSourceLedger(caught.state.ledger, changes, source);
-      if (update.status === "incremental") {
-        const plan = planScientSourceUpdate({
-          document: before.doc,
-          ranges: this.projectedBlockRanges,
-          previous: caught.state,
-          nextLedger: update.ledger,
-          patches: changes,
-          change: update.change,
-          definitionsTouched: caught.touched,
-        });
-        const result = applyScientSourceUpdate(before, plan, buildScientSourceUpdateNodesNow(plan));
-        if (result) return result;
-      }
-    }
     const nextLedger = createMarkdownSourceLedger(source);
-    let previous = caught?.state ?? null;
-    if (previous === null && this.projection.ledger.source === previousSource) {
-      previous = { ledger: this.projection.ledger, environment: this.projection.parseEnvironment };
+    let previous = shown;
+    try {
+      previous ??= {
+        ledger: createMarkdownSourceLedger(previousSource),
+        environment: this.projection.parseEnvironment,
+      };
+    } catch {
+      // Nothing to compare with: every block is built anew.
     }
-    if (previous === null) {
-      try {
-        previous = {
-          ledger: createMarkdownSourceLedger(previousSource),
-          environment: this.projection.parseEnvironment,
-        };
-      } catch {
-        previous = null;
-      }
-    }
-    if (previous) {
-      const plan = planScientSourceUpdate({
-        document: before.doc,
-        ranges: this.projectedBlockRanges,
-        previous,
-        nextLedger,
-        patches: changes,
-      });
-      const result = applyScientSourceUpdate(before, plan, buildScientSourceUpdateNodesNow(plan));
-      if (result) return result;
-    }
-    return this.freshResult(source);
+    const result = previous && this.buildNow(this.planWhole(previous, nextLedger, patches));
+    return result ?? this.freshResult(nextLedger);
   }
 
   private adopt(result: ScientSourceUpdateResult): void {
@@ -656,6 +670,20 @@ export class ScientProseMirrorSession {
     this.projectedBlockRanges = result.blockRanges;
     this.sourceState = result.sourceState;
     this.editorState = result.state;
+  }
+
+  /**
+   * The rich document brought from `previousSource` (what it shows) to `source` now, keeping
+   * unchanged blocks. Throws when the parser refuses `source`.
+   */
+  private updateNow(previousSource: string, source: string): ScientSourceUpdateResult {
+    const patches = [minimalSourcePatch(previousSource, source)];
+    const caught = this.sourceStateFor(previousSource);
+    const bounded = this.planBounded(caught, source, patches);
+    return (
+      (bounded && this.buildNow(bounded)) ??
+      this.updateWhole(previousSource, this.shownState(previousSource, caught), source, patches)
+    );
   }
 
   /** `source`'s ledger from the last whole parse, caught up by a window parse if it is behind. */
@@ -726,110 +754,55 @@ export class ScientProseMirrorSession {
       return { kind: "failed", reason: REFUSED_SOURCE_REASON };
     };
 
-    // Bounded edits: a window parse, synchronously.
-    const caught = this.sourceStateFor(update.previousSource);
-    if (caught) {
-      const incremental = updateMarkdownSourceLedger(
-        caught.state.ledger,
-        update.patches,
-        update.source,
+    // A long build goes in slices. Each round keeps the nodes it built, so a writer who keeps
+    // typing only makes the next round build what is still missing.
+    const inSlices = (plan: ScientSourceUpdatePlan) =>
+      this.prepareLater(targetVersion, failed, (signal) =>
+        this.builtInSlices(before, plan, signal, ready),
       );
-      if (incremental.status === "incremental") {
-        try {
-          const plan = planScientSourceUpdate({
-            document: before.doc,
-            ranges: this.projectedBlockRanges,
-            previous: caught.state,
-            nextLedger: incremental.ledger,
-            patches: update.patches,
-            change: incremental.change,
-            definitionsTouched: caught.touched,
-          });
-          // A small edit to a definition can still change links throughout the document.
-          if (freshSourceLength(plan) > SYNC_FULL_PARSE_LENGTH) {
-            return this.prepareLater(targetVersion, failed, (signal) =>
-              this.builtInSlices(before, plan, signal, ready),
-            );
-          }
-          const result = applyScientSourceUpdate(
-            before,
-            plan,
-            buildScientSourceUpdateNodesNow(plan),
-          );
-          if (result) return ready(result);
-        } catch (error) {
-          return failed(error);
-        }
+
+    const { previousSource, source, patches } = update;
+    const caught = this.sourceStateFor(previousSource);
+    const shown = this.shownState(previousSource, caught);
+    let parsed: ScientMarkdownSourceState["ledger"] | null;
+    try {
+      // Bounded edits: a window parse, synchronously.
+      const bounded = this.planBounded(caught, source, patches);
+      if (bounded) {
+        // A small edit to a definition can still change links throughout the document.
+        if (freshSourceLength(bounded) > SYNC_FULL_PARSE_LENGTH) return inSlices(bounded);
+        const result = this.buildNow(bounded);
+        if (result) return ready(result);
       }
-    }
-    // Whole-parsed already (a parse the editor outdated): only the blocks are built, now.
-    const parsed = this.parsedLedgerFor(update.source);
-    const shown =
-      caught?.state ??
-      (this.projection.ledger.source === update.previousSource
-        ? { ledger: this.projection.ledger, environment: this.projection.parseEnvironment }
-        : null);
-    if (parsed && shown) {
-      let plan: ScientSourceUpdatePlan;
-      try {
-        plan = planScientSourceUpdate({
-          document: before.doc,
-          ranges: this.projectedBlockRanges,
-          previous: shown,
-          nextLedger: parsed,
-          patches: update.patches,
-        });
-      } catch (error) {
-        return failed(error);
+      // Whole-parsed already (a parse the editor outdated): only the blocks are built, now.
+      parsed = this.parsedLedgerFor(source);
+      if (parsed && shown) {
+        const plan = this.planWhole(shown, parsed, patches);
+        if (freshSourceLength(plan) > SYNC_FULL_PARSE_LENGTH) return inSlices(plan);
+        return ready(this.buildNow(plan) ?? this.freshResult(parsed));
       }
-      // A long build goes in slices. Each round keeps the nodes it built, so a writer who keeps
-      // typing only makes the next round build what is still missing.
-      if (freshSourceLength(plan) > SYNC_FULL_PARSE_LENGTH) {
-        return this.prepareLater(targetVersion, failed, (signal) =>
-          this.builtInSlices(before, plan, signal, ready),
-        );
-      }
-      try {
-        const result = applyScientSourceUpdate(before, plan, buildScientSourceUpdateNodesNow(plan));
-        return ready(result ?? this.freshResultFromLedger(parsed));
-      } catch (error) {
-        return failed(error);
-      }
-    }
-    if (
-      update.source.length <= SYNC_FULL_PARSE_LENGTH &&
-      (caught !== null || update.previousSource.length <= SYNC_FULL_PARSE_LENGTH)
-    ) {
-      try {
-        return ready(this.updateNow(update.previousSource, update.source, update.patches));
-      } catch (error) {
-        return failed(error);
-      }
+      if (
+        source.length <= SYNC_FULL_PARSE_LENGTH &&
+        (caught !== null || previousSource.length <= SYNC_FULL_PARSE_LENGTH)
+      )
+        return ready(this.updateWhole(previousSource, shown, source, patches));
+    } catch (error) {
+      return failed(error);
     }
 
     // A whole parse of a long text: off the main thread, then build the new blocks in slices.
     const parser = this.options.ledgerParser ?? sharedMarkdownLedgerParser();
     return this.prepareLater(targetVersion, failed, async (signal) => {
       const previousLedger =
-        shown?.ledger ?? (await parser.parse(update.previousSource, signal).catch(() => null));
-      const nextLedger = parsed ?? (await parser.parse(update.source, signal));
+        shown?.ledger ?? (await parser.parse(previousSource, signal).catch(() => null));
+      const nextLedger = parsed ?? (await parser.parse(source, signal));
       if (signal.aborted) return { kind: "cancelled" };
       this.parsedTarget = nextLedger;
       this.parsedNodes = null;
       if (this.editorState.doc !== before.doc) return { kind: "stale" };
-      if (!previousLedger) {
-        return ready(this.freshResultFromLedger(nextLedger));
-      }
-      const plan = planScientSourceUpdate({
-        document: before.doc,
-        ranges: this.projectedBlockRanges,
-        previous: {
-          ledger: previousLedger,
-          environment: caught?.state.environment ?? this.projection.parseEnvironment,
-        },
-        nextLedger,
-        patches: update.patches,
-      });
+      if (!previousLedger) return ready(this.freshResult(nextLedger));
+      const environment = shown?.environment ?? this.projection.parseEnvironment;
+      const plan = this.planWhole({ ledger: previousLedger, environment }, nextLedger, patches);
       return this.builtInSlices(before, plan, signal, ready);
     });
   }
@@ -902,20 +875,8 @@ export class ScientProseMirrorSession {
     if (signal.aborted) return { kind: "cancelled" };
     if (this.editorState.doc !== before.doc) return { kind: "stale" };
     const result = applyScientSourceUpdate(before, plan, nodes);
-    if (result === null) return ready(this.freshResultFromLedger(plan.next.ledger));
+    if (result === null) return ready(this.freshResult(plan.next.ledger));
     return ready(result, (state) => applyScientSourceUpdate(state, plan, nodes));
-  }
-
-  private freshResultFromLedger(
-    ledger: ScientMarkdownSourceState["ledger"],
-  ): ScientSourceUpdateResult {
-    const projection = createScientMarkdownProjectionFromLedger(ledger);
-    return {
-      state: createEditorState(projection.document, this.editorState.plugins),
-      projection,
-      blockRanges: blockRanges(projection),
-      sourceState: { ledger, environment: projection.parseEnvironment },
-    };
   }
 
   setMode(mode: MarkdownDocumentMode): void {
