@@ -229,7 +229,7 @@ export class LazyViewport {
             entry.releasing = false;
             continue;
           }
-          entry.queued = false;
+          // The build queue is `near`'s alone: this report can be older than its latest one.
           if (entry.materialized && !entry.releasing) {
             entry.releasing = true;
             this.releases.push(entry);
