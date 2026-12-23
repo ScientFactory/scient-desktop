@@ -23,7 +23,7 @@ const draftKey = "clipboard-regression";
 const document = (body: string, packages = "amsmath,hyperref,natbib") =>
   `\\documentclass{article}\n\\usepackage{${packages}}\n\\begin{document}\n${body}\n\\end{document}`;
 
-/** Some clipboard operations reopen the same file or drag into a fresh editor. */
+/** Some clipboard operations reopen the same file. */
 function clipboardFixture() {
   let current: MountedVisual | undefined;
   const close = async () => current?.[Symbol.asyncDispose]();
@@ -162,6 +162,18 @@ it("moves a locked note across words by cut and paste and by drag, both ways", a
     await expect.poll(() => fixture.source).toBe(document(`One word end${note}.`));
     await fixture.close();
   }
+});
+
+// Once the caret leaves a paragraph, the browser finds no text in it until its next frame.
+it("drops a note at the pointer in a paragraph the caret has just left", async () => {
+  await using fixture = clipboardFixture();
+  const editor = await fixture.mount(String.raw`One \marginpar{A} word.` + "\n\nNext Yon.");
+  const moved = document(String.raw`One  word.` + "\n\n" + String.raw`Next Yon\marginpar{A}.`);
+  drag(editor, after(editor, "Yon"));
+  await expect.poll(() => fixture.source).toBe(moved);
+  editor.commands.undo();
+  drag(editor, after(editor, "Yon"));
+  await expect.poll(() => fixture.source).toBe(moved);
 });
 
 it("cuts, drags and pastes beside a piece by the piece's own bytes alone", async () => {
@@ -317,7 +329,7 @@ it.each(PIECE_CASES)(
     const original = document(body, packages);
     const cutBody = document(layout(left.replace("P", piece)), packages);
     const movedTo = (place: string) => cutBody.replace(place, `${place}${piece}`);
-    let editor = await fixture.mount(body, false, packages);
+    const editor = await fixture.mount(body, false, packages);
     const undoTo = async (operation: string, expected: string) => {
       editor.commands.undo();
       return settle(`${operation}, undo`, expected);
@@ -340,11 +352,8 @@ it.each(PIECE_CASES)(
       },
       () => cutAndPaste("paste back", null),
       () => cutAndPaste("paste elsewhere", "Zed"),
-      // Within its paragraph or item, then into the next one, each on a fresh mount: a
-      // synthetic second drag after an undo can miss its drop point.
+      // Within its paragraph or item, then into the next one.
       ...["Zed", "Yon"].map((place) => async () => {
-        await fixture.close();
-        editor = await fixture.mount(body, false, packages);
         drag(editor, after(editor, place), index);
         if (await settle(`drag to ${place}`, movedTo(place)))
           await undoTo(`drag to ${place}`, original);
