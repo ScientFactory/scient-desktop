@@ -1,13 +1,16 @@
-// oxlint-disable effecttsgo/node-builtin-import -- raw tunnels between Node sockets.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- raw tunnels between Node sockets.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import type * as NodeStream from "node:stream";
 
+/** Longer than a stuck system lookup is waited for. */
+const ESTABLISH_LIMIT_MS = 60_000;
+
 /**
- * An HTTPS proxy on this computer that only looks names up: it opens each tunnel with `lookup`
- * and passes the encrypted bytes through. Agents reach it with HTTPS_PROXY.
+ * An HTTPS proxy on this computer that only looks names up: it opens each tunnel as this process
+ * opens its own connections and passes the encrypted bytes through.
  */
-export const startConnectProxy = async (lookup: NodeNet.LookupFunction) => {
+export const startConnectProxy = async () => {
   const tunnels = new Set<NodeStream.Duplex>();
   const server = NodeHttp.createServer((_request, response) => {
     response.writeHead(405, { "Content-Type": "text/plain" });
@@ -29,14 +32,19 @@ export const startConnectProxy = async (lookup: NodeNet.LookupFunction) => {
       // URL keeps the brackets of an IPv6 address.
       host: target.hostname.replace(/^\[(.*)\]$/u, "$1"),
       port: Number(target.port || 80),
-      lookup,
       autoSelectFamily: true,
       allowHalfOpen: true,
       noDelay: true,
     });
     let open = false;
+    const limit = setTimeout(
+      () => upstream.destroy(new Error("The server could not be reached in time.")),
+      ESTABLISH_LIMIT_MS,
+    );
+    upstream.on("close", () => clearTimeout(limit));
     upstream.on("connect", () => {
       open = true;
+      clearTimeout(limit);
       client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
       if (head.length > 0) upstream.write(head);
       upstream.pipe(client);

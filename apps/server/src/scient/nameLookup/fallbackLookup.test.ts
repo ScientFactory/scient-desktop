@@ -3,7 +3,12 @@ import type * as NodeNet from "node:net";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { type Addresses, askConfiguredServers, makeFallbackLookup } from "./fallbackLookup.ts";
+import {
+  type Addresses,
+  askConfiguredServers,
+  makeFallbackLookup,
+  makeSystemLookup,
+} from "./fallbackLookup.ts";
 
 const SYSTEM: Addresses = [{ address: "192.0.2.1", family: 4 }];
 const DIRECT: Addresses = [
@@ -21,11 +26,7 @@ const setup = () => {
   const direct = Promise.withResolvers<Addresses>();
   const askDirect = vi.fn(() => direct.promise);
   const lookup = makeFallbackLookup({
-    system: (_host, _options, callback) =>
-      void system.promise.then(
-        (addresses) => callback(null, [...addresses]),
-        (error: Error) => callback(error, ""),
-      ),
+    system: () => system.promise,
     direct: askDirect,
     headStartMs: HEAD_START_MS,
   });
@@ -94,6 +95,34 @@ it("answers localhost and addresses while the system stays silent", async () => 
   await settle();
   expect(answers.toSorted()).toEqual(["127.0.0.1", "::1"]);
   expect(askDirect).not.toHaveBeenCalled();
+});
+
+describe("asking the system in another process", () => {
+  it("gives up on a stuck lookup, replaces the process and asks it once per name", async () => {
+    const lookup = vi.fn((host: string) =>
+      host === "stuck.example" ? new Promise<Addresses>(() => {}) : Promise.resolve(SYSTEM),
+    );
+    const close = vi.fn();
+    const system = makeSystemLookup({ lookup, close }, 30_000);
+    const answers: Array<unknown> = [];
+    const ask = (host: string) =>
+      system(host, {}).then(
+        (addresses) => answers.push(addresses),
+        (error: NodeJS.ErrnoException) => answers.push(error.code),
+      );
+    void ask("stuck.example");
+    void ask("stuck.example");
+    void ask("example.com");
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(answers).toEqual([SYSTEM]);
+    expect(close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answers).toEqual([SYSTEM, "EAI_AGAIN", "EAI_AGAIN"]);
+    expect(close).toHaveBeenCalledOnce();
+    expect(lookup.mock.calls.map(([host]) => host)).toEqual(["stuck.example", "example.com"]);
+    void ask("stuck.example");
+    expect(lookup).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("asking the DNS servers", () => {

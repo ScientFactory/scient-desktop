@@ -6,50 +6,57 @@ import * as NodeUtil from "node:util";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceEnvironment,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ProviderSessionManagerV2 } from "../../orchestration-v2/ProviderSessionManager.ts";
-import type * as PeerNameLookup from "../../peer/PeerNameLookup.ts";
+import { agentProcessEnvironment } from "../../provider/agentProcessEnvironment.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { ProviderInstanceRegistry } from "../../provider/ProviderInstanceRegistry.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
-import { makeProviderRegistryMock } from "../../provider/testUtils/providerRegistryMock.ts";
 import type { ScientProviderInstance } from "../../provider/ScientProviderInstance.ts";
+import { makeProviderRegistryMock } from "../../provider/testUtils/providerRegistryMock.ts";
 import { ProviderActivity } from "../providerLifecycle/ProviderActivity.ts";
 import * as ProviderLifecycleCoordinator from "../providerLifecycle/ProviderLifecycleCoordinator.ts";
+import { startConnectProxy } from "./connectProxy.ts";
 import type { Addresses } from "./fallbackLookup.ts";
 import * as NameLookupFallback from "./NameLookupFallback.ts";
 
 const LOOPBACK: Addresses = [{ address: "127.0.0.1", family: 4 }];
-const answered = () => Promise.resolve(LOOPBACK);
-const failed = () => Promise.reject(Object.assign(new Error("no"), { code: "ENOTFOUND" }));
-const silent = () => new Promise<Addresses>(() => {});
+type Lookup = (host: string) => Promise<Addresses>;
+const answered: Lookup = () => Promise.resolve(LOOPBACK);
+const failed: Lookup = () => Promise.reject(Object.assign(new Error("no"), { code: "ENOTFOUND" }));
+const silent: Lookup = () => new Promise<Addresses>(() => {});
+const noProcess: Lookup = () =>
+  Promise.reject(Object.assign(new Error("ended"), { code: "EAI_AGAIN", workerEnded: true }));
 
-const watch = (lookups: {
-  readonly system: () => Promise<Addresses>;
-  readonly isolated: (host: string) => Promise<Addresses>;
-  readonly direct: () => Promise<Addresses>;
-}) =>
-  NameLookupFallback.awaitStuckLookup({ lookup: lookups.isolated, concurrent: 4 }).pipe(
+/** One turn of the event loop, in which the settled lookup promises above reach the watcher. */
+const settle = Effect.callback<void>((resume) => void setImmediate(() => resume(Effect.void)));
+const pass = (duration: "100 millis" | "3 seconds" | "5 seconds" | "1 minute") =>
+  settle.pipe(Effect.andThen(TestClock.adjust(duration)), Effect.andThen(settle));
+
+const watch = (lookups: { readonly here: Lookup; readonly outside: Lookup; direct: Lookup }) =>
+  NameLookupFallback.awaitStuckLookup(lookups.outside).pipe(
     Effect.provideService(NameLookupFallback.Lookups, lookups),
     Effect.forkScoped,
   );
-/** One turn of the event loop, in which the settled lookup promises above reach the watcher. */
-const settle = Effect.callback<void>((resume) => void setImmediate(() => resume(Effect.void)));
-const pass = (duration: "3 seconds" | "5 seconds" | "1 minute") =>
-  settle.pipe(Effect.andThen(TestClock.adjust(duration)), Effect.andThen(settle));
 
 it.effect("finds a system lookup that hangs or fails while the DNS servers answer", () =>
   Effect.gen(function* () {
-    const hanging = yield* watch({ system: silent, isolated: silent, direct: answered });
-    const failing = yield* watch({ system: failed, isolated: failed, direct: answered });
+    const hanging = yield* watch({ here: silent, outside: silent, direct: answered });
+    const failing = yield* watch({ here: failed, outside: failed, direct: answered });
     yield* pass("3 seconds");
     expect(hanging.pollUnsafe()).toBeUndefined();
     expect(failing.pollUnsafe()).toBeUndefined();
@@ -60,46 +67,82 @@ it.effect("finds a system lookup that hangs or fails while the DNS servers answe
   }),
 );
 
-it.effect("changes nothing while lookups work, are held up, are refused or have no network", () =>
+it.effect("changes nothing when the system answers at all, or nothing shows that it is stuck", () =>
   Effect.gen(function* () {
     let asked = 0;
+    const slow = Promise.withResolvers<Addresses>();
     const watching = [
-      yield* watch({ system: answered, isolated: silent, direct: answered }),
+      yield* watch({ here: answered, outside: silent, direct: answered }),
+      // Slower than the wait, but it answers before the second look has ended.
+      yield* watch({
+        here: () => slow.promise,
+        outside: silent,
+        direct: answered,
+      }),
       // This computer refuses the watched name and no other.
       yield* watch({
-        system: failed,
-        isolated: (host) => (host === "github.com" ? failed() : answered()),
+        here: failed,
+        outside: (host) => (host === "github.com" ? failed(host) : answered(host)),
         direct: answered,
       }),
       // Other slow names hold this process's lookup threads; the system itself answers.
-      yield* watch({ system: () => (asked++, silent()), isolated: answered, direct: answered }),
-      yield* watch({ system: silent, isolated: silent, direct: failed }),
+      yield* watch({
+        here: (host) => {
+          asked++;
+          return silent(host);
+        },
+        outside: answered,
+        direct: answered,
+      }),
+      yield* watch({ here: failed, outside: noProcess, direct: answered }),
+      yield* watch({ here: silent, outside: silent, direct: failed }),
     ];
+    yield* pass("3 seconds");
+    yield* pass("100 millis");
+    slow.resolve(LOOPBACK);
     for (let minute = 0; minute < 3; minute++) {
-      yield* pass("3 seconds");
       yield* pass("5 seconds");
       yield* pass("3 seconds");
       yield* pass("1 minute");
+      yield* pass("3 seconds");
     }
     for (const fiber of watching) expect(fiber.pollUnsafe()).toBeUndefined();
-    // The first lookup never settled, so no other joined it.
+    // The first lookup never ended, so no other joined it.
     expect(asked).toBe(1);
   }),
 );
 
-const STUCK: PeerNameLookup.PeerNameResolver = { lookup: silent, concurrent: 4 };
+it.effect("stops once the system answers both names again", () =>
+  Effect.gen(function* () {
+    let works = false;
+    const recovery = yield* NameLookupFallback.awaitWorkingLookup((host) =>
+      works || host === "example.com" ? answered(host) : silent(host),
+    ).pipe(Effect.forkScoped);
+    yield* pass("1 minute");
+    yield* pass("3 seconds");
+    expect(recovery.pollUnsafe()).toBeUndefined();
+    works = true;
+    yield* pass("1 minute");
+    yield* Fiber.join(recovery);
+  }),
+);
 
-/** `activate` on a computer whose system lookup never answers and whose servers know loopback. */
-const withFallback = <A, E, R>(environment: NodeJS.ProcessEnv, effect: Effect.Effect<A, E, R>) =>
+/** On a computer whose system lookup never answers and whose DNS servers know one name. */
+const onStuckComputer = <A, E, R>(environment: NodeJS.ProcessEnv, effect: Effect.Effect<A, E, R>) =>
   effect.pipe(
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(NameLookupFallback.Lookups, {
-      system: silent,
-      direct: (host) => (host === "provider.example" ? answered() : failed()),
+      here: silent,
+      direct: (host) => (host === "provider.example" ? answered(host) : failed(host)),
     }),
     Effect.scoped,
     Effect.provide(FetchHttpClient.layer),
   );
+
+const proxyServer = Effect.acquireRelease(
+  Effect.promise(() => startConnectProxy()),
+  (proxy) => Effect.sync(proxy.close),
+);
 
 const localServer = Effect.acquireRelease(
   Effect.promise(async () => {
@@ -128,61 +171,95 @@ const throughProxy = (origin: string, target: string) =>
       }),
   );
 
-it.live("connects the server and its agents by the DNS servers' answers, until it stops", () => {
-  const environment: NodeJS.ProcessEnv = { NO_PROXY: "corp.example" };
-  return Effect.gen(function* () {
+it.live("connects the server and its tunnels by the DNS servers' answers, until it ends", () =>
+  Effect.gen(function* () {
     const { port } = yield* localServer;
+    const { origin } = yield* proxyServer;
     const systemLookup = NodeDns.lookup;
-    yield* withFallback(
-      environment,
+    yield* onStuckComputer(
+      {},
       Effect.gen(function* () {
-        expect(yield* NameLookupFallback.activate(STUCK)).toBe(true);
+        expect(yield* NameLookupFallback.useFallback(silent, origin)).toBe(true);
         const page = yield* HttpClient.get(`http://provider.example:${port}/`);
         expect(yield* page.text).toBe("reached");
-
         // As callers without options, and through `util.promisify`, use it.
         const promised = yield* Effect.promise(() =>
           NodeUtil.promisify(NodeDns.lookup)("provider.example"),
         );
         expect(promised).toEqual({ address: "127.0.0.1", family: 4 });
-
-        const proxy = environment.HTTPS_PROXY!;
-        expect(environment.https_proxy).toBe(proxy);
-        expect(environment.NO_PROXY).toBe("corp.example,127.0.0.1,localhost,::1");
-        expect(yield* throughProxy(proxy, `provider.example:${port}`)).toMatch(/reached$/u);
-        expect(yield* throughProxy(proxy, `127.0.0.1:${port}`)).toMatch(/reached$/u);
+        expect(yield* throughProxy(origin, `provider.example:${port}`)).toMatch(/reached$/u);
       }),
     );
     expect(NodeDns.lookup).toBe(systemLookup);
-  }).pipe(Effect.scoped);
-});
+    // Agents started before the system recovered still go through the proxy.
+    expect(yield* throughProxy(origin, `127.0.0.1:${port}`)).toMatch(/reached$/u);
+  }).pipe(Effect.scoped),
+);
 
-it.live("answers a tunnel to an unreachable server with an error", () => {
-  const environment: NodeJS.ProcessEnv = {};
-  return withFallback(
-    environment,
+it.live("answers a tunnel to an unreachable server with an error", () =>
+  Effect.gen(function* () {
+    const { origin } = yield* proxyServer;
+    const { port, server } = yield* localServer;
+    server.close();
+    expect(yield* throughProxy(origin, `127.0.0.1:${port}`)).toMatch(/^HTTP\/1\.1 502/u);
+  }).pipe(Effect.scoped),
+);
+
+const ORIGIN = "http://127.0.0.1:12345";
+/** An agent's proxies as each of the two builders of agent environments sets them. */
+const proxiesOf = (
+  instanceEnvironment: ProviderInstanceEnvironment,
+  baseEnv: NodeJS.ProcessEnv = {},
+) =>
+  Effect.gen(function* () {
+    const environments = [
+      yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnv),
+      agentProcessEnvironment({ baseEnv, instanceEnvironment, platform: "darwin" }),
+    ];
+    return environments.map((environment) =>
+      Object.fromEntries(
+        Object.entries(environment).filter(([name]) => /^(https|all)_proxy$/iu.test(name)),
+      ),
+    );
+  });
+const variable = (name: string, value: string) => ({ name, value, sensitive: false });
+
+it.effect("gives agents the proxy while lookups are stuck, and never over the user's own", () =>
+  onStuckComputer(
+    {},
     Effect.gen(function* () {
-      yield* NameLookupFallback.activate(STUCK);
-      const { port, server } = yield* localServer;
-      server.close();
-      const answer = yield* throughProxy(environment.HTTPS_PROXY!, `provider.example:${port}`);
-      expect(answer).toMatch(/^HTTP\/1\.1 502/u);
+      const both = (proxies: Record<string, string>) => [proxies, proxies];
+      const ours = both({ HTTPS_PROXY: ORIGIN, https_proxy: ORIGIN });
+      expect(yield* proxiesOf([])).toEqual(both({}));
+      yield* Effect.gen(function* () {
+        yield* NameLookupFallback.useFallback(silent, ORIGIN);
+        expect(yield* proxiesOf([])).toEqual(ours);
+        for (const name of ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]) {
+          const own = both({ [name]: "http://corp.example:3128" });
+          const configured = [variable(name, "http://corp.example:3128")];
+          expect(yield* proxiesOf(configured)).toEqual(own);
+          // Built from an environment that already had this proxy.
+          expect(yield* proxiesOf(configured, ours[0])).toEqual(own);
+        }
+        // Turned off on purpose for this provider.
+        expect(yield* proxiesOf([variable("HTTPS_PROXY", "")])).toEqual(both({ HTTPS_PROXY: "" }));
+      }).pipe(Effect.scoped);
+      expect(yield* proxiesOf([], ours[0])).toEqual(both({}));
     }),
-  );
-});
+  ),
+);
 
-it.live("leaves a proxy the user set alone", () => {
-  const environment: NodeJS.ProcessEnv = { https_proxy: "http://proxy.corp.example:3128" };
-  return withFallback(
-    environment,
+it.effect("leaves agents alone when the computer has a proxy", () =>
+  onStuckComputer(
+    { https_proxy: "http://corp.example:3128" },
     Effect.gen(function* () {
-      expect(yield* NameLookupFallback.activate(STUCK)).toBe(false);
-      expect(environment).toEqual({ https_proxy: "http://proxy.corp.example:3128" });
+      expect(yield* NameLookupFallback.useFallback(silent, ORIGIN)).toBe(false);
+      expect(yield* proxiesOf([])).toEqual([{}, {}]);
     }),
-  );
-});
+  ),
+);
 
-it.effect("restarts each provider with the new environment once nothing runs on it", () =>
+it.effect("restarts providers one at a time, each once nothing has run on it for a while", () =>
   Effect.gen(function* () {
     const instance = (id: string, enabled = true) =>
       ({
@@ -190,16 +267,28 @@ it.effect("restarts each provider with the new environment once nothing runs on 
         driverKind: ProviderDriverKind.make(id),
         enabled,
       }) as ScientProviderInstance;
-    const live = [instance("codex"), instance("claudeAgent"), instance("off", false)];
+    const live = [
+      instance("codex"),
+      instance("droid"),
+      instance("claudeAgent"),
+      instance("off", false),
+    ];
     const busy = new Set(["claudeAgent"]);
     const reloaded: Array<string> = [];
+    const codexReload = yield* Deferred.make<void>();
     const layer = Layer.mergeAll(
       Layer.succeed(ProviderInstanceRegistry, {
         listInstances: Effect.sync(() => [...live]),
       } as unknown as ProviderInstanceRegistry["Service"]),
       Layer.succeed(ProviderRegistry, {
         ...makeProviderRegistryMock([]),
-        reloadInstance: (id) => Effect.sync(() => (reloaded.push(id), [])),
+        reloadInstance: (id) =>
+          Effect.gen(function* () {
+            if (id === "codex") yield* Deferred.await(codexReload);
+            reloaded.push(id);
+            live[live.findIndex(({ instanceId }) => instanceId === id)] = instance(id);
+            return [];
+          }),
       }),
       Layer.succeed(ProviderSessionManagerV2, {
         closeIdleInstance: () => Effect.succeed(true),
@@ -211,15 +300,28 @@ it.effect("restarts each provider with the new environment once nothing runs on 
       ProviderLifecycleCoordinator.layer,
       NodeServices.layer,
     );
-    const fiber = yield* NameLookupFallback.rebuildWhenIdle().pipe(
-      Effect.provide(layer),
-      Effect.forkScoped,
-    );
-    yield* TestClock.adjust("1 minute");
-    expect(reloaded).toEqual(["codex"]);
-    busy.clear();
-    yield* TestClock.adjust("5 seconds");
-    yield* Fiber.join(fiber);
-    expect(reloaded).toEqual(["codex", "claudeAgent"]);
+    yield* Effect.gen(function* () {
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      const done = new WeakSet<ScientProviderInstance>();
+      const fiber = yield* NameLookupFallback.rebuildWhenIdle(done).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("30 seconds");
+      // Work on another provider starts while a slow one restarts.
+      yield* gate.execute(ProviderInstanceId.make("droid"), Effect.void);
+      expect(reloaded).toEqual([]);
+
+      yield* Deferred.succeed(codexReload, undefined);
+      yield* TestClock.adjust("1 minute");
+      expect(reloaded).toEqual(["codex", "droid"]);
+      busy.clear();
+      yield* TestClock.adjust("5 seconds");
+      expect(reloaded).toEqual(["codex", "droid"]);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(fiber);
+      expect(reloaded).toEqual(["codex", "droid", "claudeAgent"]);
+
+      // The next time, the ones that already have the proxy stay as they are.
+      yield* NameLookupFallback.rebuildWhenIdle(done);
+      expect(reloaded).toHaveLength(3);
+    }).pipe(Effect.scoped, Effect.provide(layer));
   }),
 );

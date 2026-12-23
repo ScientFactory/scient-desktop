@@ -44,6 +44,57 @@ export const askConfiguredServers = async (
   return [...v4, ...inTime];
 };
 
+/** What a caller may ask of the system beyond the name. */
+export type SystemLookupOptions = Pick<NodeDns.LookupAllOptions, "hints" | "order">;
+export type SystemLookup = (host: string, options: SystemLookupOptions) => Promise<Addresses>;
+
+/**
+ * The system's lookup in a process of its own, once per name at a time. A lookup it has not
+ * finished within `limitMs` fails and the process is replaced, so stuck ones never pile up.
+ */
+export const makeSystemLookup = (
+  worker: {
+    readonly lookup: (
+      host: string,
+      options: NodeDns.LookupAllOptions,
+    ) => Promise<ReadonlyArray<NodeDns.LookupAddress>>;
+    readonly close: () => void;
+  },
+  limitMs: number,
+): SystemLookup => {
+  const running = new Map<string, Promise<Addresses>>();
+  return (host, { hints, order }) => {
+    const key = JSON.stringify([host, hints, order]);
+    const current = running.get(key);
+    if (current !== undefined) return current;
+    const lookup = new Promise<Addresses>((resolve, reject) => {
+      const settle = () => {
+        clearTimeout(limit);
+        running.delete(key);
+      };
+      const limit = setTimeout(() => {
+        settle();
+        reject(
+          Object.assign(new Error(`The system did not look ${host} up in time`), {
+            code: "EAI_AGAIN",
+          }),
+        );
+        worker.close();
+      }, limitMs);
+      worker
+        .lookup(host, {
+          all: true,
+          ...(hints === undefined ? {} : { hints }),
+          ...(order === undefined ? {} : { order }),
+        })
+        .then(resolve, reject)
+        .finally(settle);
+    });
+    running.set(key, lookup);
+    return lookup;
+  };
+};
+
 /**
  * A socket's name lookup that keeps the operating system's answer when there is one, and asks
  * `direct` once the system has failed or stayed silent for `headStartMs`. A name neither knows
@@ -51,16 +102,20 @@ export const askConfiguredServers = async (
  */
 export const makeFallbackLookup =
   (input: {
-    readonly system: NodeNet.LookupFunction;
+    readonly system: SystemLookup;
     readonly direct: (host: string) => Promise<Addresses>;
     readonly headStartMs: number;
   }): NodeNet.LookupFunction =>
   (host, options, callback) => {
     const wanted = { IPv4: 4, IPv6: 6 }[String(options.family)] ?? (Number(options.family) || 0);
-    const reply = (addresses: Addresses, first: NodeDns.LookupAddress) =>
-      options.all === true
-        ? callback(null, [...addresses])
-        : callback(null, first.address, first.family);
+    // Dropped once called: the system's lookup may go on, and must not hold on to the caller.
+    let waiting: typeof callback | undefined = callback;
+    const reply = (addresses: Addresses, first: NodeDns.LookupAddress) => {
+      const answer = waiting;
+      waiting = undefined;
+      if (options.all === true) answer?.(null, [...addresses]);
+      else answer?.(null, first.address, first.family);
+    };
 
     // Node looks up the address a server listens on too, and an address is its own answer.
     const literal = { address: host, family: NodeNet.isIP(host) };
@@ -69,32 +124,34 @@ export const makeFallbackLookup =
       return;
     }
 
-    let settled = false;
     let systemError: NodeJS.ErrnoException | undefined;
     let directFailed = false;
     let directAsked = false;
     const answer = (all: Addresses): boolean => {
       const addresses = all.filter(({ family }) => wanted === 0 || family === wanted);
       const [first] = addresses;
-      if (settled || first === undefined) return settled;
-      settled = true;
+      if (waiting === undefined || first === undefined) return waiting === undefined;
       clearTimeout(headStart);
       reply(addresses, first);
       return true;
     };
     const failIfBothFailed = () => {
-      if (settled || systemError === undefined || !directFailed) return;
-      settled = true;
-      callback(systemError, "");
+      const failed = waiting;
+      if (failed === undefined || systemError === undefined || !directFailed) return;
+      waiting = undefined;
+      failed(systemError, "");
     };
     // DNS servers do not know `localhost`, and the stuck service does.
     const isLocalhost = host.toLowerCase() === "localhost";
     const askDirect = () => {
-      if (settled || directAsked) return;
+      if (waiting === undefined || directAsked) return;
       directAsked = true;
       clearTimeout(headStart);
       (isLocalhost ? Promise.resolve(LOOPBACK) : input.direct(host))
-        .then(answer, () => false)
+        .then(
+          (addresses) => answer(options.order === "ipv6first" ? addresses.toReversed() : addresses),
+          () => false,
+        )
         .then((answered) => {
           if (answered) return;
           directFailed = true;
@@ -104,11 +161,17 @@ export const makeFallbackLookup =
     const headStart = setTimeout(askDirect, isLocalhost ? 0 : input.headStartMs);
 
     // Every family: concurrent lookups of one name share the system's answer.
-    input.system(host, { all: true }, (error, addresses) => {
-      if (error === null && Array.isArray(addresses) && answer(addresses)) return;
-      systemError =
-        error ?? Object.assign(new Error(`${host} has no address`), { code: "ENOTFOUND" });
-      askDirect();
-      failIfBothFailed();
-    });
+    input.system(host, { hints: options.hints, order: options.order }).then(
+      (addresses) => {
+        if (answer(addresses)) return;
+        systemError = Object.assign(new Error(`${host} has no address`), { code: "ENOTFOUND" });
+        askDirect();
+        failIfBothFailed();
+      },
+      (error: NodeJS.ErrnoException) => {
+        systemError = error;
+        askDirect();
+        failIfBothFailed();
+      },
+    );
   };

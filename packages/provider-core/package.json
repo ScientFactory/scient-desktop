@@ -75,6 +75,10 @@
       "types": "./src/server/instanceIdentity.ts",
       "import": "./src/server/instanceIdentity.ts"
     },
+    "./server/nameLookupProxy": {
+      "types": "./src/server/nameLookupProxy.ts",
+      "import": "./src/server/nameLookupProxy.ts"
+    },
     "./server/lazyAdapter": {
       "types": "./src/server/lazyAdapter.ts",
       "import": "./src/server/lazyAdapter.ts"
