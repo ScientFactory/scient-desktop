@@ -90,6 +90,7 @@ vi.mock("../wordExport/WordFileExportDialog", () => ({
   WordFileExportDialog: () => null,
 }));
 
+import { renderedViewBinding } from "./host/renderedAlone.testkit";
 import { ScientMarkdownFileSurface } from "./ScientMarkdownFileSurface";
 import { coordinatorHistoryLeaseMembers } from "./persistence/markdownPersistenceRegistry";
 
@@ -195,6 +196,7 @@ describe("ScientMarkdownFileSurface", () => {
             relativePath={relativePath}
             threadRef={threadRef}
             persistence={persistence}
+            viewBinding={renderedViewBinding(() => persistence)}
             resolvedTheme="light"
             onOpenFile={onOpenFile}
           />

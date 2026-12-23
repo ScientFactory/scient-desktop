@@ -67,7 +67,7 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import { MarkdownPersistenceRegistry } from "./markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
-import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurface";
+import { RenderedAlone } from "../host/renderedAlone.testkit";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
 import { ScientMarkdownPersistenceNotice } from "../ui/ScientMarkdownPersistenceNotice";
 
@@ -114,7 +114,7 @@ describe("Markdown source persistence integration", () => {
       async () =>
         await _fixture.root0.rerender(
           <>
-            <ScientMarkdownWorkspaceSurface persistence={richLease} ariaLabel="Rich" />
+            <RenderedAlone persistence={richLease} ariaLabel="Rich" />
             <ScientMarkdownPersistenceNotice
               persistence={sourceLease}
               onReturnToRich={returnToRich}
@@ -649,7 +649,7 @@ describe("Markdown source persistence integration", () => {
     await act(
       async () =>
         await _fixture.root0.rerender(
-          <ScientMarkdownWorkspaceSurface persistence={lease} ariaLabel="Rich lease currentness" />,
+          <RenderedAlone persistence={lease} ariaLabel="Rich lease currentness" />,
         ),
     );
     const rich = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
@@ -782,10 +782,7 @@ describe("Markdown source persistence integration", () => {
     await act(
       async () =>
         await _fixture.root0.rerender(
-          <ScientMarkdownWorkspaceSurface
-            persistence={lease}
-            ariaLabel="Synthetic rich Markdown"
-          />,
+          <RenderedAlone persistence={lease} ariaLabel="Synthetic rich Markdown" />,
         ),
     );
     await act(async () => staleChange("late stale source"));
@@ -909,10 +906,7 @@ describe("Markdown source persistence integration", () => {
       await act(
         async () =>
           await _fixture.root0.rerender(
-            <ScientMarkdownWorkspaceSurface
-              persistence={lease}
-              ariaLabel="Rich overlapping source"
-            />,
+            <RenderedAlone persistence={lease} ariaLabel="Rich overlapping source" />,
           ),
       );
       const rich = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
@@ -1028,7 +1022,7 @@ describe("Markdown source persistence integration", () => {
     await act(
       async () =>
         await _fixture.root0.rerender(
-          <ScientMarkdownWorkspaceSurface persistence={lease} ariaLabel="Rich Unicode" />,
+          <RenderedAlone persistence={lease} ariaLabel="Rich Unicode" />,
         ),
     );
     const rich = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(

@@ -28,10 +28,8 @@ import {
 } from "./persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./persistence/markdownDraftCheckpointTestkit";
 
-import {
-  ScientMarkdownWorkspaceSurface as ProductionScientMarkdownWorkspaceSurface,
-  type ScientMarkdownWorkspaceSurfaceProps,
-} from "./ScientMarkdownWorkspaceSurface";
+import { RenderedAlone } from "./host/renderedAlone.testkit";
+import type { ScientMarkdownWorkspaceSurfaceProps } from "./ScientMarkdownWorkspaceSurface";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 import { surfaceOwnsShortcut } from "../keyboard/ownership";
 import { useActivePendingSurfaceDeparture } from "../fileSurfaces/usePendingSurfaceDeparture";
@@ -45,9 +43,8 @@ import {
   ensureClientSettingsHydrated,
 } from "../../hooks/useSettings";
 import { userEvent } from "vitest/browser";
-import { closeHistory, undo } from "prosemirror-history";
 
-type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence"> & {
+type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence" | "viewBinding"> & {
   readonly source: string;
   readonly revision: string;
   readonly coordinator?: DocumentPersistenceCoordinator<MarkdownReconciliation>;
@@ -147,7 +144,7 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
       previous = current;
     });
   }, [coordinator]);
-  return <ProductionScientMarkdownWorkspaceSurface {...props} persistence={persistence} />;
+  return <RenderedAlone {...props} persistence={persistence} />;
 }
 
 /** Types `text` over the whole document, as one plain paragraph. */
@@ -277,10 +274,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
     _fixture.root0.push(root);
     await act(
-      async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface persistence={firstLease} ariaLabel="Paper" />,
-        ),
+      async () => await root.rerender(<RenderedAlone persistence={firstLease} ariaLabel="Paper" />),
     );
     const first = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     let position = -1;
@@ -308,12 +302,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     )!;
     await act(
       async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface
-            persistence={otherLease}
-            ariaLabel="Other paper"
-          />,
-        ),
+        await root.rerender(<RenderedAlone persistence={otherLease} ariaLabel="Other paper" />),
     );
     const other = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     expect(other.session.state.doc.textContent).toBe("Other project");
@@ -326,9 +315,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const secondLease = registry.acquire(target, null)!;
     await act(
       async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface persistence={secondLease} ariaLabel="Paper" />,
-        ),
+        await root.rerender(<RenderedAlone persistence={secondLease} ariaLabel="Paper" />),
     );
     const second = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     expect(second.session.state.doc.nodeAt(position)?.attrs.source).toBe("@smith\n@jones");
@@ -380,12 +367,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     );
     _fixture.root0.push(firstRoot, secondRoot);
     await act(async () => {
-      await firstRoot.rerender(
-        <ProductionScientMarkdownWorkspaceSurface persistence={firstLease} ariaLabel="First" />,
-      );
-      await secondRoot.rerender(
-        <ProductionScientMarkdownWorkspaceSurface persistence={secondLease} ariaLabel="Second" />,
-      );
+      await firstRoot.rerender(<RenderedAlone persistence={firstLease} ariaLabel="First" />);
+      await secondRoot.rerender(<RenderedAlone persistence={secondLease} ariaLabel="Second" />);
     });
     const controllers = mount.mock.instances as unknown as ScientMarkdownEditorView[];
     const first = controllers.find((item) => firstHost.contains(item.view?.dom ?? null))!;
@@ -1092,7 +1075,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => typeOver(controller, "Take one tablet."));
     const view = controller.view!;
     const at = view.state.doc.textContent.indexOf("one ") + 1;
-    await act(() => view.dispatch(closeHistory(view.state.tr).delete(at, at + 4)));
+    coordinator.closeHistoryGroup();
+    await act(() => view.dispatch(view.state.tr.delete(at, at + 4)));
     await act(() => {
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
       view.focus();
@@ -1101,7 +1085,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => controller.mathInput.execute("math.palette"));
     await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
     await userEvent.keyboard("alpha");
-    await act(() => undo(view.state, view.dispatch));
+    const { editVersion } = coordinator.getSnapshot();
+    await act(() => coordinator.undo({ basedOnVersion: editVersion }));
     expect(draft()).toBe("Take one tablet.");
 
     for (const visible of [true, false]) {
