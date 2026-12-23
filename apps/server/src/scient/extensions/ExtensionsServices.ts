@@ -45,6 +45,7 @@ import type {
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
@@ -254,7 +255,10 @@ export interface ConnectorRuntimeShape {
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) => Effect.Effect<boolean>;
   /** Forward one MCP HTTP exchange with the vendor credential applied. Never fails: errors become JSON-RPC responses. */
-  readonly forward: (request: ConnectorForwardRequest) => Effect.Effect<ConnectorForwardResponse>;
+  /** The HTTP request scope follows the response body through completion or cancellation. */
+  readonly forward: (
+    request: ConnectorForwardRequest,
+  ) => Effect.Effect<ConnectorForwardResponse, never, Scope.Scope>;
   /** Agents: a connector (or the template) copied into the chat's folder to change. */
   readonly copyForAgent: (input: {
     readonly workingFolder: string;

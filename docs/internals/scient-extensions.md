@@ -437,8 +437,9 @@ uses one policy:
   sent there on save, and a sign-in whose RFC 8707 resource does not cover the
   new address needs a new sign-in, so its token never goes there.
 - Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
-  upstream exchanges per connector, each held until its response body ends; a
-  full connector answers busy instead of queueing.
+  upstream exchanges per connector. A full connector answers busy instead
+  of queueing. The hosted request scope owns the permit until the body ends
+  or the request is cancelled, even before the first body read.
 - A hosted tool call has 30 minutes in all and is cut after 5 minutes with no
   upstream body bytes, before headers too. A GET stream has a 30-minute lease,
   then ends so the client reconnects. Any other request keeps a 5-minute

@@ -3992,6 +3992,44 @@ describe("hosted exchange clocks", () => {
   const progress = (step: number) =>
     sse({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: step } });
 
+  it.live.each(["during audit", "before the first pull"])(
+    "returns every hosted permit when the request ends %s",
+    (when) =>
+      Effect.gen(function* () {
+        const clock = controlledTimers();
+        let reached = yield* Deferred.make<void>();
+        let blockAudit = when === "during audit";
+        const harness = yield* makeHarness({
+          exchangeTimers: clock.timers,
+          wrapCredentials: (store) => ({
+            ...store,
+            recordUse: () =>
+              blockAudit
+                ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+          }),
+        });
+        const connectorId = yield* harness.connectSecure();
+        for (let id = 1; id <= 32; id++) {
+          reached = yield* Deferred.make<void>();
+          const request = harness.forwardCall(connectorId, id).pipe(Effect.scoped);
+          if (blockAudit) {
+            const fiber = yield* request.pipe(Effect.forkScoped);
+            yield* Deferred.await(reached);
+            yield* Fiber.interrupt(fiber);
+          } else {
+            // Close the request scope without pulling the returned stream.
+            yield* request;
+          }
+        }
+        blockAudit = false;
+        expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(33)))).toMatchObject({
+          id: 33,
+          result: { content: [{ text: "found" }] },
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("cuts a call that sends nothing for 5 minutes, before or after its headers", () =>
     Effect.gen(function* () {
       const clock = controlledTimers();

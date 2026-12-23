@@ -117,6 +117,7 @@ import {
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
 import {
+  type ExchangeDeadline,
   type ExchangeTimers,
   startExchangeDeadline,
   systemExchangeTimers,
@@ -4044,7 +4045,24 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
 
       const permits = semaphoreFor(inFlight, record.connectorId, MAX_IN_FLIGHT_PER_CONNECTOR);
-      if (!(yield* Semaphore.takeIfAvailable(permits, 1))) {
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
+      const exchange = new AbortController();
+      let deadline: ExchangeDeadline | undefined;
+      let released = false;
+      const release = Effect.suspend(() => {
+        if (released) return Effect.void;
+        released = true;
+        deadline?.dispose();
+        exchange.abort();
+        return Semaphore.release(permits, 1).pipe(Effect.asVoid);
+      }).pipe(Effect.uninterruptible);
+      // The HTTP scope also closes if the request ends during the audit or the body is never
+      // pulled. Register cleanup atomically with admission, before any interruptible work.
+      const take = Semaphore.takeIfAvailable(permits, 1);
+      const admitted = yield* record.local === undefined
+        ? Effect.acquireRelease(take, (taken) => (taken ? release : Effect.void))
+        : take;
+      if (!admitted) {
         yield* recordToolCall("error", { failureClass: "busy" });
         return refusal(
           request,
@@ -4053,10 +4071,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           "connector_busy",
         );
       }
-      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
-      const exchange = new AbortController();
       // Hosted exchanges run on their own clocks; a local program keeps its own lifetime.
-      const deadline =
+      deadline =
         record.local === undefined
           ? startExchangeDeadline({
               kind:
@@ -4069,14 +4085,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               abort: (reason) => exchange.abort(reason),
             })
           : undefined;
-      let released = false;
-      const release = Effect.suspend(() => {
-        if (released) return Effect.void;
-        released = true;
-        deadline?.dispose();
-        exchange.abort();
-        return Semaphore.release(permits, 1).pipe(Effect.asVoid);
-      });
 
       const outcome: SendOutcome =
         record.local === undefined
@@ -4093,7 +4101,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               },
               proxyFetch(policyOf(record)),
               request.scope,
-            ).pipe(Effect.onInterrupt(() => release))
+            )
           : yield* exchangeLocal(
               record,
               {
@@ -4228,6 +4236,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
        * stays open after answering is timed by its answer, or as unanswered when the body ends.
        */
       const callAnswered = Deferred.makeUnsafe<void, "unanswered">();
+      const callEnded = Effect.sync(() => {
+        Deferred.doneUnsafe(callAnswered, Exit.fail("unanswered" as const));
+      });
+      if (deadline && rpc.method === "tools/call") yield* Effect.addFinalizer(() => callEnded);
       if (record !== undefined && rpc.method === "tools/call")
         yield* Deferred.await(callAnswered).pipe(
           Effect.matchEffect({
@@ -4241,9 +4253,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }),
           Effect.forkDetach,
         );
-      const callEnded = Effect.sync(() => {
-        Deferred.doneUnsafe(callAnswered, Exit.fail("unanswered" as const));
-      });
       // Ids the agent itself sent may be echoed back unchanged even if tainted.
       const redaction: RedactionContext = {
         get credentials() {
