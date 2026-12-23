@@ -45,7 +45,8 @@ export function MarkdownCitationActions({
     captureMarkdownCitation(
       controller,
       { environmentId, threadId, cwd, path },
-      window.getSelection(),
+      // The document's own window: a popped-out thread is drawn into another one.
+      (controller.view?.dom.ownerDocument ?? document).getSelection(),
     );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the citation in the editor viewport through the imperative controller until dismissed
   useEffect(() => {
