@@ -89,8 +89,9 @@ function fixture(extension = "md") {
       };
     },
   });
-  const registry = () =>
+  const registry = (options: { readonly cleanLimit?: number } = {}) =>
     new MarkdownPersistenceRegistry({
+      ...options,
       checkpointStore: store,
       createTransport,
       keepsCheckpoint: documentKeepsCheckpoint,
@@ -345,6 +346,43 @@ describe("durable open-document rename", () => {
       lease.release();
     },
   );
+
+  it("goes on clearing a landed rename's receipt after the document closes", async () => {
+    const h = fixture();
+    const registry = h.registry({ cleanLimit: 0 });
+    const lease = await registry.open(h.from, {});
+    h.controls.clearing = () => {
+      throw new Error("storage unavailable");
+    };
+    expect((await h.run(lease)).kind).toBe("repair");
+    lease.release();
+    h.disk.set("other.md", { source: "other", revision: "other-revision" });
+    (await registry.open({ ...h.from, relativePath: "other.md" }, {})).release();
+    h.controls.clearing = null;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.records.size).toBe(0);
+  });
+
+  it("forgets a rename refused because another window holds the copy", async () => {
+    const h = fixture();
+    const lease = await h.registry().open(h.from, {});
+    const key = projectFileOperationKey(h.from);
+    h.records.set(key, {
+      token: "other window",
+      baselineSource: "original source",
+      baselineRevision: "original-revision",
+      draftSource: "typed there",
+    });
+    expect((await h.run(lease)).kind).toBe("failed");
+    expect(h.receipts.size).toBe(0);
+    h.records.delete(key);
+    expect(lease.change("typed here", lease.getSnapshot().editVersion)).toBe(true);
+    expect(await lease.flushNow()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.records.size).toBe(0);
+    expect((await h.run(lease)).kind).toBe("moved");
+    lease.release();
+  });
 
   it("does not adopt another destination after a lost response", async () => {
     const h = fixture();

@@ -1003,7 +1003,13 @@ export class MarkdownDraftCheckpointWriter {
     this.renameIntent = intent;
     this.keepRecovery = true;
     this.latest = undefined;
-    await this.persist(snapshot, true);
+    try {
+      await this.persist(snapshot, true);
+    } catch (error) {
+      // A rename refused here is never sent, so no later copy may call it pending.
+      if (previous === null) this.renameIntent = null;
+      throw error;
+    }
     if (this.retired)
       throw new Error("This file's recovery checkpoint retired during rename admission.");
   }

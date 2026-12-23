@@ -1436,6 +1436,7 @@ export class MarkdownPersistenceRegistry {
         return (
           candidate.leases.size === 0 &&
           candidate.pendingInput === null &&
+          candidate.renameIntent === null &&
           !value.pending &&
           !value.currentMissing &&
           !value.reading &&
@@ -1458,6 +1459,7 @@ export class MarkdownPersistenceRegistry {
     if (
       entry.leases.size !== 0 ||
       entry.pendingInput !== null ||
+      entry.renameIntent !== null ||
       snapshot.pending ||
       snapshot.currentMissing ||
       !entry.coordinator.dispose()
