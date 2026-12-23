@@ -352,8 +352,11 @@ export class DocumentPersistenceCoordinator<
   private replayingEarlierSave = false;
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
-  /** A save failed without saying what happened, so its bytes may be on disk. */
-  private attemptMayHaveLanded = false;
+  /**
+   * A save that failed without saying what happened, so its text may be on disk. Held until the
+   * baseline is a version known to be there; a later try that changed nothing doesn't settle it.
+   */
+  private mayHaveLanded: DocumentSaveIntent | null = null;
   private reconciliationCount = 0;
   private reconciliationDeferred = false;
   private missingCreationHold = false;
@@ -1215,6 +1218,7 @@ export class DocumentPersistenceCoordinator<
   private update(patch: Partial<DocumentPersistenceSnapshot>): DocumentSourceChange | null {
     const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
+    if (patch.baselineRevision !== undefined) this.mayHaveLanded = null;
     let change: DocumentSourceChange | null = null;
     if (!this.tracking) this.nextChange = null;
     else {
@@ -1474,7 +1478,6 @@ export class DocumentPersistenceCoordinator<
       this.writeOperation = null;
       this.ambiguousIntent = null;
       this.publicationUncertain = false;
-      this.attemptMayHaveLanded = false;
       this.replayingEarlierSave = false;
       this.reconciliationCount = 0;
       this.saveFailures = 0;
@@ -1496,7 +1499,10 @@ export class DocumentPersistenceCoordinator<
         this.verificationNeeded = true;
         this.update({ error: null });
         this.drive();
-      } else this.handleFailure(error, kind);
+      } else {
+        if (this.io.describeOutcome?.(error) !== "unchanged") this.mayHaveLanded = intent;
+        this.handleFailure(error, kind);
+      }
     }
   }
 
@@ -1949,18 +1955,13 @@ export class DocumentPersistenceCoordinator<
     const matchesDraft = disk.source === current.draftSource;
     const matchesAttempt = attempted !== null && disk.source === attempted.source;
     const matchesBaseline = disk.source === current.baselineSource;
-    const clean = !current.pending;
+    const clean = !current.pending && !this.movedOnFromUnknownSave;
     // A save that still fails keeps its message through the check, instead of it blinking.
     const failing =
       this.saveFailures > 0 && this.stoppedWrite === null && current.error !== this.readFailure
         ? current.error
         : null;
-    // Text the person has since moved on from may or may not be on disk, so a merge can't
-    // tell their undo from someone else's change.
-    const canReconcile =
-      !this.publicationUncertain &&
-      this.reconciliationCount < 3 &&
-      !(this.attemptMayHaveLanded && attempted?.source !== current.draftSource);
+    const canReconcile = !this.publicationUncertain && this.reconciliationCount < 3;
     this.ambiguousIntent = null;
     this.verificationNeeded = false;
     if (matchesDraft || matchesAttempt || matchesBaseline) {
@@ -1990,7 +1991,7 @@ export class DocumentPersistenceCoordinator<
       return true;
     }
     if (canReconcile) {
-      const merged = this.reconcile(current.baselineSource, current.draftSource, disk.source);
+      const merged = this.reconcile(disk.source);
       const mergedPatches =
         merged !== null && "patches" in merged && Array.isArray(merged.patches)
           ? (merged.patches as readonly DocumentSourcePatch[])
@@ -2086,11 +2087,33 @@ export class DocumentPersistenceCoordinator<
     return false;
   }
 
+  /** The person typed on, or undid, after a save whose text may be on disk. */
+  private get movedOnFromUnknownSave(): boolean {
+    return this.mayHaveLanded !== null && this.mayHaveLanded.source !== this.snapshot.draftSource;
+  }
+
+  private reconcile(diskSource: string): R | null {
+    const merged = this.mergeFrom(this.snapshot.baselineSource, this.baselineVersion, diskSource);
+    const landed = this.mayHaveLanded;
+    if (merged === null || landed === null || !this.movedOnFromUnknownSave) return merged;
+    // The disk may hold that save's text, or never have seen it, and only one of the two tells
+    // the person's own undo from someone else's change. Merge only what comes out the same.
+    const ifLanded = this.mergeFrom(
+      landed.source,
+      this.issuedIntents.has(landed) ? landed.editVersion : null,
+      diskSource,
+    );
+    return ifLanded?.source === merged.source ? merged : null;
+  }
+
   /** A strategy defect keeps the explicit conflict choices instead of failing the read. */
-  private reconcile(baselineSource: string, draftSource: string, diskSource: string): R | null {
+  private mergeFrom(
+    baselineSource: string,
     // Pinned to the versions merged now, even if the strategy reads it later.
-    const { baselineVersion } = this;
-    const draftVersion = this.snapshot.editVersion;
+    baselineVersion: number | null,
+    diskSource: string,
+  ): R | null {
+    const { draftSource, editVersion: draftVersion } = this.snapshot;
     const localPatches = () =>
       this.localPatches(baselineSource, draftSource, baselineVersion, draftVersion);
     let local: readonly ExactSourcePatch[] | undefined;
@@ -2142,7 +2165,6 @@ export class DocumentPersistenceCoordinator<
    */
   private handleFailure(error: unknown, kind: DocumentPersistenceFailureKind): void {
     this.clearDebounce();
-    this.attemptMayHaveLanded = true;
     if (this.conflictStops > 0) {
       // End preparation now. Keep the same publication intent in case the response
       // was lost, so a later ordinary save can still verify what reached disk.

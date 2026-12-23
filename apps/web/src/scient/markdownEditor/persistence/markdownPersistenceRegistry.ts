@@ -517,7 +517,11 @@ export class MarkdownPersistenceRegistry {
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
       ...(transport.describeAttention ? { describeAttention: transport.describeAttention } : {}),
-      ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
+      // A save refused admission here was never sent.
+      describeOutcome: (error) =>
+        isCheckpointAdmissionError(error)
+          ? "unchanged"
+          : (transport.describeOutcome?.(error) ?? null),
     };
   }
 

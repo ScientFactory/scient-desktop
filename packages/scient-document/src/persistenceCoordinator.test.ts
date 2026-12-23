@@ -780,6 +780,41 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
+  // The save of a=2 fails, the person goes on, and another program sets b=9 meanwhile.
+  it.each([
+    ["changed nothing, so typing on merges", "unchanged", "a=5\nb=1\n", "a=5\nb=9\n"],
+    ["changed nothing, so an undo merges", "unchanged", "a=1\nb=1\n", "a=1\nb=9\n"],
+    ["landed, but typing elsewhere merges", "landed", "a=2\nb=1\nc=7\n", "a=2\nb=9\nc=7\n"],
+    ["landed, and an undo is not taken for their change", "landed", "a=1\nb=1\n", "a=1\nb=1\n"],
+    ["landed before a try that changed nothing", "both", "a=1\nb=1\n", "a=1\nb=1\n"],
+    ["may not have landed, so typing over it is kept", "lost", "a=5\nb=1\n", "a=5\nb=1\n"],
+  ])("after a failed save that %s", async (_, outcome, next, saved) => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "transient"),
+      describeOutcome: (error) => (error === "unchanged" ? "unchanged" : null),
+    });
+    h.write.mockImplementationOnce(async (intent) => {
+      if (outcome === "landed" || outcome === "both") h.setDisk(intent.source);
+      throw outcome === "unchanged" ? "unchanged" : "lost";
+    });
+    if (outcome === "both") h.write.mockRejectedValueOnce("unchanged");
+    h.coordinator.change("a=2\nb=1\n");
+    await vi.advanceTimersByTimeAsync(outcome === "both" ? 400 : debounceMs);
+    h.coordinator.change(next);
+    const theirs = h.disk().source.replace("b=1", "b=9");
+    h.setDisk(theirs);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.disk().source).toBe(saved);
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      draftSource: saved,
+      pending: false,
+      // What a save replaced is offered back.
+      recoverySource: saved.includes("b=9") ? null : theirs,
+    });
+  });
+
   async function waitingToRetry() {
     installSaveClock();
     const write = vi.fn(async () => ({ revision: "saved" })).mockRejectedValueOnce("operation");
