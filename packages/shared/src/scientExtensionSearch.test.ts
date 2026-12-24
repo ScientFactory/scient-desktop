@@ -27,6 +27,20 @@ it("puts the named extension first, then name matches, then descriptions, then l
   ).toEqual(["PubMed", "Wallpapers.ai"]);
 });
 
+it("splits joined words but keeps C++ and C#, and prefers the number typed", () => {
+  const items = [
+    ["Alpaca", "Paper trading"],
+    ["Superhuman", "Best email+calendar assistant"],
+    ["SciSpace", "Research papers"],
+    ["Clang", "C++ and C# tools"],
+    ["Vitamin", "Vitamin C tips"],
+  ] as const;
+  expect(find("calendar", items)).toEqual(["Superhuman"]);
+  expect(find("papers", items)).toEqual(["SciSpace", "Alpaca"]);
+  expect(find("c++", items)).toEqual(["Clang"]);
+  expect(find("c#", items)).toEqual(["Clang"]);
+});
+
 it("can leave a store's own order alone, but for the exact name", () => {
   const store = [
     ["Resend", "Email for developers"],

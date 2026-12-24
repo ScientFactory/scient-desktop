@@ -11,18 +11,22 @@ export interface ExtensionSearchText {
 /** Punctuation separates words as spaces do: "google-drive" is two. "C++" and "C#" stay whole. */
 const searchWords = (text: string) =>
   normalizeSearchText(text)
-    .replace(/[^\p{L}\p{M}\p{N}+#]+/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}+#]+|[+#]+(?=[\p{L}\p{N}])/gu, " ")
     .trim();
 
 export const extensionSearchTerms = (query: string): ReadonlyArray<string> =>
   searchWords(query).split(" ").filter(Boolean);
 
-/** Whole word (either number), start of a word, or inside one: "papers" is inside "Wallpapers". */
+/**
+ * Whole word, start of a word, or inside one: "papers" is inside "Wallpapers". A plural finds its
+ * singular as weakly as a start does, so "papers" prefers papers to paper trading.
+ */
 const wordMatch = (words: string, term: string): "word" | "start" | "inside" | undefined => {
   const padded = ` ${words} `;
-  const singular = term.length > 4 && term.endsWith("s") ? term.slice(0, -1) : term;
-  if ([term, singular, `${term}s`].some((form) => padded.includes(` ${form} `))) return "word";
+  if (padded.includes(` ${term} `) || padded.includes(` ${term}s `)) return "word";
   if (padded.includes(` ${term}`)) return "start";
+  if (term.length > 4 && term.endsWith("s") && padded.includes(` ${term.slice(0, -1)} `))
+    return "start";
   return words.includes(term) ? "inside" : undefined;
 };
 
