@@ -1,9 +1,11 @@
-// One identity for every local dev app: candidates copy the identity home's accounts, models,
-// connectors and website sign-ins one way when they start; `seed` fills the home once from the
-// installed app, which it only reads. See docs/operations/local-dev-app.md.
+// One identity for every local dev app. When a candidate starts it reads the installed app's plain
+// settings, and copies accounts, keys, connectors and website sign-ins from the identity home, which
+// `seed` and `refresh` fill from the installed app. All copies go one way, and the installed app is
+// only ever read. See docs/operations/local-dev-app.md.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -82,7 +84,7 @@ const LOCAL_SETTINGS_KEYS = new Set([
 /** Accounts state that belongs to the install holding it, not to the owner. */
 const LOCAL_ACCOUNTS_KEYS = ["senders", "senderKeys", "profileChoices"];
 const LOCAL_PROFILE_KEYS = ["send", "sharedWith", "received"];
-/** Folders and files copied once, when a dev app starts for the first time. */
+/** Personal files that follow their source until the dev app changes them; folders go by entry. */
 const PROFILE_PATHS = ["keybindings.json", "themes", "skills", "personal-skills.json"];
 /** Folders under a state directory the copy writes into; none may be a link elsewhere. */
 const WRITTEN_DIRS = [
@@ -90,6 +92,8 @@ const WRITTEN_DIRS = [
   "connectors",
   "electron-userdata",
   "electron-userdata/Partitions",
+  "themes",
+  "skills",
   STAGING_DIR,
 ];
 
@@ -284,12 +288,21 @@ class StagedChanges {
     this.#writes.push({ staged, path });
   }
 
-  copyTree(source, destination) {
+  /** Returns the staged copy's path; its contents keep their timestamps when published. */
+  copyTree(source, destination, { dereference = false } = {}) {
     assertContained(this.#root, [destination]);
+    NodeFS.mkdirSync(NodePath.dirname(destination), { recursive: true, mode: 0o700 });
     const staged = `${destination}${STAGED_SUFFIX}`;
     NodeFS.rmSync(staged, { recursive: true, force: true });
-    NodeFS.cpSync(source, staged, { recursive: true, errorOnExist: true, force: false });
+    // Listed first, so a copy that fails partway is cleaned up with the rest.
     this.#writes.push({ staged, path: destination, tree: true });
+    NodeFS.cpSync(source, staged, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+      dereference,
+    });
+    return staged;
   }
 
   remove(path) {
@@ -1153,6 +1166,7 @@ function stageSecrets({
 
 // A locally edited or deleted preference stays local. Record the last source
 // fingerprint, never the value. An older copy without a baseline keeps its edits.
+// One the source dropped goes too, when a copy brought it and nobody changed it here.
 function preferenceMerge(previous, replace) {
   const baseline = Object.create(null);
   const digest = (value) =>
@@ -1168,9 +1182,206 @@ function preferenceMerge(previous, replace) {
         : previous?.[name] === undefined;
       if (replace || unchanged) result[key] = value;
     }
+    for (const [name, last] of Object.entries(previous ?? {})) {
+      if (!name.startsWith(prefix)) continue;
+      const key = name.slice(prefix.length);
+      if (skip.has(key) || Object.hasOwn(source, key) || !Object.hasOwn(target, key)) continue;
+      if (replace || last === digest(target[key])) delete result[key];
+    }
     return result;
   };
   return { baseline, merge };
+}
+
+/**
+ * The installed app's plain settings, read at every candidate start so nobody has to refresh them.
+ * Only for a home seeded from that installation; otherwise the home's own settings are used.
+ */
+function readInstalledProfile(home, installed) {
+  const marker = readJsonObject(NodePath.join(home.stateDir, DEV_IDENTITY_MARKER));
+  if (marker?.seededFrom !== installed.stateDir) return undefined;
+  const settings = readJsonObject(NodePath.join(installed.stateDir, "settings.json"));
+  const client = readJsonObject(NodePath.join(installed.stateDir, "client-settings.json"));
+  if (settings === undefined || client === undefined) return undefined;
+  const extensions = readJsonObject(NodePath.join(installed.stateDir, "scient-extensions.json"));
+  return { stateDir: installed.stateDir, settings, extensions, seededAt: marker.seededAt };
+}
+
+/**
+ * The installed settings with every entry whose key the home does not hold yet replaced by the
+ * home's version, or left out: a model or provider without its key would only look broken.
+ */
+export function holdBackMissingKeys(settings, capture) {
+  const accounts = new Set((capture.accounts?.accounts ?? []).map(accountIdOf));
+  const usable = (entry, derived = []) =>
+    [
+      ...collectStrings(entry)
+        .filter((text) => RECORD_REFERENCE.test(text))
+        .map((reference) => `${reference}.bin`),
+      ...(typeof entry?.credentialId === "string"
+        ? [`custom-model-${entry.credentialId}.bin`]
+        : []),
+      ...derived,
+    ].every((name) => capture.secrets.has(name)) &&
+    (typeof entry?.accountId !== "string" || accounts.has(entry.accountId));
+  const next = { ...settings };
+  const waiting = [];
+  const connections = settings.customModels?.connections;
+  if (Array.isArray(connections)) {
+    const known = capture.settings?.customModels?.connections;
+    next.customModels = {
+      ...settings.customModels,
+      connections: connections.flatMap((connection) => {
+        if (usable(connection)) return [connection];
+        waiting.push(String(connection?.name ?? connection?.id));
+        const earlier = Array.isArray(known)
+          ? known.find((item) => item?.id === connection?.id)
+          : undefined;
+        return earlier === undefined ? [] : [earlier];
+      }),
+    };
+  }
+  for (const group of ["providerInstances", "sourceControlHosts", "textGenerators"]) {
+    const entries = settings[group];
+    if (entries === null || typeof entries !== "object" || Array.isArray(entries)) continue;
+    next[group] = Object.fromEntries(
+      Object.entries(entries).flatMap(([id, entry]) => {
+        if (usable(entry, derivedSecretNames({ [group]: { [id]: entry } }))) return [[id, entry]];
+        waiting.push(String(entry?.displayName ?? id));
+        const earlier = capture.settings?.[group]?.[id];
+        return earlier === undefined ? [] : [[id, earlier]];
+      }),
+    );
+  }
+  return { settings: next, waiting };
+}
+
+/** Records that change while the installed app is merely used, so they never mean a new key. */
+const ROUTINE_SECRET = /^(?:accounts-(?:master-key|vault|state|activity)|connector-.+)\.bin$/u;
+
+/** What only a refresh can bring, told apart without opening a single installed record. */
+function refreshReasons({ installedProfile, capture, waiting }) {
+  const secrets = NodePath.join(installedProfile.stateDir, "secrets");
+  const since = Date.parse(installedProfile.seededAt);
+  const changed = identitySecretNames(secrets, installedProfile.settings).filter(
+    (name) =>
+      !ROUTINE_SECRET.test(name) &&
+      (!capture.secrets.has(name) ||
+        (NodeFS.statSync(NodePath.join(secrets, name), { throwIfNoEntry: false })?.mtimeMs ?? 0) >
+          since),
+  );
+  const ids = (extensions) =>
+    (Array.isArray(extensions?.connectors) ? extensions.connectors : []).filter(
+      (connector) => typeof connector?.connectorId === "string",
+    );
+  const known = new Set(ids(capture.extensions).map((connector) => connector.connectorId));
+  const connectors = ids(installedProfile.extensions).filter(
+    (connector) => !known.has(connector.connectorId),
+  );
+  return [
+    ...(waiting.length > 0 ? [`${waiting.join(", ")} waiting for a key`] : []),
+    ...(changed.length > 0 ? [`${String(changed.length)} saved passwords or keys changed`] : []),
+    ...(connectors.length > 0 ? [`${String(connectors.length)} new connectors`] : []),
+  ];
+}
+
+/** Content hashes of the personal files, one per file or per folder entry. */
+function profileFiles(stateDir) {
+  const hashOf = (path) => {
+    const hash = NodeCrypto.createHash("sha256");
+    const visit = (current, relative) => {
+      const directory = NodeFS.statSync(current).isDirectory();
+      hash.update(jsonBytes([relative, directory]));
+      if (!directory) hash.update(NodeFS.readFileSync(current));
+      else
+        for (const name of NodeFS.readdirSync(current).sort())
+          visit(NodePath.join(current, name), `${relative}/${name}`);
+    };
+    visit(path, "");
+    return hash.digest("hex");
+  };
+  const files = {};
+  for (const name of PROFILE_PATHS) {
+    const path = NodePath.join(stateDir, name);
+    if (!exists(path)) continue;
+    const entries = NodeFS.statSync(path).isDirectory()
+      ? NodeFS.readdirSync(path)
+          .filter((entry) => !entry.startsWith(".") && !entry.includes(".dev-identity-"))
+          .map((entry) => NodePath.join(name, entry))
+      : [name];
+    for (const entry of entries) {
+      // A dangling link has nothing to copy or compare.
+      if (NodeFS.existsSync(NodePath.join(stateDir, entry)))
+        files[entry] = hashOf(NodePath.join(stateDir, entry));
+    }
+  }
+  return files;
+}
+
+function stageProfileFiles({ changes, sourceStateDir, targetStateDir, preferences }) {
+  const source = profileFiles(sourceStateDir);
+  const target = profileFiles(targetStateDir);
+  const next = preferences.merge("file:", source, target);
+  for (const [name, hash] of Object.entries(next)) {
+    if (target[name] === hash) continue;
+    // Contents, not links: a link back into the source would let a dev app write there.
+    changes.copyTree(NodePath.join(sourceStateDir, name), NodePath.join(targetStateDir, name), {
+      dereference: true,
+    });
+  }
+  for (const name of Object.keys(target)) {
+    if (!Object.hasOwn(next, name)) changes.remove(NodePath.join(targetStateDir, name));
+  }
+}
+
+/** Installed packages: thousands of files that only a package manager changes. */
+const DEPENDENCY_DIRS = new Set([".venv", "venv", "node_modules"]);
+/** Deep enough to list each installed package by name (`.venv/lib/python3.x/site-packages/*`). */
+const DEPENDENCY_DEPTH = 4;
+
+/**
+ * Tells whether a connector folder changed without reading it: every file's size and time, and
+ * inside installed packages only the package list, whose names carry the versions.
+ */
+export function connectorSignature(root) {
+  const hash = NodeCrypto.createHash("sha256");
+  const visit = (path, relative, depth) => {
+    const stat = NodeFS.lstatSync(path);
+    const link = stat.isSymbolicLink() ? NodeFS.readlinkSync(path) : "";
+    const file = stat.isFile() ? [stat.size, stat.mtimeMs, stat.mode] : [];
+    hash.update(jsonBytes([relative, link, ...file]));
+    if (!stat.isDirectory() || depth === 0) return;
+    for (const name of NodeFS.readdirSync(path).sort()) {
+      // Python writes these when a connector merely runs.
+      if (name === "__pycache__") continue;
+      const next = DEPENDENCY_DIRS.has(name) ? DEPENDENCY_DEPTH : depth - 1;
+      visit(NodePath.join(path, name), `${relative}/${name}`, Math.min(next, depth - 1));
+    }
+  };
+  visit(root, "", Number.POSITIVE_INFINITY);
+  return hash.digest("hex");
+}
+
+/** Copies the connector folders that differ from the last copy; returns what the next one skips. */
+function stageConnectorFolders({ changes, from, to, previous }) {
+  const names = (path) => (exists(path) ? NodeFS.readdirSync(path) : []);
+  const record = {};
+  for (const name of names(from)) {
+    const source = connectorSignature(NodePath.join(from, name));
+    const target = NodePath.join(to, name);
+    const last = previous?.[name];
+    if (last?.source === source && exists(target) && connectorSignature(target) === last.target) {
+      record[name] = last;
+      continue;
+    }
+    const staged = changes.copyTree(NodePath.join(from, name), target);
+    record[name] = { source, target: connectorSignature(staged) };
+  }
+  for (const name of names(to)) {
+    if (!Object.hasOwn(record, name) && !name.endsWith(STAGED_SUFFIX))
+      changes.remove(NodePath.join(to, name));
+  }
+  return record;
 }
 
 function stageSettings({
@@ -1210,17 +1421,20 @@ function stageConnectors({
   written = new Set(),
   borrowed = new Map(),
   homeStateDir,
+  previousFolders,
 }) {
   const from = NodePath.join(capture.stateDir, "connectors");
   const to = NodePath.join(targetStateDir, "connectors");
-  if (exists(from)) changes.copyTree(from, to);
+  let folders = {};
+  if (exists(from))
+    folders = stageConnectorFolders({ changes, from, to, previous: previousFolders });
   else changes.remove(to);
   // Undo history describes the connectors being replaced; it must not act on the copies.
   changes.remove(NodePath.join(targetStateDir, "connector-history"));
   const path = NodePath.join(targetStateDir, "scient-extensions.json");
   if (capture.extensions === undefined) {
     changes.remove(path);
-    return;
+    return folders;
   }
   const extensions = connectorStatesFor({
     extensions: capture.extensions,
@@ -1241,9 +1455,13 @@ function stageConnectors({
     path,
     jsonBytes(disownOutsideFolders(rebasePaths(extensions, sourceDirs, targetDir), targetDir)),
   );
+  return folders;
 }
 
-/** Profiles the target lacks are added by id; its default stays unless it has none that resolves. */
+/**
+ * Profiles the target lacks are added by id, and those the source deleted go unless changed here.
+ * The target's default stays unless it has none that resolves.
+ */
 function stageClientSettings({ changes, sourceStateDir, targetStateDir, preferences }) {
   const source = readJsonObject(NodePath.join(sourceStateDir, "client-settings.json"));
   if (source === undefined) return undefined;
@@ -1264,8 +1482,11 @@ function stageClientSettings({ changes, sourceStateDir, targetStateDir, preferen
   const resolves = (id) =>
     id === DEFAULT_BROWSER_PROFILE_ID ||
     merged.browserProfiles?.some((profile) => profile?.id === id);
-  if (!resolves(merged.browserDefaultProfileId) && resolves(source.browserDefaultProfileId))
-    merged.browserDefaultProfileId = source.browserDefaultProfileId;
+  if (!resolves(merged.browserDefaultProfileId)) {
+    if (resolves(source.browserDefaultProfileId))
+      merged.browserDefaultProfileId = source.browserDefaultProfileId;
+    else delete merged.browserDefaultProfileId;
+  }
   changes.write(targetPath, jsonBytes(merged), 0o644);
   return merged;
 }
@@ -1750,7 +1971,7 @@ export async function importDevIdentity({
   // One copy or recovery at a time per app: a direct start may race a managed one.
   const releaseState = lockStateDir(targetStateDir);
   try {
-    return await copyIdentity({ targetStateDir, home, environment, now });
+    return await copyIdentity({ targetStateDir, home, installed, environment, now });
   } finally {
     releaseState();
   }
@@ -1798,7 +2019,14 @@ function lastCopied(stateDir) {
 }
 
 /** The copy itself, run under the app's copy lock. */
-async function copyIdentity({ targetStateDir, home, environment, now, approved }) {
+async function copyIdentity({
+  targetStateDir,
+  home,
+  installed = resolveInstalledApp(),
+  environment,
+  now,
+  approved,
+}) {
   if (
     exists(NodePath.join(targetStateDir, "secrets", ".accounts-key-move")) ||
     exists(NodePath.join(targetStateDir, ".move-accounts-request"))
@@ -1867,7 +2095,18 @@ async function copyIdentity({ targetStateDir, home, environment, now, approved }
   const changes = new StagedChanges(targetStateDir);
   let secrets = [];
   let websites = { copied: [], skipped: [] };
+  let connectorFolders = {};
+  let reasons = [];
+  let installedProfile;
   try {
+    installedProfile = readInstalledProfile(home, installed);
+    const live =
+      installedProfile === undefined
+        ? undefined
+        : holdBackMissingKeys(installedProfile.settings, capture);
+    if (live !== undefined)
+      reasons = refreshReasons({ installedProfile, capture, waiting: live.waiting });
+    const settingsStateDir = installedProfile?.stateDir ?? home.stateDir;
     const sourceKey = sourceProtected
       ? approved.target.key
       : capture.secrets.get(`${VAULT_KEY_FILE}.bin`);
@@ -1886,13 +2125,15 @@ async function copyIdentity({ targetStateDir, home, environment, now, approved }
     }
     stageSettings({
       changes,
-      capture,
+      capture: live === undefined ? capture : { settings: live.settings },
       targetStateDir,
-      ...paths,
+      // A provider entry held back above still comes from the home.
+      sourceDirs: [settingsStateDir, ...paths.sourceDirs],
+      targetDir: targetStateDir,
       fullProfile: firstStart,
       preferences,
     });
-    stageConnectors({
+    connectorFolders = stageConnectors({
       changes,
       capture,
       targetStateDir,
@@ -1904,19 +2145,16 @@ async function copyIdentity({ targetStateDir, home, environment, now, approved }
           ? borrowableOAuthConnectors({ capture, sourceKey, owned: ownGrants })
           : new Map(),
       homeStateDir: home.stateDir,
+      previousFolders: previous?.connectorFolders,
     });
-    const clientSettings = stageClientSettings({
+    const profileSource = {
       changes,
-      sourceStateDir: home.stateDir,
+      sourceStateDir: settingsStateDir,
       targetStateDir,
       preferences,
-    });
-    if (firstStart) {
-      for (const path of PROFILE_PATHS) {
-        const from = NodePath.join(home.stateDir, path);
-        if (exists(from)) changes.copyTree(from, NodePath.join(targetStateDir, path));
-      }
-    }
+    };
+    const clientSettings = stageClientSettings(profileSource);
+    stageProfileFiles(profileSource);
     const homeEnvironmentId = readEnvironmentId(home.stateDir);
     if (homeEnvironmentId !== undefined) {
       websites = await stageWebsiteSignIns({
@@ -1949,10 +2187,18 @@ async function copyIdentity({ targetStateDir, home, environment, now, approved }
     changes.abort();
     return { status: "home-busy" };
   }
+  const refreshNotice = reasons.join("; ");
   const summary = {
-    ...(typeof seededAt === "string" && now().getTime() - Date.parse(seededAt) >= 7 * 86400000
+    // Without the installed app to compare with, age is the only sign that the home is stale.
+    ...(installedProfile === undefined &&
+    typeof seededAt === "string" &&
+    now().getTime() - Date.parse(seededAt) >= 7 * 86400000
       ? { lastSeed: seededAt }
       : {}),
+    ...(installedProfile === undefined ? {} : { settingsFrom: installedProfile.stateDir }),
+    ...(refreshNotice === ""
+      ? {}
+      : { refreshNotice, newNotice: previous?.refreshNotice !== refreshNotice }),
     status: "imported",
     importedAt: now().toISOString(),
     home: home.root,
@@ -1971,6 +2217,7 @@ async function copyIdentity({ targetStateDir, home, environment, now, approved }
       ...summary,
       importedAccounts,
       preferences: preferences.baseline,
+      connectorFolders,
       ...approved?.commit(),
     }),
     0o600,
@@ -1992,7 +2239,11 @@ export function describeImport(result) {
         result.websiteProfilesSkipped > 0
           ? ` (${String(result.websiteProfilesSkipped)} busy profile${result.websiteProfilesSkipped === 1 ? "" : "s"} left for next start)`
           : ""
-      }.${result.lastSeed ? " Last installed import " + result.lastSeed + ". Run pnpm dev:identity refresh to review updates." : ""}`;
+      }.${result.settingsFrom ? " Models, preferences, themes and skills come from the installed app." : ""}${
+        result.refreshNotice
+          ? ` In the installed app: ${result.refreshNotice}. Run pnpm dev:identity refresh --apply to bring them.`
+          : ""
+      }${result.lastSeed ? " Last installed import " + result.lastSeed + ". Run pnpm dev:identity refresh to review updates." : ""}`;
     case "no-home":
       return "No dev identity home yet (pnpm dev:identity setup); this dev app starts with its own accounts.";
     case "protocol-mismatch":
@@ -2145,6 +2396,30 @@ function protocolProblem(checkout) {
   const direction =
     version === undefined ? "unknown" : version < DEV_IDENTITY_PROTOCOL ? "older" : "newer";
   return `${checkout} runs ${direction === "newer" ? "a" : "an"} ${direction} dev identity version (${version ?? "unknown"}, expected ${DEV_IDENTITY_PROTOCOL}). Run pnpm dev:identity status from an updated checkout.`;
+}
+
+/** The shared ChatGPT sign-in dev apps use when its owner turned it on (see the runbook). */
+export async function sharedSignInProblem({
+  homeDir = NodeOS.homedir(),
+  environment = process.env,
+  timeout = 1_000,
+} = {}) {
+  const root = NodePath.join(homeDir, ".local", "share", "scient-dev-chatgpt");
+  if (environment[DEV_IDENTITY_ENV] === "off") return undefined;
+  if (!exists(NodePath.join(root, "share-with-dev-apps"))) return undefined;
+  const reachable = await new Promise((resolve) => {
+    const socket = NodeNet.connect(NodePath.join(root, "broker.sock"));
+    const finish = (answer) => {
+      socket.destroy();
+      resolve(answer);
+    };
+    socket.setTimeout(timeout, () => finish(false));
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+  });
+  return reachable
+    ? undefined
+    : "The shared ChatGPT sign-in for Scient Agent is not running, so this dev app needs its own.";
 }
 
 export async function identityUpdateNotice() {

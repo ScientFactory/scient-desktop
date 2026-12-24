@@ -2,6 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -15,6 +16,7 @@ import {
   claimHomeStart,
   cookieDatabasePath,
   captureIdentity,
+  connectorSignature,
   DEV_IDENTITY_ENV,
   homeIsLocked,
   keepLocalAccounts,
@@ -33,6 +35,7 @@ import {
   stopBorrowing,
   seedDevIdentityHome,
   setupHomeCheckout,
+  sharedSignInProblem,
   manageDevTrust,
   syncProtectedCheckout,
   vaultProtection,
@@ -364,6 +367,40 @@ describe("importDevIdentity", () => {
     });
     assert.equal(result.status, "refused-target");
     assert.deepEqual(NodeFS.readdirSync(installedState), []);
+  });
+
+  it("copies a connector folder again only when it changed on either side", async () => {
+    const root = scratch();
+    const { home } = makeFileVaultHome(NodePath.join(root, "home"));
+    const from = (...parts) => NodePath.join(home.stateDir, "connectors", ...parts);
+    const packages = [".venv", "lib", "python3.13", "site-packages"];
+    write(from("big", "server.py"), "1");
+    write(from("big", ...packages, "tool-1.0.dist-info", "RECORD"), "1");
+    const target = NodePath.join(root, "candidate", "scient-next-dev");
+    const to = (...parts) => NodePath.join(target, "connectors", ...parts);
+    const start = () => importDevIdentity({ targetStateDir: target, home });
+    const inode = (name) => NodeFS.statSync(to(name)).ino;
+    await start();
+    const first = { big: inode("big"), mine: inode("mine") };
+
+    // Running a connector leaves Python caches behind; they are no reason to copy it again.
+    write(to("big", "__pycache__", "server.pyc"), "cache");
+    await start();
+    assert.deepEqual({ big: inode("big"), mine: inode("mine") }, first);
+
+    write(to("big", "server.py"), "edited here");
+    await start();
+    assert.notEqual(inode("big"), first.big);
+    assert.equal(inode("mine"), first.mine);
+    assert.equal(NodeFS.readFileSync(to("big", "server.py"), "utf8"), "1");
+
+    // A package update in the home shows as a new name in its package list.
+    write(from("big", ...packages, "tool-1.1.dist-info", "RECORD"), "1");
+    NodeFS.rmSync(from("mine"), { recursive: true });
+    await start();
+    assert.ok(NodeFS.existsSync(to("big", ...packages, "tool-1.1.dist-info", "RECORD")));
+    assert.equal(NodeFS.existsSync(to("mine")), false);
+    assert.equal(connectorSignature(from("big")), connectorSignature(from("big")));
   });
 
   it("places website sign-ins in the profiles a new dev app will open, once", async () => {
@@ -839,6 +876,192 @@ describe("seedDevIdentityHome", () => {
       "rotated",
     );
     assert.equal(fingerprint(installed.stateDir), before);
+  });
+
+  /** A seeded home and a way to start one dev app, with the installed app's files at hand. */
+  async function seededCandidate(prepare = () => {}) {
+    const root = scratch();
+    const app = makeInstalledApp(NodePath.join(root, "installed"));
+    const { installed, readKeychain, key } = app;
+    const file = (...parts) => NodePath.join(installed.stateDir, ...parts);
+    prepare({ file, key });
+    const home = homeAt(NodePath.join(root, "home"));
+    const refresh = (options = { refresh: true }) =>
+      seedDevIdentityHome({ home, installed, readKeychain, isRunning: () => false, ...options });
+    await refresh({});
+    const target = NodePath.join(root, "candidate", "scient-next-dev");
+    const start = () => importDevIdentity({ targetStateDir: target, home, installed });
+    return { installed, key, file, home, refresh, target, start };
+  }
+
+  it("reads the installed app's settings at every start, without a refresh", async () => {
+    const { installed, file, target, start } = await seededCandidate(({ file }) => {
+      write(
+        file("settings.json"),
+        JSON.stringify({ favorites: ["old"], defaultTheme: "dark", retired: 1, tuned: 1 }),
+      );
+      write(
+        file("client-settings.json"),
+        JSON.stringify({
+          language: "en",
+          zoom: 1,
+          browserDefaultProfileId: "gone",
+          browserProfiles: [{ id: "gone" }, { id: "edited", name: "A" }, { id: "kept" }],
+        }),
+      );
+    });
+    await start();
+    const settings = NodePath.join(target, "settings.json");
+    const client = NodePath.join(target, "client-settings.json");
+    // The dev app changes a few of its own.
+    write(settings, JSON.stringify({ ...readJson(settings), tuned: 2, favorites: ["mine"] }));
+    const own = readJson(client);
+    write(
+      client,
+      JSON.stringify({
+        ...own,
+        zoom: 2,
+        browserProfiles: [
+          ...own.browserProfiles.map((profile) =>
+            profile.id === "edited" ? { ...profile, name: "B" } : profile,
+          ),
+          { id: "only-here" },
+        ],
+      }),
+    );
+    // The installed app moves on: new values, a dropped setting, two deleted profiles.
+    write(
+      file("settings.json"),
+      JSON.stringify({ favorites: ["new"], defaultTheme: "light", tuned: 3 }),
+    );
+    write(
+      file("client-settings.json"),
+      JSON.stringify({ language: "he", zoom: 3, browserProfiles: [{ id: "kept" }] }),
+    );
+    const before = fingerprint(installed.stateDir);
+
+    const result = await start();
+
+    // Model settings always match the installed app; other settings changed here stay.
+    assert.deepEqual(readJson(settings), {
+      favorites: ["new"],
+      defaultTheme: "light",
+      tuned: 2,
+    });
+    assert.deepEqual(readJson(client), {
+      language: "he",
+      zoom: 2,
+      browserProfiles: [{ id: "edited", name: "B" }, { id: "kept" }, { id: "only-here" }],
+    });
+    assert.equal(result.refreshNotice, undefined);
+    assert.equal(fingerprint(installed.stateDir), before);
+  });
+
+  it("holds a model or provider back until a refresh brings its key", async () => {
+    const credential = "55555555-5555-4555-8555-555555555555";
+    const connection = (id, extra) => ({ id, name: `Model ${id}`, credentialId: null, ...extra });
+    const withKey = (value) => ({ environment: [{ name: "KEY", valueRedacted: true, value }] });
+    const slot = (id) =>
+      `provider-env-${Buffer.from(id).toString("base64url")}-${Buffer.from("KEY").toString("base64url")}.bin`;
+    const { file, key, refresh, target, start } = await seededCandidate(({ file }) => {
+      write(file("secrets", slot("known")), "first");
+      write(
+        file("settings.json"),
+        JSON.stringify({
+          customModels: { revision: 1, connections: [connection("free")] },
+          providerInstances: { known: withKey("") },
+        }),
+      );
+    });
+    await start();
+    write(
+      file("settings.json"),
+      JSON.stringify({
+        customModels: {
+          revision: 2,
+          connections: [
+            connection("free"),
+            connection("keyed", { credentialId: credential }),
+            connection("linked", { accountId: "acc_new" }),
+          ],
+        },
+        providerInstances: { known: withKey(""), fresh: withKey(""), plain: { enabled: true } },
+      }),
+    );
+    write(file("secrets", slot("fresh")), "second");
+    const record = `custom-model-${credential}`;
+    write(
+      file("secrets", `${record}.bin`),
+      Buffer.concat([Buffer.from([0xff]), encrypt(key, record, Buffer.from("sk-new"))]),
+    );
+
+    const held = await start();
+    const settings = () => readJson(NodePath.join(target, "settings.json"));
+    const connections = () => settings().customModels.connections.map(({ id }) => id);
+    assert.deepEqual(connections(), ["free"]);
+    assert.deepEqual(Object.keys(settings().providerInstances), ["known", "plain"]);
+    assert.match(held.refreshNotice, /Model keyed, Model linked, fresh waiting for a key/u);
+    assert.match(describeImport(held), /dev:identity refresh --apply/u);
+    assert.equal(held.newNotice, true);
+    // The same news is not shown again at the next start.
+    assert.equal((await start()).newNotice, false);
+
+    write(
+      file("secrets", "accounts-state.bin"),
+      encrypt(
+        key,
+        "accounts-state",
+        Buffer.from(JSON.stringify({ accounts: [{ summary: { accountId: "acc_new" } }] })),
+      ),
+    );
+    await refresh();
+    const after = await start();
+    assert.deepEqual(connections(), ["free", "keyed", "linked"]);
+    assert.deepEqual(Object.keys(settings().providerInstances), ["known", "fresh", "plain"]);
+    assert.equal(after.refreshNotice, undefined);
+  });
+
+  it("asks for a refresh when a saved key changed, not when the app was merely used", async () => {
+    const { file, start } = await seededCandidate();
+    const later = new Date("2099-01-01T00:00:00Z");
+    NodeFS.utimesSync(file("secrets", "accounts-state.bin"), later, later);
+    assert.equal((await start()).refreshNotice, undefined);
+    const value = "accounts-value-33333333-3333-4333-8333-333333333333.bin";
+    NodeFS.utimesSync(file("secrets", value), later, later);
+    assert.match((await start()).refreshNotice, /1 saved passwords or keys changed/u);
+  });
+
+  it("follows themes and skills, keeping the ones changed here", async () => {
+    const { installed, file, target, start } = await seededCandidate(({ file }) => {
+      write(file("themes", "same.json"), "1");
+      write(file("themes", "edited.json"), "1");
+      write(file("themes", "deleted.json"), "1");
+    });
+    await start();
+    write(NodePath.join(target, "themes", "edited.json"), "mine");
+    write(NodePath.join(target, "themes", "own.json"), "mine");
+    write(file("themes", "same.json"), "2");
+    write(file("themes", "edited.json"), "2");
+    NodeFS.rmSync(file("themes", "deleted.json"));
+    write(file("shared", "SKILL.md"), "shared");
+    NodeFS.mkdirSync(file("skills"));
+    NodeFS.symlinkSync(file("shared"), file("skills", "linked"));
+
+    await start();
+
+    const theme = (name) => NodeFS.readFileSync(NodePath.join(target, "themes", name), "utf8");
+    assert.deepEqual(NodeFS.readdirSync(NodePath.join(target, "themes")).sort(), [
+      "edited.json",
+      "own.json",
+      "same.json",
+    ]);
+    assert.deepEqual(["same.json", "edited.json"].map(theme), ["2", "mine"]);
+    // A linked skill arrives as its own files, so editing it here cannot reach the installed app.
+    const skill = NodePath.join(target, "skills", "linked");
+    assert.equal(NodeFS.lstatSync(skill).isSymbolicLink(), false);
+    write(NodePath.join(skill, "SKILL.md"), "changed here");
+    assert.equal(NodeFS.readFileSync(file("shared", "SKILL.md"), "utf8"), "shared");
+    assert.ok(installed.stateDir);
   });
 
   it("refuses while the home app runs, and a second seed without --force", async () => {
@@ -2579,4 +2802,23 @@ it("requires a current worktree grant and never stages a file key for protected 
   await NodeAssert.rejects(sync, /approval/);
   await NodeAssert.rejects(sync, /approval/);
   assert.deepEqual(readJson(marker), first);
+});
+
+it("reports a shared sign-in that was turned on but does not answer", async () => {
+  // A short path: macOS limits a socket's to 104 bytes.
+  const homeDir = NodeFS.mkdtempSync("/tmp/sis-");
+  temporaryRoots.push(homeDir);
+  const root = NodePath.join(homeDir, ".local", "share", "scient-dev-chatgpt");
+  const check = (environment = {}) => sharedSignInProblem({ homeDir, environment });
+  assert.equal(await check(), undefined);
+  write(NodePath.join(root, "share-with-dev-apps"), "");
+  assert.match(await check(), /not running/u);
+  assert.equal(await check({ [DEV_IDENTITY_ENV]: "off" }), undefined);
+  const server = NodeNet.createServer();
+  await new Promise((resolve) => server.listen(NodePath.join(root, "broker.sock"), resolve));
+  try {
+    assert.equal(await check(), undefined);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
