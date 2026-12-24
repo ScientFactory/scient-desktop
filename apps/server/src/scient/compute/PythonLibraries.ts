@@ -178,10 +178,8 @@ export type PythonPackagePlan =
 
 /**
  * Chooses where a package goes. Only a virtual environment directly in the project folder is the
- * project's to change, through uv like a person would, and recorded in its manifest. Anything else
- * is left alone and the package goes in Scient's own folder for that Python: the Python installation
- * itself, conda, managed Python, and a venv further down or elsewhere, which other projects may use
- * (a project can be a whole home folder).
+ * project's to change. Any other Python is left alone and gets the package in Scient's own folder,
+ * even a venv further down, which another project may use: a project can be a whole home folder.
  */
 export function planPackageDestination(
   python: PythonEnvironmentFacts,
@@ -614,7 +612,9 @@ export function makePythonLibraries(input: {
         `${distribution} was not added, and nothing was changed: this environment differs from the project's uv.lock, and uv would sync it (${before.replaced.join("; ")}). Run uv sync, or record those versions with uv add, then add it again.`,
       );
     const manifests = [NodePath.join(root, "pyproject.toml"), NodePath.join(root, "uv.lock")];
-    const readManifests = Effect.promise(() => Promise.all(manifests.map(readOrNull)));
+    const readManifests = Effect.forEach(manifests, (path) =>
+      Effect.promise(() => readOrNull(path)),
+    );
     const original = yield* readManifests;
     let written = original;
     // Only what uv wrote is put back, never an edit the person made meanwhile.

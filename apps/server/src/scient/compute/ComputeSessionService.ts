@@ -2888,12 +2888,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Settles what a previous run of this server left behind, once per project.
-   *
-   * Every caller awaits it, and one lock covers all projects, so a project opened while another is
-   * being scanned waits for that scan. A
-   * background pass at startup visits the rest; it reads each session record,
-   * and a history only for a session that was still open.
+   * Settles what a previous run of this server left behind, once per project. Every caller awaits
+   * it, and one lock covers all projects, so opening a project waits for another's scan. A pass at
+   * startup visits the rest, reading a history only for a session that was still open.
    */
   const ensureProjectRecovered = Effect.fn("ComputeSessionService.ensureProjectRecovered")(
     function* (operation: ComputeOperation, projectId: ComputeProjectId) {
