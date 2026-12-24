@@ -147,6 +147,15 @@ function StatusText({ children }: { readonly children: ReactNode }) {
   return <span className="text-xs text-muted-foreground">{children}</span>;
 }
 
+function AddedStatus() {
+  return (
+    <StatusText>
+      <CheckIcon aria-hidden className="me-1 inline size-3.5 text-success" />
+      <T>Added</T>
+    </StatusText>
+  );
+}
+
 /** How long after opening a provider's page returning to Scient re-reads the agents. */
 const RETURN_WINDOW_MS = 10 * 60_000;
 
@@ -167,12 +176,14 @@ const ROUTE_STATE_TEXT = {
  * the service's plugin to it.
  */
 function RouteAction({
+  service,
   route,
   provider,
   open,
   reread,
   served,
 }: {
+  readonly service: AccountService;
   readonly route: AccountServiceRoute;
   readonly provider: ServerProvider | undefined;
   readonly open: (page: string) => void;
@@ -185,7 +196,14 @@ function RouteAction({
   if (route.state === "connect")
     return (
       <Button variant="ghost-primary" size="sm" onClick={() => open(route.page)}>
-        {route.family === "chatgpt" ? gt`Connect in ChatGPT` : gt`Connect on claude.ai`}
+        {route.family === "chatgpt"
+          ? gt`Connect in ChatGPT`
+          : route.failed
+            ? gt`Reconnect on claude.ai`
+            : service.claude && service.claude.name !== service.name
+              ? // claude.ai's own name for it: Outlook is part of Microsoft 365.
+                gt`Connect ${{ name: service.claude.name }}`
+              : gt`Connect on claude.ai`}
       </Button>
     );
   if (route.state === "add" && provider && !served)
@@ -271,14 +289,15 @@ function AntigravityServiceRow({
         route={route}
         iconUrl={provider.iconUrl}
         lines={
-          <span className="block text-xs text-muted-foreground">
-            {step === "update"
-              ? gt`Update Antigravity to add its plugins`
-              : step === "install"
+          step === "update" ? undefined : (
+            <span className="block text-xs text-muted-foreground">
+              {step === "install"
                 ? gt`Use Scient-managed Antigravity to add its plugins`
                 : entry.data.disabledReason}
-          </span>
+            </span>
+          )
         }
+        caption={step === "update" ? gt`Needs an update` : undefined}
         action={<AgentSetupLink provider={provider} />}
       />
     );
@@ -302,15 +321,18 @@ function AntigravityServiceRow({
       route={route}
       iconUrl={provider.iconUrl}
       lines={
-        <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
-          {state === "added"
-            ? entry.data && needsAntigravityConnectionSignIn(entry.data)
-              ? gt`Added · its connection signs in only in Antigravity’s own plugin manager`
-              : gt`Added · signs in the first time a chat uses it`
-            : state === "add" && entry.data?.disabledReason
-              ? entry.data.disabledReason
-              : gt`Through its Antigravity Marketplace plugin`}
-        </span>
+        state === "add" && entry.data?.disabledReason ? (
+          <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {entry.data.disabledReason}
+          </span>
+        ) : undefined
+      }
+      caption={
+        state !== "added"
+          ? undefined
+          : entry.data && needsAntigravityConnectionSignIn(entry.data)
+            ? gt`Sign in inside Antigravity`
+            : gt`Signs in on first use`
       }
       action={
         state === "unavailable" ? (
@@ -330,8 +352,7 @@ function AntigravityServiceRow({
             </StatusText>
           )
         ) : state === "added" ? (
-          // The line above says it is added, and how it signs in.
-          <CheckIcon aria-hidden className="size-3.5 text-success" />
+          <AddedStatus />
         ) : entry.data?.disabledReason ? (
           // The line above says why it can't be added; offer where to act, never a dead button.
           <Button
@@ -401,26 +422,21 @@ export function ServiceAgentsList({
       stores?.codex && !stores.claude && !stores.antigravity && !service.chatgptAppId;
     return <PluginSetup candidates={candidates} requiredAgent={onlyCodex ? "Codex" : undefined} />;
   }
-  // The line under an agent's name, when it says more than the action beside it does.
-  const note = (route: AccountServiceRoute) =>
-    route.state === "connected" || route.state === "added"
-      ? route.family === "chatgpt"
-        ? gt`Through its ChatGPT account`
-        : route.family === "claude"
-          ? gt`Through its Claude account`
-          : route.family === "claude-store"
-            ? gt`Through a Claude Code plugin`
-            : gt`Through a Codex plugin`
-      : route.state === "add" && route.driver === "scient"
-        ? // Scient Agent loads another agent's plugins, so one Add serves both rows.
-          route.family === "claude-store"
-          ? gt`Shares plugins with Claude Code`
-          : gt`Shares plugins with Codex`
-        : route.state === "add" || (route.state === "connect" && route.family === "chatgpt")
-          ? undefined
-          : route.reason;
+  // Under the action: the account it uses, or in a few words what the agent needs first.
+  const caption = (route: AccountServiceRoute) => {
+    if (route.state === "sign-in")
+      return route.family === "chatgpt" ? gt`Needs ChatGPT sign-in` : gt`Needs Claude plan sign-in`;
+    if (route.state === "update") return gt`Needs an update`;
+    if (isAccountRoute(route)) return route.account;
+    // Scient Agent loads another agent's plugins, so one Add serves both rows.
+    return route.state === "add" && route.driver === "scient"
+      ? route.family === "claude-store"
+        ? gt`Shares plugins with Claude Code`
+        : gt`Shares plugins with Codex`
+      : undefined;
+  };
   return (
-    <div className="grid min-w-0 gap-2">
+    <div className="@container grid min-w-0 gap-2">
       {blocked ? (
         <MutedLine>
           <T>
@@ -452,25 +468,20 @@ export function ServiceAgentsList({
               route={route}
               iconUrl={provider?.iconUrl}
               lines={
-                <>
-                  {plugin ? (
-                    <Link
-                      className="block truncate text-xs text-primary hover:underline"
-                      to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
-                      params={{ instanceId: route.instanceId, pluginId: plugin.id }}
-                    >
-                      <T>Manage plugin</T>
-                    </Link>
-                  ) : null}
-                  {note(route) ? (
-                    <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                      {note(route)}
-                    </span>
-                  ) : null}
-                </>
+                plugin ? (
+                  <Link
+                    className="block truncate text-xs text-primary hover:underline"
+                    to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
+                    params={{ instanceId: route.instanceId, pluginId: plugin.id }}
+                  >
+                    <T>Manage plugin</T>
+                  </Link>
+                ) : undefined
               }
+              caption={caption(route)}
               action={
                 <RouteAction
+                  service={service}
                   route={route}
                   provider={provider}
                   open={open}

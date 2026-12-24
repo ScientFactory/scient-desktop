@@ -631,6 +631,10 @@ interface RouteAgent {
 export interface AccountAppRoute extends RouteAgent {
   /** ChatGPT apps reach Codex and Scient Agent; claude.ai connectors reach Claude. */
   readonly family: "chatgpt" | "claude";
+  /** The email of the account it uses, which tells two agents of one kind apart. */
+  readonly account?: string | undefined;
+  /** The agent has it but could not reach it, so it is `connect` again. */
+  readonly failed?: true;
   /**
    * `off`: the agent has it but the person turned it off there. `checking`: the agent's
    * inventory is not read yet, so nothing is claimed.
@@ -846,6 +850,7 @@ function accountServiceRoutesFromInventory(
     const chatgptRoute = (id: string) => ({
       ...base,
       family: "chatgpt" as const,
+      account: chatGptEmail(provider),
       page: chatGptServicePage(service, id),
     });
     /** Connected, or one step from it: connecting the app in ChatGPT. */
@@ -943,7 +948,9 @@ function accountServiceRoutesFromInventory(
     if (provider.driver !== "claudeAgent") return [];
     // claude.ai's connector when it has one, with Anthropic's own page for it.
     if (!service.claude) return fromStore("claude-store", service.stores?.claude);
-    const claude = { ...base, family: "claude" as const, page: service.claude.page };
+    // Each Claude instance signs in to its own claude.ai account.
+    const account = provider.auth.email;
+    const claude = { ...base, family: "claude" as const, account, page: service.claude.page };
     if (provider.accountAppsAvailable !== true)
       return [
         {
@@ -957,14 +964,13 @@ function accountServiceRoutesFromInventory(
     );
     if (listed.some((server) => server.status === "connected"))
       return [{ ...claude, state: "connected" }];
-    // Which claude.ai account to use: each Claude instance signs in to its own.
-    const account = provider.auth.email;
     // Signed in on claude.ai, but Claude Code could not reach it: reconnecting there fixes it.
     if (listed.length > 0 && listed.every((server) => server.status === "failed"))
       return [
         {
           ...claude,
           state: "connect",
+          failed: true,
           reason: resolve(
             msg`${{ service: service.claude.name }} is on claude.ai but failed to connect; reconnect it there`,
           ),

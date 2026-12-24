@@ -69,7 +69,7 @@ Store routes are `add`, `added` or `off`, never `connected`: a plugin's own
 sign-in, if any, happens in chat and is not visible here. A route without an
 inventory yet is `checking`. "Works with" lists the agents that have the service
 (connected or added), with the step each other agent still needs.
-The Discover row's **Connect** (**Manage** once an agent has the service) opens
+The Discover row's **Connect**, the same whether or not an agent has the service, opens
 these routes in a card (`ConnectService.tsx`), the same list as the service's page,
 so the person picks the agent before anything opens or installs. The row, not the
 card, holds the state, so a sign-in finished after the card closed is still noticed.

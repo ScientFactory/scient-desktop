@@ -289,7 +289,12 @@ it("keeps provider sign-in in Providers and app connections in Extensions", asyn
 
 it("lets the person pick the agent from the row's Connect before anything opens", async () => {
   const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
-  const claude = { ...providers[1], displayName: "Claude", accountAppsAvailable: true };
+  const claude = {
+    ...providers[1],
+    displayName: "Claude",
+    accountAppsAvailable: true,
+    auth: { status: "authenticated", email: "me@lab.edu" },
+  };
   const row = (mcpServers: readonly unknown[]) => (
     <Current
       value={[
@@ -308,17 +313,19 @@ it("lets the person pick the agent from the row's Connect before anything opens"
     const card = page.getByRole("dialog", { name: "Gmail" });
     await expect.element(card.getByRole("button", { name: "Connect in ChatGPT" })).toBeVisible();
     expect(open).not.toHaveBeenCalled();
+    // The row names the account, and nothing else, under its action.
+    expect(card.getByText("me@lab.edu", { exact: true }).query()).toBeTruthy();
     await card.getByRole("button", { name: "Connect on claude.ai" }).click();
     await vi.waitFor(() => expect(new URL(tab.location.href).hostname).toBe("claude.ai"));
     expect(open).toHaveBeenCalledOnce();
 
-    // One agent has it: the row stops asking, and the others stay one step away.
+    // One agent has it: the card says so, and the others stay one step away from the same button.
     await screen.rerender(
       row([{ name: "claude.ai Gmail", status: "connected", scope: "claudeai" }]),
     );
     await expect.element(card.getByText("Connected", { exact: true })).toBeVisible();
     await expect.element(card.getByRole("button", { name: "Connect in ChatGPT" })).toBeVisible();
-    expect(screen.container.textContent).toContain("Manage");
+    expect(screen.getByRole("button", { name: "Connect Gmail" }).query()).toBeTruthy();
     expect(card.getByRole("link", { name: "Details for Gmail" }).query()).toBeTruthy();
   } finally {
     open.mockRestore();
@@ -335,9 +342,7 @@ it("still opens the card when Antigravity is the only agent and cannot list plug
     </Current>,
   );
   await screen.getByRole("button", { name: "Connect Gmail" }).click();
-  await expect
-    .element(page.getByRole("dialog").getByText("Update Antigravity to add its plugins"))
-    .toBeVisible();
+  await expect.element(page.getByRole("dialog").getByText("Needs an update")).toBeVisible();
 });
 
 it("adds a plugin to an agent only from the row's card", async () => {
@@ -366,7 +371,7 @@ it("sends an outdated Antigravity to its settings without starting the update", 
     </Current>,
   );
   setupTarget(screen, "agy");
-  expect(screen.container.textContent).toContain("Update Antigravity to add its plugins");
+  expect(screen.container.textContent).toContain("Needs an update");
   await screen.getByRole("link", { name: "Set up Antigravity" }).click();
   expect(act).not.toHaveBeenCalled();
 });

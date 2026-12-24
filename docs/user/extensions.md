@@ -377,8 +377,8 @@ state and action, so one page connects every agent:
   ChatGPT sign-in. Choose **Set up** to sign in through Providers.
 - **Connect on claude.ai** for Claude, when claude.ai has a connector for that
   app. It opens that connector's own page. Where claude.ai names it differently
-  (Outlook, Teams and SharePoint are part of Microsoft 365), the row says the
-  name to look for. An app claude.ai does not have shows no Claude row.
+  (Outlook, Teams and SharePoint are part of Microsoft 365), the button uses
+  that name. An app claude.ai does not have shows no Claude row.
 - **Add to Claude Code** or **Add to Codex** for a service an agent has no
   account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
   Scient Agent, OpenAI's Messages plugin for Codex) and Telegram (Anthropic's
@@ -389,7 +389,8 @@ state and action, so one page connects every agent:
 
 **Connect** on a service's Discover row opens the same list in a small card, so you
 choose the agent before anything opens or installs. Once an agent has the service,
-the button says **Manage**. Return to Scient after a provider page and the rows update. Under the Installed table,
+the same button shows where each agent stands. Under each agent's action is the account it
+uses, so you can tell two Claude agents apart. Return to Scient after a provider page and the rows update. Under the Installed table,
 **Add apps on ChatGPT** and **Add connectors on claude.ai** open each account's
 own page. Scient does not add Google's official MCP servers itself.
 
