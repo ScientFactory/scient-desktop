@@ -14,7 +14,11 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as McpSessionRegistry from "../../../mcp/McpSessionRegistry.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
-import { CONNECTOR_FORWARDED_REQUEST_HEADERS, ConnectorRuntime } from "../ExtensionsServices.ts";
+import {
+  CONNECTOR_FORWARDED_REQUEST_HEADERS,
+  ConnectorRuntime,
+  MCP_PARAM_HEADER,
+} from "../ExtensionsServices.ts";
 import { CONNECTOR_MAX_REQUEST_BYTES } from "./ConnectorOutbound.ts";
 import { connectorUnavailableResponse } from "./ConnectorRuntime.ts";
 import { deriveAccountSessionScope } from "../../accounts/agent/scope.ts";
@@ -138,6 +142,8 @@ const handler = Effect.gen(function* () {
     const value = request.headers[name];
     if (value !== undefined) headers[name] = value;
   }
+  for (const [name, value] of Object.entries(request.headers))
+    if (name.startsWith(MCP_PARAM_HEADER) && value !== undefined) headers[name] = value;
   // A run of a pinned scheduled task: its connector uses only the pinned sign-in. A run whose
   // records can't be read may be one, so it uses none (`UNKNOWN_RUN`).
   const records = yield* threads

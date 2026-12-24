@@ -124,6 +124,8 @@ export const ConnectorRecord = Schema.Struct({
     }),
   ),
   status: ConnectorStatus,
+  /** The service was seen to speak MCP 2026-07-28 (`ConnectorModern.ts`). */
+  modern: Schema.optional(Schema.Boolean),
   enabled: Schema.Boolean,
   /** Credential generation (see `ConnectorSummary.authRevision`); absent in older records. */
   authRevision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),

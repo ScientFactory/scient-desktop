@@ -3388,9 +3388,8 @@ T3's own Settings → Tools servers (#47948) stay supported, and agents reach th
 gateway includes a destination guard, instance binding, and settings re-checks, and starts command
 servers on first use. It lacks Scient's address egress policy, per-agent grants, delivery receipts,
 empty-server fallback, and support for Muse, Pi, and Scient Agent. Pure
-upstream trust helpers may be reused; never instantiate a second token store or OAuth broker. RFC
-9207 `iss` callback validation is a separate follow-up for `ConnectorOAuth` (upstream does not
-check `iss` in callback either).
+upstream trust helpers may be reused; never instantiate a second token store or OAuth broker.
+`ConnectorOAuth` checks the callback's RFC 9207 `iss`, which upstream does not.
 
 ## Agent device access on by default
 

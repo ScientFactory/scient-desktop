@@ -91,13 +91,17 @@ export const CONNECTOR_FORWARDED_REQUEST_HEADERS = [
   "accept",
   "mcp-session-id",
   "mcp-protocol-version",
+  "mcp-method",
+  "mcp-name",
   "last-event-id",
 ] as const;
+/** Headers a tool's own schema asks for (MCP 2026-07-28); forwarded too. */
+export const MCP_PARAM_HEADER = "mcp-param-";
 
 export interface ConnectorForwardRequest {
   readonly connectorId: ConnectorId;
   readonly method: "GET" | "POST" | "DELETE";
-  /** Lower-cased, already filtered to CONNECTOR_FORWARDED_REQUEST_HEADERS. */
+  /** Lower-cased, already filtered to the forwarded headers above. */
   readonly headers: Readonly<Record<string, string>>;
   /** Buffered request body (POST only), bounded by the route. */
   readonly body: Uint8Array | undefined;
@@ -124,6 +128,8 @@ export interface ConnectorSignInCallbackQuery {
   readonly code: string | undefined;
   readonly error: string | undefined;
   readonly errorDescription: string | undefined;
+  /** RFC 9207 `iss`: the authorization server that says it answered. */
+  readonly issuer: string | undefined;
 }
 
 export interface ConnectorSignInCallbackOutcome {

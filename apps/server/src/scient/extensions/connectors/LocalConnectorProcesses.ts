@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 
 import { DuplexProcess } from "../../execution/LocalDuplexProcess.ts";
 import { MAX_BINDINGS } from "./ConnectorSessionBindings.ts";
-import { KNOWN_PROTOCOL_VERSIONS } from "./ConnectorDiscovery.ts";
+import { HANDSHAKE_VERSIONS } from "./ConnectorDiscovery.ts";
 import { type CredentialSet, redactText } from "./ConnectorRedaction.ts";
 import type { LocalLaunchError, ResolvedLocalLaunch } from "./LocalConnectorLaunch.ts";
 
@@ -569,7 +569,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     if (
       !("error" in message) &&
       typeof version === "string" &&
-      (version === asked || KNOWN_PROTOCOL_VERSIONS[version] === true)
+      (version === asked || HANDSHAKE_VERSIONS[version] === true)
     )
       return;
     const detail = (message.error as { message?: unknown } | undefined)?.message;

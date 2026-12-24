@@ -3,16 +3,27 @@
  * answers discovery as a server with no tools that says why (some agents end the whole turn when
  * one server fails to initialize); a hosted connector's tools name their host.
  */
+import {
+  isModernParams,
+  MODERN_ERROR_CODES,
+  MODERN_PROTOCOL_VERSION,
+  offersModern,
+  SERVER_INFO_META,
+} from "./ConnectorModern.ts";
 import { requestIdToken } from "./ConnectorRedaction.ts";
 
-/** The only protocol versions passed back to the agent; anything else is dropped. */
-export const KNOWN_PROTOCOL_VERSIONS: Readonly<Record<string, true>> = {
+/** Versions a session can start with. */
+export const HANDSHAKE_VERSIONS: Readonly<Record<string, true>> = {
   "2024-11-05": true,
   "2025-03-26": true,
   "2025-06-18": true,
   "2025-11-25": true,
 };
 const LATEST_PROTOCOL_VERSION = "2025-11-25";
+
+/** The only protocol versions passed back to the agent; anything else is dropped. */
+export const isKnownProtocolVersion = (version: string) =>
+  version === MODERN_PROTOCOL_VERSION || HANDSHAKE_VERSIONS[version] === true;
 
 /** Who runs a hosted connector, and so sees what passes through it. */
 export const connectorHostOf = (url: string): string | undefined =>
@@ -24,6 +35,8 @@ export interface DiscoveryRequest {
   /** The id exactly as the agent wrote it; undefined for a notification. */
   readonly idToken: string | undefined;
   readonly protocolVersion?: string;
+  /** Speaks MCP 2026-07-28 (`ConnectorModern.ts`). */
+  readonly modern: boolean;
 }
 
 /** The single request or notification in a POST body; undefined for batches and non-JSON. */
@@ -49,6 +62,7 @@ export const discoveryRequestOf = (body: Uint8Array | undefined): DiscoveryReque
   return {
     method: parsed.method,
     idToken: "id" in parsed ? requestIdToken(text) : undefined,
+    modern: isModernParams(params),
     ...(protocolVersion === undefined ? {} : { protocolVersion }),
   };
 };
@@ -61,42 +75,89 @@ const EMPTY_LISTS: Readonly<Record<string, string>> = {
   ping: `{}`,
 };
 
+const SERVER_INFO = { name: "scient-connector-unavailable", version: "1" };
+const NO_TOOLS = "It offers no tools in this chat.";
+const MODERN_UNCACHED = `"resultType":"complete","ttlMs":0,"cacheScope":"private"`;
+
+const discoverResult = (reason: string) =>
+  JSON.stringify({
+    resultType: "complete",
+    ttlMs: 0,
+    cacheScope: "private",
+    supportedVersions: [MODERN_PROTOCOL_VERSION],
+    capabilities: { tools: {} },
+    instructions: `${reason} ${NO_TOOLS}`,
+    _meta: { [SERVER_INFO_META]: SERVER_INFO },
+  });
+
 const initializeResult = (request: DiscoveryRequest, reason: string) =>
   JSON.stringify({
     protocolVersion:
-      request.protocolVersion !== undefined && KNOWN_PROTOCOL_VERSIONS[request.protocolVersion]
+      request.protocolVersion !== undefined && HANDSHAKE_VERSIONS[request.protocolVersion]
         ? request.protocolVersion
         : LATEST_PROTOCOL_VERSION,
     capabilities: { tools: { listChanged: false } },
-    serverInfo: { name: "scient-connector-unavailable", version: "1" },
-    instructions: `${reason} It offers no tools in this chat.`,
+    serverInfo: SERVER_INFO,
+    instructions: `${reason} ${NO_TOOLS}`,
   });
 
-/** The empty server's answer to an initialize or list request; undefined for other methods. */
+/** The empty server's answer to a discovery or list request; undefined for other methods. */
 const emptyServerJson = (
   request: DiscoveryRequest & { readonly idToken: string },
   reason: string,
 ) => {
-  const result =
-    request.method === "initialize"
+  const list = EMPTY_LISTS[request.method];
+  const result = request.modern
+    ? request.method === "server/discover"
+      ? discoverResult(reason)
+      : request.method === "ping"
+        ? undefined // Modern MCP has none.
+        : list?.replace("{", `{${MODERN_UNCACHED},`)
+    : request.method === "initialize"
       ? initializeResult(request, reason)
-      : EMPTY_LISTS[request.method];
+      : list;
   return result === undefined
     ? undefined
     : `{"jsonrpc":"2.0","id":${request.idToken},"result":${result}}`;
 };
 
+const METHOD_NOT_FOUND = -32601;
+/** JSON-RPC server-error code for a connector the agent can no longer use. */
+const LEGACY_UNAVAILABLE = -32001;
+/** The same for a modern request, where MCP reserves -32000 to -32099 for its own meanings. */
+const MODERN_UNAVAILABLE = -31001;
+
+export const errorJson = (
+  idToken: string,
+  error: { readonly code: number; readonly message: string; readonly data?: unknown },
+) => `{"jsonrpc":"2.0","id":${idToken},"error":${JSON.stringify(error)}}`;
+
+/** A Scient JSON-RPC error. `idToken` is the agent's own id text, never a re-serialized number. */
+export const agentErrorJson = (
+  request: { readonly idToken: string; readonly modern: boolean },
+  message: string,
+  code = request.modern ? MODERN_UNAVAILABLE : LEGACY_UNAVAILABLE,
+) => errorJson(request.idToken, { code, message });
+
 /**
  * How an unavailable connector answers a discovery message: 202 for a notification, an empty
- * server for initialize and list calls; undefined for anything else (a tool call stays refused).
+ * server for initialize, discover and list calls; undefined for anything else (a tool call stays
+ * refused). Agents remember what a server speaks from `server/discover`, so only a service known
+ * to be modern claims it: any other says the method is missing, and the agent then initializes.
  */
 export const unavailableDiscoveryAnswer = (
   request: DiscoveryRequest | undefined,
   reason: string,
-): { readonly status: 202 } | { readonly status: 200; readonly json: string } | undefined => {
+  modernService: boolean,
+): { readonly status: 202 } | { readonly status: 200 | 404; readonly json: string } | undefined => {
   if (request === undefined) return undefined;
   const { idToken } = request;
   if (idToken === undefined) return { status: 202 };
+  if (request.modern && request.method === "server/discover" && !modernService)
+    return {
+      status: 404,
+      json: agentErrorJson({ idToken, modern: true }, reason, METHOD_NOT_FOUND),
+    };
   const json = emptyServerJson({ ...request, idToken }, reason);
   return json === undefined ? undefined : { status: 200, json };
 };
@@ -118,16 +179,25 @@ const withHost = (tools: unknown, host: string): unknown =>
     : tools;
 
 /**
- * Finishes each answer to an agent's discovery request (one JSON-RPC document at a time, after
- * redaction): an error to initialize or a list becomes the empty server, and a hosted connector's
- * tools name their host. Other requests and documents pass unchanged.
+ * Finishes each redacted answer to a discovery request: an error becomes the empty server, and a
+ * hosted connector's tools name their host. An error that tells an agent which version the service
+ * speaks passes unchanged.
  */
 export const discoveryFinisher = (
   request: DiscoveryRequest | undefined,
-  options: { readonly displayName: string; readonly host?: string | undefined },
+  options: {
+    readonly displayName: string;
+    readonly host?: string | undefined;
+    /** Whether the service is known to speak MCP 2026-07-28. */
+    readonly modernService: () => boolean;
+    /** The service said it does. */
+    readonly onModern: () => void;
+  },
 ): ((document: string) => string) | undefined => {
   if (request?.idToken === undefined) return undefined;
-  if (request.method !== "initialize" && !(request.method in EMPTY_LISTS)) return undefined;
+  const discover = request.modern && request.method === "server/discover";
+  if (!discover && request.method !== "initialize" && !(request.method in EMPTY_LISTS))
+    return undefined;
   const { idToken } = request;
   return (document) => {
     let parsed: unknown;
@@ -137,8 +207,21 @@ export const discoveryFinisher = (
       return document;
     }
     if (typeof parsed !== "object" || parsed === null || !("id" in parsed)) return document;
+    if (discover) {
+      if ("result" in parsed && offersModern(parsed.result)) options.onModern();
+      return document;
+    }
     if ("error" in parsed && !("result" in parsed)) {
       const error = parsed.error;
+      if (
+        request.modern &&
+        (!options.modernService() ||
+          (typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            MODERN_ERROR_CODES.has(error.code)))
+      )
+        return document;
       const reason =
         typeof error === "object" && error !== null && "message" in error
           ? String(error.message)

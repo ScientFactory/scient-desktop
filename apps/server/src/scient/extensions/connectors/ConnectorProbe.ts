@@ -1,13 +1,21 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Promise-based MCP transport owns a bounded handshake deadline and backoff.
 /**
- * Unauthenticated (or credentialed) MCP `initialize` probe: tells an open server
- * from one that needs OAuth, and reads the `WWW-Authenticate` hints
- * (`resource_metadata`, `scope`) used to start discovery. A session the probe
- * opened is ended with `DELETE`.
+ * Unauthenticated (or credentialed) MCP probe: tells an open server from one that needs OAuth, and
+ * reads the `WWW-Authenticate` hints (`resource_metadata`, `scope`) used to start discovery. It
+ * sends `initialize`, then `server/discover` to a server that does not know it (MCP 2026-07-28
+ * only). A session the probe opened is ended with `DELETE`.
  */
 import { extractWWWAuthenticateParams } from "@modelcontextprotocol/sdk/client/auth.js";
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { LATEST_PROTOCOL_VERSION, type Tool } from "@modelcontextprotocol/sdk/types.js";
 
+import {
+  type ClientMessage,
+  modernParamHeaders,
+  modernRequest,
+  offersModern,
+  SERVER_INFO_META,
+  WRONG_ERA_STATUSES,
+} from "./ConnectorModern.ts";
 import {
   CONNECTOR_CONTROL_TIMEOUT_MS,
   type ConnectorFetch,
@@ -22,6 +30,8 @@ export type ConnectorProbeResult =
       readonly type: "open";
       readonly serverName: string | undefined;
       readonly serverVersion: string | undefined;
+      /** Set when it speaks only MCP 2026-07-28. */
+      readonly modern?: true;
     }
   | {
       readonly type: "auth-required";
@@ -40,10 +50,20 @@ interface JsonRpcInitializeResponse {
   readonly id?: unknown;
   readonly result?: {
     readonly protocolVersion?: unknown;
-    readonly serverInfo?: { readonly name?: unknown; readonly version?: unknown };
+    readonly serverInfo?: ServerInfo;
   };
   readonly error?: unknown;
 }
+
+interface ServerInfo {
+  readonly name?: unknown;
+  readonly version?: unknown;
+}
+
+const serverInfoOf = (info: ServerInfo | undefined) => ({
+  serverName: typeof info?.name === "string" ? info.name : undefined,
+  serverVersion: typeof info?.version === "string" ? info.version : undefined,
+});
 
 /** A JSON object, or `undefined` when the data is not one. */
 const parseObject = (data: string): object | undefined => {
@@ -144,8 +164,96 @@ const readReply = async (
   return message !== undefined && isProbeResponse(message) ? message : undefined;
 };
 
+/** The answer of a server that speaks MCP 2026-07-28; undefined for any other. */
+const discoverModern = async (
+  fetch: ConnectorFetch,
+  url: string | URL,
+  signal: AbortSignal,
+  headers?: Readonly<Record<string, string>>,
+) => {
+  const request = modernRequest({ id: PROBE_REQUEST_ID, method: "server/discover" });
+  const response = await fetch(url, {
+    signal,
+    method: "POST",
+    headers: { ...headers, ...request.headers },
+    body: request.body,
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const result: unknown = (await readReply(response, signal))?.result;
+  return offersModern(result) ? result : undefined;
+};
+
+const modernServerInfo = (result: Readonly<Record<string, unknown>>) =>
+  serverInfoOf(
+    (result._meta as Readonly<Record<string, ServerInfo | undefined>> | undefined)?.[
+      SERVER_INFO_META
+    ],
+  );
+
 /**
- * One MCP `initialize`. `timeoutMs` bounds all of it (connecting, 429/503 waits, reading the
+ * A fetch for the MCP SDK's client, which speaks only the versions that start with `initialize`:
+ * for a server that speaks only MCP 2026-07-28 it translates each message. `modern` says the
+ * server was already seen to speak it.
+ */
+export const makeDualEraFetch = (
+  send: ConnectorFetch,
+  options: { readonly modern: boolean; readonly onModern: () => void },
+) => {
+  let modern = false;
+  let tools: ReadonlyArray<Tool> = [];
+  const json = (value: unknown) =>
+    new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+  const fetch: ConnectorFetch = async (url, init) => {
+    const message =
+      init?.method === "POST" && typeof init.body === "string"
+        ? (JSON.parse(init.body) as ClientMessage)
+        : undefined;
+    if (message?.method === "initialize") {
+      const first = options.modern ? undefined : await send(url, init);
+      if (first !== undefined && !WRONG_ERA_STATUSES.has(first.status)) return first;
+      const signal = init?.signal ?? new AbortController().signal;
+      const discovered = await discoverModern(send, url, signal);
+      if (discovered === undefined) return first ?? (await send(url, init));
+      await first?.body?.cancel().catch(() => undefined);
+      modern = true;
+      options.onModern();
+      const info = modernServerInfo(discovered);
+      return json({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: {
+          protocolVersion: LATEST_PROTOCOL_VERSION,
+          capabilities: discovered.capabilities ?? {},
+          serverInfo: { name: info.serverName ?? "", version: info.serverVersion ?? "" },
+        },
+      });
+    }
+    if (!modern) return await send(url, init);
+    if (message === undefined) return new Response(null, { status: 405 });
+    if (message.id === undefined) return new Response(null, { status: 202 });
+    const called =
+      message.method === "tools/call"
+        ? tools.find((tool) => tool.name === message.params?.name)
+        : undefined;
+    return await send(url, {
+      ...init,
+      ...modernRequest(message, modernParamHeaders(called, message.params?.arguments)),
+    });
+  };
+  return {
+    fetch,
+    /** The listed tools, whose schemas say which arguments go in headers too. */
+    listed: (next: ReadonlyArray<Tool>) => {
+      tools = next;
+    },
+  };
+};
+
+/**
+ * One MCP handshake. `timeoutMs` bounds all of it (connecting, 429/503 waits, reading the
  * reply), and `signal` ends it early when the caller stops waiting.
  */
 export const probeConnector = async (input: {
@@ -215,8 +323,19 @@ export const probeConnector = async (input: {
     const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
     return { type: "auth-required", resourceMetadataUrl, scope };
   }
+  /** Asked only of a server that answered `initialize` but not as a handshake. */
+  const modernProbe = async (): Promise<ConnectorProbeResult | undefined> => {
+    const found = await discoverModern(input.fetch, input.url, signal, input.headers).catch(
+      () => undefined,
+    );
+    return found === undefined
+      ? undefined
+      : { type: "open", ...modernServerInfo(found), modern: true };
+  };
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
+    const modern = WRONG_ERA_STATUSES.has(response.status) ? await modernProbe() : undefined;
+    if (modern !== undefined) return modern;
     return {
       type: "not-an-mcp-server",
       message: `The server answered the MCP handshake with HTTP ${response.status}.`,
@@ -245,17 +364,16 @@ export const probeConnector = async (input: {
   if (reply === undefined && deadline.aborted) return notAnsweredIn(timeoutMs);
   const result = reply?.read?.result;
   if (result === undefined || typeof result.protocolVersion !== "string") {
-    return {
-      type: "not-an-mcp-server",
-      message: "The address did not answer like an MCP server.",
-    };
+    // It answered MCP, with an error: it may not know `initialize`.
+    const modern = reply?.read === undefined ? undefined : await modernProbe();
+    return (
+      modern ?? {
+        type: "not-an-mcp-server",
+        message: "The address did not answer like an MCP server.",
+      }
+    );
   }
-  return {
-    type: "open",
-    serverName: typeof result.serverInfo?.name === "string" ? result.serverInfo.name : undefined,
-    serverVersion:
-      typeof result.serverInfo?.version === "string" ? result.serverInfo.version : undefined,
-  };
+  return { type: "open", ...serverInfoOf(result.serverInfo) };
 };
 
 export function connectorRetryDelay(

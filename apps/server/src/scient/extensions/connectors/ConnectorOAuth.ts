@@ -299,7 +299,11 @@ export interface ClaimedSignIn {
   readonly pending: PendingSignIn;
 }
 
-const clientMetadataFor = (redirectUri: string): OAuthClientMetadata => ({
+const clientMetadataFor = (
+  redirectUri: string,
+): OAuthClientMetadata & { application_type: string } => ({
+  // Servers may refuse a loopback address from a web app, which is what they assume otherwise.
+  application_type: redirectUri.startsWith("http:") ? "native" : "web",
   client_name: "Scient",
   redirect_uris: [redirectUri],
   grant_types: ["authorization_code", "refresh_token"],
@@ -309,6 +313,22 @@ const clientMetadataFor = (redirectUri: string): OAuthClientMetadata => ({
 
 const issuerOf = (state: OAuthDiscoveryState) =>
   state.authorizationServerMetadata?.issuer ?? state.authorizationServerUrl;
+
+/**
+ * RFC 9207: whether a callback's `iss` is the server this sign-in was sent to. One is required
+ * only from a server whose metadata promises it.
+ */
+export const isExpectedIssuer = (
+  { pending }: ClaimedSignIn,
+  issuer: string | undefined,
+): boolean => {
+  const metadata: Readonly<Record<string, unknown>> | undefined =
+    pending.discovery.authorizationServerMetadata;
+  if (metadata === undefined) return true;
+  if (issuer === undefined) return metadata.authorization_response_iss_parameter_supported !== true;
+  // Some servers write their own name with and without the last slash.
+  return issuer.replace(/\/$/u, "") === pending.issuer.replace(/\/$/u, "");
+};
 
 export class ConnectorOAuthFlows {
   private readonly pending = new Map<string, PendingSignIn>();
