@@ -17,6 +17,8 @@ const FOCUSED_TEXT_BUDGET = 2_000;
 const MAX_TABLE_ROWS = 18;
 /** The most lines a group may have to come with a match inside it. */
 const MAX_GROUP_LINES = 8;
+const MAX_WHOLE_LINE_CHARS = 800;
+const EXCERPT_CHARS = 560;
 
 const RECORD = /^(?:row|article|listitem)$/;
 const TABLE = /^(?:table|grid|treegrid)$/;
@@ -26,6 +28,9 @@ const CONTROL =
   /^(?:button|link|textbox|combobox|listbox|checkbox|radio|switch|slider|spinbutton|searchbox|menuitem|tab)$/;
 /** What a snapshot adds to a line, which is not the page's own text. */
 const GENERATED = /\[(?:ref=[\w-]+|box=-?\d+,-?\d+,\d+,\d+)\]/g;
+
+/** A tree line's role, name and state, with its ref: what an agent needs to use it. */
+const BEFORE_VALUE = /^\s*- '?\w+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*/;
 
 /** A line's size in the reply's JSON, where its quotes stand for the escaped line break. */
 const lineBytes = (line: string) => Buffer.byteLength(JSON.stringify(line));
@@ -42,12 +47,26 @@ export const treeBudget = (page: {
   lineBytes(page.title.slice(0, REPLY_NAME_CHARS)) -
   lineBytes(page.visibleText.slice(0, REPLY_TEXT_CHARS));
 
-/** Shortens a long line around a match, keeping the role at its start and the ref at its end. */
-const excerpt = (line: string, match: number) => {
-  if (line.length <= 800) return line;
-  const start = Math.max(80, Math.min(match - 160, line.length - 680));
-  const cut = start > 80 ? "…" : "";
-  return `${line.slice(0, 80)}${cut}${line.slice(start, start + 560)}…${line.slice(-120)}`;
+/** Shortens a long line around a match. A tree line keeps all that comes before its value. */
+const excerpt = (line: string, match: number, size = EXCERPT_CHARS) => {
+  if (line.length <= MAX_WHOLE_LINE_CHARS) return line;
+  const head = BEFORE_VALUE.exec(line)?.[0] ?? line.slice(0, 80);
+  const start = Math.max(head.length, Math.min(match - 160, line.length - size));
+  const value = line.slice(start, start + size).toWellFormed();
+  return `${head}${start > head.length ? "…" : ""}${value}${start + size < line.length ? "…" : ""}`;
+};
+
+/** Shortens a long line to `bytes`, or as near as an excerpt comes. */
+const shorten = (line: string, bytes: number) => {
+  if (line.length <= MAX_WHOLE_LINE_CHARS) return line;
+  if (line.length <= bytes && lineBytes(line) <= bytes) return line;
+  let size = Math.max(EXCERPT_CHARS, Math.floor(bytes));
+  let short = excerpt(line, 0, size);
+  while (size > EXCERPT_CHARS && lineBytes(short) > bytes) {
+    size = Math.max(EXCERPT_CHARS, Math.floor(size * 0.8));
+    short = excerpt(line, 0, size);
+  }
+  return short;
 };
 
 interface Node {
@@ -118,7 +137,8 @@ const parse = (tree: string, needle?: string) => {
 
 /** Picks lines within a budget. A picked line brings its ancestors, each paid for once. */
 class Selection {
-  private readonly picked = new Set<Node>();
+  /** The picked nodes, each with its line as shown. */
+  private readonly picked = new Map<Node, string>();
   private readonly nodes: ReadonlyArray<Node>;
   private readonly budget: number;
   /** The size of every line before each one, so a subtree's size is a subtraction. */
@@ -146,13 +166,18 @@ class Selection {
     return this.nodes.length - this.picked.size;
   }
 
-  /** Adds the lines from `node` up to `end` if they all fit and leave `reserve`. */
+  /**
+   * Adds the lines from `node` up to `end` if they all fit and leave `reserve`. A long value, such
+   * as a text field's, is shortened to half the room so the field and what is around it still show.
+   */
   add(node: Node, { end = node.index + 1, reserve = 0 } = {}) {
     const lines = this.nodes.slice(node.index, end).filter((line) => !this.picked.has(line));
     for (let at = node.parent; at && !this.picked.has(at); at = at.parent) lines.push(at);
-    const cost = lines.reduce((sum, { line }) => sum + lineBytes(line), 0);
-    if (cost > this.left - reserve) return false;
-    for (const line of lines) this.picked.add(line);
+    const room = this.left - reserve;
+    const shown = lines.map((line) => [line, shorten(line.line, room / 2)] as const);
+    const cost = shown.reduce((sum, [, line]) => sum + lineBytes(line), 0);
+    if (cost > room) return false;
+    for (const [line, text] of shown) this.picked.set(line, text);
     this.left -= cost;
     return true;
   }
@@ -195,7 +220,7 @@ class Selection {
   }
 
   render() {
-    return this.nodes.filter((node) => this.picked.has(node)).map((node) => node.line);
+    return this.nodes.flatMap((node) => this.picked.get(node) ?? []);
   }
 }
 

@@ -95,6 +95,33 @@ it("shows the controls beside a focused select with more options than fit", () =
   expect(result).toContain('option "Institution 99"');
 });
 
+// regression: a field holding more than fits was left out, focus and all.
+it.each([
+  ["focused", "[active] ", "a".repeat(20_000)],
+  ["unfocused", "", "漢".repeat(7_000)],
+  ["just small enough to fit", "[active] ", "a".repeat(15_500)],
+])(
+  "shortens a %s field's long text, keeping its ref and the controls beside it",
+  (_, state, text) => {
+    const label = "The abstract as it should appear in the programme, without references";
+    const field = `textbox "${label}" ${state}[ref=e2]`;
+    const tree = [
+      ...Array.from({ length: 20 }, (_, i) => `- link "Tab ${i}" [ref=f${i}] [box=${i * 9},0,9,9]`),
+      `- ${field} [box=0,40,500,300]: ${text}`,
+      '- button "Save" [ref=e3] [box=0,350,50,20]',
+      filler(100),
+    ].join("\n");
+    const result = selectSnapshotTree(tree, screen, 17_000);
+    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(17_000);
+    for (const shown of [field, text.slice(0, 1_000), 'link "Tab 0"', 'link "Tab 19"', '"Save"'])
+      expect(result).toContain(shown);
+    // A match deep in the text keeps the field's ref too.
+    const found = focusSnapshot(tree.replace(text, `${text} needle ${text}`), "", "needle");
+    expect(found.accessibilityTree).toContain(field);
+    expect(found.accessibilityTree).toContain("needle");
+  },
+);
+
 it("finds one record by its text, never by a ref or position", () => {
   const cards = Array.from(
     { length: 500 },
