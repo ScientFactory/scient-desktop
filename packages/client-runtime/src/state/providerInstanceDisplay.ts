@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { graphemeCutIndex } from "@t3tools/shared/String";
+import { hasUsableModel } from "@t3tools/shared/model"; // SCIENT-FORK
 
 function humanizeSlug(slug: string): string {
   return slug
@@ -226,7 +227,8 @@ export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): 
 export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapshot): boolean {
   if (isProviderSnapshotHealthy(snapshot)) return true;
   if (snapshot.subProviders !== undefined) return false;
-  if (snapshot.modelsRetained === true) return true;
+  // SCIENT-FORK: an older server also marks a list with nothing usable left as retained.
+  if (snapshot.modelsRetained === true) return hasUsableModel(snapshot.models);
   // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
     snapshot.status === "warning" &&

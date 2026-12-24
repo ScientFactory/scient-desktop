@@ -24,7 +24,6 @@ import { customModelSettingsSource, ScientServerSettings } from "../../scientSer
 import { ProviderConnectionActionError } from "../../scient/providerLifecycle/ProviderConnectionActions.ts";
 import {
   makeScientAgentConnectionActions,
-  isOfferedScientAgentAccount,
   readScientAgentAccounts,
 } from "../../scient/providerLifecycle/ScientAgentConnectionActions.ts";
 import { makeScientAgentManagedRuntimeResolution } from "../../scient/providerLifecycle/ScientAgentManagedRuntimeActions.ts";
@@ -251,11 +250,7 @@ export const ScientAgentDriver: ScientProviderDriver<
     ): ServerProvider => {
       const { accounts, checkFailure, ...draft } = snapshot;
       return {
-        // The models of an account Scient does not offer, which Scient Agent may still report.
-        ...stampIdentity({
-          ...draft,
-          models: draft.models.filter((model) => isOfferedScientAgentAccount(model.slug)),
-        }),
+        ...stampIdentity(draft),
         usesClaudePlugins: supportsScientClaudePlugins(draft.version),
         usesCodexPlugins: capabilities.codexPlugins,
         usesCodexRemotePlugins: capabilities.codexRemotePlugins,

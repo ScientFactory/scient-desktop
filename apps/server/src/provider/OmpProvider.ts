@@ -15,6 +15,7 @@ import {
 } from "effect-omp-rpc/errors";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { hasUsableModel } from "@t3tools/shared/model";
 import type {
   ProviderConnectionAccount,
   ProviderStatusCheckFailure,
@@ -323,6 +324,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     };
   }
   const models = discovery.value.models.flatMap((model) => {
+    if (target.offersModel?.(model) === false) return [];
     const mapped = ompModelToServerModel(
       model,
       undefined,
@@ -332,7 +334,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     const unavailableReason = target.unavailableModelReason?.(model);
     return [unavailableReason === undefined ? mapped : { ...mapped, unavailableReason }];
   });
-  const hasUsableModel = models.some((model) => model.unavailableReason === undefined);
+  const usable = hasUsableModel(models);
   const provider = buildServerProvider({
     presentation: presentation(target),
     enabled: true,
@@ -348,13 +350,11 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     probe: {
       installed: true,
       version: discovery.value.version,
-      status: hasUsableModel ? "ready" : "warning",
+      status: usable ? "ready" : "warning",
       auth: { status: "unknown", required: false },
       // Whether the product exited or answered with an empty list, the next
       // step is the same.
-      ...(hasUsableModel
-        ? {}
-        : { message: `${target.name} has no models yet. ${target.noModelsHint}` }),
+      ...(usable ? {} : { message: `${target.name} has no models yet. ${target.noModelsHint}` }),
     },
   });
   return {
