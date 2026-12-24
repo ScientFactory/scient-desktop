@@ -98,6 +98,7 @@ export const LocalLaunchRecord = Schema.Struct({
   signIn: Schema.optional(TrimmedNonEmptyString),
   /** Signing in again needed the person; cleared by their next sign-in. */
   signInNeedsUser: Schema.optional(Schema.Boolean),
+  startWithEveryChat: Schema.optional(Schema.Boolean),
 });
 export type LocalLaunchRecord = typeof LocalLaunchRecord.Type;
 
@@ -118,7 +119,7 @@ export const ConnectorRecord = Schema.Struct({
   auth: ConnectorAuthRecord,
   status: ConnectorStatus,
   enabled: Schema.Boolean,
-  /** Credential generation (see `ConnectorSummary.authRevision`); absent in older records. */
+  /** Credential or local discovery generation (see `ConnectorSummary.authRevision`); absent in older records. */
   authRevision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   /** Projects whose sessions receive this connector; an empty list means none. */
   availability: GrantScope,

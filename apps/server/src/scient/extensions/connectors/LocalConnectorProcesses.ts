@@ -15,6 +15,12 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { DuplexProcess } from "../../execution/LocalDuplexProcess.ts";
+import {
+  catalogDigest,
+  makeLocalCatalogs,
+  toolsOnly,
+  type CatalogEntry,
+} from "./LocalConnectorCatalogs.ts";
 import { MAX_BINDINGS } from "./ConnectorSessionBindings.ts";
 import { KNOWN_PROTOCOL_VERSIONS } from "./ConnectorDiscovery.ts";
 import { type CredentialSet, redactText } from "./ConnectorRedaction.ts";
@@ -62,6 +68,7 @@ export interface LocalConnectorIdentity {
   readonly displayName: string;
   readonly projectId?: string | undefined;
   readonly providerInstanceId?: string | undefined;
+  readonly test?: boolean;
 }
 
 export interface LocalExchange {
@@ -74,6 +81,8 @@ export interface LocalExchange {
 
 export interface LocalStart {
   readonly launch: ResolvedLocalLaunch;
+  readonly catalogInputs?: readonly unknown[];
+  readonly startWithEveryChat?: boolean;
   readonly keysCurrent?: Effect.Effect<boolean>;
   /** Only the temporary setup stub shown during a manual sign-in. */
   readonly waitingForSignIn?: boolean;
@@ -111,6 +120,7 @@ export interface LocalSignInHandler {
 }
 
 export type LocalConnectorEvent =
+  | { readonly type: "tools-changed"; readonly connectorId: string }
   | { readonly type: "started"; readonly connectorId: string }
   /** The program answered its first request. */
   | { readonly type: "ready"; readonly connectorId: string }
@@ -133,7 +143,7 @@ interface PostChannel extends Channel {
 
 type StartFailure = { readonly message: string };
 
-/** Only the handshake survives a process stop. No credentials, tool lists or calls are retained. */
+/** A remembered list only serves discovery before the first real start. */
 interface AgentSession {
   readonly id: string;
   readonly identity: LocalConnectorIdentity;
@@ -141,7 +151,10 @@ interface AgentSession {
   readonly lateTools: boolean;
   initializedNote?: JsonMessage;
   get: Channel | undefined;
-  opening: Deferred.Deferred<Session, StartFailure> | undefined;
+  opening: Deferred.Deferred<Session | undefined, StartFailure> | undefined;
+  discovery?: { entry: CatalogEntry; keysCurrent: LocalStart["keysCurrent"] };
+  listDigest?: string;
+  changed?: boolean;
   notice?: string;
 }
 
@@ -156,6 +169,11 @@ interface Session {
   keysCurrent: LocalStart["keysCurrent"];
   credentials: CredentialSet;
   live: (() => CredentialSet) | undefined;
+  entry: CatalogEntry | undefined;
+  handshake?: JsonMessage;
+  eager: boolean;
+  listing?: JsonMessage;
+  refreshId?: string;
   readonly posts: Set<PostChannel>;
   readonly backlog: string[];
   lastActivity: number;
@@ -354,6 +372,8 @@ const channelStream = (
 };
 
 export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(function* (options: {
+  readonly stateDir?: string;
+  readonly secretsDir?: string | undefined;
   readonly onEvent: (event: LocalConnectorEvent) => Effect.Effect<void>;
   /** How long other running calls may finish before a new sign-in swaps the process. */
   readonly inFlightGraceMs?: number;
@@ -363,6 +383,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   readonly discoveryAnswerMs?: number;
 }) {
   const duplex = yield* DuplexProcess;
+  const catalogs = options.stateDir
+    ? makeLocalCatalogs(options.stateDir, options.secretsDir ?? options.stateDir)
+    : undefined;
   const startupMs = options.startupMs ?? STARTUP_MS;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const discoveryAnswerMs = options.discoveryAnswerMs ?? DISCOVERY_ANSWER_MS;
@@ -478,6 +501,122 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     return false;
   };
 
+  const announce = (agent: AgentSession) => {
+    if (!agent.lateTools) return;
+    const session = copies.get(agent.id);
+    if (session) deliver(session, TOOLS_CHANGED, undefined);
+    else if (agent.get) agent.get.write(toJson(TOOLS_CHANGED));
+    else agent.changed = true;
+  };
+
+  const invalidate = Effect.fn("LocalConnectorHost.invalidate")(function* (
+    connectorId: string,
+    keep?: string,
+  ) {
+    if (!catalogs || connectorId.startsWith("check_")) return;
+    yield* catalogs.clear(connectorId, keep);
+    for (const agent of agents.values()) {
+      if (
+        agent.identity.connectorId === connectorId &&
+        agent.discovery &&
+        !agent.discovery.entry.current()
+      ) {
+        delete agent.discovery;
+        announce(agent);
+      }
+    }
+  });
+
+  const changed = Effect.fn("LocalConnectorHost.changed")(function* (
+    agent: AgentSession,
+    keep?: string,
+  ) {
+    const { connectorId } = agent.identity;
+    if (agent.identity.test || connectorId.startsWith("check_")) return;
+    // The program can have been remembered for several MCP capability shapes.
+    yield* invalidate(connectorId, keep);
+    for (const other of agents.values()) {
+      if (other !== agent && other.identity.connectorId === connectorId && copies.has(other.id)) {
+        announce(other);
+      }
+    }
+    yield* options.onEvent({ type: "tools-changed", connectorId });
+  });
+
+  const catalogFor = Effect.fn("LocalConnectorHost.catalogFor")(function* (
+    agent: AgentSession,
+    prepared: LocalStart,
+  ) {
+    const { connectorId } = agent.identity;
+    if (!catalogs || agent.identity.test || connectorId.startsWith("check_")) return;
+    if (prepared.setupAnswerer) {
+      yield* invalidate(connectorId);
+      return;
+    }
+    const entry = yield* catalogs.open(connectorId, agent.initialize, prepared);
+    if (entry?.invalidated) yield* changed(agent, entry.file);
+    return entry;
+  });
+
+  // Only real replies on stdout can teach discovery. A notification fences an older list
+  // still in flight. Internal refreshes never become replies to an agent's POST.
+  const observe = Effect.fn("LocalConnectorHost.observe")(function* (
+    session: Session,
+    message: JsonMessage,
+  ) {
+    if (isRequest(message)) {
+      session.eager = true;
+      if (session.entry?.saved) yield* changed(session.agent);
+      else if (session.entry) yield* session.entry.forget;
+      session.entry = undefined;
+    }
+    if (message.method === TOOLS_CHANGED.method) {
+      delete session.listing;
+      session.lateList = undefined;
+      delete session.agent.listDigest;
+      yield* changed(session.agent);
+    }
+    if (!isResponse(message)) return false;
+    const key = idKey(message.id);
+    const request = session.inFlight.get(key);
+    if (request?.method === "initialize" || session.internal.has(key)) {
+      if (startError(session, message) === undefined && isMessage(message.result))
+        session.handshake = message.result;
+      if (!toolsOnly(session.handshake)) {
+        session.eager = true;
+        if (session.entry?.saved && session.handshake) yield* changed(session.agent);
+        else if (session.entry) yield* session.entry.forget;
+        session.entry = undefined;
+      }
+      return false;
+    }
+    const refresh = message.id === session.refreshId && session.refreshId !== undefined;
+    if (refresh) delete session.refreshId;
+    const listing = session.listing;
+    if (!listing || listing.id !== message.id) return refresh;
+    delete session.listing;
+    if (isMessage(listing.params) && "cursor" in listing.params) return refresh;
+    const list = "error" in message || !isMessage(message.result) ? undefined : message.result;
+    const previous = session.agent.listDigest;
+    if (
+      refresh &&
+      previous === undefined &&
+      list &&
+      Array.isArray(list.tools) &&
+      !("nextCursor" in list)
+    )
+      session.lateList = { jsonrpc: "2.0", result: list };
+    const digest = catalogDigest([list?.tools, list?.nextCursor !== undefined]);
+    session.agent.listDigest = digest;
+    if (session.entry) yield* session.entry.save(session.handshake, list, credentialsOf(session));
+    if (previous !== undefined && previous !== digest) {
+      yield* changed(session.agent, session.entry?.file);
+      // A client issuing its own list already has the new answer.
+      if (refresh) announce(session.agent);
+    }
+    return refresh;
+  });
+
   /** Owed responses become errors so no agent waits on a program that is gone. */
   const settle = (session: Session, message: string) => {
     for (const post of session.posts) {
@@ -555,6 +694,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const message = session.initialized
       ? `${session.identity.displayName} stopped${reason}.`
       : `${session.identity.displayName} could not start${reason}.`;
+    if (!session.identity.test && !session.agent.opening)
+      yield* invalidate(session.identity.connectorId);
     // Recorded first, so the failure is visible by the time a waiting agent hears of it.
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
     if (session.process === process) yield* stopProcess(session, message);
@@ -586,6 +727,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     process: DuplexProcessHandle,
     message: string,
   ) {
+    if (session.stopping || session.process !== process || session.initialized) return;
+    if (!session.identity.test) yield* invalidate(session.identity.connectorId);
     if (session.stopping || session.process !== process || session.initialized) return;
     yield* options.onEvent({ type: "failed", connectorId: session.identity.connectorId, message });
     if (session.process === process) yield* stopProcess(session, message);
@@ -653,7 +796,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         if (session.stopping || session.process !== process) return;
         const message = messageOf(buffer.slice(0, newline).trim());
         buffer = buffer.slice(newline + 1);
-        const routed = message === undefined ? undefined : route(session, message);
+        const internal = message !== undefined && (yield* observe(session, message));
+        if (session.stopping || session.process !== process) return;
+        const routed = message === undefined || internal ? undefined : route(session, message);
         if (routed?.type === "ready") ready = true;
         else if (routed?.type === "refused")
           yield* failStart(session, process, routed.message).pipe(Effect.forkDetach);
@@ -791,7 +936,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
 
   const startProcess = Effect.fn("LocalConnectorHost.startProcess")(function* (
     agent: AgentSession,
-    opening: Deferred.Deferred<Session, StartFailure>,
+    opening: Deferred.Deferred<Session | undefined, StartFailure>,
+    entry: CatalogEntry | undefined,
     prepared: LocalStart,
     initial: boolean,
     start: Effect.Effect<LocalStart, LocalLaunchError>,
@@ -820,6 +966,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       keysCurrent: prepared.keysCurrent,
       credentials: prepared.credentials,
       live: prepared.liveCredentials,
+      entry,
+      eager: prepared.startWithEveryChat === true,
       posts: new Set(),
       backlog: [],
       lastActivity: now(),
@@ -860,6 +1008,15 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       discard: true,
     });
 
+  // Some clients (OpenCode) negotiate capabilities in a separate session that never
+  // sends tools/list. Learn from the real program there too, after initialized.
+  const refreshList = (session: Session) => {
+    if (!session.handshake || session.listing || session.refreshId) return Effect.void;
+    session.refreshId = `scient-list-${++sequence}`;
+    session.listing = { jsonrpc: "2.0", id: session.refreshId, method: "tools/list" };
+    return writeTo(session.process, [session.listing]).pipe(Effect.ignore);
+  };
+
   /** Agent messages: requests are remembered until answered; while signing in they wait. */
   const write = Effect.fn("LocalConnectorHost.write")((
     session: Session,
@@ -876,6 +1033,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       );
     for (const message of messages) {
       if (isRequest(message)) session.inFlight.set(idKey(message.id), message);
+      if (message.method === "tools/list") session.listing = message;
       if (message.method === "notifications/initialized") session.agent.initializedNote = message;
     }
     if (session.starting !== undefined) {
@@ -910,7 +1068,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         Effect.onInterrupt(() => stopProcess(session, "The connector restart was interrupted.")),
       );
     }
-    return writeTo(session.process, messages);
+    const sent = writeTo(session.process, messages);
+    return session.entry &&
+      !session.eager &&
+      messages.some((message) => message.method === "notifications/initialized")
+      ? sent.pipe(Effect.andThen(() => refreshList(session)))
+      : sent;
   });
 
   /** Answers every call waiting on the new sign-in with `text` instead. */
@@ -947,6 +1110,14 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         const previous = session.scope;
         session.scope = next.scope;
         session.process = next.process;
+        if (!session.setupAnswerer)
+          session.agent.notice ??=
+            "The program restarted after signing in again. Its previous in-memory state was lost.";
+        session.entry = undefined;
+        session.eager = prepared.startWithEveryChat === true;
+        delete session.handshake;
+        delete session.listing;
+        delete session.refreshId;
         session.keysCurrent = prepared.keysCurrent;
         session.credentials = prepared.credentials;
         session.live = prepared.liveCredentials;
@@ -960,6 +1131,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         yield* watch(session);
       }),
     );
+    session.entry = yield* catalogFor(session.agent, prepared);
     yield* replay(session, RESTART_HANDSHAKE_MS);
   });
 
@@ -985,6 +1157,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           })),
         );
       session.initialized = true;
+      // Do not wait for a list response to dispatch calls. Some programs never answer it.
+      if (agent.listDigest !== undefined || session.entry) yield* refreshList(session);
       yield* options.onEvent({ type: "ready", connectorId: agent.identity.connectorId });
     },
     (effect, session, limitMs) =>
@@ -1116,11 +1290,12 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     initial: boolean,
     start: Effect.Effect<LocalStart, LocalLaunchError>,
     signIn: LocalSignInHandler | undefined,
+    single: boolean,
   ) {
     if (agent.opening) return yield* Deferred.await(agent.opening);
     const running = copies.get(agent.id);
     if (running) return running;
-    const opening = Deferred.makeUnsafe<Session, StartFailure>();
+    const opening = Deferred.makeUnsafe<Session | undefined, StartFailure>();
     agent.opening = opening;
     const launch = Effect.gen(function* () {
       const prepared = yield* start.pipe(
@@ -1130,25 +1305,40 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
             Effect.fail({ message: `${agent.identity.displayName} timed out preparing to start.` }),
         }),
       );
+      const entry = yield* catalogFor(agent, prepared);
+      if (initial && single && entry?.saved && entry.current() && agent.opening === opening) {
+        agent.discovery = { entry, keysCurrent: prepared.keysCurrent };
+        agent.listDigest = catalogDigest([entry.saved.list.tools, false]);
+        return undefined;
+      }
+      delete agent.discovery;
       // Serialize slot admission through registration, never credential reads or the handshake.
-      const session = yield* startProcess(agent, opening, prepared, initial, start, signIn).pipe(
-        Effect.uninterruptible,
-        admission.withPermits(1),
-      );
+      const session = yield* startProcess(
+        agent,
+        opening,
+        entry,
+        prepared,
+        initial,
+        start,
+        signIn,
+      ).pipe(Effect.uninterruptible, admission.withPermits(1));
       if (session.stopping)
         return yield* Effect.fail({
           message: `${agent.identity.displayName} stopped while starting.`,
         });
       if (!initial) {
         yield* replay(session, startupMs);
-        // The agent may still hold the setup answerer's tools, or an older version's.
-        if (agent.lateTools) deliver(session, TOOLS_CHANGED, undefined);
+        if (agent.lateTools && agent.listDigest === undefined)
+          deliver(session, TOOLS_CHANGED, undefined);
       }
       return session;
     });
     yield* launch.pipe(
       Effect.tapError(({ message }) =>
         Effect.gen(function* () {
+          if (agent.opening !== opening) return;
+          if (agent.listDigest !== undefined) yield* changed(agent);
+          else if (!agent.identity.test) yield* invalidate(agent.identity.connectorId);
           if (agent.opening !== opening) return;
           const current = copies.get(agent.id);
           if (current) yield* stopProcess(current, message);
@@ -1215,6 +1405,27 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         return jsonResponse(404, { error: "Session not found." });
       }
       agent = existing;
+      const discovery = agent.discovery;
+      if (discovery && !agent.opening && messages.length === 1 && requests.length === 1) {
+        const request = requests[0]!;
+        const list =
+          request.method === "tools/list" &&
+          !(isMessage(request.params) && "cursor" in request.params);
+        if (
+          (list || request.method === "ping") &&
+          discovery.entry.saved &&
+          (!discovery.keysCurrent || (yield* discovery.keysCurrent)) &&
+          agent.discovery === discovery &&
+          discovery.entry.current()
+        ) {
+          const answer = {
+            jsonrpc: "2.0",
+            id: request.id,
+            result: list ? discovery.entry.saved.list : {},
+          };
+          return jsonResponse(200, Array.isArray(parsed.value) ? [answer] : answer);
+        }
+      }
       if (requests.length === 0 && !copies.has(agent.id)) {
         // Stale replies and cancellations belong to the old process. Remember only the handshake.
         const note = messages.find((message) => message.method === "notifications/initialized");
@@ -1222,7 +1433,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         return new Response(null, { status: 202 });
       }
     }
-    const started = yield* ensureProcess(agent, issued, start, signIn).pipe(
+    const started = yield* ensureProcess(agent, issued, start, signIn, messages.length === 1).pipe(
       Effect.onInterrupt(() =>
         issued ? stopAgent(agent, "Initialization was cancelled.", true) : Effect.void,
       ),
@@ -1236,6 +1447,18 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       return response;
     }
     const owner = started.success;
+    if (!owner && agent.discovery?.entry.saved) {
+      const answer = {
+        jsonrpc: "2.0",
+        id: agent.initialize.id,
+        result: agent.discovery.entry.saved.handshake,
+      };
+      const message = agent.lateTools ? withToolChanges(answer) : answer;
+      return jsonResponse(200, Array.isArray(parsed.value) ? [message] : message, {
+        "mcp-session-id": agent.id,
+      });
+    }
+    if (!owner) return jsonResponse(404, { error: "Session not found." });
     // A restart this request waited for says nothing about how long the program takes to answer.
     const waitingSince = issued ? asked : now();
     if (request.signal.aborted) {
@@ -1392,6 +1615,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         copy.keysCurrent === check
       ) {
         yield* stopProcess(copy, "The connector's key changed in Accounts.");
+        yield* changed(session);
       }
     }
     if (request.method === "POST") return yield* post(identity, request, start, signIn);
@@ -1412,6 +1636,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     channel = opened.channel;
     const current = channel;
     session.get = current;
+    if (session.changed) {
+      current.write(toJson(TOOLS_CHANGED));
+      delete session.changed;
+    }
     for (const waiting of copies.get(session.id)?.backlog.splice(0) ?? []) current.write(waiting);
     request.signal.addEventListener("abort", () => {
       if (session.get === current) session.get = undefined;
@@ -1430,24 +1658,33 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     for (const agent of agents.values()) {
       if (agent.identity.connectorId === connectorId) yield* stopAgent(agent, reason, false);
     }
+    yield* invalidate(connectorId);
+    if (!connectorId.startsWith("check_"))
+      yield* options.onEvent({ type: "tools-changed", connectorId });
   });
 
   const close = Effect.fn("LocalConnectorHost.close")(function* (
     connectorId: string,
     reason: string,
-    matches: (identity: LocalConnectorIdentity) => boolean = () => true,
+    matches?: (identity: LocalConnectorIdentity) => boolean,
   ) {
     for (const agent of agents.values()) {
-      if (agent.identity.connectorId === connectorId && matches(agent.identity))
+      if (agent.identity.connectorId === connectorId && (!matches || matches(agent.identity)))
         yield* stopAgent(agent, reason, true);
     }
+    if (!matches) yield* invalidate(connectorId);
   });
 
   /** Stops processes with no request in flight and no traffic for the idle period. */
   const sweepIdle = Effect.gen(function* () {
     const cutoff = now() - LOCAL_SESSION_IDLE_MS;
     for (const session of copies.values()) {
-      if (session.posts.size === 0 && !session.agent.opening && session.lastActivity < cutoff) {
+      if (
+        !session.eager &&
+        session.posts.size === 0 &&
+        !session.agent.opening &&
+        session.lastActivity < cutoff
+      ) {
         session.agent.notice =
           "Scient restarted this program after 30 minutes of inactivity. Its previous in-memory state was lost.";
         yield* stopProcess(session, `${session.identity.displayName} stopped after being idle.`);

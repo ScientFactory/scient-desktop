@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { processExists } from "../../execution/LocalProcessTestSupport.ts";
+import { makeLocalCatalogs } from "./LocalConnectorCatalogs.ts";
 import { credentialSet } from "./ConnectorRedaction.ts";
 import {
   answeredByHost,
@@ -83,6 +84,54 @@ const scratch = Effect.promise(async () => {
   await NodeFSP.writeFile(NodePath.join(root, "writes"), "");
   return root;
 });
+
+it.live("reuses only matching discovery across hosts and fences late lists after a change", () =>
+  Effect.gen(function* () {
+    const root = yield* scratch;
+    const id = "con_catalog01";
+    const catalogs = makeLocalCatalogs(root, root);
+    const init = { params: { protocolVersion: "2025-11-25", capabilities: {} } };
+    const credentials = credentialSet(["synthetic + sensitive"]);
+    const start = {
+      launch: { executable: process.execPath, args: [], shell: false, cwd: root, environment: {} },
+      catalogInputs: ["manifest-v1"],
+      credentials,
+    };
+    const handshake = {
+      protocolVersion: "2025-11-25",
+      capabilities: { tools: {} },
+      serverInfo: { name: "demo", version: "1" },
+    };
+    const list = { tools: [{ name: "read", inputSchema: { type: "object" } }] };
+    const first = (yield* catalogs.open(id, init, start))!;
+    const slow = (yield* catalogs.open(id, init, start))!;
+    yield* first.save(handshake, list, credentials);
+    yield* slow.save(handshake, { tools: [] }, credentials);
+    const restarted = makeLocalCatalogs(root, root);
+    expect((yield* restarted.open(id, init, start))?.saved).toEqual({ handshake, list });
+    expect(
+      (yield* restarted.open(id, init, {
+        ...start,
+        launch: { ...start.launch, cwd: root + "/project" },
+      }))?.saved,
+    ).toBeUndefined();
+    const pending = (yield* catalogs.open(id, init, start))!;
+    yield* catalogs.clear(id);
+    yield* pending.save(handshake, list, credentials);
+    const fresh = (yield* catalogs.open(id, init, start))!;
+    expect(fresh.saved).toBeUndefined();
+    yield* fresh.save(
+      handshake,
+      { ...list, _meta: { text: encodeURIComponent(credentials.secrets[0]!) } },
+      credentials,
+    );
+    expect((yield* catalogs.open(id, init, start))?.saved).toBeUndefined();
+    yield* fresh.save(handshake, list, credentials);
+    expect(
+      (yield* catalogs.open(id, init, { ...start, credentials: credentialSet(["other"]) }))?.saved,
+    ).toBeUndefined();
+  }),
+);
 
 /** A request the agent never cancels. */
 const openSignal = () => new AbortController().signal;

@@ -20,6 +20,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 const state = vi.hoisted(() => ({
+  update: vi.fn(),
   add: vi.fn(),
   importable: vi.fn(),
   inspect: vi.fn(),
@@ -151,13 +152,16 @@ vi.mock("../../state/use-atom-command", () => ({
                           ? state.githubSignIn.start
                           : typeof command === "object" && command.name === "github-wait"
                             ? state.githubSignIn.wait
-                            : state.githubSignIn.cancel,
+                            : command === "update"
+                              ? state.update
+                              : state.githubSignIn.cancel,
 }));
 vi.mock("../accounts/useAccountBrowser", () => ({ useAccountBrowser: () => state.openInBrowser }));
 vi.mock("../../components/ui/toast", () => ({ toastManager: { add: state.toast } }));
 vi.mock("../../components/chat/providerIconUtils", () => ({ AVAILABLE_PROVIDER_OPTIONS: [] }));
 
 import { accountsState } from "../accounts/accountsState";
+import { LocalSetupDialog } from "./LocalSetupFields";
 import { AddConnectorDialog } from "./AddConnectorDialog";
 import { AddLocalConnectorDialog } from "./AddLocalConnectorDialog";
 
@@ -696,5 +700,40 @@ describe("AddConnectorDialog accounts and projects", () => {
     await press("Later");
     expect(state.onOpenChange).toHaveBeenCalledWith(false);
     expect(state.onAdded).toHaveBeenCalledExactlyOnceWith(work);
+  });
+});
+
+it("chooses when a local connector starts", async () => {
+  state.update.mockResolvedValueOnce({ _tag: "Success" });
+  await using _screen = await renderScreen(
+    <LocalSetupDialog
+      connector={{
+        ...connector,
+        displayName: "Notebook watcher",
+        local: {
+          kind: "bundle",
+          directory: "/tmp/test",
+          owned: true,
+          running: 0,
+          canUndo: false,
+          missing: [],
+          setup: [],
+        },
+      }}
+      environmentId={environmentId}
+      onClose={() => {}}
+    />,
+  );
+  await expect.element(page.getByRole("button", { name: "Save" })).toBeVisible();
+  const toggle = page.getByRole("switch", { name: "Start with every chat" });
+  await expect.element(toggle).not.toBeChecked();
+  await toggle.click();
+  await page.getByRole("button", { name: "Save" }).click();
+  expect(state.update).toHaveBeenCalledWith({
+    environmentId,
+    input: {
+      connectorId: connector.connectorId,
+      localSetup: { startWithEveryChat: true, settings: {}, keys: {} },
+    },
   });
 });
