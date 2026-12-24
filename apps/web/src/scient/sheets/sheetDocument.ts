@@ -52,6 +52,8 @@ export type SheetMessage =
   | {
       readonly kind: "unplaced";
       readonly cells: readonly string[];
+      /** What changed in the file and is in the way, as far as it comes down to single cells. */
+      readonly changed: readonly string[];
       readonly refused?: Refusal | undefined;
     }
   | {
@@ -230,8 +232,9 @@ export class SheetDocument {
       const { carried, layout, ...can } = await engine.call("carry", kept, { signal });
       const [refused] = carried.refused;
       if (!carried.ok) {
-        const { cells } = carried;
-        this.update({ mode: "editing", message: { kind: "unplaced", cells, refused } });
+        const { cells, changed } = carried;
+        const message = { kind: "unplaced", cells, changed, refused } as const;
+        this.update({ mode: "editing", message });
         return value;
       }
       this.undecided = undefined;

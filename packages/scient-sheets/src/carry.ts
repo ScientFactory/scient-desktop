@@ -1,5 +1,6 @@
 import { general, type NumberFormat, sameFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
+import { Headings, sameName } from "./headings.ts";
 import { type CellPoint, cellName } from "./refs.ts";
 import { replay, standing } from "./replay.ts";
 import { pointKey } from "./results.ts";
@@ -27,7 +28,12 @@ export type Carried = {
       readonly clashes: readonly string[];
     }
   /** Nothing was written: these cells have no sure place in the changed file, or it does not take them. */
-  | { readonly ok: false; readonly cells: readonly string[] }
+  | {
+      readonly ok: false;
+      readonly cells: readonly string[];
+      /** Cells of the changed file that are in the way, as far as it comes down to single ones. */
+      readonly changed: readonly string[];
+    }
 );
 
 interface Edit {
@@ -62,11 +68,12 @@ export function carry(
   const { refused } = replay(after, commands);
   // The same day is another number in a workbook that counts its days from 1904.
   if (before.date1904 !== now.date1904)
-    return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""] };
+    return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""], changed: [] };
 
   const compare = new Comparison(before, now);
   const marks = columnsMarked(commands, saved);
   const lost: string[] = [];
+  const causes = new Set<string>();
   const clashes: string[] = [];
   const planned: { readonly from: number; readonly command: SheetCommand }[] = [];
   const sheets = new Set([...before.touched.keys(), ...after.touched.keys(), ...marks.keys()]);
@@ -80,14 +87,20 @@ export function carry(
     const headings = [...columns].map((col) => ({ row: 0, col }));
     const all = [...edits.map((edit) => edit.at), ...stuck, ...headings];
     const to = compare.sheet(from, edits);
-    if (to === undefined || compare.moved(from, to)) {
+    const blame = (cells: readonly CellPoint[]) => {
+      for (const at of cells) causes.add(`${now.sheets[to ?? -1]?.name ?? title}!${cellName(at)}`);
+    };
+    const moved = to === undefined ? [] : compare.moved(from, to);
+    if (to === undefined || moved.length > 0) {
       lose(all);
+      blame(moved);
       continue;
     }
     const { misplaced, changed } = compare.places({ book: now, sheet: to }, from, edits);
+    blame(misplaced.map(({ because }) => because));
     lose([
       ...stuck,
-      ...misplaced,
+      ...misplaced.map(({ at }) => at),
       ...headings.filter(({ col }) => !compare.sameHeading(from, to, col)),
       ...edits.flatMap(({ at, is }) => (compare.formulaHolds(is, from, to) ? [] : [at])),
     ]);
@@ -105,7 +118,12 @@ export function carry(
       planned.push({ from, command: { kind: "markText", sheet: to, col } });
     if (cells.length > 0) planned.push({ from, command: { kind: "put", sheet: to, cells } });
   }
-  if (lost.length > 0) return { ok: false, refused, cells: [...new Set(lost)] };
+  if (lost.length > 0) {
+    const cells = new Set(lost);
+    // Those that someone else changed as well come first.
+    const both = [...causes].filter((cell) => cells.has(cell));
+    return { ok: false, refused, cells: [...new Set([...both, ...lost])], changed: [...causes] };
+  }
 
   const ran: SheetCommand[] = [];
   for (const { from, command } of planned) {
@@ -113,7 +131,8 @@ export function carry(
     if (!result.ok) {
       for (const _ of ran) now.run({ kind: "undo" });
       const title = before.sheets[from]?.name ?? "";
-      return { ok: false, refused, cells: result.refused.map((one) => `${title}!${one.cell}`) };
+      const cells = result.refused.map((one) => `${title}!${one.cell}`);
+      return { ok: false, refused, cells, changed: [] };
     }
     if (result.box) ran.push(command);
   }
@@ -191,7 +210,7 @@ function sameLook(a: Captured, b: Captured, look: Look | undefined): boolean {
 /** Finds out which sheets, rows and columns of the changed file are still those of the version before. */
 class Comparison {
   private readonly known = new Map<SheetSession, Map<number, SheetContents>>();
-  private readonly shifts = new Map<string, boolean>();
+  private readonly shifts = new Map<string, readonly CellPoint[]>();
 
   private readonly before: SheetSession;
   private readonly now: SheetSession;
@@ -244,46 +263,65 @@ class Comparison {
   }
 
   /** Whether rows or columns went to other places: something that left one of them turns up in another. */
-  moved(from: number, to: number): boolean {
+  moved(from: number, to: number): readonly CellPoint[] {
     const key = `${from} ${to}`;
     const known = this.shifts.get(key);
     if (known !== undefined) return known;
     const old = this.contents({ book: this.before, sheet: from });
     const next = this.contents({ book: this.now, sheet: to });
-    const moved = shifted(old, next, "rows") || shifted(old, next, "columns");
+    const moved = shifted(old, next);
     this.shifts.set(key, moved);
     return moved;
   }
 
-  /** What stands over a column is what its values are about. */
-  sameHeading(from: number, to: number, col: number, above = Infinity): boolean {
+  /** The first cell of a column that is not empty is what the column is about. */
+  sameHeading(from: number, to: number, col: number): boolean {
     const old = this.contents({ book: this.before, sheet: from });
     const next = this.contents({ book: this.now, sheet: to });
-    return sameHeading(old, next, col, above);
+    const [was, is] = [old, next].map(({ columns }) => [...(columns.get(col)?.keys() ?? [])][0]);
+    return was === is && (was === undefined || sameName(old, next, { row: was, col }));
   }
 
   /**
-   * Holds every edited cell against a sheet that may be the same one. A cell is in its place when what stands over its
-   * column is as it was, and so is the rest of its row. Nothing tells which cell of a row names it, so one that changed
-   * is never outvoted by those that did not. `changed` are the cells in their place that hold something new.
+   * Holds every edited cell against a sheet that may be the same one. A cell is in its place when what heads it is as
+   * it was, and so is the rest of its row. Nothing tells which cell of a row names it, so one that changed is never
+   * outvoted by those that did not. `changed` are the cells in their place that hold something new.
    */
   places(
     place: Place,
     from: number,
     edits: readonly Edit[],
-  ): { readonly misplaced: readonly CellPoint[]; readonly changed: readonly CellPoint[] } {
+  ): {
+    readonly misplaced: readonly { readonly at: CellPoint; readonly because: CellPoint }[];
+    readonly changed: readonly CellPoint[];
+  } {
     const old = this.contents({ book: this.before, sheet: from });
     const next = this.contents(place);
+    const placed = edits.map(({ at, was, is }) => ({
+      at,
+      number: [was, is].some(({ value }) => value.kind === "number" || value.kind === "formula"),
+    }));
+    const headings = new Headings(old, next, placed, (cells) => {
+      const looks = this.before.states(from, cells);
+      return new Map(
+        cells.map((at) => {
+          const look = looks.get(cellName(at))?.look;
+          return [pointKey(at), look ? restOf(look) : ""];
+        }),
+      );
+    });
     const mine = new Map<number, Set<number>>();
     for (const { at } of edits) mine.set(at.row, (mine.get(at.row) ?? new Set()).add(at.col));
-    const rows = new Map([...mine].map(([row, own]) => [row, sameRow(old, next, row, own)]));
+    const rows = new Map(
+      [...mine].map(([row, own]) => [row, comparedRow(old, next, headings, row, own)]),
+    );
     const states = place.book.states(
       place.sheet,
       edits.map((edit) => edit.at),
     );
-    const misplaced: CellPoint[] = [];
+    const misplaced: { at: CellPoint; because: CellPoint }[] = [];
     const changed: CellPoint[] = [];
-    for (const { at, was, look } of edits) {
+    for (const [index, { at, was, look }] of edits.entries()) {
       const row = rows.get(at.row);
       const has = states.get(cellName(at));
       const same = has && sameContent(has.value, was.value) && sameLook(has.look, was.look, look);
@@ -291,9 +329,10 @@ class Comparison {
         const content = columns.get(at.col)?.get(at.row);
         return content !== undefined && wandered(old, next, at.col).has(content);
       });
-      if (!row?.same || !sameHeading(old, next, at.col, at.row)) misplaced.push(at);
+      const because = row?.changed ?? headings.changedOver(placed[index] ?? { at, number: true });
+      if (because) misplaced.push({ at, because });
       // Another value may be this row's new one, or another row's.
-      else if (!same && (!row.named || went)) misplaced.push(at);
+      else if (!same && (!row?.named || went)) misplaced.push({ at, because: at });
       else if (!same) changed.push(at);
     }
     return { misplaced, changed };
@@ -319,7 +358,8 @@ class Comparison {
       const [source, target] = [this.find(this.before, name), this.find(this.now, name)];
       if (source === undefined && target === undefined) continue;
       if (source === undefined || target === undefined) return false;
-      if (this.sheet(source, undefined) !== target || this.moved(source, target)) return false;
+      if (this.sheet(source, undefined) !== target || this.moved(source, target).length > 0)
+        return false;
     }
     return true;
   }
@@ -338,15 +378,17 @@ function sameLine(a: Line | undefined, b: Line | undefined, but?: ReadonlySet<nu
 }
 
 /**
- * Whether a row still is about the same thing, leaving out the cells edited here. All it held has to be there. A cell
- * that was empty may be filled in, as long as another one, like no other in its column, still names the row.
+ * The first cell of a row that makes it doubtful that the row still is about the same thing, leaving out the cells
+ * edited here. All it held has to be there. A cell that was empty may be filled in, as long as another one, like no
+ * other in its column, still names the row.
  */
-function sameRow(
+function comparedRow(
   old: SheetContents,
   next: SheetContents,
+  headings: Headings,
   row: number,
   own: ReadonlySet<number>,
-): { readonly same: boolean; readonly named: boolean } {
+): { readonly changed: CellPoint | undefined; readonly named: boolean } {
   const [was, is] = [old, next].map(({ rows }) =>
     [...(rows.get(row) ?? [])].filter(([col]) => !own.has(col)),
   ) as [[number, string][], [number, string][]];
@@ -356,83 +398,31 @@ function sameRow(
       onlyOne(old.columns.get(col), content) &&
       onlyOne(next.columns.get(col), content),
   );
-  const kept = was.every(
-    ([col, content]) =>
-      next.rows.get(row)?.get(col) === content && sameName(old, next, { row, col }, content),
-  );
-  const added = is.filter(([col]) => old.rows.get(row)?.get(col) === undefined);
-  const filled = added.every(([col, content]) => named && !wandered(old, next, col).has(content));
-  return { same: kept && filled && sameGroup(old, next, row, own), named };
+  const other =
+    was.find(([col]) => !sameName(old, next, { row, col })) ??
+    is.find(
+      ([col, content]) =>
+        old.rows.get(row)?.get(col) === undefined &&
+        !(named && !wandered(old, next, col).has(content)),
+    );
+  const changed = other ? { row, col: other[0] } : changedGroup(old, next, headings, row, own);
+  return { changed, named };
 }
 
-/** A formula can name a row too, by looking the name up elsewhere. One that calculates may come to something new. */
-function sameName(old: SheetContents, next: SheetContents, at: CellPoint, content: string) {
-  if (!content.startsWith("=")) return true;
-  const [was = "", is = ""] = [old, next].map(({ results }) => results.get(pointKey(at)));
-  const looks =
-    /^=\s*(?:(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)!)?\$?[A-Z]{1,3}\$?\d+\s*$/iu.test(content) ||
-    /\b(?:[VHX]?LOOKUP|INDEX|OFFSET|INDIRECT|CHOOSE)\s*\(/i.test(content);
-  return was === is || !(looks || was.startsWith("text ") || is.startsWith("text "));
-}
-
-/** A name can stand once above the rows it is for. Where a row is empty to the left of an edit, that one counts. */
-function sameGroup(
+/** A name can stand once above the rows it is for. Where a row starts empty, those above its empty cells count. */
+function changedGroup(
   old: SheetContents,
   next: SheetContents,
+  headings: Headings,
   row: number,
   own: ReadonlySet<number>,
-): boolean {
-  const right = Math.max(...own);
-  for (const [col, line] of old.columns) {
-    if (col >= right || own.has(col) || line.has(row)) continue;
-    const [was, is] = [line, next.columns.get(col)].map((one) => lastAbove(one, row));
-    if (was?.[0] !== is?.[0] || was?.[1] !== is?.[1]) return false;
-    if (was && !sameName(old, next, { row: was[0], col }, was[1])) return false;
+): CellPoint | undefined {
+  const right = Math.min(...own, ...(old.rows.get(row)?.keys() ?? []));
+  for (let col = headings.left({ row, col: right }); col < right; col++) {
+    const above = headings.above({ row, col });
+    if (above && !sameName(old, next, above)) return above;
   }
-  return true;
-}
-
-const placesOf = new WeakMap<Line, readonly number[]>();
-
-function lastAbove(line: Line | undefined, row: number): readonly [number, string] | undefined {
-  if (!line) return undefined;
-  let places = placesOf.get(line);
-  if (!places) placesOf.set(line, (places = [...line.keys()]));
-  let [low, high] = [0, places.length];
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if ((places[middle] ?? Infinity) < row) low = middle + 1;
-    else high = middle;
-  }
-  const place = places[low - 1];
-  return place === undefined ? undefined : [place, line.get(place) ?? ""];
-}
-
-/** Rows of headings go on until the first number. Further down than this, they are data. */
-const mostHeadings = 5;
-
-function sameHeading(old: SheetContents, next: SheetContents, col: number, above: number) {
-  const numbered = [...old.rows].find(([, line]) =>
-    [...line.values()].some((content) => content.startsWith("number ")),
-  );
-  const depth = numbered && numbered[0] <= mostHeadings ? numbered[0] : 0;
-  const [was, is] = [old, next].map(({ columns }) => {
-    const over: (readonly [number, string])[] = [];
-    for (const one of columns.get(col) ?? []) {
-      if (one[0] >= above || (over.length > 0 && one[0] >= depth)) break;
-      over.push(one);
-    }
-    return over;
-  }) as [(readonly [number, string])[], (readonly [number, string])[]];
-  return (
-    was.length === is.length &&
-    was.every(
-      ([row, content], index) =>
-        is[index]?.[0] === row &&
-        is[index]?.[1] === content &&
-        old.results.get(pointKey({ row, col })) === next.results.get(pointKey({ row, col })),
-    )
-  );
+  return undefined;
 }
 
 const counts = new WeakMap<Line, ReadonlyMap<string, number>>();
@@ -470,33 +460,45 @@ function wandered(old: SheetContents, next: SheetContents, col: number): Readonl
   return found;
 }
 
-/** Whether whole lines went to other places, or cells within the lines across them, as when some columns are sorted. */
-function shifted(old: SheetContents, next: SheetContents, along: "rows" | "columns"): boolean {
-  return (
-    linesMoved(old[along], next[along]) ||
-    cellsMoved(
-      old[along === "rows" ? "columns" : "rows"],
-      next[along === "rows" ? "columns" : "rows"],
-    )
-  );
+/**
+ * Some of the cells that show that lines went to other places, or cells within the lines across them, as when some
+ * columns are sorted. None when everything is where it was.
+ */
+function shifted(old: SheetContents, next: SheetContents): readonly CellPoint[] {
+  const across = (points: readonly CellPoint[]) =>
+    points.map(({ row, col }) => ({ row: col, col: row }));
+  const tries = [
+    () => linesMoved(old.rows, next.rows),
+    () => across(linesMoved(old.columns, next.columns)),
+    () => across(cellsMoved(old.columns, next.columns)),
+    () => cellsMoved(old.rows, next.rows),
+  ];
+  for (const found of tries) {
+    const moved = found();
+    if (moved.length > 0) return moved;
+  }
+  return [];
 }
 
-function linesMoved(old: ReadonlyMap<number, Line>, next: ReadonlyMap<number, Line>): boolean {
+type Lines = ReadonlyMap<number, Line>;
+
+function linesMoved(old: Lines, next: Lines): readonly CellPoint[] {
   const left = new Set<string>();
   for (const [place, line] of old) {
     const key = lineKey(line);
     if (key !== undefined && key !== lineKey(next.get(place))) left.add(key);
   }
-  if (left.size === 0) return false;
+  if (left.size === 0) return [];
   for (const [place, line] of next) {
     const key = lineKey(line);
-    if (key !== undefined && left.has(key) && key !== lineKey(old.get(place))) return true;
+    if (key !== undefined && left.has(key) && key !== lineKey(old.get(place)))
+      return [...line.keys()].slice(0, 1).map((at) => ({ row: place, col: at }));
   }
-  return false;
+  return [];
 }
 
 /** The same number can turn up elsewhere by chance, but hardly where another one moved away. */
-function cellsMoved(old: ReadonlyMap<number, Line>, next: ReadonlyMap<number, Line>): boolean {
+function cellsMoved(old: Lines, next: Lines): readonly CellPoint[] {
   for (const [place, was] of old) {
     const is = next.get(place);
     if (!is) continue;
@@ -508,10 +510,10 @@ function cellsMoved(old: ReadonlyMap<number, Line>, next: ReadonlyMap<number, Li
     for (const [at, content] of is) {
       if (was.get(at) === content || !from.has(content) || !onlyOne(is, content)) continue;
       if (content.startsWith("text ") || from.has(is.get(from.get(content) ?? -1) ?? ""))
-        return true;
+        return [{ row: place, col: at }];
     }
   }
-  return false;
+  return [];
 }
 
 /** What tells a row or column from the others. A formula says something else wherever it goes, so it only counts. */

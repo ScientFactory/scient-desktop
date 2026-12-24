@@ -10,12 +10,14 @@ import { makeWorkbook, numberCell, textCell } from "@scientfactory/scient-sheets
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import { strFromU8, unzipSync } from "fflate";
+import { mSource } from "gt-react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Transfer } from "~/components/files/office/worker-rpc";
 
 import { officeRevision, type saveOfficeFile } from "../office/saveOfficeFile";
 import { type Resolve, SheetDocument } from "./sheetDocument";
 import { openForEditing, sheetEditing } from "./sheetEditWorker";
+import { sheetMessage } from "./sheetMessages";
 
 /**
  * The document, the worker's methods and the engine together, on real workbook files: what the file in the project
@@ -170,14 +172,18 @@ async function keep() {
   return state;
 }
 /** Keep has to say that these edits have no sure place, touch nothing, and keep both versions within reach. */
-async function unplaced(cells: readonly string[], mine: readonly [place: string, xml: string][]) {
+async function unplaced(
+  cells: readonly string[],
+  mine: readonly [place: string, xml: string][],
+  changed?: readonly string[],
+) {
   const outside = disk;
   const state = await keep();
   expect(disk).toEqual(outside);
   expect(state).toMatchObject({
     changed: true,
     editable: false,
-    message: { kind: "unplaced", cells },
+    message: { kind: "unplaced", cells, ...(changed && { changed }) },
   });
   const again = await open();
   expect(again.snapshot()).toMatchObject({ changed: true, editable: false });
@@ -648,18 +654,149 @@ describe("keeping edits when the file changed", () => {
     expect(cell("B1", 2)).toContain("<v>40</v>");
   });
 
-  it("does not trust a column whose second heading changed", async () => {
-    const units = (unit: string) =>
+  /** Two tables under each other, each with a unit under the name of what was measured. */
+  type Changes = { readonly [place: string]: string | number | undefined };
+  const tables = (change: Changes = {}, { from = 1, gap = 1, year = false } = {}) => {
+    const cells = new Map<string, string | number>();
+    const table = (top: number, name: string) => {
+      for (const [col, value] of [
+        ["A", "Sample ID"],
+        ["B", name],
+        ["C", "State"],
+      ] as const)
+        cells.set(`${col}${top}`, value);
+      if (year) cells.set(`D${top}`, 2026);
+      cells.set(`A${top + 1}`, "code").set(`B${top + 1}`, "mg");
+      for (const [index, id] of ["S1", "S2", "S3"].entries())
+        cells
+          .set(`A${top + 2 + index}`, id)
+          .set(`B${top + 2 + index}`, 10 + index)
+          .set(`C${top + 2 + index}`, "ok");
+    };
+    table(from, "Mass");
+    table(from + 5 + gap, "Dose");
+    for (const [place, value] of Object.entries(change))
+      if (value === undefined) cells.delete(place);
+      else cells.set(place, value);
+    const rows: string[][] = [];
+    for (const [place, value] of [...cells].toSorted(([a], [b]) => a.localeCompare(b)))
+      (rows[at(place).row] ??= []).push(
+        typeof value === "number" ? numberCell(place, value) : textCell(place, value),
+      );
+    return makeWorkbook({ Data: sheetOf(Array.from(rows, (row) => row ?? [])) });
+  };
+
+  it.each([
+    ["at the top of the sheet", {}, "B3", "B2"],
+    ["with a year beside its headings", { year: true }, "B3", "B2"],
+    ["that starts at row 6", { from: 6 }, "B8", "B7"],
+    ["that starts at row 6, with a year", { from: 6, year: true }, "B8", "B7"],
+    ["far down the sheet", { from: 900 }, "B902", "B901"],
+    ["below another table", {}, "B9", "B8"],
+    ["below another table, with a year", { year: true }, "B10", "B8"],
+    ["right below another table", { gap: 0, year: true }, "B9", "B7"],
+  ] as const)(
+    "does not put a number under another unit, in a table %s",
+    async (_, where, place, unit) => {
+      disk = new Uint8Array(tables({}, where));
+      await leave([enter(place, "99")], tables({ [unit]: "g" }, where));
+      await unplaced([`Data!${place}`], [[place, "<v>99</v>"]], [`Data!${unit}`]);
+    },
+  );
+
+  it.each([
+    ["the name of what was measured", "B3", "B1", "Volume"],
+    ["the heading of a column of words", "C4", "C1", "Condition"],
+    ["the second heading of a column of words", "A4", "A2", "number"],
+    ["a unit that was added", "B4", "B2", undefined],
+    ["the year it is about", "D3", "D1", 2027],
+  ] as const)("does not trust a column when the file changed %s", async (_, place, head, value) => {
+    const [was, is] = value === undefined ? [{ [head]: undefined }, {}] : [{}, { [head]: value }];
+    disk = new Uint8Array(tables(was, { year: true }));
+    await leave([enter(place, "99")], tables(is, { year: true }));
+    await unplaced([`Data!${place}`], [[place, "99"]], [`Data!${head}`]);
+  });
+
+  it.each<[string, string, Changes, Changes?]>([
+    ["nothing in its table changed", "B3", { F20: "a note" }],
+    ["numbers above and below it changed", "B4", { B3: 55, B5: 66 }],
+    ["a number above it was not measured after all", "B5", { B4: "n/a" }],
+    ["a number changed beside words over a missing value", "B5", { B3: 55 }, { C4: "n/a" }],
+    ["words above it changed that head nothing", "C5", { C3: "lost" }],
+    ["the unit of a later table changed", "B3", { B8: "g" }],
+    ["the unit of an earlier table changed", "B9", { B2: "g" }],
+    ["another column's unit changed", "C4", { D2: "mm" }],
+    ["something below the table changed", "B5", { A14: "Total", B14: 33 }],
+  ])("puts an entry in its place when %s", async (_, place, change, was = {}) => {
+    for (const where of [{}, { year: true }]) {
+      name++;
+      disk = new Uint8Array(tables(was, where));
+      await leave(
+        [enter(place, place.startsWith("C") ? "99 lost" : "99")],
+        tables({ ...was, ...change }, where),
+      );
+      const state = await keep();
+      expect(state.message).toBeUndefined();
+      expect(cell(place)).toContain("99");
+      for (const [other, value] of Object.entries(change))
+        expect(cell(other)).toContain(`${value}`);
+    }
+  });
+
+  it("knows years in a second row of headings, words over several columns, and a heading by its style", async () => {
+    const heads = (over: string, first: number) =>
+      makeWorkbook({
+        Data: sheetOf([
+          [textCell("A1", "ID"), textCell("B1", over)],
+          [numberCell("B2", first), numberCell("C2", 2026)],
+          [textCell("A3", "S1"), numberCell("B3", 10), numberCell("C3", 11)],
+          [textCell("A4", "S2"), numberCell("B4", 12), numberCell("C4", 13)],
+        ]),
+      });
+    disk = new Uint8Array(heads("Mass", 2025));
+    await leave([enter("B4", "99")], heads("Mass", 2024));
+    await unplaced(["Data!B4"], [["B4", "<v>99</v>"]], ["Data!B2"]);
+    name++;
+    disk = new Uint8Array(heads("Mass", 2025));
+    await leave([enter("C4", "99")], heads("Volume", 2025));
+    await unplaced(["Data!C4"], [["C4", "<v>99</v>"]], ["Data!B1"]);
+
+    const styled = (dose: number, second: number) =>
+      makeWorkbook({
+        Data: sheetOf([
+          [textCell("A1", "ID", 3), textCell("B1", "Mass", 3)],
+          [textCell("A2", "dose", 3), numberCell("B2", dose, 3)],
+          [textCell("A3", "S1"), numberCell("B3", second)],
+          [textCell("A4", "S2"), numberCell("B4", 12)],
+          [textCell("A5", "S3"), numberCell("B5", 13)],
+        ]),
+      });
+    name++;
+    disk = new Uint8Array(styled(5, 10));
+    await leave([enter("B4", "99")], styled(50, 10));
+    await unplaced(["Data!B4"], [["B4", "<v>99</v>"]], ["Data!B2"]);
+    name++;
+    disk = new Uint8Array(styled(5, 10));
+    await leave([enter("B4", "99")], styled(5, 11));
+    await keep();
+    expect(cell("B4")).toContain("<v>99</v>");
+
+    // Most of this column is in the style of its top, so that says nothing.
+    const plain = (second: number) =>
       makeWorkbook({
         Data: sheetOf([
           [textCell("A1", "ID"), textCell("B1", "Mass")],
-          [textCell("A2", "code"), textCell("B2", unit)],
-          [textCell("A3", "S1"), numberCell("B3", 10)],
+          [textCell("A2", "S1"), numberCell("B2", 10)],
+          [textCell("A3", "S2"), numberCell("B3", second)],
+          [textCell("A4", "S3"), numberCell("B4", 12, 3)],
         ]),
       });
-    disk = new Uint8Array(units("kg"));
-    await leave([enter("B3", "99")], units("g"));
-    await unplaced(["Data!B3"], [["B3", "<v>99</v>"]]);
+    name++;
+    disk = new Uint8Array(plain(11));
+    await leave([enter("B4", "99")], plain(55));
+    await keep();
+    expect(cell("B4")).toContain("<v>99</v>");
+    expect(cell("B3")).toContain("<v>55</v>");
   });
 
   it("does not put them in another column after columns moved", async () => {
@@ -727,10 +864,14 @@ describe("keeping edits when the file changed", () => {
       await leave([{ kind: "paste", sheet: 0, at: at("B1"), rows }, enter("A1", "7")], book(888));
       const state = await keep();
       expect(cell("A1")).toContain("<v>888</v>");
-      expect(state.message).toMatchObject({
-        kind: "unplaced",
-        cells: expect.arrayContaining(["Data!A1"]),
-      });
+      const { message } = state;
+      if (message?.kind !== "unplaced") throw new Error("They were placed");
+      expect(message.cells).toHaveLength(count);
+      expect(message.cells[0]).toBe("Data!A1");
+      expect(message.changed).toEqual(["Data!A1"]);
+      expect(sheetMessage(message, mSource).label).toBe(
+        "Your edits no longer fit the file. It changed at Data!A1",
+      );
     }
   });
 

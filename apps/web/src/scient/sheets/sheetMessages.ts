@@ -34,23 +34,25 @@ export function sheetMessage(
         detail: message.text,
       };
     case "clashes": {
-      const { cells, more } = few(message.cells);
       return {
         ...notEntered(message.refused, m),
-        label:
-          more > 0
-            ? m(msg`Also changed in the file: ${{ cells }} and ${{ more }} more`)
-            : m(msg`Also changed in the file: ${{ cells }}`),
+        label: m(msg`Also changed in the file: ${{ cells: listed(message.cells, m) }}`),
       };
     }
     case "unplaced": {
-      const { cells, more } = few(message.cells);
+      const edits = listed(message.cells, m);
+      if (message.changed.length === 0)
+        return {
+          ...notEntered(message.refused, m),
+          label: m(msg`Your edits no longer fit the file: ${{ cells: edits }}`),
+        };
+      const cells = listed(message.changed, m);
+      const detail = [m(msg`Your edits: ${{ cells: edits }}`)];
+      const refused = notEntered(message.refused, m);
+      if (refused) detail.push(refused.detail);
       return {
-        ...notEntered(message.refused, m),
-        label:
-          more > 0
-            ? m(msg`Your edits no longer fit the file: ${{ cells }} and ${{ more }} more`)
-            : m(msg`Your edits no longer fit the file: ${{ cells }}`),
+        label: m(msg`Your edits no longer fit the file. It changed at ${{ cells }}`),
+        detail: detail.join(". "),
       };
     }
     case "refused":
@@ -63,10 +65,11 @@ export function sheetMessage(
   }
 }
 
-const few = (cells: readonly string[]) => ({
-  cells: cells.slice(0, 5).join(", "),
-  more: cells.length - 5,
-});
+/** The first few of them, and how many more there are. */
+function listed(all: readonly string[], m: MessageResolver): string {
+  const cells = all.slice(0, 5).join(", ");
+  return all.length > 5 ? m(msg`${{ cells }} and ${{ more: all.length - 5 }} more`) : cells;
+}
 
 const notEntered = (refused: Refusal | undefined, m: MessageResolver) =>
   refused
