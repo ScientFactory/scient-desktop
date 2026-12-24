@@ -1,7 +1,8 @@
 import * as Stream from "effect/Stream";
 
 // A string can hold this text only with its quotes escaped, so a match is always the key itself.
-const KEY = Buffer.from(',"keywords":[');
+const KEY = Buffer.from('"keywords":[');
+const NEWLINE = 0x0a;
 const QUOTE = 0x22;
 const BACKSLASH = 0x5c;
 const OPEN = 0x5b;
@@ -21,10 +22,19 @@ function makeKeywordFilter() {
   let inString = false;
   let escaped = false;
 
-  /** The index of the array's closing bracket, or the chunk's end if it is not there yet. */
+  /**
+   * The index of the array's closing bracket, or the chunk's end if it is not there yet. A line's
+   * end closes it too: a broken line must not take the next message with it.
+   */
   const skipArray = (bytes: Buffer, from: number) => {
     for (let index = from; index < bytes.length; index++) {
       const byte = bytes[index];
+      if (byte === NEWLINE) {
+        depth = 0;
+        inString = false;
+        escaped = false;
+        return index;
+      }
       if (escaped) escaped = false;
       else if (byte === QUOTE) inString = !inString;
       else if (inString) escaped = byte === BACKSLASH;
