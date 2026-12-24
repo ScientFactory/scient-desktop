@@ -5,6 +5,7 @@ import {
   captionFieldSpan,
   fieldOffsetForSourceOffset,
   fieldText,
+  mapFieldSelection,
   mathFieldSpan,
   sourceOffsetForFieldOffset,
   withLineEndsOf,
@@ -178,5 +179,23 @@ describe("field text and line ends", () => {
     // Mixed line ends: the field's value as entered.
     expect(withLineEndsOf("a\nb\nc", "a\r\nb\nc")).toBe("a\nb\nc");
     expect(withLineEndsOf("ab", "a")).toBe("ab");
+  });
+});
+
+// regression: a selection grew over text put in from outside, and typing deleted that text.
+it.each([
+  ["x+|y|+z", "a+b+z", "a+bQ+z"],
+  ["./|updated|.md", "./up/updated.md", "./up/Q.md"],
+  ["|bcde| f", "bcXYde f", "QXYde f"],
+  ["a\r\nb |cd|\r\ne", "aa\r\nb cd\r\nee", "aa\r\nb Q\r\nee"],
+])("replaces only selected text when typing in %j after it became %j", (marked, after, typed) => {
+  const [left, selected, right] = marked.split("|") as [string, string, string];
+  const [low, high] = [left.length, left.length + selected.length];
+  const before = left + selected + right;
+  const forward = mapFieldSelection(before, after, { anchor: low, head: high });
+  expect(after.slice(0, forward.anchor) + "Q" + after.slice(forward.head)).toBe(typed);
+  expect(mapFieldSelection(before, after, { anchor: high, head: low })).toEqual({
+    anchor: forward.head,
+    head: forward.anchor,
   });
 });

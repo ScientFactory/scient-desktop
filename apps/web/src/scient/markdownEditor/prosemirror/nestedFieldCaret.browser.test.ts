@@ -76,15 +76,22 @@ function mount(fixture: Fixture, source: string) {
         controller.applyViewAnchor({ selection: { anchor, head }, top: null }, scroller),
       );
     },
-    /** Shows an outside change of `from` to `to`, as the host does. */
-    outside: async (from: string, to: string) => {
+    /** Shows outside changes, each of one text to the next, as the host does. */
+    outside: async (...texts: string[]) => {
       const previousSource = controller.session.session.draftSource;
-      const start = previousSource.indexOf(from);
-      expect(start).toBeGreaterThanOrEqual(0);
+      const patches = [];
+      let source = previousSource;
+      for (let index = 0; index < texts.length; index += 2) {
+        const [from, replacement] = texts.slice(index) as [string, string];
+        const start = previousSource.indexOf(from);
+        expect(start).toBeGreaterThanOrEqual(0);
+        patches.push({ start, end: start + from.length, replacement });
+        source = source.replace(from, () => replacement);
+      }
       const update = {
         previousSource,
-        source: previousSource.replace(from, () => to),
-        patches: [{ start, end: start + from.length, replacement: to }],
+        source,
+        patches,
         editVersion: controller.session.session.editVersion + 1,
       } as unknown as MarkdownExternalUpdate;
       const prepared = controller.session.prepareSourceUpdate(update);
@@ -328,8 +335,13 @@ describe("equation field in a CRLF document", () => {
     await userEvent.keyboard("z");
     expect(t.controller.session.pendingWriteback).toBeNull();
     expect(t.source()).toBe("Intro\r\n\r\n$$\r\na \\\\\r\nzb\r\n$$\r\n\r\nEnd\r\n");
+    // Changes on both sides of the selected "z" leave it, and typing replaces nothing else.
+    await act(() => field.setSelectionRange(5, 6));
+    await t.outside("\\\\\r\n", "\\\\\r\n1+", "b\r\n$$", "c\r\n$$");
+    await userEvent.keyboard("y");
+    expect(t.source()).toContain("\r\n1+yc\r\n$$");
     await userEvent.click(t.button);
-    expect(t.capture()).toEqual({ anchor: caret + 1, head: caret + 1 });
+    expect(t.capture()).toEqual({ anchor: caret + 3, head: caret + 3 });
   });
 });
 

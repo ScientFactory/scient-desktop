@@ -4,7 +4,7 @@
  * null, and callers keep the node-level position.
  */
 
-import { sourceStringChange } from "@scientfactory/scient-document";
+import { diffSourceLines } from "@scientfactory/scient-document";
 
 /** Offsets into a text; `anchor` after `head` is a backward selection. */
 export interface SourceSelection {
@@ -20,9 +20,10 @@ export interface SourcePatch {
 }
 
 /**
- * A selection in `text` after non-overlapping patches; text put right beside it stays out. Patches
- * are found by comparing texts, so `up/` put before "updated" can come as `/up` put inside it:
- * where the selected text can have stayed whole, it did, or typing would replace the new text.
+ * A selection in `text` after non-overlapping patches: only text that was selected, so typing
+ * never replaces what came from outside. Patches are found by comparing texts, so `up/` put before
+ * "updated" can come as `/up` put inside it: text that can have stayed whole did. Else its
+ * longest part left stays selected, or the caret goes where it ended.
  */
 export function mapSourceSelection(
   text: string,
@@ -31,31 +32,51 @@ export function mapSourceSelection(
 ): SourceSelection {
   const low = Math.min(anchor, head);
   const high = Math.max(anchor, head);
-  const map = (offset: number, { start, end, replacement }: SourcePatch): number => {
-    const change = replacement.length - (end - start);
-    if (start > high) return 0;
-    if (end < low) return change;
-    const next = text.slice(0, start) + replacement + text.slice(end);
-    if (next.startsWith(text.slice(0, high))) return 0;
-    if (next.endsWith(text.slice(low))) return change;
-    // An offset inside replaced text goes to its start.
-    return offset >= end ? change : Math.min(0, start - offset);
-  };
-  const moved = (offset: number) =>
-    patches.reduce((position, patch) => position + map(offset, patch), offset);
-  return { anchor: moved(anchor), head: moved(head) };
+  const ordered = patches.toSorted((a, b) => a.start - b.start || a.end - b.end);
+  let next = "";
+  let end = 0;
+  for (const patch of ordered) {
+    next += text.slice(end, patch.start) + patch.replacement;
+    end = patch.end;
+  }
+  next += text.slice(end);
+  const select = (from: number, to: number) =>
+    anchor > head ? { anchor: to, head: from } : { anchor: from, head: to };
+  // Each stretch of text between two patches is there after them, `moved` along.
+  let moved = 0;
+  let left = 0;
+  let caret = low;
+  let part = { from: 0, to: 0 };
+  let longest = part;
+  for (let index = 0; index <= ordered.length && left <= high; index += 1) {
+    const patch = ordered[index];
+    const right = patch?.start ?? text.length;
+    if (
+      right >= low &&
+      next.startsWith(text.slice(left, high), left + moved) &&
+      next.endsWith(text.slice(low, right), right + moved)
+    )
+      return select(low + moved, high + moved);
+    caret = Math.min(high, right) + moved;
+    const from = Math.max(low, left) + moved;
+    if (caret > from) {
+      part = { from: from === part.to ? part.from : from, to: caret };
+      if (part.to - part.from > longest.to - longest.from) longest = part;
+    }
+    if (!patch) break;
+    left = patch.end;
+    moved += patch.replacement.length - (patch.end - patch.start);
+  }
+  return longest.to > longest.from ? select(longest.from, longest.to) : select(caret, caret);
 }
 
-/** A field's selection after its text changed from `before` to `after`. */
+/** A field's selection after its text changed from `before` to `after`, line by line. */
 export function mapFieldSelection(
   before: string,
   after: string,
   selection: SourceSelection,
 ): SourceSelection {
-  const { start, end, afterEnd } = sourceStringChange(before, after);
-  return mapSourceSelection(before, selection, [
-    { start, end, replacement: after.slice(start, afterEnd) },
-  ]);
+  return mapSourceSelection(before, selection, diffSourceLines(before, after));
 }
 
 /**

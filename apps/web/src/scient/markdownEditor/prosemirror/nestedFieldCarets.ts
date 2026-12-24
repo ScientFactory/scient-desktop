@@ -51,16 +51,14 @@ export function replaceFieldText(field: TextField, next: string): void {
 
 /**
  * The field's edit of `base` into `typed`, made to `current` instead: the new text and the caret
- * after the edit. Where both changed the same words, the typed text goes in beside the others.
+ * after the edit. Where both changed the same words, both new texts stay.
  */
 function rebaseFieldEdit(base: string, typed: string, current: string) {
   const { start, end, afterEnd } = sourceStringChange(base, typed);
   const insert = typed.slice(start, afterEnd);
   const mapped = mapFieldSelection(base, current, { anchor: start, head: end });
-  const apart = current.slice(mapped.anchor, mapped.head) === base.slice(start, end);
   return {
-    value:
-      current.slice(0, mapped.anchor) + insert + current.slice(apart ? mapped.head : mapped.anchor),
+    value: current.slice(0, mapped.anchor) + insert + current.slice(mapped.head),
     caret: mapped.anchor + insert.length,
   };
 }
@@ -192,10 +190,10 @@ export class ScientNestedFieldCarets {
   }
 
   /**
-   * After an outside change of `text`: if it rebuilt, closed or deselected the field the writer was typing
-   * in, they go on in the field now holding their caret, mapped through the change, or in the
-   * editor there. Focus alone does not tell: a field kept in place stays focused when its block's
-   * new content dropped the selection, or when the change hid it.
+   * After an outside change of `text`, the writer goes on in the field now holding their
+   * selection, mapped through the change, or in the editor there. Focus alone does not tell: a
+   * field kept in place stays focused when its block's new content dropped the selection, when
+   * the change hid it, or when the field, knowing only its two texts, placed it otherwise.
    */
   keepWorking(
     view: EditorView,
@@ -203,10 +201,11 @@ export class ScientNestedFieldCarets {
     before: SourceSelection,
     patches: ReadonlyArray<SourcePatch>,
   ): void {
-    if (this.captureFocused(view)) return;
     const source = mapSourceSelection(text, before, patches);
+    const kept = this.captureFocused(view);
+    if (kept?.anchor === source.anchor && kept.head === source.head) return;
     this.handoff = null;
-    if (this.place(view, source) && this.focusHandoff(view)) return;
+    if ((this.place(view, source) && this.focusHandoff(view)) || kept) return;
     const mapped = this.map.documentSelectionForSourceSelection(source.anchor, source.head);
     if (mapped) {
       const doc = view.state.doc;
