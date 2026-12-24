@@ -61,6 +61,7 @@ import {
   previewScientDataView,
   profileScientData,
 } from "./dataHandlers.ts";
+import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 import { endedSessionMessage, OWN_SESSION } from "./sessionNotice.ts";
@@ -1122,13 +1123,13 @@ const packageSession = Effect.fn("ScientComputeToolkit.packageSession")(function
     );
   for (
     let poll = 0;
-    session.runtime === null && session.status === "starting" && poll < waitSeconds;
+    chosenRuntime(session) === null && session.status === "starting" && poll < waitSeconds;
     poll += 1
   ) {
     yield* Effect.sleep(Duration.seconds(1));
     session = yield* requireSession(scope, session.sessionId, "existing");
   }
-  if (session.runtime === null && session.status !== "starting")
+  if (chosenRuntime(session) === null && session.status !== "starting")
     return yield* toolError(
       "compute-failed",
       `Session '${session.sessionId}' could not start a Python${

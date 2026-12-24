@@ -1331,6 +1331,38 @@ describe("compute session startup", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.effect("never adds a package for a session whose start chose no Python", () =>
+    Effect.gen(function* () {
+      const adds: Array<string> = [];
+      const test = yield* harness({
+        adapter: packagesAdapter,
+        libraries: {
+          folder: () => Effect.succeed("/compute/added"),
+          add: (target: Parameters<PythonLibraries["add"]>[0]) =>
+            Effect.sync(() => adds.push(target.executable)),
+        } as unknown as PythonLibraries,
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* Effect.flip(
+            service.startSession(startInput({ requestedExecutable: "/removed/python" })),
+          );
+          const refused = yield* Effect.flip(
+            service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pandas",
+            }),
+          );
+          expect(refused.reason).toBe("session-not-running");
+          expect(refused.message).toContain("never chose a Python");
+          expect(adds).toEqual([]);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("does not substitute another runtime when an explicit choice disappeared", () =>
     Effect.gen(function* () {
       const test = yield* harness();

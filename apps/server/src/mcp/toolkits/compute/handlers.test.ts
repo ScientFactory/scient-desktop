@@ -112,6 +112,12 @@ describe("adding a Python package for an agent", () => {
       owner: { _tag: "agent", threadId: "thread" },
       ...overrides,
     }) as ComputeSessionRecord;
+  /** What a start reserves before it chooses a Python; adding to it would use any `python`. */
+  const reserved = {
+    executable: "python",
+    languageVersion: "unknown",
+    displayName: "Selecting runtime",
+  } as ComputeSessionRecord["runtime"];
   const addition = {
     package: "pymupdf",
     python: "/usr/bin/python3",
@@ -131,7 +137,7 @@ describe("adding a Python package for an agent", () => {
       const adds: Array<unknown> = [];
       const gateway = {
         ownedSessions: () => Effect.succeed([]),
-        startSession: () => Effect.succeed(record({ status: "starting", runtime: null })),
+        startSession: () => Effect.succeed(record({ status: "starting", runtime: reserved })),
         getSession: () =>
           Effect.sync(() => {
             reads += 1;
@@ -185,7 +191,7 @@ describe("adding a Python package for an agent", () => {
       const gateway = {
         getSession: () =>
           Effect.succeed(
-            record({ status: "failed", runtime: null, lostReason: "No Python was found." }),
+            record({ status: "failed", runtime: reserved, lostReason: "No Python was found." }),
           ),
       };
       const error = yield* Effect.flip(

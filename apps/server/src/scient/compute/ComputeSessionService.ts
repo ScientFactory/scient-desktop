@@ -175,6 +175,13 @@ function computeLossReason(failureReason: string | null | undefined): ComputeLos
   const bridge = COMPUTE_BRIDGE_LOSS_PREFIXES.find(([prefix]) => failureReason?.startsWith(prefix));
   return bridge?.[1] ?? "exited";
 }
+/** A reservation's runtime before launch chooses one: a requested selector, not a real runtime. */
+const UNRESOLVED_RUNTIME_LABEL = "Selecting runtime";
+/** The runtime a session launched with, or null when its start never chose one. */
+export const chosenRuntime = (record: Pick<ComputeSessionRecord, "runtime">): ComputeRuntimeProfile | null =>
+  record.runtime == null || record.runtime.displayName === UNRESOLVED_RUNTIME_LABEL
+    ? null
+    : record.runtime;
 const RESTART_DETAIL = "The session was restarted before this ran.";
 const STOP_DETAIL = "The session was stopped before this ran.";
 const INTERRUPT_TIMEOUT_DETAIL = "The runtime did not answer an interrupt.";
@@ -1119,7 +1126,7 @@ const make = Effect.gen(function* () {
       return yield* computeError("manage", "capability-missing", "This session is not Python.");
     const launched =
       live !== undefined && record.status === "ready" ? live.pythonPackages : undefined;
-    const executable = launched?.executable ?? record.runtime?.executable;
+    const executable = launched?.executable ?? chosenRuntime(record)?.executable;
     if (executable === undefined)
       return yield* computeError(
         "manage",
@@ -3209,7 +3216,7 @@ const make = Effect.gen(function* () {
         executable: requestedExecutable ?? input.languageId,
         languageVersion: "unknown",
         architecture: null,
-        displayName: "Selecting runtime",
+        displayName: UNRESOLVED_RUNTIME_LABEL,
       },
       identity: null,
       environmentFingerprint: null,
