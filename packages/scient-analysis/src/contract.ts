@@ -259,14 +259,20 @@ export const AnalysisRunStorage = Schema.Struct({
 });
 export type AnalysisRunStorage = typeof AnalysisRunStorage.Type;
 
-/** Host thread ids have no length limit; a delegated task id runs past Identifier. */
-const AnalysisAgentThread = Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096)));
+const AGENT_THREAD_ID_LIMIT = 128;
 
 const AnalysisRunBase = Schema.Struct({
   contractVersion: Schema.Literal(ANALYSIS_CONTRACT_VERSION),
   projectId: Identifier,
   action: AnalysisRunAction,
-  agentThreadId: AnalysisAgentThread,
+  agentThreadId: Schema.optional(
+    Schema.NonEmptyString.check(Schema.isMaxLength(AGENT_THREAD_ID_LIMIT)),
+  ),
+  /**
+   * Set instead of `agentThreadId` when the id is longer, as a delegated task's is. Older versions
+   * refuse a long `agentThreadId`, and with it the project's whole history, but ignore this key.
+   */
+  longAgentThreadId: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(4096))),
   parameters: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   inputs: Schema.optional(Schema.Array(PathString)),
   runtime: AnalysisRuntimeProfile,
@@ -310,6 +316,16 @@ export const AnalysisRunSnapshot = Schema.Struct({
   receipt: ExecutionReceipt,
 });
 export type AnalysisRunSnapshot = typeof AnalysisRunSnapshot.Type;
+
+/** The record fields that name the agent thread which started a run. */
+export const analysisAgentThread = (threadId: string) =>
+  threadId.length > AGENT_THREAD_ID_LIMIT
+    ? { longAgentThreadId: threadId }
+    : { agentThreadId: threadId };
+
+export const analysisRunAgentThread = (
+  run: Pick<AnalysisRunSummary, "agentThreadId" | "longAgentThreadId">,
+): string | undefined => run.longAgentThreadId ?? run.agentThreadId;
 
 export const AnalysisInspectRuntimesInput = Schema.Struct({
   cwd: PathString,

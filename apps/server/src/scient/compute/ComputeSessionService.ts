@@ -3157,6 +3157,7 @@ const make = Effect.gen(function* () {
       ...(input.runOnce === undefined && input.notebookRun === undefined
         ? {}
         : { lifetime: "fresh" as const }),
+      ...(input.runOnce === undefined ? {} : { runOnceExecutionId: input.runOnce.executionId }),
     };
     const ready = yield* Deferred.make<ComputeSessionRecord, ComputeOperationError>();
     const runtimeScope = yield* Scope.make("sequential");

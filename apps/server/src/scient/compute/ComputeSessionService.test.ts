@@ -982,6 +982,8 @@ describe("compute session startup", () => {
               }),
             );
             expect(admitted.lifetime).toBe("fresh");
+            // Readable while the runtime starts, before any execution record exists.
+            expect(admitted.runOnceExecutionId).toBe(executionId);
             yield* waitForSession("stopped");
             expect(test.closed()).toEqual([SESSION_ID]);
             expect(
