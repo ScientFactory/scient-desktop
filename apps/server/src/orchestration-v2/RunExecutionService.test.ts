@@ -3102,6 +3102,9 @@ it.effect("interrupts a provider turn that starts after Stop settled its attempt
       initialProviderTurnId: null,
       shouldFinalizeRun: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
       shouldStartProviderTurn: () => Ref.get(stopped).pipe(Effect.map((value) => !value)),
+      // SCIENT-FORK: a Stop signal for the run cannot authorize a hard Stop after attempt loss.
+      hasUnpairedRunInterruptRequest: () => Effect.succeed(true),
+      loadRunInterruptReason: () => Effect.succeed("Stopped by the user"),
       // Stop commits while the provider accepts the prompt.
       startTurn: () =>
         Ref.set(stopped, true).pipe(Effect.andThen(Deferred.succeed(accepted, undefined))),
@@ -3140,6 +3143,7 @@ it.effect("interrupts a provider turn that starts after Stop settled its attempt
     const call = yield* Deferred.await(interrupted);
     assert.equal(call.providerTurnId, ids.rootProviderTurnId);
     assert.equal(call.providerThread.id, ids.providerThreadId);
+    assert.isUndefined(call.requestRuntimeRestart); // SCIENT-FORK
   }),
 );
 

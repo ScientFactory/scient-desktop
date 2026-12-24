@@ -1,3 +1,4 @@
+import * as NodeAssert from "node:assert/strict";
 import { describe, it } from "@effect/vitest";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -75,4 +76,180 @@ describe("Spec: scheduled steer-or-start sends under Scient's run modes", () => 
       Story.runs(t1, ["running", "queued"]),
     );
   });
+});
+
+describe("Spec: Stop between native acceptance and the first turn receipt", () => {
+  const story = Story.make({ name: "stop-after-acceptance" });
+  const thread = Thread.ref("stop-after-acceptance");
+  const lateReceipt = [
+    Story.when(Thread.create(thread)),
+    Story.when(Thread.send(thread, "first")),
+    Story.call(Provider.startTurn, { threadId: thread, text: "first" }),
+    Story.succeed(Provider.startTurn),
+    Story.when(Thread.stop(thread)),
+    Story.runs(thread, ["running"]),
+    Story.emit(Provider.turnRunning(thread)),
+    Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+  ];
+
+  it.effect.each(["success", "failure", "timeout", "uncached"] as const)(
+    "settles an earlier command only after adapter confirmation (%s)",
+    (response) => {
+      const retry = Story.tag("retry", Provider.interruptTurn);
+      const stillRunning = Story.projection(thread, (p) => {
+        NodeAssert.strictEqual(
+          p.turnItems.find((item) => item.id === "cmd:previous")?.status,
+          "running",
+        );
+      });
+      const failed = Story.fail(
+        Provider.interruptTurn,
+        Provider.interruptError("immediate Stop failed"),
+      );
+      const retryCall = Story.call(retry, { threadId: thread, requestRuntimeRestart: true });
+      const successfulRetry = [retryCall, stillRunning, Story.succeed(retry)];
+      const responses = {
+        success: [Story.succeed(Provider.interruptTurn)],
+        failure: [
+          failed,
+          retryCall,
+          stillRunning,
+          Story.fail(retry, Provider.interruptError("durable Stop failed")),
+          stillRunning,
+          Story.advance("1 second"),
+          ...successfulRetry,
+        ],
+        timeout: [
+          Story.advance("2 seconds"),
+          ...successfulRetry,
+          Story.succeed(Provider.interruptTurn),
+        ],
+        uncached: successfulRetry,
+      };
+      return story(
+        Story.runningTurn(thread, "first"),
+        Story.emit(Provider.commandItem(thread, { id: "cmd:previous", command: "vp dev" })),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "second")),
+        Story.call(Provider.startTurn, { threadId: thread, text: "second" }),
+        Story.succeed(Provider.startTurn),
+        Story.when(Thread.stop(thread)),
+        Story.runs(thread, ["completed", "running"]),
+        Story.emit(Provider.turnRunning(thread)),
+        Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+        ...(response === "uncached" ? [failed] : []),
+        Story.emit(Provider.turnInterrupted(thread)),
+        Story.advance("1 second"),
+        stillRunning,
+        ...responses[response],
+        Story.runs(thread, ["completed", "interrupted"]),
+        Story.projection(thread, (p) => {
+          NodeAssert.strictEqual(p.runs[0]?.providerThreadId, p.runs[1]?.providerThreadId);
+          NodeAssert.strictEqual(
+            p.turnItems.find((item) => item.id === "cmd:previous")?.status,
+            "interrupted",
+          );
+        }),
+      );
+    },
+  );
+
+  it.effect("does not retry a late Stop against a replacement run", () =>
+    story(
+      ...lateReceipt,
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.advance("1 second"),
+      Story.when(Thread.send(thread, "replacement")),
+      Story.runs(thread, ["interrupted", "starting"]),
+      Story.fail(Provider.interruptTurn, Provider.interruptError("immediate Stop failed")),
+      Story.turnStarts(thread, "replacement"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["interrupted", "completed"]),
+    ),
+  );
+
+  it.effect("sends one interrupt even when the outbox retries before the provider answers", () =>
+    story(
+      ...lateReceipt,
+      Story.emit(Provider.commandItem(thread, { id: "cmd:late", command: "vp dev" })),
+      Story.advance("1 second"),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.runs(thread, ["interrupted"]),
+      Story.projection(thread, (p) => {
+        NodeAssert.strictEqual(
+          p.turnItems.find((item) => item.id === "cmd:late")?.status,
+          "interrupted",
+        );
+      }),
+      Story.when(Thread.send(thread, "next")),
+      Story.turnStarts(thread, "next"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["interrupted", "completed"]),
+    ),
+  );
+
+  it.effect.each(["interrupted", "completed", "failed"] as const)(
+    "reconciles background work after a native %s receipt before retry",
+    (status) =>
+      story(
+        ...lateReceipt,
+        Story.emit(Provider.commandItem(thread, { id: "cmd:late", command: "vp dev" })),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(
+          status === "interrupted"
+            ? Provider.turnInterrupted(thread)
+            : status === "completed"
+              ? Provider.turnCompleted(thread)
+              : Provider.turnFailed(thread, { message: "provider disconnected" }),
+        ),
+        Story.advance("1 second"),
+        // Checkpoint capture records Stop on completed runs and preserves native failures.
+        Story.runs(thread, [status === "failed" ? "failed" : "interrupted"]),
+        Story.projection(thread, (p) => {
+          NodeAssert.strictEqual(p.providerTurns[0]?.status, status);
+          NodeAssert.strictEqual(
+            p.turnItems.find((item) => item.id === "cmd:late")?.status,
+            "interrupted",
+          );
+        }),
+      ),
+  );
+
+  it.effect("retries when the immediate interrupt is accepted without a terminal event", () =>
+    story(
+      ...lateReceipt,
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("1 second"),
+      Story.advance("2 seconds"),
+      Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.runs(thread, ["interrupted"]),
+    ),
+  );
+
+  it.effect("retries after one confirmation window when both the call and terminal stall", () => {
+    const retry = Story.tag("retry", Provider.interruptTurn);
+    return story(
+      ...lateReceipt,
+      Story.advance("1 second"),
+      Story.advance("2 seconds"),
+      Story.call(retry, { threadId: thread, requestRuntimeRestart: true }),
+      Story.succeed(retry),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.succeed(Provider.interruptTurn),
+      Story.runs(thread, ["interrupted"]),
+    );
+  });
+
+  it.effect("retries a failed immediate interrupt through the durable Stop", () =>
+    story(
+      ...lateReceipt,
+      Story.fail(Provider.interruptTurn, Provider.interruptError("temporary failure")),
+      Story.advance("1 second"),
+      Story.turnInterrupts(thread),
+      Story.runs(thread, ["interrupted"]),
+    ),
+  );
 });

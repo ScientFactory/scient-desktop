@@ -175,7 +175,10 @@ import {
 } from "./scient-fork/ConversationForkNativeSource.ts";
 // SCIENT-FORK:START — Scient orchestration modules
 import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
-import { pendingStartInterruptEffect } from "./scient-fork/PendingStartInterrupt.ts";
+import {
+  pendingStartInterruptEffect,
+  pendingStartOwnerForSettlement,
+} from "./scient-fork/PendingStartInterrupt.ts";
 import { dispatchCheckpointRollbackComplete } from "./scient-fork/CheckpointRollbackCompletion.ts";
 import { startsDirectUserRun } from "./scient-fork/QueuedRunSend.ts";
 import {
@@ -16978,7 +16981,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
-      "runs" | "nodes" | "subagents" | "turnItems" | "providerThreads"
+      "thread" | "runs" | "nodes" | "subagents" | "turnItems" | "providerThreads"
     >;
     readonly stoppedProviderThreadId: OrchestrationV2ProviderThread["id"] | null;
     readonly throughRunOrdinal: number;
@@ -17069,6 +17072,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
       });
     }
+    // SCIENT-FORK:START — a provider-thread update also selects that provider.
+    const activeId = input.projection.thread.activeProviderThreadId;
+    let restoreSelection = false;
+    // SCIENT-FORK:END
     for (const providerThread of input.projection.providerThreads) {
       if ((providerThread.pendingBackgroundTasks?.length ?? 0) === 0) continue;
       if (providerThread.id === input.stoppedProviderThreadId) {
@@ -17096,7 +17103,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: input.now,
         },
       });
+      // SCIENT-FORK: only the final roster update for this thread determines selection.
+      if (providerThread.appThreadId === input.command.threadId)
+        restoreSelection = providerThread.id !== activeId;
     }
+    // SCIENT-FORK:START — selection only. EventSink resolves the provider row at commit.
+    if (restoreSelection && activeId !== null) {
+      const active = input.projection.providerThreads.find((owner) => owner.id === activeId);
+      if (active !== undefined) {
+        yield* emitEvent({
+          type: "provider-thread.updated",
+          threadId: input.command.threadId,
+          cleanup: true,
+          occurredAt: input.now,
+          payload: active,
+        });
+      }
+    }
+    // SCIENT-FORK:END
   });
 
   const runInterruptReason = Effect.fnUntraced(function* (
@@ -18207,7 +18231,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (run.status === "preparing" || run.status === "starting" || run.status === "running"),
         )
       ) {
-        return;
+        // SCIENT-FORK:START — earlier work stopped by this command need not wait for a receipt.
+        const pendingOwner = yield* pendingStartOwnerForSettlement(
+          effectOutbox,
+          projection,
+          command,
+        ).pipe(mapDispatchError(command));
+        if (pendingOwner === undefined) return;
+        // SCIENT-FORK:END
       }
       yield* settleBackgroundWork({
         command,
@@ -18728,7 +18759,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...run, status: "interrupted", completedAt: now },
       });
       if (command.holdQueue !== false) yield* holdQueuedRuns;
-      yield* stopRemainingWork();
       if (
         settledHeldOwner &&
         providerTurn !== undefined &&
@@ -18952,11 +18982,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* stopRemainingWork();
     // SCIENT-FORK:START — keep the shared Stop plan; only its native control effect differs.
     if (providerTurn === undefined) {
-      yield* Ref.update(effects, (existing) => [...existing, pendingInterrupt!]);
+      // Effects run in order. A missing receipt must not delay other providers' interrupts.
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        ...otherProviderInterrupts,
+        pendingInterrupt!,
+      ]);
       return cancelledHeldSteer;
     }
     // SCIENT-FORK:END
-    yield* stopRemainingWork();
     yield* Ref.update(effects, (existing) => [
       ...existing,
       {

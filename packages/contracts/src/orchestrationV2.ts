@@ -4795,6 +4795,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
+    // SCIENT-FORK:START — a successful interrupt can share a Stop with a pending start.
+    interruptedBy: Schema.optional(CommandId),
+    // SCIENT-FORK:END
     /** Replaces the Stop's own reason on the result, as Force stop does. */
     reason: Schema.optional(Schema.String),
     /** Either provider-confirmed outcome or exact released-session cleanup of this captured task. */

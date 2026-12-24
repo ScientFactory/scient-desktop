@@ -844,7 +844,8 @@ describe("unpaired Markdown Source", () => {
     expect(signal!.aborted).toBe(true);
     expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
     expect(document.querySelector("[data-markdown-switch-announcement]")?.textContent).toBe("");
-    // The writer is back where they were typing.
+    // Pierre can focus the textbox in its shadow root after Stop has disappeared.
+    await vi.waitFor(() => expect(editor.element().matches(":focus")).toBe(true));
     await userEvent.keyboard("y");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha\nxy");
   });

@@ -460,6 +460,12 @@ export const layerExecutor: Layer.Layer<
                       threadId: effect.threadId,
                       providerThreadId: request.providerThreadId,
                       providerTurnId: request.providerTurnId,
+                      // SCIENT-FORK:START — only a confirmed interruption can settle ahead of a receipt.
+                      ...(request.subagent === undefined &&
+                      (outcome === "adapter-stopped" || outcome === "session-absent")
+                        ? { interruptedBy: effect.commandId }
+                        : {}),
+                      // SCIENT-FORK:END
                       ...(request.subagent === undefined
                         ? {}
                         : {
@@ -1377,7 +1383,10 @@ export const layerWithOptions = (
                   .retry({
                     effectId: effect.id,
                     workerId,
-                    error,
+                    // SCIENT-FORK: only a receipt wait lets the same Stop reach delegated tasks.
+                    error: awaitingNativeReceipt
+                      ? EffectOutbox.WAITING_FOR_PROVIDER_RECEIPT
+                      : error,
                     // SCIENT-FORK:START rollback-prune-backoff — a rollback prune can wait
                     // indefinitely for a native reader to release its files; it only frees disk,
                     // so retry it rarely.
