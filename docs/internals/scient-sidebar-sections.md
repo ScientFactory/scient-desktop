@@ -301,17 +301,21 @@ section when un-settled or woken.
   prepend to inactive rows, with simultaneous departures preserving their visible order.
 - **Activity:** `placementRow.ts` gives each row its last activity (creation, messages, runs,
   wakes and un-settling; not `updatedAt`, which metadata also moves). An inactive row with newer
-  activity than its saved row worked and was read while this view was hidden or closed, so it moves
-  to the first inactive position. A group with no saved rows seeds its inactive rows by activity,
-  newest first, with each arranged row under its canonical neighbour above. An arranged row is one
-  not active since its drop. Canonical order (creation time plus drops) still plans drops, shows
-  when the setting is off, and orders mobile; do not derive its keys from activity, or saved drops
-  would mean different places on different clients.
+  activity than its saved row worked and was read while this view was hidden or closed. It, and
+  any unseen inactive row, goes above the first inactive row that was active less recently. A group
+  with no saved rows seeds through the same step, so remembered and fresh orders agree. A list that
+  empties at once is loading and keeps its places.
+- **Arranged rows:** a row is arranged from its drop until it is next active. Seeding puts it under
+  the row above it in canonical order (creation time plus drops), and activity never compares with
+  it. So a drop must save the shown neighbour above, or first place: `manualOrderForPlacement`
+  never saves "above the next row". Canonical order also plans drops, shows when the setting is
+  off, and orders mobile. Do not derive its keys from activity, or saved drops would mean
+  different places on different clients.
 - **Commit:** reconciliation commits in a layout effect, so both views render through
   `displayedPlacementOrders`: the same reconciliation, run during render, with known rows'
   order keys held for the acknowledgement bridges. Arrivals and transitions show in their
   final places from the first commit. Before placement is ready, and while paused, saved
-  rows hold. An unseen arranged row joins its canonical neighbours; any other joins by activity.
+  rows hold; an unseen row still takes its place among them.
 - **Unsynchronized environments:** placement waits only until the catalog lists every
   environment (`frozenPlacementEnvironmentsKeyAtom`). After that, an enabled environment
   without a live thread list is frozen: its rows keep their saved eligibility and order
@@ -342,10 +346,11 @@ section when un-settled or woken.
   Both use `placementThreads.ts` for complete, capability-aware canonical membership;
   `useStatusAutomaticPlacement.ts` applies that order before row, navigation and selection
   lists are built. `planStatusThreadDrop` retains the displayed drop slot while planning
-  keys against canonical neighbours, including rows hidden by a project filter.
+  keys against canonical neighbours, including rows hidden by a project filter. A listed thread
+  group bounds a drop by saved neighbours too, since the shown ones can hold reversed keys.
   Storage contains scoped IDs, eligibility, order keys, activity times and set-aside rows only.
   Placement saved before activity was recorded reseeds, since the moves it missed cannot be
-  told apart. Read defensively;
+  told apart, but keeps its set-aside rows. Read defensively;
   unavailable storage still permits in-memory operation. Restart discards deadlines,
   then reconciles current synchronized membership. Turning placement off cancels timers
   and reveals canonical manual order. The settings action also clears saved presentation

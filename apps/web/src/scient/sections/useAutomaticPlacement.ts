@@ -29,6 +29,12 @@ export interface ManualPlacement {
   readonly movedRow?: PlacementRow | undefined;
 }
 
+/** A row as its server will report it once its new order key is saved. */
+function withKey(row: PlacementRow, orderKeys: ReadonlyMap<string, string>): PlacementRow {
+  const orderKey = orderKeys.get(row.key);
+  return orderKey === undefined ? row : { ...row, orderKey, arranged: true };
+}
+
 type SavedPlacement = { key: string; state: ReturnType<typeof load> };
 type PlacementAction =
   | { type: "disabled"; key: string }
@@ -143,7 +149,7 @@ export function useAutomaticPlacement(input: {
           writes.current.delete(row.key);
           return row;
         }
-        return { ...row, orderKey: write.after };
+        return { ...row, orderKey: write.after, arranged: true };
       }),
     }));
     for (const [key, move] of moves.current) {
@@ -238,7 +244,7 @@ export function useAutomaticPlacement(input: {
           moves.current.set(key, {
             before: source?.id ?? null,
             after: groupId,
-            row: { ...row, orderKey: orderKeys.get(key) ?? row.orderKey },
+            row: withKey(row, orderKeys),
           });
       }
       // A frozen row is placed by its last known eligibility, not its stale copy's.
@@ -253,9 +259,7 @@ export function useAutomaticPlacement(input: {
         rows: [
           ...group.rows.filter((row) => !movedKeys.has(row.key)),
           ...placedRows.flatMap(({ groupId, row }) => (group.id === groupId && row ? [row] : [])),
-        ].map((row) =>
-          orderKeys.has(row.key) ? { ...row, orderKey: orderKeys.get(row.key)! } : row,
-        ),
+        ].map((row) => withKey(row, orderKeys)),
       }));
       // The drop alone places the moved rows: reconciling without them (and before the new
       // keys) keeps them from counting as arrivals and their re-keyed neighbours as remote drops.
@@ -291,21 +295,11 @@ export function useAutomaticPlacement(input: {
       });
     },
   );
-  const onManualPlacement = useStableCallback(
-    (
-      groupId: string,
-      order: readonly string[],
-      key: string,
-      orderKeys: ReadonlyMap<string, string>,
-      movedRow?: PlacementRow,
-    ) => onManualPlacements([{ groupId, order, key, movedRow }], orderKeys),
-  );
 
   return {
     enabled,
     state,
     orders,
-    onManualPlacement,
     onManualPlacements,
     onInteractionChange: setPaused,
     /** A drag, its writes or a native menu is in progress. */

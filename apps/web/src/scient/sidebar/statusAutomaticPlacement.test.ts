@@ -2,8 +2,15 @@ import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it } from "vite-plus/test";
 
+import { activeOrderKeyAt } from "@t3tools/client-runtime/state/thread-sort";
+import { resolveSidebarDropTarget, type SidebarListItem } from "../../components/Sidebar.logic";
 import { makeThreadFixture } from "../../test-fixtures";
-import { planStatusThreadDrop, statusDropOrderReleased } from "./statusAutomaticPlacement";
+import {
+  planStatusGroupMove,
+  planStatusThreadDrop,
+  statusDropOrderReleased,
+  statusDropPlacements,
+} from "./statusAutomaticPlacement";
 import { automaticPlacementThreads } from "../sections/placementThreads";
 
 const now = "2026-10-25T12:00:00.000Z";
@@ -49,7 +56,11 @@ const input = () => ({
   pinnedKeysById: new Map<string, string>(),
   reorderableKeys: new Set(["a", "b", "x", "hidden", "y", "shelf"]),
   activeOrder: ["a", "b", "x", "hidden", "y"],
-  canonicalActiveOrder: ["x", "hidden", "a", "y", "b"],
+  placement: {
+    canonicalActiveOrder: ["x", "hidden", "a", "y", "b"],
+    placementOrder: ["a", "b", "x", "hidden", "y"],
+    groupOf: () => null,
+  },
   activeKeysById: new Map([
     ["x", "d"],
     ["hidden", "g"],
@@ -146,4 +157,105 @@ it("waits for hidden order writes too, and releases a drop superseded by another
     }),
   ).toBe(true);
   expect(statusDropOrderReleased({ ...input, current: new Map([["visible", "m"]]) })).toBe(true);
+});
+
+/** Saved order `canonical`, shown as `placed` with group members g*, both spanning hidden rows. */
+const placed = (canonical: string[], placementOrder: string[], shown: string[], from: string) => {
+  const groupOf = (key: string) => (/^[gh]/.test(key) ? key[0]! : null);
+  const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-divider" }];
+  let open: string | null = null;
+  for (const key of shown) {
+    const group = groupOf(key);
+    if (group !== null && group !== open)
+      items.push({ kind: "group", key: `heading:${group}`, group, section: "active" });
+    open = group;
+    items.push({ kind: "thread", key, section: "active", ...(group === null ? {} : { group }) });
+  }
+  const activeKeysById = new Map(canonical.map((key, i) => [key, activeOrderKeyAt(10_000 - i)]));
+  const context = { canonicalActiveOrder: canonical, placementOrder, groupOf };
+  return {
+    context,
+    /** The saved order after dropping the row on `over`, and which rows were written. */
+    drop: (over: string) => {
+      const target = resolveSidebarDropTarget(items, from, over);
+      if (target === null) throw Error("No target");
+      const heading = from.startsWith("heading:") ? from.slice(-1) : null;
+      const members = canonical.filter((key) => groupOf(key) === heading);
+      const assignments =
+        heading === null
+          ? planStatusThreadDrop({
+              activeKey: from,
+              activeSection: "active",
+              activeOrder: shown,
+              pinnedOrder: [],
+              pinnedKeysById: new Map(),
+              reorderableKeys: new Set(canonical),
+              activeKeysById,
+              placement: context,
+              target,
+            })
+          : planStatusGroupMove({
+              members,
+              target,
+              keysById: activeKeysById,
+              reorderableKeys: new Set(canonical),
+              placement: context,
+            });
+      if (assignments === null || ("kind" in assignments && assignments.kind !== "move-active"))
+        throw Error("Refused");
+      const writes = "kind" in assignments ? assignments.assignments : assignments;
+      const keys = new Map(activeKeysById);
+      for (const write of writes) keys.set(write.id, write.orderKey);
+      return {
+        target,
+        written: writes.map(({ id }) => id),
+        saved: canonical.toSorted((a, b) => (keys.get(a)! < keys.get(b)! ? -1 : 1)),
+      };
+    },
+  };
+};
+
+it("saves a drop between rows whose saved order is reversed, with a thread group listed", () => {
+  const list = ["g1", "g2", "c", "a", "b", "x"];
+  const { drop } = placed(["g1", "g2", "a", "b", "c", "x"], list, list, "x");
+  expect(drop("a")).toMatchObject({ written: ["x"], saved: ["g1", "g2", "a", "b", "c", "x"] });
+  // First of the ungrouped threads is first in saved order, not above whichever comes next.
+  expect(drop("c")).toMatchObject({ written: ["x"], saved: ["x", "g1", "g2", "a", "b", "c"] });
+});
+it("saves a heading's move between groups shown out of their saved order", () => {
+  const list = ["h1", "g1", "a"];
+  const { drop } = placed(["g1", "a", "h1"], list, list, "heading:h");
+  expect(drop("g1").saved).toEqual(["g1", "h1", "a"]);
+});
+it("keeps a drop at the top of a filtered list below the hidden thread above it", () => {
+  const { drop } = placed(["a", "b", "z", "x"], ["z", "a", "b", "x"], ["a", "b", "x"], "x");
+  expect(drop("a")).toMatchObject({ written: ["x"], saved: ["a", "b", "z", "x"] });
+});
+it("moves a group's remembered place only when the group is dragged", () => {
+  const { context } = placed(["g1", "g2", "a"], ["g1", "a", "g2"], ["g1", "g2", "a"], "g1");
+  const { groupOf } = context;
+  // The first member leaves: the next one takes its place, then it lands under `a`.
+  expect(
+    statusDropPlacements({
+      keys: ["g1"],
+      target: { activeOrder: ["g2", "a", "g1"], group: null },
+      heir: "g2",
+      groupOf,
+    }),
+  ).toEqual([
+    { key: "g2", order: ["g1", "g2"] },
+    { key: "g1", order: ["a", "g1"] },
+  ]);
+  // A heading takes every member, each under the one before it.
+  expect(
+    statusDropPlacements({
+      keys: ["g1", "g2"],
+      target: { activeOrder: ["h1", "h2", "g1", "g2", "a"], group: "g" },
+      heir: undefined,
+      groupOf,
+    }),
+  ).toEqual([
+    { key: "g1", order: ["h1", "g1"] },
+    { key: "g2", order: ["h1", "g1", "g2"] },
+  ]);
 });

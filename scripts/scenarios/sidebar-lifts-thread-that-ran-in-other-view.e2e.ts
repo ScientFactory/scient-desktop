@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
+import * as Effect from "effect/Effect";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
@@ -25,6 +26,10 @@ test(
     };
     await t3.open();
     for (const title of ["Oldest thread", "Middle thread", "Newest thread"]) await read(title);
+    // A read thread keeps its place for three seconds after you leave it. Outlast that, or the
+    // pending move would reorder the rows after the switch by itself.
+    await t3.open();
+    await runPromise(Effect.sleep("5 seconds"));
     await expect.poll(titles).toEqual(["Newest thread", "Middle thread", "Oldest thread"]);
 
     const sections = screen.getByRole("button", "Group by section");

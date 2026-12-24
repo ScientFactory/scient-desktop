@@ -32,55 +32,69 @@ export interface PlacementState {
 
 export const EMPTY_PLACEMENT: PlacementState = { groups: [], pending: [] };
 
-/** Place just the moved row against canonical neighbours, preserving every other row. */
+/**
+ * Place just the moved row in canonical order, preserving every other row: under the row shown
+ * above it, or first. "First" must not mean "above the next row", which can sit anywhere in
+ * canonical order and would later read as a place under some unrelated row.
+ */
 export function manualOrderForPlacement(
   canonical: readonly string[],
   displayed: readonly string[],
   moved: string,
 ): string[] {
   const order = canonical.filter((key) => key !== moved);
-  const index = displayed.indexOf(moved);
-  const before = displayed.slice(0, index).findLast((key) => order.includes(key));
-  const after = displayed.slice(index + 1).find((key) => order.includes(key));
-  const slot =
-    before !== undefined
-      ? order.indexOf(before) + 1
-      : after !== undefined
-        ? order.indexOf(after)
-        : 0;
-  order.splice(slot, 0, moved);
+  const present = new Set(order);
+  const above = displayed.slice(0, displayed.indexOf(moved)).findLast((key) => present.has(key));
+  order.splice(above === undefined ? 0 : order.indexOf(above) + 1, 0, moved);
   return order;
 }
 
-/**
- * First order of a group with no remembered positions: active rows, then inactive ones by last
- * activity. Canonical order is creation order plus drops, so an arranged row follows the row
- * above it there; that keeps it where the user put it as its neighbours move.
- */
-function seedOrder(rows: readonly PlacementRow[]): string[] {
-  const order = rows
-    .filter((row) => !row.eligible && !row.arranged)
-    .toSorted((left, right) => right.activityAt - left.activityAt)
-    .map((row) => row.key);
-  let above: string | null = null;
-  for (const row of rows) {
-    if (row.eligible) continue;
-    if (row.arranged) order.splice(above === null ? 0 : order.indexOf(above) + 1, 0, row.key);
-    above = row.key;
-  }
-  return [...rows.filter((row) => row.eligible).map((row) => row.key), ...order];
+/** Place a dropped row in the remembered order, whose rows a filter can hide from `displayed`. */
+function placeAsShown(
+  order: readonly string[],
+  displayed: readonly string[],
+  moved: string,
+): string[] {
+  const present = new Set(order);
+  const index = displayed.indexOf(moved);
+  if (displayed.slice(0, index).some((key) => key !== moved && present.has(key)))
+    return manualOrderForPlacement(order, displayed, moved);
+  const rest = order.filter((key) => key !== moved);
+  const below = displayed.slice(index + 1).find((key) => present.has(key));
+  rest.splice(below === undefined ? 0 : rest.indexOf(below), 0, moved);
+  return rest;
 }
 
-/** Place an unseen row above the first inactive row that was active less recently. */
-function byActivity(
+/**
+ * Merge inactive rows into the inactive rows below the active block, each above the first one
+ * that was active less recently. Only `anchors`, rows nobody arranged, are compared: an arranged
+ * row says nothing about recency and stays under the row above it.
+ */
+function mergeByActivity(
   order: readonly string[],
-  settled: (key: string) => boolean,
-  activityAt: ReadonlyMap<string, number>,
-  key: string,
+  upper: ReadonlySet<string>,
+  incoming: readonly PlacementRow[],
+  anchors: ReadonlyMap<string, number>,
 ): string[] {
-  const own = activityAt.get(key) ?? 0;
-  const slot = order.findIndex((id) => settled(id) && (activityAt.get(id) ?? 0) < own);
-  return order.toSpliced(slot < 0 ? order.length : slot, 0, key);
+  if (incoming.length === 0) return [...order];
+  const moving = new Set(incoming.map((row) => row.key));
+  const queue = incoming.toSorted((left, right) => right.activityAt - left.activityAt);
+  const rest = order.filter((key) => !moving.has(key));
+  const boundary = rest.findLastIndex((key) => upper.has(key)) + 1;
+  const merged = rest.slice(0, boundary);
+  let anchored = false;
+  let next = 0;
+  for (const key of rest.slice(boundary)) {
+    const activityAt = anchors.get(key);
+    if (activityAt !== undefined) {
+      anchored = true;
+      while (next < queue.length && queue[next]!.activityAt > activityAt)
+        merged.push(queue[next++]!.key);
+    }
+    merged.push(key);
+  }
+  const older = queue.slice(next).map((row) => row.key);
+  return anchored ? [...merged, ...older] : merged.toSpliced(boundary, 0, ...older);
 }
 
 function atBoundary(order: readonly string[], upper: ReadonlySet<string>, key: string): string[] {
@@ -108,6 +122,18 @@ function placeDropped(
   (seen.indexOf(key) <= lastUpper + 1 ? upper : aside).add(key);
 }
 
+function keepRows(group: PlacementGroup, rows: readonly PlacementRow[]): PlacementGroup {
+  const kept = new Set(rows.map((row) => row.key));
+  const keep = (keys: readonly string[]) => keys.filter((key) => kept.has(key));
+  return {
+    ...group,
+    rows,
+    order: keep(group.order),
+    upper: keep(group.upper),
+    aside: keep(group.aside),
+  };
+}
+
 /**
  * Reconcile complete membership. Filtering/collapse never enters this model. Rows of an
  * environment without a live thread list (`isFrozen`) keep their last known state: they are
@@ -132,46 +158,45 @@ export function reconcilePlacement(
     ];
     const keys = rows.map((row) => row.key);
     const known = new Set(keys);
-    if (previous === undefined || previous.rows.length === 0) {
-      return {
-        id,
-        rows,
-        order: seedOrder(rows),
-        upper: rows.filter((row) => row.eligible).map((row) => row.key),
-        aside: [],
-      };
-    }
-    const activityAt = new Map(rows.map((row) => [row.key, row.activityAt]));
-    let order = previous.order.filter((key) => known.has(key));
-    const ordered = new Set(order);
+    // A list that empties at once is loading, not cleared; forgetting its order would lose every
+    // place. Rows that really left are pruned when the next one is listed.
+    if (rows.length === 0 && previous !== undefined)
+      return keepRows(
+        previous,
+        previous.rows.filter((row) => !listed.has(row.key)),
+      );
+    let order = (previous?.order ?? []).filter((key) => known.has(key));
     const departures = new Set<string>();
-    const upper = new Set(previous.upper.filter((key) => known.has(key)));
-    const aside = new Set(previous.aside.filter((key) => known.has(key)));
+    const upper = new Set(previous?.upper.filter((key) => known.has(key)));
+    const aside = new Set(previous?.aside.filter((key) => known.has(key)));
     const arrivals = new Set<string>();
-    const missed = new Map<string, number>();
-    // New arranged rows follow their saved placement, other new inactive rows their activity.
-    // Eligible arrivals append below retained members.
+    /** Inactive rows whose place follows their activity: unseen, or active while unobserved. */
+    const incoming: PlacementRow[] = [];
+    /** Unseen rows the user gave a place, which follow the row above them in canonical order. */
+    const placed = new Set<string>();
+    const addUnseen = (row: PlacementRow) => {
+      if (row.arranged || aside.has(row.key)) placed.add(row.key);
+      else incoming.push(row);
+    };
     for (const row of rows) {
       const old = oldRows.get(row.key);
-      if (!ordered.has(row.key)) {
-        order = row.arranged
-          ? manualOrderForPlacement(order, keys, row.key)
-          : byActivity(order, (key) => !upper.has(key) && !aside.has(key), activityAt, row.key);
-        ordered.add(row.key);
-      }
       if (isFrozen(row.key)) {
         // No transitions; a review deadline waits until the environment is live again.
         if (pending.has(row.key)) retainedPending.set(row.key, pending.get(row.key) ?? null);
+        if (old === undefined) addUnseen(row);
         continue;
       }
       if (row.eligible) {
-        if (!upper.has(row.key) && !aside.has(row.key)) {
+        if (aside.has(row.key)) {
+          if (old === undefined) addUnseen(row);
+        } else if (!upper.has(row.key)) {
           order = atBoundary(order, upper, row.key);
           upper.add(row.key);
           arrivals.add(row.key);
         }
       } else if (aside.delete(row.key)) {
         // A set-aside thread that goes inactive stays where it was dropped.
+        if (old === undefined) addUnseen(row);
       } else if (upper.has(row.key)) {
         if (row.key === openKey) retainedPending.set(row.key, null);
         else {
@@ -183,27 +208,47 @@ export function reconcilePlacement(
             departures.add(row.key);
           }
         }
-      } else if (old !== undefined && row.activityAt > old.activityAt) {
-        // It worked and was read while this view was hidden or closed.
-        missed.set(row.key, row.activityAt);
-      }
+      } else if (old === undefined) addUnseen(row);
+      // It worked and was read while this view was hidden or closed. A drop made since then holds.
+      else if (!row.arranged && row.activityAt > old.activityAt) incoming.push(row);
       // Server-backed manual movement from another view/window is a drop like a local one.
       if (old !== undefined && old.orderKey !== row.orderKey) {
         order = manualOrderForPlacement(order, keys, row.key);
         retainedPending.delete(row.key);
         departures.delete(row.key);
-        if (row.arranged) missed.delete(row.key);
         // Its place is the drop's, so it does not re-form the block as an arrival would.
         arrivals.delete(row.key);
         placeDropped(order, upper, aside, row.key, row.eligible);
       }
     }
-    // The most recent of the missed runs lands first among inactive rows.
-    for (const [key] of [...missed].toSorted((left, right) => left[1] - right[1]))
+    // Prepend a simultaneous departure batch, most recent first, else in its visible order.
+    const activityAt = new Map(rows.map((row) => [row.key, row.activityAt]));
+    for (const key of order
+      .filter((key) => departures.has(key))
+      .toSorted((left, right) => activityAt.get(right)! - activityAt.get(left)!)
+      .toReversed())
       order = atBoundary(order, upper, key);
-    // Prepend a simultaneous departure batch without reversing its visible order.
-    for (const key of order.filter((key) => departures.has(key)).toReversed())
-      order = atBoundary(order, upper, key);
+    order = mergeByActivity(
+      order,
+      upper,
+      incoming,
+      new Map(
+        rows.flatMap((row) =>
+          row.arranged || upper.has(row.key) || aside.has(row.key)
+            ? []
+            : [[row.key, row.activityAt] as const],
+        ),
+      ),
+    );
+    if (placed.size > 0) {
+      keys.forEach((key, index) => {
+        if (!placed.has(key)) return;
+        // Under an active row, an inactive one starts the inactive rows rather than split the block.
+        const above = keys[index - 1];
+        if (above === undefined || upper.has(above)) order = atBoundary(order, upper, key);
+        else order.splice(order.indexOf(above) + 1, 0, key);
+      });
+    }
     // An arrival re-forms the block at the top, above inactive threads dragged there.
     if (arrivals.size > 0)
       order = [...order.filter((key) => upper.has(key)), ...order.filter((key) => !upper.has(key))];
@@ -227,18 +272,7 @@ export function reconcilePlacement(
     const kept = new Set(rows.map((row) => row.key));
     for (const key of kept)
       if (pending.has(key)) retainedPending.set(key, pending.get(key) ?? null);
-    const keep = (keys: readonly string[]) => keys.filter((key) => kept.has(key));
-    return rows.length === 0
-      ? []
-      : [
-          {
-            ...group,
-            rows,
-            order: keep(group.order),
-            upper: keep(group.upper),
-            aside: keep(group.aside),
-          },
-        ];
+    return rows.length === 0 ? [] : [keepRows(group, rows)];
   });
   const next = {
     groups: [...groups, ...carried],
@@ -321,7 +355,7 @@ export function manuallyPlaceThread(
         aside: group.aside.filter((id) => id !== key),
       };
     }
-    const order = manualOrderForPlacement(group.order, displayedOrder, key);
+    const order = placeAsShown(group.order, displayedOrder, key);
     const upper = new Set(group.upper);
     const aside = new Set(group.aside);
     // Judged by the rows the user saw; a filter's hidden rows must not set the drop aside.
@@ -366,19 +400,23 @@ export function readPlacement(value: unknown): PlacementState {
     )
       continue;
     const rows: PlacementRow[] = [];
+    // Saved before activity was recorded: which rows missed a move cannot be told apart, so the
+    // group reseeds, keeping only the rows the user set aside.
+    const undated = new Set<string>();
     for (const row of group.rows) {
       if (
         typeof row !== "object" ||
         row === null ||
         typeof row.key !== "string" ||
         typeof row.eligible !== "boolean" ||
-        !(row.orderKey === null || typeof row.orderKey === "string") ||
-        // Saved before activity was recorded: positions it missed cannot be told apart, so reseed.
-        typeof row.activityAt !== "number" ||
-        typeof row.arranged !== "boolean"
+        !(row.orderKey === null || typeof row.orderKey === "string")
       )
         continue;
       if (++count > 10_000) return EMPTY_PLACEMENT;
+      if (typeof row.activityAt !== "number" || typeof row.arranged !== "boolean") {
+        undated.add(row.key);
+        continue;
+      }
       rows.push({
         key: row.key,
         eligible: row.eligible,
@@ -386,6 +424,13 @@ export function readPlacement(value: unknown): PlacementState {
         activityAt: row.activityAt,
         arranged: row.arranged,
       });
+    }
+    if (undated.size > 0) {
+      const aside = (Array.isArray(group.aside) ? (group.aside as unknown[]) : []).filter(
+        (key: unknown): key is string => typeof key === "string" && undated.has(key),
+      );
+      if (aside.length > 0) groups.push({ id: group.id, rows: [], order: [], upper: [], aside });
+      continue;
     }
     const known = new Set(rows.map((row) => row.key));
     const keys = (list: unknown) => [

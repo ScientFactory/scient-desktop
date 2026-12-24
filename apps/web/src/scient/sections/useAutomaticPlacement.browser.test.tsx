@@ -9,6 +9,7 @@ import { useLayoutEffect } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
 import { useAutomaticPlacement } from "./useAutomaticPlacement";
+import type { PlacementRow } from "./automaticPlacement";
 import { useAutomaticPlacementPreference } from "./automaticPlacementPreference";
 
 let storage: Map<string, string>;
@@ -33,6 +34,16 @@ function Probe({ _fixture }: { _fixture: _Fixture }) {
 }
 const render = async (_fixture: _Fixture) =>
   await act(async () => await _fixture.root0.rerender(<Probe _fixture={_fixture} />));
+const dropRow =
+  (_fixture: _Fixture) =>
+  (
+    groupId: string,
+    order: string[],
+    key: string,
+    orderKeys: ReadonlyMap<string, string>,
+    movedRow?: PlacementRow,
+  ) =>
+    _fixture.value.onManualPlacements([{ groupId, order, key, movedRow }], orderKeys);
 const order = (_fixture: _Fixture) => _fixture.value.state.groups[0]?.order;
 async function _setupFixture0(_fixture: _Fixture) {
   _fixture.stack.use(_fixtureFakeTimers());
@@ -110,12 +121,7 @@ it("places a dropped thread from an offline machine by its last known activity",
   };
   await render(_fixture);
   await act(() =>
-    _fixture.value.onManualPlacement(
-      "general",
-      ["local:x", "remote:r"],
-      "remote:r",
-      new Map([["remote:r", "z"]]),
-    ),
+    dropRow(_fixture)("general", ["local:x", "remote:r"], "remote:r", new Map([["remote:r", "z"]])),
   );
   expect(_fixture.value.state.groups[0]!.aside).toEqual(["remote:r"]);
   // Back online and still active, it stays where it was dropped.
@@ -144,7 +150,7 @@ it("continues working with corrupt or unavailable local storage", async () => {
   window.localStorage.setItem = () => {
     throw Error("quota");
   };
-  await act(() => _fixture.value.onManualPlacement("general", ["x", "a", "b"], "x", new Map()));
+  await act(() => dropRow(_fixture)("general", ["x", "a", "b"], "x", new Map()));
   expect(order(_fixture)).toEqual(["x", "a", "b"]);
 });
 
@@ -174,9 +180,7 @@ it("preserves an acknowledged manual drop while its old shell value is still ren
   await _setupFixture0(_fixture);
 
   await act(() => _fixture.value.onInteractionChange(true));
-  await act(() =>
-    _fixture.value.onManualPlacement("general", ["b", "a", "x"], "b", new Map([["b", "0"]])),
-  );
+  await act(() => dropRow(_fixture)("general", ["b", "a", "x"], "b", new Map([["b", "0"]])));
   await act(() => _fixture.value.onInteractionChange(false));
   expect(order(_fixture)).toEqual(["b", "a", "x"]);
   _fixture.input = {
@@ -202,13 +206,13 @@ it("keeps a newly woken shelf row in its chosen slot until its membership and ke
   await render(_fixture);
   await act(() => _fixture.value.onInteractionChange(true));
   await act(() =>
-    _fixture.value.onManualPlacement(
-      "general",
-      ["a", "shelf", "b", "x"],
-      "shelf",
-      new Map([["shelf", "ab"]]),
-      { key: "shelf", eligible: false, orderKey: null, activityAt: 0, arranged: false },
-    ),
+    dropRow(_fixture)("general", ["a", "shelf", "b", "x"], "shelf", new Map([["shelf", "ab"]]), {
+      key: "shelf",
+      eligible: false,
+      orderKey: null,
+      activityAt: 0,
+      arranged: false,
+    }),
   );
   await act(() => _fixture.value.onInteractionChange(false));
   expect(order(_fixture)).toEqual(["a", "shelf", "b", "x"]);
@@ -217,7 +221,8 @@ it("keeps a newly woken shelf row in its chosen slot until its membership and ke
       id: "general",
       rows: [
         ...group(["a", "b"])[0]!.rows,
-        { key: "shelf", eligible: false, orderKey, activityAt: 0, arranged: true },
+        // The server's un-settle time is later than the one the drop recorded.
+        { key: "shelf", eligible: false, orderKey, activityAt: 5, arranged: orderKey !== null },
       ],
     },
   ];
@@ -256,7 +261,7 @@ it("keeps unrelated active positions when a bulk drop's shell echoes precede its
     ],
   };
   await render(_fixture);
-  await act(() => _fixture.value.onManualPlacement("general", ["a", "x", "b"], "b", assignments));
+  await act(() => dropRow(_fixture)("general", ["a", "x", "b"], "b", assignments));
   await act(() => _fixture.value.onInteractionChange(false));
   expect(order(_fixture)).toEqual(["a", "x", "b"]);
   expect(_fixture.value.state.groups[0]!.upper).toEqual(["a"]);

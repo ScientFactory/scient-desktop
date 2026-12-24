@@ -52,6 +52,7 @@ import {
 import {
   createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
+  filterVisibleThreadListThreads,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
@@ -246,7 +247,6 @@ import {
   isSidebarNestedLinkClick,
   isTrailingDoubleClick,
   orderItemsByPreferredIds,
-  planSidebarGroupMove,
   threadGroupDestinations,
   resolveAdjacentThreadId,
   resolveSidebarSweepKeys,
@@ -325,7 +325,9 @@ import {
 import { useSidebarSections } from "../scient/sections/useSidebarSections";
 import { useWhatsAppSidebar, WhatsAppSidebarView } from "../scient/extensions/WhatsAppSidebar";
 import {
+  planStatusGroupMove,
   planStatusThreadDrop,
+  statusDropPlacements,
   statusDropOrderReleased,
 } from "../scient/sidebar/statusAutomaticPlacement";
 import { useStatusAutomaticPlacement } from "../scient/sidebar/useStatusAutomaticPlacement";
@@ -971,10 +973,11 @@ function sidebarSectionsOrder(input: {
 // SCIENT-FORK:END
 
 // SCIENT-FORK:START — status placement moves single threads, so a thread group's members gather
-// again at the highest one. A hook, so the sidebar reads the regrouped list as a frozen value.
+// again at the highest one, above ungrouped threads as in the default order. A hook, so the
+// sidebar reads the regrouped list as a frozen value.
 function useGroupedStatusPlacement(input: Parameters<typeof useStatusAutomaticPlacement>[0]) {
   const placement = useStatusAutomaticPlacement(input);
-  return { ...placement, activeThreads: adjacentGroupMembers(placement.activeThreads) };
+  return { ...placement, activeThreads: adjacentGroupMembers(placement.activeThreads, true) };
 }
 // SCIENT-FORK:END
 
@@ -1786,7 +1789,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       renamingThreadKey !== null,
     optimisticOrder: optimisticDrop?.section === "active" ? optimisticDrop.order : null,
   });
-  const { activeThreads, canonicalActiveOrder } = statusPlacement;
+  const { activeThreads } = statusPlacement;
   const activeKeys = activeThreads.map(threadShellKey);
   const statusOrderedThreadKeys = [
     ...pinnedThreads,
@@ -2968,6 +2971,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
+  // SCIENT-FORK:START
+  const unscopedThreads =
+    dragState === null
+      ? EMPTY_THREADS
+      : filterVisibleThreadListThreads(threads, { delegatedUnderParent });
+  const threadGroupByKey = new Map(
+    (dragState === null ? EMPTY_THREADS : threads).map(
+      (thread) => [threadShellKey(thread), thread.group?.id ?? null] as const,
+    ),
+  );
+  const placementContext =
+    statusPlacement.canonicalActiveThreads === undefined
+      ? undefined
+      : {
+          canonicalActiveOrder: statusPlacement.canonicalActiveThreads.map(threadShellKey),
+          placementOrder: statusPlacement.placementOrder ?? [],
+          groupOf: (key: string) => threadGroupByKey.get(key) ?? null,
+        };
+  // SCIENT-FORK:END
   const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
     // SCIENT-FORK:START — the Sections view keeps its own drag state. Without every key, a drop
     // there would write a new one for each row of the section.
@@ -2975,9 +2997,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // SCIENT-FORK:END
     threads: listedThreads,
     // SCIENT-FORK:START — drag keys follow the canonical Active order, not the status placement.
-    activeThreads: canonicalActiveThreads,
+    // With placement on, that order spans the whole inbox, so rows a filter hides need keys too.
+    activeThreads: statusPlacement.canonicalActiveThreads ?? canonicalActiveThreads,
+    visibleThreads:
+      statusPlacement.canonicalActiveThreads === undefined ? visibleThreads : unscopedThreads,
     // SCIENT-FORK:END
-    visibleThreads,
     workingShelfEnabled,
     inboxReturnAt,
     draggableThreadKeys,
@@ -2998,9 +3022,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (order.every((key, index) => key === current[index])) return null;
       // Unpinned members of a pinned group follow its pinned members and hold no place of their own.
       const members = outline.members.filter((member) => !pinned || member.pinnedAt != null);
-      const assignments = planSidebarGroupMove({
+      const assignments = planStatusGroupMove({
         members: members.map(threadShellKey),
         target,
+        placement: placementContext,
         keysById: pinned ? pinnedKeysById : activeKeysById,
         reorderableKeys,
       });
@@ -3039,7 +3064,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       pinnedKeysById,
       reorderableKeys,
       activeOrder: activeKeys,
-      canonicalActiveOrder,
+      placement: placementContext,
       activeKeysById,
       // SCIENT-FORK:START
       activeReorderableKeys: statusPlacement.reorderableKeys,
@@ -3142,7 +3167,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           : pinnedKeysById,
       assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
       // SCIENT-FORK:START — shell echoes can precede the awaited command result.
-      presentationPending: canonicalActiveOrder !== undefined && plan.kind === "move-active",
+      presentationPending: placementContext !== undefined && plan.kind === "move-active",
       // SCIENT-FORK:END
       ...(group ? { group } : {}),
     };
@@ -3238,7 +3263,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       // SCIENT-FORK:START — acknowledge the visual slot only after every order write succeeds.
       if (plan.kind === "move-active" && plan.order !== null) {
-        statusPlacement.onManualPlacement(activeKey, plan.order, drop.assignedKeys);
+        statusPlacement.onManualPlacements(
+          statusDropPlacements({
+            keys: groupOutlines.get(String(event.active.id))?.members.map(threadShellKey) ?? [
+              activeKey,
+            ],
+            target,
+            heir: planned.source === "active" ? target.heir : undefined,
+            groupOf: placementContext?.groupOf ?? (() => null),
+          }),
+          drop.assignedKeys,
+        );
         setOptimisticDrop((current) =>
           current === drop ? { ...current, presentationPending: false } : current,
         );
