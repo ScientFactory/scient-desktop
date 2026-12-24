@@ -1,4 +1,5 @@
 import type { ConnectorSummary, McpServerConfig } from "@t3tools/contracts";
+import { settingsMoveReach } from "@t3tools/shared/settingsServerDelivery";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -11,6 +12,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
+import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ConnectorSignInButton } from "./ConnectorRecoveryAction";
 import { ActionError, commandFailureMessage } from "./ExtensionsFeedback";
@@ -29,7 +31,13 @@ export function MoveSettingsServerDialog({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { environmentId, callbackOrigin } = useExtensionsEnvironment();
+  const { environmentId, callbackOrigin, inventory, providers } = useExtensionsEnvironment();
+  const settings = useEnvironment(environmentId)?.serverConfig?.settings;
+  const reach =
+    settings && inventory
+      ? settingsMoveReach(server, settings, providers, inventory.providerSupport)
+      : null;
+  const blocked = !reach || reach.stops.length > 0;
   const move = useAtomCommand(moveSettingsServer, { reportFailure: false });
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,12 +47,17 @@ export function MoveSettingsServerDialog({
     transport.type === "http" && !transport.headers.some((header) => header.sensitive);
   const ownClient = transport.type === "http" && transport.oauth !== undefined;
   const submit = async () => {
+    if (blocked) return;
     setMoving(true);
     setError(null);
-    const result = await move({ environmentId, input: { name, server } });
+    const result = await move({
+      environmentId,
+      input: { name, server, newAgents: reach.newAgents },
+    });
     setMoving(false);
     if (result._tag !== "Success") return setError(commandFailureMessage(result, messages));
-    if (result.value.nextStep === "sign-in-required") setNeedsSignIn(result.value.connector);
+    if (result.value.connector.enabled && result.value.nextStep === "sign-in-required")
+      setNeedsSignIn(result.value.connector);
     else onClose();
   };
   return (
@@ -61,14 +74,35 @@ export function MoveSettingsServerDialog({
               <p>
                 <T>Moved. Sign in to finish. Agents receive it after you sign in.</T>
               </p>
+            ) : !reach ? (
+              <p>
+                <T>Checking your agents…</T>
+              </p>
+            ) : reach.stops.length ? (
+              <p>{gt`This server stays in settings because these agents would lose access: ${{ agents: reach.stops.join(", ") }}`}</p>
             ) : (
               <>
                 <p>
+                  {reach.starts.length
+                    ? gt`No agent loses access. When the connector is on, these agents may also get it: ${{ agents: reach.starts.join(", ") }}`
+                    : gt`The same agents can use this server.`}
+                </p>
+                <p>
                   <T>
-                    Scient keeps its keys, and every agent that supports connectors can use it,
-                    under the same name. It stays in settings, turned off, so you can go back.
+                    Tool names may change. Agents may ask for approval again. The original stays off
+                    in settings with its keys.
                   </T>
                 </p>
+                {!server.enabled ? (
+                  <p>
+                    <T>The connector will stay off.</T>
+                  </p>
+                ) : null}
+                {transport.type === "stdio" ? (
+                  <p>
+                    <T>The command will run in the project folder with Scient's own environment.</T>
+                  </p>
+                ) : null}
                 {mayAskToSignIn ? (
                   <p>
                     <T>
@@ -99,7 +133,7 @@ export function MoveSettingsServerDialog({
               asButton
             />
           ) : (
-            <Button disabled={moving} onClick={() => void submit()}>
+            <Button disabled={moving || blocked} onClick={() => void submit()}>
               {moving
                 ? gt`Moving…`
                 : gt({ context: "verb, moves an MCP server to connectors" })`Move`}

@@ -7,10 +7,15 @@ import {
   ExtensionsError,
   type McpServerConfig,
   ProjectId,
+  ProviderInstanceId,
+  ProviderDriverKind,
+  type ServerProvider,
   type ServerSettingsError,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Layer from "effect/Layer";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -24,10 +29,18 @@ import { moveSettingsServer } from "./SettingsServerMove.ts";
 
 const connectorId = ConnectorId.make("con_moved_fixture");
 
-const settings = () =>
+const settings = (locked?: McpServerConfig) =>
   settingsLayer.pipe(
     Layer.provide(ServerSecretStore.layer),
-    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provide(
+      ManagedPolicy.layerTest(
+        locked && {
+          schemaVersion: 1,
+          organization: "Example",
+          settings: { mcpServers: { locked: true, value: { docs: locked } } },
+        },
+      ),
+    ),
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(
       Layer.fresh(ServerConfig.layerTest(process.cwd(), { prefix: "scient-settings-move-" })),
@@ -36,7 +49,12 @@ const settings = () =>
 
 const http = (
   url: string,
-  headers: ReadonlyArray<{ name: string; value: string; sensitive: boolean }> = [],
+  headers: ReadonlyArray<{
+    name: string;
+    value: string;
+    sensitive: boolean;
+    valueRedacted?: boolean;
+  }> = [],
   oauth?: Extract<McpServerConfig["transport"], { type: "http" }>["oauth"],
 ): McpServerConfig => ({
   enabled: true,
@@ -50,19 +68,23 @@ const stdio = (
 
 /** Saves `mcpServers`, then moves `name` as a client that sees it now would. */
 const setup = Effect.fn("setup")(function* (
-  patch: ServerSettingsPatch,
+  patch: ServerSettingsPatch | undefined,
   options: {
+    readonly providers?: readonly ServerProvider[];
+    readonly activationFails?: boolean;
+    readonly afterSwitch?: ServerSettingsPatch;
     readonly add?: Effect.Effect<never, ExtensionsError>;
     /** Runs once the connector is added, before the entry is turned off. */
     readonly added?: Effect.Effect<unknown, ServerSettingsError, ServerSettingsService>;
   } = {},
 ) {
   const service = yield* ServerSettingsService;
-  yield* service.updateSettings(patch);
+  const sql = yield* SqlClient.SqlClient;
+  if (patch) yield* service.updateSettings(patch);
   const asked: Array<ConnectorAddInput & { readonly serverName?: string }> = [];
   const calls: string[] = [];
   const connectors = {
-    add: (input) =>
+    add: (input, move) =>
       Effect.gen(function* () {
         if (options.add) return yield* options.add;
         asked.push(input);
@@ -71,17 +93,26 @@ const setup = Effect.fn("setup")(function* (
             Effect.provideService(ServerSettingsService, service),
             Effect.orDie,
           );
-        return { connector: { connectorId } as never, nextStep: "ready" as const };
+        if (move) {
+          yield* move.turnOff;
+          if (options.afterSwitch)
+            yield* service.updateSettings(options.afterSwitch).pipe(Effect.orDie);
+          if (options.activationFails)
+            return yield* new ExtensionsError({ reason: "not-found", message: "Gone." });
+          calls.push("publish " + move.enabled);
+        }
+        return {
+          connector: { connectorId, enabled: move?.enabled ?? true } as never,
+          nextStep: "ready" as const,
+        };
       }),
-    remove: () => Effect.sync(() => void calls.push("remove")),
-    update: (input) => Effect.sync(() => void calls.push(`enabled ${input.enabled}`)),
-  } satisfies Pick<ConnectorRuntimeShape, "add" | "remove" | "update">;
+  } satisfies Pick<ConnectorRuntimeShape, "add">;
   const seen = Effect.map(service.getSettings, (all) => redactMcpServerSecrets(all).mcpServers);
   const move = (name: string, server?: McpServerConfig) =>
     Effect.flatMap(seen, (servers) =>
       moveSettingsServer(
         { name, server: server ?? servers[name]! },
-        { settings: service, connectors },
+        { settings: service, connectors, sql, providers: Effect.succeed(options.providers ?? []) },
       ),
     );
   const saved = Effect.map(service.getSettings, (all) => all.mcpServers);
@@ -106,7 +137,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("moving a setting
           headers: [{ name: "X-Org", value: "acme", secret: false }],
         },
       ]);
-      expect(calls).toEqual([]);
+      expect(calls).toEqual(["publish true"]);
       // Going back needs only Turn on: the key is still there.
       expect((yield* saved).tracker).toMatchObject({
         enabled: false,
@@ -120,31 +151,154 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("moving a setting
       const local = stdio(
         "npx",
         ["-y", "local-mcp"],
-        [
-          // Written as plain text, but named like a key.
-          { name: "LOCAL_API_KEY", value: "k-1", sensitive: false },
-          { name: "REGION", value: "eu", sensitive: false },
-        ],
+        [{ name: "REGION", value: "eu", sensitive: false }],
       );
       const { asked, calls, move } = yield* setup({
         mcpServers: { local: { ...local, enabled: false } },
       });
-      yield* move("local");
+      expect((yield* move("local")).connector.enabled).toBe(false);
       expect(asked[0]?.target).toEqual({
         type: "local-command",
         command: "npx",
         args: ["-y", "local-mcp"],
-        environment: [
-          { name: "LOCAL_API_KEY", value: "k-1", secret: true },
-          { name: "REGION", value: "eu", secret: false },
-        ],
+        environment: [{ name: "REGION", value: "eu", secret: false }],
       });
-      expect(calls).toEqual(["enabled false"]);
+      expect(calls).toEqual(["publish false"]);
     }).pipe(Effect.provide(settings())),
   );
 
   const project = ProjectId.make("project-a");
   const plain = http("https://docs.example/mcp");
+  const key = (value: string) =>
+    http("https://docs.example/mcp", [
+      { name: "Authorization", value, sensitive: true, valueRedacted: true },
+    ]);
+  const opencode = ProviderInstanceId.make("external");
+  const agent = (driver: string) =>
+    ({
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      instanceId: opencode,
+      displayName: "My agent",
+    }) as ServerProvider;
+  it.effect("restores a hand-written key even when the settings write moved it into storage", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const docs = http("https://docs.example/mcp", [
+        { name: "Authorization", value: "Bearer inline", sensitive: true },
+      ]);
+      yield* fs.writeFileString(settingsPath, JSON.stringify({ mcpServers: { docs } }));
+      const { move, saved } = yield* setup(undefined, { activationFails: true });
+      expect((yield* Effect.flip(move("docs"))).message).toBe("Gone.");
+      expect((yield* saved).docs).toMatchObject(docs);
+    }).pipe(Effect.provide(settings())),
+  );
+  it.effect("refuses managed settings before adding anything", () =>
+    Effect.gen(function* () {
+      const { move, asked } = yield* setup({});
+      expect((yield* Effect.flip(move("docs"))).message).toContain("managed");
+      expect(asked).toEqual([]);
+    }).pipe(Effect.provide(settings(plain))),
+  );
+  it.effect("checks switches in active and archived threads before adding", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { move, asked } = yield* setup({ mcpServers: { docs: plain } });
+      for (const on of [false, true]) {
+        const payload = JSON.stringify({ toolOverrides: { mcpServers: { docs: on } } });
+        yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider,runtime_mode,interaction_mode,created_at,updated_at,archived_at,payload_json)
+          VALUES ('a','p','','codex','full-access','default','','',${on ? "archived" : null},${payload})`;
+        expect((yield* Effect.flip(move("docs"))).message).toContain("thread");
+      }
+      expect(asked).toEqual([]);
+    }).pipe(Effect.provide(settings())),
+  );
+  it.effect("refuses names in use and agents that would lose the server", () =>
+    Effect.gen(function* () {
+      const native = yield* setup(
+        { mcpServers: { docs: plain } },
+        { providers: [{ ...agent("codex"), mcpServers: [{ name: "docs", status: "connected" }] }] },
+      );
+      expect((yield* Effect.flip(native.move("docs"))).message).toContain("My agent");
+      const external = yield* setup(
+        {
+          mcpServers: { docs: plain },
+          providerInstances: {
+            [opencode]: {
+              driver: ProviderDriverKind.make("opencode"),
+              enabled: true,
+              config: { serverUrl: "https://external.example" },
+            },
+          },
+        },
+        { providers: [agent("opencode")] },
+      );
+      expect((yield* Effect.flip(external.move("docs"))).message).toContain("My agent");
+      expect([...native.asked, ...external.asked]).toEqual([]);
+    }).pipe(Effect.provide(settings())),
+  );
+  it.effect(
+    "rejects a rotated key or new project switch and restores after failed activation",
+    () =>
+      Effect.gen(function* () {
+        const before = key("Bearer first");
+        const after = key("Bearer second");
+        for (const patch of [
+          { mcpServers: { docs: after } },
+          { projectSettingsOverrides: { [project]: { mcpServers: { docs: { enabled: false } } } } },
+        ]) {
+          const { move, saved, calls } = yield* setup(
+            { mcpServers: { docs: before } },
+            {
+              added: Effect.flatMap(ServerSettingsService, (service) =>
+                service.updateSettings(patch),
+              ),
+            },
+          );
+          expect((yield* Effect.flip(move("docs"))).message).toContain("changed");
+          expect((yield* saved).docs).toEqual(patch.mcpServers?.docs ?? before);
+          expect(calls).toEqual([]);
+        }
+        const { move, saved } = yield* setup(
+          { mcpServers: { docs: before }, projectSettingsOverrides: { [project]: null } },
+          { activationFails: true },
+        );
+        expect((yield* Effect.flip(move("docs"))).message).toContain("Gone");
+        expect((yield* saved).docs).toEqual(before);
+        const changed = { ...after, enabled: false };
+        const interrupted = yield* setup(
+          { mcpServers: { docs: before } },
+          { activationFails: true, afterSwitch: { mcpServers: { docs: changed } } },
+        );
+        expect((yield* Effect.flip(interrupted.move("docs"))).message).toContain("back on");
+        expect((yield* interrupted.saved).docs).toEqual(changed);
+      }).pipe(Effect.provide(settings())),
+  );
+  it.effect("keeps incompatible commands, mixed sign-in and service conflicts in settings", () =>
+    Effect.gen(function* () {
+      for (const docs of [
+        stdio("node", ["${user_config.mode}"]),
+        stdio("node", [" padded"]),
+        stdio("node", [], [{ name: "NO_PROXY", value: "internal", sensitive: false }]),
+        stdio("node", [], [{ name: "LOCAL_API_KEY", value: "k-1", sensitive: false }]),
+        stdio("node", [], [{ name: "REGION", value: "k-1", sensitive: true }]),
+        stdio("node", [], [{ name: "REGION", value: "eu ", sensitive: false }]),
+        http(
+          "https://a.example",
+          [{ name: "Authorization", value: "Bearer test", sensitive: true }],
+          { clientId: "my-client" },
+        ),
+        http("https://DOCS.example:443/mcp#other"),
+      ]) {
+        const { move, saved, asked } = yield* setup({ mcpServers: { docs, other: plain } });
+        expect((yield* Effect.flip(move("docs"))).message).toBeTruthy();
+        expect(asked).toEqual([]);
+        expect((yield* saved).docs?.enabled).toBe(true);
+      }
+    }).pipe(Effect.provide(settings())),
+  );
   it.effect.each<[string, ServerSettingsPatch, string]>([
     [
       "a value from the environment",
@@ -216,7 +370,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("moving a setting
       );
       const opened = (yield* seen).docs!;
       expect((yield* Effect.flip(move("docs"))).message).toContain("changed in settings");
-      expect(calls).toEqual(["remove"]);
+      expect(calls).toEqual([]);
       expect((yield* saved).docs).toEqual(elsewhere);
       // Opened before that change: refused before anything is added.
       yield* Effect.flip(move("docs", opened));

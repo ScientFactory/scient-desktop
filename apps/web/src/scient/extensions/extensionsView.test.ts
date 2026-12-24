@@ -1,6 +1,7 @@
 import type { McpServerTransport } from "@t3tools/contracts/agentTools";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { settingsMoveReach } from "@t3tools/shared/settingsServerDelivery";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 import {
@@ -32,6 +33,42 @@ const codex = provider("codex");
 const plugin = { id: "test", name: "test", enabled: true, source: "local" as const };
 
 describe("extension audiences", () => {
+  it("names who gains a command or sign-in and who loses an external server", () => {
+    const providers = ["opencode", "muse", "scient", "codex"].map((driver) => ({
+      ...provider(driver),
+      enabled: true,
+    }));
+    const support = providers.map(({ driver, instanceId }) => ({
+      driver,
+      providerInstanceId: instanceId,
+      status: "supported" as const,
+      displayName: driver,
+    }));
+    const settings = {
+      providerInstances: {
+        [providers[0]!.instanceId]: {
+          driver: providers[0]!.driver,
+          config: { serverUrl: "https://external.example" },
+        },
+      },
+      projectSettingsOverrides: {},
+    };
+    const reach = (transport: McpServerTransport) =>
+      settingsMoveReach({ enabled: true, transport }, settings, providers, support);
+    expect(reach({ type: "stdio", command: "node", args: [], env: [] })).toMatchObject({
+      starts: ["muse"],
+      stops: ["opencode"],
+    });
+    expect(
+      reach({
+        type: "http",
+        url: "https://example.org",
+        headers: [],
+        oauth: { clientId: "client" },
+      }),
+    ).toMatchObject({ starts: ["muse", "scient"], stops: ["opencode"] });
+  });
+
   it("keeps account apps with their owning instance and explains other agents", () => {
     const audience = providerExtensionAudience(codex, { ...plugin, source: "remote" }, [
       codex,

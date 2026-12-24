@@ -1,20 +1,25 @@
 /**
  * Moves an MCP server from the environment's settings to a connector of the same name, on the
  * person's request. The connector is added first and the settings entry then turned off, never
- * deleted, so its keys stay for going back. Anything a connector would do differently is refused
- * and the entry keeps working: docs/internals/scient-extensions.md, "Moving a settings server".
+ * deleted, so its keys stay for going back. See "Moving a settings server" in the extensions guide.
  */
 import {
   type ConnectorAddInput,
   type ConnectorAddResult,
   ExtensionsError,
+  isManagedSettingPath,
   type McpServerConfig,
+  type ServerProviders,
   type ServerSettings,
   type SettingsServerMoveInput,
 } from "@t3tools/contracts";
+import { settingsMoveReach } from "@t3tools/shared/settingsServerDelivery";
+import * as Equal from "effect/Equal";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Effect from "effect/Effect";
 
-import { REFERENCE } from "../../mcp/mcpEnvironmentReferences.ts";
+import { settingsServerIdentity } from "./ConnectorIdentity.ts";
+import { connectorProviderSupport } from "./ConnectorProviderSupport.ts";
 import type { ServerSettingsService } from "../../serverSettings.ts";
 import { hostedAccessOf, isImportedKey, isKeyHeader } from "./connectors/LocalConnectorImport.ts";
 import type { ConnectorRuntimeShape } from "./ExtensionsServices.ts";
@@ -28,7 +33,7 @@ const isKey = ({ name, value }: { readonly name: string; readonly value: string 
   isImportedKey(name, { value, names: [] });
 
 /** The connector a settings server becomes, or why it has to stay where it is. */
-export const connectorOfSettingsServer = (
+const connectorOfSettingsServer = (
   name: string,
   settings: Pick<
     ServerSettings,
@@ -44,7 +49,7 @@ export const connectorOfSettingsServer = (
     oauth?.clientId ?? "",
     oauth?.clientSecret?.value ?? "",
   ];
-  if (texts.some((text) => text.search(REFERENCE) >= 0))
+  if (texts.some((text) => text.includes("${")))
     return {
       stays: `${name} takes a value from an environment variable (\${NAME}), which connectors don't do. It keeps working from settings.`,
     };
@@ -58,7 +63,7 @@ export const connectorOfSettingsServer = (
     };
   if (settings.disabledAgentMcpServers.includes(name))
     return {
-      stays: `Your agents' own server named ${name} is turned off, which would turn this one off too. Turn it back on under Found in your agents first.`,
+      stays: `An agent’s own server named ${name} is turned off. That would turn this connector off too.`,
     };
   if (oauth?.issuer !== undefined || oauth?.tokenEndpoint !== undefined)
     return {
@@ -69,7 +74,24 @@ export const connectorOfSettingsServer = (
     oauth?.clientSecret?.value === ""
   )
     return { stays: `A saved key of ${name} is missing. Edit the server and enter it again.` };
-  if (transport.type === "stdio")
+  if (transport.type === "stdio") {
+    if (
+      texts.some((text) => text.trim() !== text) ||
+      // The launcher rewrites proxy exclusions and may replace the lookup proxy.
+      values.some(
+        ({ name }) =>
+          name === "__proto__" ||
+          /^(?:NO|ALL|HTTPS)_PROXY$/iu.test(name) ||
+          !/^[a-zA-Z_][a-zA-Z0-9_]*$/u.test(name),
+      )
+    )
+      return {
+        stays: "Moving this command could change its spaces or variables. It stays in settings.",
+      };
+    if (values.some((entry) => entry.sensitive || isKey(entry)))
+      return {
+        stays: "Moving this command would give agents access to a saved key. It stays in settings.",
+      };
     return {
       target: {
         type: "local-command",
@@ -78,19 +100,46 @@ export const connectorOfSettingsServer = (
         environment: values.map((entry) => ({
           name: entry.name,
           value: entry.value,
-          secret: entry.sensitive || isKey(entry),
+          secret: false,
         })),
       },
     };
+  }
+  const identity = settingsServerIdentity({ name, transport });
+  if (identity !== undefined) {
+    const others = [
+      settings.mcpServers,
+      ...Object.values(settings.projectSettingsOverrides).map(
+        (project) => project.mcpServers ?? {},
+      ),
+    ];
+    for (const servers of others) {
+      for (const [other, entry] of Object.entries(servers)) {
+        if (
+          other !== name &&
+          entry.transport &&
+          settingsServerIdentity({ name: other, transport: entry.transport }) === identity
+        )
+          return {
+            stays: `Another server in settings already connects to this service. ${name} stays in settings.`,
+          };
+      }
+    }
+  }
+  const access = hostedAccessOf(
+    values.map((entry) => ({
+      name: entry.name,
+      value: entry.value,
+      secret: entry.sensitive || isKeyHeader(entry.name) || isKey(entry),
+    })),
+  );
+  if (oauth && (access.credential || access.headers?.some((header) => header.secret)))
+    return {
+      stays: "This server has both a key and a sign-in app. Moving it could lose the sign-in app.",
+    };
   return {
     target: { type: "url", url: transport.url },
-    ...hostedAccessOf(
-      values.map((entry) => ({
-        name: entry.name,
-        value: entry.value,
-        secret: entry.sensitive || isKeyHeader(entry.name) || isKey(entry),
-      })),
-    ),
+    ...access,
     ...(oauth === undefined
       ? {}
       : {
@@ -105,17 +154,24 @@ export const connectorOfSettingsServer = (
 export const moveSettingsServer = Effect.fn("SettingsServerMove.move")(function* (
   input: SettingsServerMoveInput,
   services: {
-    readonly settings: Pick<ServerSettingsService["Service"], "getSettings" | "updateSettings">;
-    readonly connectors: Pick<ConnectorRuntimeShape, "add" | "remove" | "update">;
+    readonly settings: Pick<
+      ServerSettingsService["Service"],
+      "getSettings" | "updateSettings" | "managedPolicy"
+    >;
+    readonly connectors: Pick<ConnectorRuntimeShape, "add">;
+    readonly providers: Effect.Effect<ServerProviders>;
+    readonly sql: SqlClient.SqlClient;
   },
 ): Effect.fn.Return<ConnectorAddResult, ExtensionsError> {
-  const { settings, connectors } = services;
+  const { settings, connectors, sql } = services;
   const { name } = input;
   const changed = () =>
     new ExtensionsError({
       reason: "invalid-input",
       message: `${name} changed in settings since you opened this. Look at it again, then move it.`,
     });
+  if (isManagedSettingPath(settings.managedPolicy, "mcpServers"))
+    return yield* refused("These servers are managed by your organization. They stay in settings.");
   const current = yield* settings.getSettings.pipe(
     Effect.tapError((error) => Effect.logWarning("settings could not be read for a move", error)),
     Effect.mapError(
@@ -126,31 +182,91 @@ export const moveSettingsServer = Effect.fn("SettingsServerMove.move")(function*
         }),
     ),
   );
-  if (current.mcpServers[name] === undefined || !mcpServerUnchanged(current, name, input.server))
-    return yield* changed();
-  const moved = connectorOfSettingsServer(name, current);
-  if ("stays" in moved) return yield* refused(moved.stays);
-  const added = yield* connectors.add({ ...moved, displayName: name, serverName: name });
-  const { connectorId } = added.connector;
-  // Agents get one of the two: while the entry is on, its name wins over the connector's.
-  const off: McpServerConfig = { ...input.server, enabled: false };
-  yield* Effect.gen(function* () {
-    if (!input.server.enabled) yield* connectors.update({ connectorId, enabled: false });
-    yield* settings
-      .updateSettings({
-        mcpServers: { [name]: off },
-        mcpServersExpected: { [name]: input.server },
-      })
-      .pipe(
-        Effect.mapError((error) =>
-          error.operation === "mcp-server-changed"
-            ? changed()
-            : new ExtensionsError({
-                reason: "state-unavailable",
-                message: `Scient couldn't turn off ${name} in settings, so nothing was moved.`,
-              }),
-        ),
+  const source = current.mcpServers[name];
+  if (!source || !mcpServerUnchanged(current, name, input.server)) return yield* changed();
+
+  // Include archived and child threads. Either switch would change what that thread gets.
+  const checkThreads = Effect.gen(function* () {
+    const rows = yield* sql`SELECT 1 FROM orchestration_v2_projection_threads
+      WHERE deleted_at IS NULL AND json_type(payload_json, ${`$.toolOverrides.mcpServers."${name}"`}) IS NOT NULL LIMIT 1`.pipe(
+      Effect.mapError(() => refused("Scient couldn't check the server switches in your threads.")),
+    );
+    if (rows.length)
+      return yield* refused(
+        `A thread has its own switch for ${name}. The server stays in settings.`,
       );
-  }).pipe(Effect.tapError(() => connectors.remove({ connectorId }).pipe(Effect.ignore)));
-  return added;
+  });
+  const eligible = (snapshot: ServerSettings, providers: ServerProviders) => {
+    const moved = connectorOfSettingsServer(name, snapshot);
+    if ("stays" in moved) return moved;
+    const conflict = providers.find((provider) =>
+      provider.mcpServers?.some((server) => server.name === name),
+    );
+    if (conflict)
+      return {
+        stays: `${conflict.displayName ?? conflict.instanceId} already has a server named ${name}.`,
+      };
+    const reach = settingsMoveReach(
+      source,
+      snapshot,
+      providers,
+      connectorProviderSupport(providers),
+    );
+    if (reach.stops.length)
+      return {
+        stays: `${reach.stops.join(", ")} would lose access to ${name}. It stays in settings.`,
+      };
+    if (!Equal.equals(reach.newAgents, input.newAgents ?? []))
+      return { stays: "Your agents changed. Check who will get this server and try again." };
+    return moved;
+  };
+  const moved = eligible(current, yield* services.providers);
+  if ("stays" in moved) return yield* refused(moved.stays);
+  yield* checkThreads;
+
+  // Saving an inline key for the first time adds a storage marker. Rollback must match
+  // the materialized entry actually written, not a prediction based on the old entry.
+  let switchedOff: McpServerConfig | undefined;
+  const turnOff = Effect.gen(function* () {
+    yield* checkThreads;
+    const providers = yield* services.providers;
+    // A rejected guard returns the current snapshot without applying the patch.
+    let accepted = false;
+    const written = yield* settings
+      .updateSettings(
+        { mcpServers: { [name]: { ...input.server, enabled: false } } },
+        (snapshot) => {
+          accepted =
+            Equal.equals(snapshot.mcpServers[name], source) &&
+            !("stays" in eligible(snapshot, providers));
+          return accepted;
+        },
+      )
+      .pipe(Effect.mapError(() => refused(`Scient couldn't turn off ${name} in settings.`)));
+    const off = written.mcpServers[name];
+    if (!accepted || off?.enabled !== false) return yield* changed();
+    if (source.enabled) switchedOff = off;
+  });
+  return yield* connectors
+    .add({ ...moved, displayName: name, serverName: name }, { enabled: source.enabled, turnOff })
+    .pipe(
+      Effect.tapError((error) =>
+        Effect.gen(function* () {
+          const off = switchedOff;
+          if (!off) return;
+          const failed = () =>
+            new ExtensionsError({
+              reason: "state-unavailable",
+              message: `${error.message} Scient couldn't turn ${name} back on. Check it in settings.`,
+            });
+          const restored = yield* settings
+            .updateSettings({ mcpServers: { [name]: input.server } }, (snapshot) =>
+              Equal.equals(snapshot.mcpServers[name], off),
+            )
+            .pipe(Effect.mapError(failed));
+          if (!Equal.equals(restored.mcpServers[name], { ...off, enabled: true }))
+            return yield* failed();
+        }),
+      ),
+    );
 }, Effect.uninterruptible);

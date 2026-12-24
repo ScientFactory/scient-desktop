@@ -649,6 +649,8 @@ export type ConnectorAddInput = typeof ConnectorAddInput.Type;
 
 /** An MCP server in the environment's settings, as the client shows it, to use as a connector. */
 export const SettingsServerMoveInput = Schema.Struct({
+  /** Agents shown as gaining access in the confirmation. */
+  newAgents: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
   name: McpServerName,
   server: McpServerConfig,
 });

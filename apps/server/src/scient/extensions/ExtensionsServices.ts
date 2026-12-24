@@ -132,6 +132,12 @@ export interface ConnectorSignInCallbackOutcome {
   readonly message: string;
 }
 
+/** Only the server can request a move. Hold the connector write lock through the settings switch. */
+export interface SettingsMove {
+  readonly enabled: boolean;
+  readonly turnOff: Effect.Effect<void, ExtensionsError>;
+}
+
 export interface ConnectorRuntimeShape {
   /** Dev identity home only: an access token of a connector it signed in, for a dev app. */
   readonly leaseForDevApp?: (request: DevConnectorLeaseRequest) => Effect.Effect<DevConnectorLease>;
@@ -186,6 +192,7 @@ export interface ConnectorRuntimeShape {
       readonly changedBy?: "you" | "agent";
       readonly serverName?: string;
     },
+    move?: SettingsMove,
   ) => Effect.Effect<ConnectorAddResult, ExtensionsError>;
   /** Connector definitions contributed by an installed Scient plugin bundle. Never signs in. */
   readonly addFromPlugin: (input: {

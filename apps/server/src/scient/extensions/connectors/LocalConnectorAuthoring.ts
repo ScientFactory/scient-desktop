@@ -256,7 +256,10 @@ export interface AuthoringDeps {
   readonly summaryOf: (record: ConnectorRecord) => Effect.Effect<ConnectorSummary>;
   readonly newConnectorId: Effect.Effect<ConnectorId>;
   /** Adds a record (a new connector, or one brought back) and publishes it. */
-  readonly add: (record: ConnectorRecord) => Effect.Effect<ConnectorRecord, ExtensionsError>;
+  readonly add: (
+    record: ConnectorRecord,
+    restoring?: boolean,
+  ) => Effect.Effect<ConnectorRecord, ExtensionsError>;
   readonly update: (
     connectorId: string,
     change: (record: ConnectorRecord, updatedAt: string) => ConnectorRecord,
@@ -927,9 +930,14 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
     if (latest.kind === "removed") {
       if (now !== undefined || previous?.local === undefined)
         return yield* invalid("That connector is already here.");
+      if (
+        previous.movedFromSettings &&
+        (yield* deps.records).some((row) => row.serverName === previous.serverName)
+      )
+        return yield* unsupported("Another connector already uses that server name.");
       yield* restore(previous.local.directory);
       deps.revive(connectorId);
-      yield* deps.add({ ...previous, updatedAt: yield* deps.isoNow });
+      yield* deps.add({ ...previous, updatedAt: yield* deps.isoNow }, true);
       return { kind: latest.kind };
     }
     if (now?.local === undefined) return yield* notFound("That connector no longer exists.");

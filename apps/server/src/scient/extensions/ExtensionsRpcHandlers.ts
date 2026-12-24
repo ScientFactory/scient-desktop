@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import {
@@ -270,6 +271,7 @@ export const makeExtensionsRpcHandlers = ({
   providerInstances,
   changeFeed,
   pluginKeys,
+  sql,
   settings,
 }: Pick<ScientRpcObservers, "observeRpcEffect" | "observeRpcStream"> & {
   readonly connectorRuntime: ConnectorRuntimeShape;
@@ -281,7 +283,11 @@ export const makeExtensionsRpcHandlers = ({
   readonly providerInstances: Pick<ProviderInstanceRegistryShape, "subscribeChanges">;
   readonly changeFeed: ExtensionsChangeFeedShape;
   readonly pluginKeys?: PluginKeyBindings["Service"] | undefined;
-  readonly settings: Pick<ServerSettingsService["Service"], "getSettings" | "updateSettings">;
+  readonly sql: SqlClient.SqlClient;
+  readonly settings: Pick<
+    ServerSettingsService["Service"],
+    "getSettings" | "updateSettings" | "managedPolicy"
+  >;
 }) => {
   const traceAttributes = { "rpc.aggregate": "extensions" } as const;
   const observe = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
@@ -432,7 +438,12 @@ export const makeExtensionsRpcHandlers = ({
     [WS_METHODS.extensionsSettingsServerMove]: (input) =>
       observe(
         WS_METHODS.extensionsSettingsServerMove,
-        moveSettingsServer(input, { settings, connectors: connectorRuntime }),
+        moveSettingsServer(input, {
+          settings,
+          connectors: connectorRuntime,
+          sql,
+          providers: providerRegistry.getProviders,
+        }),
       ),
     [WS_METHODS.extensionsConnectorTest]: (input) =>
       observe(

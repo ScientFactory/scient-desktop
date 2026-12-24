@@ -1,6 +1,11 @@
 import {
   mcpServerVariableRecord,
   type McpServerTransport,
+  type McpServerConfig,
+  type ConnectorProviderSupport,
+  type ProviderInstanceId,
+  type ServerProviders,
+  type ServerSettings,
   type McpServerVariable,
   type ResolvedMcpServer,
 } from "@t3tools/contracts/agentTools";
@@ -43,6 +48,47 @@ export function settingsServerReachesDriver(
   if (HTTP_ONLY_DRIVERS.has(driver))
     return transport.type === "http" && transport.oauth === undefined;
   return false;
+}
+
+/** The confirmation and the server use the same agent list, including project-only agents. */
+export function settingsMoveReach(
+  server: McpServerConfig,
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  providers: ServerProviders,
+  support: ReadonlyArray<ConnectorProviderSupport>,
+) {
+  const starts: string[] = [];
+  const stops: string[] = [];
+  const newAgents: ProviderInstanceId[] = [];
+  for (const provider of providers) {
+    const { instanceId, driver } = provider;
+    if (
+      !provider.enabled &&
+      !Object.values(settings.projectSettingsOverrides).some(
+        (project) => project.providerInstances?.[instanceId]?.enabled === true,
+      )
+    )
+      continue;
+    const config = settings.providerInstances[instanceId]?.config;
+    const external =
+      driver === "opencode" &&
+      config !== null &&
+      typeof config === "object" &&
+      "serverUrl" in config &&
+      typeof config.serverUrl === "string" &&
+      config.serverUrl.trim() !== "";
+    const entry = support.find((row) => row.providerInstanceId === instanceId);
+    const after = !external && entry !== undefined && entry.status !== "unsupported";
+    const label = provider.displayName ?? instanceId;
+    if (!after && settingsServerReachesDriver(driver, server.transport, { acpSupportsHttp: true }))
+      stops.push(label);
+    // A negotiated HTTP settings server can be new to an agent that only accepts stdio.
+    if (after && !settingsServerReachesDriver(driver, server.transport)) {
+      starts.push(label);
+      newAgents.push(instanceId);
+    }
+  }
+  return { starts, stops, newAgents: newAgents.sort() };
 }
 
 /**
