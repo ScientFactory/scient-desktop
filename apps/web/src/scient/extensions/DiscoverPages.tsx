@@ -11,7 +11,11 @@ import {
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import { AccountServiceItem, accountServicesFor } from "./AccountServicePages";
-import { accountServiceSearchText, isAccountServiceStoreEntry } from "./accountServices";
+import {
+  accountServiceSearchText,
+  isAccountServiceStoreEntry,
+  type AccountService,
+} from "./accountServices";
 import { extensionCategoryDescription, extensionCategoryTitle } from "./extensionCategoryCopy";
 import { Link, Navigate } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
@@ -231,19 +235,27 @@ function homeSectionRows(available: number): number {
   return shown - (shown % 2);
 }
 
+/** Only fold a catalog entry when its exact link is available from a visible service. */
+function linkedPick(services: readonly AccountService[], entry: DiscoverEntry) {
+  return services.some((service) =>
+    service.alternatives?.some((option) => "catalog" in option && option.catalog === entry.name),
+  );
+}
+
 // Use the same rows for rendering and for suppressing duplicates on the store shelves.
 function homeSection(section: DiscoverCatalogSection, resolve: MessageResolver) {
   const all = accountServicesFor(section.category, "", resolve);
   if (section.category !== "most-used" && section.total + all.length < 4)
     return { section, preview: null };
   const services = all.filter((service) => !service.categoryPageOnly?.includes(section.category));
-  const available = services.length + section.entries.length;
+  const entries = section.entries.filter((entry) => !linkedPick(all, entry));
+  const available = services.length + entries.length;
   const rows = section.category === "most-used" ? available : homeSectionRows(available);
   return {
     section,
     preview: {
       services: services.slice(0, rows),
-      entries: section.entries.slice(0, Math.max(0, rows - services.length)),
+      entries: entries.slice(0, Math.max(0, rows - services.length)),
     },
   };
 }
@@ -419,11 +431,23 @@ function DiscoverSearchResults({ query }: { readonly query: string }) {
   const pending = curated.data === null && !curated.error;
   const terms = extensionSearchTerms(query);
   const catalogList = catalogEntries(catalog);
-  const connectors = rankExtensions(inventory?.connectors ?? [], terms, connectorSearchText);
+  const services = accountServicesFor(undefined, query, messages);
+  const curatedEntries = curated.data?.entries ?? [];
+  const linked = curatedEntries.filter((entry) => linkedPick(services, entry));
+  // A catalog page opens its installed connector. Keep other accounts and custom names reachable.
+  const connectors = rankExtensions(inventory?.connectors ?? [], terms, connectorSearchText).filter(
+    (connector) =>
+      connector.accountLabel ||
+      !linked.some(
+        (entry) =>
+          entry.installedConnectorId === connector.connectorId &&
+          entry.title === connector.displayName,
+      ),
+  );
   const shownConnectorIds = new Set(connectors.map((connector) => connector.connectorId));
   const installedHere = (entry: DiscoverEntry) =>
     entry.installedConnectorId !== undefined && shownConnectorIds.has(entry.installedConnectorId);
-  const picks = (curated.data?.entries ?? []).filter((entry) => !installedHere(entry));
+  const picks = curatedEntries.filter((entry) => !installedHere(entry) && !linked.includes(entry));
   const pickNames = new Set(curated.data?.entries.map((entry) => entry.name));
   const pickRows = picks.map((entry) => ({
     text: pickSearchText(entry),
@@ -442,7 +466,7 @@ function DiscoverSearchResults({ query }: { readonly query: string }) {
         />
       ),
     })),
-    ...accountServicesFor(undefined, query, messages).map((service) => ({
+    ...services.map((service) => ({
       text: accountServiceSearchText(service, messages),
       leads: service.categories.includes("most-used"),
       row: <AccountServiceItem key={`account:${service.id}`} service={service} />,
@@ -653,7 +677,12 @@ function StoreSection({
       <ExtensionGrid label={group.title}>
         {ready
           ? rows.map(({ provider, entry }) => (
-              <StoreEntryRow key={`${entry.kind}:${entry.id}`} provider={provider} entry={entry} />
+              <StoreEntryRow
+                key={`${entry.kind}:${entry.id}`}
+                provider={provider}
+                entry={entry}
+                showPublisher
+              />
             ))
           : null}
       </ExtensionGrid>
@@ -793,8 +822,10 @@ function CategoryContents({
     picks.data?.entries ??
     catalog?.sections.find((section) => section.category === category)?.entries ??
     [];
-  const visiblePicks = rankExtensions(curated, extensionSearchTerms(query), pickSearchText);
   const services = accountServicesFor(category, query, messages);
+  const visiblePicks = rankExtensions(curated, extensionSearchTerms(query), pickSearchText).filter(
+    (entry) => !linkedPick(services, entry),
+  );
   const ready = picks.data !== null || picks.error !== null;
   // A service several stores list shows once, in the first store's section; its page then lists
   // every agent's copy.

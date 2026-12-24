@@ -991,6 +991,9 @@ function canonicalUrl(value: string): string {
   }
 }
 
+/** GhostPaw and the Claude channel plugin share a name only. */
+export const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
+
 /** Whether an agent-store entry is the same service as one of Scient's curated connectors. */
 export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) {
   return (
@@ -999,7 +1002,8 @@ export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) 
     curated.agentStores?.antigravity === entry.id ||
     curated.name === entry.id ||
     curated.name === entry.name ||
-    curated.title?.toLowerCase() === entry.displayName.toLowerCase() ||
+    (curated.name !== TELEGRAM_BOT_SERVER &&
+      curated.title?.toLowerCase() === entry.displayName.toLowerCase()) ||
     (entry.website !== undefined &&
       [curated.websiteUrl, ...curated.remotes.map((remote) => remote.url)].some(
         (url) => url !== undefined && canonicalUrl(url) === canonicalUrl(entry.website!),

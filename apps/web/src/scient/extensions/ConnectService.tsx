@@ -118,7 +118,7 @@ export function ConnectService({
 }) {
   const { routes, audience, canWrite } = access;
   if (!canWrite) return null;
-  if (routes.length === 0) return <ConnectOnPage service={service} />;
+  if (service.id === "telegram" || routes.length === 0) return <ConnectOnPage service={service} />;
   return (
     <ConnectCard
       name={service.name}
