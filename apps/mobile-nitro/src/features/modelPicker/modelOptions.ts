@@ -73,8 +73,8 @@ export function findModelOption(
 
 /**
  * The models a thread may switch to, as apps/mobile's buildModelOptions lists them: providers the
- * policy allows, enabled for the project, installed and signed in; hidden models left out unless
- * selected; each provider's saved order. The current selection is always listed.
+ * policy allows, enabled for the project, installed and signed in; hidden and unavailable models
+ * left out unless selected; each provider's saved order. The current selection is always listed.
  */
 export function buildModelOptions(
   config: ServerConfig | null,
@@ -87,7 +87,7 @@ export function buildModelOptions(
     byArguments = new Map();
     modelOptionsCache.set(config, byArguments);
   }
-  const key = JSON.stringify([hiddenSelection(config, current), projectId]);
+  const key = JSON.stringify([unofferedSelection(config, current), projectId]);
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(config, current, projectId);
@@ -101,17 +101,15 @@ export function buildModelOptions(
 // providers.
 const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
-/** The selection changes the list only when it keeps a hidden model listed. */
-function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
-  const hidden = current
-    ? config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels
-    : undefined;
-  if (!current || !hidden?.length) return null;
+/** The selection changes the list only when it keeps a hidden or unavailable model listed. */
+function unofferedSelection(config: ServerConfig, current: ModelSelection | null) {
+  if (!current) return null;
+  const hidden = config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels;
   const provider = config.providers.find(
     (candidate) => candidate.instanceId === current.instanceId,
   );
   const model = findSelectedModel(provider, current.model);
-  return model && !model.isCustom && hidden.includes(model.slug)
+  return model && (model.unavailableReason || (!model.isCustom && hidden?.includes(model.slug))) // SCIENT-FORK
     ? [current.instanceId, model.slug]
     : null;
 }
@@ -161,7 +159,9 @@ function computeModelOptions(
         ? findSelectedModel(provider, current.model)?.slug
         : undefined;
     const models = provider.models.filter(
-      (model) => model.isCustom || !hidden.has(model.slug) || model.slug === selectedSlug,
+      (model) =>
+        model.slug === selectedSlug ||
+        (!model.unavailableReason && (model.isCustom || !hidden.has(model.slug))), // SCIENT-FORK
     );
     if (order.size > 0) {
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));

@@ -276,6 +276,7 @@ export function resolveSelectableModelSelection(
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
   // The new-thread picker never lists a hidden model, so a remembered one is stale.
   const model = findSelectedModel(provider, selection.model);
+  if (model?.unavailableReason) return null; // SCIENT-FORK: nor one that cannot run.
   if (
     model &&
     !model.isCustom &&
@@ -506,7 +507,9 @@ function computeModelOptions(
     );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
-      (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
+      (model) =>
+        !model.unavailableReason && // SCIENT-FORK
+        (includeHidden || model.isCustom || !hiddenModels.has(model.slug)),
     );
     if (order.size > 0)
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -595,6 +598,7 @@ function computeModelOptions(
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
+        model?.unavailableReason !== undefined || // SCIENT-FORK
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }

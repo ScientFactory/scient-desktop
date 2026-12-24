@@ -243,8 +243,8 @@ export function resolvePromptLinkModelSelection(
       }
     }
   }
-  const model = (fallback.models.find((candidate) => candidate.isDefault) ?? fallback.models[0])
-    ?.slug;
+  const offered = fallback.models.filter((candidate) => !candidate.unavailableReason); // SCIENT-FORK
+  const model = (offered.find((candidate) => candidate.isDefault) ?? offered[0])?.slug;
   if (model === undefined) return null;
   return {
     selection: { instanceId: fallback.instanceId, model },

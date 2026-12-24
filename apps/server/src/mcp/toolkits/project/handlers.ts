@@ -574,6 +574,7 @@ const launchesThread = McpToolAccess.startsThreads(
           );
           if (optionCatalogModel === undefined) {
             yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
+            yield* OrchestrationMcp.refuseUnavailableModel(provider, model); // SCIENT-FORK
           }
           const options = yield* OrchestrationMcp.validateModelOptions(
             provider,

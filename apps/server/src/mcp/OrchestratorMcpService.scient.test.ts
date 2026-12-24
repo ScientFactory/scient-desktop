@@ -48,6 +48,7 @@ const provider = (
   instanceId: ProviderInstanceId,
   driver: string,
   slugs: ReadonlyArray<string>,
+  unavailable: ReadonlyArray<string> = [],
 ): ServerProvider => ({
   instanceId,
   driver: ProviderDriverKind.make(driver),
@@ -57,7 +58,13 @@ const provider = (
   status: "ready",
   auth: { status: "authenticated" },
   checkedAt: "2026-11-15T00:00:00.000Z",
-  models: slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+  models: slugs.map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+    ...(unavailable.includes(slug) ? { unavailableReason: "Signed out." } : {}),
+  })),
   slashCommands: [],
   skills: [],
 });
@@ -139,8 +146,19 @@ const serviceLayer = (input: {
     Layer.provide(NodeServices.layer),
   );
 
+interface DelegateCase {
+  readonly name: string;
+  readonly slugs: ReadonlyArray<string>;
+  readonly unavailable?: ReadonlyArray<string>;
+  /** Null asks for no model. */
+  readonly requested?: string | null;
+  readonly retry?: boolean;
+  readonly dispatched?: string;
+  readonly refusal?: string;
+}
+
 describe("OrchestratorMcpService delegate target recovery", () => {
-  it.effect.each([
+  it.effect.each<DelegateCase>([
     {
       name: "a bare name runs its one prefixed model",
       slugs: ["openai-codex/gpt-6-luna", "anthropic/claude-opus-5-5"],
@@ -151,7 +169,42 @@ describe("OrchestratorMcpService delegate target recovery", () => {
       slugs: ["openai-codex/gpt-6-luna", "openai-work/gpt-6-luna"],
       refusal: "openai-codex/gpt-6-luna, openai-work/gpt-6-luna. Pass one of them exactly.",
     },
-  ])("$name", ({ slugs, dispatched, refusal }) =>
+    {
+      name: "a name shared with an unavailable model runs the one that can run",
+      slugs: ["openai-codex/gpt-6-luna", "openai-work/gpt-6-luna"],
+      unavailable: ["openai-codex/gpt-6-luna"],
+      dispatched: "openai-work/gpt-6-luna",
+    },
+    {
+      name: "an unavailable model is refused with its reason and what can run",
+      slugs: ["openai-codex/gpt-6-luna", "anthropic/claude-opus-5-5"],
+      unavailable: ["openai-codex/gpt-6-luna"],
+      requested: "openai-codex/gpt-6-luna",
+      refusal: "Signed out. Closest: anthropic/claude-opus-5-5.",
+    },
+    {
+      name: "a retry replays its accepted model though it is unavailable now",
+      slugs: ["openai-codex/gpt-6-luna", "anthropic/claude-opus-5-5"],
+      unavailable: ["openai-codex/gpt-6-luna"],
+      requested: "openai-codex/gpt-6-luna",
+      retry: true,
+      dispatched: "openai-codex/gpt-6-luna",
+    },
+    {
+      name: "without a model the child gets the first one that can run",
+      slugs: ["apple/on-device", "ollama/llama"],
+      unavailable: ["apple/on-device"],
+      requested: null,
+      dispatched: "ollama/llama",
+    },
+    {
+      name: "without a model and with none that can run, the task is refused",
+      slugs: ["apple/on-device"],
+      unavailable: ["apple/on-device"],
+      requested: null,
+      refusal: "has no model available",
+    },
+  ])("$name", ({ slugs, unavailable, requested = "GPT-6-luna", retry, dispatched, refusal }) =>
     Effect.gen(function* () {
       const commands: Array<{ readonly modelSelection?: unknown }> = [];
       const task = {
@@ -167,10 +220,10 @@ describe("OrchestratorMcpService delegate target recovery", () => {
       const layer = serviceLayer({
         providers: [
           provider(codexInstanceId, "codex", ["gpt-5.4"]),
-          provider(scientInstanceId, "scient", slugs),
+          provider(scientInstanceId, "scient", slugs, unavailable),
         ],
         threads: {
-          hasReceipt: () => Effect.succeed(false),
+          hasReceipt: () => Effect.succeed(retry === true),
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           getThreadRecords: (threadId) =>
             Effect.succeed(
@@ -192,7 +245,10 @@ describe("OrchestratorMcpService delegate target recovery", () => {
         Effect.flatMap((service) =>
           service.delegateTask(scope, {
             task: "Review the change.",
-            target: { providerInstanceId: scientInstanceId, model: "GPT-6-luna" },
+            target: {
+              providerInstanceId: scientInstanceId,
+              ...(requested === null ? {} : { model: requested }),
+            },
             mode: "async",
             clientRequestId: "g5-delegate",
           }),
@@ -212,4 +268,33 @@ describe("OrchestratorMcpService delegate target recovery", () => {
       }
     }),
   );
+
+  it.effect("lists only models that can run", () => {
+    const layer = serviceLayer({
+      providers: [
+        provider(
+          scientInstanceId,
+          "scient",
+          ["apple/on-device", "ollama/llama"],
+          ["apple/on-device"],
+        ),
+      ],
+      threads: {
+        isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+        getThreadRecords: () => Effect.succeed(parentProjection([])),
+      },
+    });
+    return Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      for (const search of [undefined, "on-device llama", "llama"]) {
+        const listed = yield* service.capabilities(scope, search === undefined ? {} : { search });
+        assert.notInclude(JSON.stringify(listed.providers), "apple/on-device");
+      }
+      const all = yield* service.capabilities(scope, {});
+      assert.deepEqual(
+        all.providers[0]?.models.map((model) => model.id),
+        ["ollama/llama"],
+      );
+    }).pipe(Effect.provide(layer));
+  });
 });

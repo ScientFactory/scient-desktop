@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -87,5 +88,39 @@ describe("automatic model", () => {
     expect(defaults([retained, work])).toEqual([ownDefault, workDefault]);
     // Nothing is ready yet, as while the server starts.
     expect(defaults([account("claudeAgent", timedOut)])).toEqual([ownDefault]);
+  });
+});
+
+describe("a model that cannot run", () => {
+  const instanceId = ProviderInstanceId.make("scient");
+  const gone = { instanceId, model: "ollama/llama" };
+  const config = {
+    providers: [
+      {
+        instanceId,
+        driver: "scient",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "unknown", required: false },
+        models: [
+          { slug: "ollama/llama", unavailableReason: "No longer reported." },
+          { slug: "ollama/qwen" },
+        ].map((model) => ({ name: model.slug, isCustom: false, capabilities: null, ...model })),
+      },
+    ],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      providerModelPreferences: {},
+    },
+  } as unknown as ServerConfig;
+
+  it("is offered only on a thread that already uses it", () => {
+    const slugs = (current: typeof gone | null) =>
+      buildModelOptions(config, current, null).map((option) => option.selection.model);
+    expect(slugs(null)).toEqual(["ollama/qwen"]);
+    expect(slugs(gone)).toEqual(["ollama/llama", "ollama/qwen"]);
+    expect(slugs(null)).toEqual(["ollama/qwen"]);
   });
 });
