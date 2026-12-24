@@ -893,6 +893,8 @@ function accountServiceRoutesFromInventory(
           };
     if (provider.driver === "scient") {
       if (appId === undefined) {
+        // Reading Claude's plugin directory does not provide its terminal channels runtime.
+        if (service.stores?.claude === TELEGRAM_CLAUDE_PLUGIN) return [];
         if (service.stores?.claude) return fromStore("claude-store", service.stores.claude);
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
         // installed through that home's Codex, when that agent loads it at all.
@@ -1051,6 +1053,16 @@ export function storeEntryAudience(
   entry: Pick<ProviderStoreEntry, "kind" | "id" | "apps">,
   providers: ReadonlyArray<ServerProvider>,
 ): ExtensionAudience {
+  if (entry.kind === "shared" && entry.id === TELEGRAM_CLAUDE_PLUGIN) {
+    const shared = providerStoreAudience(provider, entry.kind, providers, entry.id);
+    return {
+      layer: "account",
+      connected: providers
+        .filter((agent) => agent.driver === "claudeAgent" && audienceReaches(shared, agent))
+        .map((agent) => ({ instanceId: agent.instanceId, label: providerLabel(agent) })),
+      pending: [],
+    };
+  }
   const service =
     entry.kind === "codex" && entry.apps[0] ? accountServiceForApp(entry.apps[0]) : undefined;
   return service

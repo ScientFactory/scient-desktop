@@ -21,6 +21,7 @@ import {
   serviceInventoryRead,
   isAccountRoute,
   type StorePluginRoute,
+  TELEGRAM_CLAUDE_PLUGIN,
 } from "./accountServices";
 import { AgentRow } from "./AgentRow";
 import { AgentSetupLink, PluginSetup } from "./PluginSetup";
@@ -422,6 +423,13 @@ export function ServiceAgentsList({
   const { routes, open, providers, reread, blocked, readDenied } = access;
   const served = servedRouteIds(routes, providers, primary);
   if (!routes.length) {
+    if (service.stores?.claude === TELEGRAM_CLAUDE_PLUGIN)
+      return (
+        <PluginSetup
+          candidates={providers.filter(({ driver }) => driver === "claudeAgent")}
+          requiredAgent="Claude Code"
+        />
+      );
     // Scient Agent can install a shared plugin itself, but reads Codex plugins through Codex.
     const candidates = providers.filter(({ driver }) => {
       switch (driver) {

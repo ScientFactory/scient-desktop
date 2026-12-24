@@ -101,7 +101,7 @@ export function StoreEntryRow({
   return (
     <ExtensionRow
       target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
-      audience={storeEntryAudience(provider, entry, providers)}
+      audience={telegram ? null : storeEntryAudience(provider, entry, providers)}
       name={entry.displayName}
       iconUrl={entry.iconUrl}
       tagline={tagline}
@@ -609,16 +609,18 @@ function ConnectedStoreDetail({
       />
       <AboutCard
         rows={[
-          entry.kind === "codex" && !entry.apps.length
-            ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
-            : [
-                // Who this listing's copy reaches; other agents' copies are under Your agents.
-                gt`This version`,
-                <WorksWithValue
-                  key="works-with"
-                  audience={storeEntryAudience(provider, entry, providers)}
-                />,
-              ],
+          telegram
+            ? [gt`Works with`, "Claude Code"]
+            : entry.kind === "codex" && !entry.apps.length
+              ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
+              : [
+                  // Who this listing's copy reaches; other agents' copies are under Your agents.
+                  gt`This version`,
+                  <WorksWithValue
+                    key="works-with"
+                    audience={storeEntryAudience(provider, entry, providers)}
+                  />,
+                ],
           connector
             ? [
                 gt`Also available`,
