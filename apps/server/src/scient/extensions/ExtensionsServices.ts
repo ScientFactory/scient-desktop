@@ -74,6 +74,8 @@ export interface EligibleConnector {
   readonly accountLabel?: string;
   /** Credential generation: reconnect bumps it so providers refresh stale empty tool catalogs. */
   readonly authRevision?: number;
+  /** Its service speaks MCP 2026-07-28. */
+  readonly modern?: boolean;
   /** Proves which endpoint and account it reaches (see `ConnectorIdentity.ts`); absent when unproven. */
   readonly serviceIdentity?: string;
 }
@@ -91,13 +93,17 @@ export const CONNECTOR_FORWARDED_REQUEST_HEADERS = [
   "accept",
   "mcp-session-id",
   "mcp-protocol-version",
+  "mcp-method",
+  "mcp-name",
   "last-event-id",
 ] as const;
+/** Headers a tool's own schema asks for (MCP 2026-07-28); forwarded too. */
+export const MCP_PARAM_HEADER = "mcp-param-";
 
 export interface ConnectorForwardRequest {
   readonly connectorId: ConnectorId;
   readonly method: "GET" | "POST" | "DELETE";
-  /** Lower-cased, already filtered to CONNECTOR_FORWARDED_REQUEST_HEADERS. */
+  /** Lower-cased, already filtered to the forwarded headers above. */
   readonly headers: Readonly<Record<string, string>>;
   /** Buffered request body (POST only), bounded by the route. */
   readonly body: Uint8Array | undefined;
@@ -124,6 +130,8 @@ export interface ConnectorSignInCallbackQuery {
   readonly code: string | undefined;
   readonly error: string | undefined;
   readonly errorDescription: string | undefined;
+  /** RFC 9207 `iss`: the authorization server that says it answered. */
+  readonly issuer: string | undefined;
 }
 
 export interface ConnectorSignInCallbackOutcome {
@@ -248,6 +256,11 @@ export interface ConnectorRuntimeShape {
    * Live grant re-check for each proxied request: on, eligible, for this project and agent.
    * Whether it is signed in is `forward`'s to answer (a refused sign-in keeps failing discovery).
    */
+  /** The answer to a request for a connector the caller may not use now. */
+  readonly unavailable: (
+    request: Pick<ConnectorForwardRequest, "connectorId" | "method" | "body">,
+    message: string,
+  ) => Effect.Effect<ConnectorForwardResponse, ExtensionsError>;
   readonly isGranted: (input: {
     readonly connectorId: ConnectorId;
     readonly projectId: ProjectId | undefined;

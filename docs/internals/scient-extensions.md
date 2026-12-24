@@ -358,6 +358,8 @@ backed by the credential port, following MCP authorization 2025-11-25:
 1. Unauthenticated `initialize` probe. 2xx with a valid result → `auth: none`.
    401 → parse `WWW-Authenticate` (`resource_metadata`, `scope`). An SSE answer
    is read with the proxy's own SSE parser (same line endings and event bound).
+   A server that refuses `initialize` is asked `server/discover`, so one that speaks
+   only MCP 2026-07-28 can be added.
    Only a response envelope answers the probe (its id, no `method`, and a
    `result` or `error`); a server request that reuses the id is skipped.
    If an open hosted connector later answers 401, Scient offers this same
@@ -371,7 +373,8 @@ backed by the credential port, following MCP authorization 2025-11-25:
    deployed (`scientfactory.com`); until then it is not advertised.
 4. PKCE S256 and RFC 8707 `resource` on authorization and token requests.
 5. Pending authorization keyed by a 32-byte `state`, single-claim, 10-minute TTL,
-   at most 16 pending.
+   at most 16 pending. RFC 9207: a callback's `iss` must name the server the sign-in was
+   sent to, and must be there if that server's metadata promises it.
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Once the refresh holds
@@ -459,8 +462,23 @@ uses one policy:
 `POST|GET|DELETE /mcp/connectors/:connectorId`, mounted beside `/mcp` and outside
 environment auth (the MCP session token is the authority, as for `/mcp`).
 
-- Forwards `content-type`, `accept`, `mcp-protocol-version`, `last-event-id`;
-  drops everything else including `authorization`, `cookie`.
+- Forwards `content-type`, `accept`, `mcp-protocol-version`, `mcp-method`, `mcp-name`,
+  `mcp-param-*`, `last-event-id`; drops everything else including `authorization`, `cookie`.
+- MCP 2026-07-28 (`ConnectorModern.ts`) has no handshake or session. A request speaks it when its
+  `_meta` names a protocol version, and only such a request is treated so: a session id is
+  ignored, `subscriptions/listen` gets a stream's 30 minutes, and Scient's own answers take that
+  version's shape. The proxy does not translate between versions, so an older agent finds a server
+  that speaks only this one empty, with the reason. Only Scient's own Test and tool reads
+  translate (`makeDualEraFetch`), because their SDK client knows only the older versions.
+- Agents learn from `server/discover` which version to use and remember it by address. Such a
+  request therefore gets the service's own 400, 404, 405, 415 or 422 back, with its JSON-RPC error
+  if it sent one, credentials hidden. Scient keeps the latest verdict for the connector's current
+  address (the record's `modern`; a move forgets it) and uses it in every delivery and every answer it
+  writes itself:
+  a service not seen to speak the new version answers `server/discover` with method not found, and
+  the agent starts a handshake. A modern connector's proxy address ends in `?mcp=2026-07-28`, so an
+  agent never applies to it what it remembered of the older one. A chat whose service goes back to
+  an older version is re-issued; one whose service becomes modern keeps running.
 - `mcp-session-id` is proxy-owned: the agent receives an opaque id bound to the
   connector and to the Scient provider session that opened it, and only that
   session can use or terminate it. Vendor session ids never reach the agent.
@@ -497,12 +515,12 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
   verifiable JSON is replaced by a Scient JSON-RPC error (ending the stream).
   Response headers are rebuilt by Scient: content type, a protocol version only
   when it is a known MCP version (2024-11-05, 2025-03-26, 2025-06-18,
-  2025-11-25), and the proxy session id; nothing else is forwarded.
+  2025-11-25, 2026-07-28), and the proxy session id; nothing else is forwarded.
 - Scient holds and applies credentials of any nonempty length (entered keys,
   the Basic password half, bound keys, issued access and refresh tokens, DCR
   and user client secrets, borrowed tokens, local keys and cookies) and hides
   each one as above. An empty entered value or Basic password half is refused.
-- Only MCP results pass through. 202/204, `GET` 405 and session 404 keep their
+- Only MCP results pass through, and the errors named above. 202/204, a 405 to `GET` or `DELETE`, and session 404 keep their
   status with server-owned bodies; every other upstream status or content type
   becomes a server-owned error, so vendor error text never reaches the agent.
 - On upstream 401 with OAuth: one forced refresh, then the buffered request is

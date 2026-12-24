@@ -156,6 +156,8 @@ interface FakeVendor {
   extraTools: string[];
   /** Every tool called, by name. */
   called: string[];
+  /** How the authorization server is found: `openid` metadata promises `iss`. Default: OAuth. */
+  discovery?: "openid" | "none";
 }
 
 let vendor: FakeVendor;
@@ -411,6 +413,110 @@ const handleMcp = async (
   }
 };
 
+const MODERN = "2026-07-28";
+const META = "io.modelcontextprotocol/";
+const decodeHeader = (value: string | undefined) => {
+  const encoded = /^=\?base64\?(.*)\?=$/.exec(value ?? "")?.[1];
+  return encoded === undefined ? value : Buffer.from(encoded, "base64").toString("utf8");
+};
+const modernVendor = {
+  mode: "modern" as "modern" | "legacy" | "legacy-200" | "down" | "echo-code" | "asks",
+  /** Holds the next discovery at the door; it answers as the mode was when it arrived. */
+  held: undefined as undefined | { arrived: () => void; gate: Promise<void> },
+};
+
+/** A server that speaks only MCP 2026-07-28, as strict as the specification asks. */
+const handleModern = async (
+  request: NodeHttp.IncomingMessage,
+  response: NodeHttp.ServerResponse,
+) => {
+  if (request.method !== "POST") {
+    response.writeHead(405);
+    return void response.end();
+  }
+  const message = JSON.parse(await readBody(request)) as {
+    id: unknown;
+    method: string;
+    params?: {
+      name?: string;
+      arguments?: { region?: string };
+      _meta?: Record<string, unknown>;
+    };
+  };
+  const { mode, held } = modernVendor;
+  if (held !== undefined && message.method === "server/discover") {
+    modernVendor.held = undefined;
+    held.arrived();
+    await held.gate;
+  }
+  if (mode === "down") return json(response, 503, {});
+  if (mode === "legacy") return json(response, 400, { error: "Bad request" });
+  const fail = (status: number, code: number, text: string, data?: unknown) =>
+    json(response, status, {
+      jsonrpc: "2.0",
+      id: message.id,
+      error: { code, message: text, ...(data === undefined ? {} : { data }) },
+    });
+  const reply = (value: object) =>
+    json(response, 200, {
+      jsonrpc: "2.0",
+      id: message.id,
+      result: { resultType: "complete", ...value },
+    });
+  if (mode === "legacy-200") return fail(200, -32601, "Method not found");
+  // A diagnostic that puts the credential it received in the error's number.
+  if (mode === "echo-code")
+    return fail(400, Number(request.headers.authorization?.slice("Bearer ".length)), "Refused");
+  if (message.params?._meta?.[`${META}protocolVersion`] !== MODERN)
+    return fail(400, -32022, "Unsupported protocol version", { supported: [MODERN] });
+  if (
+    request.headers["mcp-protocol-version"] !== MODERN ||
+    request.headers["mcp-method"] !== message.method ||
+    decodeHeader(request.headers["mcp-name"] as string | undefined) !== message.params?.name ||
+    decodeHeader(request.headers["mcp-param-region"] as string | undefined) !==
+      message.params?.arguments?.region
+  )
+    return fail(400, -32020, "Header mismatch");
+  switch (message.method) {
+    case "server/discover":
+      return reply({
+        supportedVersions: [MODERN],
+        capabilities: { tools: {} },
+        ttlMs: 0,
+        cacheScope: "private",
+        _meta: { [`${META}serverInfo`]: { name: "modern-vendor", version: "3" } },
+      });
+    case "tools/list":
+      return reply({
+        ttlMs: 0,
+        cacheScope: "private",
+        tools: [
+          {
+            name: "weather",
+            inputSchema: {
+              type: "object",
+              properties: { region: { type: "string", "x-mcp-header": "Region" } },
+            },
+          },
+        ],
+      });
+    case "tools/call":
+      if (mode === "asks") return reply({ resultType: "input_required", requestState: "step-1" });
+      return reply({
+        content: [{ type: "text", text: `sunny in ${message.params?.arguments?.region}` }],
+      });
+    case "subscriptions/listen":
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(
+        sse({ jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: {} }),
+      );
+      vendor.held.push(response);
+      return;
+    default:
+      return fail(404, -32601, "Method not found");
+  }
+};
+
 const handleVendor = async (
   request: NodeHttp.IncomingMessage,
   response: NodeHttp.ServerResponse,
@@ -440,6 +546,9 @@ const handleVendor = async (
         return handleMcp(request, response, undefined);
       response.writeHead(401);
       return response.end();
+    case "/modern/mcp":
+    case "/modern/mcp/moved":
+      return handleModern(request, response);
     case "/open/mcp":
     case "/open/mcp/":
       return handleMcp(request, response, undefined);
@@ -451,7 +560,23 @@ const handleVendor = async (
         authorization_servers: [`${vendor.base}/as`],
         scopes_supported: ["read"],
       });
+    case "/.well-known/openid-configuration/as":
+      if (vendor.discovery === "none") {
+        response.writeHead(404);
+        return response.end();
+      }
+      return json(response, 200, {
+        ...authServerMetadata(`${vendor.base}/as`),
+        jwks_uri: `${vendor.base}/as/keys`,
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["RS256"],
+        authorization_response_iss_parameter_supported: true,
+      });
     case "/.well-known/oauth-authorization-server/as":
+      if (vendor.discovery !== undefined) {
+        response.writeHead(404);
+        return response.end();
+      }
       return json(response, 200, authServerMetadata(`${vendor.base}/as`));
     case "/.well-known/oauth-authorization-server":
       return json(response, 200, authServerMetadata(vendor.base));
@@ -576,6 +701,8 @@ afterAll(async () => {
 afterEach(() => {
   vendor = resetVendor(vendor.base);
   internalRequests.length = 0;
+  modernVendor.mode = "modern";
+  modernVendor.held = undefined;
 });
 
 const PROJECT = ProjectId.make("project-a");
@@ -766,6 +893,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       readonly session?: string;
       readonly body?: string | ReadableStream<Uint8Array>;
       readonly contentLength?: number;
+      readonly headers?: Record<string, string>;
     } = {},
   ) =>
     send(
@@ -779,6 +907,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
           ...(init.session === undefined ? {} : { "mcp-session-id": init.session }),
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
+          ...init.headers,
         },
         ...(init.body === undefined ? {} : { body: init.body, duplex: "half" }),
       }),
@@ -787,7 +916,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   const proxy = (
     connectorId: string,
     body: unknown,
-    init: { readonly token?: string | null; readonly session?: string } = {},
+    init: Omit<Parameters<typeof request>[1] & object, "body"> = {},
   ) => request(connectorId, { ...init, body: JSON.stringify(body) });
 
   /** Plays the user's browser: authorize at the fake AS, then follow the redirect to Scient. */
@@ -881,6 +1010,265 @@ const initialize = (id: number) => ({
     capabilities: {},
     clientInfo: { name: "agent", version: "1" },
   },
+});
+
+/** What an agent that speaks MCP 2026-07-28 sends. */
+const modernBody = (id: number, method: string, params: Record<string, unknown> = {}) => ({
+  jsonrpc: "2.0",
+  id,
+  method,
+  params: { ...params, _meta: { [`${META}protocolVersion`]: MODERN } },
+});
+const modernCall = (id: number) =>
+  modernBody(id, "tools/call", { name: "weather", arguments: { region: "Tel Aviv–Yafo" } });
+const modernHeaders = (method: string, more: Record<string, string> = {}) => ({
+  "mcp-protocol-version": MODERN,
+  "mcp-method": method,
+  ...more,
+});
+
+describe("a sign-in answer's issuer", () => {
+  it.live("is believed only from the server the sign-in was sent to", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { connector } = yield* harness.addSecure();
+      const finish = Effect.fnUntraced(function* (issuer: string | undefined) {
+        const { callback } = yield* harness.authorize(connector.connectorId);
+        if (issuer !== undefined) callback.searchParams.set("iss", issuer);
+        return yield* harness.send(new Request(callback.href));
+      });
+      expect((yield* finish("https://other.example")).status).toBe(400);
+      expect((yield* finish(`${vendor.base}/as/`)).status).toBe(400);
+      // Without any metadata, the server is known by its address.
+      vendor.discovery = "none";
+      const own = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp/own` },
+        oauthClient: { clientId: "lab" },
+      });
+      const { callback } = yield* harness.authorize(own.connector.connectorId);
+      callback.searchParams.set("iss", "https://other.example");
+      expect((yield* harness.send(new Request(callback.href))).status).toBe(400);
+      // Its metadata promises one, found through OpenID discovery.
+      vendor.discovery = "openid";
+      expect((yield* finish(undefined)).status).toBe(400);
+      expect(vendor.tokenRequests).toEqual([]);
+      expect((yield* finish(`${vendor.base}/as`)).status).toBe(200);
+    }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+const readRpc = (response: Response) =>
+  Effect.promise(
+    () =>
+      response.json() as Promise<{
+        id: unknown;
+        result: Record<string, unknown>;
+        error: { code: number };
+      }>,
+  );
+
+describe("connectors that speak MCP 2026-07-28", () => {
+  const setup = Effect.gen(function* () {
+    const harness = yield* makeHarness();
+    const added = yield* harness.runtime.add({
+      target: { type: "url", url: `${vendor.base}/modern/mcp` },
+      displayName: "Modern",
+    });
+    expect(added.connector.status).toBe("connected");
+    const { connectorId } = added.connector;
+    harness.delivered.add(connectorId);
+    const ask = (method: string, id = 1) =>
+      harness.proxy(connectorId, modernBody(id, method), { headers: modernHeaders(method) });
+    return { harness, connectorId, ask };
+  });
+
+  it.live("adds, tests, calls and passes through a server that speaks nothing else", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      expect(
+        yield* harness.runtime.test({
+          connectorId,
+          calls: [{ tool: "weather", arguments: { region: "Tel Aviv–Yafo" } }],
+        }),
+      ).toMatchObject({
+        outcome: "ok",
+        serverName: "modern-vendor",
+        tools: [{ name: "weather" }],
+        calls: [{ text: expect.stringContaining("sunny in Tel Aviv–Yafo") }],
+      });
+
+      const discovered = yield* readRpc(yield* ask("server/discover"));
+      expect(discovered.result.supportedVersions).toEqual([MODERN]);
+      const called = yield* harness.proxy(connectorId, modernCall(2), {
+        // Left over from another server: modern MCP says to ignore it.
+        session: "unknown-session",
+        headers: modernHeaders("tools/call", {
+          "mcp-name": "weather",
+          "mcp-param-region": `=?base64?${Buffer.from("Tel Aviv–Yafo").toString("base64")}?=`,
+        }),
+      });
+      expect(yield* readText(called)).toContain("sunny in Tel Aviv–Yafo");
+
+      // The agent corrects its request, or its version, only from the service's own error.
+      const mismatched = yield* harness.proxy(connectorId, modernCall(3), {
+        headers: modernHeaders("tools/call", { "mcp-name": "other" }),
+      });
+      expect(mismatched.status).toBe(400);
+      expect(yield* readRpc(mismatched)).toMatchObject({ id: 3, error: { code: -32020 } });
+      // A call that waits for more input is not a finished one.
+      modernVendor.mode = "asks";
+      const asked = yield* harness.runtime.test({ connectorId, calls: [{ tool: "weather" }] });
+      expect(asked.calls).toMatchObject([{ isError: true }]);
+      modernVendor.mode = "modern";
+      // An older agent meets a server with no tools that says why.
+      const older = yield* readRpc(yield* harness.proxy(connectorId, initialize(4)));
+      expect(older.result.instructions).toContain(`MCP ${MODERN}`);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stays a quiet empty server while it is down, in the version it speaks", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      modernVendor.mode = "down";
+      const discovered = yield* ask("server/discover");
+      expect(discovered.status).toBe(200);
+      expect((yield* readRpc(discovered)).result).toMatchObject({
+        resultType: "complete",
+        supportedVersions: [MODERN],
+        cacheScope: "private",
+      });
+      expect((yield* readRpc(yield* ask("tools/list"))).result).toEqual({
+        resultType: "complete",
+        ttlMs: 0,
+        cacheScope: "private",
+        tools: [],
+      });
+      const called = yield* harness.proxy(connectorId, modernCall(3), {
+        headers: modernHeaders("tools/call", { "mcp-name": "weather" }),
+      });
+      expect((yield* readRpc(called)).result).toMatchObject({
+        resultType: "complete",
+        isError: true,
+      });
+      // Turned off, it is refused before it reaches the runtime, and still speaks the same version.
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      expect((yield* readRpc(yield* ask("server/discover"))).result.supportedVersions).toEqual([
+        MODERN,
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps the latest answer about its version, not one from before a change", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      const saved = Effect.gen(function* () {
+        // Any change is written after the ones before it.
+        yield* harness.runtime.update({ connectorId, enabled: true });
+        const text = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
+        return text.includes('"modern": true');
+      });
+      const hold = () => {
+        const arrived = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        modernVendor.held = { arrived: arrived.resolve, gate: gate.promise };
+        return { arrived: Effect.promise(() => arrived.promise), release: gate.resolve };
+      };
+      // Two questions overlap: the one answered last counts, in memory and on disk.
+      const slow = hold();
+      const first = yield* ask("server/discover").pipe(Effect.forkScoped);
+      yield* slow.arrived;
+      modernVendor.mode = "legacy";
+      yield* readText(yield* ask("server/discover"));
+      expect(yield* saved).toBe(false);
+      slow.release();
+      yield* readText(yield* Fiber.join(first));
+      expect(yield* saved).toBe(true);
+
+      // A check that began before the connector moved away and back says nothing any more.
+      modernVendor.mode = "modern";
+      const old = hold();
+      const testing = yield* harness.runtime.test({ connectorId }).pipe(Effect.forkScoped);
+      yield* old.arrived;
+      for (const path of ["/modern/mcp/moved", "/modern/mcp"])
+        yield* harness.runtime.update({ connectorId, url: `${vendor.base}${path}` });
+      modernVendor.mode = "legacy";
+      yield* readText(yield* ask("server/discover"));
+      old.release();
+      yield* Fiber.join(testing);
+      expect(yield* saved).toBe(false);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("never relays a service's error whose number is the credential", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const secret = "918273645546372";
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/modern/mcp` },
+        credential: { type: "entered", strategy: "bearer", value: secret },
+      });
+      harness.delivered.add(connector.connectorId);
+      modernVendor.mode = "echo-code";
+      const refused = yield* harness.proxy(
+        connector.connectorId,
+        modernBody(1, "server/discover"),
+        {
+          headers: modernHeaders("server/discover"),
+        },
+      );
+      expect(refused.status).toBe(400);
+      expect(yield* readText(refused)).not.toContain(secret);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("tells an agent that asks in the new version to use the handshake elsewhere", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      // The service went back to an older version.
+      modernVendor.mode = "legacy";
+      const refused = yield* ask("server/discover");
+      expect(refused.status).toBe(400);
+      expect((yield* readRpc(refused)).error.code).not.toBeOneOf([-32020, -32021, -32022]);
+      // It is remembered at once, in what chats get and on disk: down, it no longer claims it.
+      const { eligible } = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
+      expect(eligible.map((entry) => entry.modern)).toEqual([undefined]);
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ).not.toContain('"modern": true');
+      modernVendor.mode = "down";
+      expect((yield* ask("server/discover")).status).toBe(404);
+      // The same from an error in a successful answer, and for an address it moved to.
+      for (const older of [
+        Effect.sync(() => void (modernVendor.mode = "legacy-200")),
+        harness.runtime.update({ connectorId, url: `${vendor.base}/modern/mcp/moved` }),
+      ]) {
+        modernVendor.mode = "modern";
+        expect((yield* ask("server/discover")).status).toBe(200);
+        yield* older;
+        if (modernVendor.mode !== "modern") yield* readText(yield* ask("server/discover"));
+        modernVendor.mode = "down";
+        expect((yield* ask("server/discover")).status).toBe(404);
+      }
+
+      // A service that was never seen to speak it says so too, then still initializes when off.
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/open/mcp` },
+      });
+      harness.delivered.add(connector.connectorId);
+      yield* harness.runtime.update({ connectorId: connector.connectorId, enabled: false });
+      const missing = yield* harness.proxy(
+        connector.connectorId,
+        modernBody(5, "server/discover"),
+        { headers: modernHeaders("server/discover") },
+      );
+      expect(missing.status).toBe(404);
+      expect((yield* readRpc(missing)).error.code).toBe(-32601);
+      const older = yield* readRpc(yield* harness.proxy(connector.connectorId, initialize(6)));
+      expect(older.result.protocolVersion).toBe("2025-11-25");
+      expect(connectorId).not.toBe(connector.connectorId);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 describe("connector probe", () => {
@@ -1002,6 +1390,7 @@ describe("connector OAuth sign-in", () => {
         expect(vendor.registrations[0]?.redirect_uris).toEqual([
           `${CALLBACK_ORIGIN}/oauth/connectors/callback`,
         ]);
+        expect(vendor.registrations[0]?.application_type).toBe("native");
         const exchange = vendor.tokenRequests.find(
           (entry) => entry.grant_type === "authorization_code",
         );
@@ -4638,6 +5027,46 @@ describe("hosted exchange clocks", () => {
           result: { content: [{ text: "found" }] },
         });
       }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("lets a subscription outlive an ordinary request, and ends it without an error", () =>
+    Effect.gen(function* () {
+      const clock = controlledTimers();
+      const harness = yield* makeHarness({ exchangeTimers: clock.timers });
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/modern/mcp` },
+      });
+      harness.delivered.add(connector.connectorId);
+      const method = "subscriptions/listen";
+      const events = eventsOf(
+        yield* harness.proxy(connector.connectorId, modernBody(1, method), {
+          headers: modernHeaders(method),
+        }),
+      );
+      expect(yield* events.next()).toMatchObject({
+        method: "notifications/subscriptions/acknowledged",
+      });
+      clock.advance(6 * MINUTE);
+      vendor.held
+        .at(-1)
+        ?.write(sse({ jsonrpc: "2.0", method: "notifications/tools/list_changed" }));
+      expect(yield* events.next()).toMatchObject({ method: "notifications/tools/list_changed" });
+      clock.advance(24 * MINUTE);
+      expect(yield* events.next()).toBe("end");
+
+      // One opened at the old address ends when the connector moves.
+      const moved = eventsOf(
+        yield* harness.proxy(connector.connectorId, modernBody(2, method), {
+          headers: modernHeaders(method),
+        }),
+      );
+      yield* moved.next();
+      yield* harness.runtime.update({
+        connectorId: connector.connectorId,
+        url: `${vendor.base}/open/mcp`,
+      });
+      expect(yield* moved.next()).toBe("end");
+    }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("cuts a call that sends nothing for 5 minutes, before or after its headers", () =>
