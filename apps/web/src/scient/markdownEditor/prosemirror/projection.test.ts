@@ -203,20 +203,21 @@ describe("Scient ProseMirror projection", () => {
     );
   });
 
-  it("changes one character of the source for a task checkbox", () => {
-    const source = "- [x] Complete\n- [X]  _Pending_\n\nFollowing  bytes.\n";
+  // regression: a line in code that looks like a task item had the whole list rewritten.
+  it.each([
+    ["- [x] Complete\n- [X]  _Pending_\n\nFollowing  bytes.\n", "[x]", "[ ]"],
+    ["- - [ ] a\n- ~~~\n  - [ ] fake\n  ~~~\n- [X]  _it_\n", "[ ]", "[x]"],
+    ["* ~~~\r\n  - [ ] fake\r\n  ~~~\r\n* \r\n  [ ]  _real_\r\n", "[ ]  ", "[x]  "],
+  ])("changes one character of %j for a task checkbox", (source, marker, ticked) => {
     const state = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-    const list = state.state.doc.firstChild!;
-    const firstItemPosition = 1;
-    state.applyTransaction(
-      state.state.tr.setNodeMarkup(firstItemPosition, undefined, {
-        ...list.child(0).attrs,
-        taskChecked: false,
-      }),
-      "user",
-    );
+    let task = -1;
+    state.state.doc.descendants((node, position) => {
+      if (task < 0 && typeof node.attrs.taskChecked === "boolean") task = position;
+    });
+    const checked = state.state.doc.nodeAt(task)!.attrs.taskChecked;
+    state.applyTransaction(state.state.tr.setNodeAttribute(task, "taskChecked", !checked), "user");
 
-    expect(state.session.draftSource).toBe(source.replace("[x]", "[ ]"));
+    expect(state.session.draftSource).toBe(source.replace(marker, ticked));
   });
 
   // regression: the outer item of `- - [ ] task` got the checkbox.

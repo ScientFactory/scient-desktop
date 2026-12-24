@@ -199,26 +199,23 @@ interface TaskToggle {
   readonly checked: boolean;
 }
 
-const TASK_MARKER = /^(?:[ \t>]*(?:[-+*]|\d{1,9}[.)]))+[ \t]+\[([ xX])\](?=\s|$)/gmu;
+function lineStartsOf(source: string): number[] {
+  return [0, ...Array.from(source.matchAll(/\r\n?|\n/gu), (end) => end.index + end[0].length)];
+}
 
-/**
- * Where the character between the brackets of each of the block's task items is, or null when the
- * lines that look like task items are not exactly those (one in a code block, say).
- */
-function taskMarkers(source: string, block: ProseMirrorNode): Map<ProseMirrorNode, number> | null {
-  const tasks: ProseMirrorNode[] = [];
-  block.descendants((node) => {
-    if (typeof node.attrs.taskChecked === "boolean") tasks.push(node);
-  });
-  const markers = [...source.matchAll(TASK_MARKER)];
-  if (
-    markers.length !== tasks.length ||
-    markers.some((marker, index) => (marker[1] !== " ") !== tasks[index]!.attrs.taskChecked)
-  )
-    return null;
-  return new Map(
-    markers.map((marker, index) => [tasks[index]!, marker.index + marker[0].length - 2]),
+/** Where the character between the brackets of each task item of a block is, in order. */
+function taskMarkers(source: string, environment: MarkdownParseEnvironment): number[] {
+  const tokens = scientMarkdownParser.tokenizer.parse(
+    source,
+    scientMarkdownParseContext(environment),
   );
+  const lineStarts = lineStartsOf(source);
+  return tokens.flatMap((token, index) => {
+    if (typeof token.meta?.scientTaskChecked !== "boolean") return [];
+    // The item's first text: only list and quote markers come before its bracket on that line.
+    const [line] = tokens[index + 2]!.map!;
+    return [source.indexOf("[", lineStarts[line]) + 1];
+  });
 }
 
 /**
@@ -402,15 +399,7 @@ interface PatchPart {
 /** The source replacement for a cell edge change in `block`, or null. */
 function cellEdgePart(block: MarkdownSourceBlock, edge: CellEdgeChange): PatchPart | null {
   const source = block.source;
-  const lineStarts = [0];
-  for (let at = 0; at < source.length; at += 1) {
-    const code = source.charCodeAt(at);
-    if (code === 0x0a || (code === 0x0d && source.charCodeAt(at + 1) !== 0x0a)) {
-      lineStarts.push(at + 1);
-    }
-  }
-  const lineIndex = edge.row === 0 ? 0 : edge.row + 1;
-  const lineStart = lineStarts[lineIndex];
+  const lineStart = lineStartsOf(source)[edge.row === 0 ? 0 : edge.row + 1];
   if (lineStart === undefined) return null;
   let lineEnd = lineStart;
   while (lineEnd < source.length && !/[\r\n]/u.test(source[lineEnd]!)) lineEnd += 1;
@@ -604,13 +593,18 @@ export function patchTextBlock(
     if (!part) return null;
     parts.push(part);
   }
-  const markers = toggles.length > 0 ? taskMarkers(block.source, baseline) : null;
-  for (const { child, before, checked } of toggles) {
-    const start = markers?.get(before);
-    if (start === undefined) return null;
-    const removed = block.source[start]!;
-    const replacement = checked ? "x" : " ";
-    parts.push({ start, end: start + 1, replacement, removed, task: true, row: child });
+  if (toggles.length > 0) {
+    const markers = taskMarkers(block.source, environment);
+    const tasks: ProseMirrorNode[] = [];
+    baseline.descendants((node) => {
+      if (typeof node.attrs.taskChecked === "boolean") tasks.push(node);
+    });
+    for (const { child, before, checked } of toggles) {
+      const start = markers[tasks.indexOf(before)]!;
+      const removed = block.source[start]!;
+      const replacement = checked ? "x" : " ";
+      parts.push({ start, end: start + 1, replacement, removed, task: true, row: child });
+    }
   }
   parts.sort((a, b) => a.start - b.start || a.end - b.end);
   for (let index = 1; index < parts.length; index += 1) {
