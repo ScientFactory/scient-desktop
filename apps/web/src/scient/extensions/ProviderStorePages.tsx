@@ -46,6 +46,8 @@ import {
 } from "./extensionsView";
 import {
   type AccountService,
+  TELEGRAM_CLAUDE_PLUGIN,
+  telegramClaudeDescription,
   isAccountServiceStoreEntry,
   storeEntryAudience,
 } from "./accountServices";
@@ -80,21 +82,29 @@ const storePageInput = (
 export function StoreEntryRow({
   provider,
   entry,
+  showPublisher,
 }: {
+  readonly showPublisher?: boolean;
   readonly provider: ServerProvider;
   readonly entry: ProviderStoreEntry;
 }) {
   const gt = useGT();
   const { providers } = useExtensionsEnvironment();
+  const telegram = entry.kind === "shared" && entry.id === TELEGRAM_CLAUDE_PLUGIN;
+  const tagline = telegram
+    ? gt`Anthropic · Text Claude Code in a terminal with --channels`
+    : showPublisher && (entry.publisher || entry.marketplace)
+      ? [entry.publisher || entry.marketplace, entry.description].filter(Boolean).join(" · ")
+      : entry.description;
   // The agent's own list knows of a plugin just connected before the store is read again.
   const installed = entry.installed || installedStorePlugin(provider, entry.id) !== undefined;
   return (
     <ExtensionRow
       target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
-      audience={storeEntryAudience(provider, entry, providers)}
+      audience={telegram ? null : storeEntryAudience(provider, entry, providers)}
       name={entry.displayName}
       iconUrl={entry.iconUrl}
-      tagline={entry.description}
+      tagline={tagline}
       status={installed ? gt`Added` : null}
       trailing={<ConnectStoreEntry provider={provider} entry={entry} installed={installed} />}
     />
@@ -229,6 +239,11 @@ function StoreList({
         AsyncResult.initial(),
     ),
   )?.order;
+  const counts = new Map<string, number>();
+  for (const { entry } of visible) {
+    const name = entry.displayName.toLowerCase();
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
   const contents = (
     <>
       {loading && visible.length === 0 ? (
@@ -264,7 +279,12 @@ function StoreList({
       <ActionFeedback feedback={lock.feedback} />
       <ExtensionGrid label={title}>
         {visible.map(({ provider, entry }) => (
-          <StoreEntryRow key={`${entry.kind}:${entry.id}`} provider={provider} entry={entry} />
+          <StoreEntryRow
+            key={`${entry.kind}:${entry.id}`}
+            provider={provider}
+            entry={entry}
+            showPublisher={searching || (counts.get(entry.displayName.toLowerCase()) ?? 0) > 1}
+          />
         ))}
       </ExtensionGrid>
       {empty && !shown ? (
@@ -548,6 +568,7 @@ function ConnectedStoreDetail({
   useWindowFocusRefresh(() => registry.refresh(atom));
   if (!result.data) return <MutedLine>{result.error ?? gt`Loading plugin…`}</MutedLine>;
   const entry = result.data;
+  const telegram = entry.kind === "shared" && entry.id === TELEGRAM_CLAUDE_PLUGIN;
   // The Scient connector for the same service, which every agent gets from one Add.
   const connector = catalog?.sections
     .flatMap((section) => section.entries)
@@ -560,7 +581,7 @@ function ConnectedStoreDetail({
           name={entry.displayName}
           iconUrl={entry.iconUrl}
           developer={entry.publisher}
-          tagline={entry.tagline}
+          tagline={telegram ? undefined : entry.tagline}
           actions={
             <StoreInstall
               provider={provider}
@@ -570,7 +591,7 @@ function ConnectedStoreDetail({
           }
         />
       }
-      description={entry.description}
+      description={telegram ? messages(telegramClaudeDescription) : entry.description}
     >
       {entry.disabledReason ? <MutedLine>{entry.disabledReason}</MutedLine> : null}
       {isThirdPartyPlugin(entry) && !entry.installed ? <ThirdPartyNotice entry={entry} /> : null}
@@ -588,16 +609,18 @@ function ConnectedStoreDetail({
       />
       <AboutCard
         rows={[
-          entry.kind === "codex" && !entry.apps.length
-            ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
-            : [
-                // Who this listing's copy reaches; other agents' copies are under Your agents.
-                gt`This version`,
-                <WorksWithValue
-                  key="works-with"
-                  audience={storeEntryAudience(provider, entry, providers)}
-                />,
-              ],
+          telegram
+            ? [gt`Works with`, "Claude Code"]
+            : entry.kind === "codex" && !entry.apps.length
+              ? [gt`Works with`, codexPluginCompatibility(entry.id, messages)]
+              : [
+                  // Who this listing's copy reaches; other agents' copies are under Your agents.
+                  gt`This version`,
+                  <WorksWithValue
+                    key="works-with"
+                    audience={storeEntryAudience(provider, entry, providers)}
+                  />,
+                ],
           connector
             ? [
                 gt`Also available`,

@@ -16,6 +16,7 @@ import {
   accountServicesFrom,
   accountServiceTagline,
   isAccountRoute,
+  telegramClaudeDescription,
 } from "./accountServices";
 import {
   AboutCard,
@@ -156,8 +157,8 @@ function TelegramBotSetup() {
       <CollapsiblePanel>
         <p className="pt-1.5 text-sm text-muted-foreground">
           <T>
-            In Telegram, open @BotFather and send /newbot. Enter the token in the setup form for the
-            option you choose.
+            In Telegram, send /newbot to @BotFather. For GhostPaw, enter the token in the connector
+            setup. For Claude Code, use /telegram:configure in the terminal.
           </T>
         </p>
       </CollapsiblePanel>
@@ -184,20 +185,42 @@ function MoreOptions({ service }: { readonly service: AccountService }) {
             iconName={service.name}
           />
         ))}
-        {service.id === "telegram" ? <TelegramBotSetup /> : null}
       </div>
     </DetailSection>
+  );
+}
+
+function TelegramOptions({ service }: { readonly service: AccountService }) {
+  const gt = useGT();
+  const messages = useMessages();
+  return (
+    <>
+      <DetailSection title={gt`Let agents post to Telegram`}>
+        <MutedLine>{messages(service.description)}</MutedLine>
+        {accountServiceAlternatives(service, []).map((link) => (
+          <AlternativeLink key={link.label.toString()} link={link} iconName={service.name} />
+        ))}
+      </DetailSection>
+      <DetailSection title={gt`Text Claude from Telegram`}>
+        <MutedLine>{messages(telegramClaudeDescription)}</MutedLine>
+        <ServiceAgents service={service} showPluginLink />
+      </DetailSection>
+      <TelegramBotSetup />
+    </>
   );
 }
 
 function AccountServiceDetail({ service }: { readonly service: AccountService }) {
   const gt = useGT();
   const messages = useMessages();
-  const compatibility = service.stores?.codex
-    ? codexPluginCompatibility(service.stores.codex, messages, Boolean(service.stores.claude))
-    : service.stores?.claude
-      ? listLabels(["Claude Code", "Scient Agent"], messages)
-      : undefined;
+  const telegram = service.id === "telegram";
+  const compatibility = telegram
+    ? undefined
+    : service.stores?.codex
+      ? codexPluginCompatibility(service.stores.codex, messages, Boolean(service.stores.claude))
+      : service.stores?.claude
+        ? listLabels(["Claude Code", "Scient Agent"], messages)
+        : undefined;
   return (
     <DetailLayout
       back="installed"
@@ -208,10 +231,16 @@ function AccountServiceDetail({ service }: { readonly service: AccountService })
           actions={null}
         />
       }
-      description={messages(service.description)}
+      description={telegram ? undefined : messages(service.description)}
     >
-      <AgentAccountServiceSetup service={service} />
-      <MoreOptions service={service} />
+      {telegram ? (
+        <TelegramOptions service={service} />
+      ) : (
+        <>
+          <AgentAccountServiceSetup service={service} />
+          <MoreOptions service={service} />
+        </>
+      )}
       {compatibility || service.websiteUrl ? (
         <AboutCard
           rows={[

@@ -301,15 +301,26 @@ describe("account services", () => {
         { ...scientAgent, version: "0.1.2", usesClaudePlugins: false },
       ])[0]?.state,
     ).toBe("update");
-    // Telegram has no Codex plugin, so Codex has no row.
+    // Loading Claude plugins does not let Scient Agent run Claude Code channels.
     expect(
       accountServiceRoutes(service("telegram"), [scientAgent, codex, claude(false)]).map(
         (route) => [route.driver, route.family],
       ),
-    ).toEqual([
-      ["scient", "claude-store"],
-      ["claudeAgent", "claude-store"],
-    ]);
+    ).toEqual([["claudeAgent", "claude-store"]]);
+    expect(accountServiceRoutes(service("telegram"), [scientAgent])).toEqual([]);
+
+    const channel = { kind: "shared" as const, id: "telegram@claude-plugins-official", apps: [] };
+    const pluginHomes = { claude: "/test/claude" };
+    const reader = { ...scientAgent, pluginHomes };
+    const owner = { ...claude(false), pluginHomes };
+    expect(audienceLabel(storeEntryAudience(reader, channel, [reader, owner]))).toBe(
+      "Works with Claude",
+    );
+    expect(
+      audienceLabel(
+        storeEntryAudience(reader, { ...channel, id: "telegram@different" }, [reader, owner]),
+      ),
+    ).toBe("Works with Claude and Scient Agent");
   });
 
   it("lets Scient Agent reach Codex store plugins it loads, but not OpenAI's bundled ones", () => {
