@@ -234,13 +234,15 @@ const isLoopbackSyntax = (host: string): boolean =>
  * The policy for a connector address. Only a URL typed by the user or an agent (`url` source)
  * earns an exception, for that exact origin and the class pinned when it was added. A record
  * from before classes were stored keeps the old exact-origin exception for loopback syntax only.
+ * An address an installed plugin's package names counts as typed: installing it is as deliberate.
  */
 export const egressPolicyFor = (
   url: string,
   source: { readonly type: string },
   addressClass?: ConnectorAddressClass,
 ): ConnectorEgressPolicy => {
-  if (source.type !== "url" || !URL.canParse(url)) return STRICT_EGRESS_POLICY;
+  const typed = source.type === "url" || (source.type === "plugin" && addressClass !== undefined);
+  if (!typed || !URL.canParse(url)) return STRICT_EGRESS_POLICY;
   const parsed = new URL(url);
   const host = bareHostname(parsed.hostname);
   const typedClass =
@@ -481,6 +483,8 @@ export interface ConnectorFetchOptions {
    * `error`, an unfollowed same-origin 307/308 throws `ConnectorMoved`; the rest are refused.
    */
   readonly redirect: "unauthenticated-get" | "same-origin-get" | "error";
+  /** Headers the person chose are sent, which no redirect may carry, whatever their names. */
+  readonly ownHeaders?: boolean;
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
   /** Tests only: synthetic DNS answers. */
@@ -511,6 +515,7 @@ export const makeConnectorFetch =
     const headers = new Headers(init?.headers);
     const body = init?.body;
     let redirectable =
+      options.ownHeaders !== true &&
       (options.redirect === "unauthenticated-get" || options.redirect === "same-origin-get") &&
       (method === "GET" || method === "HEAD") &&
       (body === undefined || body === null);
@@ -589,10 +594,11 @@ export const controlFetch = (
   return signal === undefined ? fetch : withSignal(fetch, signal);
 };
 
-export const proxyFetch = (policy: ConnectorEgressPolicy): ConnectorFetch =>
+export const proxyFetch = (policy: ConnectorEgressPolicy, ownHeaders = false): ConnectorFetch =>
   makeConnectorFetch({
     policy,
     redirect: "same-origin-get",
+    ownHeaders,
     timeoutMs: CONNECTOR_PROXY_BACKSTOP_MS,
     maxResponseBytes: CONNECTOR_MAX_RESPONSE_BYTES,
   });

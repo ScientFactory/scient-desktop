@@ -19,10 +19,14 @@ extensions.
   sections. Each section shows its
   most useful picks, up to eight and in full rows; select its title to see the whole category,
   including the matching plugins from each agent's store. After them come the features built into Scient,
-  each agent's store in its own section (**From Claude's store**, **From Codex's store**, **From Antigravity's store**), and **Browse all MCP servers**, which lists the public MCP Registry. Sections and categories list
+  each agent's store in its own section, which says how its first plugins are chosen:
+  **Most installed** for Claude Code, **Featured by OpenAI** for Codex and **Suggested by
+  Scient** for Antigravity. Last is **Browse all MCP servers**, which lists the public MCP Registry. Sections and categories list
   official services, run by the service itself or by Anthropic for it. Community
-  servers and MCP Registry servers appear only when you search. Search covers the
-  catalog, the registry, and what you have already installed.
+  servers and MCP Registry servers appear only when you search. Search lists Scient's picks and
+  what you have added first, then your agents' stores, then a few servers from the public MCP
+  Registry, where anyone can publish. In each part, an extension with the name you typed leads.
+  Select a store's or the registry's title to see all its matches.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 
@@ -37,16 +41,15 @@ To give your agents access to your messages, see [Link WhatsApp as a device](./w
 A connected service is a remote MCP server: a service that offers tools to AI
 agents over the internet.
 
-1. In **Discover**, choose **+** on a service's row, or **Add** on its page.
+1. In **Discover**, choose **Connect** on a service's row or page.
 2. When more than one of your agents can use it, a small card asks which agents
    get it. Every agent is ticked; untick the ones that should not have it and
-   choose **Add**.
+   choose **Connect**.
 3. If the service asks you to sign in, Scient opens its sign-in page in your
    browser. Complete it there, then return to Scient.
 
 When the setup form shows **Available in**, choose a project to limit access from
-the start. The default is **All projects**. For a server you manage directly in
-**Settings → Tools**, use **Add → Configure MCP server…**.
+the start. The default is **All projects**.
 
 To add a service that is not listed, choose **Add** at the top of **Extensions**, then
 **Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
@@ -61,7 +64,10 @@ says it moved to another path on the same site, Scient shows the new address and
 **Save new address**. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
-service yourself.
+service yourself. If the service needs anything else with each request, such as an
+organization ID, choose **Add header**. Tick **Key** on a header that holds a key: Scient
+hides it wherever the service repeats it. To change headers later, open the service's page and
+use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none.
 
 With **API key**, choose **Use an existing account** in the key picker when a
 matching API-key account is saved in **Settings → Accounts & secrets**, or paste a key, which
@@ -109,17 +115,21 @@ own**. Then:
   format Claude Desktop uses for its extensions, a `.zip`, or a folder). You can
   also paste its path.
   Scient works out how to run it and asks only what the connector needs, in plain
-  words. A Scient plugin folder is installed as a plugin, and a pasted `https://`
+  words. An [Agent Plugins](https://agent-plugins.org) folder is installed as a plugin, and a pasted `https://`
   address adds a connected service that runs online.
 - Or open **From your other apps**: servers you already set up in Claude
   Desktop, Claude Code, Codex or Cursor on that computer, or in a project's
-  `.mcp.json`. One click adds it for every agent. Servers that only run inside
-  their own app, such as an app's built-in helpers, are not listed.
+  `.mcp.json`. One click adds it for every agent, with the keys and headers it has there.
+  An online service that signs in asks you to sign in once more, in Scient. Servers that
+  only run inside their own app, such as an app's built-in helpers, are not listed, nor
+  are ones that need a variable Scient can't find or have a key in their web address. The
+  list shows where each one goes and which variables it takes from this computer.
 - **Run a command…** (for developers) takes a command such as `uvx my-mcp-server` and
-  environment variables. Tick **Key** on a variable that holds a key.
+  environment variables. Tick **Key** on a variable that holds a key. The command runs in
+  the folder of the project the chat works in.
 
 Servers in **Browse all MCP servers** that are published as npm or PyPI packages
-can be added with **+** too. They run through `npx` (Node.js) or `uvx` (uv), which
+can be added with **Connect** too. They run through `npx` (Node.js) or `uvx` (uv), which
 must be installed on that computer.
 
 After adding, Scient starts the connector once and shows **Ready** with its tools,
@@ -141,8 +151,16 @@ what it still needs, or the program's own error.
 
 ### How it runs
 
-- Each chat that uses it gets its own copy of the program, started on the first
-  request and stopped after 30 minutes without use.
+- Each chat gets its own copy of the program. The first time, Scient starts it
+  to learn its tools. Later chats can show those tools at once and start the
+  program when the agent first uses it. Some programs need to run from the start.
+- For a program that watches files, listens for events or waits for another app
+  to connect to it (such as a browser extension), choose **Edit setup**
+  and turn on **Start with every chat**. This also keeps it running during long
+  pauses. Otherwise Scient can stop an idle copy after 30 minutes.
+- If the tools change outside Scient, choose **Restart** to refresh the list.
+  If a running copy stops, the agent gets a warning about lost state on its
+  next tool result.
 - It runs in its own folder. Scient keeps that folder in its data folder (a folder
   you chose is used where it is); **Show in folder** on its page opens it. Changes
   to the folder apply after **Restart**.
@@ -263,16 +281,49 @@ offers **Fix with an agent**.
 ## Scient plugins and agents' own items
 
 **Scient plugins** on **Installed** lists the features built into Scient, such
-as Library and Documents, and any plugin bundles you
-have installed. A built-in plugin's page describes what it adds and links to
+as Library and Documents, and any plugins you have installed. A built-in
+plugin's page lists the skills and tools it gives your agents and links to
 its settings.
 
-To install a plugin bundle, choose **Add your own** and pick the bundle's folder
-on the computer running the environment, or paste its path. A bundle
-contains only skills and connected-service definitions; nothing in it runs as a
-program. Its skills appear in **Extensions → Discover → Skills**, turned off until you turn
-them on, and its services appear under **Connected services**, waiting for you
-to sign in. A bundle's page has an On/Off switch and **Uninstall**.
+Choose **Add your own** and select a plugin folder on the computer running
+the environment, or paste its path. Scient accepts [Agent Plugins](https://agent-plugins.org)
+folders with a root `plugin.json`. You can also install and update older
+`scient.plugin.json` bundles. To copy a standard package from an agent, open
+its page under **From Claude** or another agent and choose **Add to Scient**.
+
+Scient makes each supported skill and connector available to your agents.
+Standard package skills start on. Change them under **Extensions → Discover →
+Skills**. Choose which agents and projects can use each connector under
+**Connected services**. Online services work at once; one that needs a sign-in
+then shows **Sign in**. Local servers
+run programs from the installed package. A server whose program is missing stays
+listed as **Program not installed** until you install it. **Notes** on the plugin
+page lists what is left out and why: servers that use SSE, links that lead out of the
+folder, or a skill whose name another skill already has. That skill starts working when
+the other one is removed or turned off.
+
+An agent can also have its own copy. Scient checks for matching skills and
+servers individually. Turning off the Scient copy leaves separate installations
+under the agent’s control. If an agent gets a newer version of a plugin you also
+have in Scient, its page offers **Update in Scient**.
+
+Hooks run programs when an agent handles events such as a submitted message.
+**Hook support** lists compatible Scient Agent installations. Older versions
+can use the skills and connectors without running Scient’s hooks. Switching
+agents may change which hooks are available. Changes to hooks take effect
+when the conversation starts a new agent process. A running server or
+background task can keep the old process alive. Until it closes, hooks
+can still run even after you turn the plugin off. **Hook support** covers the
+standard package's hooks only. Hooks in Claude Code's own format run in Claude.
+
+Use the plugin switch to turn the Scient copy off or on. **Remove** also
+deletes the data shared by its local servers and hooks. Its installed files, and
+those of a version you updated, go when Scient next starts, because an open
+conversation may still use them. Updates keep that data and the sign-in and
+switch of each unchanged connector. If you add a different plugin with the same
+name, Scient asks whether to replace the first one. Replacing removes its saved data
+and sign-ins. If either plugin changes while you decide, Scient stops the
+installation so you can review the change and try again.
 
 Sections named **From Codex**, **From Claude**, and so on show plugins and MCP
 servers that each agent manages in its own configuration. Scient lists them so
@@ -295,7 +346,7 @@ If a service and its Codex plugin share a row, open the service and choose
 available on the selected computer. If an agent needs setup, choose **Set up**
 beside its name. This opens that agent in **Settings → Providers**, where you
 can install it, update it or sign in. Return to the plugin page to add it.
-If another agent can already add the plugin, use its **Add** button.
+If another agent can already use the plugin, choose its **Connect** button.
 
 ## Plugins for Claude and Scient Agent
 
@@ -305,14 +356,14 @@ list. A plugin's page shows its contents when available and the store's review
 state, such as **Reviewed by Anthropic** or **Reviewed by a partner**. When other
 agents' stores have the same service, such as Stripe in Claude's, Codex's and
 Antigravity's stores, Discover lists it once and its page shows **Your agents**,
-with an Add for each agent's own copy. The store shelves leave out a plugin that
+with a Connect for each agent's own copy. The store shelves leave out a plugin that
 is the same service as one of Scient's connectors, which every agent gets from
-one Add.
+one Connect.
 
-Choose **Install in Claude Code** when Claude is available. Scient uses Claude
-Code's own installer; if the store was configured only in Scient Agent,
-Scient asks Claude Code to add that store first. With no Claude instance,
-choose **Install in Scient Agent**. **Add Claude Code's store** adds the official
+Choose **Connect** for the agent that should have the plugin. For Claude, Scient uses
+Claude Code's own installer; if that Claude does not have the store yet, Scient asks
+it to add the store first, and stops if it has a different store of the same name.
+With no Claude instance, Scient Agent installs the plugin itself. **Add Claude Code's store** adds the official
 store to Scient Agent only when you choose it.
 
 Shared plugins can include hooks, local MCP servers, and extension modules,
@@ -336,11 +387,11 @@ and marks them **Added**. Select the store heading to browse the full store. App
 services appear through the wider Scient version in Discover.
 
 To install a Codex plugin, sign in to Codex with ChatGPT in **Providers**,
-then choose **Add to Codex** on the plugin page. Signing in to Scient Agent
+then choose **Connect** on the plugin's row and again for Codex. Signing in to Scient Agent
 alone does not install Codex. If Codex takes more than three minutes to
 confirm the install, check **Installed** before trying again.
 
-On an app's page, choose **Add to Codex**, then **Connect <app>** when
+On an app's page, choose **Connect to Codex**, then **Connect <app>** when
 sign-in is required. Complete sign-in on ChatGPT and return to Scient. The
 connection status updates after Codex confirms it. Some apps **connect the
 first time Codex uses them**. Plan and administrator restrictions appear beside
@@ -377,18 +428,19 @@ state and action, so one page connects every agent:
   ChatGPT sign-in. Choose **Set up** to sign in through Providers.
 - **Connect on claude.ai** for Claude, when claude.ai has a connector for that
   app. It opens that connector's own page. Where claude.ai names it differently
-  (Outlook, Teams and SharePoint are part of Microsoft 365), the row says the
-  name to look for. An app claude.ai does not have shows no Claude row.
-- **Add to Claude Code** or **Add to Codex** for a service an agent has no
-  account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
+  (Outlook, Teams and SharePoint are part of Microsoft 365), the button uses
+  that name. An app claude.ai does not have shows no Claude row.
+- **Connect** for a service an agent has no account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
   Scient Agent, OpenAI's Messages plugin for Codex) and Telegram (Anthropic's
   Telegram plugin). It installs the plugin from that agent's store right there.
   One Claude Code plugin serves Claude and Scient Agent. The row then says
   **Added**, not Connected: any setup the plugin needs, such as a Telegram bot
   token, happens in chat.
 
-The **+** on a service's Discover row takes the next of these steps. Return to
-Scient after a provider page and the rows update. Under the Installed table,
+**Connect** on a service's or a store plugin's row opens the same list in a small card, so you
+choose the agent before anything opens or installs. Once an agent has the service,
+the same button shows where each agent stands. Under each agent's action is the account it
+uses, so you can tell two Claude agents apart. Return to Scient after a provider page and the rows update. Under the Installed table,
 **Add apps on ChatGPT** and **Add connectors on claude.ai** open each account's
 own page. Scient does not add Google's official MCP servers itself.
 
@@ -399,20 +451,19 @@ partner plugins from other developers. It needs an Antigravity agent that uses
 the agy command-line runtime; otherwise the store explains what to change.
 Category pages show these plugins in **From Antigravity's store**.
 
-Choose **Add to Antigravity**. A partner plugin first says which developer makes
+Choose **Connect**, then **Connect** for Antigravity. A partner plugin first says which developer makes
 it; add it only if you trust them. The plugin goes into Antigravity's plugins
 for your user account on the computer Scient runs on, so the Antigravity app
 there gets it too. Installed lists it with an On/Off switch and **Remove from
 Antigravity**.
 
 Gmail, Google Drive, Google Calendar, Google Docs, Sheets and Slides list
-Antigravity under **Your agents** on their page, with **Add to Antigravity**
-right there. Once added, the row says the plugin signs in the first time a chat
+Antigravity under **Your agents** on their page, with **Connect** right there. Once added, the row says the plugin signs in the first time a chat
 uses it; Scient does not see that sign-in. If this version of
 Antigravity cannot add plugins, choose **Set up** to open its settings.
 Depending on the installation, you can update Antigravity, switch to
 Scient-managed Antigravity or change its custom path. Then return to the
-plugin and choose **Add to Antigravity**. Partner plugins that connect through
+plugin and choose **Connect**. Partner plugins that connect through
 their own MCP server, such as Notion, Linear, Figma or Canva, stay in the
 Antigravity Marketplace and are not offered on service pages: Antigravity signs
 their connection in only in its own plugin manager, so in Scient's chats they

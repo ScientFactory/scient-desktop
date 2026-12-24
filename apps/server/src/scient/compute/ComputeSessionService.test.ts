@@ -37,6 +37,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -376,6 +377,15 @@ const harness = (options: HarnessOptions = {}) =>
           SCIENT_COMPUTE_MAX_LIVE_SESSIONS: String(options.capacity ?? 32),
         }),
       ),
+      // A real Windows file lock can make an atomic rename retry while the test
+      // awaits the write. Only disk writes use real time, so session age stays controlled.
+      Layer.updateService(LocalComputeStore.LocalComputeStore, (store) => ({
+        ...store,
+        writeSession: (record) => TestClock.withLive(store.writeSession(record)),
+        writeExecutionRequest: (...args) =>
+          TestClock.withLive(store.writeExecutionRequest(...args)),
+        writeExecutionResult: (...args) => TestClock.withLive(store.writeExecutionResult(...args)),
+      })),
       // Merged rather than provided, so a test can read the disk the
       // coordinator wrote to and check that the two agree.
       Layer.provideMerge(
@@ -585,7 +595,8 @@ describe("compute workspace ownership", () => {
     Effect.gen(function* () {
       const test = yield* harness();
       const owner = receipt();
-      const other = receipt("workspace-b", `${process.cwd()}/other`);
+      const path = yield* Path.Path;
+      const other = receipt("workspace-b", path.join(process.cwd(), "other"));
       yield* test.use(
         Effect.gen(function* () {
           const service = yield* ComputeSessionService;

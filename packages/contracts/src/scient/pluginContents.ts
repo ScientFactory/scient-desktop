@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { ProviderInstanceId } from "../providerInstance.ts";
 import { TrimmedNonEmptyString } from "../baseSchemas.ts";
+import { AgentPluginIdentity } from "./agentPlugin.ts";
 import { ProviderStoreApp } from "./providerStore.ts";
 
 export const ExtensionPluginContentsInput = Schema.Struct({
@@ -27,6 +28,25 @@ export const ExtensionPluginSkill = Schema.Struct({
   path: Schema.optional(TrimmedNonEmptyString),
 });
 export type ExtensionPluginSkill = typeof ExtensionPluginSkill.Type;
+export const ConnectorToolSummary = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  title: Schema.optional(TrimmedNonEmptyString),
+  description: Schema.optional(Schema.String),
+  readOnly: Schema.optional(Schema.Boolean),
+  destructive: Schema.optional(Schema.Boolean),
+  parameters: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+        type: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
+        required: Schema.Boolean,
+        description: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
+      }),
+    ).check(Schema.isMaxLength(50)),
+  ),
+});
+export type ConnectorToolSummary = typeof ConnectorToolSummary.Type;
+
 export const ExtensionPluginContents = Schema.Struct({
   deferred: Schema.optional(Schema.Boolean),
   requiredKeys: Schema.optional(
@@ -60,7 +80,17 @@ export const ExtensionPluginContents = Schema.Struct({
     Schema.Struct({ name: TrimmedNonEmptyString, status: Schema.optional(Schema.String) }),
   ).check(Schema.isMaxLength(200)),
   skills: Schema.Array(ExtensionPluginSkill).check(Schema.isMaxLength(200)),
+  /** The tools agents get from a built-in Scient feature. */
+  tools: Schema.optional(Schema.Array(ConnectorToolSummary).check(Schema.isMaxLength(500))),
   hooks: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(200))),
+  /** The plugin's folder is an Agent Plugins (agent-plugins.org) package. */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      ...AgentPluginIdentity.fields,
+      /** The package's own version, which an agent may not report. */
+      version: Schema.optional(TrimmedNonEmptyString),
+    }),
+  ),
   commands: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
   agents: Schema.Array(Schema.String).check(Schema.isMaxLength(200)),
 });

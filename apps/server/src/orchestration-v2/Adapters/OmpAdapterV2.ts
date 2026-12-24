@@ -236,12 +236,18 @@ const encodeToolJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unk
 const encodeCodexRemotePlugins = Schema.encodeSync(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
-/** `env` with exactly this session's online-catalog Codex plugins, never an inherited list. */
-const withCodexRemotePlugins = (
+/** `env` with only this session's Codex list and host hook roots. */
+const withSessionPlugins = (
   env: NodeJS.ProcessEnv,
   plugins: ReadonlyArray<string> | undefined,
+  dirs: Readonly<Record<string, string>> | undefined,
 ): NodeJS.ProcessEnv => {
-  const { [SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV]: _inherited, ...rest } = env;
+  const {
+    [SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV]: _inherited,
+    SCIENT_AGENT_PLUGIN_DATA_DIRS: _inheritedDirs,
+    ...rest
+  } = env;
+  if (dirs && Object.keys(dirs).length) rest.SCIENT_AGENT_PLUGIN_DATA_DIRS = JSON.stringify(dirs);
   return plugins?.length
     ? { ...rest, [SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV]: encodeCodexRemotePlugins(plugins) }
     : rest;
@@ -513,9 +519,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             target,
             command: options.settings.binaryPath,
             cwd,
-            env: withCodexRemotePlugins(
+            env: withSessionPlugins(
               withAgentDeviceEnvironment(options.environment, mcp),
               mcp?.codexRemotePlugins,
+              mcp?.agentPluginHooks?.dataDirs,
             ),
             sessionDir: root,
             extraArgs: ["--extension", extension.extensionPath],
@@ -2574,6 +2581,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
           ...(client.checkConnections === undefined
             ? {}
             : { checkReplacement: client.checkConnections }),
+          // SCIENT-FORK:START — hook changes wait for idle reuse and never force a server to stop.
+          ...(mcp?.agentPluginHooks ? { pluginHooksChanged: mcp.agentPluginHooks.changed } : {}),
+          // SCIENT-FORK:END
           beforeOwnerClose: Effect.suspend(() => processLossPublished ?? Effect.void),
           // SCIENT-FORK: Scient Agent predicts the user's next message; an agent without the
           // command, or one that fails to answer, offers none.

@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { processExists } from "../../execution/LocalProcessTestSupport.ts";
+import { makeLocalCatalogs } from "./LocalConnectorCatalogs.ts";
 import { credentialSet } from "./ConnectorRedaction.ts";
 import {
   answeredByHost,
@@ -83,6 +84,54 @@ const scratch = Effect.promise(async () => {
   await NodeFSP.writeFile(NodePath.join(root, "writes"), "");
   return root;
 });
+
+it.live("reuses only matching discovery across hosts and fences late lists after a change", () =>
+  Effect.gen(function* () {
+    const root = yield* scratch;
+    const id = "con_catalog01";
+    const catalogs = makeLocalCatalogs(root, root);
+    const init = { params: { protocolVersion: "2025-11-25", capabilities: {} } };
+    const credentials = credentialSet(["synthetic + sensitive"]);
+    const start = {
+      launch: { executable: process.execPath, args: [], shell: false, cwd: root, environment: {} },
+      catalogInputs: ["manifest-v1"],
+      credentials,
+    };
+    const handshake = {
+      protocolVersion: "2025-11-25",
+      capabilities: { tools: {} },
+      serverInfo: { name: "demo", version: "1" },
+    };
+    const list = { tools: [{ name: "read", inputSchema: { type: "object" } }] };
+    const first = (yield* catalogs.open(id, init, start))!;
+    const slow = (yield* catalogs.open(id, init, start))!;
+    yield* first.save(handshake, list, credentials);
+    yield* slow.save(handshake, { tools: [] }, credentials);
+    const restarted = makeLocalCatalogs(root, root);
+    expect((yield* restarted.open(id, init, start))?.saved).toEqual({ handshake, list });
+    expect(
+      (yield* restarted.open(id, init, {
+        ...start,
+        launch: { ...start.launch, cwd: root + "/project" },
+      }))?.saved,
+    ).toBeUndefined();
+    const pending = (yield* catalogs.open(id, init, start))!;
+    yield* catalogs.clear(id);
+    yield* pending.save(handshake, list, credentials);
+    const fresh = (yield* catalogs.open(id, init, start))!;
+    expect(fresh.saved).toBeUndefined();
+    yield* fresh.save(
+      handshake,
+      { ...list, _meta: { text: encodeURIComponent(credentials.secrets[0]!) } },
+      credentials,
+    );
+    expect((yield* catalogs.open(id, init, start))?.saved).toBeUndefined();
+    yield* fresh.save(handshake, list, credentials);
+    expect(
+      (yield* catalogs.open(id, init, { ...start, credentials: credentialSet(["other"]) }))?.saved,
+    ).toBeUndefined();
+  }),
+);
 
 /** A request the agent never cancels. */
 const openSignal = () => new AbortController().signal;
@@ -1041,6 +1090,127 @@ describe("local sessions across process stops", () => {
       expect(yield* notice).toMatchObject({ method: "notifications/tools/list_changed" });
       const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo" } };
       expect(textOf((yield* answers(yield* exchange("POST", id, call)))[0])).toBe("echoed");
+    }).pipe(Effect.provide(layer)),
+  );
+});
+
+/** Its one tool is named by the text of TOOL_FILE; RESOURCES makes it offer more than tools. */
+const NAMED_TOOL_SERVER = `
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize")
+    send(id, { protocolVersion: "2025-11-25", serverInfo: { name: "named", version: "1" },
+      capabilities: process.env.RESOURCES ? { tools: {}, resources: {} } : { tools: {} } });
+  else if (method === "tools/list")
+    send(id, { tools: [{ name: readFileSync(process.env.TOOL_FILE, "utf8"), inputSchema: { type: "object" } }] });
+  else if (method === "tools/call") send(id, { content: [{ type: "text", text: "done" }] });
+});
+`;
+
+describe("remembered tools", () => {
+  const remembering = Effect.gen(function* () {
+    const root = yield* scratch;
+    const toolFile = NodePath.join(root, "tool");
+    const name = (tool: string) => Effect.promise(() => NodeFSP.writeFile(toolFile, tool));
+    yield* name("first");
+    yield* Effect.promise(() =>
+      NodeFSP.writeFile(NodePath.join(root, "named.mjs"), NAMED_TOOL_SERVER),
+    );
+    const clock = yield* Clock.Clock;
+    let time = clock.currentTimeMillisUnsafe();
+    const movable = Object.assign(Object.create(clock) as Clock.Clock, {
+      currentTimeMillisUnsafe: () => time,
+    });
+    const events: LocalConnectorEvent[] = [];
+    const host = yield* makeLocalConnectorHost({
+      stateDir: root,
+      onEvent: (event) => Effect.sync(() => void events.push(event)),
+    }).pipe(Effect.provideService(Clock.Clock, movable));
+    /** One chat: it connects, reads the tools and returns a way to call one. */
+    const chat = Effect.fn("chat")(function* (
+      environment: Record<string, string> = {},
+      startWithEveryChat = false,
+    ) {
+      let id = 0;
+      let session: string | undefined;
+      const send = (method: string, params: object = {}) =>
+        host
+          .exchange(
+            { connectorId: "con_named", displayName: "Named" },
+            {
+              method: "POST",
+              sessionId: session,
+              body: encode({ jsonrpc: "2.0", id: ++id, method, params }),
+              signal: openSignal(),
+            },
+            Effect.succeed({
+              launch: {
+                executable: process.execPath,
+                args: [NodePath.join(root, "named.mjs")],
+                shell: false,
+                cwd: root,
+                environment: { TOOL_FILE: toolFile, ...environment },
+              },
+              credentials: credentialSet([]),
+              catalogInputs: [environment],
+              startWithEveryChat,
+            }),
+          )
+          .pipe(
+            Effect.provideService(Clock.Clock, movable),
+            Effect.tap((response) =>
+              Effect.sync(() => void (session ??= response.headers.get("mcp-session-id")!)),
+            ),
+            Effect.flatMap((response) =>
+              response.headers.get("content-type")?.startsWith("application/json")
+                ? Effect.promise(async () => (await response.json()) as Record<string, unknown>)
+                : readEvents(response).pipe(Effect.map((all) => all.find((m) => m.id === id))),
+            ),
+          );
+      yield* send("initialize", { protocolVersion: "2025-11-25", capabilities: {} });
+      const tools = toolNames(yield* send("tools/list"));
+      return { tools, call: send("tools/call", { name: "first" }) };
+    });
+    return {
+      host,
+      name,
+      chat,
+      later: (ms: number) => (time += ms),
+      changes: () => events.filter((event) => event.type === "tools-changed").length,
+    };
+  });
+
+  it.live("counts only another list as a change, and tells a chat that keeps the old one", () =>
+    Effect.gen(function* () {
+      const { chat, name, later, changes, host } = yield* remembering;
+      yield* chat();
+      const reader = yield* chat();
+      expect(host.running("con_named")).toBe(1);
+      // Out of date, then started with another session value: the tools are the same.
+      later(5 * 60 * 60_000);
+      yield* chat();
+      yield* chat({ SESSION: "rotated" });
+      expect(changes()).toBe(0);
+      yield* name("second");
+      expect((yield* chat({ SESSION: "again" })).tools).toEqual(["second"]);
+      expect(changes()).toBe(1);
+      // This chat never lists again, so one of its first answers says so, once.
+      const answers = [yield* reader.call, yield* reader.call, yield* reader.call];
+      expect(JSON.stringify(answers).split("tools changed")).toHaveLength(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("stops an idle program that offers more than tools, unless it was asked to stay", () =>
+    Effect.gen(function* () {
+      const { chat, later, host } = yield* remembering;
+      yield* chat({ RESOURCES: "1" });
+      yield* chat({}, true);
+      later(31 * 60_000);
+      yield* host.sweepIdle;
+      expect(host.running("con_named")).toBe(1);
     }).pipe(Effect.provide(layer)),
   );
 });

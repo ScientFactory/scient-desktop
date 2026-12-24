@@ -3,6 +3,7 @@ import {
   type ExtensionPluginContentsInput,
   type ExtensionSkillDocumentInput,
 } from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";
@@ -110,5 +111,31 @@ export function makePluginContents(
           ),
     ),
   );
-  return { read, document };
+  /**
+   * The folder of a plugin an agent has installed, when it is an Agent Plugins package: what
+   * **Add to Scient** copies into Scient's layer.
+   */
+  const agentPluginRoot = Effect.fn("PluginContents.agentPluginRoot")(
+    function* (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly pluginId: string;
+      readonly cwd?: string | undefined;
+    }) {
+      const resolved = yield* target(input);
+      if (!resolved) return yield* unavailable("Choose an agent's plugin.");
+      const root = yield* localRoot(input, resolved.actions);
+      const contents = yield* tryLocalPluginRead(() => readLocalPluginContents(root));
+      if (contents.agentPlugin === undefined)
+        return yield* new ExtensionsError({
+          reason: "unsupported",
+          message:
+            "This plugin is not an Agent Plugins package, so other agents cannot load it from Scient.",
+        });
+      return root;
+    },
+    Effect.mapError((cause) =>
+      isExtensionsError(cause) ? cause : unavailable("Could not read this plugin's folder."),
+    ),
+  );
+  return { read, document, agentPluginRoot };
 }

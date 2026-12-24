@@ -76,6 +76,50 @@ export const scientAgentHostEnvironment = (stdout: string): ReadonlyArray<string
   return info._tag === "Some" ? info.value.hostEnvironment : [];
 };
 
+/**
+ * Runs Scient's own helper sessions (titles, probes, sign-in) without plugin hooks; skills and MCP
+ * still load. Supporting builds list it in runtime-info `hostEnvironment`, but it is sent
+ * unconditionally: older builds ignore it, and the first probe precedes runtime info.
+ */
+export const SCIENT_AGENT_NO_PLUGIN_HOOKS_ENV = "SCIENT_AGENT_DISABLE_PLUGIN_HOOKS";
+
+/** The environment for a Scient Agent process Scient starts for itself, not for the person. */
+export const scientAgentHelperEnvironment = (
+  environment: NodeJS.ProcessEnv,
+): NodeJS.ProcessEnv => ({ ...environment, [SCIENT_AGENT_NO_PLUGIN_HOOKS_ENV]: "1" });
+
+const decodeAgentPlugins = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      agentPlugins: Schema.Struct({
+        versions: Schema.Array(Schema.String),
+        components: Schema.Array(Schema.String),
+      }),
+    }),
+  ),
+);
+
+/** What a build that predates `agentPlugins` in its runtime info loads from `--plugin-dir`. */
+export const SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO = {
+  versions: ["1.0.0"],
+  components: ["skills", "mcp"],
+} as const;
+
+/** The build must accept host roots before Desktop can offer its portable hooks. */
+export const scientAgentAgentPlugins = (
+  stdout: string,
+): { readonly versions: ReadonlyArray<string>; readonly components: ReadonlyArray<string> } => {
+  const info = decodeAgentPlugins(stdout.trim());
+  if (info._tag === "None") return SCIENT_AGENT_AGENT_PLUGINS_BEFORE_RUNTIME_INFO;
+  const { versions, components } = info.value.agentPlugins;
+  return {
+    versions,
+    components: scientAgentHostEnvironment(stdout).includes("SCIENT_AGENT_PLUGIN_DATA_DIRS")
+      ? components
+      : components.filter((part) => part !== "hooks"),
+  };
+};
+
 const SCIENT_AGENT_UPSTREAM = "oh-my-pi";
 /**
  * A release version: three numbers without leading zeros, and an optional

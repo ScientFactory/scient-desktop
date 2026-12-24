@@ -9,7 +9,9 @@ import {
 } from "../baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "../providerInstance.ts";
 import { ServerProviders } from "../server.ts";
+import { McpServerConfig, McpServerName } from "../agentTools.ts";
 import { AccountId } from "./accounts.ts";
+import { AgentPluginIdentity, AgentPluginNote } from "./agentPlugin.ts";
 import { ExtensionIconDataUri } from "./extensionIcon.ts";
 import { ProviderStoreApp } from "./providerStore.ts";
 import { ExtensionAgentStores } from "./extensionAudience.ts";
@@ -20,8 +22,10 @@ export {
   supportsScientClaudePlugins,
 } from "./extensionAudience.ts";
 
+export * from "./agentPlugin.ts";
 export * from "./providerStore.ts";
 export { storeCategories } from "./storeCategories.ts";
+import { ConnectorToolSummary } from "./pluginContents.ts";
 export * from "./pluginContents.ts";
 export * from "./pluginKeys.ts";
 
@@ -60,7 +64,8 @@ export const isReservedConnectorServerName = (name: string): boolean =>
   RESERVED_CONNECTOR_SERVER_NAMES[name] === true;
 
 export const ScientPluginId = TrimmedNonEmptyString.check(
-  Schema.isPattern(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/),
+  // The Agent Plugins name rule, which a `scient.plugin.json` id also meets.
+  Schema.isPattern(/^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/),
 );
 export type ScientPluginId = typeof ScientPluginId.Type;
 
@@ -140,6 +145,7 @@ export type LocalConnectorSignIn = typeof LocalConnectorSignIn.Type;
 
 export const LocalConnectorSummary = Schema.Struct({
   kind: LocalConnectorKind,
+  startWithEveryChat: Schema.optional(Schema.Boolean),
   /** The folder holding the connector's `manifest.json`, on the environment's computer. */
   directory: TrimmedNonEmptyString,
   /** How the program starts, for display; key values never appear in it. */
@@ -151,6 +157,8 @@ export const LocalConnectorSummary = Schema.Struct({
   missing: Schema.Array(TrimmedNonEmptyString),
   /** Set when the manifest can no longer be read. */
   problem: Schema.optional(TrimmedNonEmptyString),
+  /** Set while the program it starts is not on that computer: what to install. */
+  missingProgram: Schema.optional(TrimmedNonEmptyString),
   /** Copies running now, one per agent session that uses it. */
   running: NonNegativeInt,
   /** Scient keeps the folder (removed with the connector); false for a bundle used in place. */
@@ -234,10 +242,14 @@ export const ConnectorSummary = Schema.Struct({
   url: TrimmedNonEmptyString,
   source: ConnectorSource,
   auth: ConnectorAuthSummary,
+  /** Extra request headers, by name; values never leave the server. */
+  headers: Schema.optional(
+    Schema.Array(Schema.Struct({ name: TrimmedNonEmptyString, secret: Schema.Boolean })),
+  ),
   status: ConnectorStatus,
   enabled: Schema.Boolean,
   /**
-   * Credential generation changes even if auth presentation is identical. Tool lists and other
+   * Credential or local discovery generation. Tool lists and other
    * derived evidence bind that revision, not merely connected status.
    */
   authRevision: NonNegativeInt,
@@ -353,6 +365,20 @@ export const ScientPluginSummary = Schema.Struct({
   /** In-app settings route that controls this plugin's behavior. */
   settingsPath: Schema.optional(TrimmedNonEmptyString),
   connectorIds: Schema.Array(ConnectorId),
+  /**
+   * An Agent Plugins (agent-plugins.org) package: what it is, what it carries, and its portable
+   * hook events, which run in a Scient Agent that supports them.
+   */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      ...AgentPluginIdentity.fields,
+      hasSkills: Schema.Boolean,
+      hasServers: Schema.Boolean,
+      hookEvents: Schema.Array(TrimmedNonEmptyString),
+      /** Parts Scient leaves out, and why. */
+      notes: Schema.Array(AgentPluginNote),
+    }),
+  ),
 });
 export type ScientPluginSummary = typeof ScientPluginSummary.Type;
 
@@ -392,6 +418,8 @@ export const ExtensionsInventory = Schema.Struct({
   providerSupport: Schema.Array(ConnectorProviderSupport),
   plugins: Schema.Array(ScientPluginSummary),
   diagnostics: Schema.Array(ExtensionsDiagnostic),
+  /** This server can move a settings MCP server to a connector. Absent from older servers. */
+  movesSettingsServers: Schema.optional(Schema.Boolean),
 });
 export type ExtensionsInventory = typeof ExtensionsInventory.Type;
 
@@ -512,18 +540,32 @@ export const LocalImportSource = Schema.Union([
 ]);
 export type LocalImportSource = typeof LocalImportSource.Type;
 
-/** A local server another app runs. Variable values stay on the server. */
+/** A server another app uses. Variable and header values stay on the server. */
 export const LocalImportableServer = Schema.Struct({
   source: LocalImportSource,
   /** "Claude Desktop", "Claude Code", "Codex", "Cursor", or the folder's name. */
   sourceLabel: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
+  /** Its command, or its address for a hosted server. */
   commandLine: TrimmedNonEmptyString,
-  /** Variables that look like keys; they become Accounts keys when added. */
+  /** Variables and headers that look like keys; they are kept as keys when added. */
   keys: Schema.Array(TrimmedNonEmptyString),
+  /** Environment variables Scient fills in when it is added. */
+  variables: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   installedConnectorId: Schema.optional(ConnectorId),
 });
 export type LocalImportableServer = typeof LocalImportableServer.Type;
+
+/** A request header a hosted server needs besides its sign-in or key, such as an organization. */
+export const ConnectorHeaderInput = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9-]{1,64}$/)),
+  /** Absent when changing a connector's headers: the saved value stays. */
+  value: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(65_536))),
+  /** A key: hidden wherever the service repeats it. */
+  secret: Schema.Boolean,
+});
+export type ConnectorHeaderInput = typeof ConnectorHeaderInput.Type;
+const ConnectorHeadersInput = Schema.Array(ConnectorHeaderInput).check(Schema.isMaxLength(64));
 
 export const ConnectorAddInput = Schema.Struct({
   target: Schema.Union([
@@ -596,6 +638,8 @@ export const ConnectorAddInput = Schema.Struct({
    */
   accountLabel: Schema.optional(ConnectorAccountLabel),
   oauthClient: Schema.optional(ConnectorOAuthClientInput),
+  /** Hosted targets only. An older server ignores them. */
+  headers: Schema.optional(ConnectorHeadersInput),
   /** API-key style servers. */
   credential: Schema.optional(
     Schema.Union([
@@ -623,6 +667,15 @@ export const ConnectorAddInput = Schema.Struct({
   ),
 });
 export type ConnectorAddInput = typeof ConnectorAddInput.Type;
+
+/** An MCP server in the environment's settings, as the client shows it, to use as a connector. */
+export const SettingsServerMoveInput = Schema.Struct({
+  /** Agents shown as gaining access in the confirmation. */
+  newAgents: Schema.optionalKey(Schema.Array(ProviderInstanceId)),
+  name: McpServerName,
+  server: McpServerConfig,
+});
+export type SettingsServerMoveInput = typeof SettingsServerMoveInput.Type;
 
 export const ConnectorAddResult = Schema.Struct({
   connector: ConnectorSummary,
@@ -661,6 +714,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   credentialRef: Schema.optional(VaultSecretRef),
   /** A key connector: use this typed key from now on, saved in Accounts where it can be. */
   credentialValue: Schema.optional(TrimmedNonEmptyString),
+  /** A hosted connector: all its extra headers from now on. */
+  headers: Schema.optional(ConnectorHeadersInput),
   /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
   url: Schema.optional(TrimmedNonEmptyString),
   /**
@@ -674,6 +729,7 @@ export const ConnectorUpdateInput = Schema.Struct({
     Schema.Struct({
       settings: LocalBundleSettingsInput,
       keys: LocalKeysInput,
+      startWithEveryChat: Schema.optional(Schema.Boolean),
       /** The Accounts website or university sign-in it uses for its `signIn` site. */
       signIn: Schema.optional(TrimmedNonEmptyString),
     }),
@@ -732,27 +788,12 @@ export type LocalImportablesResult = typeof LocalImportablesResult.Type;
 export const ConnectorRemoveInput = Schema.Struct({ connectorId: ConnectorId });
 export type ConnectorRemoveInput = typeof ConnectorRemoveInput.Type;
 
-export const ConnectorTestInput = Schema.Struct({ connectorId: ConnectorId });
-export type ConnectorTestInput = typeof ConnectorTestInput.Type;
-
-export const ConnectorToolSummary = Schema.Struct({
-  name: TrimmedNonEmptyString,
-  title: Schema.optional(TrimmedNonEmptyString),
-  description: Schema.optional(Schema.String),
-  readOnly: Schema.optional(Schema.Boolean),
-  destructive: Schema.optional(Schema.Boolean),
-  parameters: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
-        type: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
-        required: Schema.Boolean,
-        description: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
-      }),
-    ).check(Schema.isMaxLength(50)),
-  ),
+export const ConnectorTestInput = Schema.Struct({
+  connectorId: ConnectorId,
+  /** Test it as a chat in this project gets it. */
+  projectId: Schema.optional(ProjectId),
 });
-export type ConnectorToolSummary = typeof ConnectorToolSummary.Type;
+export type ConnectorTestInput = typeof ConnectorTestInput.Type;
 
 export const ConnectorTestResult = Schema.Struct({
   connectorId: ConnectorId,
@@ -929,15 +970,31 @@ export type DiscoverEntryInput = typeof DiscoverEntryInput.Type;
 export const DiscoverPage = Schema.Struct({
   message: Schema.optional(Schema.String),
   entries: Schema.Array(DiscoverEntry),
+  /** No entry names the search: these are the picks for its subject ("chemistry"). */
+  bySubject: Schema.optional(Schema.Boolean),
   nextCursor: Schema.optional(TrimmedNonEmptyString),
   fetchedAt: IsoDateTime,
 });
 export type DiscoverPage = typeof DiscoverPage.Type;
 
-export const ScientPluginInstallInput = Schema.Struct({
-  /** Absolute path on the server host to a bundle directory containing `scient.plugin.json`. */
-  path: TrimmedNonEmptyString,
-});
+/**
+ * After confirmation, pass the revision from `sameNamePlugin` as `replace`.
+ * The server checks both packages again before replacing the installed one.
+ */
+export const ScientPluginInstallInput = Schema.Union([
+  /** Absolute path on the server host to an Agent Plugins package (root `plugin.json`). */
+  Schema.Struct({ path: TrimmedNonEmptyString, replace: Schema.optional(TrimmedNonEmptyString) }),
+  /**
+   * An Agent Plugins package one agent already has installed, copied into Scient's layer so
+   * every agent gets it.
+   */
+  Schema.Struct({
+    instanceId: ProviderInstanceId,
+    pluginId: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+    replace: Schema.optional(TrimmedNonEmptyString),
+  }),
+]);
 export type ScientPluginInstallInput = typeof ScientPluginInstallInput.Type;
 
 export const ScientPluginRemoveInput = Schema.Struct({ pluginId: ScientPluginId });
@@ -964,6 +1021,8 @@ export const ExtensionDeliverySkipReason = Schema.Literals([
   "native-servers-unknown",
   /** The agent was given the connector but could not register or connect it. */
   "registration-failed",
+  /** The agent already reports this server from its own plugin installation. */
+  "plugin-in-agent",
 ]);
 export type ExtensionDeliverySkipReason = typeof ExtensionDeliverySkipReason.Type;
 
@@ -1053,6 +1112,14 @@ export class ExtensionsError extends Schema.TaggedError<ExtensionsError>()("Exte
   message: TrimmedNonEmptyString,
   /** With `unreachable`: the address it moved to on the same origin (origin and path). */
   movedTo: Schema.optional(TrimmedNonEmptyString),
+  /** An install was refused because this different plugin has the name; `replace` allows it. */
+  sameNamePlugin: Schema.optional(
+    Schema.Struct({
+      pluginId: ScientPluginId,
+      displayName: TrimmedNonEmptyString,
+      revision: TrimmedNonEmptyString,
+    }),
+  ),
 }) {}
 
 /** Match a single tenant label without credentials or extra URL components. */

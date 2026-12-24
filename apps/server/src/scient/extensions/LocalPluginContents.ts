@@ -9,7 +9,17 @@ import { pluginKeyHttpServer } from "./PluginKeyHttpServers.ts";
 import { declaredPluginKeys, requiredServerKeys } from "./PluginRequiredKeys.ts";
 import { extensionIconData } from "./ExtensionIconData.ts";
 import { readOpenFileBounded } from "./LocalPluginFiles.ts";
-import type { ExtensionPluginContents } from "@t3tools/contracts/scient/extensions";
+import {
+  AGENT_PLUGIN_MANIFEST_FILE,
+  declaredHookEvents,
+  packageIdentityOf,
+  readAgentPluginPackage,
+} from "./plugins/AgentPluginPackage.ts";
+import {
+  ExtensionsError,
+  type ExtensionPluginContents,
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 
 const MAX_BYTES = 256 * 1024;
 const MAX_ENTRIES = 200;
@@ -20,6 +30,7 @@ const Metadata = Schema.Struct({
 });
 const decodeMetadata = Schema.decodeUnknownSync(Metadata);
 const decodeRecord = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
+const isExtensionsError = Schema.is(ExtensionsError);
 
 function isPluginPathContained(root: string, file: string): boolean {
   const relative = NodePath.relative(root, file);
@@ -187,14 +198,66 @@ async function contentsWith(
       /* Invalid metadata is not a skill. */
     }
   }
+  const hooks = await localPluginHookEvents(root);
+  const manifest = (await readAgentPackage(root))?.manifest;
   return {
     apps: [],
     ...(mcp.requiredKeys === undefined ? {} : { requiredKeys: mcp.requiredKeys }),
     mcpServers: mcp.mcpServers,
     skills,
+    ...(hooks.length === 0 ? {} : { hooks }),
+    ...(manifest === undefined
+      ? {}
+      : {
+          agentPlugin: {
+            ...packageIdentityOf(manifest),
+            ...(manifest.version === undefined ? {} : { version: manifest.version }),
+          },
+        }),
     commands: await entries(root, "commands"),
     agents: await entries(root, "agents"),
   };
+}
+
+/** The event names of a plugin's hooks: Agent Plugins' root `hooks.json`, or `hooks/hooks.json`. */
+async function localPluginHookEvents(root: string): Promise<ReadonlyArray<string>> {
+  const events = new Set<string>();
+  for (const file of ["hooks.json", "hooks/hooks.json"]) {
+    const text = await readContainedPluginText(root, file).catch(() => undefined);
+    if (text === undefined) continue;
+    try {
+      for (const event of declaredHookEvents(JSON.parse(text)).slice(0, MAX_ENTRIES))
+        events.add(event);
+    } catch {
+      /* Not JSON: no hooks to show. */
+    }
+  }
+  return [...events].slice(0, MAX_ENTRIES);
+}
+
+/** The folder's manifest and hooks as an Agent Plugins package; `undefined` for any other plugin. */
+async function readAgentPackage(root: string) {
+  const read = (relativePath: string) =>
+    readContainedPluginBytes(root, relativePath).then(
+      (bytes) => [{ relativePath, bytes }],
+      () => [],
+    );
+  const pkg = readAgentPluginPackage([
+    ...(await read(AGENT_PLUGIN_MANIFEST_FILE)),
+    ...(await read("hooks.json")),
+  ]);
+  return isExtensionsError(pkg) ? undefined : pkg;
+}
+
+/**
+ * What a folder's Agent Plugins package says it is, and the portable hook events of its
+ * `hooks.json`. `undefined` for any other plugin.
+ */
+export async function readAgentPluginRow(
+  root: string,
+): Promise<ServerProviderPlugin["agentPlugin"]> {
+  const pkg = await readAgentPackage(root);
+  return pkg && { ...packageIdentityOf(pkg.manifest), hookEvents: [...pkg.hookEvents] };
 }
 
 export async function readLocalPluginSkill(root: string, skillId: string) {
