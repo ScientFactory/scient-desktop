@@ -2084,7 +2084,11 @@ function ChatViewContent(props: ChatViewProps) {
             (activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId),
         )
       : undefined,
-    next: activeProviderStatus ?? undefined,
+    // `activeProviderStatus` stays with a started thread's agent until the next message moves it.
+    next:
+      providerStatuses.find((status) => status.instanceId === selectedProviderByThreadId) ??
+      activeProviderStatus ??
+      undefined,
   });
   // SCIENT-FORK:END
   const supportsConversationRollback =
