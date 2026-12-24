@@ -158,7 +158,10 @@ describe("console notebook", () => {
         displayName: "Python",
         header: ["Saved."],
         footer: ["Left out here: a run that did not succeed."],
-        cells: [{ code: "x = 1", outputs }, { code: "x", outputs, notes: ["Left out here."] }],
+        cells: [
+          { code: "x = 1", outputs },
+          { code: "x", outputs, notes: ["Left out here."] },
+        ],
       }),
     );
     expect(document.cells.map((cell: { source: string }) => cell.source)).toEqual([

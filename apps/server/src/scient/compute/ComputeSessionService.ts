@@ -201,7 +201,9 @@ function computeLossReason(failureReason: string | null | undefined): ComputeLos
 /** A reservation's runtime before launch chooses one: a requested selector, not a real runtime. */
 const UNRESOLVED_RUNTIME_LABEL = "Selecting runtime";
 /** The runtime a session launched with, or null when its start never chose one. */
-export const chosenRuntime = (record: Pick<ComputeSessionRecord, "runtime">): ComputeRuntimeProfile | null =>
+export const chosenRuntime = (
+  record: Pick<ComputeSessionRecord, "runtime">,
+): ComputeRuntimeProfile | null =>
   record.runtime == null || record.runtime.displayName === UNRESOLVED_RUNTIME_LABEL
     ? null
     : record.runtime;

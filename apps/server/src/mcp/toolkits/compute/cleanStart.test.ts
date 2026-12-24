@@ -307,22 +307,25 @@ it.effect("refuses to publish a run nobody could repeat", () =>
   }),
 );
 
-const noRoom = { _tag: "ComputeOperationError", reason: "capacity-reached", message: "It is full." };
+const noRoom = {
+  _tag: "ComputeOperationError",
+  reason: "capacity-reached",
+  message: "It is full.",
+};
 
 it.live("waits for room instead of failing while another clean run ends", () =>
   Effect.gen(function* () {
     const { gateway, calls } = fakeGateway();
     const waits: Array<boolean | undefined> = [];
-    const result = yield* inProject(
-      runScientComputeFile({ path: "analysis.py", waitSeconds: 5 }),
-      {
-        ...gateway,
-        startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 5 }), {
+      ...gateway,
+      startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+        Effect.suspend(() =>
           waits.push(input.waitsForRoom) === 1
             ? Effect.fail(noRoom)
             : gateway.startSession(input),
-      },
-    );
+        ),
+    });
     expect(result._tag).toBe("Success");
     expect(calls.started).toHaveLength(1);
     // Refusals while it waits are not the run's outcome, so telemetry must be told it waits.
@@ -331,16 +334,17 @@ it.live("waits for room instead of failing while another clean run ends", () =>
 );
 
 // regression: a second wrapping dropped the class, so a full host was reported as `unknown`.
-it.effect("keeps why a full host refused, through the real handlers", () =>
+it.live("keeps why a full host refused, through the real handlers", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();
     const waits: Array<boolean | undefined> = [];
     const full = {
       ...gateway,
-      startSession: (input: Parameters<typeof gateway.startSession>[0]) => {
-        waits.push(input.waitsForRoom);
-        return Effect.fail(noRoom);
-      },
+      startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+        Effect.suspend(() => {
+          waits.push(input.waitsForRoom);
+          return Effect.fail(noRoom);
+        }),
       ownedSessions: () => Effect.succeed([]),
     };
     for (const call of [
@@ -358,13 +362,13 @@ it.effect("keeps why a full host refused, through the real handlers", () =>
   }),
 );
 
-it.effect("names the chat's own session when a clean run cannot get room", () =>
+it.live("names the chat's own session when a clean run cannot get room", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();
-    const result = yield* inProject(
-      runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }),
-      { ...gateway, startSession: () => Effect.fail(noRoom) },
-    );
+    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), {
+      ...gateway,
+      startSession: () => Effect.fail(noRoom),
+    });
     const message = result._tag === "Failure" ? result.failure.message : "";
     expect(message).toContain("It is full.");
     expect(message).toContain("pass session 'mine-new'");
