@@ -64,6 +64,38 @@ describe("Markdown recovery checkpoint", () => {
     await vi.advanceTimersByTimeAsync(200);
     expect(value()).toBeUndefined();
   });
+  it("checks who has the copy while typing keeps writing it", async () => {
+    const { store } = memoryStore();
+    const status = vi.fn();
+    let commit = () => {};
+    const writer = new MarkdownDraftCheckpointWriter(
+      "file",
+      {
+        ...store,
+        replace: async (...args) => {
+          await new Promise<void>((resolve) => (commit = resolve));
+          return store.replace(...args);
+        },
+      },
+      undefined,
+      { onStatus: status },
+    );
+    const type = async (text: string) => {
+      writer.update(snapshot(text));
+      await vi.advanceTimersByTimeAsync(200);
+    };
+    await type("B");
+    const checked = vi.fn();
+    void writer.noticeTaken().then(checked);
+    // Each copy that lands is followed by one with what was typed meanwhile.
+    for (const text of ["C", "D", "E"]) {
+      await type(text);
+      commit();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(checked).toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalledWith("owned");
+  });
   it("keeps a newer draft when an older file write is acknowledged", async () => {
     const { store, value } = memoryStore();
     const writer = new MarkdownDraftCheckpointWriter("file", store);

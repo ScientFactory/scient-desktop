@@ -40,6 +40,7 @@ import {
   CHECKPOINT_RETRY_MAX_MS,
   checkpointHoldsNothing,
   indexedDbMarkdownDrafts,
+  isRecoveryCopyFailure,
   MarkdownDraftCheckpointWriter,
   type RecoveryCopyFailure,
   type RecoveryCopyFailureKind,
@@ -522,8 +523,11 @@ export class MarkdownPersistenceRegistry {
         }
         return transport.write(intent);
       },
-      classifyFailure: (error) =>
-        isCheckpointAdmissionError(error) ? "terminal" : transport.classifyFailure(error),
+      classifyFailure: (error) => {
+        if (isCheckpointAdmissionError(error)) return "terminal";
+        // The copy could not be looked up before a read was compared: tried again, never guessed.
+        return isRecoveryCopyFailure(error) ? "transient" : transport.classifyFailure(error);
+      },
       read: () => {
         const { checkpoint, coordinator } = getEntry();
         const reading = transport.read();

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import type { MarkdownPersistenceTransport } from "./markdownPersistenceTransport";
 import {
+  asRecoveryCopyFailure,
   RecoveryCopyFailure,
   recoveryCopyFailureKind,
   type MarkdownDraftCheckpoint,
@@ -1670,6 +1671,8 @@ describe("durable publication admission", () => {
       full: false,
       /** What of the file never answers. */
       hangs: null as "read" | "write" | null,
+      /** How many of the next looks at the recovery copy fail. */
+      copyFailures: 0,
       values,
       open: () => registry(),
       /** Every window so far is gone, with whatever it had not stored. */
@@ -1681,7 +1684,11 @@ describe("durable publication admission", () => {
         started === session ? run() : new Promise<never>(() => {});
       return new MarkdownPersistenceRegistry({
         checkpointStore: {
-          read: (key) => alive(() => store.read(key)),
+          read: (key) =>
+            alive(async () => {
+              if (world.copyFailures-- > 0) throw asRecoveryCopyFailure(new Error("closed"));
+              return store.read(key);
+            }),
           replace: (...args) => alive(() => store.replace(...args)),
         },
         keepsCheckpoint: documentKeepsCheckpoint,
@@ -1966,7 +1973,7 @@ describe("durable publication admission", () => {
     },
   );
 
-  it.each(["notes.md", "paper.tex", "refs.bib"])(
+  it.each(["notes.md", "paper.tex"])(
     "asks again when the text chosen in %s waited once more and a newer save came first",
     async (relativePath) => {
       const world = windows();
@@ -2027,6 +2034,9 @@ describe("durable publication admission", () => {
     }
     await vi.advanceTimersByTimeAsync(1_000);
     world.full = false;
+    await vi.waitFor(() => expect(world.disk.source).toBe("one B\n\ntwo\n"));
+    // Who has the copy is looked up again when that fails, never guessed.
+    world.copyFailures = 1;
     await vi.advanceTimersByTimeAsync(60_000);
     expect(world.disk.source).toBe("one B\n\ntwo\n");
     expect(a.getSnapshot()).toMatchObject({

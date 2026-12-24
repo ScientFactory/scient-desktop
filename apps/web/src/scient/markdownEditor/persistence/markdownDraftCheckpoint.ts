@@ -927,15 +927,18 @@ export class MarkdownDraftCheckpointWriter {
 
   /**
    * Says that another editor took this copy as soon as the file is read: what that editor saved
-   * must not pass for an ordinary change from outside.
+   * must not pass for an ordinary change from outside. Rejects when the copy cannot be read. Waits
+   * for the write under way at most, not for those that typing goes on to start.
    */
   async noticeTaken(): Promise<void> {
-    while (this.writing !== undefined) await this.writing;
+    await this.writing;
     const token = this.token;
     if (token === undefined) return;
-    const stored = await this.store.read(this.key).catch(() => null);
-    if (stored !== null && stored?.token !== token && this.token === token)
-      this.onStatus?.("owned");
+    const stored = await this.store.read(this.key);
+    if (stored?.token === token) return;
+    // Perhaps this editor's own newer copy. A write that another editor refused says so itself.
+    await this.writing;
+    if (this.token === token) this.onStatus?.("owned");
   }
 
   /**

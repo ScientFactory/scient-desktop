@@ -109,7 +109,7 @@ otherwise it takes the copy, LaTeX and bibliography drafts included, and the per
 Until they do, the other window's saves wait in turn. Text counts as having waited until a
 save of it lands or nothing is left to save (`waited`). A window whose copy was taken learns
 of it at the latest when it next reads the file (`noticeTaken`), before it compares the two
-texts. A window that opens another's unsaved text from the copy leaves the copy as it is.
+texts. If the copy can't be looked up then, the read is tried again. A window that opens another's unsaved text from the copy leaves the copy as it is.
 Once the other window writes there again, that text is the other's to save: this window follows the
 file and keeps only what was typed in it (`yieldToOtherEditor`). If the other window
 is gone, its text is saved from here as before. LaTeX Visual also
