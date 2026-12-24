@@ -11,8 +11,9 @@ export function automaticPlacementThreads(
   now: string,
   delegatedUnderParent: ReadonlySet<string>,
 ) {
+  const visible = filterVisibleThreadListThreads(threads, { delegatedUnderParent });
   return sortActiveThreadsByOrderKey(
-    filterVisibleThreadListThreads(threads, { delegatedUnderParent }).filter((thread) => {
+    visible.filter((thread) => {
       const capabilities = serverConfigs.get(thread.environmentId)?.environment.capabilities;
       return (
         thread.pinnedAt == null &&
@@ -20,5 +21,8 @@ export function automaticPlacementThreads(
         !(capabilities?.threadSnooze && effectiveSnoozed(thread, { now }))
       );
     }),
+    undefined,
+    // A group's settled or snoozed first member still holds its place.
+    visible,
   );
 }

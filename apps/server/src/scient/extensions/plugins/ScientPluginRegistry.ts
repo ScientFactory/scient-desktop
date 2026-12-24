@@ -43,6 +43,11 @@ import {
   type ConnectorRuntimeShape,
   type ScientPluginRegistryShape,
 } from "../ExtensionsServices.ts";
+import {
+  builtInPluginContents,
+  builtInPluginSkills,
+  OptionalBuiltInToolkits,
+} from "./BuiltInPluginContents.ts";
 import { BUILT_IN_SCIENT_PLUGINS, isReservedScientPluginId } from "./BuiltInPlugins.ts";
 import {
   BundleRejected,
@@ -210,6 +215,7 @@ const cleanupProblem = (subject: string, message: string, error: ExtensionsError
 const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const skillRegistry = yield* ScientSkillRegistry.ScientSkillRegistry;
+  const optionalToolkits = yield* OptionalBuiltInToolkits;
   const connectors = yield* ConnectorRuntime;
   const eligibility = yield* PluginConnectorEligibility;
   const statePath = NodePath.join(config.stateDir, SCIENT_PLUGINS_STATE_FILE);
@@ -936,45 +942,47 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   );
 
   return ScientPluginRegistry.of({
-    contents: Effect.fn("ScientPluginRegistry.contents")((pluginId: string) =>
-      Ref.get(state).pipe(
-        Effect.map((current) => {
-          const plugin = current.plugins.find((item) => item.record.pluginId === pluginId);
-          return {
-            apps: [],
-            mcpServers: [],
-            skills: (plugin?.bundle?.releases ?? []).slice(0, 200).map((release) => ({
-              id: skillReleaseKey(release),
-              releaseKey: skillReleaseKey(release),
-              name: release.name,
-              description: release.description,
-              documentAvailable: true,
-              enabled: plugin?.record.enabled === true,
-            })),
-            commands: [],
-            agents: [],
-          };
-        }),
-      ),
-    ),
-    skillDocument: Effect.fn("ScientPluginRegistry.skillDocument")(
-      (pluginId: string, skillId: string) =>
-        Ref.get(state).pipe(
-          Effect.flatMap((current) => {
-            const release = current.plugins
-              .find((item) => item.record.pluginId === pluginId)
-              ?.bundle?.releases.find((item) => skillReleaseKey(item) === skillId);
-            return release
-              ? Effect.succeed({ instructions: release.instructions })
-              : Effect.fail(
-                  new ExtensionsError({
-                    reason: "not-found",
-                    message: "This skill is no longer in the plugin.",
-                  }),
-                );
-          }),
-        ),
-    ),
+    contents: Effect.fn("ScientPluginRegistry.contents")(function* (pluginId: string) {
+      if (isReservedScientPluginId(pluginId))
+        return builtInPluginContents(
+          pluginId,
+          (yield* skillRegistry.current).catalog,
+          (yield* optionalToolkits)[pluginId],
+        );
+      const plugin = (yield* Ref.get(state)).plugins.find(
+        (item) => item.record.pluginId === pluginId,
+      );
+      return {
+        apps: [],
+        mcpServers: [],
+        skills: (plugin?.bundle?.releases ?? []).slice(0, 200).map((release) => ({
+          id: skillReleaseKey(release),
+          releaseKey: skillReleaseKey(release),
+          name: release.name,
+          description: release.description,
+          documentAvailable: true,
+          enabled: plugin?.record.enabled === true,
+        })),
+        commands: [],
+        agents: [],
+      };
+    }),
+    skillDocument: Effect.fn("ScientPluginRegistry.skillDocument")(function* (
+      pluginId: string,
+      skillId: string,
+    ) {
+      const releases = isReservedScientPluginId(pluginId)
+        ? builtInPluginSkills(pluginId, (yield* skillRegistry.current).catalog)
+        : ((yield* Ref.get(state)).plugins.find((item) => item.record.pluginId === pluginId)?.bundle
+            ?.releases ?? []);
+      const release = releases.find((item) => skillReleaseKey(item) === skillId);
+      if (!release)
+        return yield* new ExtensionsError({
+          reason: "not-found",
+          message: "This skill is no longer in the plugin.",
+        });
+      return { instructions: release.instructions };
+    }),
     list,
     install,
     remove,
