@@ -1,12 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { connectorStatusText } from "@t3tools/client-runtime/scient-extensions";
-import {
-  AuthOrchestrationReadScope,
-  type ConnectorId,
-  type EnvironmentId,
-  type ExtensionsInventory,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { ConnectorId, ExtensionsInventory } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Image } from "expo-image";
 import { useGT, useMessages } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

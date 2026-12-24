@@ -4,9 +4,9 @@ import type {
   ConnectorProviderSupport,
   ConnectorSummary,
   ConnectorUpdateInput,
-  ProjectId,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
 /**

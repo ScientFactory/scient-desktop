@@ -3,8 +3,8 @@ import type {
   ConnectorStatus,
   ConnectorSummary,
   ConnectorTestResult,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, type M, type Msg } from "gt-i18n";
 
 /** Shown after a row's name; healthy entries show nothing. `msg()` strings. */

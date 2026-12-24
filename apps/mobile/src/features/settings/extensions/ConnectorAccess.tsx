@@ -2,10 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type ConnectorSummary,
   type ConnectorUpdateInput,
-  type EnvironmentId,
   type ExtensionsInventory,
   isConnectorAvailableIn,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react-native";
 
 import { ListRowLayout } from "../../../components/ui/ListRowLayout";

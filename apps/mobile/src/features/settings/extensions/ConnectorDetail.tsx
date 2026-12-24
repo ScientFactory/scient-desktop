@@ -12,11 +12,11 @@ import {
   type ConnectorSummary,
   type ConnectorTestResult,
   type ConnectorUpdateInput,
-  type EnvironmentId,
   ExtensionsError,
   type ExtensionsInventory,
   type RemovedConnectorSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
