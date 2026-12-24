@@ -226,6 +226,46 @@ it.effect("waits for a clean run through its startup and then reads the result",
   }),
 );
 
+it.effect("reads a run that finished just before the subscription opened", () =>
+  Effect.gen(function* () {
+    let finished = false;
+    const result = yield* withAgent(
+      readScientComputeOutput({ session: "agent-a", run: RUN, waitSeconds: 30 }),
+      {
+        getSession: () => Effect.succeed(session("agent-a")),
+        getExecution: () => Effect.succeed(execution(finished ? "succeeded" : "running")),
+        subscribeSessions: () =>
+          Effect.sync(() => {
+            finished = true;
+            // The stream cannot replay an execution that finished before we subscribed.
+            return Stream.die("Waited for a completion that already happened.");
+          }),
+      },
+    );
+    expect(result.run.status).toBe("succeeded");
+  }),
+);
+
+it.effect("recognizes a failed startup from the subscription's initial snapshot", () =>
+  Effect.gen(function* () {
+    const failed = starting({ status: "failed", lostReason: "Python did not start." });
+    const error = yield* Effect.flip(
+      withAgent(runScientComputeFile({ path: "a.py", run: RUN, waitSeconds: 30 }), {
+        findRun: () => Effect.succeed({ session: starting(), execution: null }),
+        getSession: () => Effect.succeed(failed),
+        subscribeSessions: () =>
+          Effect.succeed(
+            Stream.concat(
+              Stream.make({ _tag: "session-snapshot", session: failed }),
+              Stream.die("The failed session sends no further events."),
+            ),
+          ),
+      }),
+    );
+    expect(error.message).toBe("Python did not start.");
+  }),
+);
+
 it.effect("says why a clean run never began", () =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(
