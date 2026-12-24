@@ -17,7 +17,7 @@ vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 vi.mock("../sources/client", () => ({ readScientSources: mocks.readScientSources }));
 
 import { LatexVisualEditor } from "./LatexVisualEditor";
-import { useLatexVisualTestOwner } from "./latexVisualTestOwner";
+import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { readStoredRecovery } from "./visualRecovery";
 import { clearVisualDraft } from "./visualDrafts";
 import "./scient-latex.css";
@@ -87,9 +87,12 @@ async function renderHarness(stack: AsyncDisposableStack) {
   stack.defer(() => container.remove());
   stack.use(await _fixtureRender(<Harness />, { container, router: false }));
   await expect.element(page.getByRole("button", { name: /^LaTeX source / })).toBeVisible();
-  const editor = (
-    container.querySelector(".scient-latex-visual-document") as HTMLElement & { editor: Editor }
-  ).editor;
+  // Not before it is initialized: opening then puts the caret at the start of the document.
+  const editor = await vi.waitFor(() => {
+    const mounted = readMountedLatexVisualTestEditor(container);
+    expect(mounted).not.toBeNull();
+    return mounted!;
+  });
   return { editor };
 }
 
@@ -107,6 +110,10 @@ async function openChip(editor: Editor) {
   return field;
 }
 
+/** Visual has taken the outside change; until then Apply still acts on the source before it. */
+const outsideChangeTaken = () =>
+  expect.element(page.getByText(/^The source changed elsewhere\./u)).toBeVisible();
+
 const applyKeys = () =>
   userEvent.keyboard(
     isMacPlatform(navigator.platform) ? "{Meta>}{Enter}{/Meta}" : "{Control>}{Enter}{/Control}",
@@ -117,8 +124,11 @@ it("never applies a draft over a chip that changed after it was opened", async (
   const { editor } = await renderHarness(stack);
   const field = await openChip(editor);
   await userEvent.fill(field, "draft");
+  // Visual counts the draft after its next paint, and then shows an outside change's notice again.
+  await expect.element(page.getByText(/Editing draft$/u)).toBeInTheDocument();
   // The review's probe: the chip changes outside, then Apply.
   deliver(OUTSIDE);
+  await outsideChangeTaken();
   await applyKeys();
   await expect
     .element(page.getByText("This LaTeX changed. Copy your draft, then open it again."))
@@ -127,6 +137,7 @@ it("never applies a draft over a chip that changed after it was opened", async (
   await expect.element(field).toHaveValue("draft");
   // Changing away and back is still a change.
   deliver(SOURCE);
+  await outsideChangeTaken();
   await applyKeys();
   expect(latest).toBe(SOURCE);
   await expect.element(field).toHaveValue("draft");
