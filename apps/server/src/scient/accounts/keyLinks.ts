@@ -1,18 +1,17 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Digests of a followed value, never the value itself.
+// oxlint-disable effecttsgo/node-builtin-import -- Digests of a followed value, never the value itself.
 import * as NodeCrypto from "node:crypto";
 import {
   AccountsError,
   keyServesUse,
-  PROVIDER_DISPLAY_NAMES,
   type AccountId,
   type AccountKeyLink,
   type AccountLinkKeyInput,
   type AccountsSnapshot,
   type AccountSummary,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

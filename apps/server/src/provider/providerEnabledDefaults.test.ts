@@ -1,8 +1,8 @@
+import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
 import {
-  defaultInstanceIdForDriver,
   isUnconfiguredDefaultInstanceEnabled,
   resolveProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";

@@ -1,24 +1,34 @@
 import { expect, it } from "@effect/vitest";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  AccountId,
   EnvironmentId,
   ProjectId,
   MessageId,
   RunId,
   ScheduledTaskId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   PreviewAutomationTimeoutError,
   PreviewAutomationControlInterruptedError,
-  ProviderInstanceId,
-  ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../../../config.ts";
-import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
-import { TestClock } from "effect/testing";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as FileSystem from "effect/FileSystem";
+import * as TestClock from "effect/testing/TestClock";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
 import { makeHarness, snapshotWhen, website } from "../../../scient/accounts/Accounts.testkit.ts";
@@ -34,6 +44,10 @@ import {
   PreviewAutomationBroker,
   type PreviewAutomationInvokeInput,
 } from "../../PreviewAutomationBroker.ts";
+import {
+  PERSON_SIGN_IN_PENDING,
+  personSignInKey,
+} from "../../../scient/accounts/agent/personSignIn.ts";
 import { layerStandard, layerSnapshot } from "./handlers.ts";
 import { PreviewStandardToolkit, PreviewSnapshotToolkit } from "./tools.ts";
 
@@ -862,4 +876,241 @@ it.effect(
         "status",
       ]);
     }),
+);
+
+it.effect("preview_evaluate waits as long as asked and writes a large result to a file", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("evaluate");
+    const requests: PreviewAutomationInvokeInput[] = [];
+    const rows = "row\n".repeat(30_000);
+    let value: unknown = rows;
+    const dependencies = Layer.mergeAll(
+      liveThreadsLayer,
+      yield* previewServer("evaluate-"),
+      Layer.succeed(McpInvocationContext, {
+        environmentId: EnvironmentId.make("evaluate"),
+        requestNamespace: "evaluate",
+        issuedAt: 0,
+        client: undefined,
+        capabilities: new Set(["preview"] as const),
+        thread: {
+          threadId,
+          providerSessionId: "evaluate",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      }),
+      Layer.mock(PreviewAutomationBroker)({
+        invoke: <A>(request: PreviewAutomationInvokeInput) =>
+          Effect.sync(() => {
+            requests.push(request);
+            return (request.operation === "evaluate" ? value : { tabId: "work-tab" }) as A;
+          }),
+      }),
+    );
+    const toolkit = yield* PreviewStandardToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const evaluate = (params: Parameters<typeof toolkit.handle<"preview_evaluate">>[1]) =>
+      toolkit.handle("preview_evaluate", params).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((results) => results.at(-1)?.encodedResult),
+        Effect.provide(dependencies),
+      );
+
+    const saved = (yield* evaluate({
+      tabId: "work-tab",
+      expression: "rows()",
+      timeoutMs: 300_000,
+    })) as { readonly valuePath: string; readonly valueBytes: number };
+    expect(saved.valuePath).toMatch(/browser-evaluate-[^/\\]+\.txt$/);
+    const written = yield* FileSystem.FileSystem.pipe(
+      Effect.flatMap((fileSystem) => fileSystem.readFileString(saved.valuePath)),
+      Effect.provide(dependencies),
+    );
+    expect(written).toBe(rows);
+    // The size given is the file's, the text as written rather than its JSON.
+    expect(saved.valueBytes).toBe(Buffer.byteLength(rows, "utf8"));
+    // The agent's limit is the browser's own deadline, not an input the page script sees.
+    const sent = requests.find((request) => request.operation === "evaluate");
+    expect(sent).toMatchObject({ timeoutMs: 300_000, input: { expression: "rows()" } });
+    expect(sent?.input).not.toHaveProperty("timeoutMs");
+    // Only the agent's own script can claim a download as the agent's; the page cannot set it.
+    expect(sent?.agentScript).toBe(true);
+    expect(requests.filter((request) => request.operation !== "evaluate")).not.toContainEqual(
+      expect.objectContaining({ agentScript: true }),
+    );
+
+    value = { rows: 3 };
+    expect(yield* evaluate({ tabId: "work-tab", expression: "count()" })).toEqual({
+      value: { rows: 3 },
+    });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a look at a tab left on the person's sign-in waits for them, then reads the page", () =>
+  Effect.gen(function* () {
+    const threadId = ThreadId.make("person-sign-in-thread");
+    const shell = liveThreadShell(threadId);
+    const requestedUrl = "https://docs.google.com/document/d/synthetic/edit";
+    let url = "https://accounts.google.com/v3/signin/challenge/pwd";
+    const status = (): PreviewAutomationStatus => ({
+      available: true,
+      visible: true,
+      tabId: "agent-tab",
+      url,
+      title: "Sign in",
+      loading: false,
+      profiles: [{ id: "default", name: "Main" }],
+      tabs: [{ tabId: "agent-tab", url, profileId: "default" }],
+    });
+    const { service } = yield* makeHarness();
+    const reached: string[] = [];
+    const looked = Deferred.makeUnsafe<void>();
+    const dependencies = Layer.mergeAll(
+      liveThreadsLayer,
+      yield* previewServer("person-sign-in-test-"),
+      Layer.succeed(McpInvocationContext, {
+        environmentId: EnvironmentId.make("person-sign-in-environment"),
+        requestNamespace: "person-sign-in",
+        issuedAt: 0,
+        client: undefined,
+        capabilities: new Set(["preview"] as const),
+        thread: {
+          threadId,
+          providerSessionId: "person-sign-in",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      }),
+      Layer.mock(PreviewAutomationBroker)({
+        invoke: <A>(request: { operation: string }) =>
+          Effect.sync(() => {
+            if (request.operation !== "status") reached.push(request.operation);
+            else Deferred.doneUnsafe(looked, Effect.void);
+            return (request.operation === "status" ? status() : {}) as A;
+          }),
+      }),
+      Layer.succeed(AccountsService, service),
+      Layer.mock(ProjectionStoreV2)({
+        getThreadRecords: () => Effect.succeed(idleThreadProjection(shell)),
+      }),
+    );
+    const snapshot = yield* PreviewSnapshotToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(layerSnapshot).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const { personSignIns } = yield* service.signInAttempts;
+    personSignIns.set(personSignInKey(threadId, "agent-tab"), { requestedUrl });
+    const look = snapshot
+      .handle("preview_snapshot", { tabId: "agent-tab" })
+      .pipe(Stream.unwrap, Stream.runDrain, Effect.provide(dependencies));
+
+    // The person hasn't signed in when the wait ends: the agent is told to look again, and nothing ran.
+    const waiting = yield* Effect.forkChild(Effect.flip(look));
+    yield* Deferred.await(looked);
+    yield* TestClock.adjust("1 minute");
+    expect((yield* Fiber.join(waiting)).message).toBe(PERSON_SIGN_IN_PENDING);
+    expect(reached).toEqual([]);
+
+    // They finish: the next look reaches the browser for the page they reached (the fake's
+    // empty snapshot is no page to encode).
+    url = requestedUrl;
+    yield* Effect.exit(look);
+    expect(reached).toEqual(["snapshot"]);
+    expect(personSignIns.size).toBe(0);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "an action's result survives a failed read, and a download or a long one needs none",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("observe-thread");
+      const { service } = yield* makeHarness();
+      const sent: string[] = [];
+      let clicked: object = {};
+      const dependencies = Layer.mergeAll(
+        liveThreadsLayer,
+        yield* previewServer("observe-test-"),
+        Layer.succeed(McpInvocationContext, {
+          environmentId: EnvironmentId.make("observe-environment"),
+          requestNamespace: "observe",
+          issuedAt: 0,
+          client: undefined,
+          capabilities: new Set(["preview"] as const),
+          thread: {
+            threadId,
+            providerSessionId: "observe",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          },
+        }),
+        Layer.mock(PreviewAutomationBroker)({
+          invoke: <A>(request: PreviewAutomationInvokeInput) =>
+            Effect.suspend(() => {
+              if (request.operation !== "status") sent.push(request.operation);
+              if (request.operation === "snapshot") {
+                // The page is read to fit beside the action's own result.
+                expect(request.input).toMatchObject({ otherBytes: expect.any(Number) });
+                return Effect.fail(
+                  new PreviewAutomationTimeoutError({
+                    environmentId: EnvironmentId.make("observe-environment"),
+                    threadId,
+                    clientId: "server-browser",
+                    connectionId: "browser",
+                    requestId: "request",
+                    operation: "snapshot",
+                    timeoutMs: 10_000,
+                  }),
+                );
+              }
+              return Effect.succeed(
+                (request.operation === "click"
+                  ? clicked
+                  : {
+                      available: true,
+                      visible: true,
+                      tabId: "tab",
+                      url: "https://example.test/",
+                      title: "Form",
+                      loading: false,
+                      profiles: [{ id: "default", name: "Main" }],
+                      tabs: [{ tabId: "tab", url: "https://example.test/", profileId: "default" }],
+                    }) as A,
+              );
+            }),
+        }),
+        Layer.succeed(AccountsService, service),
+        Layer.mock(ProjectionStoreV2)({
+          getThreadRecords: () => Effect.succeed(idleThreadProjection(liveThreadShell(threadId))),
+        }),
+      );
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(layerStandard).pipe(Layer.provide(dependencies)),
+        ),
+      );
+      const click = toolkit
+        .handle("preview_act", {
+          action: "click",
+          selector: "#save",
+          tabId: "tab",
+          observe: "page",
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+      expect((yield* click).at(-1)?.result).toMatchObject({
+        observationWarning: expect.stringContaining("The input was sent"),
+      });
+      expect(sent).toEqual(["click", "snapshot"]);
+
+      clicked = { download: { state: "failed", fileName: "a.csv", url: "https://example.test/a" } };
+      expect((yield* click).at(-1)?.result).toMatchObject(clicked);
+      // A long result, as of a copy, leaves no room for the page.
+      clicked = { text: "copied ".repeat(2_000) };
+      yield* click;
+      expect(sent).toEqual(["click", "snapshot", "click", "click"]);
+    }).pipe(Effect.scoped),
 );

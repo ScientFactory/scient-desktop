@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Registry metadata lookups use bounded HTTPS requests.
+// oxlint-disable effecttsgo/node-builtin-import -- Registry metadata lookups use bounded HTTPS requests.
 import * as NodeHttps from "node:https";
 
 import packageJson from "../../../package.json" with { type: "json" };

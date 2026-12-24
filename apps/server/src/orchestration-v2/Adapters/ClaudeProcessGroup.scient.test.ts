@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the fixture is a real CLI process with a real detached child.
+// oxlint-disable effecttsgo/node-builtin-import -- the fixture is a real CLI process with a real detached child.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -47,7 +47,7 @@ it.live.skipIf(isWindows)("stops the CLI's detached descendants when the server 
       args: [],
       cwd: dir,
       env: { ...process.env, PROGRAM: program },
-      // @effect-diagnostics-next-line abortControllerInEffect:off - The fixture closes its pipes itself.
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The fixture closes its pipes itself.
       signal: new AbortController().signal,
     }) as NodeChildProcess.ChildProcess;
     yield* Effect.addFinalizer(() =>

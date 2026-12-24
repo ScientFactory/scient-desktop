@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the Messages database with Node's own SQLite.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the Messages database with Node's own SQLite.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

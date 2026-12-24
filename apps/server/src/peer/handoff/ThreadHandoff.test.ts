@@ -1,6 +1,6 @@
 import * as SqlClient from "effect/sql/SqlClient";
 import { selectContextHistory } from "../../orchestration-v2/scient-fork/ContextHistorySource.ts";
-import { NodeHttpServer } from "@effect/platform-node";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -8,17 +8,19 @@ import {
   EnvironmentId,
   EventId,
   NodeId,
-  linkOriginIsFenced,
   MessageId,
-  OrchestratorMcpFailure,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  linkOriginIsFenced,
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
-  type Project,
-  type TaskFolder,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { Project } from "@t3tools/contracts/project";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -31,7 +33,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -67,6 +69,7 @@ import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 
 // A thread on the laptop moves to the box: both are real orchestrators, the
 // box behind its real /mcp, OAuth and upload route, the laptop linked to it,
@@ -288,6 +291,7 @@ const serveBox = (
     );
     const layerBoxSupport = McpToolkitSupport.layerMcpToolkitSupport.pipe(
       Layer.provideMerge(seedProjects(projects)),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), stateDir)),
       // SCIENT-FORK: Scient's orchestrator toolkit reads the box's own links when it registers.
       Layer.provideMerge(layerBoxPeerLinks),
       Layer.provide(layerBoxEnv),
@@ -328,12 +332,19 @@ const makeLaptop = (
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const path = yield* Path.Path;
+    // SCIENT-FORK:START — the replay harness exports ServerConfig for its own scratch tree, so the
+    // laptop's handoff services get the laptop's config back below, as the box's do.
+    const laptopConfig = yield* ServerConfig.layerTest(
+      process.cwd(),
+      path.join(path.dirname(laptopRepo), "laptop-state"),
+    ).pipe(Layer.build);
+    // SCIENT-FORK:END
     const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
       Layer.provideMerge(
         ServerSecretStore.layer.pipe(
-          Layer.provideMerge(
-            ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-laptop-" }),
-          ),
+          // SCIENT-FORK: the same laptop config the handoff services use.
+          Layer.provideMerge(Layer.succeedContext(laptopConfig)),
         ),
       ),
       Layer.provideMerge(NodeServices.layer),
@@ -441,7 +452,8 @@ const makeLaptop = (
       ),
       Layer.provide(Layer.succeedContext(linking)),
       Layer.provide(threadsHere),
-      Layer.provide(Layer.succeedContext(core)),
+      // SCIENT-FORK: the laptop's config, not the harness's, decides its No project folder.
+      Layer.provide(Layer.succeedContext(Context.merge(core, laptopConfig))),
       Layer.provide(VcsProcess.layer),
       Layer.provide(NodeCrypto.layer),
       // Uploads go to the box's own address, not the test server's.
@@ -611,7 +623,7 @@ it.live.each([
         );
         yield* fileSystem.writeFileString(path.join(laptopRepo, "notes.md"), "# findings\n");
 
-        expect(yield* a.handoff.options(threadId)).toEqual([
+        expect((yield* a.handoff.options(threadId)).options).toEqual([
           {
             environmentId: box.environmentId,
             label: "Box",
@@ -854,6 +866,75 @@ it.live("a thread whose subagents were stopped moves with their task and their w
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("moves only this No project folder and resumes once after a lost reply", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-handoff-" });
+      const scratch = path.join(root, "laptop-state", "scratch");
+      const folder = path.join(scratch, "login");
+      yield* fs.makeDirectory(path.join(folder, "results"), { recursive: true });
+      yield* fs.writeFileString(path.join(folder, "results", "notes.md"), "# findings");
+      yield* fs.writeFileString(path.join(folder, ".gitignore"), "private.txt");
+      yield* fs.writeFileString(path.join(folder, "private.txt"), "private");
+      yield* fs.writeFileString(path.join(scratch, "other-thread.txt"), "other");
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const boxState = path.join(root, "box-state");
+      const b = yield* serveBox(root, boxState, turns, []);
+      const a = yield* makeLaptop(
+        path.join(root, "laptop"),
+        turns,
+        undefined,
+        yield* Ref.make(2),
+        undefined,
+        [projectAt("project:laptop", scratch)],
+      );
+      yield* seedThread(a, folder);
+      // Link and move needs the transfer kind before the first machine is linked.
+      expect(yield* a.handoff.options(threadId)).toEqual({ scratch: true, options: [] });
+      const checkout = path.join(scratch, "checkout");
+      yield* fs.makeDirectory(checkout);
+      yield* git(checkout, ["init", "--quiet", "--initial-branch=main"]);
+      yield* git(checkout, ["commit", "--quiet", "--allow-empty", "-m", "initial"]);
+      const checkoutId = ThreadId.make("thread:checkout");
+      yield* createThread(a, checkout, checkoutId);
+      expect((yield* a.handoff.options(checkoutId)).scratch).toBe(false);
+      yield* linkTo(a.links, b, "auto");
+      expect((yield* a.handoff.options(threadId)).options).toEqual([
+        { environmentId: box.environmentId, label: "Box", projectId: null, reason: null },
+      ]);
+      const link = path.join(folder, "hardlink");
+      yield* fs.link(path.join(folder, "results", "notes.md"), link);
+      const refused = yield* Effect.flip(
+        a.handoff.start({ threadId, environmentId: box.environmentId }),
+      );
+      expect(refused.reason).toBe("refused");
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "failed",
+      );
+      yield* fs.remove(link);
+      yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
+      yield* fs.remove(folder, { recursive: true });
+      yield* a.handoff.settle(threadId);
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      expect(there.thread.runtimeMode).toBe("auto");
+      expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
+      const cwd = there.thread.worktreePath!;
+      const destination = path.join(boxState, "scratch");
+      expect(path.dirname(cwd)).toBe(destination);
+      expect(yield* fs.readDirectory(destination)).toEqual([path.basename(cwd)]);
+      expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe("# findings");
+      expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
+      expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
+      expect(there.runs).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread outside git does not arrive without its files", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -872,7 +953,7 @@ it.live("a thread outside git does not arrive without its files", () =>
       yield* seedThread(a, laptopFolder);
 
       // The picker offers no destination it would refuse once accepted.
-      expect(yield* a.handoff.options(threadId)).toEqual([
+      expect((yield* a.handoff.options(threadId)).options).toEqual([
         {
           environmentId: box.environmentId,
           label: "Box",
@@ -1111,7 +1192,7 @@ it.live("a thread still held to a limited link cannot be moved on until it is ad
       const refused = yield* a.handoff
         .start({ threadId, environmentId: box.environmentId })
         .pipe(Effect.flip);
-      expect(refused.message).toContain("limited link");
+      expect(refused.message).toContain("started over a limited link");
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff).toBeUndefined();
 
       yield* a.orchestrator.dispatch({
@@ -1283,7 +1364,7 @@ it.live(
           worktreePath: null,
         });
         // The picker offers what the move accepts.
-        const [offered] = yield* a.handoff.options(threadId);
+        const [offered] = (yield* a.handoff.options(threadId)).options;
         expect(offered?.environmentId).toBe(box.environmentId);
         expect(offered?.reason ?? "").not.toContain("not a Git repository");
         yield* fs.writeFileString(path.join(laptopRepo, "app.ts"), "export const version = 2;\n");
@@ -1422,7 +1503,7 @@ it.live(
         expect(failed).not.toHaveProperty("conversationOnly");
 
         // Even a linked-only destination must supply a picker for a non-Git project.
-        const [option] = yield* a.handoff.options(threadId, { conversationOnly: true });
+        const [option] = (yield* a.handoff.options(threadId, { conversationOnly: true })).options;
         expect(option).toMatchObject({
           projectSelectionRequired: true,
           projectChoices: [{ id: "project:box", workspaceRoot: boxRepo }],
@@ -1485,9 +1566,9 @@ it.live(
         yield* fs.remove(worktree, { recursive: true });
 
         // The default move refuses a missing checkout; the conversation alone can still go.
-        const [withCode] = yield* a.handoff.options(threadId);
+        const [withCode] = (yield* a.handoff.options(threadId)).options;
         expect(withCode?.reason).toContain("not a Git repository");
-        expect(yield* a.handoff.options(threadId, { conversationOnly: true })).toEqual([
+        expect((yield* a.handoff.options(threadId, { conversationOnly: true })).options).toEqual([
           {
             environmentId: box.environmentId,
             label: "Box",
@@ -1634,6 +1715,66 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a move a restart left on an archived thread settles once it is unarchived", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("command:handoff:archived"),
+        threadId,
+        expected: null,
+        handoff: {
+          state: "departing",
+          handoffId: "archived-move",
+          environmentId: box.environmentId,
+          label: "Box",
+          projectId: ProjectId.make("project:box"),
+          confirmingImport: true,
+        },
+      });
+      // A move to an environment that is gone fails at once, which marks the sweep's pass.
+      const active = ThreadId.make("thread:laptop-active");
+      yield* createThread(a, laptopRepo, active);
+      yield* a.orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("command:handoff:active"),
+        threadId: active,
+        expected: null,
+        handoff: {
+          state: "departing",
+          handoffId: "active-move",
+          environmentId: EnvironmentId.make("environment-gone"),
+          label: "Gone",
+        },
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("command:archive"),
+        threadId,
+      });
+
+      yield* a.handoff.start_();
+      yield* until(a.orchestrator, active, ({ thread }) => thread.handoff?.state !== "departing");
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "departing",
+      );
+      yield* a.orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("command:unarchive"),
+        threadId,
+      });
+      yield* until(a.orchestrator, threadId, ({ thread }) => thread.handoff?.state !== "departing");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a stalled upload does not block another thread's accepted move", () =>
   Effect.gen(function* () {
     const nativeFetch = yield* FetchHttpClient.Fetch;
@@ -1759,7 +1900,7 @@ it.live(
         yield* linkTo(a.links, b, "full-access");
         yield* a.handoff.start_();
         yield* createThread(a, laptopRepo);
-        expect(yield* a.handoff.options(threadId)).toMatchObject([
+        expect((yield* a.handoff.options(threadId)).options).toMatchObject([
           { environmentId: box.environmentId, projectId: null, projectSelectionRequired: true },
         ]);
         const send = (id: string, text: string) =>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Writes other apps' settings files into a scratch home folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Writes other apps' settings files into a scratch home folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

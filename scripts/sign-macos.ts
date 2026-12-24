@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- native codesign verification runs only on signed macOS builds.
+// oxlint-disable effecttsgo/node-builtin-import -- native codesign verification runs only on signed macOS builds.
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { publicationDigest } from "@t3tools/shared/scientPublicationArtifact";
 import * as NodeChildProcess from "node:child_process";

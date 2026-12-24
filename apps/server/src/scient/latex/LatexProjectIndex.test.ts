@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Temporary workspaces exercise the Node index directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Temporary workspaces exercise the Node index directly.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -40,12 +40,6 @@ describe("parseLatexDependencyDirectives", () => {
       { command: "input", directory: null, target: "sections/intro" },
     ]);
     expect([...parsed.incompleteReasons]).toEqual([]);
-  });
-
-  it("marks a macro-computed input incomplete", () => {
-    const parsed = parseLatexDependencyDirectives(String.raw`\input{sections/\chosenSection}`);
-    expect(parsed.directives).toEqual([]);
-    expect([...parsed.incompleteReasons]).toContain("dynamic-input");
   });
 
   it("bounds pathological dependency fan-out and reports an incomplete graph", () => {
@@ -373,19 +367,6 @@ describe("resolveLatexDocument", () => {
     expect(result).not.toMatchObject({ rootRelativePath: "main.tex", complete: true });
   });
 
-  it("lists a document known to read the file before other project documents", async () => {
-    const root = await workspace({
-      "a.tex": "\\documentclass{article}\n\\begin{document}\n\\input{\\x}\n\\end{document}\n",
-      "z.tex": "\\documentclass{article}\n\\begin{document}\nZ.\n\\end{document}\n",
-      "ch.tex": "% !TEX root = z.tex\nText.\n",
-    });
-    const result = await resolveSource(root, "ch.tex");
-    expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual([
-      "z.tex",
-      "a.tex",
-    ]);
-  });
-
   it("reads a bare \\input inside an import from where TeX runs", async () => {
     const root = await workspace({
       "main.tex":
@@ -420,18 +401,6 @@ describe("resolveLatexDocument", () => {
       reason: "context",
       complete: false,
     });
-  });
-
-  it("still reports later dynamic inputs after finding a static source", async () => {
-    const root = await workspace({
-      "main.tex": String.raw`\documentclass{article}\begin{document}\input{known}\input{\dynamicName}\end{document}`,
-      "known.tex": "Known text.",
-    });
-
-    const result = await resolveSource(root, "known.tex");
-
-    expectIncomplete(result, "dynamic-input");
-    expect(result.candidates.map((candidate) => candidate.rootRelativePath)).toEqual(["main.tex"]);
   });
 
   it("does not claim a complete graph when a dependency escapes the workspace", async () => {

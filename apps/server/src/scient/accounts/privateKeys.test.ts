@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { ConnectorId, ThreadId } from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 

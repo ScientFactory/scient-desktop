@@ -2,17 +2,17 @@ import { act, render } from "../../../test/render";
 import "../../index.css";
 
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ProjectWriteFileError,
-  ThreadId,
   type ProjectReadFileResult,
   type ProjectWriteFileInput,
   type ProjectWriteFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { createContext, useContext, useLayoutEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -69,7 +69,7 @@ import { EditableFileSurface, MarkdownSourceSurface } from "./FilePreviewPanel";
 import {
   clearWorkspaceFileSessionsForTests,
   workspaceFileSessionFlush,
-} from "./useFileSaveCoordinator";
+} from "~/scient/files/useFileSaveCoordinator";
 import { useWorkspaceFileRefresh } from "~/scient/fileSurfaces/useWorkspaceFileRefresh";
 import { MarkdownPersistenceRegistry } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";

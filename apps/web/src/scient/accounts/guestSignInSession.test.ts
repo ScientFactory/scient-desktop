@@ -1,4 +1,4 @@
-import type { GuestSignInInput } from "@t3tools/contracts";
+import type { GuestSignInInput } from "@t3tools/contracts/scient/accounts";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 

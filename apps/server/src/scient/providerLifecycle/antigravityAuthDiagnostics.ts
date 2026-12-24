@@ -146,17 +146,135 @@ export function antigravityAcpRequestDiagnostic(error: unknown): {
   };
 }
 
+/** Where a sign-in was when it failed, in the order a sign-in runs. */
+export type AntigravitySignInStep =
+  | "stop_sessions"
+  | "code_login"
+  | "runtime_start"
+  | "initialize"
+  | "start"
+  | "verify";
+
+/** Which runtime the sign-in ran (on PATH, Scient's, or a set path) and whether its version was read. */
+export interface AntigravityRuntimeFacts {
+  readonly runtimeSource: "path" | "managed" | "override";
+  readonly runtimeVersionKnown: boolean;
+}
+
+const failureTypeNames: Readonly<Record<string, string>> = {
+  ProviderSetupError: "setup_error",
+  AcpSpawnError: "spawn",
+  AcpProcessExitedError: "process_exited",
+  AcpInputStreamEndedError: "input_stream_ended",
+  AcpProtocolParseError: "protocol_parse",
+  AcpTransportError: "transport",
+  AcpRequestError: "request",
+};
+const acpMethods = new Set(["initialize", "authenticate", "session/new", "session/load"]);
+const setupOperations = new Set(["resolve", "configure", "start", "install"]);
+
+/**
+ * A failed sign-in's step and allowlisted failure facts for analytics: the step, the error's type,
+ * a process exit code, an operating-system error code, the ACP method and JSON-RPC code, and the
+ * runtime it ran. No message, path, URL or provider text.
+ */
+export function antigravitySignInFailureFacts(input: {
+  readonly error: unknown;
+  readonly step: AntigravitySignInStep;
+  readonly beforeAuthorizationUrl: boolean;
+  readonly failureReason: string;
+  readonly runtime?: AntigravityRuntimeFacts | undefined;
+}): Readonly<Record<string, string | number | boolean>> {
+  const diagnostic = antigravityAuthFailureDiagnostic(input.error, input.beforeAuthorizationUrl);
+  const request = antigravityAcpRequestDiagnostic(input.error);
+  const operation =
+    isRecord(input.error) && input.error._tag === "ProviderSetupError"
+      ? input.error.operation
+      : undefined;
+  return {
+    provider: "antigravity",
+    failedStep: input.step,
+    failureReason: input.failureReason,
+    failureType: failureTypeNames[diagnostic.failureType] ?? "unknown",
+    beforeSignInPage: input.beforeAuthorizationUrl,
+    ...(diagnostic.exitCode === undefined ? {} : { exitCode: diagnostic.exitCode }),
+    ...(diagnostic.systemErrorCode === undefined
+      ? {}
+      : { systemErrorCode: diagnostic.systemErrorCode }),
+    ...(typeof operation === "string" && setupOperations.has(operation)
+      ? { setupOperation: operation }
+      : {}),
+    ...(request.acpMethod !== undefined && acpMethods.has(request.acpMethod)
+      ? { acpMethod: request.acpMethod }
+      : {}),
+    ...(request.acpCode === undefined ? {} : { acpCode: request.acpCode }),
+    ...(input.runtime === undefined
+      ? { runtimeSource: "unknown" }
+      : {
+          runtimeSource: input.runtime.runtimeSource,
+          runtimeVersionKnown: input.runtime.runtimeVersionKnown,
+        }),
+  };
+}
+
+/**
+ * A failure before Antigravity showed its sign-in page is its runtime's: it exited, or could not
+ * be started or answer `initialize`. Later failures stay the provider's.
+ */
+export function antigravityEarlyFailureReason(
+  error: unknown,
+  beforeAuthorizationUrl: boolean,
+): "provider_exited" | "start_failed" | undefined {
+  if (!beforeAuthorizationUrl || !isRecord(error)) return undefined;
+  switch (error._tag) {
+    case "AcpProcessExitedError":
+    case "AcpInputStreamEndedError":
+      return "provider_exited";
+    case "AcpSpawnError":
+    case "AcpProtocolParseError":
+      return "start_failed";
+    case "AcpTransportError":
+      return error.method === "initialize" ? "start_failed" : undefined;
+    case "AcpRequestError":
+      return error.method === "initialize" ? "start_failed" : undefined;
+    case "ProviderSetupError":
+      return error.operation === "resolve" ? "start_failed" : undefined;
+    default:
+      return undefined;
+  }
+}
+
 export const recordAntigravityAuthFailure = Effect.fn(
   "antigravityAuthDiagnostics.recordAntigravityAuthFailure",
 )(
-  function* (cause: Cause.Cause<unknown>, beforeAuthorizationUrl: boolean) {
+  function* (
+    cause: Cause.Cause<unknown>,
+    beforeAuthorizationUrl: boolean,
+    analytics?: {
+      readonly step: AntigravitySignInStep;
+      readonly failureReason: string;
+      readonly runtime?: AntigravityRuntimeFacts | undefined;
+      readonly record: (properties: Readonly<Record<string, unknown>>) => Effect.Effect<void>;
+    },
+  ) {
     const error = Option.getOrUndefined(Cause.findErrorOption(cause));
     yield* Effect.logWarning("Antigravity sign-in failed.").pipe(
       Effect.annotateLogs({
         ...antigravityAuthFailureDiagnostic(error, beforeAuthorizationUrl),
         ...antigravityAcpRequestDiagnostic(error),
+        ...(analytics === undefined ? {} : { step: analytics.step }),
       }),
     );
+    if (analytics !== undefined)
+      yield* analytics.record(
+        antigravitySignInFailureFacts({
+          error,
+          step: analytics.step,
+          beforeAuthorizationUrl,
+          failureReason: analytics.failureReason,
+          runtime: analytics.runtime,
+        }),
+      );
   },
   (effect) => effect.pipe(Effect.ignoreCause({ log: false })),
 );

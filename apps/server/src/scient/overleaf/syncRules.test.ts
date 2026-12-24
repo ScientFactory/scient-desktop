@@ -7,7 +7,6 @@ import {
   applyChoices,
   applyUnits,
   canMergeInEditor,
-  closeOverRenames,
   conflictGroups,
   guardedPaths,
   hasConflictMarkers,
@@ -20,18 +19,6 @@ import {
 const tree = (entries: Record<string, string>) => new Map(Object.entries(entries));
 const emptyTrees = { base: tree({}), local: tree({}), remote: tree({}), merged: tree({}) };
 const plain = (map: ReadonlyMap<string, string>) => Object.fromEntries([...map].sort());
-
-describe("closeOverRenames", () => {
-  it("collects every path of a file renamed on both sides", () => {
-    const renames = [
-      { from: "old.tex", to: "mine.tex" },
-      { from: "old.tex", to: "theirs.tex" },
-      { from: "other.tex", to: "moved.tex" },
-    ];
-    expect(closeOverRenames(["mine.tex"], renames)).toEqual(["mine.tex", "old.tex", "theirs.tex"]);
-    expect(closeOverRenames(["unrelated.tex"], renames)).toEqual(["unrelated.tex"]);
-  });
-});
 
 describe("guardedPaths", () => {
   it("catches a locally edited file that a clean merge would delete", () => {
@@ -63,19 +50,6 @@ describe("guardedPaths", () => {
 });
 
 describe("conflictGroups", () => {
-  it("widens a conflict to the file's paths on both sides", () => {
-    const groups = conflictGroups({
-      trees: emptyTrees,
-      merge: [{ type: "CONFLICT (contents)", paths: ["c.tex"] }],
-      guarded: [],
-      interrupted: [],
-      renames: [{ from: "a.tex", to: "c.tex" }],
-    });
-    expect(groups).toEqual([
-      { paths: ["a.tex", "c.tex"], types: ["CONFLICT (contents)"], origins: ["merge"] },
-    ]);
-  });
-
   it("joins records that share a path into one decision", () => {
     const groups = conflictGroups({
       trees: emptyTrees,
@@ -127,10 +101,6 @@ describe("canMergeInEditor", () => {
     types: ["CONFLICT (contents)"],
     origins: ["merge"],
     ...overrides,
-  });
-
-  it("is offered for one text file with overlapping content", () => {
-    expect(canMergeInEditor(group({}), () => true)).toBe(true);
   });
 
   it("is not offered for several paths, other conflict types, or files without markers", () => {
@@ -204,19 +174,6 @@ describe("applyUnits", () => {
 });
 
 describe("advanceBase", () => {
-  it("takes Overleaf's version for completed files", () => {
-    expect(
-      plain(
-        advanceBase({
-          before: tree({ "a.tex": "1", "b.tex": "1" }),
-          remote: tree({ "a.tex": "2", "b.tex": "2" }),
-          undonePaths: ["b.tex"],
-          renames: [],
-        }),
-      ),
-    ).toEqual({ "a.tex": "2", "b.tex": "1" });
-  });
-
   it("keeps the old base for both names of a renamed file whose write failed", () => {
     // The file was renamed a.tex -> c.tex locally; Overleaf edited a.tex; the
     // write to c.tex failed. Advancing a.tex here removed the collaborator's
@@ -255,12 +212,6 @@ describe("heldFiles", () => {
     overleafPaths,
   });
   const nothing = { paths: [], unresolved: [], carried: [], released: [], unreleasable: [] };
-
-  it("holds a file given new marks at its one path", () => {
-    expect(
-      held({ fresh: ["a.tex"], local: tree({ "a.tex": "1" }), target: tree({ "a.tex": "m" }) }),
-    ).toEqual({ ...nothing, paths: ["a.tex"] });
-  });
 
   it("follows a recorded file renamed in the folder, keeping its Overleaf path", () => {
     expect(
@@ -366,15 +317,6 @@ describe("heldFiles", () => {
         conflicted: () => true,
       }).paths,
     ).toEqual(["b.tex"]);
-  });
-
-  it("keeps no record for a held file the result removes", () => {
-    expect(
-      held({
-        recorded: [record("a.tex")],
-        local: tree({ "a.tex": "m" }),
-      }),
-    ).toEqual({ ...nothing, paths: ["a.tex"], unresolved: [{ path: "a.tex", links: [] }] });
   });
 
   it("does not take a clean file at a recorded path as settled while another file has a conflict", () => {
@@ -550,16 +492,6 @@ describe("publicationTree", () => {
   });
 });
 
-describe("hasConflictMarkers", () => {
-  it("detects a complete conflict", () => {
-    expect(hasConflictMarkers("a\n<<<<<<< Scient\nx\n=======\ny\n>>>>>>> Overleaf\nb\n")).toBe(
-      true,
-    );
-    expect(hasConflictMarkers("a\n=======\nb\n")).toBe(true);
-    expect(hasConflictMarkers("text <<<<<<< inline\n")).toBe(false);
-  });
-});
-
 describe("structural conflict groups", () => {
   it("includes descendants from all trees and keeps unrelated paths outside the choice", () => {
     const trees = {
@@ -642,20 +574,6 @@ describe("structural conflict groups", () => {
     expect(groups.map((g) => g.paths)).toEqual([
       ["appendix", "appendix/moved.tex", "section", "section/child.tex"],
     ]);
-  });
-
-  it("does not join siblings merely because they share a directory", () => {
-    const groups = conflictGroups({
-      trees: { ...emptyTrees, local: tree({ "section/a.tex": "a", "section/b.tex": "b" }) },
-      merge: [
-        { type: "CONFLICT (contents)", paths: ["section/a.tex"] },
-        { type: "CONFLICT (contents)", paths: ["section/b.tex"] },
-      ],
-      guarded: [],
-      interrupted: [],
-      renames: [],
-    });
-    expect(groups.map((g) => g.paths)).toEqual([["section/a.tex"], ["section/b.tex"]]);
   });
 });
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise real skill and project boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real skill and project boundaries.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -13,7 +13,7 @@ import {
   type SkillActivationScope,
   type SkillCatalog,
 } from "@scientfactory/scient-skills";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

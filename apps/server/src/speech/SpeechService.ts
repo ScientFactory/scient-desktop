@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Recognize Windows catalog paths on any host.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Recognize Windows catalog paths on any host.
 import * as NodePath from "node:path";
 import { WindowPriority } from "./WindowPriority.ts";
 import { legacyUploadVocabulary } from "./legacyUploadVocabulary.ts";
@@ -12,7 +12,8 @@ import {
   type SpeechAudioEncoding,
   type SpeechModelUnloadTimeout,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import { makeVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { speechPcm16ToFloat32 } from "@t3tools/shared/speech";
 import * as Cause from "effect/Cause";
@@ -24,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -117,6 +119,15 @@ export class SpeechModelNotFoundError extends Schema.TaggedError<SpeechModelNotF
   { modelId: Schema.String },
 ) {}
 
+export class SpeechModelUnmatchedError extends Schema.TaggedError<SpeechModelUnmatchedError>()(
+  "SpeechModelUnmatchedError",
+  { source: Schema.String },
+) {
+  override get message(): string {
+    return "No file at that path matches a speech model that is not installed yet.";
+  }
+}
+
 export class SpeechDownloadCancelledError extends Schema.TaggedError<SpeechDownloadCancelledError>()(
   "SpeechDownloadCancelledError",
   { modelId: Schema.String },
@@ -133,6 +144,7 @@ export type SpeechError =
   | SpeechInvalidAudioError
   | SpeechUnsupportedPlatformError
   | SpeechModelNotFoundError
+  | SpeechModelUnmatchedError
   | SpeechDownloadCancelledError
   | SpeechBusyError;
 
@@ -143,6 +155,7 @@ const isSpeechError = Schema.is(
     SpeechUnsupportedPlatformError,
     SpeechBusyError,
     SpeechModelNotFoundError,
+    SpeechModelUnmatchedError,
     SpeechDownloadCancelledError,
     SpeechOperationError,
   ]),
@@ -206,9 +219,9 @@ export class SpeechService extends Context.Service<
     readonly prepareModel: Effect.Effect<void, SpeechError>;
     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
-      pcmBytes: Uint8Array,
+      audioBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
-      encoding?: SpeechAudioEncoding,
+      encoding?: SpeechAudioEncoding | "m4a",
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -246,6 +259,7 @@ const make = Effect.gen(function* () {
   const store = yield* SpeechModelStore.SpeechModelStore;
   const cleanupTagger = yield* SpeechCleanupTagger.SpeechCleanupTagger;
   const nativeRuntime = yield* NativeSpeechRuntime;
+  const decodeVoice = yield* makeVoiceDecoder;
   const scope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -297,7 +311,7 @@ const make = Effect.gen(function* () {
     );
   // SCIENT-FORK:END
   let closing = false;
-  // @effect-diagnostics-next-line abortControllerInEffect:off - Cached native workers must also stop on service shutdown.
+  // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Cached native workers must also stop on service shutdown.
   let lifetime = new AbortController();
   let unloadTimeout: SpeechModelUnloadTimeout = "min_15";
 
@@ -737,7 +751,7 @@ const make = Effect.gen(function* () {
     const vadPath = yield* store.installedPath(SILERO_VAD);
     // The load and its deadline run in the service scope: a client that leaves must not abort a
     // load a recording may be waiting on, and a stalled load must still end.
-    // @effect-diagnostics-next-line abortControllerInEffect:off - The load outlives the request fiber by design.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The load outlives the request fiber by design.
     const stall = new AbortController();
     const load = yield* attempt("model preparation", () =>
       loadModel(
@@ -785,16 +799,26 @@ const make = Effect.gen(function* () {
   });
 
   const transcribeHeld = Effect.fn("SpeechService.transcribeHeld")(function* (
-    pcmBytes: Uint8Array,
+    audioBytes: Uint8Array,
     options: SpeechTranscriptionOptions,
     modelId?: string,
-    encoding: SpeechAudioEncoding = "float32",
+    encoding: SpeechAudioEncoding | "m4a" = "float32",
   ) {
     const settings = yield* readSettings("transcription");
     return yield* Effect.gen(function* () {
       yield* requireSupported;
+      // Bound decoded PCM16 to the same duration as a 1 GiB Float32 upload.
+      const samples =
+        encoding === "m4a"
+          ? yield* decodeVoice(audioBytes, 512 * 1024 * 1024)
+          : Option.some(audioBytes);
+      if (Option.isNone(samples))
+        return yield* new SpeechInvalidAudioError({
+          byteLength: audioBytes.byteLength,
+          message: "Invalid M4A audio.",
+        });
       const pcm = yield* Effect.try({
-        try: () => decodeSpeechPcm(pcmBytes, encoding),
+        try: () => decodeSpeechPcm(samples.value, encoding === "m4a" ? "pcm16" : encoding),
         catch: (cause) => speechError("transcription", cause),
       });
       if (pcm.length === 0) return "";
@@ -899,7 +923,7 @@ const make = Effect.gen(function* () {
     pcm: Uint8Array,
     options: SpeechTranscriptionOptions,
     modelId?: string,
-    encoding: SpeechAudioEncoding = "float32",
+    encoding: SpeechAudioEncoding | "m4a" = "float32",
   ) {
     const usedModelId = modelId ?? selectedModel(yield* readSettings("transcription")).id;
     const outcome = yield* Effect.tryPromise({
@@ -941,7 +965,7 @@ const make = Effect.gen(function* () {
     const operation = "streaming transcription";
     yield* requireSupported;
     const released = Promise.withResolvers<void>();
-    // @effect-diagnostics-next-line abortControllerInEffect:off - Stream cancellation must abort native work independently of the caller fiber.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Stream cancellation must abort native work independently of the caller fiber.
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, lifetime.signal]);
     let finished = false;
@@ -1341,7 +1365,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError((cause) => speechError("model linking", cause))),
       );
       const first = linked[0]?.id;
-      if (first === undefined) return yield* new SpeechModelNotFoundError({ modelId: source });
+      if (first === undefined) return yield* new SpeechModelUnmatchedError({ source });
       if (!(yield* store.isReady(selectedModel(settings))))
         yield* writeSettings("model linking", { speechModelId: first });
       return yield* modelsEffect;

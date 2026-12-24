@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The archive uses positional file handles and bounded streams.
+// oxlint-disable effecttsgo/node-builtin-import -- The archive uses positional file handles and bounded streams.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

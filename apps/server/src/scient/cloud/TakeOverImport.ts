@@ -6,16 +6,14 @@
  */
 import type { ResolvedAttachmentContent } from "@scientfactory/conversation";
 import { CloudConversation } from "@scientfactory/scient-cloud/api";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentSessionPrincipalShape } from "@t3tools/contracts/environmentHttp";
 import {
-  type EnvironmentId,
-  type EnvironmentSessionPrincipalShape,
-  type ProjectId,
   type ScientCloudTakeOverRequest,
   type ScientCloudTakeOverResult,
-  SCIC_FILE_EXTENSION,
   ScientCloudError,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientCloud";
+import { SCIC_FILE_EXTENSION } from "@t3tools/contracts/scientConversationImport";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

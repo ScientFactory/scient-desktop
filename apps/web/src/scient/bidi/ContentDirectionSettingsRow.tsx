@@ -1,5 +1,5 @@
 // SCIENT-OWNED: the conversation text direction row in Settings → Appearance.
-import type { ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics";
 import { type ContentDirection, DEFAULT_CONTENT_DIRECTION } from "@t3tools/contracts/settings";
 import { type Msg, msg, useGT, useMessages } from "gt-react";
 

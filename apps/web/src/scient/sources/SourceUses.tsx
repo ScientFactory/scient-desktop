@@ -1,11 +1,8 @@
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import type {
-  EnvironmentId,
-  ScientSourceUseOccurrence,
-  ScientSourceUses,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourceUseOccurrence, ScientSourceUses } from "@t3tools/contracts/scientSources";
 import { ChevronRightIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 

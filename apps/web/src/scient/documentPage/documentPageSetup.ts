@@ -1,9 +1,9 @@
-import type { ScientDocumentPageInput } from "@t3tools/contracts";
+import type { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
 
 const RUNNING_HEADER_MAX_LENGTH = 90;
 
 /** Escapes text for a CSS string literal. */
-export function cssStringLiteral(value: string): string {
+function cssStringLiteral(value: string): string {
   const escaped = value
     .replace(/[\\"]/gu, (character) => `\\${character}`)
     .replace(/[\n\r\f\u2028\u2029]+/gu, " ");
@@ -16,7 +16,7 @@ export function cssStringLiteral(value: string): string {
  * margin boxes cannot read document text, so the title is written into the
  * page rule directly.
  */
-export function runningHeaderCss(title: string): string {
+function runningHeaderCss(title: string): string {
   const trimmed = title.replace(/\s+/gu, " ").trim();
   const header =
     trimmed.length > RUNNING_HEADER_MAX_LENGTH

@@ -1,5 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { FileCitation, ScopedThreadRef } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import {
   previewStaticImageDescriptorKey,
@@ -153,6 +154,21 @@ export function scientRightPanelActions<
     openScient: (ref: ScopedThreadRef, surface: ScientRightPanelSurface) =>
       set((state) =>
         userAction(state, scopedThreadKey(ref), (current) => {
+          // New tab starts a separate browsing session. Its first file must
+          // not replace the preview the user just left.
+          if (surface.module === "new-tab") {
+            const surfaces = current.surfaces.map((entry) => {
+              if (
+                entry.id !== current.activeSurfaceId ||
+                entry.kind !== "file" ||
+                entry.tabMode !== "preview"
+              )
+                return entry;
+              const { tabMode: _tabMode, ...kept } = entry;
+              return kept;
+            });
+            return upsertSurface({ ...current, surfaces }, surface);
+          }
           const next = upsertSurface(current, surface);
           if (!current.surfaces.some((entry) => entry.id === surface.id)) return next;
           return {

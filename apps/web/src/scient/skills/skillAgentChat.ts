@@ -1,4 +1,5 @@
-import type { EnvironmentId, PersonalSkillCandidate } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PersonalSkillCandidate } from "@t3tools/contracts/scientSkills";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
 import { useScratchAgentChat } from "../chat/useScratchAgentChat";

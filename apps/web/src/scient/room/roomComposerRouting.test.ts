@@ -1,4 +1,8 @@
-import { RoomParticipantId, ThreadRoomId, type ThreadRoom } from "@t3tools/contracts";
+import {
+  RoomParticipantId,
+  ThreadRoomId,
+  type ThreadRoom,
+} from "@t3tools/contracts/scient/threadRoom";
 import { describe, expect, it } from "vitest";
 
 import {

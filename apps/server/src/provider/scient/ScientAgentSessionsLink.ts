@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Effect's symlink cannot request a Windows junction, which needs no privilege.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's symlink cannot request a Windows junction, which needs no privilege.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

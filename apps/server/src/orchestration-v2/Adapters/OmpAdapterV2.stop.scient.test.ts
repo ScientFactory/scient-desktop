@@ -2,16 +2,17 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
   RunAttemptId,
   ThreadId,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -20,6 +21,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -27,9 +29,10 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { isRecord } from "effect-omp-rpc/schema";
 import * as ServerConfig from "../../config.ts";
+import { nativeOmpOrchestration } from "../../provider/testUtils/nativeOmpOrchestration.ts";
 import { scriptedOmpRpc } from "../../provider/testUtils/scriptedOmpRpc.ts";
 import { ompTarget, type OmpTarget } from "../../provider/omp/OmpTarget.ts";
 import { scientAgentTarget } from "../../provider/scient/ScientAgentTarget.ts";
@@ -158,12 +161,21 @@ const harness = Effect.fnUntraced(function* (
       if (predicate(event)) return event;
     }
   });
-  const start = Effect.fnUntraced(function* (ordinal: number, continuation = false) {
+  const start = Effect.fnUntraced(function* (
+    ordinal: number,
+    continuation = false,
+    shouldStartProviderTurn: () => Effect.Effect<boolean> = () => Effect.succeed(true),
+    thinkingLevel?: string,
+  ) {
     return yield* runtime.startTurn({
       appThread,
+      shouldStartProviderTurn,
       threadId,
       providerThread,
-      modelSelection,
+      modelSelection:
+        thinkingLevel === undefined
+          ? modelSelection
+          : { ...modelSelection, options: [{ id: "thinkingLevel", value: thinkingLevel }] },
       runtimePolicy,
       runId: RunId.make(`stop-run-${ordinal}`),
       runOrdinal: ordinal,
@@ -228,6 +240,23 @@ const harness = Effect.fnUntraced(function* (
 });
 
 it.layer(TestLayer)("OMP graceful Stop", (it) => {
+  it.effect(
+    "stops the owned process if an acknowledged abort leaves a background job running",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* harness({}, scientAgentTarget);
+          h.peer.state.pendingAsyncWork = true;
+          const stopping = yield* h.stop().pipe(Effect.forkChild);
+          yield* Deferred.await(h.abortSent);
+          yield* h.settle();
+          yield* Fiber.join(stopping);
+          assert.equal(h.peer.state.shutdowns, 1);
+          assert.isFalse(yield* h.lockExists());
+        }),
+      ),
+  );
+
   it.effect.each([ompTarget, scientAgentTarget])(
     "keeps $driverKind alive and fences autonomous starts until the next explicit send",
     (target) =>
@@ -515,3 +544,223 @@ it.layer(TestLayer)("OMP graceful Stop", (it) => {
       ),
   );
 });
+
+/** Turn 1 is done; turn 2's first state request goes unanswered, as when connector tools flood the agent. */
+const busyStart = Effect.fnUntraced(function* () {
+  let busy = false;
+  let stopped = false;
+  const asked = yield* Deferred.make<string | undefined>();
+  const h = yield* harness(
+    {
+      holdReply: (frame) =>
+        busy && frame.type === "get_state"
+          ? Deferred.succeed(asked, frame.id).pipe(Effect.asVoid)
+          : Effect.void,
+      silentReply: (frame) => busy && frame.type === "get_state",
+    },
+    scientAgentTarget,
+  );
+  yield* h.peer.finish();
+  yield* h.until((event) => event.type === "turn.terminal");
+  busy = true;
+  const starting = yield* h
+    .start(2, false, () => Effect.sync(() => !stopped))
+    .pipe(Effect.exit, Effect.forkChild);
+  const requestId = yield* Deferred.await(asked);
+  return {
+    ...h,
+    starting,
+    /** The late answer to the first request. */
+    answer: h.peer.emit([
+      { id: requestId, type: "response", command: "get_state", success: true, data: {} },
+    ]),
+    prompts: () => h.peer.state.prompts.length,
+    recover: () => {
+      busy = false;
+    },
+    recordStop: () => {
+      stopped = true;
+    },
+    ending: h.until((event) => event.type === "turn.terminal" && event.runOrdinal === 2),
+  };
+});
+
+it.layer(TestLayer)("a Scient Agent too busy to answer while a turn starts", (it) => {
+  it.effect("sends the message once the agent answers, past the RPC limit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("29 seconds");
+        h.recover();
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(h.starting)));
+        yield* h.peer.promptDelivered();
+        assert.equal(h.prompts(), 2);
+      }),
+    ),
+  );
+
+  it.effect("fails the turn without waiting when the agent exits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* h.peer.close();
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(h.starting)));
+        assert.equal(h.prompts(), 1);
+      }),
+    ),
+  );
+
+  it.effect("gives up after two minutes on an agent that never answers", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("119 seconds");
+        assert.isUndefined(h.starting.pollUnsafe());
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(h.starting)));
+        assert.equal(h.prompts(), 1);
+      }),
+    ),
+  );
+
+  it.effect("sends nothing when the agent answers between a Stop and the next look for one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("10200 millis");
+        const before = h.peer.state.frames.length;
+        h.recordStop();
+        yield* h.answer;
+        yield* Fiber.join(h.starting);
+        // The agent, still busy, is asked for nothing more.
+        assert.lengthOf(h.peer.state.frames, before);
+        assert.equal(h.prompts(), 1);
+        assert.deepInclude(yield* h.ending, { status: "interrupted", promptDropped: true });
+        assert.equal(h.peer.state.shutdowns, 0);
+      }),
+    ),
+  );
+
+  it.effect("ends as stopped when a Stop is recorded just before the wait runs out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("119500 millis");
+        h.recordStop();
+        yield* TestClock.adjust("500 millis");
+        yield* Fiber.join(h.starting);
+        assert.equal(h.prompts(), 1);
+        assert.deepInclude(yield* h.ending, { status: "interrupted", promptDropped: true });
+      }),
+    ),
+  );
+
+  it.effect.each(["confirmed", "refused", "unanswered"] as const)(
+    "undoes a reasoning change when a Stop is recorded while it is applied (undo %s)",
+    (undo) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let stopped = false;
+          const applying = yield* Deferred.make<void>();
+          const h = yield* harness(
+            {
+              models: [
+                {
+                  provider: "test",
+                  id: "selected",
+                  input: ["text"],
+                  reasoning: true,
+                  thinking: { efforts: ["low", "medium", "high"], defaultLevel: "medium" },
+                },
+              ],
+              initial: { provider: "test", id: "selected", level: "low" },
+              holdReply: (frame) =>
+                Effect.suspend(() => {
+                  if (frame.type !== "set_thinking_level" || frame.level !== "high")
+                    return Effect.void;
+                  stopped = true;
+                  return Deferred.succeed(applying, undefined).pipe(Effect.asVoid);
+                }),
+              silentReply: (frame) =>
+                stopped && undo === "unanswered" && frame.type === "set_model",
+              setThinkingLevelError: (level) =>
+                stopped && undo === "refused" && level === "low" ? "Refused" : undefined,
+            },
+            scientAgentTarget,
+          );
+          yield* h.peer.finish();
+          yield* h.until((event) => event.type === "turn.terminal");
+          const starting = yield* h
+            .start(2, false, () => Effect.sync(() => !stopped), "high")
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(applying);
+          if (undo === "unanswered") yield* TestClock.adjust("3 seconds");
+          yield* Fiber.join(starting);
+          assert.lengthOf(h.peer.state.prompts, 1);
+          if (undo === "confirmed") assert.equal(h.peer.state.thinkingLevel, "low");
+          const ending = yield* h.until(
+            (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
+          );
+          assert.deepInclude(ending, {
+            status: "interrupted",
+            promptDropped: true,
+            threadDisposition: undo === "confirmed" ? "reusable" : "broken",
+          });
+        }),
+      ),
+  );
+});
+
+it.live.each(["run.interrupt", "thread.stop"] as const)(
+  "public %s ends a turn waiting for a busy agent and keeps its message unsent",
+  (type) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let busy = false;
+        const asked = yield* Deferred.make<string | undefined>();
+        const peer = scriptedOmpRpc({
+          models: [{ provider: "test", id: "selected" }],
+          initial: { provider: "test", id: "selected" },
+          abortResponse: { steering: [], followUp: [] },
+          holdReply: (frame) =>
+            Effect.suspend(() => {
+              // Opening the conversation ends with its command list; the turn's own request is next.
+              if (frame.type === "get_available_commands") busy = true;
+              return busy && frame.type === "get_state"
+                ? Deferred.succeed(asked, frame.id).pipe(Effect.asVoid)
+                : Effect.void;
+            }),
+          silentReply: (frame) => busy && frame.type === "get_state",
+        });
+        const f = yield* nativeOmpOrchestration({
+          target: scientAgentTarget,
+          makeProcess: peer.makeProcess,
+        });
+        yield* f.run(({ send, waitFor, orchestrator }) =>
+          Effect.gen(function* () {
+            yield* send("Stopped message");
+            const requestId = yield* Deferred.await(asked);
+            yield* waitFor((p) => p.providerTurns.length === 1);
+            const { runs } = yield* orchestrator.getThreadProjection(f.threadId);
+            const stop = { commandId: CommandId.make("busy-stop"), threadId: f.threadId };
+            yield* orchestrator.dispatch(
+              type === "thread.stop" ? { ...stop, type } : { ...stop, type, runId: runs[0]!.id },
+            );
+            // The agent has not answered: only the turn itself can notice the Stop.
+            const ended = yield* waitFor((p) => p.runs[0]?.status === "interrupted");
+            assert.isTrue(ended.providerTurns[0]?.promptDropped);
+            busy = false;
+            yield* peer.emit([
+              { id: requestId, type: "response", command: "get_state", success: true, data: {} },
+            ]);
+            yield* send("Next message");
+            yield* waitFor((p) => p.providerTurns.some((t) => t.nativeAcceptance === "accepted"));
+            assert.lengthOf(peer.state.prompts, 1);
+            assert.include(String(peer.state.prompts[0]?.frame.message), "Next message");
+            assert.equal(peer.state.shutdowns, 0);
+          }),
+        );
+      }),
+    ).pipe(Effect.provide(TestLayer)),
+);

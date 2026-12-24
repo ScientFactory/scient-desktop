@@ -2,20 +2,12 @@ import * as Hex from "effect/encoding/Hex";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  ChatAttachment,
-  CommandId,
-  ComposerContextId,
-  ConversationImportId,
-  EventId,
-  MessageId,
-  OrchestrationMessageContext,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  Sha256Digest,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { ConversationImportId } from "@t3tools/contracts/scientConversationImport";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { Sha256Digest } from "@t3tools/contracts/scientConversationExport";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

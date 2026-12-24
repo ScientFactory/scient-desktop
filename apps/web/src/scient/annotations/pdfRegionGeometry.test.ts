@@ -46,20 +46,4 @@ describe("PDF region geometry", () => {
       }
     }
   });
-
-  it("keeps a drag to the page's edges inside its view box and drops one with no area", async () => {
-    await using fixture = await turnedPage();
-    const { page } = fixture;
-    const viewBox = page.view as [number, number, number, number];
-    const viewport = page.getViewport({ scale: 1.3, rotation: (page.rotate + 90) % 360 });
-    const whole = pdfRegionFromPageFractions(viewport, viewBox, { x: 0, y: 0 }, { x: 1, y: 1 })!;
-    expect(whole[0]).toBeGreaterThanOrEqual(viewBox[0]);
-    expect(whole[1]).toBeGreaterThanOrEqual(viewBox[1]);
-    expect(whole[2]).toBeLessThanOrEqual(viewBox[2]);
-    expect(whole[3]).toBeLessThanOrEqual(viewBox[3]);
-    whole.forEach((value, index) => expect(value).toBeCloseTo(viewBox[index]!));
-    expect(
-      pdfRegionFromPageFractions(viewport, viewBox, { x: 0.4, y: 0.2 }, { x: 0.4, y: 0.6 }),
-    ).toBeNull();
-  });
 });

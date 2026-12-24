@@ -1,5 +1,5 @@
 import { createElement, type SVGProps } from "react";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { providerClients, resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
 import {

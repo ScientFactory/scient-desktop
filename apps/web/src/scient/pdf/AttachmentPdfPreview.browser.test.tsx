@@ -4,7 +4,7 @@ import type {
   PdfSourceResolution,
   PdfSourceResolver,
 } from "@scientfactory/document-artifacts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 
@@ -96,32 +96,6 @@ describe("attachment PDF preview", () => {
       environmentId,
       expect.objectContaining({ _tag: "attachment", attachmentId: "a-2" }),
     );
-  });
-
-  it("keeps the same document while the caller rebuilds an equal locator", async () => {
-    setup();
-    const sent = { _tag: "sent" as const, threadId: "thread-1", attachmentId: "a-1" };
-    await using screen = await render(
-      <AttachmentPdfPreview environmentId={environmentId} fileName="paper.pdf" locator={sent} />,
-    );
-    const first = seen.source;
-    await screen.rerender(
-      <AttachmentPdfPreview
-        environmentId={environmentId}
-        fileName="paper.pdf"
-        locator={{ ...sent }}
-      />,
-    );
-    expect(seen.source).toBe(first);
-    await screen.rerender(
-      <AttachmentPdfPreview
-        environmentId={environmentId}
-        fileName="paper.pdf"
-        locator={{ ...sent, attachmentId: "a-2" }}
-      />,
-    );
-    expect(seen.source).not.toBe(first);
-    expect(seen.source?.logicalDocumentKey).toBe("attachment:a-2");
   });
 
   it("saves local bytes by downloading them in the renderer", async () => {

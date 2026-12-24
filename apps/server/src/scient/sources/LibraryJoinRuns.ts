@@ -1,11 +1,11 @@
-// @effect-diagnostics globalDate:off -- A join's end is reported with an interoperable ISO timestamp.
+// oxlint-disable effecttsgo/global-date -- A join's end is reported with an interoperable ISO timestamp.
 import {
   joinScientLibrary,
   undoScientLibraryJoin,
 } from "@scientfactory/scient-sources/library-join";
 import type { ScientLibraryLocation } from "@scientfactory/scient-sources/library-root";
 import type { ScientSourceActor } from "@scientfactory/scient-sources";
-import type { ScientSourcesJoinStatus } from "@t3tools/contracts";
+import type { ScientSourcesJoinStatus } from "@t3tools/contracts/scientSources";
 
 /**
  * Adding another Library's new sources in this server, by Library folder: one at a time,

@@ -2,17 +2,20 @@ import {
   EnvironmentId,
   IsoDateTime,
   NonNegativeInt,
-  OrchestratorMcpEnvironmentTarget,
-  OrchestratorMcpFailure,
   ProjectId,
   ThreadId,
   ThreadSectionId,
-  ThreadSectionProjectRef,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
+import { ThreadSectionProjectRef } from "@t3tools/contracts/settings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import { McpInvocationContext } from "../../mcp/McpInvocationContext.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real helper on real folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Real helper on real folders.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";

@@ -1,13 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { McpServer, Tool } from "effect/ai";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { WorkspacePreviewRevisions } from "../assets/WorkspacePreviewRevisions.ts";
@@ -28,6 +30,7 @@ import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { PullRequestSyncReactor } from "../orchestration-v2/PullRequestSyncReactor.ts";
 import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
@@ -131,7 +134,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProviderRegistry)({}),
   Layer.mock(ProviderInstanceRegistry)({}),
   Layer.mock(PullRequestReviewGuideService)({}),
-  Layer.mock(PullRequestService)({}),
+  Layer.mock(PullRequestService)({ pollsChecks: () => false }),
+  Layer.mock(PullRequestSyncReactor)({}),
   Layer.mock(GitManager)({}),
   Layer.mock(RemoteDelegation)({}),
   Layer.mock(ScheduledTaskService)({}),
@@ -309,13 +313,28 @@ const BASELINE_CODEX_AUTO_PROMPT_TOOLS: ReadonlyArray<string> = [
 const REVIEWED_CODEX_AUTO_PROMPT_DIFF = {
   // SCIENT-FORK: project podcasts. These write the project's episode files or send a script to a
   // cloud voice, and ask like the transcription and other project-writing tools.
+  // Google editor tools act in the person's signed-in tab and ask like preview_act and
+  // preview_evaluate, which they are built on; the two read tools don't ask.
   added: [
+    "google_checkpoint",
+    "google_doc_edit",
+    "google_menu",
+    "google_sheet_write",
     "scient_podcast_cancel",
     "scient_podcast_create",
     "scient_podcast_edit",
     "scient_podcast_start",
     "scient_thread_force_stop",
     "scient_thread_group",
+    // WhatsApp writes act on the linked account, just like whatsapp_send.
+    "whatsapp_chat_state",
+    "whatsapp_create_poll",
+    "whatsapp_delete",
+    "whatsapp_edit",
+    "whatsapp_forward",
+    "whatsapp_history",
+    "whatsapp_react",
+    "whatsapp_vote",
   ] as ReadonlyArray<string>,
   removed: ["scient_thread_inspect", "task_status"] as ReadonlyArray<string>,
 };

@@ -8,7 +8,7 @@ import * as Option from "effect/Option";
 import type { OmpTarget } from "./OmpTarget.ts";
 
 /** Longest `errorMessage` reported on a failed turn. */
-export const OMP_ERROR_MESSAGE_MAX_CHARS = 512;
+const OMP_ERROR_MESSAGE_MAX_CHARS = 512;
 
 const failedFallback = (target: OmpTarget) => `${target.name} failed this turn.`;
 const abortedFallback = (target: OmpTarget) => `${target.name} aborted this turn.`;

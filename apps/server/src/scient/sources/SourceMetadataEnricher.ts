@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The enrichment deadline uses an unref'ed native timer.
-// @effect-diagnostics globalDate:off -- Retrieval evidence records an interoperable timestamp.
+// oxlint-disable effecttsgo/node-builtin-import -- The enrichment deadline uses an unref'ed native timer.
+// oxlint-disable effecttsgo/global-date -- Retrieval evidence records an interoperable timestamp.
 import * as NodeTimersPromises from "node:timers/promises";
 
 import {

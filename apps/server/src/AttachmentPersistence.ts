@@ -1,10 +1,6 @@
 import * as Base64 from "effect/encoding/Base64";
-import {
-  ChatAttachmentId,
-  PersistChatAttachmentsError,
-  type ThreadId,
-  type MessageId,
-} from "@t3tools/contracts";
+import { ChatAttachmentId, PersistChatAttachmentsError } from "@t3tools/contracts/chatAttachment";
+import type { ThreadId, MessageId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

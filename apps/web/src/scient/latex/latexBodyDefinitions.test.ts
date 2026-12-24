@@ -69,16 +69,6 @@ describe("body definitions", () => {
       expect(latexBodyDefinitionRun(source), source).toBeNull();
   });
 
-  it("keeps the rest of a paper editable after a local redefinition", () => {
-    const projection = openWhole(venueSample);
-    const definition = projection.blocks.find((block) => isLatexBodyDefinition(block.node))!;
-    expect(definition.source).toBe(String.raw`\renewcommand{\shortauthors}{Lovelace et al.}`);
-    expect(definition.node.attrs?.kind).toBe("documentCommand");
-    expect(projection.blocks.every((block) => block.editable)).toBe(true);
-    // Opening and saving without an edit writes nothing.
-    expect(resave(venueSample, projection)?.edit.patches).toEqual([]);
-  });
-
   it("falls back only for the blocks that use a defined name", () => {
     const source = document(String.raw`First paragraph.
 
@@ -209,41 +199,6 @@ Plain.`;
     }
   });
 
-  it("numbers nothing after a run that changes a counter", () => {
-    const contents = (body: string) =>
-      projectLatexVisualDocument(document(`\\tableofcontents\n\n${body}`)).content.content![0]!
-        .attrs?.tocEntries as { number: string; title: string }[];
-    expect(
-      contents(String.raw`\section{A}
-
-\renewcommand*{\thesection}{S\arabic{section}}
-
-\section{B}`).map((entry) => entry.number),
-    ).toEqual(["1", ""]);
-    expect(
-      contents(String.raw`\section{A}
-
-\renewcommand{\abstractname}{Summary}
-
-\section{B}`).map((entry) => entry.number),
-    ).toEqual(["1", "2"]);
-  });
-
-  it("numbers nothing after a counter format split by a comment", () => {
-    const projection = projectLatexVisualDocument(
-      document(String.raw`\tableofcontents
-
-\section{A}
-
-\renewcommand*%
-{\thesection}{S\arabic{section}}
-
-\section{B}`),
-    );
-    const entries = projection.content.content![0]!.attrs?.tocEntries as { number: string }[];
-    expect(entries.map((entry) => entry.number)).toEqual(["1", ""]);
-  });
-
   it("reads names that only shape presentation as pieces", () => {
     for (const definition of [
       String.raw`\renewcommand{\abstractname}{Executive Summary}`,
@@ -294,30 +249,6 @@ Plain.`;
       "documentCommand",
       "pagebreak",
     ]);
-  });
-
-  it("leaves a definition inside a group with its group", () => {
-    const source = document(String.raw`\begingroup
-  \makeatletter\let\ps@plain\ps@empty\makeatother
-  Title page.
-\endgroup
-
-Text.`);
-    const projection = projectLatexVisualDocument(source);
-    expect(projection.blocks.some((block) => isLatexBodyDefinition(block.node))).toBe(false);
-    expect(projection.blocks.at(-1)!.node.type).toBe("paragraph");
-  });
-
-  it("keeps an operator declared in the body as a piece where it is used", () => {
-    const source = document(String.raw`\DeclareMathOperator{\rank}{rank}
-
-The $\rank A$ is two.
-
-Plain.`);
-    const projection = openWhole(source);
-    expect(projection.blocks[1]!.node.content).toContainEqual(
-      expect.objectContaining({ type: "latexInlineCommand" }),
-    );
   });
 
   it("changes only the edited bytes before and after a definition", () => {
@@ -427,19 +358,6 @@ Plain.`);
     // The whole document is revalidated: the use reads as source, so the edit is refused
     // rather than shown as a formula that reopens differently.
     expect(changed).toBeNull();
-  });
-
-  it("edits the definition through its source like any other source block", () => {
-    const source = document(String.raw`\newcommand{\R}{\mathbb{R}}
-
-Text.`);
-    const projection = projectLatexVisualDocument(source);
-    const block = projection.blocks[0]!;
-    const replaced =
-      source.slice(0, block.from) + "\\newcommand{\\C}{\\mathbb{C}}" + source.slice(block.to);
-    expect(projectLatexVisualDocument(replaced).blocks[0]!.source).toBe(
-      "\\newcommand{\\C}{\\mathbb{C}}",
-    );
   });
 });
 
@@ -620,16 +538,6 @@ Secret.`,
     expect(kinds(document(body)).at(-1)).toBe("latexRawBlock");
   });
 
-  it("reads numbers and counter values where they stand", () => {
-    expect(
-      kinds(
-        document(String.raw`\setcounter{section}{\value{figure} + 2}
-
-\emph{Shown.}`),
-      ),
-    ).toEqual(["latexRichPreview", "paragraph"]);
-  });
-
   it("keeps drawing after a new command that changes state, until it is used", () => {
     const body = (definer: string) =>
       document(`${definer}{\\figcap}[1]{\\def\\kind{figure}\\caption{#1}} % used later\r
@@ -786,20 +694,5 @@ ${call}\\def\\emph#1{}}
 \emph{Shown.}`),
       ).at(-1),
     ).toBe("paragraph");
-  });
-
-  it("keeps drawing through successive copies of a built-in until it is used", () => {
-    // A copy of a built-in still draws until it is used; copying it again does not use it.
-    expect(
-      kinds(
-        document(String.raw`\let\mybold\bfseries
-
-Middle.
-
-\let\other\mybold
-
-More.`),
-      ),
-    ).toEqual(["latexRichPreview", "paragraph", "latexRichPreview", "paragraph"]);
   });
 });

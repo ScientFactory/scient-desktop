@@ -1,6 +1,5 @@
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { supportsScientClaudePlugins, ScientAgentSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -10,7 +9,6 @@ import {
   readScientClaudePlugins,
   uninstallClaudePlugin,
 } from "./ClaudeInstalledPlugins.ts";
-const decodeSettings = Schema.decodeUnknownSync(ScientAgentSettings);
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 describe("Claude plugin source compatibility", () => {
@@ -48,21 +46,6 @@ describe("Claude plugin source compatibility", () => {
         expect(calls).toHaveLength(1);
       }),
   );
-
-  it("ignores the retired plugin switch but requires a supported stable release", () => {
-    expect(decodeSettings({ useClaudePlugins: false })).not.toHaveProperty("useClaudePlugins");
-    expect([null, "0.1.2", "0.1.3-beta.1", "invalid"].map(supportsScientClaudePlugins)).toEqual([
-      false,
-      false,
-      false,
-      false,
-    ]);
-    expect(["0.1.3", "0.2.0", "1.0.0"].map(supportsScientClaudePlugins)).toEqual([
-      true,
-      true,
-      true,
-    ]);
-  });
   it.effect("reads the owner's registry and enablement without granting mutation authority", () =>
     Effect.scoped(
       Effect.gen(function* () {

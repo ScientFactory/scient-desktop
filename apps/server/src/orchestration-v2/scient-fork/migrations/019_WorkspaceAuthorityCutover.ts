@@ -4,7 +4,8 @@
  * in the log: an appended event may not have reached its projection yet.
  * The explicit baseline records exactly the projected state at cutover.
  */
-import { EventId, OrchestrationV2AppThreadJson } from "@t3tools/contracts";
+import { EventId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2AppThreadJson } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -112,7 +113,10 @@ export default Effect.gen(function* () {
       for (const event of stored) yield* projection.apply(event.event);
     }
   }).pipe(
-    Effect.provide(Layer.mergeAll(EventStore.layer, ProjectStore.layer, ProjectionStore.layer)),
+    // Cached stores from an enclosing runtime can point at a different database.
+    Effect.provide(Layer.mergeAll(EventStore.layer, ProjectStore.layer, ProjectionStore.layer), {
+      local: true,
+    }),
     sql.withTransaction,
   );
 });

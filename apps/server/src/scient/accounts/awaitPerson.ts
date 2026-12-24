@@ -1,4 +1,4 @@
-import { AccountsError } from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
 import * as Schema from "effect/Schema";
 
 /** The store stays closed: opening it would show a keychain dialog nobody is there to answer. */

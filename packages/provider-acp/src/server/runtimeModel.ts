@@ -19,11 +19,11 @@ import {
 // SCIENT-FORK:START — recover MCP tool commands from OMP bash results.
 import { scientOmpCommandIdentity } from "./scientOmpCommandIdentity.ts";
 // SCIENT-FORK:END
+import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
 import type {
-  OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -314,7 +314,8 @@ const boundedContentMetadata = (value: string | null | undefined, maximumLength:
 
 const MAX_ACP_CONTENT_TEXT_LENGTH = 65_536;
 
-const boundedContentText = (value: string): string => value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
+export const boundedContentText = (value: string): string =>
+  value.slice(0, MAX_ACP_CONTENT_TEXT_LENGTH);
 
 const boundedContentUri = (value: string | null | undefined): string => {
   const uri = boundedContentMetadata(value, 4_096);
@@ -1094,6 +1095,10 @@ const T3_MCP_TITLE_CALL = new RegExp(
 
 const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
+// The deferred proxy as a shell command: `<tool_call program> <tool> --arguments '<json>'`.
+const T3_MCP_COMMAND_PROXY_ARGS =
+  /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
+
 const T3_MCP_TITLE_SUFFIX_CALL = new RegExp(
   String.raw`^(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*?)(?: \(${T3_MCP_SERVER} MCP Server\)(?::|$)|[-_.]${T3_MCP_SERVER}$)`,
   "i",
@@ -1254,6 +1259,14 @@ export function extractMcpToolCallIdentity(
   const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+    if (commandTool === T3_MCP_TOOL_CALL_PROXY) {
+      const proxied = T3_MCP_COMMAND_PROXY_ARGS.exec(commandCall.args ?? "")?.groups;
+      const input = acpMcpFallbackInput(proxied?.arguments);
+      return unwrapT3ToolCallProxy(
+        { server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY },
+        { name: proxied?.name, ...(input === undefined ? {} : { arguments: input }) },
+      );
+    }
     if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
       return { server: "t3-code", tool: commandTool };
     }

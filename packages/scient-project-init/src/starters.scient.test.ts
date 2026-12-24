@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Project setup tests use temporary folders on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Project setup tests use temporary folders on disk.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

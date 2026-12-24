@@ -1,4 +1,5 @@
-import type { DesktopGoogleSession, EnvironmentId } from "@t3tools/contracts";
+import type { DesktopGoogleSession } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { randomUUID } from "~/lib/utils";
 import {

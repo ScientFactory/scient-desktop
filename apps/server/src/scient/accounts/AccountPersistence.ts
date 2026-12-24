@@ -5,12 +5,9 @@ import {
   AccountNeedsYou,
   AccountSite,
   AccountId,
-  CustomModelId,
-  CustomModelProtocol,
   AccountKeyLink,
   AccountKeyUse,
   BrowserProfileChoices,
-  BrowserProfileId,
   AccountsError,
   AccountSecretSummary,
   AccountSummary,
@@ -20,14 +17,19 @@ import {
   ReportingComputer,
   BrowserSourceProfile,
   AccountActivityEntry,
-  EnvironmentId,
-  IsoDateTime,
   OnePasswordStatus,
   UniversitySignOut,
-  TrimmedNonEmptyString,
   linksBrowserProfile,
-} from "@t3tools/contracts";
-import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
+} from "@t3tools/contracts/scient/accounts";
+import { CustomModelId, CustomModelProtocol } from "@t3tools/contracts/customModels";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, IsoDateTime, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { AccountVault } from "./AccountVault.ts";
 

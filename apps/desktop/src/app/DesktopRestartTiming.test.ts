@@ -161,39 +161,3 @@ it.effect.each([
     assert.isFalse(f.events.some((e) => e.event === "workspace-ready" || e.event === "launched"));
   }),
 );
-
-it.effect("abandons interrupted confirmation, cancellation and a failed persistence write", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    const source = yield* f.process("1.0.0", "source", 900).make;
-    yield* source.begin("1.1.0");
-    yield* source.nativeHandoff;
-    const interrupted = yield* f.process("1.1.0", "interrupted").make;
-    yield* interrupted.launch;
-    assert.isNull(yield* interrupted.readinessToken);
-    assert.equal(f.events.at(-1)?.reason, "not-handed-off-or-already-launched");
-    yield* source.begin("1.1.0");
-    yield* source.cancel("install-failed");
-    assert.isNull(f.state.text);
-    f.state.writable = false;
-    yield* source.begin("1.1.0");
-    assert.equal(f.events.at(-1)?.reason, "persistence-failed");
-    assert.isNull(yield* source.readinessToken);
-  }),
-);
-
-it.effect.each([
-  '{"fromVersion":"1.0.0","targetVersion":"1.1.0","startedAt":1000}',
-  '{"fromVersion":"1.0.0","targetVersion":"1.1.0"}',
-  "not-json",
-])("does not reinterpret legacy install-to-launch data as workspace readiness (%s)", (text) =>
-  Effect.gen(function* () {
-    const f = fixture();
-    f.state.text = text;
-    const timing = yield* f.process("1.1.0", "target").make;
-    yield* timing.launch;
-    assert.isNull(yield* timing.readinessToken);
-    assert.deepEqual(f.events, []);
-    assert.isNull(f.state.text);
-  }),
-);

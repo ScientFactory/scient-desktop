@@ -1,10 +1,11 @@
 import { piModelSettings } from "./PiCustomModelsTestHelpers.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, type ModelReasoningMetadata } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Fiber from "effect/Fiber";
@@ -30,6 +31,8 @@ it.effect.skipIf(!binary)(
         const fs = yield* FileSystem.FileSystem;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "scient-pi-legacy-reasoning-" });
         const instanceId = ProviderInstanceId.make("pi-legacy-reasoning");
+        // The saved settings are legacy. The model must still have native reasoning levels in Pi.
+        const modelId = "gpt-5.4";
         // This stale empty snapshot used to mask the native ladder after reload.
         let override = false;
         const factory = yield* makePiCustomModelsClientFactory(
@@ -47,7 +50,7 @@ it.effect.skipIf(!binary)(
                     models: [
                       {
                         id: "legacy",
-                        modelId: "gpt-5",
+                        modelId,
                         name: "Legacy model",
                         contextWindow: 64000,
                         maxOutputTokens: 1024,
@@ -131,7 +134,7 @@ export default function() {
           expect(composerCapabilities.optionDescriptors?.[0]).toMatchObject({
             options: expect.arrayContaining([{ id: "low", label: "Low" }]),
           });
-          const selected = { provider: "scient_legacy", modelId: "gpt-5" };
+          const selected = { provider: "scient_legacy", modelId };
           for (const level of ["low", "high"] as const) {
             expect(
               (yield* applyPiModelSelection(client, selected, level)).confirmedThinkingLevel,

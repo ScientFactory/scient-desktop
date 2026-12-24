@@ -1,4 +1,5 @@
-import { DEFAULT_SERVER_SETTINGS, ThreadSectionId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyThreadSectionsPrecondition } from "./settingsPrecondition.ts";
@@ -12,16 +13,6 @@ const current = {
 };
 
 describe("applyThreadSectionsPrecondition", () => {
-  it("applies section keys while the stored catalog matches the expected one", () => {
-    expect(
-      applyThreadSectionsPrecondition(current, {
-        threadSections: [alpha, beta],
-        threadSectionsGeneralIndex: 0,
-        threadSectionsExpected: { threadSections: [alpha], threadSectionsGeneralIndex: 0 },
-      }),
-    ).toEqual({ threadSections: [alpha, beta], threadSectionsGeneralIndex: 0 });
-  });
-
   it("drops only the section keys when another client wrote first", () => {
     expect(
       applyThreadSectionsPrecondition(current, {

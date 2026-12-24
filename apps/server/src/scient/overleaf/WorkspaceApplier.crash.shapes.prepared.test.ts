@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 // Linux and macOS: multi-step shapes killed at prepared, after an earlier step was published.
 import { describe, it } from "@effect/vitest";
 

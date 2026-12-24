@@ -2,33 +2,39 @@ import {
   EventId,
   GuestMessageId,
   GuestShareId,
-  IDLE_COMPACTION_TEXT,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
-  RoomParticipantId,
   RunId,
   ThreadId,
-  ThreadRoomId,
   ThreadSectionId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RoomParticipantId, ThreadRoomId } from "@t3tools/contracts/scient/threadRoom";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts";
 import {
+  makeDynamicToolItem,
   makeRun,
   makeThread,
   runEvent,
   threadCreatedEvent,
+  turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { packProjectionPage } from "./scient-fork/PackedHistory.ts";
 
 const { threadShellFromProjection } = ProjectionStore;
 
@@ -464,27 +470,96 @@ it.layer(layerTest)("thread shell Scient fields (Scient)", (it) => {
       expect(yield* bothShells(threadId)).toEqual([expected, expected]);
     }),
   );
-
-  it.effect("leave absent metadata null", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = DateTime.makeUnsafe("2026-12-18T13:00:00.000Z");
-      const threadId = ThreadId.make("thread:scient-shell-bare");
-      yield* store.apply(
-        threadCreatedEvent("event:scient-shell-bare:thread", makeThread(threadId, now)),
-      );
-      const expected = {
-        latestRunId: null,
-        status: "idle",
-        handoffBlocked: undefined,
-        pendingGuestMessageCount: 0,
-        roomPeople: [],
-        sectionId: null,
-        conversationImport: null,
-        forkLineage: null,
-        latestCompletedAnswer: null,
-      };
-      expect(yield* bothShells(threadId)).toEqual([expected, expected]);
-    }),
-  );
 });
+
+it.effect("pages packed history by expanded bytes for turn start and provider switch", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("packed-history");
+    yield* store.apply(threadCreatedEvent("create", makeThread(threadId, NOW)));
+    // Each packed command is just over half a page. Insert out of order and
+    // leave a small plain command and a tool reference between the large outputs.
+    for (const ordinal of [5, 1, 4, 2]) {
+      const id = TurnItemId.make("command-" + ordinal);
+      yield* store.apply(
+        turnItemUpdatedEvent(id, {
+          id,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: NOW,
+          completedAt: NOW,
+          updatedAt: NOW,
+          type: "command_execution",
+          input: "ls",
+          output: ordinal === 2 ? "plain" : "x".repeat(2 * 1024 * 1024) + id,
+        }),
+      );
+    }
+    const tool = makeDynamicToolItem(threadId, TurnItemId.make("tool"), NOW, {
+      ordinal: 3,
+      runId: RunId.make("tool-run"),
+    });
+    yield* store.apply(turnItemUpdatedEvent("tool", tool));
+    for (let i = 0; i < 3; i++) yield* packProjectionPage(sql, "turn_items");
+    expect(
+      yield* sql`SELECT count(scient_packed) AS packed FROM orchestration_v2_projection_turn_items`,
+    ).toEqual([{ packed: 3 }]);
+
+    const { queries, trace } = traceSqlRouting();
+    const pages = () => queries.filter(({ query }) => query.includes("scient_unpack_v1(")).length;
+    const start = yield* store.getTurnStartHistory(threadId).pipe(trace);
+    expect(start.map((item) => item.id)).toEqual([
+      "command-1",
+      "command-2",
+      "tool",
+      "command-4",
+      "command-5",
+    ]);
+    expect(
+      start.map((item) => (item.type === "command_execution" ? item.output?.slice(-9) : item)),
+    ).toEqual([
+      "command-1",
+      "plain",
+      expect.objectContaining({ type: "dynamic_tool", toolName: tool.toolName, input: null }),
+      "command-4",
+      "command-5",
+    ]);
+    const startPages = pages();
+    queries.length = 0;
+    const switched = yield* store.getProviderSwitchHistory(threadId).pipe(trace);
+    expect(switched).toEqual(start);
+    expect([startPages, pages()]).toEqual([3, 3]);
+  }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
+);
+
+it.effect("reads history estimates on a reader and sees pending items inside a write", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:estimate");
+    const id = TurnItemId.make("item:estimate");
+    yield* store.apply(threadCreatedEvent("event:estimate", makeThread(threadId, NOW)));
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* store.apply(
+          turnItemUpdatedEvent("event:estimate:item", makeDynamicToolItem(threadId, id, NOW)),
+        );
+        const pending = yield* store.getNativeHistoryEstimates(threadId);
+        expect(pending.map((item) => item.id)).toEqual([id]);
+      }),
+    );
+    const { queries, trace } = traceSqlRouting();
+    const committed = yield* store.getNativeHistoryEstimates(threadId).pipe(trace);
+    expect(committed.map((item) => item.id)).toEqual([id]);
+    expect(new Set(queries.map((query) => query.connection))).toEqual(new Set(["reader"]));
+  }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
+);

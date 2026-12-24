@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- revisions are files under Scient's compute state, hashed and moved with Node; the input hash cache compares file times with the wall clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -22,14 +22,12 @@ import type {
   ComputeResultRevision,
   ComputeResultScript,
   ComputeResultSummary,
-  NotebookRevisionSource,
   ComputeResultValue,
   ComputeResultsPublicationInput,
-} from "@t3tools/contracts";
-import {
-  ComputeResultRevision as ComputeResultRevisionSchema,
-  NotebookRevisionSource as NotebookRevisionSourceSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { NotebookRevisionSource } from "@t3tools/contracts/scientNotebook";
+import { ComputeResultRevision as ComputeResultRevisionSchema } from "@t3tools/contracts/scientComputeResults";
+import { NotebookRevisionSource as NotebookRevisionSourceSchema } from "@t3tools/contracts/scientNotebook";
 import {
   readResultValues,
   resultFreshnessIncomplete,

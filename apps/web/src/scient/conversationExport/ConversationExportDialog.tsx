@@ -1,8 +1,8 @@
 import type {
   ConversationExportFormat,
   ScientConversationExportPreparation,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";

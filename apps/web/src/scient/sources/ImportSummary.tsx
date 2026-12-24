@@ -1,4 +1,4 @@
-import type { ScientSourceImportOperation } from "@t3tools/contracts";
+import type { ScientSourceImportOperation } from "@t3tools/contracts/scientSources";
 import { LoaderCircle, X } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useState } from "react";

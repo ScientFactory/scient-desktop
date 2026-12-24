@@ -4,15 +4,14 @@ import { page } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  type EnvironmentSpeechModel,
-  type ProjectId,
-  type TranscriptionWord,
-  type SpeechPostProcessingOptions,
-  type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentSpeechModel,
+  SpeechPostProcessingOptions,
+  SpeechTranscriptionOptions,
+} from "@t3tools/contracts/speech";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -84,21 +83,30 @@ vi.mock("../state/clientHostEnvironment", async () => {
 });
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
-  useEnvironment: (environmentId: string | null) =>
-    environmentId && mocks.connected.has(environmentId)
-      ? {
-          environmentId,
-          serverConfig: {
-            environment: {
-              capabilities: {
-                voiceTranscription: mocks.voiceCapable.has(environmentId),
-                cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
-              },
-            },
-          },
-        }
-      : null,
 }));
+vi.mock("../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentPresentations: {
+      presentationAtom: (environmentId: string) =>
+        Atom.make(
+          mocks.connected.has(environmentId)
+            ? {
+                entry: { target: { label: environmentId } },
+                serverConfig: {
+                  environment: {
+                    capabilities: {
+                      voiceTranscription: mocks.voiceCapable.has(environmentId),
+                      cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
+                    },
+                  },
+                },
+              }
+            : null,
+        ),
+    },
+  };
+});
 vi.mock("../hooks/useSettings", () => ({
   updateClientSettings: vi.fn(),
   getClientSettings: () => ({ ...DEFAULT_CLIENT_SETTINGS, ...mocks.settings }),

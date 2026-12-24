@@ -1,4 +1,4 @@
-import { GOOGLE_SITE } from "@t3tools/contracts";
+import { GOOGLE_SITE } from "@t3tools/contracts/scient/accounts";
 import { isIdentityPage } from "@t3tools/shared/scientSignInPage";
 
 export interface CookieMetadata {

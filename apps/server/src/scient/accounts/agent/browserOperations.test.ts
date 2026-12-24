@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import type { CDPSession, Page } from "playwright-core";
 
-import { typeAccountValue, writeAccountCookie } from "./browserOperations.ts";
+import { clearAccountCookies, typeAccountValue, writeAccountCookie } from "./browserOperations.ts";
 
 /** A tab's jar over CDP: `jar` is what Network.getCookies answers; writes are recorded. */
 const cdpWith = (jar: Array<Record<string, unknown>>) => {
@@ -50,6 +50,30 @@ describe("writeAccountCookie", () => {
     const { cdp, writes } = cdpWith([{ ...slot, sameSite: "Strict" }]);
     expect(await writeAccountCookie(cdp, write)).toEqual({ outcome: "changed" });
     expect(writes).toEqual([]);
+  });
+});
+
+describe("clearAccountCookies", () => {
+  it("ends a session on any host of a Sign out target, and no other site's", async () => {
+    const jar = ["idp.example.edu", ".example.edu", "other.edu", "accounts.google.com"].map(
+      (domain) => ({ ...slot, domain }),
+    );
+    const deleted: string[] = [];
+    const cdp = {
+      send: async (method: string, input: { domain: string }) => {
+        // What the browser would send to https://example.edu/: never a sibling host's own cookie.
+        if (method === "Network.getCookies") return { cookies: [jar[1]] };
+        if (method === "Network.getAllCookies") return { cookies: jar };
+        deleted.push(input.domain);
+        return {};
+      },
+    } as unknown as CDPSession;
+    const urls = ["https://example.edu/"];
+    await clearAccountCookies(cdp, { urls });
+    expect(new Set(deleted)).toEqual(new Set([".example.edu"]));
+    // regression: the university's own sign-in host kept its session.
+    await clearAccountCookies(cdp, { urls, sites: ["example.edu"] });
+    expect(new Set(deleted)).toEqual(new Set([".example.edu", "idp.example.edu"]));
   });
 });
 

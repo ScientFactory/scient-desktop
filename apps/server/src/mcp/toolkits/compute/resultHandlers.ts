@@ -4,7 +4,7 @@ import type {
   ComputeResultsCompareInput,
   ComputeResultScript,
   ComputeResultSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import {
   formatResultFigureMarkdown,
   formatResultTableCaption,
@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
 import { agentScope, computeFailed } from "./agentComputeScope.ts";
+import { declaredInputs, projectFilePath } from "./agentProjectPath.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
 
@@ -94,10 +95,13 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
   readonly waitSeconds?: number | undefined;
 }) {
   const scope = yield* agentScope();
+  const scriptPath = yield* projectFilePath(scope, input.path);
+  const inputs =
+    input.inputs === undefined ? undefined : yield* declaredInputs(scope, input.inputs);
   const outcome = yield* scope.gateway
     .rerunResults({
       cwd: scope.cwd,
-      scriptPath: input.path,
+      scriptPath,
       threadId: scope.threadId,
       parameters:
         input.parameters === undefined
@@ -108,7 +112,7 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
                 JSON.stringify(value),
               ]),
             ),
-      inputs: input.inputs,
+      inputs,
     })
     .pipe(
       Effect.timeoutOption(Duration.seconds(input.waitSeconds ?? DEFAULT_WAIT_SECONDS)),

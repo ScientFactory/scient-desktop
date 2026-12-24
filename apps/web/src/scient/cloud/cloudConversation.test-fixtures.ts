@@ -1,10 +1,8 @@
 import {
   CONVERSATION_SNAPSHOT_FORMAT,
-  MessageId,
-  ThreadId,
-  TurnId,
   type ConversationSnapshotV1,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import { MessageId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
 import type { CloudConversation } from "@scientfactory/scient-cloud/api";
 
 const turn = TurnId.make("turn-1");

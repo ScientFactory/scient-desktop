@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Saved pages use the existing synchronous content fingerprint for idempotent keys.
+// oxlint-disable effecttsgo/node-builtin-import -- Saved pages use the existing synchronous content fingerprint for idempotent keys.
 import * as NodeCrypto from "node:crypto";
 
 import {

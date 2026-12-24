@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Qualification hashes inputs and writes review evidence.
+// oxlint-disable effecttsgo/node-builtin-import -- Qualification hashes inputs and writes review evidence.
 /**
  * Real-engine qualification. Runs only with SCIENT_DOCUMENT_LAB_SOFFICE naming the pinned
  * LibreOffice; never downloads. SCIENT_DOCUMENT_LAB_EVIDENCE_OUT keeps the PDFs, the edited
@@ -17,17 +17,26 @@ import * as Exit from "effect/Exit";
 
 import {
   DATED_ID,
-  HEBREW_WORD,
   REVIEW,
   SIGNED_RANGE,
   fixtureBytes,
   hiddenIdFixture,
+  HEBREW_WORD,
   rightAlignedFixture,
 } from "./docxJob.testkit.ts";
 import { runDocxTrackedReplacement, type DocxJobResult } from "./DocxTrackedReplacementJob.ts";
 import { OfficeRenderer, makeOfficeRenderer, probeOfficeVersion } from "./OfficeRenderer.ts";
 import { OFFICE_TOOLCHAIN, isPinnedOfficeVersion } from "./officeToolchainManifest.ts";
 import { readPdfLayout, type PdfLayout } from "./pdfLayout.ts";
+
+function lineRightEdge(layout: PdfLayout, page: number, text: string): number {
+  const items = layout.pages[page - 1]!;
+  const anchor = items.find((item) => item.str.includes(text));
+  if (anchor === undefined) throw new Error(`Could not locate "${text}" on page ${page}.`);
+  return Math.max(
+    ...items.filter((item) => Math.abs(item.y - anchor.y) < 1).map((item) => item.x + item.width),
+  );
+}
 
 const soffice = process.env.SCIENT_DOCUMENT_LAB_SOFFICE?.trim() || null;
 const evidenceDirectory = process.env.SCIENT_DOCUMENT_LAB_EVIDENCE_OUT?.trim() || null;
@@ -59,15 +68,6 @@ const pagesWith = (layout: PdfLayout, text: string) =>
   layout.pages.flatMap((items, index) =>
     items.some((item) => item.str.includes(text)) ? [index + 1] : [],
   );
-
-function lineRightEdge(layout: PdfLayout, page: number, text: string): number {
-  const items = layout.pages[page - 1]!;
-  const anchor = items.find((item) => item.str.includes(text));
-  if (anchor === undefined) throw new Error(`Could not locate "${text}" on page ${page}.`);
-  return Math.max(
-    ...items.filter((item) => Math.abs(item.y - anchor.y) < 1).map((item) => item.x + item.width),
-  );
-}
 
 const evidence: Record<string, unknown> = {
   platform: `${platform}-${HostProcess.Architecture.defaultValue()}`,

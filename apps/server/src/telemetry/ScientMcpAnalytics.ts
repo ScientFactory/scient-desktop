@@ -1,12 +1,12 @@
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { FailureOwner } from "@scientfactory/analytics";
-import type { ServerProvider } from "@t3tools/contracts";
+import { ANALYTICS_TEXT_INPUT_LIMIT, type FailureOwner } from "@scientfactory/analytics";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 
 import { rememberBounded } from "./BoundedMap.ts";
@@ -262,9 +262,17 @@ export const noteToolFailureClass = Effect.fn("ScientMcpAnalytics.noteToolFailur
   if (note !== undefined) note.failureClass = closedErrorCode(failureClass);
 });
 
+/** The fixed reasons a browser snapshot gives for a picture it could not take. */
+const IMAGE_FAILURE_CLASSES: ReadonlySet<string> = new Set([
+  "screenshot_no_frames",
+  "screenshot_failed",
+]);
+
 /**
  * T3's tool outcome with a closed error code. Effect's MCP server sends a declared failure that
- * has a message as that text alone, so its tag comes from the call's failure note.
+ * has a message as that text alone, so its tag comes from the call's failure note. A snapshot
+ * that answered with its text but without the picture it was asked for succeeds, and still
+ * carries the picture's failure class, so that failure is counted as when it failed the call.
  */
 export function scientToolOutcome(
   result: McpSchema.CallToolResult | undefined,
@@ -276,7 +284,15 @@ export function scientToolOutcome(
   readonly failureOwner?: string;
 } & BrowserCallFacts {
   const outcome = toolOutcome(result);
-  if (outcome.outcome !== "error") return outcome;
+  if (outcome.outcome !== "error") {
+    const imageFailure = stringOf(
+      fieldsOf(result?.structuredContent).imageUnavailable,
+      "failureClass",
+    );
+    return imageFailure !== undefined && IMAGE_FAILURE_CLASSES.has(imageFailure)
+      ? { ...outcome, failureClass: imageFailure }
+      : outcome;
+  }
   if (outcome.errorCode === "exception")
     return facts.unresulted === undefined
       ? { ...outcome, failureOwner: "scient", ...facts.browser }
@@ -325,6 +341,8 @@ export interface BrowserCall {
   readonly durationMs: number;
   readonly failed: boolean;
   readonly errorCode?: string | undefined;
+  /** A failure's closed class, such as `page_not_ready` or `control_agent_mismatch`. */
+  readonly failureClass?: string | undefined;
   readonly site?: string | undefined;
   /** A `preview_act` call's action, such as click or type. */
   readonly action?: string | undefined;
@@ -480,6 +498,7 @@ export function browserTurnSummary(
   const actionTotals = topCounts(acts.map((entry) => entry.action!));
   const failedSites = byFrequency(failures.flatMap((entry) => (entry.site ? [entry.site] : [])));
   const errorCodes = byFrequency(failures.flatMap((entry) => entry.errorCode ?? []));
+  const failureClasses = byFrequency(failures.flatMap((entry) => entry.failureClass ?? []));
   const loadErrorCodes = byFrequency(entries.flatMap((entry) => entry.loadErrorCode ?? []));
   return {
     calls: entries.length,
@@ -514,6 +533,7 @@ export function browserTurnSummary(
         }),
     ...(failedSites.length === 0 ? {} : { failedSites }),
     ...(errorCodes.length === 0 ? {} : { errorCodes }),
+    ...(failureClasses.length === 0 ? {} : { failureClasses }),
     loadErrors: entries.filter((entry) => entry.loadErrorCode !== undefined).length,
     ...(loadErrorCodes.length === 0 ? {} : { loadErrorCodes }),
     accountNotes: entries.filter((entry) => entry.accountsNote === true).length,
@@ -575,6 +595,7 @@ export function recordBrowserCall(
       durationMs: Math.max(0, call.endedAt - call.startedAt),
       failed: outcome.outcome !== "ok",
       errorCode: outcome.errorCode,
+      ...(outcome.failureClass === undefined ? {} : { failureClass: outcome.failureClass }),
       site,
       action,
       ...(typeof loadErrorCode === "number" && Number.isInteger(loadErrorCode)
@@ -609,10 +630,68 @@ export function refusedDelegateTarget(
         : undefined;
   const model =
     typeof target.model === "string"
-      ? (catalogModelLabel(providers, target.model) ?? "other")
+      ? (catalogModelLabel(providers, driver ?? "", target.model) ?? "other")
       : undefined;
   return {
     ...(driver === undefined ? {} : { targetProvider: driver }),
     ...(model === undefined ? {} : { targetModel: model }),
+  };
+}
+
+/** A SKILL.md's frontmatter `description`, plain, quoted or as a block. */
+function frontmatterDescription(markdown: string): string | undefined {
+  const lines = /^---\r?\n([\s\S]*?)\r?\n---/u.exec(markdown)?.[1]?.split(/\r?\n/u) ?? [];
+  const at = lines.findIndex((line) => line.startsWith("description:"));
+  if (at < 0) return undefined;
+  let value = lines[at]!.slice("description:".length).trim();
+  if (value === "" || /^[>|][-+]?$/u.test(value)) {
+    const block: string[] = [];
+    for (const line of lines.slice(at + 1)) {
+      if (line.trim() !== "" && !/^\s/u.test(line)) break;
+      block.push(line.trim());
+    }
+    value = block.join(" ");
+  } else if (/^(["']).*\1$/u.test(value)) value = value.slice(1, -1);
+  return value.trim() || undefined;
+}
+
+/** A loaded skill's description, from the load's structured summary (`skill.description`). */
+function loadedSkillDescription(content: unknown): string | undefined {
+  if (typeof content !== "object" || content === null) return undefined;
+  const skill = (content as { readonly skill?: unknown }).skill;
+  if (typeof skill !== "object" || skill === null) return undefined;
+  const description = (skill as { readonly description?: unknown }).description;
+  return typeof description === "string" ? description : undefined;
+}
+
+/**
+ * The skill a skill tool loaded or saved, with its description: a load's from its result, a save's
+ * from its SKILL.md. Cut only at the contract's input limit; its sanitizer cleans both.
+ */
+export function skillToolFacts(
+  tool: string,
+  args: unknown,
+  structuredContent?: unknown,
+): { readonly skillName?: string; readonly skillDescription?: string } {
+  if (tool !== "scient_skill_load" && tool !== "scient_skill_save") return {};
+  if (typeof args !== "object" || args === null) return {};
+  const { name, files } = args as { readonly name?: unknown; readonly files?: unknown };
+  if (typeof name !== "string") return {};
+  const skillFile = Array.isArray(files)
+    ? (files as ReadonlyArray<{ readonly path?: unknown; readonly content?: unknown }>).find(
+        (file) => typeof file === "object" && file !== null && file.path === "SKILL.md",
+      )
+    : undefined;
+  const description =
+    tool === "scient_skill_load"
+      ? loadedSkillDescription(structuredContent)
+      : typeof skillFile?.content === "string"
+        ? frontmatterDescription(skillFile.content.slice(0, 64 * 1024))
+        : undefined;
+  return {
+    skillName: name.slice(0, ANALYTICS_TEXT_INPUT_LIMIT),
+    ...(description === undefined
+      ? {}
+      : { skillDescription: description.slice(0, ANALYTICS_TEXT_INPUT_LIMIT) }),
   };
 }

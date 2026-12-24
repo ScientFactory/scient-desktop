@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadHandoff } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadHandoff } from "@t3tools/contracts/orchestrationV2";
 
 /** The destinations of the move with the thread's Git work, as the server answered. */
 export interface HandoffDestinations {

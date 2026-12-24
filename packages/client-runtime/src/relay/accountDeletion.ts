@@ -9,7 +9,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import * as ManagedRelay from "./managedRelay.ts";
 import { managedRelaySessionAtom } from "./managedRelayState.ts";

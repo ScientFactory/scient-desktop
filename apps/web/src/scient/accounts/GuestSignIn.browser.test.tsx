@@ -1,5 +1,6 @@
 import "~/index.css";
-import { PreviewTabId, ThreadId } from "@t3tools/contracts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { StrictMode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

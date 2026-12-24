@@ -1,8 +1,9 @@
 import { mSource } from "gt-react";
 import { EditorState, NodeSelection, type Selection, type Transaction } from "prosemirror-state";
-import { DecorationSet, type EditorView, type NodeView } from "prosemirror-view";
+import { type EditorView, type NodeView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { buildScientMarkdownPlugins } from "../prosemirror/plugins";
 import { scientMarkdownSchema } from "../prosemirror/schema";
 import {
   createScientCodeBlockNodeView,
@@ -48,6 +49,8 @@ describe("persistent nested code editor", () => {
         focus: vi.fn(),
         focusAt: vi.fn(),
         caretAtEdge: vi.fn(() => false),
+        selection: vi.fn(() => ({ code: "", anchor: 0, head: 0 })),
+        select: vi.fn(),
         refreshAppearance: vi.fn(),
         replaceExternalCode: vi.fn(),
         setEditable: vi.fn(),
@@ -67,6 +70,7 @@ describe("persistent nested code editor", () => {
     input: {
       readonly editable?: boolean;
       readonly params?: string;
+      readonly plugins?: EditorState["plugins"];
       readonly registerCodeEditor?: ScientMarkdownCodeEditorRegistrar;
       readonly registerExternalPresentation?: ScientMarkdownExternalPresentationRegistrar;
       readonly resolveTheme?: ScientMarkdownThemeResolver;
@@ -77,7 +81,7 @@ describe("persistent nested code editor", () => {
       scientMarkdownSchema.text("code"),
     );
     const doc = scientMarkdownSchema.topNodeType.create(null, [node]);
-    let state = EditorState.create({ doc });
+    let state = EditorState.create({ doc, ...(input.plugins ? { plugins: input.plugins } : {}) });
     let nodeView: NodeView | undefined;
     const selectsBlock = (selection: Selection) =>
       selection instanceof NodeSelection && selection.from === 0;
@@ -86,6 +90,8 @@ describe("persistent nested code editor", () => {
       focus: vi.fn(),
       focusAt: vi.fn(),
       caretAtEdge: vi.fn(() => false),
+      selection: vi.fn(() => ({ code: "", anchor: 0, head: 0 })),
+      select: vi.fn(),
       get state() {
         return state;
       },
@@ -112,30 +118,27 @@ describe("persistent nested code editor", () => {
     return { nodeView, state: () => state, view };
   }
 
-  it("updates code and language without replacing the persistent editor", async () => {
+  it("sends the code editor's undo and redo to the document's shared history", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
+    const history = {
+      undo: vi.fn(() => true),
+      redo: vi.fn(() => true),
+      canUndo: () => true,
+      canRedo: () => true,
+      subscribe: () => () => undefined,
+    };
 
-    const { nodeView } = fixture(_fixture, { params: "javascript" });
-    const editor = mocks.create.mock.results[0]!.value;
-    const editorHost = (nodeView.dom as HTMLElement).querySelector<HTMLElement>(
-      ".scient-markdown-code-editor",
-    )!;
-    const editorContent = editorHost.querySelector(".cm-content");
-    const updatedNode = scientMarkdownSchema.nodes.code_block!.create(
-      { params: "typescript strict" },
-      scientMarkdownSchema.text("const ready: boolean = true;"),
-    );
-
-    expect(nodeView.update?.(updatedNode, [], DecorationSet.empty)).toBe(true);
-
-    expect(editor.replaceExternalCode).toHaveBeenLastCalledWith(
-      "const ready: boolean = true;",
-      "typescript",
-    );
-    expect(mocks.create).toHaveBeenCalledOnce();
-    expect(editorHost.querySelector(".cm-content")).toBe(editorContent);
+    const { nodeView } = fixture(_fixture, {
+      params: "javascript",
+      plugins: [...buildScientMarkdownPlugins({ history })],
+    });
+    const commands = mocks.create.mock.calls[0]![0].historyCommands!;
+    commands.undo();
+    commands.redo();
+    expect(history.undo).toHaveBeenCalledOnce();
+    expect(history.redo).toHaveBeenCalledOnce();
     nodeView.destroy?.();
   });
 });

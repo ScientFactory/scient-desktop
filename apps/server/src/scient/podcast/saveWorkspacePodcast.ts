@@ -1,4 +1,4 @@
-import { ProjectWriteFileError } from "@t3tools/contracts";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 import type { WorkspaceFileSystem } from "../../workspace/WorkspaceFileSystem.ts";
 import { workspaceEntryDisposition } from "../workspace/WorkspaceEntryPolicy.ts";

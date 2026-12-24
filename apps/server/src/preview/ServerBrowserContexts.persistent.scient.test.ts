@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real disposable host state and Chromium profiles.
+// oxlint-disable effecttsgo/node-builtin-import -- Real disposable host state and Chromium profiles.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

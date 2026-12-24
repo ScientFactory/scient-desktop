@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The locked updater qualifier runs with synthetic state in a child process.
+// oxlint-disable effecttsgo/node-builtin-import -- The locked updater qualifier runs with synthetic state in a child process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";

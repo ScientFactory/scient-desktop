@@ -5,7 +5,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type ReactElement,
   type ReactNode,
 } from "react";
 
@@ -33,6 +32,20 @@ export interface ShelfPlace {
 
 const ShelfPlaceContext = createContext<ShelfPlace | null>(null);
 const ShelfHiddenContext = createContext(false);
+const ShelfParkedContext = createContext(false);
+
+/**
+ * Marks the shelves inside as parked: their panel stays mounted but unseen, as the right panel
+ * keeps a file panel behind another tab. A parked shelf shows nothing: its view hides under the
+ * same policy as a view left for another file, and anything else it would show unmounts.
+ */
+export function ShelfParked(props: { readonly parked: boolean; readonly children: ReactNode }) {
+  return <ShelfParkedContext value={props.parked}>{props.children}</ShelfParkedContext>;
+}
+
+export function useShelfParked() {
+  return use(ShelfParkedContext);
+}
 
 /** The shelf place of the view rendering this, if a shelf holds it. */
 export function useShelfPlace() {
@@ -44,8 +57,13 @@ export function useShelfHidden() {
   return use(ShelfHiddenContext);
 }
 
+interface ShelfItemProps {
+  readonly shelfKey: string;
+  readonly children: ReactNode;
+}
+
 /** A view the shelf may keep, named by its file. Only ScientDocumentShelf renders it. */
-export function ShelfItem(props: { readonly shelfKey: string; readonly children: ReactNode }) {
+export function ShelfItem(props: ShelfItemProps) {
   return props.children;
 }
 
@@ -87,14 +105,26 @@ function canvasBytes(element: Element | null) {
  * when another child replaces it, it stays hidden there while its reader keeps it.
  */
 export function ScientDocumentShelf(props: {
+  readonly scope?: string;
   readonly className?: string;
   readonly inert?: boolean | undefined;
   readonly children: ReactNode;
 }) {
+  const parked = useShelfParked();
   const current =
-    isValidElement(props.children) && props.children.type === ShelfItem
-      ? (props.children as ReactElement<{ shelfKey: string; children: ReactNode }>).props
+    isValidElement<ShelfItemProps>(props.children) && props.children.type === ShelfItem
+      ? props.children.props
       : null;
+  return (
+    <div className={cn("relative", props.className)} inert={props.inert}>
+      {current || parked ? null : props.children}
+      {/* Threads sharing a workspace can reuse the editor, but each has its own readers. */}
+      <ShelfViews key={props.scope} current={parked ? null : current} />
+    </div>
+  );
+}
+
+function ShelfViews({ current }: { readonly current: ShelfItemProps | null }) {
   const currentKey = current?.shelfKey ?? null;
   // In the order first shown, never reordered: moving a view's element would lose its scroll.
   const [items, setItems] = useState<readonly Item[]>([]);
@@ -129,30 +159,25 @@ export function ScientDocumentShelf(props: {
     if (!kept) drop(previous);
   }, [currentKey, items]);
 
-  return (
-    <div className={cn("relative", props.className)} inert={props.inert}>
-      {current ? null : props.children}
-      {items.map((item) => {
-        const hidden = item.key !== currentKey;
-        return (
-          <div
-            key={item.key}
-            ref={(element) => {
-              item.place.element = element;
-            }}
-            className="absolute inset-0 flex min-h-0 flex-col"
-            style={hidden ? { visibility: "hidden" } : undefined}
-            inert={hidden || undefined}
-            aria-hidden={hidden || undefined}
-          >
-            <ShelfPlaceContext value={item.place}>
-              <ShelfHiddenContext value={hidden}>{item.view}</ShelfHiddenContext>
-            </ShelfPlaceContext>
-          </div>
-        );
-      })}
-    </div>
-  );
+  return items.map((item) => {
+    const hidden = item.key !== currentKey;
+    return (
+      <div
+        key={item.key}
+        ref={(element) => {
+          item.place.element = element;
+        }}
+        className="absolute inset-0 flex min-h-0 flex-col"
+        style={hidden ? { visibility: "hidden" } : undefined}
+        inert={hidden || undefined}
+        aria-hidden={hidden || undefined}
+      >
+        <ShelfPlaceContext value={item.place}>
+          <ShelfHiddenContext value={hidden}>{item.view}</ShelfHiddenContext>
+        </ShelfPlaceContext>
+      </div>
+    );
+  });
 }
 
 /**

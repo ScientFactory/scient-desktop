@@ -1,4 +1,5 @@
-import { SourceControlProviderKind, type ThreadPullRequestLink } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { describe, expect, it } from "vite-plus/test";
 
 import { linkedPullRequestSnapshotStatus } from "./ThreadStatusIndicators";

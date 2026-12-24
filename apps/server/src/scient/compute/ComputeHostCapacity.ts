@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- admission is budgeted for the execution host.
 import * as NodeOS from "node:os";
 import { ComputeOperationError } from "@scientfactory/compute";
 import * as Context from "effect/Context";

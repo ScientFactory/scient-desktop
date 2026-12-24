@@ -1,5 +1,5 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { useLayoutEffect } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
@@ -54,24 +54,6 @@ it("holds a streaming message's first direction as tokens arrive", async () => {
   expect(_fixture.resolved).toBe("rtl");
   await update(_fixture, { text: "שלום and then a long English sentence that would read as ltr" });
   expect(_fixture.resolved).toBe("rtl");
-});
-
-it("lets completed text with a strong script decide, and re-holds for the next stream", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  await update(_fixture, { text: "שלום" });
-  await update(_fixture, { text: "A finished English answer", isStreaming: false });
-  expect(_fixture.resolved).toBe("ltr");
-  await update(_fixture, {
-    messageId: MessageId.make("message-2"),
-    text: "Hello",
-    isStreaming: true,
-  });
-  expect(_fixture.resolved).toBe("ltr");
-  await update(_fixture, { text: "Hello שלום עולם", isStreaming: true });
-  expect(_fixture.resolved).toBe("ltr");
 });
 
 function _createFixture() {

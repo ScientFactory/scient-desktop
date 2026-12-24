@@ -133,7 +133,7 @@ Agents never see a hidden value: Scient types it, sends it or writes it to a pri
 | `scient_account_sign_in`         | Sign in through the browser, codes included.                    |
 | `scient_account_credentials`     | Write private credential files for readable accounts.           |
 | `scient_account_request`         | Make an HTTPS request with a hidden key.                        |
-| `scient_account_find_profile`    | Check which profiles can open a page, optionally by ID.         |
+| `scient_account_find_profile`    | Check which profile and Google account can open pages.          |
 | `scient_account_browser_session` | Give scripts a site's browser session.                          |
 | `scient_account_add`             | Ask you for a key, password or 2FA key, or to sign in.          |
 | `scient_account_check`           | Check an account without changing it.                           |
@@ -170,7 +170,7 @@ that browser until it's back on. A computer managed by your organisation may blo
 everything. On first start Scient fills Main once and opens new tabs in it; **Use for new tabs**
 changes it. Copies show **Copied** until seen
 working, and only fill a site Main has nothing for or was signed out of. **Sign out** in Main is
-remembered. Your university signs in in Main. Signing in through Google, your university or another
+remembered. Your university signs in in Main by default. Signing in through Google, your university or another
 sign-in service adds that site to the profile, with Undo.
 
 Only a profile agents may use in every project gives Main its sign-ins. Turn a profile **Off** or
@@ -194,6 +194,10 @@ the profile for new tabs. The profile menu says why. If an agent reaches a
 sign-in page, Scient can use a matching saved login. On a new Scient tab
 without a chosen account or profile, it can also try up to eight other
 Allowed profiles. When you choose a profile, the agent stays there.
+On Google pages it tries each profile's Google accounts by address, not by
+account number, and tells the agent which account opened the page. If only you
+can get past a sign-in or "Verify it's you", Scient shows the tab in the browser
+panel and the agent waits for you to finish there.
 
 To check a page in specific profiles, ask the agent to try them in order, for example
 “Check the journal in University, then Lab. Leave my other profiles alone.” The agent can
@@ -271,7 +275,8 @@ with the saved password, or you may need to sign in there once.
 
 You stay signed in across restarts and updates, on this computer and on remote ones. The server
 looks at one sign-in every ten minutes, each about once a day, in its own profile, and signs back in
-with the saved password and 2FA key when it finds you signed out. It runs with no window open,
+with the saved password and 2FA key when it finds you signed out. A university whose session has
+ended is moved ahead when Scient can sign in there by itself. It runs with no window open,
 never makes a burst of visits, never signs back in where you used **Sign out**, and stops at the
 first lockout, rate-limit or CAPTCHA page. A login saved in several profiles is paused in all of
 them when a sign-in in one fails, until that clears. It ticks "Remember me" beside saved sign-ins, so codes
@@ -378,9 +383,9 @@ A CAPTCHA or passkey needs the desktop. A page that stays blank says **Page didn
 
 ### Verification codes
 
-Open **Verification codes** to see logins with an authenticator saved in Scient. Choose **Show**
-to see the current code and how long it lasts, or **Copy** to paste it yourself. The code hides
-when it expires or you leave the window. For HUJI, this shows the rotating digits only.
+Open **Verification codes** to see each current code and how long it lasts. The codes refresh
+automatically and stay visible when you switch windows. Choose **Copy** to paste a code yourself.
+For HUJI, only the rotating digits appear. Close the dialog when you're done.
 
 ### Codes from messages and mail
 
@@ -573,16 +578,36 @@ through OpenAthens and takes your university's name. An article you open at a jo
 may reload once through your university. Being on campus never counts as signed in, and scripts can't
 take your university sign-in's session.
 
+**University access** chooses where Scient opens journal articles through the university.
+Choose it before selecting a university or change it later in **Accounts & secrets → Edit**.
+New connections include Main and a single browser profile whose imported email matches the
+university login. **Selected profiles** lets you choose additional profiles. **All browser profiles**
+includes future profiles and excludes private browsing. Existing connections keep their sign-in
+profile until you change the setting. A university that allows only one session stays in that profile.
+
+If the university's session has ended when you open an article and its status says **Ready**, Scient
+signs back in first, in the background, then reloads the article through the university. If that takes more
+than a minute, or you've moved on, the page stays as it is and the next article uses the new session.
+If you're already signing in there yourself, Scient waits for that instead. A journal it brought you
+into in the last six hours isn't reloaded again: it usually still knows you.
+A university turned **Off** for agents isn't signed in to this way.
+
+Each profile signs in separately when you open an article. Scient can use an existing session or
+try a saved password when automatic renewal is on. You may still need to finish a university
+challenge. Changing the selection leaves existing sessions and password autofill alone.
+**Get PDF** and permitted agents keep using the connection's sign-in profile.
+
 Opening the crest shows the last known status immediately. Scient checks quietly in the background.
 The menu lists each university once, however many ways in it has: an old library link and
 its directory entry are one university with two routes, and a student and a staff username are two
 memberships of it. Each line says where the university stands, from the computer that runs it, on
 every window: **Signing in…** while a sign-in runs, then how it ended (signed in, needs you,
 cancelled, failed or timed out), and **Couldn't check** when a quick look couldn't tell. A
-university whose session has ended says **Ready** while Scient can sign you in again by itself the
-moment a paper needs it. This requires **Renew sign-ins automatically**, a saved password or a
+university whose session has ended says **Ready · Signs in when needed** while Scient can sign you
+in again by itself, the moment a paper or an article you open needs it. You don't need to do anything;
+**Sign in now** in the menu signs in at once. This requires **Renew sign-ins automatically**, a saved password or a
 tested HUJI PIN and code, and no pause on sign-in. Any extra step must be one Scient can complete
-with a saved 2FA key. The session state appears beside **Ready**. If you need to help, the menu
+with a saved 2FA key. If the last sign-in failed, **Ready** says so. If you need to help, the menu
 says **Sign in needed**.
 
 When you connect from the Library, Scient shows **Signing in…** while it checks the session. The browser
@@ -658,7 +683,7 @@ asking you to sign in affects that paper. You stay connected to your university.
 When Google closes the connection during sign-in, the tab offers the Chrome window, and the sign-in continues once you're back.
 
 **Sign out** in the menu, or on the university's row in **Settings → Accounts & secrets**, signs
-you out of the university's own sites in each browser profile it lives in, and out of OpenAthens
+you out of the university's own sites in the sign-in profile and currently enabled profiles, and out of OpenAthens
 where it signs in through OpenAthens, never out of Google or Microsoft. A library link on a
 vendor's site signs out of that address alone, never the vendor's other sites. A sign-in already
 under way finishes first, and a paper waiting to go through the university doesn't. Until every

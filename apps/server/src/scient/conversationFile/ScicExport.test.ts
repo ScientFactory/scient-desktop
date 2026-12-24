@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the test reads produced packages from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- the test reads produced packages from disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6,13 +6,13 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachment,
   SCIC_MEDIA_TYPE,
-  ThreadId,
   type ConversationImportId,
-  type ScientConversationExportRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientConversationExportRequest } from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";

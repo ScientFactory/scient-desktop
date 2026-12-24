@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node's VT parser strips terminal controls.
 import * as NodeUtil from "node:util";
 
 import { notebookStreamText } from "@t3tools/shared/notebookOutput";
@@ -506,7 +505,7 @@ function blocksOf<Figure>(
   const flush = () => {
     if (stream === null) return;
     // Join first: a redraw, escape sequence or CRLF can be split across chunks.
-    const text = notebookStreamText(stream.raw, clean).replace(/\n+$/u, "");
+    const text = notebookStreamText(stream.raw).replace(/\n+$/u, "");
     if (text.trim() !== "")
       blocks.push({ text: stream.channel === "stderr" ? `[stderr]\n${text}` : text });
     stream = null;

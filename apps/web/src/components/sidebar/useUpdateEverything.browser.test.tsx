@@ -1,14 +1,14 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { useLayoutEffect } from "react";
 
-import {
-  EnvironmentId,
-  type AuthSessionState,
-  type ServerSelfUpdateCapability,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
+import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { ServerUpdateOutcome, ServerUpdateTarget } from "../ServerUpdateAction";
@@ -34,7 +34,18 @@ const testState = vi.hoisted(() => ({
   sessions: new Map<string, Atom.Writable<AsyncResult.AsyncResult<AuthSessionState, never>>>(),
   updateStateAtom: undefined as Atom.Atom<{ status: "idle" }> | undefined,
   availability: undefined as AsyncResult.AsyncResult<boolean, string> | undefined,
-  updateProviders: vi.fn<() => Promise<ReadonlyArray<never>>>(),
+  // Machines with provider updates; each server waits only for its own machine's providers.
+  providerMachines: [] as Array<{
+    environmentId: EnvironmentId;
+    label: string;
+    candidates: ReadonlyArray<{ driver: never }>;
+  }>,
+  updateProviders:
+    vi.fn<
+      (options?: {
+        readonly onMachineFinished?: (environmentId: EnvironmentId, runs: readonly never[]) => void;
+      }) => Promise<ReadonlyArray<never>>
+    >(),
   setRun: vi.fn<(typeof import("./updateEverythingRun"))["setUpdateEverythingRun"]>(),
   settleMachine:
     vi.fn<
@@ -112,7 +123,10 @@ vi.mock("~/state/threads", () => ({
 vi.mock("~/hooks/useSettings", () => ({ useEnvironmentSettings: () => false }));
 vi.mock("~/hooks/useCopyToClipboard", () => ({ useCopyToClipboard: () => ({}) }));
 vi.mock("../ProviderUpdatesAction", () => ({
-  useProviderUpdates: () => ({ machines: [], updateAll: testState.updateProviders }),
+  useProviderUpdates: () => ({
+    machines: testState.providerMachines,
+    updateAll: testState.updateProviders,
+  }),
 }));
 vi.mock("~/scient/desktopUpdate/serverReleaseAvailability", async (importOriginal) => {
   const original =
@@ -256,6 +270,7 @@ async function _setupFixture0(_fixture: _Fixture) {
   );
   testState.updateStateAtom = Atom.make({ status: "idle" as const });
   testState.availability = AsyncResult.success(true);
+  testState.providerMachines = [];
   testState.updateProviders.mockReset().mockResolvedValue([]);
   // SCIENT-FORK:START — managed runtimes are part of the pass.
   managedState.targets = [];
@@ -278,14 +293,24 @@ async function _cleanupFixture1(_fixture: _Fixture) {
   _fixture.root0 = undefined;
 }
 
+/** Starts a pass whose provider step on both servers' machines holds until `finish`. */
 async function holdPass(_fixture: _Fixture) {
+  testState.providerMachines = testState.environments.slice(0, 2).map((machine) => ({
+    environmentId: machine.environmentId,
+    label: machine.label,
+    candidates: [{ driver: "codex" as never }],
+  }));
   let finishProviders = () => {};
-  testState.updateProviders.mockImplementationOnce(
-    () =>
-      new Promise<ReadonlyArray<never>>((resolve) => {
-        finishProviders = () => resolve([]);
-      }),
-  );
+  testState.updateProviders.mockImplementationOnce((options) => {
+    const { promise, resolve } = Promise.withResolvers<ReadonlyArray<never>>();
+    finishProviders = () => {
+      for (const machine of testState.providerMachines) {
+        options?.onMachineFinished?.(machine.environmentId, []);
+      }
+      resolve([]);
+    };
+    return promise;
+  });
   await act(async () => {
     _fixture.root0 = _fixture.stack.use(
       await _fixtureRender(null, { container: document.createElement("div"), router: false }),
@@ -508,7 +533,7 @@ it.each(["availability", "mechanism"] as const)(
       change === "mechanism" ? { ...service, selfUpdate: "desktop-managed" as const } : service;
     run.setUpdateEverythingRun(() => ({
       localVersion: null,
-      phase: "servers",
+      phase: "updating",
       restartAt: null,
       machines: [failedRunMachine(savedService), failedRunMachine(desktop)],
     }));
@@ -648,10 +673,10 @@ describe("a server withdrawn when its step starts", () => {
 
 // SCIENT-FORK:START — managed runtimes are part of the pass; SSH package remotes follow this app.
 describe("Scient-managed runtimes and self-updating remotes", () => {
-  const lab = EnvironmentId.make("lab");
+  // A managed runtime on the service's machine; the desktop's machine has none.
   const managedTarget = {
-    environmentId: lab,
-    environmentLabel: "lab",
+    environmentId: EnvironmentId.make("service"),
+    environmentLabel: "service",
     instanceId: "codex" as never,
     driver: "codex" as never,
     availableVersion: "0.157.1",
@@ -663,7 +688,7 @@ describe("Scient-managed runtimes and self-updating remotes", () => {
     return { target: managedTarget, operationId: "op-1", observed: true, outcome, waitingMessage };
   }
 
-  it("updates managed runtimes before servers and hands off a staged one", async () => {
+  it("updates a machine's managed runtimes before its server and hands off a staged one", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
     await _setupFixture0(_fixture);
@@ -687,60 +712,22 @@ describe("Scient-managed runtimes and self-updating remotes", () => {
       run = _fixture.current!.run({});
     });
     expect(managedState.update).toHaveBeenCalledWith([managedTarget], { inPass: true });
-    expect(testState.updateServer).not.toHaveBeenCalled();
+    // The service waits for its runtime; the desktop's machine has nothing to wait for.
+    expect(testState.updateServer.mock.calls.map(([request]) => request.environmentId)).toEqual([
+      "desktop",
+    ]);
     await act(async () => {
       finishManaged([managedRun({ status: "pending" }, "Waiting for 1 running turn.")]);
       await run;
     });
-    expect(testState.updateServer).toHaveBeenCalledTimes(2);
+    expect(testState.updateServer.mock.calls.map(([request]) => request.environmentId)).toEqual([
+      "desktop",
+      "service",
+    ]);
     expect(testState.showResult).toHaveBeenCalledWith(
       expect.objectContaining({ updatedProviders: 0, failures: [] }),
       expect.any(Function),
     );
-  });
-
-  it("does not list an SSH package remote as needing a manual update", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    const manual = (id: string, tag: string): TestEnvironment => {
-      const base = environment(id, "boot-service");
-      const { serverSelfUpdate: _omitted, ...capabilities } =
-        base.serverConfig.environment.capabilities;
-      return {
-        ...base,
-        entry: {
-          enabled: true,
-          target: { _tag: tag, connectionId: id },
-        } as TestEnvironment["entry"],
-        serverConfig: {
-          ...base.serverConfig,
-          environment: { ...base.serverConfig.environment, capabilities },
-        },
-      };
-    };
-    testState.environments = [
-      manual("ssh", "SshConnectionTarget"),
-      manual("bearer", "BearerConnectionTarget"),
-    ];
-    testState.sessions.set(
-      "bearer",
-      Atom.make<AsyncResult.AsyncResult<AuthSessionState, never>>(AsyncResult.success(session)),
-    );
-    testState.sessions.set(
-      "ssh",
-      Atom.make<AsyncResult.AsyncResult<AuthSessionState, never>>(AsyncResult.success(session)),
-    );
-    await act(async () => {
-      _fixture.root0 = _fixture.stack.use(
-        await _fixtureRender(null, { container: document.createElement("div"), router: false }),
-      );
-      await _fixture.root0.rerender(<Probe _fixture={_fixture} />);
-    });
-    expect(_fixture.current!.rows.filter((row) => row.skipped !== null)).toMatchObject([
-      { environmentId: "bearer", label: "bearer", skipped: "needs a manual update" },
-    ]);
   });
 });
 // SCIENT-FORK:END

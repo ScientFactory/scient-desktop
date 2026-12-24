@@ -1,4 +1,5 @@
-import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,25 @@ vi.mock(import("../../state/environments"), async (importOriginal) => ({
   useEnvironment: ((environmentId: string | null) =>
     environmentId === environment.environmentId ? environment : null) as never,
 }));
+vi.mock(import("../../state/presentation"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  const envPresentation = Atom.make({
+    entry: { target: { label: environment.environmentId } },
+    serverConfig: environment.serverConfig,
+  });
+  const emptyPresentation = Atom.make(null);
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationAtom: ((environmentId: string) =>
+        environmentId === environment.environmentId
+          ? envPresentation
+          : emptyPresentation) as typeof actual.environmentPresentations.presentationAtom,
+    },
+  };
+});
 vi.mock(import("../../speech/runEnvironmentSpeech"), () => ({
   runEnvironmentSpeech: Effect.runPromise as never,
 }));

@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
 import { part, plural, useGT } from "gt-react";
-import { WorkspaceEntryChangeError } from "@t3tools/contracts";
+import { WorkspaceEntryChangeError } from "@t3tools/contracts/scient/workspaceEntryChanges";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { pairPodcastFiles, type PodcastFilePair } from "@t3tools/shared/podcastFiles";

@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The transaction preserves historic deterministic repair event IDs.
+// oxlint-disable effecttsgo/node-builtin-import -- The transaction preserves historic deterministic repair event IDs.
 /** Legacy V1 history repairs, rechecked inside the native event write transaction. */
-import { EventId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import { EventId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

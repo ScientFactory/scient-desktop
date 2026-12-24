@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { ProviderStoreEntry, ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
+import type { ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 

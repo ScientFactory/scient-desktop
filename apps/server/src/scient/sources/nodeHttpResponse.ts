@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Node HTTP response completion and byte limits belong at the transport boundary.
-// @effect-diagnostics globalTimers:off -- Promise-based HTTP boundaries abort native requests at their deadline.
+// oxlint-disable effecttsgo/node-builtin-import -- Node HTTP response completion and byte limits belong at the transport boundary.
+// oxlint-disable effecttsgo/global-timers -- Promise-based HTTP boundaries abort native requests at their deadline.
 import type * as NodeHttp from "node:http";
 import * as NodeTimers from "node:timers";
 

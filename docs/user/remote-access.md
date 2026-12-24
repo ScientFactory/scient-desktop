@@ -110,6 +110,24 @@ Cloudflare decrypts tunnel traffic at its edge before passing it on, as with
 any site behind Cloudflare. A computer that stays offline for a while loses its
 tunnel and gets a new one, at the same address, when it comes back.
 
+### Direct connections on your own network
+
+While Scient Connect is on, the computer also accepts connections on its local network
+and Tailscale addresses, so the desktop and mobile apps connect directly when they are on the
+same network and go through Scient Connect otherwise. There is nothing to set up. On Windows,
+allow Scient when Windows Firewall asks. Browsers at `app.scientfactory.com` cannot use these
+plain HTTP addresses: they go through Scient Connect, or a Tailscale HTTPS address if you turned
+one on.
+
+Every connection still has to sign in, and only private addresses are answered. Direct
+connections use plain HTTP, though: a sign-in copied from one is useless to anyone else, but
+someone who can watch the network could read what is sent. On a network you do not trust, turn
+**Scient Connect** off in **Sharing & access**. In the desktop app that is the only way to stop
+direct connections: turning off **Network access** does not, and the app ignores `T3CODE_HOST`. For
+a server you run yourself, `T3CODE_HOST=127.0.0.1` stops them and keeps Scient Connect; a
+[background service](./background-service.md#configure-the-service-environment) reads it from
+`service.env`.
+
 Each account can link a limited number of computers at once. **Settings →
 Sharing & access** shows how many are in use, and says so when a new computer
 doesn't fit. To free a place, select **Manage tunnels**, then **Deregister** a
@@ -128,9 +146,42 @@ Connect and the service together, on macOS, Windows and Linux.
 
 - **Other devices**: Sign in to the same Scient Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
 
+### Add a machine without signing in on it
+
+On the machine you want to add, run this command with a verified email address
+on your Scient Connect account. Check the address carefully: whoever owns it can
+approve the request and control this machine.
+
+```sh
+scient connect --for you@example.com
+```
+
+Save the code the command prints. You can close the terminal. In the Scient
+desktop app, click the Scient Connect notification to review the request. Select
+**Add machine** only if the code matches the one you saved. The background
+service then connects the machine.
+
+Closing the notification, selecting **Not now**, or rejecting a request silences
+join requests for this account on that desktop for 24 hours. To turn them off,
+go to **Settings → General → Notifications → Scient Connect join requests**.
+Pending requests are also listed under your account menu → **Scient Connect** on
+any signed-in device. A request lasts up to 7 days and can expire sooner if the
+list fills up; if it disappears before you approve it, run the command again and
+compare the new code.
+
+Run `scient connect request status` to check progress or
+`scient connect request cancel` to withdraw the request.
+
 ### Name your environments
 
 Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
+
+### Review connected devices
+
+With several environments connected, open **Settings → Sharing & access → Clients**.
+Each device appears once. Open it to see when it last connected to each
+environment. Revoking it applies to the connected environments you can manage.
+Check the result for any environment that still needs attention.
 
 ### Approve new devices
 
@@ -204,15 +255,13 @@ A pairing link for a saved machine is refused when it comes from an address
 that machine does not have yet; add that address with **Add route** instead.
 Pairing again over an address the machine already has still works. A new route
 is placed by speed, in that order, and you can reorder routes at any time.
-On Android, connections follow the saved order. Put LAN and Tailscale above
-Scient Connect to give those routes time to respond before the app tries the relay.
 
 While connected through a paired address, Scient also learns the machine's
 current LAN and Tailscale addresses and adds them as routes, so pairing once
 is enough to use the LAN at home. When the
 machine's LAN address changes, for example after it joins another Wi-Fi network,
 the learned route follows it. The machine must allow network access for its LAN
-address to be learned: **Network access** in the desktop app, or
+address to be learned: Scient Connect or **Network access** in the desktop app, or
 `scient serve --lan` for a server in a terminal.
 You can reorder a learned route, but not remove it; it
 goes away with the route it was learned through, or when the machine stops
@@ -227,11 +276,11 @@ then lists this device under **Sharing & access** like any paired device, and yo
 can revoke it there. Signing out of Scient Connect, or switching accounts, removes
 these routes from the device.
 
-Scient connects over the first route that answers. Away from home, a LAN
-address that does not answer is checked briefly and skipped. It is only tried
-again, after the other routes, if none of them connect. While connected over a
-later route, Scient checks the earlier ones when your network changes, when you
-return to the app, and every minute, and moves back as soon as one works. A
+Scient reconnects over the route that worked last, or else over the first one that
+answers. Away from home, a LAN address that does not answer is checked briefly and
+skipped. While connected over a later route, Scient checks the earlier ones when your
+network changes, when you return to the app, and every minute. It moves to an earlier
+route only once that one is connected, so switching does not interrupt your work. A
 route whose machine refused this device's sign-in is marked **Sign-in
 refused**; pair that address again with **Add route** to use it.
 
@@ -674,15 +723,19 @@ any other thread on web and desktop, and a shorter read-only list on mobile.
 
 ### Continue a thread on another machine
 
-A thread can move to a linked machine with its conversation. A thread in a Git checkout also brings its unpushed commits, uncommitted edits, and new files that Git tracks or can add; for a project inside a larger checkout, that is the whole checkout. A thread in a folder outside Git moves with its conversation only. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
+A thread can move to a linked machine with its conversation. A thread in a Git checkout also brings its unpushed commits, uncommitted edits, and new files that Git tracks or can add; for a project inside a larger checkout, that is the whole checkout. A thread in a project folder that is not itself a Git repository moves with its conversation once the project's repositories have no uncommitted changes; the folder's own files stay here. A **No project** thread brings its folder (see below). Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.
 
 You can also tell the agent to move it, for example "I need to wrap up, move this to my VPS". The agent can only ask: a card in the thread lets you pick the machine and confirm, or decline. Once you accept, the agent finishes its reply, then the thread moves and picks up where it said it would. Sending a message before then cancels the move.
 
 If you choose a machine this app is connected to and it still needs a link, you can set up that link from the move card. If the project is missing, choose **Add project and move** to clone it on the destination as part of the move.
 
-The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
+A **No project** thread continues in its own new folder under **No project** on the other machine. Update Scient on both machines first. The folder can contain up to 10,000 files and folders and must fit in a 50 MiB transfer. Files excluded by `.gitignore`, `.env` files and their variants, and `node_modules` stay behind. The move stops if the folder contains links, special files, nested Git repositories, or names with colons or backslashes. If the other machine treats two names as the same file, the move also stops. In both cases the original thread stays active.
 
-If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A thread whose folder is not a Git repository with at least one commit cannot move.
+A thread in a Git checkout continues in a new worktree of the project with the same repository. After any move, the copy here becomes read-only with a way to open it there.
+
+If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
+
+If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A Git repository needs at least one commit to move.
 
 In the desktop or web app you can also move the conversation alone: tick **Move conversation only** before you move. The thread's files, uncommitted edits and branches, subagent branches included, stay on this machine, and the agent on the other machine is told so. If no single repository matches, choose a project on the destination machine. Wait for running subagents to finish first. No Git bundle is sent. This works when another repository in the project has uncommitted changes, when the thread's worktree is gone, or when its folder is not a Git repository. The thread continues in the project's folder there. **Try again** after a failed move keeps the choice. The machine the thread is on needs a version of Scient that has this choice.
 

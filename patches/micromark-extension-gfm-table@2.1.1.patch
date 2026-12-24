@@ -1,18 +1,30 @@
 diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 --- a/dev/lib/syntax.js
 +++ b/dev/lib/syntax.js
-@@ -46,6 +46,10 @@
+@@ -46,6 +46,13 @@
    let sizeB = 0
    /** @type {boolean | undefined} */
    let seen
 +  let mathEnd = 0
 +  let afterMath
 +  let literalRow = -1
-+  let literalRanges = []
++  // The row being parsed, and its link/code ranges: starts sorted, with the furthest end so far.
++  let rowToken
++  let literalStarts = []
++  let literalReach = []
  
    return start
  
-@@ -223,6 +227,21 @@
+@@ -106,7 +113,7 @@
+    */
+   function headRowBefore(code) {
+     effects.enter('tableHead')
+-    effects.enter('tableRow')
++    rowToken = effects.enter('tableRow')
+     return headRowStart(code)
+   }
+ 
+@@ -223,6 +230,21 @@
     * @type {State}
     */
    function headRowData(code) {
@@ -34,7 +46,16 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
      if (
        code === codes.eof ||
        code === codes.verticalBar ||
-@@ -585,6 +604,21 @@
+@@ -532,7 +554,7 @@
+     // Note: in `markdown-rs` we need to manually take care of a prefix,
+     // but in `micromark-js` that is done for us, so if we’re here, we’re
+     // never at whitespace.
+-    effects.enter('tableRow')
++    rowToken = effects.enter('tableRow')
+     return bodyRowBreak(code)
+   }
+ 
+@@ -585,6 +607,21 @@
     * @type {State}
     */
    function bodyRowData(code) {
@@ -56,7 +77,7 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
      if (
        code === codes.eof ||
        code === codes.verticalBar ||
-@@ -618,6 +652,75 @@
+@@ -618,6 +655,83 @@
  
      return bodyRowData(code)
    }
@@ -64,9 +85,7 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +    const context = this
 +    const startLine = context.now().line
 +    const mathStart = context.now().offset
-+    const row = self.events.findLast(
-+      (event) => event[0] === 'enter' && event[1].type === 'tableRow'
-+    )[1]
++    const row = rowToken
 +    return startMath
 +
 +    function startMath(code) {
@@ -105,21 +124,31 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +        ...context.sliceStream({start: row.start, end: context.now()}),
 +        codes.eof
 +      ])
-+      literalRanges = events.flatMap(([kind, token]) =>
++      const ranges = events.flatMap(([kind, token]) =>
 +        kind === 'enter' &&
 +        (token.type === 'resource' || token.type === 'codeText' ||
 +          token.type === 'autolink' || token.type === 'htmlText')
 +          ? [[token.start.offset, token.end.offset]]
 +          : []
-+      )
++      ).sort((a, b) => a[0] - b[0])
++      literalStarts = ranges.map(([start]) => start)
++      let reach = -1
++      literalReach = ranges.map(([, end]) => (reach = Math.max(reach, end)))
 +      literalRow = row.start.offset
 +      return acceptMath(code)
 +    }
 +
 +    function acceptMath(code) {
-+      return literalRanges.some(([start, end]) => start <= mathStart && mathStart < end)
-+        ? nok(code)
-+        : ok(code)
++      // Some range covers the math exactly when, among those starting at or before it, the
++      // furthest end is past it.
++      let low = 0
++      let high = literalStarts.length
++      while (low < high) {
++        const middle = (low + high) >> 1
++        if (literalStarts[middle] <= mathStart) low = middle + 1
++        else high = middle
++      }
++      return low > 0 && literalReach[low - 1] > mathStart ? nok(code) : ok(code)
 +    }
 +  }
 +
@@ -144,3 +173,136 @@ diff --git a/package.json b/package.json
    },
    "files": [
      "dev/",
+diff --git a/dev/lib/edit-map.js b/dev/lib/edit-map.js
+--- a/dev/lib/edit-map.js
++++ b/dev/lib/edit-map.js
+@@ -34,6 +34,12 @@
+      * @type {Array<Change>}
+      */
+     this.map = []
++    /**
++     * Change of each index in `map`, so an edit finds its index without a scan.
++     *
++     * @type {Map<number, Change>}
++     */
++    this.atIndex = new Map()
+   }
+ 
+   /**
+@@ -124,6 +130,7 @@
+ 
+     // Truncate everything.
+     this.map.length = 0
++    this.atIndex.clear()
+   }
+ }
+ 
+@@ -137,32 +144,24 @@
+  * @returns {undefined}
+  */
+ function addImplementation(editMap, at, remove, add) {
+-  let index = 0
+-
+   /* c8 ignore next 3 -- `resolve` is never called without tables, so without edits. */
+   if (remove === 0 && add.length === 0) {
+     return
+   }
+ 
+-  while (index < editMap.map.length) {
+-    if (editMap.map[index][0] === at) {
+-      editMap.map[index][1] += remove
+-
+-      // To do: before not used by tables, use when moving to micromark.
+-      // if (before) {
+-      //   add.push(...editMap.map[index][2])
+-      //   editMap.map[index][2] = add
+-      // } else {
+-      editMap.map[index][2].push(...add)
+-      // }
++  // One change per index: a later edit there extends it, as the linear scan did.
++  const existing = editMap.atIndex.get(at)
+ 
+-      return
+-    }
+-
+-    index += 1
++  if (existing) {
++    existing[1] += remove
++    existing[2].push(...add)
++    return
+   }
+ 
+-  editMap.map.push([at, remove, add])
++  /** @type {Change} */
++  const change = [at, remove, add]
++  editMap.map.push(change)
++  editMap.atIndex.set(at, change)
+ }
+ 
+ // /**
+diff --git a/lib/edit-map.js b/lib/edit-map.js
+--- a/lib/edit-map.js
++++ b/lib/edit-map.js
+@@ -34,6 +34,12 @@
+      * @type {Array<Change>}
+      */
+     this.map = [];
++    /**
++     * Change of each index in `map`, so an edit finds its index without a scan.
++     *
++     * @type {Map<number, Change>}
++     */
++    this.atIndex = new Map();
+   }
+ 
+   /**
+@@ -117,6 +123,7 @@
+ 
+     // Truncate everything.
+     this.map.length = 0;
++    this.atIndex.clear();
+   }
+ }
+ 
+@@ -130,29 +137,24 @@
+  * @returns {undefined}
+  */
+ function addImplementation(editMap, at, remove, add) {
+-  let index = 0;
+-
+   /* c8 ignore next 3 -- `resolve` is never called without tables, so without edits. */
+   if (remove === 0 && add.length === 0) {
+     return;
+   }
+-  while (index < editMap.map.length) {
+-    if (editMap.map[index][0] === at) {
+-      editMap.map[index][1] += remove;
+-
+-      // To do: before not used by tables, use when moving to micromark.
+-      // if (before) {
+-      //   add.push(...editMap.map[index][2])
+-      //   editMap.map[index][2] = add
+-      // } else {
+-      editMap.map[index][2].push(...add);
+-      // }
+ 
+-      return;
+-    }
+-    index += 1;
++  // One change per index: a later edit there extends it, as the linear scan did.
++  const existing = editMap.atIndex.get(at);
++
++  if (existing) {
++    existing[1] += remove;
++    existing[2].push(...add);
++    return;
+   }
+-  editMap.map.push([at, remove, add]);
++
++  /** @type {Change} */
++  const change = [at, remove, add];
++  editMap.map.push(change);
++  editMap.atIndex.set(at, change);
+ }
+ 
+ // /**

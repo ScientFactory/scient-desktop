@@ -11,7 +11,7 @@ import { copyPngBlobToClipboard } from "../presentation/imageClipboard";
 import { loadCanvasImage } from "../presentation/loadCanvasImage";
 import { FETCHING_ELEMENTS, RESOURCE_ATTRIBUTES } from "./svgExternalResources";
 
-export function diagramFileBaseName(title: string | null): string {
+function diagramFileBaseName(title: string | null): string {
   return presentationFileBaseName(title, "diagram");
 }
 

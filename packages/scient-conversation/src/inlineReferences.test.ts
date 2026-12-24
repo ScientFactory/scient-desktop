@@ -1,4 +1,4 @@
-import type { ComposerContextId, ComposerContextRecord } from "@t3tools/contracts";
+import type { ComposerContextId, ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { describe, expect, it } from "vite-plus/test";
 
 import { projectInlineReferences } from "./inlineReferences.ts";

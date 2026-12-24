@@ -5,67 +5,27 @@
   "2fcf62b16083c240": "Impossible d’enregistrer le choix de l’interface",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Recherche d’une version plus récente…",
-  "be924a534cb8ecc5": [
-    "La version ",
-    ["version"],
-    " est disponible. Elle peut contenir un correctif."
-  ],
+  "be924a534cb8ecc5": ["La version ", ["version"], " est disponible. Elle peut contenir un correctif."],
   "72dea87608e4858d": ["Mettre à jour vers ", ["version"]],
-  "3805a962e42f625b": [
-    "Installation de ",
-    ["version"],
-    ". Scient redémarre une fois l’installation terminée."
-  ],
+  "3805a962e42f625b": ["Installation de ", ["version"], ". Scient redémarre une fois l’installation terminée."],
   "c53bda742e62e95f": "Ouvrir les versions",
   "a6971a3309e3a4da": "La politique gérée de votre organisation a empêché Scient de démarrer. Envoyez les détails ci-dessous à votre administrateur informatique.",
   "35a56e9d556a56de": "Scient n’a pas pu démarrer",
   "2a1bb6d6e945a5e9": "Copier les détails",
   "36376190a4b2e0fa": "Quitter",
   "8ac85f6f6b935f15": "Le serveur n’a écrit aucune sortie.",
-  "603418af376eb578": [
-    "Version ",
-    ["version"],
-    ". Scient réessaie en arrière-plan. Journaux : ",
-    ["logDir"]
-  ],
+  "7ac6c5e098aabe51": "Le délai d’attente de wslpath a expiré sans réponse de WSL.",
+  "603418af376eb578": ["Version ", ["version"], ". Scient réessaie en arrière-plan. Journaux : ", ["logDir"]],
   "4f12f349194f1c68": "Le backend WSL est toujours indisponible",
   "ec187695c778947b": "Scient utilisera le backend Windows pour ce lancement et réessaiera WSL au prochain démarrage de l’app.",
   "1d2cdba7f33a334f": "Le backend WSL n’a pas pu démarrer",
   "c1cf38eaf10f0e3f": "Repli sur le backend Windows pour que Scient puisse s’ouvrir. Réactivez le backend WSL depuis Paramètres > Partage et accès une fois la distribution WSL réparée.",
   "9ad046f2c6499fb0": "Ce répertoire de données Scient n’est pas disponible",
   "26186014f98685e7": "Un autre serveur Scient utilise ce répertoire de données. Arrêtez ce serveur et rouvrez Scient.",
-  "975d9f433e7d08e4": [
-    "Le service d’arrière-plan de Scient utilise ce répertoire de données (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Arrêtez ce serveur et rouvrez Scient."
-  ],
-  "c629c4f99b425366": [
-    "Le service d’arrière-plan de Scient utilise ce répertoire de données (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Arrêtez ce serveur et rouvrez Scient."
-  ],
-  "5e780d27b5443aef": [
-    "Un autre serveur Scient (par exemple un serveur démarré via SSH) utilise ce répertoire de données (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Arrêtez ce serveur et rouvrez Scient."
-  ],
-  "4e670ae15e8c2fdc": [
-    "Un autre serveur Scient (par exemple un serveur démarré via SSH) utilise ce répertoire de données (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Arrêtez ce serveur et rouvrez Scient."
-  ],
+  "975d9f433e7d08e4": ["Le service d’arrière-plan de Scient utilise ce répertoire de données (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Arrêtez ce serveur et rouvrez Scient."],
+  "c629c4f99b425366": ["Le service d’arrière-plan de Scient utilise ce répertoire de données (PID ", ["pid"], ", port ", ["port"], "). Arrêtez ce serveur et rouvrez Scient."],
+  "5e780d27b5443aef": ["Un autre serveur Scient (par exemple un serveur démarré via SSH) utilise ce répertoire de données (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Arrêtez ce serveur et rouvrez Scient."],
+  "4e670ae15e8c2fdc": ["Un autre serveur Scient (par exemple un serveur démarré via SSH) utilise ce répertoire de données (PID ", ["pid"], ", port ", ["port"], "). Arrêtez ce serveur et rouvrez Scient."],
   "90ccaf218f2b1927": "Configurer l’enregistrement de l’écran",
   "bec9cd92b8557fb9": "Configurer l’accessibilité",
   "b4083a48aa3b4572": "Configurer l’accès complet au disque",
@@ -125,10 +85,7 @@
   "68efd8afc5acda41": "Autoriser",
   "b99b41c2bbd45a69": "Bloquer",
   "50f30c68d9047924": [["origin"], " souhaite connaître votre position"],
-  "d2531b5fc19c58b3": [
-    ["origin"],
-    " veut voir le texte et les images copiés dans le presse-papiers"
-  ],
+  "d2531b5fc19c58b3": [["origin"], " veut voir le texte et les images copiés dans le presse-papiers"],
   "ccabb6df95e8e431": "Réglages de la caméra",
   "81e970b24b81d733": "Réglages du microphone",
   "371cbe527d318aec": "Activez Scient dans Confidentialité et sécurité, puis réessayez. Relancez Scient si macOS le demande.",
@@ -157,17 +114,7 @@
   "2a756fa33474e953": "Redémarrer",
   "ff98238d55935e08": "Échec de la recherche de mises à jour",
   "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",
-  "e370358afa225f8f": [
-    "Cette version ",
-    ["build"],
-    " ne peut pas se mettre à jour seule depuis le canal ",
-    ["saved"],
-    ". Remettez le canal de mise à jour sur ",
-    ["build"],
-    ", ou utilisez Consulter à côté de Canal de mise à jour pour relancer le passage à ",
-    ["saved"],
-    "."
-  ],
+  "e370358afa225f8f": ["Cette version ", ["build"], " ne peut pas se mettre à jour seule depuis le canal ", ["saved"], ". Remettez le canal de mise à jour sur ", ["build"], ", ou utilisez Consulter à côté de Canal de mise à jour pour relancer le passage à ", ["saved"], "."],
   "1f5f812f6dfbddce": "Une erreur inconnue s’est produite. Veuillez réessayer plus tard.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "f50c240922fc42a6": "Les mises à jour automatiques ne sont pas disponibles pour le moment.",
@@ -257,21 +204,11 @@
   "91e43e48467582a4": "Quitter cette page ?",
   "024cc23f99870bbd": "Les modifications apportées ne seront peut-être pas enregistrées.",
   "a296e790f9a214aa": ["Passer à ", ["requestedApp"], " ?"],
-  "0ce4afa127b42905": [
-    "Le changement fermera ",
-    ["runningApp"],
-    ". Les commandes des terminaux locaux s’arrêteront et les agents en cours d’exécution pourraient être interrompus."
-  ],
+  "0ce4afa127b42905": ["Le changement fermera ", ["runningApp"], ". Les commandes des terminaux locaux s’arrêteront et les agents en cours d’exécution pourraient être interrompus."],
   "ca6445ddae9080f7": ["Passer à ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Impossible de passer à ", ["requestedApp"]],
   "e596d72661bcd5cc": "Vérifiez que l’application est toujours installée et que vous avez l’autorisation de l’ouvrir.",
-  "bc6141a0927f0417": [
-    "Après ce message, ",
-    ["runningApp"],
-    " se fermera. Ouvrez ",
-    ["requestedApp"],
-    " vous-même pour continuer."
-  ],
+  "bc6141a0927f0417": ["Après ce message, ", ["runningApp"], " se fermera. Ouvrez ", ["requestedApp"], " vous-même pour continuer."],
   "542df728e6d87def": "Consultez la page des versions pour trouver une mise à jour.",
   "4b99117c06a10209": ["Version ", ["version"], ". Journaux : ", ["logDir"]],
   "6c3f08d4b41e1e24": "Cette version de Scient ne prend pas en charge l’historique des migrations de la base de données. Utilisez la version qui a écrit en dernier dans la base ou installez une mise à jour compatible.",

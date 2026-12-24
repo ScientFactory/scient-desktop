@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The guard is tested against a real project folder.
+// oxlint-disable effecttsgo/node-builtin-import -- The guard is tested against a real project folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

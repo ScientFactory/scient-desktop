@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Dictionaries are plain files read and written beside the context menu, outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- Dictionaries are plain files read and written beside the context menu, outside Effect.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

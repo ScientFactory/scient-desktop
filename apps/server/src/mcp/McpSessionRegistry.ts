@@ -1,4 +1,5 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -9,7 +10,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 // SCIENT-FORK:END
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -124,6 +125,11 @@ const tokenFromBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toStrin
 const idleMs = (since: AliveMark, now: AliveMark): number =>
   Math.max(now.wallMs - since.wallMs, now.monotonicMs - since.monotonicMs);
 
+const latestAliveMark = (previous: AliveMark, next: AliveMark): AliveMark => ({
+  wallMs: next.wallMs,
+  monotonicMs: Math.max(previous.monotonicMs, next.monotonicMs),
+});
+
 const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
   NetAddress.isUnspecified(address)
     ? "127.0.0.1"
@@ -148,6 +154,16 @@ const copySkillScope = (
     : {}),
   releases: new Map(skillScope.releases),
   skills: skillScope.skills.map((skill) => ({ ...skill })),
+});
+
+// A lookup can give a caller mutable copies after the registry releases its lock.
+const copyInvocationScope = (
+  scope: McpInvocationContext.McpThreadInvocationScope,
+): McpInvocationContext.McpThreadInvocationScope => ({
+  ...scope,
+  capabilities: new Set(scope.capabilities),
+  connectorIds: new Set(scope.connectorIds),
+  ...(scope.skillScope ? { skillScope: copySkillScope(scope.skillScope) } : {}),
 });
 // SCIENT-FORK:END
 
@@ -267,58 +283,49 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   })(function* (rawToken) {
     if (rawToken.length === 0) return undefined;
     const tokenHash = yield* hashToken(rawToken);
-    const alive = yield* currentAliveMark;
     // SCIENT-FORK: expiry is a credential exit, not just a failed lookup.
     let expired: string | undefined;
-    const resolved = yield* SynchronizedRef.modify(state, ({ records }) => {
-      const record = records.get(tokenHash);
-      if (!record || record.expired) return [undefined, { records }] as const;
-      if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
-        // SCIENT-FORK: the session's secrets are released below; touch can still revive the record.
-        expired = record.scope.thread.providerSessionId;
+    const resolved = yield* SynchronizedRef.modifyEffect(state, ({ records }) =>
+      Effect.gen(function* () {
+        const record = records.get(tokenHash);
+        if (!record || record.expired) return [undefined, { records }] as const;
+        const alive = yield* currentAliveMark;
+        if (idleMs(record.lastAlive, alive) > livenessWindowMs) {
+          // SCIENT-FORK: the session's secrets are released below; touch can still revive the record.
+          expired = record.scope.thread.providerSessionId;
+          const next = new Map(records);
+          next.set(tokenHash, { ...record, expired: true });
+          return [undefined, { records: next }] as const;
+        }
         const next = new Map(records);
-        next.set(tokenHash, { ...record, expired: true });
-        return [undefined, { records: next }] as const;
-      }
-      const next = new Map(records);
-      next.set(tokenHash, { ...record, lastAlive: alive });
-      // SCIENT-FORK:START — callers receive copies of the authorization record, Scient
-      // Extensions connector ids and skill scope included.
-      return [
-        {
-          ...record.scope,
-          capabilities: new Set(record.scope.capabilities),
-          connectorIds: new Set(record.scope.connectorIds),
-          ...(record.scope.skillScope
-            ? {
-                skillScope: {
-                  ...copySkillScope(record.scope.skillScope),
-                },
-              }
-            : {}),
-        },
-        { records: next },
-      ] as const;
-      // SCIENT-FORK:END
-    });
+        next.set(tokenHash, { ...record, lastAlive: latestAliveMark(record.lastAlive, alive) });
+        return [record.scope, { records: next }] as const;
+      }),
+    );
     // SCIENT-FORK:START — release session-scoped key material before returning an expired lookup.
     if (expired) yield* notifyRevoked([expired], "expired");
-    return resolved;
+    return resolved && copyInvocationScope(resolved);
     // SCIENT-FORK:END
   });
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
     function* (threadId) {
-      const alive = yield* currentAliveMark;
-      yield* SynchronizedRef.update(state, ({ records }) => {
-        const next = new Map(records);
-        for (const [tokenHash, record] of records) {
-          if (record.scope.thread.threadId === threadId) {
-            next.set(tokenHash, { ...record, lastAlive: alive, expired: false });
+      yield* SynchronizedRef.updateEffect(state, ({ records }) =>
+        Effect.gen(function* () {
+          const alive = yield* currentAliveMark;
+          const next = new Map(records);
+          for (const [tokenHash, record] of records) {
+            if (record.scope.thread.threadId === threadId) {
+              next.set(tokenHash, {
+                ...record,
+                lastAlive: latestAliveMark(record.lastAlive, alive),
+                expired: false,
+              });
+            }
           }
-        }
-        return { records: next };
-      });
+          return { records: next };
+        }),
+      );
     },
   );
 
@@ -339,9 +346,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           ...record,
           scope: {
             ...record.scope,
-            skillScope: {
-              ...copySkillScope(skillScope),
-            },
+            skillScope: copySkillScope(skillScope),
           },
         });
       }

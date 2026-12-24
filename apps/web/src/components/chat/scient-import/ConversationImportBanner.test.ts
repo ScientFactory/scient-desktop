@@ -1,4 +1,4 @@
-import type { OrchestrationConversationImport } from "@t3tools/contracts";
+import type { OrchestrationConversationImport } from "@t3tools/contracts/scientConversationOrigin";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { conversationImportNotice } from "./ConversationImportBanner";

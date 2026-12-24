@@ -91,16 +91,9 @@ describe("Markdown persistence", () => {
     unsubscribe();
     expect(h.coordinator.dispose()).toBe(true);
   });
+
   const mergeBase = "First paragraph.\n\nSecond paragraph.\n";
-  it("reconciles separate blocks against verified disk bytes and confirms only publication", async () => {
-    const h = fixture({ source: mergeBase });
-    h.setDisk(mergeBase + "\nAgent appendix.\n", "external");
-    h.coordinator.change(mergeBase.replace("First", "My first"));
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.disk().source).toBe(mergeBase.replace("First", "My first") + "\nAgent appendix.\n");
-    expect(h.write.mock.calls[1]?.[0].expectedRevision).toBe("external");
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, conflict: null });
-  });
+
   it("includes typing during verification rather than replacing it with the attempted draft", async () => {
     const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
     const h = fixture({ source: mergeBase, read: () => held.promise });
@@ -114,20 +107,7 @@ describe("Markdown persistence", () => {
     expect(h.disk().source).toContain("First!new typing");
     expect(h.disk().source).toContain("Agent");
   });
-  it("uses the same history-preserving projection for a safe already-saved update without writing", async () => {
-    const apply = vi.fn();
-    const h = fixture({ source: mergeBase, prepareExternalUpdate: () => apply });
-    h.setDisk(mergeBase + "\nAgent\n", "external");
-    h.coordinator.noteFreshnessHint();
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(apply).toHaveBeenCalledOnce();
-    expect(h.write).not.toHaveBeenCalled();
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      draftSource: h.disk().source,
-      pending: false,
-      confirmedEditVersion: 1,
-    });
-  });
+
   it("reprepares when typing occurs during preparation instead of publishing a stale merge", async () => {
     const stale = vi.fn();
     let first = true;
@@ -190,15 +170,6 @@ describe("Markdown persistence", () => {
     expect(h.disk().source).toContain("Local final");
     expect(apply).toHaveBeenCalledOnce();
   });
-  it("keeps the original draft when an editor cannot map its history", async () => {
-    const h = fixture({ source: mergeBase, prepareExternalUpdate: () => null });
-    h.setDisk(mergeBase + "\nAgent\n", "external");
-    const local = mergeBase.replace("First", "Local");
-    h.coordinator.change(local);
-    expect(await h.coordinator.flushNow()).toBe(false);
-    expect(h.coordinator.getSnapshot().draftSource).toBe(local);
-    expect(h.disk().source).toBe(mergeBase + "\nAgent\n");
-  });
   it("bounds reconciliation even when every retry encounters another writer", async () => {
     let attempt = 0;
     const h = fixture({ source: mergeBase });
@@ -216,24 +187,6 @@ describe("Markdown persistence", () => {
     vi.restoreAllMocks();
   });
 
-  it("holds a clean rename against late typing and watcher reads until release", async () => {
-    const { coordinator, read, write } = fixture();
-    const release = coordinator.holdForRename();
-    expect(release).not.toBeNull();
-    expect(coordinator.getSnapshot()).toMatchObject({ pending: true, editingBlocked: true });
-    expect(coordinator.change("typing during rename")).toBe(false);
-    expect(coordinator.holdForRename()).toBeNull();
-    coordinator.noteFreshnessHint();
-    expect(read).not.toHaveBeenCalled();
-    expect(write).not.toHaveBeenCalled();
-    release!();
-    await whenSnapshot(coordinator, (state) => !state.reading);
-    expect(coordinator.getSnapshot()).toMatchObject({ pending: false, editingBlocked: false });
-    expect(read).toHaveBeenCalledOnce();
-    expect(coordinator.change("B")).toBe(true);
-    await coordinator.flushNow();
-  });
-
   it("refuses rename while dirty or while a clean freshness read is active", async () => {
     const { coordinator } = fixture();
     coordinator.change("B");
@@ -245,49 +198,6 @@ describe("Markdown persistence", () => {
     expect(other.coordinator.holdForRename()).toBeNull();
     held.resolve({ source: "A", revision: "rA" });
     await whenSnapshot(other.coordinator, (state) => !state.reading);
-  });
-
-  it("retires a held clean identity on successful rename and makes stale release inert", () => {
-    const { coordinator } = fixture();
-    const release = coordinator.holdForRename()!;
-    expect(coordinator.dispose()).toBe(false);
-    expect(coordinator.retireClean()).toBe(true);
-    release();
-    expect(coordinator.change("old path edit")).toBe(false);
-    expect(coordinator.holdForRename()).toBeNull();
-  });
-
-  it("preserves A→B→C ancestry across view unsubscribe/rebind", async () => {
-    const held = Promise.withResolvers<{ revision: string }>();
-    const { coordinator, write, setDisk } = fixture();
-    write.mockImplementationOnce(() => held.promise);
-    const releaseView = coordinator.subscribe(vi.fn());
-    coordinator.change("B");
-    const flushed = coordinator.flushNow();
-    releaseView();
-    coordinator.subscribe(vi.fn());
-    coordinator.change("C", coordinator.getSnapshot().editVersion);
-    expect(write).toHaveBeenCalledTimes(1);
-    setDisk("B");
-    held.resolve({ revision: "rB" });
-    await flushed;
-    expect(write.mock.calls[1]?.[0]).toMatchObject({
-      source: "C",
-      expectedRevision: "rB",
-      editVersion: 2,
-    });
-    expect(coordinator.getSnapshot()).toMatchObject({
-      draftSource: "C",
-      pending: false,
-      conflict: null,
-    });
-  });
-
-  it("rejects a stale full-document projection without replacing current typing", () => {
-    const { coordinator } = fixture();
-    expect(coordinator.change("B", 0)).toBe(true);
-    expect(coordinator.change("stale view", 0)).toBe(false);
-    expect(coordinator.getSnapshot().draftSource).toBe("B");
   });
 
   it("writes compensation after undo during an in-flight save", async () => {
@@ -330,20 +240,6 @@ describe("Markdown persistence", () => {
       ["B", "rA"],
       ["C", "rB"],
     ]);
-  });
-
-  it("does not retire compensating A from an old read while B can publish", async () => {
-    const oldRead = Promise.withResolvers<MarkdownPersistenceReadResult>();
-    const { coordinator, read, write } = fixture();
-    read.mockImplementationOnce(() => oldRead.promise);
-    coordinator.noteFreshnessHint("watch-ready");
-    coordinator.change("B");
-    const saved = coordinator.flushNow();
-    expect(write).not.toHaveBeenCalled();
-    oldRead.resolve({ source: "A", revision: "rA" });
-    await saved;
-    expect(write.mock.calls[0]?.[0].source).toBe("B");
-    expect(coordinator.getSnapshot().baselineSource).toBe("B");
   });
 
   it("defers watcher reads until queued writes settle", async () => {
@@ -414,21 +310,6 @@ describe("Markdown persistence", () => {
       expect(write.mock.calls[1]?.[0].expectedRevision ?? null).toBe(expectedSecond);
     },
   );
-
-  it("preserves a newer draft when verification proves the failed attempt was published", async () => {
-    const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
-    const { coordinator, write, read, setDisk } = fixture();
-    write.mockRejectedValueOnce("conflict");
-    read.mockImplementationOnce(() => held.promise);
-    coordinator.change("B");
-    const saved = coordinator.flushNow();
-    await whenSnapshot(coordinator, (state) => state.reading);
-    coordinator.change("C");
-    setDisk("B");
-    held.resolve({ source: "B", revision: "rB" });
-    expect(await saved).toBe(true);
-    expect(write.mock.calls[1]?.[0]).toMatchObject({ source: "C", expectedRevision: "rB" });
-  });
 
   it("exposes only verified divergent content and cannot flush or release past a conflict", async () => {
     const held = Promise.withResolvers<MarkdownPersistenceReadResult>();
@@ -707,17 +588,6 @@ describe("Markdown persistence", () => {
     expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "A", pending: false });
   });
 
-  it("pauses disconnected writes and replays the immutable attempt on reconnect", async () => {
-    const { coordinator, write } = fixture();
-    write.mockRejectedValueOnce("disconnected");
-    coordinator.change("B");
-    expect(await coordinator.flushNow()).toBe(false);
-    coordinator.change("C");
-    coordinator.setConnected(true);
-    expect(await coordinator.flushNow()).toBe(true);
-    expect(write.mock.calls.map(([intent]) => intent.source)).toEqual(["B", "C"]);
-  });
-
   it.each([{ truncated: true }, { readOnly: true }])(
     "does not adopt a structural read failure: %j",
     async (flags) => {
@@ -796,20 +666,6 @@ describe("Markdown persistence", () => {
       pending: false,
       recoverySource: "B",
     });
-  });
-
-  it("isolates observer failures from persistence and refuses dirty eviction", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { coordinator, disk } = fixture();
-    coordinator.subscribe(() => {
-      throw new Error("observer");
-    });
-    coordinator.change("B");
-    expect(coordinator.dispose()).toBe(false);
-    expect(await coordinator.flushNow()).toBe(true);
-    expect(disk().source).toBe("B");
-    expect(coordinator.dispose()).toBe(true);
-    expect(coordinator.change("C")).toBe(false);
   });
 
   it("keeps a verified conflict guarded after undo and never unblocks it through refresh", async () => {

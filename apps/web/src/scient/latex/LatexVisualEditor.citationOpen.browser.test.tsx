@@ -1,6 +1,6 @@
 import { render as _fixtureRender, act } from "../../../test/render";
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Editor } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { useState, type ReactNode } from "react";

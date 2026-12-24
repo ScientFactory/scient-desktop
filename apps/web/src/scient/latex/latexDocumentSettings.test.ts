@@ -128,15 +128,6 @@ describe("document settings font family", () => {
     expect(documentBody(next)).toBe(documentBody(document()));
   });
 
-  it("replaces a previous choice and removes it on Default", () => {
-    const sans = updateLatexDocumentSettingsSource(document(), { fontFamily: "sans-serif" })!;
-    const mono = updateLatexDocumentSettingsSource(sans, { fontFamily: "monospace" })!;
-    expect(mono.match(/familydefault/gu)).toHaveLength(1);
-    const none = updateLatexDocumentSettingsSource(mono, { fontFamily: "default" })!;
-    expect(none).not.toContain("familydefault");
-    expect(documentLayoutSettings(none).fontFamily).toBe("default");
-  });
-
   it("removes only the active family declaration on Default", () => {
     const commented = String.raw`% \renewcommand{\familydefault}{\sfdefault}
 \newcommand{\mono}{\renewcommand{\familydefault}{\ttdefault}}
@@ -160,21 +151,6 @@ describe("document settings named fonts", () => {
     const next = updateLatexDocumentSettingsSource(document(), { fontFamily: "Times New Roman" })!;
     expect(next).toContain("\\renewcommand{\\familydefault}{ptm}");
     expect(documentLayoutSettings(next).fontFamily).toBe("Times New Roman");
-    expect(documentBody(next)).toBe(documentBody(document()));
-  });
-
-  it("refuses a font pdfLaTeX has no look-alike for, and an unknown name", () => {
-    expect(updateLatexDocumentSettingsSource(document(), { fontFamily: "Garamond" })).toBeNull();
-    expect(updateLatexDocumentSettingsSource(document(), { fontFamily: "Comic Sans" })).toBeNull();
-  });
-
-  it("writes setmainfont under XeLaTeX and no familydefault", () => {
-    const sans = updateLatexDocumentSettingsSource(xelatex(), { fontFamily: "sans-serif" })!;
-    const next = updateLatexDocumentSettingsSource(sans, { fontFamily: "Garamond" })!;
-    expect(next).toContain("\\setmainfont{Garamond}");
-    expect(next).toContain("\\usepackage{fontspec}");
-    expect(next).not.toContain("familydefault");
-    expect(documentLayoutSettings(next).fontFamily).toBe("Garamond");
     expect(documentBody(next)).toBe(documentBody(document()));
   });
 

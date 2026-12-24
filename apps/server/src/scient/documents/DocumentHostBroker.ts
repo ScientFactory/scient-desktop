@@ -1,11 +1,11 @@
 // SCIENT-FORK:START — document rendering owns a narrow desktop request rail.
 import {
   ScientDocumentHostRequest,
-  type PreviewAutomationError,
   type ScientDocumentHost,
   type ScientDocumentHostResponse,
   type ScientDocumentHostStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentHost";
+import type { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -85,7 +85,7 @@ export const layer = Layer.effect(
           .respond({ ...response, clientId: clientKey(response.clientId) })
           .pipe(Effect.as({ accepted: true }));
       }),
-      // @effect-diagnostics-next-line effectFnOpportunity:off - Effect.fn would erase the caller-selected result type.
+      // oxlint-disable-next-line effecttsgo/effect-fn-opportunity -- Effect.fn would erase the caller-selected result type.
       invoke: (input) =>
         Effect.suspend(() => {
           if (!documentHostOperations.some((operation) => operation === input.operation)) {

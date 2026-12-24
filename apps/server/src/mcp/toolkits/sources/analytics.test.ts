@@ -1,9 +1,11 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import { ProjectService } from "../../../project/ProjectService.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
@@ -12,6 +14,7 @@ import * as AnalyticsService from "../../../telemetry/AnalyticsService.ts";
 import { disabledAnalyticsService } from "../../../telemetry/ScientAnalytics.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { ScientSourcesToolkitRegistrationLive } from "../../McpHttpServer.ts";
+import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
 
 const scope: McpInvocationContext.McpInvocationScope = {
   environmentId: EnvironmentId.make("sources-analytics-environment"),
@@ -76,6 +79,7 @@ it.effect("records calls of Scient's tools like T3's, without arguments", () => 
           Layer.succeed(
             AnalyticsService.AnalyticsService,
             AnalyticsService.AnalyticsService.of({
+              ...makeTestAnalytics(),
               ...disabledAnalyticsService,
               record: (event, properties) =>
                 event === "mcp.tool.invoked" && count < recorded.length

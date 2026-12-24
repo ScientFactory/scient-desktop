@@ -3,7 +3,7 @@ import type {
   AccountStoresStatus,
   AccountWriteStore,
   AccountSecretSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { Checkbox } from "~/components/ui/checkbox";
 import { NativeSelect } from "~/components/ui/select";
 

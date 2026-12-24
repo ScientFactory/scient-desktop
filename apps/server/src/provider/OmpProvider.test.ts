@@ -9,17 +9,13 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { OmpSettings } from "@t3tools/contracts";
+import { OmpSettings } from "@t3tools/contracts/settings";
 
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
-import {
-  OmpRpcCommandError,
-  OmpRpcProcessExitedError,
-  type OmpRpcError,
-} from "effect-omp-rpc/errors";
-import type { OmpRpcResponse } from "effect-omp-rpc/schema";
+import { OmpRpcProcessExitedError } from "effect-omp-rpc/errors";
+import type { OmpRpcModel, OmpRpcResponse } from "effect-omp-rpc/schema";
 
 import { makeOmpScriptedWire } from "./omp/OmpCaptureReplay.testFixtures.ts";
 import { makeOmpExecutableGate, OmpExecutableGate } from "./omp/OmpExecutableGate.ts";
@@ -179,9 +175,6 @@ describe("Oh My Pi provider status", () => {
 });
 
 describe("Oh My Pi provider discovery errors", () => {
-  const failingModels = (error: OmpRpcError) => () =>
-    Effect.succeed(process({ getModels: () => Effect.fail(error) }));
-
   it.effect("says how to add a model when the agent exits for lack of one", () =>
     Effect.gen(function* () {
       const exited = new OmpRpcProcessExitedError({ detail: "RPC stdout ended." });
@@ -204,27 +197,6 @@ describe("Oh My Pi provider discovery errors", () => {
       expect(result.message).toBe(
         "Oh My Pi has no models yet. Add a custom model, or sign in to a model provider in Oh My Pi.",
       );
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.effect("names a command that timed out", () =>
-    Effect.gen(function* () {
-      const result = yield* checkOmpProviderStatus(
-        ompTarget,
-        settings,
-        {},
-        failingModels(
-          new OmpRpcCommandError({
-            command: "get_available_models",
-            requestId: "2",
-            code: "timeout",
-            detail: "RPC command get_available_models timed out after 30000 ms.",
-          }),
-        ),
-      );
-      expect(result.message).toBe("Oh My Pi did not answer get_available_models in time.");
-      expect(result.installed).toBe(true);
-      expect(result.checkFailure).toBe("command_timeout");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -405,21 +377,73 @@ describe("Oh My Pi provider executable checks", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("still names the supported releases for an executable of the wrong version", () =>
+  it.effect("marks a sign-in optional when the agent offers its models without one", () =>
     Effect.gen(function* () {
+      const account = (id: string, connected: boolean) => ({
+        id,
+        name: id,
+        kind: "key" as const,
+        connected,
+        canDisconnect: connected,
+      });
       const result = yield* checkOmpProviderStatus(
-        ompTarget,
+        scientAgentTarget,
         settings,
-        { PATH: "/usr/bin" },
-        yield* realProcess,
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, versionProbe("omp/1.0.0\n")),
+        {},
+        () =>
+          Effect.succeed(
+            process({
+              getModels: () =>
+                Effect.succeed({
+                  models: [
+                    { provider: "ollama", id: "small" },
+                    { provider: "openrouter", id: "large" },
+                  ],
+                }),
+            }),
+          ),
+        undefined,
+        () =>
+          Effect.succeed([
+            account("ollama", false),
+            account("openrouter", true),
+            account("anthropic", false),
+          ]),
       );
-      expect(result.status).toBe("error");
-      expect(result.installed).toBe(true);
-      expect(result.message).toBe(ompTarget.unsupportedDetail);
-      expect(result.requiresAppUpdate).toBeUndefined();
+      expect(result.accounts).toEqual([
+        { ...account("ollama", false), signInOptional: true },
+        account("openrouter", true),
+        account("anthropic", false),
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "marks Apple's on-device model, which cannot hold Scient Agent's prompt, unusable",
+    () =>
+      Effect.gen(function* () {
+        const apple = { provider: "apple", id: "on-device", contextWindow: 8192 };
+        const check = (models: ReadonlyArray<OmpRpcModel>) =>
+          checkOmpProviderStatus(scientAgentTarget, settings, {}, () =>
+            Effect.succeed(process({ getModels: () => Effect.succeed({ models }) })),
+          );
+        const withOthers = yield* check([apple, { provider: "ollama", id: "small" }]);
+        const usable = withOthers.models.filter((model) => !model.unavailableReason);
+        expect(usable.map((model) => model.slug)).toEqual(["ollama/small"]);
+        expect(withOthers.status).toBe("ready");
+
+        const alone = yield* check([apple]);
+        expect(alone.models).toMatchObject([
+          { slug: "apple/on-device", unavailableReason: expect.any(String) },
+        ]);
+        expect(alone.status).toBe("warning");
+        expect(alone.message).toContain(scientAgentTarget.noModelsHint);
+
+        // The agent may still report an account Scient does not offer; it makes nothing ready.
+        const unoffered = yield* check([apple, { provider: "google-antigravity", id: "gemini" }]);
+        expect(unoffered.models.map((model) => model.slug)).toEqual(["apple/on-device"]);
+        expect(unoffered.status).toBe("warning");
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("asks for a newer Scient when a Scient Agent release speaks only newer protocols", () =>

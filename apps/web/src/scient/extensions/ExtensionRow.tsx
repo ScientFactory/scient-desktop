@@ -1,8 +1,8 @@
 import {
   isExtensionIconDataUri,
-  type EnvironmentId,
   type ExtensionAudience,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Link } from "@tanstack/react-router";
 import { PlugIcon } from "lucide-react";
 import { msg, T, useMessages } from "gt-react";

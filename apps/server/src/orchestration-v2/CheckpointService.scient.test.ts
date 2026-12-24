@@ -5,13 +5,12 @@ import {
   CheckpointRef,
   CheckpointScopeId,
   NodeId,
-  type OrchestrationV2CheckpointScope,
   ProviderThreadId,
   RunId,
   ThreadId,
-  VcsProcessExitError,
-  VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2CheckpointScope } from "@t3tools/contracts/orchestrationV2";
+import { VcsProcessExitError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -87,6 +86,7 @@ it.effect(
                 return true;
               });
             },
+            saveIndex: () => Effect.succeed(Effect.void),
             deleteCheckpointRefs: (input) =>
               Effect.sync(() => {
                 for (const ref of input.checkpointRefs) refs.delete(`${input.cwd} ${ref}`);

@@ -2,7 +2,7 @@ import { T, useGT, useMessages, plural, part } from "gt-react";
 import { Button } from "~/components/ui/button";
 import { LatexSelect } from "./LatexSelect";
 import { processVisualDocument, processVisualDocumentAsync } from "./visualProcessing";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { memo, useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   Dialog,

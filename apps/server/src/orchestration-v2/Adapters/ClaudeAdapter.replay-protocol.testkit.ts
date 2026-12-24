@@ -4,7 +4,10 @@ import {
   type SDKMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { ProviderReplayEntry, type ProviderReplayTranscript } from "@t3tools/contracts";
+import {
+  ProviderReplayEntry,
+  type ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";

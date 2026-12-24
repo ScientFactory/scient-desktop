@@ -1,4 +1,4 @@
-import { isProviderWorkspaceSnapshotPending, type ServerProvider } from "@t3tools/contracts";
+import { isProviderWorkspaceSnapshotPending, type ServerProvider } from "@t3tools/contracts/server";
 
 const WORKSPACE_SCOPES: Record<string, true> = {
   repo: true,

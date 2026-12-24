@@ -1,4 +1,4 @@
-import type { AccountAccess, AccountSummary } from "@t3tools/contracts";
+import type { AccountAccess, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { loginGroups, loginSiteKey } from "@t3tools/shared/scientLoginIdentity";
 
 /** One saved login as Saved passwords lists it: its copies, one per row Scient stores. */

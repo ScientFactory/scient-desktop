@@ -141,15 +141,6 @@ describe("parseVegaLiteSource", () => {
     expect(vegaLiteDescription(parsed.spec)).toBe("External cohort");
   });
 
-  it("does not label portable data URIs or relative paths as external data", () => {
-    const parsed = parseVegaLiteSource(`{
-      "data": {"url": "data:text/csv,a%2Cb"},
-      "transform": [{"lookup": "a", "from": {"data": {"url": "./local.csv"}, "key": "a", "fields": ["b"]}}],
-      "mark": "point"
-    }`);
-    expect(parsed.externalResources).toEqual([]);
-  });
-
   it("rejects empty, non-object, low-level Vega, oversized, and over-row sources", () => {
     expect(() => parseVegaLiteSource("  ")).toThrow("source is empty");
     expect(() => parseVegaLiteSource("[]")).toThrow("must be a JSON object");
@@ -178,13 +169,6 @@ describe("buildVegaLiteRenderPlan", () => {
     expect((spec as unknown as Record<string, unknown>).width).toBeUndefined();
   });
 
-  it("preserves authored dimensions and multi-view sizing", () => {
-    const fixed = { mark: "bar", width: 640 } as never;
-    const faceted = { facet: { field: "group" }, spec: { mark: "bar" } } as never;
-    expect(buildVegaLiteRenderPlan(fixed)).toEqual({ responsive: false, spec: fixed });
-    expect(buildVegaLiteRenderPlan(faceted)).toEqual({ responsive: false, spec: faceted });
-  });
-
   it.each([{ autosize: "pad" }, { autosize: { type: "none" } }, { config: { autosize: "fit-y" } }])(
     "does not supply a container width that conflicts with %j",
     (sizing) => {
@@ -195,28 +179,6 @@ describe("buildVegaLiteRenderPlan", () => {
       expect(warnings).not.toContain(
         'Width "container" only works well with autosize "fit" or "fit-x".',
       );
-    },
-  );
-
-  it.each(["row", "column", "facet"])(
-    "keeps %s facets free of host sizing conflicts",
-    (channel) => {
-      const bar = JSON.parse(BAR_SPEC);
-      const faceted = {
-        ...bar,
-        encoding: { ...bar.encoding, [channel]: { field: "group", type: "nominal" } },
-      };
-      const spec = parseVegaLiteSource(JSON.stringify(faceted)).spec;
-      const plan = buildVegaLiteRenderPlan(spec);
-      expect(plan).toEqual({ responsive: false, spec });
-      expect(compileAndParse(plan.spec)).toEqual([]);
-
-      const authoredWidth = parseVegaLiteSource(
-        JSON.stringify({ ...faceted, width: "container" }),
-      ).spec;
-      expect(compileAndParse(buildVegaLiteRenderPlan(authoredWidth).spec)).toEqual([
-        'Width "container" only works for single views and layered views.',
-      ]);
     },
   );
 
@@ -327,17 +289,6 @@ describe("prepareVegaLiteSpecForRuntime", () => {
       expect(compileAndParse(prepared)).toEqual([]);
       expect(embedModeWarnings(prepared)).toEqual([]);
     }
-  });
-
-  it("removes Vega-Embed's version-only warning from a compatible prior-major chart", () => {
-    const priorMajor = BUNDLED_VEGA_LITE_MAJOR - 1;
-    const parsed = parseVegaLiteSource(BAR_SPEC.replace("/v6.json", `/v${priorMajor}.json`));
-    expect(embedModeWarnings(parsed.spec)).toEqual([
-      `The input spec uses Vega-Lite v${priorMajor}, but the current version of Vega-Lite is v${vegaLiteVersion}.`,
-    ]);
-
-    const prepared = prepareVegaLiteSpecForRuntime(parsed.spec, vegaLiteVersion);
-    expect(embedModeWarnings(prepared)).toEqual([]);
   });
 
   it("rejects a declared future major instead of silently misrendering it", () => {

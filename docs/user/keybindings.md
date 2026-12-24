@@ -148,7 +148,9 @@ or **Composer: Send and Start New Thread**. These bindings take priority over th
 send shortcut. Click the send button to use the configured follow-up behavior.
 
 In an idle thread, `mod+Enter` sends and opens the next thread in the list, or a new
-thread after the last one. If your send shortcut already requires `mod+Enter`, add
+thread after the last one. You stay in the current thread if it has queued
+messages or background work, or if you began the draft during a turn.
+If your send shortcut already requires `mod+Enter`, add
 `Shift`. Change it under **Composer: Send and Go to Next Thread**.
 
 When a thread has queued messages, `mod+Shift+Enter` sends the first one as a steer
@@ -201,7 +203,9 @@ find only searches the files loaded so far.
 ## iPad
 
 With a hardware keyboard, use `Cmd+1` through `Cmd+9` to open the first nine
-displayed threads. The shortcuts follow the current list filters and order.
+displayed threads. The shortcuts follow the current list filters and order. Hold
+`Cmd` to see each thread's number; the numbers stay put until you let go. On
+Android, `Ctrl` does the same.
 `Cmd+K` opens the command palette to search commands, projects, and threads.
 Use the arrow keys and Return to choose a result, or `Cmd+1` through `Cmd+9` to
 choose directly. Escape or `Cmd+K` closes the palette. Start a search with `>`

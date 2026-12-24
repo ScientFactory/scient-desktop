@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real paths of thread checkouts.
+// oxlint-disable effecttsgo/node-builtin-import -- Real paths of thread checkouts.
 /** The Overleaf service for routes/agent tools: coordinator behind workspace
  * authority and the stored token. Only a conflict stops a sync; editors are saved
  * in every window before any folder write, holding the connection throughout.
@@ -11,7 +11,8 @@ import { platformFileIdentity } from "../workspace/PlatformFileIdentity.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { overleafFilesystemRefusalText, ThreadId } from "@t3tools/contracts";
+import { overleafFilesystemRefusalText } from "@t3tools/contracts/scientOverleaf";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

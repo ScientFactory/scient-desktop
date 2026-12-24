@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-256 identifies the exact stored bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-256 identifies the exact stored bytes.
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

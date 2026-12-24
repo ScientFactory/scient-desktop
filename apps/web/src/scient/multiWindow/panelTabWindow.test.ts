@@ -1,5 +1,5 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const threadRef = scopeThreadRef("env 1" as EnvironmentId, ThreadId.make("thread#1"));

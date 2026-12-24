@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- entry digests are computed synchronously while the package is assembled.
+// oxlint-disable effecttsgo/node-builtin-import -- entry digests are computed synchronously while the package is assembled.
 /**
  * The readable copy and content digest must derive from the same portable snapshot. Redact Scient
  * storage paths in every string; mark disallowed or type-mismatched attachments unavailable rather
@@ -11,14 +11,16 @@ import {
   SCIC_FORMAT_MAJOR_VERSION,
   SCIC_FORMAT_MINOR_VERSION,
   SCIC_MEDIA_TYPE,
-  type ConversationAttachment,
   type ConversationImportResourceId,
-  TurnId,
-  type ConversationSnapshotV1,
-  type ConversationSnapshotWarning,
-  type DocumentWarning,
-  type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import type {
+  ConversationAttachment,
+  ConversationSnapshotV1,
+  ConversationSnapshotWarning,
+  DocumentWarning,
+  Sha256Digest,
+} from "@t3tools/contracts/scientConversationExport";
+import { TurnId } from "@t3tools/contracts/baseSchemas";
 import {
   buildConversationDocument,
   snapshotAttachments,

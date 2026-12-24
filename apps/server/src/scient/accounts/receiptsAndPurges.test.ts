@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AccountsError, BrowserProfileId, ThreadId, type SessionCookie } from "@t3tools/contracts";
-import { Deferred, Effect, Fiber } from "effect";
-import { TestClock } from "effect/testing";
+import { AccountsError, type SessionCookie } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { makeHarness, memoryStore } from "./Accounts.testkit.ts";
 import type { ProfileStore } from "./AccountsService.ts";
 

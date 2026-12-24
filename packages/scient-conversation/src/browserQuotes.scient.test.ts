@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { serializeComposerCitation } from "@t3tools/shared/composerCitations";
 import { expect, it } from "vite-plus/test";
 import { projectInlineReferences } from "./inlineReferences.ts";

@@ -1,7 +1,7 @@
 // SCIENT-OWNED: Add project ▸ Overleaf project. The Add project list carries
 // the entry; the Connect to Overleaf dialog, in its new-project mode, makes the
 // Scient project and brings the paper in as a subfolder of it.
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, useGT } from "gt-react";
 import { useRef } from "react";
 import { create } from "zustand";

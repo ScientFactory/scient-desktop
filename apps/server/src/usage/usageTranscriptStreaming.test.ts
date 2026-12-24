@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercise the real byte reader.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise the real byte reader.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -125,6 +125,7 @@ describe("large usage records", () => {
           output: 99,
           cacheRead: 20,
           cacheWrite: 5,
+          cacheWrite1h: 2,
           reasoning: 10,
           cost: { total: 0.25 },
         },
@@ -145,6 +146,7 @@ describe("large usage records", () => {
           cacheCreationTokens: 5,
           reasoningTokens: 10,
         },
+        cacheCreation1hTokens: 2,
         reportedCostUsd: 0.25,
         speed: "standard",
         dedupeKey: JSON.stringify(["pi", entry.id, timestamp, "anthropic/actual"]),

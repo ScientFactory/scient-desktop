@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Promise adapter fixtures write only scoped synthetic staging.
+// oxlint-disable effecttsgo/node-builtin-import -- Promise adapter fixtures write only scoped synthetic staging.
 import * as NodeFSP from "node:fs/promises";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
-import { ComputeLanguageId } from "@t3tools/contracts";
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
   AnalysisArtifactFileName,
   AnalysisArtifactId,
@@ -50,6 +50,7 @@ import {
 import * as LocalAnalysisStore from "./LocalAnalysisStore.ts";
 import { bytesRevision } from "../workspace/RetainedFileMutation.ts";
 import { layerKnownWorkspacesAllowAll } from "../workspace/knownWorkspaces.testkit.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const output: ReadonlyArray<ExecutionOutputChunk> = [
   {
@@ -224,7 +225,7 @@ const analyticsFixture = Effect.gen(function* () {
   const terminalEvents = yield* Queue.unbounded<string>();
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.gen(function* () {
         events.push({ name, properties });

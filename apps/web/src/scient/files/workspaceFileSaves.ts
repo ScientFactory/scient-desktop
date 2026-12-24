@@ -1,7 +1,7 @@
 // SCIENT-OWNED: news of a confirmed save from a plain text editor (the
 // workspace file-session registry), for features that follow a folder's files,
 // such as Overleaf's status. Document sessions have their own registry.
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export interface WorkspaceFileSaveTarget {
   readonly environmentId: EnvironmentId;

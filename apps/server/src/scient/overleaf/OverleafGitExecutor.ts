@@ -3,7 +3,7 @@
  * cleanup; inherit no hooks/config/credentials/proxies. Hand tokens only through per-command
  * askpass files removed with their own scratch, never args/URLs/env/logs/errors.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Native child streams need an error listener before stdin writes.
+// oxlint-disable effecttsgo/node-builtin-import -- Native child streams need an error listener before stdin writes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 
@@ -133,7 +133,7 @@ function windowsAskpassLauncher(powershell: string, scriptPath: string): string 
 }
 
 /** `git version 2.54.0 (Apple Git-157)` → `[2, 54]`. */
-export function parseGitVersion(output: string): readonly [number, number] | null {
+function parseGitVersion(output: string): readonly [number, number] | null {
   const match = /^git version (\d+)\.(\d+)/u.exec(output.trim());
   return match ? [Number(match[1]), Number(match[2])] : null;
 }

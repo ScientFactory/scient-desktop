@@ -1,9 +1,8 @@
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   EnvironmentAuthenticatedPrincipal,
   EnvironmentHttpApi,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
 import {
   scientLibraryLocation,
   scientLibraryRootFor,
@@ -111,6 +110,9 @@ import {
   readLibraryCopies,
 } from "./LibraryRestoreRuns.ts";
 import { readLibraryMoveStatus } from "./LibraryMove.ts";
+import { childProjects } from "./LibraryTree.ts";
+import { WorkspaceBindingResolver } from "../projectScope/WorkspaceBindingResolver.ts";
+import { nestedLocation } from "@scientfactory/scient-sources/project-files";
 import { setLibraryReadingState } from "./LibraryProjectSources.ts";
 import {
   listCitationKeys,
@@ -203,6 +205,22 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const observeImport = yield* makeSourceImportAnalytics("user");
     const projectStore = yield* ProjectStoreV2;
+    const bindings = yield* WorkspaceBindingResolver;
+    const childProjectsOf = Effect.fnUntraced(
+      function* (root: string) {
+        const registered = yield* projectStore.listShells();
+        const folder = nestedLocation(root)?.owner ?? root;
+        // A worktree is not registered itself; the host's binding says whose it is.
+        const projectId = registered.some((project) => project.workspaceRoot === folder)
+          ? undefined
+          : yield* bindings.resolveWorkspaceRoot(folder, { readOnly: true }).pipe(
+              Effect.map(({ binding }) => binding.hostProjectId),
+              Effect.orElseSucceed(() => undefined),
+            );
+        return yield* sourcesOperation(() => childProjects(root, registered, projectId));
+      },
+      Effect.catch((cause) => failEnvironmentInternal("scient_sources_operation_failed", cause)),
+    );
     startManagedBibliographySync();
     const zotero = {
       ...(yield* ZoteroTransports),
@@ -230,9 +248,12 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
             const library = yield* resolveScientLibraryStoreAt(args.payload.root, "read").pipe(
               Effect.orElseSucceed(() => null),
             );
+            const children =
+              library && args.payload.childProjects ? yield* childProjectsOf(library.root) : [];
             const overview = yield* sourcesOperation(() =>
               library
                 ? libraryOverview(library, {
+                    children,
                     scope: args.payload.scope ?? "project",
                     background: session.scopes.has(AuthOrchestrationOperateScope),
                     ...(args.payload.readingStatus
@@ -747,11 +768,22 @@ export const scientSourcesHttpApiLayer = HttpApiBuilder.group(
           ),
         )
         .handle("export", (args) =>
-          route(args.endpoint.name, AuthOrchestrationReadScope, args.payload.root, (library) =>
-            library
-              ? exportLibrarySources(library, args.payload)
-              : exportBibliography(args.payload),
-          ),
+          Effect.gen(function* () {
+            yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+            // A combined list can name a paper only a child project's snapshot still holds.
+            const children = args.payload.sourceIds
+              ? yield* childProjectsOf(args.payload.root)
+              : [];
+            return yield* route(
+              args.endpoint.name,
+              AuthOrchestrationReadScope,
+              args.payload.root,
+              (library) =>
+                library
+                  ? exportLibrarySources(library, args.payload, "user", children)
+                  : exportBibliography(args.payload),
+            );
+          }),
         )
         .handle("beginImport", (args) =>
           route(args.endpoint.name, AuthOrchestrationOperateScope, args.payload.root, (library) => {

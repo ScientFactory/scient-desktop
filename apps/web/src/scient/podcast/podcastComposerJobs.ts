@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createStore, type StoreApi, useStore } from "zustand";
 import type { PodcastSourceResult } from "./podcastSourceReport";
 import type { PodcastVersion } from "./podcastVersions";

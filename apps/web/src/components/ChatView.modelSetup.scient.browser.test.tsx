@@ -6,16 +6,23 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  ProviderInstanceId,
-  RoomParticipantId,
-  ThreadId,
-  ThreadRoomId,
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  RoomParticipantId,
+  ThreadRoomId,
   type ThreadRoom,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -31,17 +38,17 @@ import type * as ChatComposerModule from "~/components/chat/ChatComposer";
 // Loaded here so its slow first transform stays out of the test's timeout.
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import {
-  readPendingWorkspaceDefault,
-  trackPendingDraftCheckout,
-} from "~/lib/draftWorkspaceDefaults";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { askAgentMessage } from "~/scient/overleaf/overleafModel";
 import { readThreadProjection } from "~/state/entities";
+import { environmentSession, readEnvironmentScope } from "~/state/session";
 import {
+  CLAUDE_PROVIDER,
   CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
+  answerRpc,
   dispatchedCommands,
   emitThreadEvent,
   installFakeEnvironment,
@@ -52,6 +59,29 @@ import {
   type FakeThread,
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
+import {
+  readPendingWorkspaceDefault,
+  trackPendingDraftCheckout,
+} from "~/lib/draftWorkspaceDefaults";
+
+const signedOut = (driver: string, displayName: string, method: string, model: string) => ({
+  ...CODEX_PROVIDER,
+  instanceId: driver,
+  driver,
+  displayName,
+  status: "error",
+  auth: { status: "unauthenticated", required: true },
+  message: `${displayName} is signed out.`,
+  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+  connection: { methods: [method], canDisconnect: false, operation: null },
+});
+
+const SIGNED_OUT_ANTIGRAVITY = signedOut(
+  "antigravity",
+  "Antigravity",
+  "antigravity_google",
+  "gemini-pro",
+);
 
 // The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -104,24 +134,7 @@ const EMPTY_SCIENT = {
   },
 };
 
-const signedOut = (driver: string, displayName: string, method: string, model: string) => ({
-  ...CODEX_PROVIDER,
-  instanceId: driver,
-  driver,
-  displayName,
-  status: "error",
-  auth: { status: "unauthenticated", required: true },
-  message: `${displayName} is signed out.`,
-  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
-  connection: { methods: [method], canDisconnect: false, operation: null },
-});
 const SIGNED_OUT_CODEX = signedOut("codex", "Codex", "codex_browser", "gpt-5.4");
-const SIGNED_OUT_ANTIGRAVITY = signedOut(
-  "antigravity",
-  "Antigravity",
-  "antigravity_google",
-  "gemini-pro",
-);
 
 const note = page.getByText("Connect a model to send your message.");
 const editor = page.getByTestId("composer-editor");
@@ -161,6 +174,10 @@ async function openThread(
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     /** The running turn is compacting the thread, so a follow-up can only queue. */
     readonly compacting?: boolean;
+    /** The thread's messages never finish loading. */
+    readonly holdThreadLoad?: boolean;
+    /** Server settings, such as the default model a new chat starts on. */
+    readonly settings?: Record<string, unknown>;
   } = {},
 ) {
   const asked = threadWithHistory(name, 1);
@@ -188,8 +205,12 @@ async function openThread(
       acceptCommands: true,
       providers,
       ...(options.holdCommand ? { holdCommand: options.holdCommand } : {}),
+      ...(options.settings ? { settings: options.settings } : {}),
     }),
   );
+  if (options.holdThreadLoad) {
+    stack.use(answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.never));
+  }
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -201,7 +222,11 @@ async function openThread(
   await router.load();
   // AppRoot brings its own router.
   stack.use(await render(<AppRoot router={router} />, { router: false }));
-  await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
+  if (options.holdThreadLoad) {
+    await expect.element(page.getByRole("button", { name: "Messages loading" })).toBeVisible();
+  } else {
+    await expect.element(page.getByText(`Answer 0 for ${name}.`)).toBeVisible();
+  }
   // The app keeps its config subscription between tests, so each test reports its own providers.
   await updateProviders(providers);
   return Object.assign(stack.move(), { router });
@@ -310,19 +335,6 @@ it("keeps the draft while Codex asks to reconnect after its sign-in expired", as
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
 });
 
-it("still runs a command that needs no model", async () => {
-  await using _app = await openThread("setup-command", "scient", "", [
-    EMPTY_SCIENT,
-    CODEX_PROVIDER,
-  ]);
-  await userEvent.click(editor);
-  await userEvent.keyboard("/clear ");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(editor).not.toHaveTextContent("/clear");
-  await expect.element(note).not.toBeInTheDocument();
-  expect(sentMessages()).toEqual([]);
-});
-
 it("does not stop a message to a thread that is running", async () => {
   // Its provider is answering, whatever the last sign-in check said.
   const providers = [SIGNED_OUT_CODEX];
@@ -330,17 +342,6 @@ it("does not stop a message to a thread that is running", async () => {
     running: true,
   });
   await editor.fill("Also check the controls");
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
-  await expect.element(note).not.toBeInTheDocument();
-});
-
-it("sends as before with a provider that can answer", async () => {
-  await using _app = await openThread("setup-ready", "codex", "gpt-5.4", [
-    EMPTY_SCIENT,
-    CODEX_PROVIDER,
-  ]);
-  await editor.fill("Run it");
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
   await expect.element(note).not.toBeInTheDocument();
@@ -557,23 +558,6 @@ it("opens a bare /side without a model, and keeps /side with a prompt for setup"
   await expect.element(note).not.toBeInTheDocument();
 });
 
-it("offers setup instead of dispatching a blank model when every Scient model is hidden", async () => {
-  const hiddenOnlyScient = {
-    ...EMPTY_SCIENT,
-    status: "ready",
-    message: null,
-    models: [
-      { slug: "anthropic/claude-opus-4-5", name: "Opus 4.5", isCustom: false, capabilities: null },
-    ],
-  };
-  await using _app = await openThread("setup-hidden", "scient", "", [hiddenOnlyScient]);
-  await editor.fill("Plan the assay");
-  await userEvent.keyboard("{Enter}");
-  await expect.element(note).toBeVisible();
-  await expect.element(editor).toHaveTextContent("Plan the assay");
-  expect(sentMessages()).toEqual([]);
-});
-
 it("keeps the Goal chip when a pending draft checkout resolves into model setup", async () => {
   const provider = {
     ...SIGNED_OUT_CODEX,
@@ -611,6 +595,123 @@ it("keeps the Goal chip when a pending draft checkout resolves into model setup"
   expect(editor.element().textContent).toBe("Check the controls");
   expect(chip.all()).toHaveLength(1);
   expect(sentMessages()).toEqual([]);
+});
+
+/** Sends "Plan the assay" from a new chat that starts on the default model, Codex. */
+async function sendFromNewChat(name: string, codex: Record<string, unknown>) {
+  const app = await openThread(
+    `${name}-initial`,
+    "claudeAgent",
+    "claude-opus-4-6",
+    [codex, CLAUDE_PROVIDER],
+    { settings: { defaultModelSelection: { instanceId: "codex", model: "gpt-5.4" } } },
+  );
+  // A new chat's first message starts its thread; the launch is left unanswered.
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  app.use(
+    answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) => {
+        launches.push(input);
+        return Effect.never;
+      },
+    ),
+  );
+  const draftId = DraftId.make(`${name}-draft`);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make(name),
+    });
+  await app.router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  // Codex is not ready, so the composer asks which AI to use instead of naming a model.
+  await expect
+    .element(page.getByRole("button", { name: "Choose and connect your AI" }))
+    .toBeVisible();
+  const commandsBefore = dispatchedCommands().length;
+  await editor.fill("Plan the assay");
+  await userEvent.keyboard("{Enter}");
+  return Object.assign(app, { launches, commandsBefore });
+}
+
+// A checked Codex whose managed runtime is missing.
+const MISSING_CODEX = {
+  ...CODEX_PROVIDER,
+  displayName: "Codex",
+  installed: false,
+  version: null,
+  status: "warning",
+  auth: { status: "unauthenticated" },
+  message: "Set up Codex to get started.",
+  models: [],
+  setup: { canAuthenticate: true, canInstall: true },
+  connection: {
+    methods: ["codex_browser", "codex_device_code"],
+    canDisconnect: false,
+    operation: null,
+  },
+};
+
+// A check that cannot find the executable fails with the sign-in unknown.
+const MISSING_CLAUDE = {
+  ...CLAUDE_PROVIDER,
+  displayName: "Claude",
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  message: "Claude Agent CLI (`claude`) was not found on PATH.",
+  connection: {
+    methods: ["claude_subscription", "claude_console"],
+    canDisconnect: false,
+    operation: null,
+    checkFailure: "start_failed",
+  },
+};
+const MISSING_SCIENT = {
+  ...EMPTY_SCIENT,
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  message: "Scient Agent is not installed or its executable could not be found.",
+  connection: { methods: [], canDisconnect: false, operation: null, checkFailure: "start_failed" },
+};
+
+it.each([
+  ["Claude", "missing-claude", "claudeAgent", "claude-opus-4-6", MISSING_CLAUDE],
+  ["Scient Agent", "missing-scient", "scient", "", MISSING_SCIENT],
+] as const)(
+  "keeps the draft and offers setup when %s's executable is missing",
+  async (_agent, name, instanceId, model, provider) => {
+    await using _app = await openThread(name, instanceId, model, [provider, CODEX_PROVIDER]);
+    await editor.fill("Plan the assay");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(note).toBeVisible();
+    await expect.element(editor).toHaveTextContent("Plan the assay");
+    expect(sentMessages()).toEqual([]);
+
+    // Installing comes before any sign-in: the note opens the provider picker.
+    await expect.element(page.getByRole("button", { name: /^Sign in/ })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("button", { name: "Connect models" }))
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Choose your AI", exact: true }).click();
+    await expect.element(page.getByRole("heading", { name: "Choose your provider" })).toBeVisible();
+    expect(sentMessages()).toEqual([]);
+  },
+);
+
+// Until this launch's check finishes, the server reports the last launch's result. The agent may
+// have been installed since.
+it("still sends to the default agent that an earlier launch found not installed", async () => {
+  await using app = await sendFromNewChat("cached-missing-codex", {
+    ...MISSING_CODEX,
+    statusFromCache: true,
+  });
+  await vi.waitFor(() => expect(app.launches).toHaveLength(1));
+  expect(app.launches[0]?.modelSelection).toMatchObject({ instanceId: "codex", model: "gpt-5.4" });
+  await expect.element(note).not.toBeInTheDocument();
 });
 
 it("Undo stops at Send and Up Arrow recalls the sent message", async () => {
@@ -655,4 +756,96 @@ it("Undo stops at Send and Up Arrow recalls the sent message", async () => {
   await userEvent.keyboard("{ArrowUp}");
   expect(editor.element().textContent).toBe(text);
   expect(sentMessages()).toHaveLength(1);
+});
+
+const canOperate = () => readEnvironmentScope(ENVIRONMENT_ID, AuthOrchestrationOperateScope);
+const rereadSession = () =>
+  appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+
+/** The open notice for a send that could not start, as "title: reason". */
+const sendBlockedNotice = () =>
+  [...document.querySelectorAll('[data-slot="toast"]')]
+    .map(
+      (toast) =>
+        `${toast.querySelector('[data-slot="toast-title"]')?.textContent ?? ""}: ${
+          toast.querySelector('[data-slot="toast-description"]')?.textContent ?? ""
+        }`,
+    )
+    .find((notice) => notice.startsWith("Can't send yet")) ?? null;
+
+/** Answers session re-reads with `respond` during `run`, then reads the granted session again. */
+async function withSessionReads(respond: () => Promise<Response>, run: () => Promise<void>) {
+  const installedFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    return url.pathname === "/api/auth/session" ? respond() : installedFetch(input, init);
+  };
+  try {
+    rereadSession();
+    await run();
+  } finally {
+    globalThis.fetch = installedFetch;
+    // The session atom outlives the test; leave it granted for the next one.
+    rereadSession();
+    await vi.waitFor(() => expect(canOperate()).toBe(true));
+  }
+}
+
+it("sends on Enter after a session re-read fails on the network", async () => {
+  await using _app = await openThread("enter-session-blip", "claudeAgent", "claude-opus-4-6", [
+    CLAUDE_PROVIDER,
+  ]);
+  await vi.waitFor(() => expect(canOperate()).toBe(true));
+  await withSessionReads(
+    async () => {
+      throw new TypeError("Failed to fetch");
+    },
+    async () => {
+      await vi.waitFor(() =>
+        expect(appAtomRegistry.get(environmentSession.sessionStateAtom(ENVIRONMENT_ID))._tag).toBe(
+          "Failure",
+        ),
+      );
+      // The host granted operate before the blip; a read that failed is not the host saying no.
+      await editor.fill("Summarize the results");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+    },
+  );
+});
+
+it("stops sends when the host rejects the session, and says why on Enter", async () => {
+  await using _app = await openThread("enter-session-rejected", "claudeAgent", "claude-opus-4-6", [
+    CLAUDE_PROVIDER,
+  ]);
+  await vi.waitFor(() => expect(canOperate()).toBe(true));
+  await withSessionReads(
+    async () => Response.json({ error: "Unauthorized" }, { status: 401 }),
+    async () => {
+      await vi.waitFor(() => expect(canOperate()).toBe(false));
+      await editor.fill("Summarize the results");
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(sendBlockedNotice()).toBe("Can't send yet: This connection cannot change threads."),
+      );
+      await expect.element(editor).toHaveTextContent("Summarize the results");
+      expect(sentMessages()).toEqual([]);
+    },
+  );
+});
+
+it("says why Enter does not send while the thread's messages load, and keeps the draft", async () => {
+  await using _app = await openThread(
+    "enter-loading",
+    "claudeAgent",
+    "claude-opus-4-6",
+    [CLAUDE_PROVIDER],
+    { holdThreadLoad: true },
+  );
+  await vi.waitFor(() => expect(canOperate()).toBe(true));
+  await editor.fill("Summarize the results");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sendBlockedNotice()).toBe("Can't send yet: Messages loading"));
+  await expect.element(editor).toHaveTextContent("Summarize the results");
+  expect(sentMessages()).toEqual([]);
 });

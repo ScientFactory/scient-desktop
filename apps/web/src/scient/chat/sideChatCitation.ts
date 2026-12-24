@@ -1,6 +1,8 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import type { ComposerCitation, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { ComposerCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg, useMessages } from "gt-react";
 import { createContext, useEffect, useRef } from "react";
 import { create } from "zustand";

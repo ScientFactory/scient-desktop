@@ -1,5 +1,5 @@
 import { T, useGT } from "gt-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { SettingsRow, SettingsSection } from "~/components/settings/settingsLayout";
 import {

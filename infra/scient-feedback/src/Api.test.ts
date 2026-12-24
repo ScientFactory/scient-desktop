@@ -1,4 +1,4 @@
-import { FEEDBACK_CLIENT_ID_HEADER, type FeedbackReport } from "@t3tools/contracts";
+import { FEEDBACK_CLIENT_ID_HEADER, type FeedbackReport } from "@t3tools/contracts/scient/feedback";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";

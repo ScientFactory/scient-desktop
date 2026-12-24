@@ -1,14 +1,18 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic subprocess and private-file lifecycle witnesses.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic subprocess and private-file lifecycle witnesses.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import { expect, it } from "@effect/vitest";
-import { Context, Effect, Layer, Redacted } from "effect";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as TestClock from "effect/testing/TestClock";
-import { ProviderInstanceId, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { accountTokenRef } from "../accounts/AccountBoundRef.ts";

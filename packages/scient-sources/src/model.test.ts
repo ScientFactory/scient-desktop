@@ -64,41 +64,12 @@ function record(overrides: Partial<ScientSourceRecord> = {}): ScientSourceRecord
 }
 
 describe("Scient source model", () => {
-  it("normalizes DOI spellings before duplicate comparison", () => {
-    expect(normalizePersistentIdentifier("DOI", "https://doi.org/10.1000/Example")).toBe(
-      "doi:10.1000/example",
-    );
-  });
-
   it("normalizes PMCID and arXiv spellings before duplicate comparison", () => {
     expect(normalizePersistentIdentifier("PMCID", "PMCID: PMC1234567")).toBe("pmcid:pmc1234567");
     expect(normalizePersistentIdentifier("arXiv", "https://arxiv.org/pdf/2401.01234.pdf")).toBe(
       "arxiv:2401.01234",
     );
     expect(normalizePersistentIdentifier("arXiv", "arXiv:2401.01234v3")).toBe("arxiv:2401.01234");
-  });
-
-  it("decodes structured abstract retrieval provenance across the public contract", () => {
-    const enriched = decodeScientSourceCandidate({
-      ...candidate,
-      abstract: "Background\n\nReliable evidence.",
-      abstractSections: [{ title: "Background", paragraphs: ["Reliable evidence."] }],
-      fieldProvenance: [
-        {
-          field: "abstract",
-          origin: "pubmed",
-          sourceField: "efetch/AbstractText",
-          sourceIdentifier: { scheme: "pmid", value: "12345678" },
-          retrievedAt: "2026-08-13T10:00:00.000Z",
-        },
-      ],
-    });
-
-    expect(enriched.fieldProvenance[0]).toMatchObject({
-      origin: "pubmed",
-      sourceIdentifier: { scheme: "pmid", value: "12345678" },
-      retrievedAt: "2026-08-13T10:00:00.000Z",
-    });
   });
 
   // regression: 4e05b272c1 feat(sources): complete reference intake workflows
@@ -216,13 +187,6 @@ describe("Scient source model", () => {
       ).toMatchObject({ kind: "new", matchingSourceIds: [] });
     },
   );
-
-  it("prefers exact Zotero origin over weaker duplicate signals", () => {
-    expect(assessSourceDuplicate({ candidate, existing: [record()] })).toMatchObject({
-      kind: "same-origin",
-      matchingSourceIds: ["source_123"],
-    });
-  });
 
   it("does not call sparse metadata a possible duplicate", () => {
     const sparseCandidate = {

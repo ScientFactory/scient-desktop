@@ -1,5 +1,5 @@
-import { RuntimeRequestId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type {
   ApprovalResponder,

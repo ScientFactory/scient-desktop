@@ -1,10 +1,7 @@
 import { describe, it, assert } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -115,6 +112,76 @@ describe("managed provider enrichment after sign-out", () => {
         const { provider, publish } = yield* makeProvider();
         yield* publish({ ...withoutLimits, checkedAt: "2026-04-10T00:00:02.000Z" });
         assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, limits);
+      }),
+    ).pipe(Effect.provide(hostLayer)),
+  );
+});
+
+describe("managed Scient Agent models across a failed check", () => {
+  const ready = (email: string, slugs: ReadonlyArray<string>): ServerProvider => ({
+    ...withoutLimits,
+    instanceId: ProviderInstanceId.make("scient"),
+    driver: ProviderDriverKind.make("scient"),
+    auth: { status: "unknown" },
+    models: slugs.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+    connection: {
+      methods: [],
+      canDisconnect: false,
+      operation: null,
+      accounts: [
+        {
+          id: "openai-codex",
+          name: "ChatGPT",
+          kind: "account",
+          connected: true,
+          canDisconnect: true,
+          email,
+        },
+      ],
+    },
+  });
+  const { connection: _connection, ...withoutAccounts } = ready("old@example.org", []);
+  const failed: ServerProvider = { ...withoutAccounts, status: "error" };
+
+  it.effect.each([
+    { known: true, email: "old@example.org", kept: true },
+    { known: true, email: "new@example.org", kept: false },
+    // Nothing says whose models the first check listed.
+    { known: false, email: "old@example.org", kept: true },
+  ])("accounts read first: $known, then $email: explains the removed model: $kept", (test) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { known, email, kept } = test;
+        const first = ready("old@example.org", ["openai-codex/old", "openai-codex/current"]);
+        let check: ServerProvider = known ? first : { ...withoutAccounts, models: first.models };
+        const provider = yield* makeManagedServerProvider<{ readonly enabled: boolean }>({
+          resolveMaintenance: () =>
+            Effect.succeed(
+              makeManualOnlyProviderMaintenanceCapabilities({
+                provider: ProviderDriverKind.make("scient"),
+                packageName: null,
+              }),
+            ),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(failed),
+          checkProvider: Effect.sync(() => check),
+          refreshInterval: "1 hour",
+        });
+        yield* provider.refresh;
+        for (const next of [
+          ...(known ? [failed, failed] : []),
+          ready(email, ["openai-codex/current"]),
+        ]) {
+          check = next;
+          yield* provider.refresh;
+        }
+        const { models } = yield* provider.getSnapshot;
+        assert.deepStrictEqual(
+          models.map(({ slug, unavailableReason }) => [slug, unavailableReason !== undefined]),
+          [["openai-codex/current", false], ...(kept ? [["openai-codex/old", true]] : [])],
+        );
       }),
     ).pipe(Effect.provide(hostLayer)),
   );

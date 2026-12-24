@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SpeechCleanupTagger from "./cleanup/CleanupTagger.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
@@ -154,6 +154,16 @@ it.effect(
     }).pipe(Effect.provide(layer));
   },
 );
+
+it.effect("reports a linked path that holds no catalog model", () => {
+  const { layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    expect(yield* Effect.flip(speech.linkModels("/models/other.gguf"))).toMatchObject({
+      _tag: "SpeechModelUnmatchedError",
+    });
+  }).pipe(Effect.provide(layer));
+});
 
 it.effect("sends the chosen language in the spelling the loaded model advertises", () => {
   const { native, loadNative, layer } = makeHarness(MULTILINGUAL_STREAMING_MODEL_ID);
@@ -490,6 +500,18 @@ it.effect("keeps released-client dictionary spellings and recognition hints work
       }),
     ).toBe("C#, but plain C.");
     expect(native.transcribe.mock.lastCall?.[1]).toMatchObject({ vocabulary: ["C#"] });
+    // Identifier boundaries and accented words, composed or decomposed, keep their text.
+    const accentedText = ` Résumé. ${"Résumé".normalize("NFD")}.`;
+    native.transcribe.mockResolvedValueOnce({ text: `_github_ _git hub_ github.${accentedText}` });
+    expect(
+      yield* speech.transcribe(pcm(), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechCustomWords: [
+          { term: "GitHub", aliases: ["git hub"] },
+          { term: "resume", aliases: [] },
+        ],
+      }),
+    ).toBe(`_github_ _git hub_ GitHub.${accentedText}`);
   }).pipe(Effect.provide(layer));
 });
 
@@ -702,6 +724,15 @@ it.effect("holds model ownership until the stream scope closes and preserves sil
       expect(native.feed.mock.calls[0]?.[0]).toHaveLength(160);
       expect(yield* stream.finish).toBe("hello");
     }).pipe(Effect.scoped);
+    // SCIENT-FORK:START — Scient queues dictation behind an open stream instead of refusing it,
+    // so the original-recording path is checked once the stream releases the model.
+    const invalid = yield* Effect.result(
+      speech.transcribe(new Uint8Array(0), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, "m4a"),
+    );
+    expect(Result.isFailure(invalid) && invalid.failure).toMatchObject({
+      _tag: "SpeechInvalidAudioError",
+    });
+    // SCIENT-FORK:END
     expect(native.dispose).not.toHaveBeenCalled();
     yield* speech.selectModel(FALLBACK_MODEL_ID);
     expect(native.dispose).toHaveBeenCalledOnce();

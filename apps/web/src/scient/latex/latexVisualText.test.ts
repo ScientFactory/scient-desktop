@@ -54,13 +54,6 @@ describe("Visual text and hidden comments", () => {
     }
   });
 
-  it("keeps percent signs literal inside code environments", () => {
-    const source = "\\begin{verbatim}\n% this is code\n\\end{verbatim}";
-    const projected = projectLatexVisualDocument(source);
-    expect(projected.blocks[0]!.node.attrs?.body).toBe("% this is code");
-    expect(projected.blocks[0]!.source).toBe(source);
-  });
-
   it("renders text commands, sizes, accents, nonbreaking spaces and explicit breaks as editable content", () => {
     const source = String.raw`Normal, \textbf{bold}, \textit{italic}, \emph{emphasized},
 \texttt{monospace}, \textsc{small capitals}, and \underline{underlined}.

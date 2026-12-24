@@ -1,4 +1,4 @@
-import type { BrowserHistoryPage } from "@t3tools/contracts";
+import type { BrowserHistoryPage } from "@t3tools/contracts/scient/browserHistoryRpcs";
 import { resolveAddressBarInput } from "@t3tools/shared/preview";
 
 const SEARCH_PROBE = "https://suggest.invalid/?q=";

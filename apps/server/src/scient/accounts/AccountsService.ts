@@ -147,7 +147,6 @@ import type {
   ProfileStoreDoneInput,
   SessionCookie,
   AccountKeyUse,
-  TextGeneratorConfig,
   AccountPrivateUse,
   ApiKeyAuth,
   AccountSignIn,
@@ -172,7 +171,6 @@ import type {
   AccountApprovalDecision,
   AccountFillValues,
   AccountFilledTab,
-  CustomModelProtocol,
   AccountSaveInput,
   AccountSaveResult,
   AccountPendingInput,
@@ -185,28 +183,27 @@ import type {
   AccountSummary,
   AccountTarget,
   BrowserProfileRecord,
-  EnvironmentId,
   ProfileReceived,
   ProfileSendLog,
   ProfileSharedWith,
   SentProfileControls,
   AccountUseAction,
-  BrowserProfileId,
   BrowserProfileRecordUpdateInput,
   KeychainCandidatesResult,
   OnePasswordConnectInput,
   PasswordImportInput,
   PasswordImportResult,
-  ProjectId,
-  RunId,
-  ThreadId,
-  VaultSecretRef,
-  ConnectorId,
   DesktopWriteCheckInput,
   DesktopWriteCheckResult,
-} from "@t3tools/contracts";
-import { AccountId, AccountsError } from "@t3tools/contracts";
-// @effect-diagnostics nodeBuiltinImport:off -- Stable ids and digests for kept keys.
+} from "@t3tools/contracts/scient/accounts";
+import type { TextGeneratorConfig } from "@t3tools/contracts/settings";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
+import type { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
+// oxlint-disable effecttsgo/node-builtin-import -- Stable ids and digests for kept keys.
 import * as NodeCrypto from "node:crypto";
 import type { AccountAuthorization } from "@t3tools/shared/scientAccountAuthorization";
 import * as Context from "effect/Context";
@@ -440,10 +437,20 @@ export interface AccountsServiceShape {
   /** The sign-outs `rememberSignOut` keeps, on this computer. */
   readonly signedOut: Effect.Effect<ReadonlyArray<SignOut>>;
   /**
-   * Advances with every sign-out recorded here. A sign-in Scient makes by itself notes it first and
+   * Advances with every sign-out recorded here, and every sign-in state an action leaves. A sign-in Scient makes by itself notes it first and
    * asks `signOutsSince` before each submit and when it settles: one made meanwhile ends it.
    */
   readonly signOutSequence: Effect.Effect<number>;
+  /**
+   * Of these sites, those nobody signed back in to in this profile since `sequence`: a sign-in on
+   * any row counts, one in the person's own tab being kept apart from a university's, unless a
+   * sign-out covering it came later. Where someone did, the session is theirs, not Scient's to end.
+   */
+  readonly notSignedInSince: (
+    sequence: number,
+    profileId: string,
+    sites: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>>;
   readonly signOutsSince: (sequence: number) => Effect.Effect<ReadonlyArray<SignOut>>;
   /**
    * Runs `publish` under the accounts lock only if the row's site has no sign-out standing or made
@@ -491,6 +498,11 @@ export interface AccountsServiceShape {
   ) => Effect.Effect<CliPasswordStoreResult, AccountsError>;
   readonly migrateCustomModelKeys?: Effect.Effect<void>;
   readonly snapshot: Effect.Effect<AccountsSnapshot, AccountsError>;
+  /**
+   * A row's summary as it is held, without the lock or a snapshot's work: for facts that must not
+   * slow the action they describe, such as a fill's analytics.
+   */
+  readonly summaryOf?: (accountId: AccountId) => Effect.Effect<AccountSummary | undefined>;
   readonly verifyVault: Effect.Effect<boolean>;
   readonly probeVault?:
     | Effect.Effect<import("./AccountVault.ts").KeychainCheck | undefined>
@@ -851,7 +863,18 @@ export interface AccountsServiceShape {
      * login by itself (`automaticSignInBlocks`), within the site's budget.
      */
     autoSubmit?: boolean,
+    /** For HUJI's code tabs on its sign-in: the ID and proven codes alone, no password. */
+    hujiTab?: boolean,
   ) => Effect.Effect<AccountFillValues, AccountsError>;
+  /**
+   * The ID a person typed beside `email` on HUJI's texted-code tab, once HUJI matched the two: kept
+   * as the ID (`hujiId`) of the HUJI logins saved under that email that have no codes setup.
+   */
+  readonly rememberHujiId: (
+    origin: string,
+    id: string,
+    email: string,
+  ) => Effect.Effect<boolean, AccountsError>;
   /**
    * The one fallback a sign-in on `key` (from `attemptKeys`) may make, another password, route or
    * code, at most once a day per login, kept across restarts. University and staying call it too;
@@ -891,12 +914,13 @@ export interface AccountsServiceShape {
   /**
    * The person's own Show or Copy of a website password, of the one it replaced, or of an earlier
    * one in its history (`version`), or a verification code. The HUJI form may request the verified
-   * ID for its current account revision. Each request is recorded.
+   * ID for its current account revision. Automatic rotations in one view share an Activity entry.
    */
   readonly reveal: (
     accountId: AccountId,
     field: "password" | "previous" | "version" | "verification" | "huji-enrollment",
     version?: string,
+    verificationViewId?: string,
   ) => Effect.Effect<{ readonly value: string; readonly remainingMs?: number }, AccountsError>;
   /** The person puts an earlier password from the login's history (`version`) back as its own. */
   readonly usePassword: (
@@ -1063,10 +1087,13 @@ export interface AccountsServiceShape {
   /**
    * Keeps what Scient last saw of a sign-in, through `withSignIn` as a look, dated by the server
    * clock. `username`, from the page, names a passwordless row that had none, when signed in.
+   * `began`: the `signOutSequence` when the look started. What happened since wins: a sign-in or
+   * sign-out acted on meanwhile stays, and a site signed out of meanwhile isn't signed in.
    */
   readonly recordCheck: (
     accountId: AccountId,
     check: Omit<AccountSignIn, "at" | "by"> & { readonly username?: string | undefined },
+    began?: number,
   ) => Effect.Effect<void, AccountsError>;
   /**
    * Records the outcome of a use that `authorize` allowed; non-blocking unless `wait`, which a

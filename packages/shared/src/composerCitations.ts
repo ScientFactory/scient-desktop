@@ -8,7 +8,7 @@ import {
   isPdfCitation,
   pdfCitationText,
   type ComposerCitation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileCitations";
 import * as Schema from "effect/Schema";
 import {
   assistantCitationLabel,

@@ -1,7 +1,7 @@
 import type {
   OrchestrationV2Subagent,
   OrchestrationV2SubagentPresentation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 function trimmedString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;

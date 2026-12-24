@@ -2,7 +2,8 @@ import { COLLECTION_ROW, COLLECTION_ROW_BUTTON } from "./PanelChrome";
 import { msg, useGT, useMessages } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
-import type { EnvironmentId, ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { selectScientSourceMaterial } from "@scientfactory/scient-sources/material-selection";
 import { FileText, MoreVertical, Star } from "lucide-react";
 import { useState } from "react";

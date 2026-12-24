@@ -6,29 +6,24 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  IssueTrackerKind,
-  ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
-  RunId,
-  ThreadId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { useState } from "react";
@@ -52,7 +47,7 @@ import {
   readThreadShell,
   useProjects,
   useQuietThreadShells,
-  useServerConfigs,
+  useServerConfigEnvironmentIds,
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
@@ -67,12 +62,16 @@ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
+// SCIENT-FORK:START
+import { FAVORITES_SCOPE_KEY } from "../scient/sidebar/threadFavorites";
+// SCIENT-FORK:END
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/assets", { spy: true });
+vi.mock("@t3tools/client-runtime/state/thread-sort", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
@@ -184,6 +183,90 @@ describe("sidebar header new thread", () => {
       expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
     }
   });
+});
+
+it("hides and restores an environment's threads and drafts from the project picker", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const ui = useUiStateStore.getState();
+  const drafts = useComposerDraftStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  stack.defer(() => useComposerDraftStore.setState(drafts, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+  const local = project("web");
+  const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Laptop" },
+    { environmentId: remote.environmentId, label: "Studio" },
+  ]);
+  vi.mocked(useProjects).mockReturnValue([local, remote]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threadShell(local.id, 0),
+    { ...threadShell(remote.id, 1), environmentId: remote.environmentId },
+  ]);
+  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  const draftId = DraftId.make("studio-draft");
+  drafts.setProjectDraftThreadId(scopeProjectRef(remote.environmentId, remote.id), draftId, {
+    threadId: ThreadId.make("studio-thread"),
+  });
+  drafts.setPrompt(draftId, "Unsent on Studio");
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const draft = screen.getByTestId("sidebar-draft-row");
+  const remoteThread = screen.getByText("Thread 1").first();
+  await expect.element(draft).toBeInTheDocument();
+  await expect.element(remoteThread).toBeInTheDocument();
+  await screen.getByRole("combobox", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "All environments" }).click();
+  await page.getByRole("checkbox", { name: "Studio" }).click();
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(remoteThread).not.toBeInTheDocument();
+  await expect.element(draft).not.toBeInTheDocument();
+  await page.getByRole("checkbox", { name: "All environments" }).click();
+  await expect.element(remoteThread).toBeInTheDocument();
+  await expect.element(draft).toBeInTheDocument();
+});
+
+it("offers a way back when the environment filter hides every thread", async () => {
+  using stack = new DisposableStack();
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  const local = project("web");
+  const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
+  useUiStateStore.setState({
+    sidebarProjectScopeKeys: [],
+    sidebarExcludedEnvironmentIds: [local.environmentId],
+  });
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Laptop" },
+    { environmentId: remote.environmentId, label: "Studio" },
+  ]);
+  vi.mocked(useProjects).mockReturnValue([local, remote]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(local.id, 0)]);
+  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect
+    .element(screen.getByText("No threads in the selected environments"))
+    .toBeInTheDocument();
+  await screen.getByRole("button", { name: "Show all environments" }).click();
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([]);
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
@@ -331,6 +414,55 @@ describe("sidebar render isolation", () => {
     expect(jumpLabelsSince(beforeRelease)).toEqual([]);
   });
 
+  it("reuses the sorted Settled shelf while only an active thread changes", async () => {
+    const activeProject = project("active");
+    const active = threadShell(activeProject.id, 0);
+    const settled = Array.from({ length: 40 }, (_, index) => ({
+      ...threadShell(activeProject.id, index + 1),
+      settledOverride: "settled" as const,
+      settledAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+    }));
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([active, ...settled]);
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => {
+        vi.mocked(useNowMinute).mockReset();
+        vi.mocked(useProjects).mockReset();
+        vi.mocked(useQuietThreadShells).mockReset();
+      },
+    };
+    const ui = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+    await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+
+    const sortsBefore = vi.mocked(sortSettledThreads).mock.calls.length;
+    const readsBefore = vi.mocked(useQuietThreadShells).mock.calls.length;
+    for (let tick = 1; tick <= 5; tick += 1) {
+      vi.mocked(useQuietThreadShells).mockReturnValue([
+        { ...active, runningSubagentCount: tick },
+        ...settled,
+      ]);
+      await screen.rerender(ui());
+    }
+    expect(vi.mocked(useQuietThreadShells).mock.calls.length - readsBefore).toBeGreaterThan(4);
+    expect(
+      vi.mocked(sortSettledThreads).mock.calls.length - sortsBefore,
+      "redundant settled sorts while only an active thread changed",
+    ).toBe(0);
+
+    const resettled = { ...settled[0]!, settledAt: "2026-01-02T00:00:00.000Z" };
+    vi.mocked(useQuietThreadShells).mockReturnValue([active, resettled, ...settled.slice(1)]);
+    await screen.rerender(ui());
+    const resorts = vi.mocked(sortSettledThreads).mock.results.slice(sortsBefore);
+    expect(resorts).toHaveLength(1);
+    expect(resorts[0]?.value[0]).toBe(resettled);
+  });
+
   it("virtualizes a large projects menu, isolates thread rows, and defers offscreen and flyby favicons", async () => {
     using stack = new DisposableStack();
     const style = document.createElement("style");
@@ -413,13 +545,15 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeOpen, "opening Projects menu re-rendered thread rows").toBe(0);
 
     const mountedOnOpen = document.querySelectorAll('[data-slot="combobox-item"]');
-    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("122");
+    // SCIENT-FORK: 120 projects, Add project, All projects and Favorites.
+    expect(mountedOnOpen[0]?.getAttribute("aria-setsize")).toBe("123");
     expect(requestedMenuProjectCwds().size).toBeLessThan(mountedOnOpen.length);
 
     // Highlight an early option via keyboard before manually scrolling far away;
     // aria-activedescendant must keep resolving to that same mounted option.
     const searchInputEl = searchInput.element() as HTMLInputElement;
-    await userEvent.keyboard("{ArrowDown}");
+    // SCIENT-FORK: Favorites sits between All projects and the first project.
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     let activeIdBeforeScroll = "";
     await vi.waitFor(() => {
       const activeId = searchInputEl.getAttribute("aria-activedescendant");
@@ -520,13 +654,8 @@ describe("sidebar render isolation", () => {
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
     vi.mocked(useThreadRouteTarget).mockReset();
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
     vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
@@ -539,7 +668,7 @@ describe("sidebar render isolation", () => {
       vi.mocked(useNowMinute).mockReset();
       vi.mocked(useProjects).mockReset();
       vi.mocked(useQuietThreadShells).mockReset();
-      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
       vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
       vi.mocked(useOrchestrationCommand).mockReset();
       vi.mocked(readThreadShell).mockReset();
@@ -599,6 +728,78 @@ describe("sidebar render isolation", () => {
     });
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
   });
+
+  it("only re-renders the search results whose highlight changes", async () => {
+    // Keep visibility subscriptions fixed while counting highlight-driven renders.
+    using _observer = stubGlobal("IntersectionObserver", undefined);
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = Array.from({ length: 6 }, (_, index) => threadShell(activeProject.id, index));
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    stack.defer(() => {
+      vi.mocked(useNowMinute).mockReset();
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    using _timers = fakeTimers();
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+    await userEvent.fill(search, "Threa");
+    const results = screen
+      .getByRole("listbox", { name: "Thread search results" })
+      .getByRole("option");
+    await expect.element(results).toHaveLength(6);
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    // The message search debounce renders the sidebar once; polling assertions advance fake
+    // timers, so finish it before counting.
+    vi.advanceTimersByTime(1_000);
+    // SCIENT-FORK:START — a row shows a placeholder first; its body then mounts and subscribes.
+    await vi.waitFor(() =>
+      expect(
+        screen.container.querySelectorAll('[role="option"]').length,
+        "result bodies still to mount",
+      ).toBe(
+        screen.container.querySelectorAll('[data-sidebar-row-body="mounted"] [role="option"]')
+          .length,
+      ),
+    );
+    await act(() => undefined);
+    // SCIENT-FORK:END
+    const untouched = new Set(threads.slice(4).map((thread) => thread.id));
+    const rendersOfUntouched = () =>
+      vi
+        .mocked(useThreadRunningTerminalIds)
+        .mock.calls.filter(([ref]) => ref.threadId !== null && untouched.has(ref.threadId)).length;
+
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
+    // The first move renders the sidebar once, to lock the message order.
+    vi.mocked(useQuietThreadShells).mockClear();
+    await userEvent.hover(results.nth(2));
+    await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
+    expect(
+      rendersOfUntouched(),
+      "redundant search result renders while the highlight moved between other rows",
+    ).toBe(0);
+
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
+    expect(useQuietThreadShells, "sidebar renders while the highlight moved").toHaveBeenCalledTimes(
+      0,
+    );
+
+    vi.mocked(useThreadRunningTerminalIds).mockClear();
+    await userEvent.fill(search, "Thread");
+    await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    expect(rendersOfUntouched(), "redundant search result renders while typing").toBe(0);
+  });
 });
 
 describe("sidebar settle sweep", () => {
@@ -623,20 +824,15 @@ describe("sidebar settle sweep", () => {
     const settle = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
     vi.mocked(useOrchestrationCommand).mockReturnValue(settle);
     stack.defer(() => {
       vi.mocked(useProjects).mockReset();
       vi.mocked(useQuietThreadShells).mockReset();
-      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useServerConfigEnvironmentIds).mockReset();
       vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
       vi.mocked(useOrchestrationCommand).mockReset();
     });
@@ -762,18 +958,8 @@ describe("sidebar settled pagination", () => {
     );
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          {
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
-            // SCIENT-FORK: Scient's automatic placement reads the environment's capabilities.
-            environment: { capabilities: {} },
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     await using screen = await render(
       <SidebarProvider>
@@ -826,17 +1012,8 @@ describe("sidebar settled pagination", () => {
     );
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          activeProject.environmentId,
-          {
-            scratchWorkspaceRoot: null,
-            shellThreadFamilies: false,
-            environment: { capabilities: {} },
-          } as unknown as EnvironmentServerConfig,
-        ],
-      ]),
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
     );
     await using screen = await render(
       <SidebarProvider>
@@ -875,7 +1052,7 @@ describe("sidebar settled placement", () => {
         settledAt: "2026-01-01T00:00:00.000Z",
       }),
     ]);
-    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set());
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -894,6 +1071,46 @@ describe("sidebar settled placement", () => {
           ).length,
       )
       .toBe(1);
+  });
+
+  // regression: #61399 Settled rows drew the project icon after the layout hid it
+  it("hides the project icon on a settled row when the layout hides it", async () => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { hidden: ["projectIcon"] },
+    });
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("settled-thread"),
+        title: "Settled thread",
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ]);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const shelf = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]');
+    await expect.poll(shelf).not.toBeNull();
+    if (shelf()!.getAttribute("aria-expanded") === "false") await act(() => shelf()!.click());
+    const settledRow = () =>
+      screen.container.querySelector<HTMLElement>(
+        '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+      );
+    await expect.poll(settledRow).not.toBeNull();
+
+    expect(settledRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
 });
 
@@ -1215,15 +1432,7 @@ describe("sidebar thread card layout", () => {
     );
     stack.defer(() => vi.mocked(useThreadRunningTerminalIds).mockRestore());
     // A server config is what lets rows show linked pull requests and issues.
-    const serverConfig = {
-      environment: { capabilities: {} },
-    } as unknown as EnvironmentServerConfig;
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [environmentId, serverConfig],
-        [remoteId, serverConfig],
-      ]),
-    );
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([environmentId, remoteId]));
     vi.mocked(useProjects).mockReturnValue([shortProject, longProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue(states.map(thread));
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
@@ -1482,17 +1691,7 @@ describe("sidebar thread group collapse", () => {
       thread("snoozed-1", true),
       thread("snoozed-2", true),
     ]);
-    vi.mocked(useServerConfigs).mockReturnValue(
-      new Map([
-        [
-          proj.environmentId,
-          {
-            // SCIENT-FORK: Scient's automatic placement reads the environment's capabilities.
-            environment: { environmentId: proj.environmentId, capabilities: {} },
-          } as never,
-        ],
-      ]),
-    );
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(new Set([proj.environmentId]));
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
@@ -1520,6 +1719,44 @@ describe("sidebar thread group collapse", () => {
     await userEvent.click(heading("snoozed"));
     await expect.element(heading("snoozed")).toHaveAttribute("aria-expanded", "true");
     expect(heading("active").getAttribute("aria-expanded")).toBe("true");
+  });
+});
+
+describe("sidebar thread group rows", () => {
+  // regression: #62559 grouped rows drew the project icon after the layout hid it
+  it("hides the project icon on a grouped row when the layout hides it", async () => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { hidden: ["projectIcon"] },
+    });
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("grouped-thread"),
+        title: "Grouped thread",
+        group: { id: "icon-group", name: "Icon group" },
+      }),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const groupedRow = () =>
+      screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-outline"]');
+    await expect.poll(groupedRow).not.toBeNull();
+
+    expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
 });
 
@@ -1594,3 +1831,248 @@ describe("sidebar thread project name", () => {
       .toBeInTheDocument();
   });
 });
+
+// SCIENT-FORK:START — the project picker's Favorites row and its direct toggles. These need
+// this suite's module mocks, which new suites may not add.
+describe("sidebar favorites", () => {
+  const favoritesEnv = EnvironmentId.make("local");
+
+  function favoritesProject(id: string): Project {
+    return {
+      id: ProjectId.make(id),
+      environmentId: favoritesEnv,
+      title: id,
+      workspaceRoot: `/projects/${id}`,
+      repositoryIdentity: null,
+      defaultModelSelection: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      scripts: [],
+    };
+  }
+
+  function favoritesThread(projectId: string, id: string): EnvironmentThreadShell {
+    return makeThreadFixture({
+      environmentId: favoritesEnv,
+      id: ThreadId.make(id),
+      projectId: ProjectId.make(projectId),
+      title: id,
+    });
+  }
+
+  const favoritesProjectKey = (id: string) => `local:/projects/${id}`;
+  const favoritesThreadKey = (id: string) =>
+    scopedThreadKey(scopeThreadRef(favoritesEnv, ThreadId.make(id)));
+
+  /** The thread rows the list shows, in order; a thread listed twice would appear twice. */
+  function listedFavoritesRows(): string[] {
+    return [...document.querySelectorAll("[data-sidebar-row]")]
+      .map((row) => row.getAttribute("data-sidebar-row") ?? "")
+      .filter((key) => key.startsWith("local:"));
+  }
+
+  async function openProjectPicker() {
+    await userEvent.click(page.getByRole("combobox", { name: /^Projects/ }));
+    await expect.element(page.getByPlaceholder("Search projects...")).toBeVisible();
+  }
+
+  async function clickScopeToggle(name: string) {
+    const option =
+      name === "Favorites"
+        ? page.getByTestId("project-scope-favorites")
+        : page.getByRole("option", { name, exact: true });
+    await expect.element(option).toBeVisible();
+    const toggle = option.element().querySelector('[data-testid="project-scope-toggle"]');
+    expect(toggle, `${name} has an icon toggle`).not.toBeNull();
+    await userEvent.click(page.elementLocator(toggle!));
+  }
+
+  function setupFavorites(stack: DisposableStack) {
+    // Rows lay out as in the app, so a click on a name lands on the name.
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    const ui = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(ui, true));
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [], sidebarExcludedEnvironmentIds: [] });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarWorkingShelfEnabled: false,
+      // alpha-starred is in a chosen project later on; gamma-starred is not.
+      sidebarFavoriteThreads: [
+        { environmentId: favoritesEnv, threadId: ThreadId.make("alpha-starred") },
+        { environmentId: favoritesEnv, threadId: ThreadId.make("gamma-starred") },
+        // A starred thread this client does not hold is kept but never listed.
+        { environmentId: EnvironmentId.make("gone"), threadId: ThreadId.make("elsewhere") },
+      ],
+    });
+    vi.mocked(useProjects).mockReturnValue([
+      favoritesProject("alpha"),
+      favoritesProject("beta"),
+      favoritesProject("gamma"),
+    ]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      favoritesThread("alpha", "alpha-plain"),
+      favoritesThread("alpha", "alpha-starred"),
+      favoritesThread("beta", "beta-plain"),
+      favoritesThread("gamma", "gamma-starred"),
+      favoritesThread("gamma", "gamma-plain"),
+    ]);
+    stack.defer(() => vi.mocked(useProjects).mockRestore());
+    stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+  }
+
+  it("lists starred threads under Favorites, alone or beside projects, each once", async () => {
+    using stack = new DisposableStack();
+    setupFavorites(stack);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("gamma-plain").first()).toBeInTheDocument();
+    await vi.waitFor(() => expect(listedFavoritesRows()).toHaveLength(5));
+
+    // Favorites lists the two starred threads this client holds, across projects.
+    await openProjectPicker();
+    // The row counts the starred threads it would list, not the one this client lacks.
+    await vi.waitFor(() =>
+      expect(
+        JSON.stringify(page.getByTestId("project-scope-favorites").element().textContent),
+      ).toBe(JSON.stringify("Favorites2")),
+    );
+    await expect
+      .element(page.getByRole("option", { name: "Favorites", exact: true }))
+      .toBeVisible();
+    await userEvent.click(page.getByTestId("project-scope-favorites"));
+    await expect.element(page.getByPlaceholder("Search projects...")).not.toBeInTheDocument();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([FAVORITES_SCOPE_KEY]);
+    await vi.waitFor(() =>
+      expect(listedFavoritesRows().toSorted()).toEqual(
+        [favoritesThreadKey("alpha-starred"), favoritesThreadKey("gamma-starred")].toSorted(),
+      ),
+    );
+
+    // Alpha's icon adds it without closing the menu; Done then closes it.
+    await openProjectPicker();
+    await clickScopeToggle("alpha");
+    await expect.element(page.getByPlaceholder("Search projects...")).toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      FAVORITES_SCOPE_KEY,
+      favoritesProjectKey("alpha"),
+    ]);
+    await userEvent.click(page.getByRole("button", { name: "Done", exact: true }));
+    await expect.element(page.getByPlaceholder("Search projects...")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("combobox", { name: "Projects: Favorites, alpha" }))
+      .toBeInTheDocument();
+    // alpha-starred is both in alpha and starred: it is listed once.
+    await vi.waitFor(() =>
+      expect(listedFavoritesRows().toSorted()).toEqual(
+        [
+          favoritesThreadKey("alpha-plain"),
+          favoritesThreadKey("alpha-starred"),
+          favoritesThreadKey("gamma-starred"),
+        ].toSorted(),
+      ),
+    );
+
+    // Shift-click on a project's name still adds it, and keeps the menu open.
+    await openProjectPicker();
+    await userEvent.click(
+      page.getByRole("option", { name: "beta", exact: true }).getByText("beta", { exact: true }),
+      { modifiers: ["Shift"] },
+    );
+    await expect.element(page.getByPlaceholder("Search projects...")).toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      FAVORITES_SCOPE_KEY,
+      favoritesProjectKey("alpha"),
+      favoritesProjectKey("beta"),
+    ]);
+
+    // Favorites' own icon removes it; the projects stay as they were.
+    await clickScopeToggle("Favorites");
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      favoritesProjectKey("alpha"),
+      favoritesProjectKey("beta"),
+    ]);
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() =>
+      expect(listedFavoritesRows().toSorted()).toEqual(
+        [
+          favoritesThreadKey("alpha-plain"),
+          favoritesThreadKey("alpha-starred"),
+          favoritesThreadKey("beta-plain"),
+        ].toSorted(),
+      ),
+    );
+
+    // A project's name opens it alone, and All projects clears the filter.
+    await openProjectPicker();
+    await userEvent.click(page.getByRole("option", { name: "gamma", exact: true }));
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+      favoritesProjectKey("gamma"),
+    ]);
+    await openProjectPicker();
+    await userEvent.click(page.getByRole("option", { name: "All projects", exact: true }));
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+    await vi.waitFor(() => expect(listedFavoritesRows()).toHaveLength(5));
+  });
+
+  it("toggles Favorites with Shift+Enter from the search field", async () => {
+    using stack = new DisposableStack();
+    setupFavorites(stack);
+    useUiStateStore.setState({ sidebarProjectScopeKeys: [favoritesProjectKey("beta")] });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("beta-plain").first()).toBeInTheDocument();
+    await openProjectPicker();
+    await userEvent.hover(page.getByTestId("project-scope-favorites"));
+    await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+    await vi.waitFor(() =>
+      expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([
+        favoritesProjectKey("beta"),
+        FAVORITES_SCOPE_KEY,
+      ]),
+    );
+    await expect.element(page.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+  });
+
+  it("stars and unstars a thread from its row", async () => {
+    using stack = new DisposableStack();
+    setupFavorites(stack);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const row = page.elementLocator(
+      await vi.waitUntil(() =>
+        screen.container.querySelector(`[data-sidebar-row="${favoritesThreadKey("beta-plain")}"]`),
+      ),
+    );
+    await userEvent.hover(row);
+    await userEvent.click(row.getByRole("button", { name: "Add to favorites" }));
+    await vi.waitFor(() =>
+      expect(getClientSettings().sidebarFavoriteThreads.map((ref) => ref.threadId)).toContain(
+        "beta-plain",
+      ),
+    );
+    // The starred row shows its star, which unstars it.
+    await userEvent.click(row.getByRole("button", { name: "Remove from favorites" }));
+    await vi.waitFor(() =>
+      expect(getClientSettings().sidebarFavoriteThreads.map((ref) => ref.threadId)).toEqual([
+        "alpha-starred",
+        "gamma-starred",
+        "elsewhere",
+      ]),
+    );
+  });
+});
+// SCIENT-FORK:END

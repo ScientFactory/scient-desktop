@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ComputeSessionRecord } from "@t3tools/contracts";
+import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 
 import { ownedSession, ownedSessionWithNotice, type AgentScope } from "./agentComputeScope.ts";

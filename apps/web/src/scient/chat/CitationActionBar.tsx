@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { Fragment, type CSSProperties, type KeyboardEvent, type Ref } from "react";
+import { Fragment, type CSSProperties, type KeyboardEvent, type MouseEvent, type Ref } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -33,8 +33,8 @@ export function CitationActionBar({
   readonly disabled?: boolean;
   /** Stays focusable, unlike `disabled`, so the label is read out, not skipped. */
   readonly refused?: boolean;
-  /** Absent when only the annotation actions apply. */
-  readonly onAskInChat?: (() => void) | undefined;
+  /** Absent when only the annotation actions apply. The click places the comment editor. */
+  readonly onAskInChat?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
   readonly onAskInSideChat?: (() => void) | undefined;
   readonly fileActions?: Omit<FileSelectionActions, "setToolbar"> | undefined;
   readonly onHighlight?: (() => void) | undefined;

@@ -2,7 +2,7 @@ import {
   TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeSessionOwner,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 /**
  * What an agent needs to hear when the namespace it last ran code in is gone. Without it the agent
@@ -41,10 +41,12 @@ export function endedPredecessor(
   return previous;
 }
 
+/** How a session ended, as the end of a sentence that names it. */
 function endedPhrase(previous: ComputeSessionRecord): string {
   const at = previous.closedAt === null ? "" : ` at ${previous.closedAt}`;
   const reason = previous.lostReason?.trim();
-  if (reason !== undefined && reason.length > 0) return `ended${at}: ${reason}`;
+  if (reason !== undefined && reason.length > 0)
+    return `ended${at}: ${reason}${/[.!?]$/u.test(reason) ? "" : "."}`;
   return previous.status === "stopped" ? `was stopped${at}.` : `ended${at}.`;
 }
 
@@ -53,8 +55,7 @@ export function replacedSessionNotice(
   previous: ComputeSessionRecord,
   current: ComputeSessionRecord,
 ): string {
-  const ended = endedPhrase(previous);
-  return `This is a new ${current.languageId} session. Your previous one (${previous.sessionId}) ${ended}${/[.!?]$/u.test(ended) ? "" : "."} ${CONSEQUENCE}`;
+  return `This is a new ${current.languageId} session. Your previous one (${previous.sessionId}) ${endedPhrase(previous)} ${CONSEQUENCE}`;
 }
 
 /** Said once, on the first call after the session moved to a new generation. */
@@ -62,8 +63,16 @@ export function restartedSessionNotice(current: ComputeSessionRecord): string {
   return `This session (${current.sessionId}) was restarted since your last call. ${CONSEQUENCE}`;
 }
 
-/** Why a session an agent named is no longer live, so it stops retrying the old id. */
+export const OWN_SESSION = "this chat's own session, which starts when needed";
+
+/**
+ * Why a session an agent named is no longer live, in the words the replacement's notice uses, and
+ * the calls that work instead.
+ */
 export function endedSessionMessage(session: ComputeSessionRecord): string {
+  const next = `Read its runs with scient_compute_output. To run code, omit session to use ${OWN_SESSION}.`;
   const ended = endedPhrase(session);
-  return `Session '${session.sessionId}' ${ended}${/[.!?]$/u.test(ended) ? "" : "."} Its variables are gone; files on disk are unchanged. Omit session to use your own session, or call scient_compute_sessions to list live ones.`;
+  return session.lifetime === "fresh"
+    ? `Session '${session.sessionId}' ran one file once and ${ended} ${next}`
+    : `Session '${session.sessionId}' ${ended} Its variables are gone; files on disk are unchanged. ${next}`;
 }

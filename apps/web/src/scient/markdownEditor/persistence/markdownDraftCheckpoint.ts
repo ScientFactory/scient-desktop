@@ -10,8 +10,22 @@ import type {
   DocumentSaveIntent,
 } from "@scientfactory/scient-document";
 import type { MarkdownPersistenceSnapshot } from "@scientfactory/scient-markdown";
-import { EnvironmentId, ProjectFilePublicationAttention } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectFilePublicationAttention } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
+
+import {
+  isJournalHead,
+  JOURNAL_TOTAL_BYTES,
+  isJournalCorruption,
+  journalBudget,
+  planJournalWrite,
+  readJournal,
+  type JournalHead,
+  type JournalPlan,
+  type JournalSources,
+  type JournalState,
+} from "./markdownDraftJournal";
 
 const RenameTarget = Schema.Struct({
   environmentId: EnvironmentId,
@@ -106,6 +120,81 @@ const isAuthorizedCurrentReview = Schema.is(
 const isRenameIntent = Schema.is(RenameIntent);
 const isGenericSaveState = Schema.is(GenericSaveState);
 
+/**
+ * Why a file's recovery copy is not kept. Each leaves the stored bytes as they
+ * are; the text stays open and can be saved as a copy.
+ */
+export const RECOVERY_COPY_FAILURES = [
+  "unavailable", // storage could not be reached
+  "damaged", // the copy or its journal records are corrupt or missing
+  "unknown-format", // not a form this version can read
+  "owned", // another editor or file operation owns the copy
+  "unreviewed", // unreadable at open, now readable and holding text: reopen to review
+  "too-large", // over this copy's own budget; a smaller text may fit
+  "full", // no room left in recovery storage as a whole
+] as const;
+export type RecoveryCopyFailureKind = (typeof RECOVERY_COPY_FAILURES)[number];
+
+const RECOVERY_COPY_MESSAGES: Record<RecoveryCopyFailureKind, string> = {
+  unavailable: "Markdown recovery storage is unavailable; this file is not saved until it returns.",
+  damaged: "Markdown recovery data could not be read; it has been preserved.",
+  "unknown-format":
+    "This file's recovery copy is in a format this version cannot read; it has been preserved.",
+  owned: "Another editor owns this file's recovery checkpoint; its draft has been preserved.",
+  unreviewed: "This file's recovery copy holds unreviewed text; reopen the file to review it.",
+  "too-large": "Markdown recovery checkpoint exceeds its storage budget.",
+  full: "Markdown recovery storage is full.",
+};
+
+/** Carries only its kind and a fixed sentence; storage errors stay in `cause` for logs. */
+export class RecoveryCopyFailure extends Schema.TaggedError<RecoveryCopyFailure>()(
+  "RecoveryCopyFailure",
+  {
+    kind: Schema.Literals(RECOVERY_COPY_FAILURES),
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+export const isRecoveryCopyFailure = Schema.is(RecoveryCopyFailure);
+
+const recoveryCopyFailure = (kind: RecoveryCopyFailureKind, cause?: unknown) =>
+  new RecoveryCopyFailure({
+    kind,
+    message: RECOVERY_COPY_MESSAGES[kind],
+    ...(cause === undefined ? {} : { cause }),
+  });
+
+/** A recovery storage error as a failure: a full quota is `full`, anything unrecognised `unavailable`. */
+export const asRecoveryCopyFailure = (error: unknown): RecoveryCopyFailure =>
+  isRecoveryCopyFailure(error)
+    ? error
+    : recoveryCopyFailure(
+        error instanceof DOMException && error.name === "QuotaExceededError"
+          ? "full"
+          : "unavailable",
+        error,
+      );
+
+/** The recovery-copy failure behind an error, through its causes. */
+export function recoveryCopyFailureKind(error: unknown): RecoveryCopyFailureKind | null {
+  for (let current = error, depth = 0; depth < 4; depth++) {
+    if (isRecoveryCopyFailure(current)) return current.kind;
+    if (typeof current !== "object" || current === null || !("cause" in current)) return null;
+    current = current.cause;
+  }
+  return null;
+}
+
+/** Sorts a stored value no text read accepted, without reading it any further. */
+function unreadableKind(value: unknown): RecoveryCopyFailureKind {
+  if (isMetadataRenameCheckpoint(value)) return "owned";
+  if (typeof value !== "object" || value === null) return "unknown-format";
+  if ("recoveryJournal" in value) return value.recoveryJournal === 1 ? "damaged" : "unknown-format";
+  return "token" in value || "baselineSource" in value || "draftSource" in value
+    ? "damaged"
+    : "unknown-format";
+}
+
 function genericStateHoldsRecovery(state: GenericFileSaveCheckpointState | undefined): boolean {
   return (
     state !== undefined &&
@@ -162,6 +251,7 @@ export function checkpointHoldsNothing(checkpoint: MarkdownDraftCheckpoint): boo
 }
 
 export interface MarkdownDraftCheckpointStore {
+  /** Rejects with a `RecoveryCopyFailure` when a copy exists but cannot be read. */
   read(key: string): Promise<MarkdownDraftCheckpoint | undefined>;
   /** Compare and replace in one storage transaction; never erase another owner's draft. */
   replace(
@@ -296,60 +386,237 @@ function decode(value: unknown): MarkdownDraftCheckpoint | undefined {
   };
 }
 
-async function readStoredCheckpoint(key: string): Promise<unknown> {
-  return documentRecoveryDatabase.transaction(
-    "drafts",
-    "readonly",
-    (transaction) =>
-      new Promise<unknown>((resolve, reject) => {
-        const request = transaction.objectStore("drafts").get(key);
-        request.addEventListener("success", () => resolve(request.result));
-        request.addEventListener("error", () => reject(request.error));
-      }),
-  );
+/**
+ * Journal records live at `[key, numericId]` in the block store, whose other
+ * owner (documentInputCheckpoint.ts) uses only `[key, stringId]`. Outside
+ * `drafts` they never count against MAX_CHECKPOINTS, even in older builds.
+ */
+const RECORDS = "document-input-blocks";
+const journalRecords = (key: string) => IDBKeyRange.bound([key, 0], [key, Number.MAX_SAFE_INTEGER]);
+/** Every string key sorts before every array key: this range holds heads only. */
+const heads = () => IDBKeyRange.upperBound([], true);
+const unreadable = "Markdown recovery data could not be read; it has been preserved.";
+
+/** Splits a checkpoint into its source texts and the fields stored beside them. */
+function checkpointSources(checkpoint: MarkdownDraftCheckpoint): {
+  readonly sources: JournalSources;
+  readonly fields: Record<string, unknown>;
+} {
+  const {
+    token: _token,
+    baselineSource,
+    draftSource,
+    publicationSource,
+    publicationIntent,
+    renameIntent,
+    ...fields
+  } = checkpoint;
+  const sources: { -readonly [K in keyof JournalSources]: JournalSources[K] } = {
+    draft: draftSource,
+    baseline: baselineSource,
+  };
+  if (typeof publicationSource === "string") sources.publication = publicationSource;
+  const stored: Record<string, unknown> = { ...fields };
+  if (publicationIntent != null) {
+    const { source, ...intent } = publicationIntent;
+    sources.intent = source;
+    stored.publicationIntent = intent;
+  } else if (publicationIntent !== undefined) stored.publicationIntent = publicationIntent;
+  if (renameIntent != null) {
+    const {
+      baselineSource: renameBaseline,
+      source,
+      draftSource: renameDraft,
+      ...intent
+    } = renameIntent;
+    sources.renameBaseline = renameBaseline;
+    sources.renameSource = source;
+    sources.renameDraft = renameDraft;
+    stored.renameIntent = intent;
+  } else if (renameIntent !== undefined) stored.renameIntent = renameIntent;
+  return { sources, fields: stored };
 }
 
-function replaceStoredCheckpoint<T extends { readonly token: string }>(
-  key: string,
-  expectedToken: string | undefined,
-  next: T | undefined,
-  decodeBefore: (value: unknown) => T | undefined,
-): Promise<boolean> {
-  return documentRecoveryDatabase.transaction("drafts", "readwrite", (transaction) =>
-    replaceDraft(transaction, key, expectedToken, next, decodeBefore),
-  );
-}
-
-export const indexedDbMarkdownDrafts: MarkdownDraftCheckpointStore = {
-  async read(key) {
-    return decode(await readStoredCheckpoint(key));
-  },
-  async replace(key, expectedToken, next) {
+/** The inverse of `checkpointSources`, before the ordinary decode validates it. */
+function journalCheckpoint(head: JournalHead, sources: JournalSources): unknown {
+  const fields: Record<string, unknown> = { ...head.fields };
+  const intent = fields.publicationIntent;
+  if (intent != null) {
+    if (typeof intent !== "object" || sources.intent === undefined) throw new Error(unreadable);
+    fields.publicationIntent = { ...intent, source: sources.intent };
+  }
+  const rename = fields.renameIntent;
+  if (rename != null) {
     if (
-      next &&
-      2 *
-        (next.baselineSource.length +
-          next.draftSource.length +
-          (next.publicationSource?.length ?? 0) +
-          (next.publicationIntent?.source.length ?? 0) +
-          (next.renameIntent?.baselineSource.length ?? 0) +
-          (next.renameIntent?.source.length ?? 0) +
-          (next.renameIntent?.draftSource.length ?? 0)) >
-        MAX_CHECKPOINT_BYTES
-    ) {
-      throw new Error("Markdown recovery checkpoint exceeds its storage budget.");
+      typeof rename !== "object" ||
+      sources.renameBaseline === undefined ||
+      sources.renameSource === undefined ||
+      sources.renameDraft === undefined
+    )
+      throw new Error(unreadable);
+    fields.renameIntent = {
+      ...rename,
+      baselineSource: sources.renameBaseline,
+      source: sources.renameSource,
+      draftSource: sources.renameDraft,
+    };
+  }
+  return {
+    ...fields,
+    token: head.token,
+    baselineSource: sources.baseline,
+    draftSource: sources.draft,
+    ...(sources.publication === undefined ? {} : { publicationSource: sources.publication }),
+  };
+}
+
+/** Recognises either stored form without rebuilding sources: enough for ownership. */
+function decodeOwner(value: unknown): { readonly token: string } | undefined {
+  if (isJournalHead(value)) return value;
+  return decode(value);
+}
+
+/**
+ * Pre-journal copies are read as stored and become journals on their owner's
+ * next write. The state of heads read or written here plans the next write as
+ * deltas, and only while the stored head still carries the same layout id.
+ */
+export function createIndexedDbMarkdownDrafts(
+  database: Pick<typeof documentRecoveryDatabase, "transaction"> = documentRecoveryDatabase,
+  options: { readonly totalBytes?: number } = {},
+): MarkdownDraftCheckpointStore {
+  const totalBytes = options.totalBytes ?? JOURNAL_TOTAL_BYTES;
+  const states = new Map<string, JournalState>();
+  const remember = (key: string, state: JournalState | undefined) => {
+    states.delete(key);
+    if (state === undefined) return;
+    states.set(key, state);
+    // A forgotten state costs only one full write later.
+    for (const stale of states.keys()) {
+      if (states.size <= 16) break;
+      states.delete(stale);
     }
-    return replaceStoredCheckpoint(key, expectedToken, next, decode);
-  },
-  async readMetadataRename(key) {
-    return decodeMetadataRename(await readStoredCheckpoint(key));
-  },
-  async replaceMetadataRename(key, expectedToken, next) {
-    if (next !== undefined && 2 * JSON.stringify(next).length > MAX_CHECKPOINT_BYTES)
-      throw new Error("File rename checkpoint exceeds its storage budget.");
-    return replaceStoredCheckpoint(key, expectedToken, next, decodeMetadataRename);
-  },
-};
+  };
+
+  const readStored = (key: string): Promise<unknown> =>
+    database.transaction(
+      "drafts",
+      "readonly",
+      (transaction) =>
+        new Promise<unknown>((resolve, reject) => {
+          const request = transaction.objectStore("drafts").get(key);
+          request.addEventListener("success", () => resolve(request.result));
+          request.addEventListener("error", () => reject(request.error));
+        }),
+    );
+
+  const replaceOther = <T extends { readonly token: string }>(
+    key: string,
+    expectedToken: string | undefined,
+    next: T | undefined,
+    decodeBefore: (value: unknown) => T | undefined,
+  ) =>
+    database.transaction("drafts", "readwrite", (transaction) =>
+      replaceDraft(transaction, key, expectedToken, next, decodeBefore),
+    );
+
+  return {
+    async read(key) {
+      let stored: { head: unknown; records: unknown[] };
+      try {
+        stored = await database.transaction(
+          ["drafts", RECORDS],
+          "readonly",
+          (transaction) =>
+            new Promise<{ head: unknown; records: unknown[] }>((resolve, reject) => {
+              const head = transaction.objectStore("drafts").get(key);
+              const records = transaction.objectStore(RECORDS).getAll(journalRecords(key));
+              transaction.addEventListener("complete", () =>
+                resolve({ head: head.result, records: records.result }),
+              );
+              transaction.addEventListener("abort", () =>
+                reject(transaction.error ?? new Error("Markdown recovery read was interrupted.")),
+              );
+            }),
+        );
+      } catch (error) {
+        throw recoveryCopyFailure("unavailable", error);
+      }
+      try {
+        if (!isJournalHead(stored.head)) {
+          remember(key, undefined);
+          return decode(stored.head);
+        }
+        const byId = new Map<number, unknown>();
+        for (const record of stored.records)
+          if (typeof record === "object" && record !== null && "id" in record)
+            byId.set(record.id as number, record);
+        const rebuilt = readJournal(stored.head, byId);
+        const checkpoint = decode(journalCheckpoint(stored.head, rebuilt.sources));
+        remember(key, rebuilt.state);
+        return checkpoint;
+      } catch (error) {
+        remember(key, undefined);
+        throw recoveryCopyFailure(
+          isJournalCorruption(error) ? "damaged" : unreadableKind(stored.head),
+          error,
+        );
+      }
+    },
+    replace(key, expectedToken, next) {
+      if (next === undefined)
+        return database.transaction(["drafts", RECORDS], "readwrite", (transaction) =>
+          replaceJournal(transaction, key, expectedToken, undefined, () => {
+            remember(key, undefined);
+          }),
+        );
+      const { sources, fields } = checkpointSources(next);
+      const budget = journalBudget(sources);
+      return database.transaction(["drafts", RECORDS], "readwrite", (transaction) =>
+        replaceJournal(
+          transaction,
+          key,
+          expectedToken,
+          (stored) => {
+            const nextId = isJournalHead(stored) ? stored.next : 1;
+            const state = states.get(key);
+            const previous =
+              isJournalHead(stored) && state?.head.layout === stored.layout ? state : undefined;
+            const plan = (from: JournalState | undefined) =>
+              planJournalWrite({
+                token: next.token,
+                layout: randomUUID(),
+                fields,
+                sources,
+                previous: from,
+                nextId,
+              });
+            let planned = plan(previous);
+            // A layout grown past its budget is written anew before the copy is refused.
+            if (planned.head.bytes > budget && previous !== undefined) planned = plan(undefined);
+            if (planned.head.bytes > budget) throw recoveryCopyFailure("too-large");
+            const reserved = reservation(planned.head.bytes, reservedBytes(stored), budget);
+            const head = { ...planned.head, reserved };
+            return { ...planned, head, state: { ...planned.state, head } };
+          },
+          (state) => remember(key, state),
+          totalBytes,
+        ),
+      );
+    },
+    async readMetadataRename(key) {
+      return decodeMetadataRename(await readStored(key));
+    },
+    async replaceMetadataRename(key, expectedToken, next) {
+      if (next !== undefined && 2 * JSON.stringify(next).length > MAX_CHECKPOINT_BYTES)
+        throw new Error("File rename checkpoint exceeds its storage budget.");
+      return replaceOther(key, expectedToken, next, decodeMetadataRename);
+    },
+  };
+}
+
+export const indexedDbMarkdownDrafts: MarkdownDraftCheckpointStore =
+  createIndexedDbMarkdownDrafts();
 
 function replaceDraft<T extends { readonly token: string }>(
   transaction: IDBTransaction,
@@ -385,7 +652,7 @@ function replaceDraft<T extends { readonly token: string }>(
         write();
         return;
       }
-      const count = store.count();
+      const count = store.count(heads());
       count.addEventListener("success", () => {
         if (count.result >= MAX_CHECKPOINTS) transaction.abort();
         else write();
@@ -393,6 +660,125 @@ function replaceDraft<T extends { readonly token: string }>(
     });
   });
 }
+
+/** Smallest step a reservation grows by, so typing outgrows it rarely. */
+const RESERVATION_STEP = 1024 * 1024;
+
+/**
+ * A copy's share after a write of `bytes`: kept while it fits; grown by a step
+ * (checked against the total) once outgrown; released to one step of headroom,
+ * which needs no check, after the copy shrinks.
+ */
+function reservation(bytes: number, held: number, budget: number): number {
+  const step = Math.max(RESERVATION_STEP, bytes >> 3);
+  if (bytes > held) return Math.max(bytes, Math.min(budget, bytes + step));
+  return bytes + 2 * step < held ? bytes + step : held;
+}
+
+/** A head-store record's share of the total: a journal's reservation, otherwise its size. */
+function reservedBytes(value: unknown): number {
+  if (value === undefined) return 0;
+  if (isJournalHead(value)) return value.reserved ?? value.bytes;
+  let bytes = 512;
+  const visit = (item: unknown, depth: number) => {
+    if (typeof item === "string") bytes += 2 * item.length;
+    else if (typeof item === "object" && item !== null && depth < 4)
+      for (const child of Object.values(item)) visit(child, depth + 1);
+  };
+  visit(value, 0);
+  return bytes;
+}
+
+/**
+ * One compare-and-replace of a text checkpoint: ownership, journal records,
+ * compaction and removal of records no longer referenced commit together or
+ * not at all. `committed` runs only after the transaction completes.
+ */
+function replaceJournal(
+  transaction: IDBTransaction,
+  key: string,
+  expectedToken: string | undefined,
+  planFor: ((stored: unknown) => JournalPlan) | undefined,
+  committed: (state: JournalState | undefined) => void,
+  totalBytes = JOURNAL_TOTAL_BYTES,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const store = transaction.objectStore("drafts");
+    const records = transaction.objectStore(RECORDS);
+    let accepted: JournalPlan | "removed" | undefined;
+    let failure: unknown;
+    transaction.addEventListener("complete", () => {
+      if (accepted !== undefined) committed(accepted === "removed" ? undefined : accepted.state);
+      resolve(accepted !== undefined);
+    });
+    transaction.addEventListener("abort", () =>
+      reject(failure ?? transaction.error ?? new Error("Markdown recovery write was interrupted.")),
+    );
+    transaction.addEventListener("error", () => reject(failure ?? transaction.error));
+    const request = store.get(key);
+    request.addEventListener("success", () => {
+      let before: { readonly token: string } | undefined;
+      try {
+        before = decodeOwner(request.result);
+      } catch {
+        transaction.abort();
+        return;
+      }
+      if (before?.token !== expectedToken) return;
+      const commit = (plan: JournalPlan) => {
+        if (plan.replaceAll) records.delete(journalRecords(key));
+        for (const id of plan.deletes) records.delete([key, id]);
+        for (const record of plan.puts) records.put(record, [key, record.id]);
+        store.put(plan.head, key);
+        accepted = plan;
+      };
+      const write = () => {
+        if (planFor === undefined) {
+          records.delete(journalRecords(key));
+          store.delete(key);
+          accepted = "removed";
+          return;
+        }
+        let plan: JournalPlan;
+        try {
+          plan = planFor(request.result);
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+          return;
+        }
+        const held = reservedBytes(request.result);
+        if (plan.head.reserved <= held) {
+          commit(plan);
+          return;
+        }
+        // Outgrown, new or migrating: all shares together stay within the total.
+        const all = store.getAll(heads());
+        all.addEventListener("success", () => {
+          let total = plan.head.reserved - held;
+          for (const other of all.result as unknown[]) total += reservedBytes(other);
+          if (total > totalBytes) {
+            failure = recoveryCopyFailure("full");
+            transaction.abort();
+          } else commit(plan);
+        });
+      };
+      if (before || !planFor) {
+        write();
+        return;
+      }
+      const count = store.count(heads());
+      count.addEventListener("success", () => {
+        if (count.result >= MAX_CHECKPOINTS) transaction.abort();
+        else write();
+      });
+    });
+  });
+}
+
+/** First wait before a failed background copy is tried again, doubling up to the cap. */
+export const CHECKPOINT_RETRY_FIRST_MS = 1_000;
+export const CHECKPOINT_RETRY_MAX_MS = 30_000;
 
 /** A coalesced recovery copy, never a second publisher of the Markdown file. */
 export class MarkdownDraftCheckpointWriter {
@@ -414,17 +800,36 @@ export class MarkdownDraftCheckpointWriter {
   private writing: Promise<void> | undefined;
   private disabled = false;
   private retired = false;
-  private keepRecovery = false;
+  /** A stored copy that could not be read: nothing is written until it is accounted for. */
+  private blocked: RecoveryCopyFailure | undefined;
+  /** The wait before the next background retry; 0 while the last write succeeded. */
+  private retryDelay = 0;
   private renameIntent: DocumentRenameIntent | null;
   private readonly genericSaveState: GenericFileSaveCheckpointState | undefined;
 
+  /** Why copies are not being kept, as last reported; null while they are. */
+  private status: RecoveryCopyFailureKind | null = null;
+  private readonly onStatus: ((status: RecoveryCopyFailureKind | null) => void) | undefined;
+
+  /**
+   * `unreadable`: the copy could not be read at open; nothing is written or
+   * removed, and each admission rereads it, going on once it is gone or holds
+   * nothing. `onStatus`: told once when background copies stop, and once when
+   * they resume; strict admissions report to their callers instead.
+   */
   constructor(
     private readonly key: string,
     private readonly store: MarkdownDraftCheckpointStore,
     initial?: MarkdownDraftCheckpoint,
+    options: {
+      readonly unreadable?: RecoveryCopyFailure | undefined;
+      readonly onStatus?: (status: RecoveryCopyFailureKind | null) => void;
+    } = {},
   ) {
+    this.blocked = options.unreadable;
+    this.onStatus = options.onStatus;
+    this.status = options.unreadable?.kind ?? null;
     this.token = initial?.token;
-    this.keepRecovery = initial !== undefined && !checkpointHoldsNothing(initial);
     this.renameIntent = initial?.renameIntent ?? null;
     this.genericSaveState = initial?.genericSaveState;
     this.lastAuthorizedCurrentReview = initial?.authorizedCurrentReview ?? null;
@@ -437,7 +842,6 @@ export class MarkdownDraftCheckpointWriter {
   update(snapshot: MarkdownPersistenceSnapshot, pendingOnlyForRename = false): void {
     if (this.disabled || this.retired) return;
     const keep = (snapshot.pending && !pendingOnlyForRename) || this.extensionsHoldRecovery();
-    this.keepRecovery = keep;
     const source = keep ? snapshot.draftSource : undefined;
     const conflict = snapshot.conflict !== null;
     if (
@@ -466,6 +870,7 @@ export class MarkdownDraftCheckpointWriter {
     this.lastCurrentMissing = snapshot.currentMissing;
     this.lastAuthorizedCurrentReview = snapshot.authorizedCurrentReview;
     this.latest = { snapshot, keep };
+    if (this.blocked) return;
     if (!keep && this.token === undefined && this.writing === undefined) {
       clearTimeout(this.timer);
       this.timer = undefined;
@@ -473,11 +878,30 @@ export class MarkdownDraftCheckpointWriter {
       return;
     }
     // Leading deadline, not an endlessly postponed debounce during typing.
+    // After a failure, the next attempt waits out the current backoff.
     if (this.timer === undefined && this.writing === undefined)
-      this.timer = setTimeout(() => {
-        this.timer = undefined;
-        void this.drain();
-      }, 200);
+      this.timer = setTimeout(
+        () => {
+          this.timer = undefined;
+          void this.drain();
+        },
+        Math.max(200, this.retryDelay),
+      );
+  }
+
+  /** Why copies of this file are not being kept, or null while they are. */
+  getStatus(): RecoveryCopyFailureKind | null {
+    return this.status;
+  }
+
+  private report(status: RecoveryCopyFailureKind | null): void {
+    if (status === this.status) return;
+    this.status = status;
+    try {
+      this.onStatus?.(status);
+    } catch (error) {
+      console.error("Markdown recovery status observer failed:", error);
+    }
   }
 
   /**
@@ -492,15 +916,12 @@ export class MarkdownDraftCheckpointWriter {
     this.timer = undefined;
     while (this.writing !== undefined) await this.writing;
     if (this.retired) throw new Error("This file's recovery checkpoint has retired.");
-    if (this.disabled)
-      throw new Error(
-        "Another editor owns this file's recovery checkpoint; its draft has been preserved.",
-      );
+    if (this.disabled) throw recoveryCopyFailure("owned");
+    await this.admitAfterUnreadable();
     // Typing may have advanced while an ordinary checkpoint was committing.
     const current = this.latest?.snapshot;
     const publication =
       current?.publicationIntent === snapshot.publicationIntent ? current : snapshot;
-    this.keepRecovery = true;
     this.latest = undefined;
     await this.persist(publication, true);
     if (this.retired) throw new Error("This file's recovery checkpoint retired during admission.");
@@ -515,6 +936,7 @@ export class MarkdownDraftCheckpointWriter {
       throw new Error(
         "This file's recovery checkpoint no longer admits reviewed current confirmation.",
       );
+    await this.admitAfterUnreadable();
     this.latest = undefined;
     this.strictReviewWriting = true;
     try {
@@ -526,7 +948,13 @@ export class MarkdownDraftCheckpointWriter {
       this.lastAuthorizedCurrentReview = snapshot.authorizedCurrentReview;
     } finally {
       this.strictReviewWriting = false;
-      if (this.latest && !this.disabled && !this.retired && this.timer === undefined)
+      if (
+        this.latest &&
+        !this.disabled &&
+        !this.retired &&
+        !this.blocked &&
+        this.timer === undefined
+      )
         this.timer = setTimeout(() => {
           this.timer = undefined;
           void this.drain();
@@ -544,6 +972,7 @@ export class MarkdownDraftCheckpointWriter {
     while (this.writing !== undefined) await this.writing;
     if (this.retired || this.disabled)
       throw new Error("This file's recovery checkpoint no longer admits mutations.");
+    await this.admitAfterUnreadable();
     const previous = this.renameIntent;
     if (
       previous !== null &&
@@ -574,7 +1003,6 @@ export class MarkdownDraftCheckpointWriter {
         "The rename acknowledgement does not match its frozen destination and revision.",
       );
     this.renameIntent = intent;
-    this.keepRecovery = true;
     this.latest = undefined;
     await this.persist(snapshot, true);
     if (this.retired)
@@ -586,14 +1014,18 @@ export class MarkdownDraftCheckpointWriter {
     clearTimeout(this.timer);
     this.timer = undefined;
     while (this.writing !== undefined) await this.writing;
-    if (this.retired || this.disabled || this.renameIntent?.mutationId !== mutationId)
+    if (
+      this.retired ||
+      this.disabled ||
+      this.blocked ||
+      this.renameIntent?.mutationId !== mutationId
+    )
       throw new Error("The pending rename no longer belongs to this checkpoint writer.");
     const previous = this.renameIntent;
     this.renameIntent = null;
     this.latest = undefined;
     try {
       await this.persist(snapshot, snapshot.pending);
-      this.keepRecovery = snapshot.pending || this.extensionsHoldRecovery();
     } catch (error) {
       this.renameIntent = previous;
       throw error;
@@ -609,30 +1041,6 @@ export class MarkdownDraftCheckpointWriter {
   }
 
   /**
-   * Before an in-place rename: waits for a copy being written, then removes
-   * this writer's copy, which must not outlive the old name. True once no copy
-   * of this writer remains; false if one with unsaved work is due, or removal
-   * failed (the caller then renames the ordinary way).
-   */
-  async settle(): Promise<boolean> {
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    while (this.writing !== undefined) await this.writing;
-    if (this.disabled || this.keepRecovery || this.extensionsHoldRecovery()) return false;
-    this.latest = undefined;
-    if (this.token === undefined) return true;
-    try {
-      if (await this.store.replace(this.key, this.token, undefined)) {
-        this.token = undefined;
-        return true;
-      }
-    } catch (error) {
-      console.error("Markdown recovery checkpoint could not be removed before a rename:", error);
-    }
-    return false;
-  }
-
-  /**
    * The document left this path (a rename). Stops further copies, waits for one
    * already being written, then removes only the copy this writer owns.
    */
@@ -643,7 +1051,8 @@ export class MarkdownDraftCheckpointWriter {
     this.timer = undefined;
     this.latest = undefined;
     while (this.writing !== undefined) await this.writing;
-    if (this.disabled || this.token === undefined || this.extensionsHoldRecovery()) return;
+    if (this.disabled || this.blocked || this.token === undefined || this.extensionsHoldRecovery())
+      return;
     try {
       if (await this.store.replace(this.key, this.token, undefined)) this.token = undefined;
     } catch (error) {
@@ -652,14 +1061,74 @@ export class MarkdownDraftCheckpointWriter {
     }
   }
 
+  /**
+   * Rereads a copy that could not be read at open. Admission goes on only once
+   * it is gone, or holds nothing and is taken over; otherwise its bytes stay
+   * and this rejects with why.
+   */
+  private async admitAfterUnreadable(): Promise<void> {
+    if (!this.blocked) return;
+    let stored: MarkdownDraftCheckpoint | undefined;
+    try {
+      stored = await this.store.read(this.key);
+    } catch (error) {
+      this.blocked = asRecoveryCopyFailure(error);
+      this.report(this.blocked.kind);
+      throw this.blocked;
+    }
+    if (this.retired) throw new Error("This file's recovery checkpoint has retired.");
+    if (stored !== undefined && !checkpointHoldsNothing(stored)) {
+      this.blocked = recoveryCopyFailure("unreviewed");
+      this.report("unreviewed");
+      throw this.blocked;
+    }
+    this.blocked = undefined;
+    this.token = stored?.token;
+    this.report(null);
+  }
+
   private drain(): Promise<void> {
-    if (this.writing !== undefined || this.disabled || this.retired || !this.latest)
+    if (this.writing !== undefined || this.disabled || this.retired || this.blocked || !this.latest)
       return this.writing ?? Promise.resolve();
     const { snapshot, keep } = this.latest;
     this.latest = undefined;
     return this.persist(snapshot, keep).catch((error: unknown) => {
-      console.error("Markdown recovery checkpoint failed:", error);
+      const streak = this.retryDelay > 0;
+      if (!streak) console.error("Markdown recovery checkpoint failed:", error);
+      const failure = asRecoveryCopyFailure(error);
+      // One storage blip is retried quietly; a refusal that will repeat is reported at once.
+      const lasting = failure.kind === "too-large" || failure.kind === "owned";
+      if (!this.retired && (streak || lasting)) this.report(failure.kind);
+      // Typing or a state change queued while this write was in flight is newer.
+      this.scheduleRetry(failure.kind, this.latest?.snapshot !== snapshot);
     });
+  }
+
+  /**
+   * Retries a failed background copy after a doubling wait, with the newest
+   * snapshot. A copy over its budget is not retried unchanged: only a newer
+   * snapshot is tried, after the same wait. Lost ownership, retirement and an
+   * unread copy stop retries; strict admissions report their own failure.
+   */
+  private scheduleRetry(kind: RecoveryCopyFailureKind, newer: boolean): void {
+    if (
+      this.disabled ||
+      this.retired ||
+      this.blocked ||
+      !this.latest ||
+      this.writing !== undefined ||
+      this.timer !== undefined
+    )
+      return;
+    this.retryDelay =
+      this.retryDelay === 0
+        ? CHECKPOINT_RETRY_FIRST_MS
+        : Math.min(CHECKPOINT_RETRY_MAX_MS, this.retryDelay * 2);
+    if (kind === "too-large" && !newer) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.drain();
+    }, this.retryDelay);
   }
 
   private persist(snapshot: MarkdownPersistenceSnapshot, keep: boolean): Promise<void> {
@@ -689,9 +1158,8 @@ export class MarkdownDraftCheckpointWriter {
       if (this.token !== undefined || next !== undefined) {
         if (!(await this.store.replace(this.key, this.token, next))) {
           this.disabled = true;
-          throw new Error(
-            "Another editor owns this file's recovery checkpoint; its draft has been preserved.",
-          );
+          this.report("owned");
+          throw recoveryCopyFailure("owned");
         }
         this.token = next?.token;
       }
@@ -701,6 +1169,8 @@ export class MarkdownDraftCheckpointWriter {
     this.writing = write.then(
       () => {
         this.writing = undefined;
+        this.retryDelay = 0;
+        if (!this.disabled) this.report(null);
         if (this.latest && !this.disabled && !this.retired && !this.strictReviewWriting)
           void this.drain();
       },

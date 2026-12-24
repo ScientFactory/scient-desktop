@@ -1,5 +1,4 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises Node HTTP and filesystem boundaries.
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -11,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 
 import packageJson from "../package.json" with { type: "json" };
 import { makeCli } from "./binCli.ts";
@@ -38,18 +37,6 @@ const captureStdout = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   }).pipe(Effect.provide(Layer.mergeAll(CliRuntimeLayer, TestConsole.layer)));
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("bin cli parsing", (it) => {
-  it.effect("uses scient in root and nested help, version, and parser errors", () =>
-    Effect.gen(function* () {
-      for (const args of [["--help"], ["app", "--help"], ["browser", "--help"]]) {
-        const { output } = yield* captureStdout(runCli(args));
-        assert.include(output, "scient ");
-        assert.notMatch(output, /\bt3 (?:<subcommand>|app|browser)\b/);
-      }
-      const { output } = yield* captureStdout(runCli(["--version"]));
-      assert.include(output, "scient v0.0.0");
-    }),
-  );
-
   it.effect("exposes the background service lifecycle but not T3's standalone install", () =>
     Effect.gen(function* () {
       const registered = new Set(

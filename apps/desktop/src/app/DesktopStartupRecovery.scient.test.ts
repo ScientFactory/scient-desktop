@@ -1,4 +1,4 @@
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
 
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";

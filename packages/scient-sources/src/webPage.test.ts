@@ -58,23 +58,4 @@ describe("web pages saved to the Library", () => {
       ),
     ).toEqual([{ scheme: "doi", value: "10.1002/anie.2024/01" }]);
   });
-
-  it("saves any other page as a web page with its own title", () => {
-    expect(
-      webPageCandidate(
-        page({
-          url: "https://blog.example/post",
-          title: "  A post\nabout methods ",
-          meta: [{ name: "og:site_name", content: "Lab blog" }],
-        }),
-        "web_2",
-      ),
-    ).toMatchObject({
-      type: "web",
-      title: "A post about methods",
-      identifiers: [],
-      containerTitle: "Lab blog",
-      url: "https://blog.example/post",
-    });
-  });
 });

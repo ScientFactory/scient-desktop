@@ -1,26 +1,20 @@
 /**
  * Scient's model-merge policy for providers whose catalogs are authoritative:
- * Claude's curated catalog, and the live inventories of Droid, Pi and Scient
- * Agent.
+ * the live inventories of Droid, Pi, Oh My Pi and Scient Agent.
  */
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** Whether a refresh keeps models it no longer lists, or undefined for the default policy. */
 export const scientRetainMissingProviderModels = (
   provider: ServerProvider,
 ): boolean | undefined => {
-  // Claude's probe returns T3's curated versioned catalog together with the
-  // current settings-defined custom models. Treat it as authoritative so SDK
-  // aliases or models from an older catalog cannot survive a refresh.
-  if (provider.driver === ProviderDriverKind.make("claudeAgent")) {
-    return false;
-  }
-
-  // Successful Droid/Scient Agent discovery is authoritative: revoked models must disappear. Retain
-  // models only through pending initial or failed installed probes.
+  // Successful discovery is authoritative, also when it lists nothing: revoked models must
+  // disappear. Retain models only through pending initial or failed installed probes.
   if (
     provider.driver === ProviderDriverKind.make("droid") ||
     provider.driver === ProviderDriverKind.make("pi") ||
+    provider.driver === ProviderDriverKind.make("omp") ||
     provider.driver === ProviderDriverKind.make("scient")
   ) {
     const isPendingInitialProbe =
@@ -41,6 +35,24 @@ export const scientRetainMissingProviderModels = (
 
   return undefined;
 };
+
+/**
+ * Whether a Claude refresh marked `modelsIncomplete` may come through a different gateway than
+ * the check that listed the previous models. Claude Code's gateway cache can be empty on a new
+ * gateway's first check, and models another gateway listed must not be offered under this one.
+ * Only a ready check with the same sign-in type and endpoint vouches for them.
+ */
+export const scientClaudeModelsFromOtherGateway = (
+  previous: ServerProvider,
+  next: ServerProvider,
+): boolean =>
+  next.driver === ProviderDriverKind.make("claudeAgent") &&
+  next.modelsIncomplete === true &&
+  !(
+    previous.status === "ready" &&
+    previous.auth.type === next.auth.type &&
+    previous.auth.endpoint === next.auth.endpoint
+  );
 
 /** The merged model for a Scient-managed driver, or undefined for the default merge. */
 export const mergeScientProviderModel = (

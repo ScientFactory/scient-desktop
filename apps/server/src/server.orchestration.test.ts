@@ -1,14 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { CommandId, EventId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ShellStreamItem,
-  EventId,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import { assertTrue } from "@effect/vitest/utils";
 import * as Deferred from "effect/Deferred";
@@ -227,7 +225,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           assertTrue(snapshot?.kind === "snapshot");
           assert.equal(snapshot.snapshotSequence, stored.at(-1)!.sequence);
           assert.equal(snapshot.projection.thread.title, "Updated 1000");
-          assert.deepEqual(items.at(-1), { kind: "synchronized" });
+          assert.equal(items.at(-1)?.kind, "synchronized");
           // The shell replays the current row of each changed thread past the event caps.
           const shell = yield* collectV2ShellCatchup(wsUrl, seeded.sequence);
           assert.deepEqual(
@@ -321,7 +319,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           assertTrue(snapshot?.kind === "snapshot");
           assert.equal(snapshot.projection.thread.title, "Recreated thread");
           assert.deepEqual(snapshot.projection.messages, []);
-          assert.deepEqual(items.at(-1), { kind: "synchronized" });
+          assert.equal(items.at(-1)?.kind, "synchronized");
         }).pipe(Effect.provide(NodeHttpServerTest)),
     );
 

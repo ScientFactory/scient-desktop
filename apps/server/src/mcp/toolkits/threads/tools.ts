@@ -1,6 +1,7 @@
-import { ContextHandoffId, NonNegativeInt, ThreadId } from "@t3tools/contracts";
+import { ContextHandoffId, NonNegativeInt, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import { ScientOperation } from "../../ScientOperationTool.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";

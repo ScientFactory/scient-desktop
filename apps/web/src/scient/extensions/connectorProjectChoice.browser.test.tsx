@@ -1,5 +1,6 @@
 import "~/index.css";
-import { ConnectorId, type ConnectorSummary, ProjectId } from "@t3tools/contracts";
+import { ConnectorId, type ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

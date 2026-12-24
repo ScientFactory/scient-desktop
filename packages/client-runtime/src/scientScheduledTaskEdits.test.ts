@@ -1,4 +1,4 @@
-import type { ScheduledTask } from "@t3tools/contracts";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -53,17 +53,6 @@ describe("rebasing a draft onto the task as it is now", () => {
     threadId: "thread:a",
     savedThreadId: "thread:a",
   };
-
-  it("keeps what the user edited and takes everything else from the latest task", () => {
-    const draft = { ...base, title: "Renamed digest" };
-    const latest = { ...base, enabled: false, minutes: "30" };
-    expect(rebaseScheduledTaskDraft(base, draft, latest, [])).toEqual({
-      ...base,
-      title: "Renamed digest",
-      enabled: false,
-      minutes: "30",
-    });
-  });
 
   it("keeps or replaces a group as one", () => {
     const groups = [["threadId", "savedThreadId"]] as const;

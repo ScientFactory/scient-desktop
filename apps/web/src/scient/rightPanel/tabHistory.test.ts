@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -7,7 +8,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import {
   goBackInTab,
   goForwardInTab,
-  renameInTabHistory,
+  renameFileTab,
   type TabDepartureGuard,
   watchTabHistory,
 } from "./tabHistory";
@@ -76,16 +77,6 @@ describe("tab history", () => {
     expect(activeTab(ref)).toBe(browserId);
   });
 
-  it("does not take picking a tab in the strip for a move", () => {
-    const ref = watchedThread();
-    panel().openFile(ref, "a.md");
-    panel().openFile(ref, "b.md");
-    panel().activateSurface(ref, "file:a.md");
-    expect(goBackInTab(ref, "file:a.md")).toBe(false);
-    expect(goForwardInTab(ref, "file:a.md")).toBe(false);
-    expect(activeTab(ref)).toBe("file:a.md");
-  });
-
   it("forgets a closed tab and every way back to it", () => {
     const ref = watchedThread();
     panel().openFile(ref, "a.md");
@@ -101,9 +92,7 @@ describe("tab history", () => {
   it("carries a renamed tab's history to its new path", () => {
     const ref = watchedThread();
     openReadmeFromFiles(ref);
-    renameInTabHistory(ref, "README.md", "GUIDE.md", () =>
-      panel().renameFileSurface(ref, "README.md", "GUIDE.md"),
-    );
+    renameFileTab(ref, "README.md", "GUIDE.md");
     expect(tabs(ref)).toEqual(["file:GUIDE.md"]);
     expect(goForwardInTab(ref, "file:GUIDE.md")).toBe(false);
 
@@ -119,9 +108,7 @@ describe("tab history", () => {
     panel().navigateFolder(ref, "files", "old.ts", "old.ts");
     panel().openFile(ref, "new.ts");
     panel().activateSurface(ref, "file:old.ts");
-    renameInTabHistory(ref, "old.ts", "new.ts", () =>
-      panel().renameFileSurface(ref, "old.ts", "new.ts"),
-    );
+    renameFileTab(ref, "old.ts", "new.ts");
     expect(tabs(ref)).toEqual(["file:new.ts"]);
     expect(goForwardInTab(ref, "file:new.ts")).toBe(false);
 

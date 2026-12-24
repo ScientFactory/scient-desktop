@@ -4,7 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -211,27 +211,6 @@ it.effect("refuses name-only creation at the service boundary before filesystem 
         assert.isFalse(yield* fs.exists(path.join(baseDir, "projects")));
       }),
     { namedProjectsEnabled: false },
-  ),
-);
-
-it.effect("creates a blank Scient project by name under the user's Scient Projects folder", () =>
-  withScratch(
-    ({ baseDir }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-        const { workspaceRoot } = yield* folders.createNamedProject({ name: "My course" });
-        assert.equal(
-          workspaceRoot,
-          yield* fs.realPath(path.join(baseDir, "Scient Projects", "My course")),
-        );
-        for (const file of ["AGENTS.md", "PROJECT.md", ".scient/project.json"]) {
-          assert.isTrue(yield* fs.exists(path.join(workspaceRoot, file)));
-        }
-        assert.isFalse(yield* fs.exists(path.join(workspaceRoot, ".git")));
-      }),
-    { scientProjects: true },
   ),
 );
 

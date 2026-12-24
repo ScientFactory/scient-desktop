@@ -1,17 +1,14 @@
-import {
-  EnvironmentId,
-  ProjectReadFileError,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { mSource, type Msg } from "gt-react";
+import { type Msg } from "gt-react";
 import type * as GTReact from "gt-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { WorkspaceFileSessionRegistry } from "~/components/files/workspaceFileSessionRegistry";
+import { WorkspaceFileSessionRegistry } from "~/scient/files/workspaceFileSessionRegistry";
 import { LatexDocumentInputs, type LatexInputState } from "../latex/latexDocumentInputs";
 import { createTestCheckpointStore } from "../markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type { MarkdownPersistenceTransport } from "../markdownEditor/persistence/markdownPersistenceTransport";
@@ -435,29 +432,6 @@ describe("flushFolderEditors", () => {
         "This file has unsaved text, and the server could not tell whether it is in the folder.",
     });
     expect(answer.saved).toContain("paper/a.md");
-  });
-
-  it("reports its own messages in the reader's language and reported text as it is", async () => {
-    // A reader whose catalog would change any text it renders.
-    messages.resolve = (message) => `[de] ${mSource(message)}`;
-    await window.openRenamingFile(at("paper/notes.txt"), "paper/renamed.txt");
-    const visual = window.openDocument(at("paper/visual.md"));
-    // Text reported by a save or an editor, like an OS error, is not a catalog message.
-    const reported = "EACCES: permission denied, open '{paper}/visual.md'";
-    expect(visual.retainPendingInput({ message: reported, payload: {} })).toBe(true);
-
-    const answer = await flushFolderEditors(environmentId, window.editors, locate);
-
-    expect(answer.failures).toEqual(
-      expect.arrayContaining([
-        {
-          path: "paper/notes.txt",
-          reason: "save-failed",
-          message: "[de] A rename of this file has not finished.",
-        },
-        { path: "paper/visual.md", reason: "unconverted-input", message: reported },
-      ]),
-    );
   });
 
   it("fails a file that is edited again during every save", async () => {

@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { projectDisplayTitle } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useMessages } from "gt-react";
 
 import { useProjects } from "~/state/entities";
@@ -33,7 +34,7 @@ export function useActiveProjectTarget(): ActiveProjectTarget | null {
   return {
     environmentId: project.environmentId,
     cwd,
-    projectName: projectDisplayTitle(project, messages),
+    projectName: scratchProjectDefaultLabel(project, messages) ?? project.title,
     threadRef: scopeThreadRef(thread.environmentId, threadId),
   };
 }

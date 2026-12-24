@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ComputeSessionRecord } from "@t3tools/contracts";
+import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
 
 import { endedPredecessor, endedSessionMessage, replacedSessionNotice } from "./sessionNotice.ts";
 
@@ -84,5 +84,27 @@ describe("the notice for a replaced session", () => {
     );
     expect(message).toContain("Session 'agent-old' was stopped at 2026-12-18T09:00:00.000Z.");
     expect(message).toContain("Its variables are gone");
+  });
+
+  it("gives the same reason in the notice and to an agent naming the ended session", () => {
+    const closed = session({
+      sessionId: "agent-reaped",
+      status: "stopped",
+      closedAt: "2026-12-18T09:15:00.000Z",
+      lostReason: "Closed to make room for another session",
+    });
+    const reason =
+      "ended at 2026-12-18T09:15:00.000Z: Closed to make room for another session. ";
+    expect(endedSessionMessage(closed)).toContain(`Session 'agent-reaped' ${reason}`);
+    expect(replacedSessionNotice(closed, current)).toContain(`(agent-reaped) ${reason}`);
+  });
+
+  it("does not claim a one-run session lost variables", () => {
+    const message = endedSessionMessage(
+      session({ sessionId: "fresh", status: "stopped", lifetime: "fresh" }),
+    );
+    expect(message).toBe(
+      "Session 'fresh' ran one file once and was stopped. Read its runs with scient_compute_output. To run code, omit session to use this chat's own session, which starts when needed.",
+    );
   });
 });

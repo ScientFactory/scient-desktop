@@ -1,11 +1,9 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import {
-  EnvironmentId,
-  ProjectWriteFileError,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
+import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -352,12 +350,12 @@ describe("workspace refresh ownership", () => {
       revision: "r1",
     });
     expect(mocks.clearFile).not.toHaveBeenCalled();
+    // The save session drops the draft when it applies the choice; the view only settles.
     await act(() => result.handleSaveResolutionApplied("discard"));
-    expect(mocks.clearFile).toHaveBeenCalledWith(
-      input.environmentId,
-      input.cwd,
-      input.relativePath,
-    );
+    result = await render(_fixture, { sourcePending: false });
+    expect(result.saveResolution).toBeNull();
+    expect(result.reloadNotice).toBeNull();
+    expect(mocks.clearFile).not.toHaveBeenCalled();
   });
 
   it("never clears a dirty buffer when retrying after a failed refresh", async () => {
@@ -394,6 +392,67 @@ describe("workspace refresh ownership", () => {
     result = await render(_fixture, { sourcePending: true });
     expect(result.reloadNotice).toMatchObject({ kind: "manual-reload", contents: null });
     expect(result.reloadNotice?.readFailed).toBeUndefined();
+  });
+
+  it("makes Try again after a transient failure only a resend, never a choice of revision", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    // A newer read is on screen, but Try again must not offer to write over it.
+    mocks.file = {
+      authoritativeData: file("External", "r1"),
+      data: file("My draft", "r0"),
+      error: null,
+      isPending: false,
+    };
+    let result = await render(_fixture, { sourcePending: true });
+    await act(() =>
+      result.handleSaveFailure(
+        "report.md",
+        new ConnectionTransientError({ reason: "transport", detail: "closed 1006" }),
+      ),
+    );
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.saveRetryReady).toBe(true);
+    await act(() => result.requestRetrySave());
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.saveResolution).toMatchObject({ relativePath: "report.md", action: "resend" });
+    expect(result.saveError).toBeNull();
+  });
+
+  it("keeps Try again after a failure that is not transient a choice over the current file", async () => {
+    await using _fixture = _createFixture();
+    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
+    await _setupFixture0(_fixture);
+
+    mocks.file = {
+      authoritativeData: file("External", "r1"),
+      data: file("My draft", "r0"),
+      error: null,
+      isPending: false,
+    };
+    let result = await render(_fixture, { sourcePending: true });
+    // A refusal that names no current revision leaves the save notice, not the conflict notice.
+    await act(() =>
+      result.handleSaveFailure(
+        "report.md",
+        new ProjectWriteFileError({
+          cwd: "/workspace",
+          relativePath: "report.md",
+          failure: "revision_conflict",
+        }),
+      ),
+    );
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.saveRetryReady).toBe(true);
+    await act(() => result.requestRetrySave());
+    result = await render(_fixture, { sourcePending: true });
+    expect(result.saveResolution).toMatchObject({
+      relativePath: "report.md",
+      action: "retry",
+      revision: "r1",
+    });
   });
 });
 

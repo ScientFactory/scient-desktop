@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Only synthetic release and extension files.
+// oxlint-disable effecttsgo/node-builtin-import -- Only synthetic release and extension files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

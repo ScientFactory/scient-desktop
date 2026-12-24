@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises the real loopback listener.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises the real loopback listener.
 import * as NodeHttp from "node:http";
 import * as Electron from "electron";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -24,7 +24,6 @@ import {
   CLERK_OPEN_CHANNEL,
   CLERK_REDIRECT_URL_CHANNEL,
   clerkDeepLinkForCallback,
-  clerkSignInReturnPort,
   createClerkBridgeWithSignInReturn,
   isTopLevelNavigation,
 } from "./ClerkSignInReturn.ts";
@@ -96,11 +95,6 @@ describe("ClerkSignInReturn", () => {
     expect(isTopLevelNavigation({ "sec-fetch-dest": "iframe", "sec-fetch-mode": "navigate" })).toBe(
       false,
     );
-  });
-
-  it("keeps the registered ports for browser sign-in", () => {
-    expect(clerkSignInReturnPort(true)).toBe(34340);
-    expect(clerkSignInReturnPort(false)).toBe(34339);
   });
 
   it("returns the original deep link when the port is occupied", async () => {

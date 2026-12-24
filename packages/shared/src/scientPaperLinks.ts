@@ -1,4 +1,4 @@
-import type { AccountDetails, AccountSummary } from "@t3tools/contracts";
+import type { AccountDetails, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { parseUrl } from "./url.ts";
 
 /**

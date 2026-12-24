@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Decodes a site's base64 and draws a one-use nonce.
+// oxlint-disable effecttsgo/node-builtin-import -- Decodes a site's base64 and draws a one-use nonce.
 /**
  * Service tokens a site mints from the signed-in session (a mobile-app or embed token, as Moodle
  * and Panopto do): Scient reads the page that hands one out and takes it from the answer by the

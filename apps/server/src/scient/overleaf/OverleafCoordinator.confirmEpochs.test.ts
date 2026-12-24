@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders and native publication.
 /**
  * A confirm whose review stands unchanged reads the folder again; a credential
  * renewed while it reads makes the review stale, as building it again would.

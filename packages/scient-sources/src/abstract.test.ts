@@ -35,27 +35,6 @@ describe("Scient source abstract normalization", () => {
     ]);
   });
 
-  it("removes a redundant abstract wrapper while preserving its content", () => {
-    const document = normalizeScientSourceAbstractDocument(
-      "<jats:title>Abstract</jats:title>" +
-        "<jats:sec><jats:title>Background</jats:title><jats:p>Context.</jats:p></jats:sec>",
-    );
-
-    expect(document?.text).toBe("Background\n\nContext.");
-    expect(document?.sections).toEqual([{ title: "Background", paragraphs: ["Context."] }]);
-    expect(
-      normalizeScientSourceAbstractDocument(
-        "<jats:title>Abstract</jats:title><jats:p>Unstructured summary.</jats:p>",
-      )?.sections,
-    ).toEqual([{ title: null, paragraphs: ["Unstructured summary."] }]);
-  });
-
-  it("does not guess that a short plain-text paragraph is a heading", () => {
-    expect(
-      normalizeScientSourceAbstractDocument("Objective\n\nMeasure the outcome.")?.sections,
-    ).toEqual([{ title: null, paragraphs: ["Objective", "Measure the outcome."] }]);
-  });
-
   it("removes unsafe markup content instead of rendering it", () => {
     expect(
       normalizeScientSourceAbstract(

@@ -3,10 +3,10 @@ import {
   ACCOUNTS_DESKTOP_WRITE_CHECK_PATH,
   DesktopPasswordImportReply,
   DesktopWriteCheckResult,
-  ExecutionEnvironmentDescriptor,
   type DesktopWriteCheckInput,
   type PasswordImportInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";

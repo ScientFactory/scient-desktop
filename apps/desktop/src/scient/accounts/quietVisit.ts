@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Electron's ClientRequest runs outside Effect.
+// oxlint-disable effecttsgo/global-timers -- Electron's ClientRequest runs outside Effect.
 import type { ClientRequest } from "electron";
 import { iconHost } from "./siteIcons.ts";
 

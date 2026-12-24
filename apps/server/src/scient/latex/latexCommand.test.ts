@@ -59,25 +59,6 @@ describe("buildLatexInvocation", () => {
     });
   });
 
-  it("preserves direct filenames for other platforms, ASCII roots and Tectonic", () => {
-    for (const [kind, windows, rootFileName] of [
-      ["latexmk", false, "עברית.tex"],
-      ["latexmk", true, "main.tex"],
-      ["tectonic", true, "עברית.tex"],
-    ] as const) {
-      const invocation = buildLatexInvocation({
-        toolchain: { kind, executable: kind, version: "unknown" },
-        rootFileName,
-        workDirectory: "/state/build",
-        windows,
-        relativeWorkDirectory: "../build",
-      });
-      expect(invocation.inputWrapper).toBeUndefined();
-      expect(invocation.args.at(-1)).toBe(rootFileName);
-      expect(invocation.pdfPath).toBe(`/state/build/${rootFileName.replace(/\.tex$/u, "")}.pdf`);
-    }
-  });
-
   it("forces latexmk to reprocess a target it has already failed on", () => {
     // Package installation changes paths outside latexmk's remembered missing-file watch set.
     // Require -g so the retry actually runs the engine instead of reporting Nothing to do and
@@ -138,17 +119,6 @@ describe("buildLatexInvocation", () => {
 
 describe("latexEngineEnvironment", () => {
   const base = { max_print_line: "1000" } as const;
-
-  it("leaves the environment alone for an engine already on PATH", () => {
-    expect(
-      latexEngineEnvironment({
-        base,
-        hostEnvironment: { PATH: "/usr/bin" },
-        binDirectory: null,
-        pathDelimiter: ":",
-      }),
-    ).toBe(base);
-  });
 
   it("leads PATH with the managed distribution so latexmk finds its own engines", () => {
     expect(

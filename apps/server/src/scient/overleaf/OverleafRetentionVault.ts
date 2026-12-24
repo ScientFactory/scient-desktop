@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Volume identity and capability probes need the real filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- Volume identity and capability probes need the real filesystem.
 /**
  * Retained copies need the checkout's volume and must sit outside it. Persist volume UUID plus
  * folder ID, not device number, across remounts. Once recorded, missing/replaced vaults must be

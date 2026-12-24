@@ -5,11 +5,7 @@
   "2fcf62b16083c240": "Det gick inte att spara valet av gränssnitt",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Söker efter en nyare version…",
-  "be924a534cb8ecc5": [
-    "Version ",
-    ["version"],
-    " är tillgänglig. Den kan innehålla en korrigering."
-  ],
+  "be924a534cb8ecc5": ["Version ", ["version"], " är tillgänglig. Den kan innehålla en korrigering."],
   "72dea87608e4858d": ["Uppdatera till ", ["version"]],
   "3805a962e42f625b": ["Installerar ", ["version"], ". Scient startar om när det är klart."],
   "c53bda742e62e95f": "Öppna versioner",
@@ -18,50 +14,18 @@
   "2a1bb6d6e945a5e9": "Kopiera detaljer",
   "36376190a4b2e0fa": "Avsluta",
   "8ac85f6f6b935f15": "Servern skrev ingen utdata.",
-  "603418af376eb578": [
-    "Version ",
-    ["version"],
-    ". Scient försöker igen i bakgrunden. Loggar: ",
-    ["logDir"]
-  ],
+  "7ac6c5e098aabe51": "Tidsgränsen för wslpath överskreds i väntan på svar från WSL.",
+  "603418af376eb578": ["Version ", ["version"], ". Scient försöker igen i bakgrunden. Loggar: ", ["logDir"]],
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "ec187695c778947b": "Scient använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
   "c1cf38eaf10f0e3f": "Faller tillbaka på Windows-backend så att Scient kan öppnas. Återaktivera WSL-backend under Inställningar > Delning och åtkomst när WSL-distributionen är åtgärdad.",
   "9ad046f2c6499fb0": "Den här datakatalogen för Scient är inte tillgänglig",
   "26186014f98685e7": "En annan Scient-server använder den här datakatalogen. Stoppa den servern och öppna Scient igen.",
-  "975d9f433e7d08e4": [
-    "Scients bakgrundstjänst använder den här datakatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stoppa den servern och öppna Scient igen."
-  ],
-  "c629c4f99b425366": [
-    "Scients bakgrundstjänst använder den här datakatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stoppa den servern och öppna Scient igen."
-  ],
-  "5e780d27b5443aef": [
-    "En annan Scient-server (till exempel en som startats via SSH) använder den här datakatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    ", version ",
-    ["version"],
-    "). Stoppa den servern och öppna Scient igen."
-  ],
-  "4e670ae15e8c2fdc": [
-    "En annan Scient-server (till exempel en som startats via SSH) använder den här datakatalogen (PID ",
-    ["pid"],
-    ", port ",
-    ["port"],
-    "). Stoppa den servern och öppna Scient igen."
-  ],
+  "975d9f433e7d08e4": ["Scients bakgrundstjänst använder den här datakatalogen (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stoppa den servern och öppna Scient igen."],
+  "c629c4f99b425366": ["Scients bakgrundstjänst använder den här datakatalogen (PID ", ["pid"], ", port ", ["port"], "). Stoppa den servern och öppna Scient igen."],
+  "5e780d27b5443aef": ["En annan Scient-server (till exempel en som startats via SSH) använder den här datakatalogen (PID ", ["pid"], ", port ", ["port"], ", version ", ["version"], "). Stoppa den servern och öppna Scient igen."],
+  "4e670ae15e8c2fdc": ["En annan Scient-server (till exempel en som startats via SSH) använder den här datakatalogen (PID ", ["pid"], ", port ", ["port"], "). Stoppa den servern och öppna Scient igen."],
   "90ccaf218f2b1927": "Konfigurera skärminspelning",
   "bec9cd92b8557fb9": "Konfigurera hjälpmedel",
   "b4083a48aa3b4572": "Konfigurera Full skivåtkomst",
@@ -133,11 +97,7 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Du har den senaste versionen!",
-  "da6cfb925dae3c3e": [
-    "Scient ",
-    ["version"],
-    " är för närvarande den senaste tillgängliga versionen."
-  ],
+  "da6cfb925dae3c3e": ["Scient ", ["version"], " är för närvarande den senaste tillgängliga versionen."],
   "bc180ba81f137d59": "Uppdatering tillgänglig",
   "648e208eb4a0b29a": "En ny version av Scient finns tillgänglig.",
   "2a983a191c670c8d": ["Scient ", ["version"], " finns tillgänglig."],
@@ -154,17 +114,7 @@
   "2a756fa33474e953": "Starta om",
   "ff98238d55935e08": "Sökningen efter uppdateringar misslyckades",
   "fd5639b545281ae6": "Kunde inte söka efter uppdateringar.",
-  "e370358afa225f8f": [
-    "Den här ",
-    ["build"],
-    "-versionen kan inte uppdatera sig själv från spåret ",
-    ["saved"],
-    ". Byt tillbaka uppdateringsspåret till ",
-    ["build"],
-    ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ",
-    ["saved"],
-    " igen."
-  ],
+  "e370358afa225f8f": ["Den här ", ["build"], "-versionen kan inte uppdatera sig själv från spåret ", ["saved"], ". Byt tillbaka uppdateringsspåret till ", ["build"], ", eller använd Granska bredvid Uppdateringsspår för att försöka byta till ", ["saved"], " igen."],
   "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
@@ -254,21 +204,11 @@
   "91e43e48467582a4": "Vill du lämna den här sidan?",
   "024cc23f99870bbd": "Ändringar du har gjort kanske inte sparas.",
   "a296e790f9a214aa": ["Byt till ", ["requestedApp"], "?"],
-  "0ce4afa127b42905": [
-    "Vid bytet stängs ",
-    ["runningApp"],
-    ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."
-  ],
+  "0ce4afa127b42905": ["Vid bytet stängs ", ["runningApp"], ". Kommandon i lokala terminaler stoppas, och agenter som körs kan avbrytas."],
   "ca6445ddae9080f7": ["Byt till ", ["requestedApp"]],
   "a1f25b9eb19f653d": ["Det går inte att byta till ", ["requestedApp"]],
   "e596d72661bcd5cc": "Kontrollera att appen fortfarande är installerad och att du har behörighet att öppna den.",
-  "bc6141a0927f0417": [
-    "Efter det här meddelandet stängs ",
-    ["runningApp"],
-    ". Öppna ",
-    ["requestedApp"],
-    " själv för att fortsätta."
-  ],
+  "bc6141a0927f0417": ["Efter det här meddelandet stängs ", ["runningApp"], ". Öppna ", ["requestedApp"], " själv för att fortsätta."],
   "542df728e6d87def": "Sök efter uppdateringar på versionssidan.",
   "4b99117c06a10209": ["Version ", ["version"], ". Loggar: ", ["logDir"]],
   "6c3f08d4b41e1e24": "Den här versionen av Scient stöder inte databasens migreringshistorik. Använd den version som senast skrev till databasen eller installera en kompatibel uppdatering.",

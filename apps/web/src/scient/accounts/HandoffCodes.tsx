@@ -5,12 +5,12 @@ import {
   BACKUP_CODE_ID,
   SAVED_KEY_CODE_ID,
   type AccountHandoff,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "~/components/ui/button";
 import { InputGroupAddon } from "~/components/ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { accountsState } from "./accountsState";
 import { useAccountCommand, useAccounts } from "./useAccounts";
 
@@ -56,7 +56,7 @@ export function HandoffCodeButtons({
       >
         {codes.length === 1
           ? gt`Insert code from ${{ source }}`
-          : gt`Insert · ${{ source }}, ${{ when: formatRelativeTimeLabel(code.at, undefined, messages) }}`}
+          : gt`Insert · ${{ source }}, ${{ when: formatRelativeTimeLabel(code.at, messages) }}`}
       </Button>
     );
     if (!code.ambiguous) return <Fragment key={code.codeId}>{button}</Fragment>;

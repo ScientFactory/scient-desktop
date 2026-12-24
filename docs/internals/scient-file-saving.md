@@ -92,14 +92,28 @@ offers and copies that could not be stored; see
 
 ## Plain text and code
 
-The Files panel uses `fileSaveCoordinator`. Several views of the same path
-share a save session. Each choice applies once, even if the view remounts.
+The Files panel saves through `apps/web/src/scient/files/`:
+`workspaceFileSaveCoordinator.ts`, `workspaceFileSessionRegistry.ts` and the
+`useFileSaveCoordinator` hook. Several views of the same path share a save
+session. Each choice applies once, even if the view remounts. T3's
+`components/files/fileSaveCoordinator.ts` and `fileSaveSessions.ts` stay as
+upstream ships them, unused, so T3's save fixes can be read and ported
+([upstream notes](../../UPSTREAM.md#files-panel-saves-and-t3s-save-mirror)).
 
+- **Try again** after a transient failure only sends that request again. It
+  joins the request while it is out, for example one a folder flush sent, and
+  does nothing once it has settled, even if its notice is still on screen, so
+  it can never write over another change. After any other failure it keeps the
+  draft over the current file, as before. A save that failed while
+  disconnected does not go again by itself on reconnect yet; see
+  [the upstream notes](../../UPSTREAM.md#files-panel-saves-and-t3s-save-mirror).
 - After a failed refresh, keep an unsaved draft and its editing base. A clean
   editor drops the previous contents so it cannot recreate a deleted file.
 - **Try again** can repeat a request whose reply was lost. Keep its mutation ID
   and revision. **Reload from disk** can drop a refused write once the server
   confirms it wrote nothing. A later flush must not send the discarded text.
+  A choice made while a save is out applies after the reply. The shared session
+  then drops the app's copy of the draft itself, because the file may be closed.
 - Show one file notice. Retained publication evidence takes priority, then
   conflict recovery, then a stale preview. **Retry read** refreshes the copy
   without authorizing a write or discard. A missing file offers **Recreate

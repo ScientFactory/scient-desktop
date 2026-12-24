@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pin tests exercise real project and library folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Pin tests exercise real project and library folders.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

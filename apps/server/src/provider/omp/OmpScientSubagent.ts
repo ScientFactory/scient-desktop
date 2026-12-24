@@ -1,4 +1,4 @@
-import type { OrchestrationV2SubagentPresentation } from "@t3tools/contracts";
+import type { OrchestrationV2SubagentPresentation } from "@t3tools/contracts/orchestrationV2";
 import { isRecord, type OmpRpcEvent } from "effect-omp-rpc/schema";
 import { decodeOmpModelSlug, encodeOmpModelSlug } from "./OmpModel.ts";
 

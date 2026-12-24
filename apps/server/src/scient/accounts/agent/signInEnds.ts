@@ -1,4 +1,8 @@
-import type { AccountId, AccountsError, AccountSignInEnd } from "@t3tools/contracts";
+import type {
+  AccountId,
+  AccountsError,
+  AccountSignInEnd,
+} from "@t3tools/contracts/scient/accounts";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

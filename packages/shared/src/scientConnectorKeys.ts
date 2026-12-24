@@ -1,4 +1,8 @@
-import { type AccountSummary, keyServesUse, sameAuthStyle } from "@t3tools/contracts";
+import {
+  type AccountSummary,
+  keyServesUse,
+  sameAuthStyle,
+} from "@t3tools/contracts/scient/accounts";
 
 import { siteMatchesUrl } from "./scientSiteMatch.ts";
 

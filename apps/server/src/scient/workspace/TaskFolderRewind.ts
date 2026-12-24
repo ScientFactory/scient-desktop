@@ -3,7 +3,7 @@
  * rewind skips the restore while the provider's folder is the thread's own; otherwise a failed
  * rebuild is final, as a retry would find the provider's folder rebuilt and skip the rest.
  */
-import type { TaskFolder } from "@t3tools/contracts";
+import type { TaskFolder } from "@t3tools/contracts/workspaceFolders";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";

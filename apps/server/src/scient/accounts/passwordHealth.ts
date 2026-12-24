@@ -1,9 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SHA-1 digests for the leak check's hash prefix.
+// oxlint-disable effecttsgo/node-builtin-import -- SHA-1 digests for the leak check's hash prefix.
 import * as NodeCrypto from "node:crypto";
-import type { AccountId, AccountSummary } from "@t3tools/contracts";
+import type { AccountId, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { loginCopies } from "@t3tools/shared/scientLoginIdentity";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { fail } from "./AccountsService.ts";
 

@@ -90,6 +90,7 @@ Scient Agent starts with no sign-ins. Give it a model in one of these ways:
   connection in Scient's **Custom models** settings. Scient passes the key to the agent privately
   for each process; it is never in the agent's environment or arguments.
 - **Local models.** A model server running on this computer, such as Ollama, is found on its own.
+  Apple's on-device model shows as unavailable: it is too small to hold the agent's instructions.
 - **Keys in your environment.** A provider key the server's environment already has, such as
   `ANTHROPIC_API_KEY`, is used.
 
@@ -109,10 +110,10 @@ when you sign in to that account again from Scient, or when a message already ru
 account succeeds. Signing in with `scient-agent login` in a terminal doesn't clear it: choose
 **Reconnect**.
 
-The model picker initially shows Sonnet 5.5, Opus 5.5, and Fable 5.5 for Anthropic,
-and GPT-6-Astra, GPT-6-Luna, and GPT-6.1-Sol for Codex, whenever the agent reports those
-models. Other models in these account groups start hidden. They remain on the provider page, where you can enable
-them. Other account routes and custom models keep their existing defaults.
+For each subscription, the model picker initially shows a short list of current models; see
+[Model visibility and subscription defaults](./providers.md#model-visibility-and-subscription-defaults).
+Other models of those subscriptions start hidden. They remain on the provider page, where you
+can enable them. Other account routes, API keys and custom models show all their models.
 
 The default account order is Anthropic, OpenAI/Codex, then Google. Models keep
 their catalog order within each group. Your saved visibility and ordering choices take
@@ -125,7 +126,7 @@ Reasoning starts at Medium for ChatGPT and Anthropic models and at High for Curs
 when the model offers it. Saved model and reasoning choices remain in effect, and custom
 models keep their own defaults. Hidden or unavailable models are excluded from automatic
 selection. Grok Build, Scient's separate provider, uses the same model preference. Antigravity's
-separate provider prefers Gemini 4 Hydrogen at High reasoning, and the separate Codex
+separate provider prefers Gemini Helium, then Gemini 4 Hydrogen, at High reasoning, and the separate Codex
 and Claude providers start at Medium.
 
 If a successful refresh stops reporting a native model, the provider page retains it with an

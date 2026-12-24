@@ -1,10 +1,10 @@
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ServerProvider,
-  ScientConversationFork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
@@ -21,7 +21,13 @@ import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 import { analyticsRunRef } from "./AnalyticsRunRef.ts";
 import { rememberBounded } from "./BoundedMap.ts";
 import { createProviderAccountAnalyticsMapper } from "./ProviderAccountAnalytics.ts";
-import { createProviderExtensionAnalyticsMapper } from "./ExtensionAnalytics.ts";
+import {
+  createProviderExtensionAnalyticsMapper,
+  type ExtensionEvent,
+} from "./ExtensionAnalytics.ts";
+
+/** How often the extension inventory checks whether it is due (a new day, or rows waiting). */
+const INVENTORY_RETRY_MS = 60_000;
 import { createProviderLifecycleAnalyticsMapper } from "./ProviderLifecycleAnalytics.ts";
 import { classifyCommand, shellCommandOf } from "./CommandCategories.ts";
 import {
@@ -29,6 +35,7 @@ import {
   browserTurnSummary,
   type BrowserToolCallLedger,
 } from "./ScientMcpAnalytics.ts";
+import { ToolCalls, toolTurnSummary, type ToolCallLedger } from "./ToolTurnAnalytics.ts";
 import {
   analyticsAuthFailure,
   analyticsFailureClass,
@@ -125,7 +132,10 @@ function countCommand(
 }
 
 /** Correlates live V2 admissions, steering and outcomes; IDs stay in bounded local maps. */
-export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedger) {
+export function createV2AnalyticsEventMapper(
+  browserCalls?: BrowserToolCallLedger,
+  toolCalls?: ToolCallLedger,
+) {
   const submissions = new Map<string, true>();
   const runMetadata = new Map<
     string,
@@ -213,6 +223,8 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
         interactionMode: run.interactionMode,
       });
       const live = !ENDED_OR_ROLLED_BACK.has(run.status);
+      // Agent tool calls recorded from now on are this run's, not the run before it.
+      if (live && run.startedAt !== null) toolCalls?.begin(entry.threadId, String(key));
       const observations: Observation[] = [];
       if (
         entry.type === "run.created" &&
@@ -261,7 +273,13 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
       if (!ENDED_STATUSES.has(run.status)) return observations;
       runMetadata.delete(key);
       remember(terminals, key, true);
-      const browser = browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt));
+      // Only a run that started made the thread's calls: stopping a queued run must not take
+      // the calls of the run still working in the same thread.
+      const started = run.startedAt !== null;
+      const browser = started
+        ? browserCalls?.take(entry.threadId, DateTime.toEpochMillis(entry.occurredAt))
+        : undefined;
+      const tools = started ? toolCalls?.take(entry.threadId, String(key)) : undefined;
       const correlation = runs.get(key);
       runs.delete(key);
       // A historical terminal is not evidence of an observed provider turn.
@@ -367,7 +385,23 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
                 },
               },
             ];
-      return [...outcome, ...commands, ...browserSummary];
+      // One summary per turn that called other agent tools: every call, successes included.
+      const toolSummary: Observation[] =
+        tools === undefined || tools.calls === 0
+          ? []
+          : [
+              {
+                name: "mcp.turn.summary",
+                properties: {
+                  provider: correlation.provider,
+                  modelKey: modelKey(correlation.model),
+                  runRef: properties.runRef,
+                  turnOutcome: run.status,
+                  ...toolTurnSummary(tools),
+                },
+              },
+            ];
+      return [...outcome, ...commands, ...browserSummary, ...toolSummary];
     }
     if (entry.type === "turn-item.updated") {
       const item = entry.payload;
@@ -452,6 +486,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
   };
   const clear = () => {
     browserCalls?.clear();
+    toolCalls?.clear();
     submissions.clear();
     runMetadata.clear();
     runs.clear();
@@ -468,7 +503,7 @@ export function createV2AnalyticsEventMapper(browserCalls?: BrowserToolCallLedge
 /** Native event and lifecycle observers share one availability gate. */
 export const makeV2AnalyticsObservers = Effect.gen(function* () {
   const analytics = yield* AnalyticsService;
-  const mapper = createV2AnalyticsEventMapper(yield* BrowserToolCalls);
+  const mapper = createV2AnalyticsEventMapper(yield* BrowserToolCalls, yield* ToolCalls);
   const lifecycle = createProviderLifecycleAnalyticsMapper();
   const accounts = createProviderAccountAnalyticsMapper();
   const extensions = createProviderExtensionAnalyticsMapper();
@@ -493,6 +528,15 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
     Effect.forEach(observations, (entry) => analytics.record(entry.name, entry.properties), {
       discard: true,
     });
+  /** The inventory, keeping each row the analytics queue turns away for the next look. */
+  const recordInventory = Effect.fn("V2AnalyticsObservers.recordInventory")(function* (
+    events: ReadonlyArray<ExtensionEvent>,
+  ) {
+    const rejected: ExtensionEvent[] = [];
+    for (const event of events)
+      if (!(yield* analytics.record(event.name, event.properties))) rejected.push(event);
+    extensions.rejected(rejected);
+  });
   const apply = (action: ProviderCredentialAction | undefined) =>
     credentialAnalytics === undefined || action === undefined
       ? Effect.void
@@ -537,17 +581,30 @@ export const makeV2AnalyticsObservers = Effect.gen(function* () {
           )
         )
           signedInBefore.add(String(provider.instanceId));
-    yield* record(lifecycle.observe(snapshot, signedInBefore));
-    yield* record(accounts.observe(snapshot));
-    yield* record(extensions.observe(snapshot));
-    if (credentialAnalytics === undefined) return;
     const now = yield* Clock.currentTimeMillis;
+    yield* record(lifecycle.observe(snapshot, signedInBefore, now));
+    yield* record(accounts.observe(snapshot));
+    yield* recordInventory(extensions.observe(snapshot, now));
+    if (credentialAnalytics === undefined) return;
     yield* Effect.forEach(credentials.observe(snapshot, signOuts, now), apply, { discard: true });
+  });
+  /**
+   * The agents' extensions again when the inventory is due: the daily look at a snapshot that hasn't
+   * changed, or the rows a look held back or the queue turned away.
+   */
+  const extensionInventory = Effect.fn("V2AnalyticsObservers.extensionInventory")(function* (
+    snapshot: Effect.Effect<ReadonlyArray<ServerProvider>>,
+  ) {
+    if (!(yield* enabled)) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (!extensions.due(now)) return;
+    yield* recordInventory(extensions.observe(yield* snapshot, now));
   });
   return {
     enabled,
     event,
     providers,
+    extensionInventory,
     watchesFork: mapper.watchesFork,
     /** The agent sign-ins the latest snapshot lists, for the daily credential inventory. */
     credentialStates: Effect.sync(credentials.states),
@@ -585,6 +642,14 @@ export const launchV2AnalyticsEventObservers = Effect.gen(function* () {
   if (Option.isSome(credentialAnalytics))
     yield* credentialAnalytics.value.inventorySource(["provider"], observer.credentialStates);
   yield* providers.streamChanges.pipe(Stream.runForEach(observeProviders), Effect.forkScoped);
+  // A snapshot arrives only when it changes, so the extension inventory looks again at the
+  // snapshot already held: daily, and sooner while rows wait for room in the queue.
+  yield* Effect.sleep(INVENTORY_RETRY_MS).pipe(
+    Effect.andThen(observer.extensionInventory(providers.getProviders)),
+    Effect.ignoreCause({ log: true }),
+    Effect.forever,
+    Effect.forkScoped,
+  );
   if (!Number.isSafeInteger(cutoff) || cutoff < 0) return;
   yield* sink.stream({ afterSequence: cutoff }).pipe(
     Stream.runForEach((stored) =>

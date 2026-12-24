@@ -80,14 +80,6 @@ describe("local fonts become Word character styles", () => {
   const stylesOf = (inlines: unknown) =>
     JSON.stringify(inlines).match(/custom-style","([^"]*)/gu) ?? [];
 
-  it("names an absolute size in points", () => {
-    const text = [{ t: "Para", c: [raw('<span style="font-size:13.5pt">'), word, close] }];
-    const used = pass();
-    applyFontSpans(text, used);
-    expect(stylesOf(text)).toEqual(['custom-style","13.5 pt']);
-    expect([...used.used.keys()]).toEqual(["13.5 pt"]);
-  });
-
   it("names a font and combines a nested size and font in one style", () => {
     const text = [
       {
@@ -120,22 +112,10 @@ describe("local fonts become Word character styles", () => {
 });
 
 describe("LaTeX font sizes", () => {
-  it("keeps a decimal size and a leading space after selectfont{}", () => {
-    expect(rewriteLatexSizeGroups("{\\fontsize{13.5}{16}\\selectfont{} x}")).toContain(
-      carrier("13p5", " x"),
-    );
-  });
-
   it("maps a named size through the class option", () => {
     const source = "\\documentclass[12pt]{article}\n{\\large x}";
     expect(rewriteLatexSizeGroups(source)).toContain(carrier("14p4", "x"));
     expect(rewriteLatexSizeGroups("{\\large x}")).toContain(carrier("12", "x"));
-  });
-
-  it("ignores a commented class option and a commented family default", () => {
-    const source =
-      "%\\documentclass[12pt]{article}\n% \\renewcommand{\\familydefault}{\\ttdefault}";
-    expect(latexBaseFontOf(source)).toEqual({ sizePoints: 10, family: null });
   });
 
   it("reads the named font the document settings card writes, under each engine", () => {

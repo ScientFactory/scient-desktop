@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import type { CustomModelConnection, CustomModelSaveInput } from "@t3tools/contracts";
+import type { CustomModelConnection, CustomModelSaveInput } from "@t3tools/contracts/customModels";
 import * as Redacted from "effect/Redacted";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";

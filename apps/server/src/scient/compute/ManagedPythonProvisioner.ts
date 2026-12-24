@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- app-owned downloads and immutable environment assembly are a reviewed Node boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- app-owned downloads and immutable environment assembly are a reviewed Node boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

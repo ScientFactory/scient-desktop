@@ -1,13 +1,12 @@
 import * as ServerSettings from "../serverSettings.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionOperation,
-  type ProviderRuntimeSummary,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderConnectionOperation,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -549,6 +548,37 @@ describe("ProviderRegistry transient lifecycle overlays", () => {
         const refreshed = yield* registry.refreshInstance(INSTANCE_ID);
         assert.strictEqual(refreshed[0]?.auth.status, "unauthenticated");
         assert.strictEqual(refreshed[0]?.message, "Codex sign-in expired. Sign in again.");
+      }),
+    ),
+  );
+
+  it.effect("asks for a sign-in that was optional once the server refuses a turn without one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { registry, snapshotRef } = yield* makeHarness();
+        const ollama = {
+          id: "ollama",
+          name: "Ollama",
+          kind: "key" as const,
+          connected: false,
+          canDisconnect: false,
+        };
+        const signedIn = authenticatedProvider("2026-08-24T00:00:01.000Z");
+        yield* Ref.set(snapshotRef, {
+          ...signedIn,
+          connection: {
+            ...signedIn.connection!,
+            methods: [],
+            accounts: [{ ...ollama, signInOptional: true as const }],
+          },
+        });
+        yield* registry.refreshInstance(INSTANCE_ID);
+        const failed = yield* registry.setProviderAuthenticationFailure({
+          instanceId: INSTANCE_ID,
+          message: "Sign in again.",
+          account: "ollama",
+        });
+        assert.deepEqual(failed[0]?.connection?.accounts, [ollama]);
       }),
     ),
   );

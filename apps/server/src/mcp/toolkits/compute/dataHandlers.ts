@@ -1,4 +1,4 @@
-import type { DataViewMaterializeInput, DataViewSaveInput } from "@t3tools/contracts";
+import type { DataViewMaterializeInput, DataViewSaveInput } from "@t3tools/contracts/scientData";
 import * as Effect from "effect/Effect";
 
 import { agentScope, computeFailed, toolError } from "./agentComputeScope.ts";

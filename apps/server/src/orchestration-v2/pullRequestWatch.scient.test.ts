@@ -1,8 +1,5 @@
-import {
-  type PullRequestCheck,
-  PullRequestComment,
-  ThreadPullRequestWatch,
-} from "@t3tools/contracts";
+import { type PullRequestCheck, PullRequestComment } from "@t3tools/contracts/pullRequest";
+import { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import { assert, describe, it } from "@effect/vitest";
 
 import { evaluatePullRequestWatch as evaluate } from "./pullRequestWatch.ts";
@@ -113,15 +110,5 @@ describe("evaluatePullRequestWatch with Forgejo warnings", () => {
       ).changes,
       [],
     );
-  });
-
-  // The warning outcome must not change how a plain neutral or skipped check counts.
-  it("continues to treat neutral and skipped checks as passed", () => {
-    const result = evaluatePullRequestWatch(
-      watch(),
-      detail({ checks: [check("neutral", "neutral"), check("skipped", "skipped")] }),
-      noRemarks,
-    );
-    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
   });
 });

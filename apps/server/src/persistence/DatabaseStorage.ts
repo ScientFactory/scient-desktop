@@ -1,4 +1,4 @@
-import { DatabaseReclaimError, type DatabaseStorageStatus } from "@t3tools/contracts";
+import { DatabaseReclaimError, type DatabaseStorageStatus } from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -16,7 +16,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 // SCIENT-FORK:START — the notice names this installation, never a bare `t3` on PATH
-import type { BackgroundPolicySnapshot } from "@t3tools/contracts";
+import type { BackgroundPolicySnapshot } from "@t3tools/contracts/background";
 import * as Config from "effect/Config";
 import { BackgroundPolicy } from "../background/BackgroundPolicy.ts";
 import { HistoryPacing, historySpeed } from "../orchestration-v2/scient-fork/HistoryPacing.ts";
@@ -26,6 +26,7 @@ import { resolveCliCommand } from "../cli/invocation.ts";
 // SCIENT-FORK:END
 import * as ServerConfig from "../config.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
 // SCIENT-FORK:START — archived handoff history moves to shared bodies, and fork handoff
@@ -38,12 +39,20 @@ import {
 } from "../orchestration-v2/scient-fork/HistoryMaintenance.ts";
 import { shareLegacyContextHistories } from "../orchestration-v2/scient-fork/ContextHistorySource.ts";
 import { convertForkHandoffHistory } from "../orchestration-v2/scient-fork/ForkHandoffRanges.ts";
+import { DATABASE_COMPACTION_RECOMMENDED_BYTES } from "@t3tools/contracts/settings";
+import { WAL_SIZE_LIMIT_BYTES } from "./Sqlite.ts";
 // SCIENT-FORK:END
 
-// Bound each reclaim pass to one minute of churn.
+// Without a backlog, new writes soon reuse free pages, so return only a few each minute.
 const RECLAIM_PAGES_PER_PASS = 1024;
+// A bigger batch costs about as much per page and only makes foreground writes wait longer.
 const RECLAIM_BATCH_SIZE = 4;
+// Freeing a page can take 0.02 ms or over 1 ms. Resting 3x as long holds the writer 25% of the time.
+const RECLAIM_REST_FACTOR = 3;
 const COMPACTION_INTERVAL = Duration.hours(6);
+// Below this, old steps cost too little to delete.
+const MIN_BYTES_TO_PRUNE_STEPS = 1024 ** 3;
+const NO_STEPS_PRUNED = { deletedStepCount: 0, expiredOutputCount: 0, deletedNodeCount: 0 };
 
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
@@ -72,6 +81,7 @@ const formatGiB = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -223,6 +233,7 @@ const make = Effect.gen(function* () {
       incrementalVacuumEnabled: incrementalVacuum,
       compactCommand,
       canReclaim: openedFile !== null,
+      canReclaimIncremental: openedFile !== null,
       ...(reclaimFailure === undefined ? {} : { reclaimFailure }),
     };
     // Every set reaches each open Storage page; most passes change nothing.
@@ -251,21 +262,49 @@ const make = Effect.gen(function* () {
     readOnly,
     Effect.map((rows) => rows[0]?.freelist_count ?? 0),
   );
+  // SCIENT-FORK:END
+  // SQLite keeps the WAL beside the resolved file, not beside a symlink to it.
+  const walPath = `${yield* fs.realPath(config.dbPath).pipe(Effect.orElseSucceed(() => config.dbPath))}-wal`;
+  const walOverLimit = fs.stat(walPath).pipe(
+    Effect.map((wal) => Number(wal.size) > WAL_SIZE_LIMIT_BYTES),
+    Effect.orElseSucceed(() => false),
+  );
+
   const reclaim = Effect.suspend(() => {
     let reclaimed = 0;
+    let heldMs = 0;
     return Effect.gen(function* () {
-      if (!(yield* readLayout).incrementalVacuum) return;
-      const limit = Math.min(yield* freePages, RECLAIM_PAGES_PER_PASS);
-      for (;;) {
-        if (reclaimed >= limit) break;
-        if (reclaimed > 0) yield* Effect.sleep(2);
+      const { incrementalVacuum, pageSize } = yield* readLayout;
+      if (!incrementalVacuum) return;
+      const pages = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
+      const free = pages[0]?.freelist_count ?? 0;
+      const backlog = free * pageSize >= DATABASE_COMPACTION_RECOMMENDED_BYTES;
+      const limit = backlog ? free : Math.min(free, RECLAIM_PAGES_PER_PASS);
+      let publishedAt = yield* Clock.monotonicTimeNanos;
+      let walCheckedAt: bigint | undefined;
+      while (reclaimed < limit) {
+        // Immediately rejoining the writer queue increases foreground write latency.
+        if (reclaimed > 0) yield* Effect.sleep(Math.max(2, heldMs * RECLAIM_REST_FACTOR));
+        const now = yield* Clock.monotonicTimeNanos;
+        // Giving back a backlog can take hours. Settings shows it shrink.
+        if (now - publishedAt >= 60_000_000_000n) {
+          yield* publishStatus;
+          publishedAt = now;
+        }
         const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
-        if (
-          (yield* reclaimBatch(batch, (n) => {
-            reclaimed += n;
-          })) < batch
-        )
-          break;
+        // A foreground write can reuse free pages between batches.
+        const began = yield* Clock.monotonicTimeNanos;
+        const count = yield* reclaimBatch(batch, (n) => {
+          reclaimed += n;
+        });
+        heldMs = Number((yield* Clock.monotonicTimeNanos) - began) / 1_000_000;
+        if (count < batch) break;
+        // While a reader holds a snapshot, as the launcher's backup before an update does, the WAL only
+        // grows. Checked after a batch, because it takes a commit to shrink the file once the reader ends.
+        if (walCheckedAt === undefined || now - walCheckedAt >= 1_000_000_000n) {
+          walCheckedAt = now;
+          if (yield* walOverLimit) break;
+        }
       }
     }).pipe(
       Effect.ensuring(
@@ -276,7 +315,6 @@ const make = Effect.gen(function* () {
       Effect.withSpan("DatabaseStorage.reclaim"),
     );
   });
-  // SCIENT-FORK:END
   // Even a pass that deletes nothing scans the event store. Persist completion
   // so restarting does not trigger another scan before the six-hour interval.
   // Versioned: a stamp from before passes purged deleted threads must not delay the first purge.
@@ -290,13 +328,38 @@ const make = Effect.gen(function* () {
       yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
       sliceStarted = yield* Clock.monotonicTimeNanos;
     });
-    const result = yield* maintenance.pruneEventStore(betweenPages);
+    const events = yield* maintenance.pruneEventStore(betweenPages);
+    const { databaseBytes, reclaimableBytes } = yield* readPages;
+    const steps = yield* Effect.scoped(
+      Effect.gen(function* () {
+        // Subscribed before the read, so a change between the two is not missed.
+        const changes = yield* settings.subscribeChanges;
+        const { deleteOldToolCalls } = yield* settings.getSettings;
+        if (!deleteOldToolCalls || databaseBytes - reclaimableBytes < MIN_BYTES_TO_PRUNE_STEPS)
+          return NO_STEPS_PRUNED;
+        // A pass can take hours at this pace, so turning the setting off ends it.
+        return yield* maintenance.pruneSteps({ betweenPages }).pipe(
+          Effect.raceFirst(
+            changes.pipe(
+              Stream.filter((next) => !next.deleteOldToolCalls),
+              Stream.concat(Stream.never),
+              Stream.runHead,
+              Effect.as(NO_STEPS_PRUNED),
+            ),
+          ),
+        );
+      }),
+    );
+    const result = { ...events, ...steps };
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);
     if (
       result.deletedEventCount > 0 ||
       result.deletedReceiptCount > 0 ||
-      result.purgedRowCount > 0
+      result.purgedRowCount > 0 ||
+      result.deletedStepCount > 0 ||
+      result.expiredOutputCount > 0 ||
+      result.deletedNodeCount > 0
     ) {
       yield* Effect.logInfo("Compacted orchestration history", result);
     }
@@ -553,12 +616,12 @@ const make = Effect.gen(function* () {
         reason: `Stop Scient on this machine, then run: ${compactCommand}`,
       });
     }
-    // Only databases without automatic shrinking need it; a stale dialog can ask after another client's repair.
     const { autoVacuum, databaseBytes, reclaimableBytes } =
       yield* DatabaseMaintenance.readStorage.pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    if (autoVacuum !== 0) {
+    // A stale dialog can ask after another client's repair, or after automatic shrinking caught up.
+    if (autoVacuum !== 0 && reclaimableBytes < DATABASE_COMPACTION_RECOMMENDED_BYTES) {
       return yield* new DatabaseReclaimError({
-        reason: "This database already shrinks on its own. Nothing to reclaim.",
+        reason: "Less than 1 GiB is left to reclaim. This database shrinks on its own.",
       });
     }
     yield* DatabaseMaintenance.checkReclaimSpace(
@@ -579,7 +642,7 @@ const make = Effect.gen(function* () {
     reclaimFailure = undefined;
     yield* publishStatus;
     const requestedAt = yield* Clock.currentTimeMillis;
-    yield* Deferred.succeed(pending, { file: openedFile, requestedAt, restart });
+    yield* Deferred.succeed(pending, { file: openedFile, autoVacuum, requestedAt, restart });
     yield* Effect.logInfo("Restarting to reclaim database space");
   }).pipe(
     Effect.mapError((cause) => {

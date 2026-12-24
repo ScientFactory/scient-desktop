@@ -1,4 +1,4 @@
-import type { TranscriptionWord } from "@t3tools/contracts";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 import { T, useGT } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { Fragment, useRef, useState, type ReactNode } from "react";

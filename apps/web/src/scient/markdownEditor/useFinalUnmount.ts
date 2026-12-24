@@ -1,6 +1,6 @@
-import { useLayoutEffect } from "react";
-// @effect-diagnostics globalTimers:off -- One zero-delay turn distinguishes Strict Mode rehearsal from final unmount.
 import { useEffect, useRef } from "react";
+
+import { useStableCallback } from "~/hooks/useStableCallback";
 
 /**
  * Finalizes an abandoned editor instance after one browser task. A same-
@@ -8,12 +8,8 @@ import { useEffect, useRef } from "react";
  * discarded rehearsal instances and real unmounts release their resources.
  */
 export function useFinalUnmount(finalize: () => void): void {
-  const finalizeRef = useRef(finalize);
+  const finalizeLatest = useStableCallback(finalize);
   const finalizerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps finalizeRef holding the latest finalizer
-  useLayoutEffect(() => {
-    finalizeRef.current = finalize;
-  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- runs the finalizer on a deferred timer after the final unmount, cancelled if remounted
   useEffect(() => {
@@ -24,8 +20,8 @@ export function useFinalUnmount(finalize: () => void): void {
     return () => {
       finalizerTimerRef.current = setTimeout(() => {
         finalizerTimerRef.current = null;
-        finalizeRef.current();
+        finalizeLatest();
       }, 0);
     };
-  }, []);
+  }, [finalizeLatest]);
 }

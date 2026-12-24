@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalTimers:off globalConsole:off -- A CI check of Scient's own release copies: plain HTTPS requests, hashing and short waits between tries, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-console -- A CI check of Scient's own release copies: plain HTTPS requests, hashing and short waits between tries, outside any Effect runtime.
 /**
  * Checks Scient's own copies of a provider's catalog release, the binaries and
  * their compressed copies. The default check asks for each file's size; `--full`

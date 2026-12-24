@@ -28,4 +28,9 @@ packages/shared/src/htmlRender/assets.generated.ts linguist-generated
 # SCIENT-FORK:START
 # Word fixtures are packages; never normalize their bytes.
 *.docx binary
+# Generated GT catalogs merge key by key in upstream merges only: `pnpm alignment:start` and
+# `alignment:extend` define the driver with `git -c`. Everywhere else Git merges them line by line.
+apps/web/src/i18n/translations/*.json merge=scient-i18n-catalog
+apps/mobile/src/i18n/translations/*.json merge=scient-i18n-catalog
+apps/desktop/src/i18n/translations/*.json merge=scient-i18n-catalog
 # SCIENT-FORK:END

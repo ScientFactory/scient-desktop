@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import * as Effect from "effect/Effect";
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { makeOmpExecutableGate, OmpExecutableGate } from "../../provider/omp/OmpExecutableGate.ts";
 import * as Commands from "./ProviderPluginCommand.ts";
 

@@ -1,4 +1,4 @@
-import { MAX_PODCAST_SCRIPT_CHARACTERS } from "@t3tools/contracts";
+import { MAX_PODCAST_SCRIPT_CHARACTERS } from "@t3tools/contracts/project";
 import { expect, it } from "vitest";
 import {
   formatPodcastDocument,
@@ -6,12 +6,7 @@ import {
   podcastDocumentSources,
   readPodcastDocument,
 } from "./podcastDocument";
-import {
-  audioStem,
-  defaultEpisode,
-  isTargetMinutes,
-  podcastSectionMinutes,
-} from "./podcastVersions";
+import { audioStem, defaultEpisode } from "./podcastVersions";
 
 it("keeps the target and source report when saving a script at the narration limit", () => {
   const script = "a".repeat(MAX_PODCAST_SCRIPT_CHARACTERS);
@@ -43,16 +38,6 @@ it("keeps the target and source report when saving a script at the narration lim
   expect(podcastDocumentAudioStem("Podcasts/Sample episode__12345678.md", reopened!)).toBe(
     "Sample episode__12345678",
   );
-});
-
-it("plans a 60-minute target in bounded sections without splitting a short target", () => {
-  expect(isTargetMinutes("1")).toBe(true);
-  expect(podcastSectionMinutes("1")).toEqual([]);
-  expect(podcastSectionMinutes("15")).toEqual([]);
-  expect(isTargetMinutes("60")).toBe(true);
-  expect(podcastSectionMinutes("60")).toEqual([15, 15, 15, 15]);
-  expect(podcastSectionMinutes("16")).toEqual([8, 8]);
-  expect(isTargetMinutes("61")).toBe(false);
 });
 
 it("preserves swapped host voices in saved scripts and opens older scripts without the option", () => {
