@@ -110,7 +110,7 @@ export function useAutomaticPlacement(input: {
         input.ready && !paused,
       )
     : new Map<string, readonly string[]>();
-  const writes = useRef(new Map<string, { before: string | null; after: string }>());
+  const writes = useRef(new Map<string, { before: PlacementRow; after: string }>());
   const moves = useRef(
     new Map<string, { before: string | null; after: string; row: PlacementRow }>(),
   );
@@ -145,7 +145,12 @@ export function useAutomaticPlacement(input: {
       rows: group.rows.map((row) => {
         const write = writes.current.get(row.key);
         if (!write) return row;
-        if (row.orderKey !== write.before) {
+        // A drop that kept its key shows only as a renewed arrangement, which newer activity ends.
+        const echoed =
+          write.before.orderKey === write.after
+            ? row.arranged || row.activityAt !== write.before.activityAt
+            : row.orderKey !== write.before.orderKey;
+        if (echoed) {
           writes.current.delete(row.key);
           return row;
         }
@@ -232,10 +237,10 @@ export function useAutomaticPlacement(input: {
       }));
       const movedKeys = new Set(drops.map((drop) => drop.key));
       for (const [id, after] of orderKeys) {
-        const before = (
-          listed.find((row) => row.key === id) ?? placed.find((drop) => drop.key === id)?.row
-        )?.orderKey;
-        if (before !== undefined && before !== after) writes.current.set(id, { before, after });
+        const before =
+          listed.find((row) => row.key === id) ?? placed.find((drop) => drop.key === id)?.row;
+        if (before && (before.orderKey !== after || !before.arranged))
+          writes.current.set(id, { before, after });
       }
       for (const { groupId, key, row } of placed) {
         const source = current.groups.find((group) => group.rows.some((row) => row.key === key));
@@ -263,8 +268,8 @@ export function useAutomaticPlacement(input: {
       }));
       // The drop alone places the moved rows: reconciling without them (and before the new
       // keys) keeps them from counting as arrivals and their re-keyed neighbours as remote drops.
-      const previousKeys = new Map(
-        current.state.groups.flatMap((group) => group.rows.map((row) => [row.key, row.orderKey])),
+      const previousRows = new Map(
+        current.state.groups.flatMap((group) => group.rows.map((row) => [row.key, row])),
       );
       const reconciled = reconcilePlacement(
         current.state,
@@ -272,11 +277,12 @@ export function useAutomaticPlacement(input: {
           ...group,
           rows: group.rows
             .filter((row) => !movedKeys.has(row.key))
-            .map((row) =>
-              previousKeys.has(row.key) && orderKeys.get(row.key) === row.orderKey
-                ? { ...row, orderKey: previousKeys.get(row.key)! }
-                : row,
-            ),
+            .map((row) => {
+              const previous = previousRows.get(row.key);
+              return previous && orderKeys.get(row.key) === row.orderKey
+                ? { ...row, orderKey: previous.orderKey, arranged: previous.arranged }
+                : row;
+            }),
         })),
         current.openKey,
         Date.now(),

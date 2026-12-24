@@ -2988,6 +2988,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           canonicalActiveOrder: statusPlacement.canonicalActiveThreads.map(threadShellKey),
           placementOrder: statusPlacement.placementOrder ?? [],
           groupOf: (key: string) => threadGroupByKey.get(key) ?? null,
+          leadsGroup: (key: string, group: string) => {
+            const createdAt = threadByKey.get(key)?.createdAt;
+            return (
+              createdAt !== undefined &&
+              unscopedThreads.every(
+                (thread) =>
+                  thread.group?.id !== group ||
+                  threadShellKey(thread) === key ||
+                  Date.parse(thread.createdAt) > Date.parse(createdAt),
+              )
+            );
+          },
         };
   // SCIENT-FORK:END
   const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
@@ -3270,6 +3282,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ],
             target,
             heir: planned.source === "active" ? target.heir : undefined,
+            placementOrder: placementContext?.placementOrder ?? [],
             groupOf: placementContext?.groupOf ?? (() => null),
           }),
           drop.assignedKeys,

@@ -448,3 +448,54 @@ it("keeps threads the user set aside when positions saved without activity resee
   expect(order(reseeded)).toEqual(["a", "x"]);
   expect(reseeded.groups[0]!.aside).toEqual(["x"]);
 });
+
+it("places a drop made elsewhere below a thread first seen with it, or with its key unchanged", () => {
+  const before = settle(
+    EMPTY_PLACEMENT,
+    threads({ key: "a", at: 30 }, { key: "b", at: 20 }, { key: "x", at: 90 }),
+  );
+  expect(order(before)).toEqual(["x", "a", "b"]);
+  const elsewhere = threads(
+    { key: "new", at: 100 },
+    { key: "x", at: 90, arranged: true },
+    { key: "a", at: 30 },
+    { key: "b", at: 20 },
+  );
+  expect(order(settle(before, elsewhere))).toEqual(["new", "x", "a", "b"]);
+  // Dropped back between the same rows: only the arrangement is new.
+  const keyed = (arranged: boolean) => {
+    const [group] = threads(
+      { key: "a", at: 30 },
+      { key: "x", at: 90, arranged: true },
+      { key: "b", at: 20 },
+    );
+    const rows = group!.rows.map((row) => (row.key === "x" ? { ...row, arranged } : row));
+    return [{ ...group!, rows }];
+  };
+  const ran = settle(EMPTY_PLACEMENT, keyed(false));
+  expect(order(ran)).toEqual(["x", "a", "b"]);
+  expect(order(settle(ran, keyed(true)))).toEqual(["a", "x", "b"]);
+});
+it("keeps an older save's set-aside rows until their machine lists them", () => {
+  const saved = readPlacement({
+    groups: [
+      {
+        id: "general",
+        rows: ["a", "x"].map((key) => ({ key, eligible: key === "x", orderKey: null })),
+        order: ["a", "x"],
+        upper: [],
+        aside: ["x"],
+      },
+    ],
+  });
+  const offline = reconcilePlacement(saved, threads(), null, 0, () => true);
+  const partly = reconcilePlacement(offline, threads({ key: "a", at: 10 }), null, 0, (key) =>
+    key.startsWith("x"),
+  );
+  // Through a restart as well.
+  const loaded = readPlacement(JSON.parse(JSON.stringify(partly)));
+  const live = threads({ key: "a", at: 10 }, { key: "x", at: 90, working: true });
+  expect(order(settle(loaded, live))).toEqual(["a", "x"]);
+  // Gone for good once its machine is live without it.
+  expect(settle(loaded, threads({ key: "a", at: 10 })).groups[0]!.aside).toEqual([]);
+});

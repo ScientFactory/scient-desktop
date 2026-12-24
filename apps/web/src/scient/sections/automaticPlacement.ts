@@ -122,7 +122,12 @@ function placeDropped(
   (seen.indexOf(key) <= lastUpper + 1 ? upper : aside).add(key);
 }
 
-function keepRows(group: PlacementGroup, rows: readonly PlacementRow[]): PlacementGroup {
+/** `awaited` are set-aside rows from an older save that no thread list has supplied yet. */
+function keepRows(
+  group: PlacementGroup,
+  rows: readonly PlacementRow[],
+  awaited: readonly string[],
+): PlacementGroup {
   const kept = new Set(rows.map((row) => row.key));
   const keep = (keys: readonly string[]) => keys.filter((key) => kept.has(key));
   return {
@@ -130,7 +135,7 @@ function keepRows(group: PlacementGroup, rows: readonly PlacementRow[]): Placeme
     rows,
     order: keep(group.order),
     upper: keep(group.upper),
-    aside: keep(group.aside),
+    aside: [...keep(group.aside), ...awaited],
   };
 }
 
@@ -149,6 +154,11 @@ export function reconcilePlacement(
   const pending = new Map(state.pending.map((entry) => [entry.key, entry.dueAt]));
   const retainedPending = new Map<string, number | null>();
   const listed = new Set(input.flatMap((group) => group.rows.map((row) => row.key)));
+  const awaitedAside = (group: PlacementGroup | undefined) => {
+    if (group === undefined || group.aside.length === 0) return [];
+    const seen = new Set(group.rows.map((row) => row.key));
+    return group.aside.filter((key) => !seen.has(key) && !listed.has(key));
+  };
   const groups = input.map(({ id, rows: current }): PlacementGroup => {
     const previous = state.groups.find((group) => group.id === id);
     const oldRows = new Map(previous?.rows.map((row) => [row.key, row]));
@@ -158,12 +168,14 @@ export function reconcilePlacement(
     ];
     const keys = rows.map((row) => row.key);
     const known = new Set(keys);
+    const eligible = new Set(rows.flatMap((row) => (row.eligible ? [row.key] : [])));
     // A list that empties at once is loading, not cleared; forgetting its order would lose every
     // place. Rows that really left are pruned when the next one is listed.
     if (rows.length === 0 && previous !== undefined)
       return keepRows(
         previous,
         previous.rows.filter((row) => !listed.has(row.key)),
+        awaitedAside(previous),
       );
     let order = (previous?.order ?? []).filter((key) => known.has(key));
     const departures = new Set<string>();
@@ -174,6 +186,8 @@ export function reconcilePlacement(
     const incoming: PlacementRow[] = [];
     /** Unseen rows the user gave a place, which follow the row above them in canonical order. */
     const placed = new Set<string>();
+    /** Known rows dropped elsewhere, which do the same. */
+    const moved = new Set<string>();
     const addUnseen = (row: PlacementRow) => {
       if (row.arranged || aside.has(row.key)) placed.add(row.key);
       else incoming.push(row);
@@ -211,14 +225,19 @@ export function reconcilePlacement(
       } else if (old === undefined) addUnseen(row);
       // It worked and was read while this view was hidden or closed. A drop made since then holds.
       else if (!row.arranged && row.activityAt > old.activityAt) incoming.push(row);
-      // Server-backed manual movement from another view/window is a drop like a local one.
-      if (old !== undefined && old.orderKey !== row.orderKey) {
-        order = manualOrderForPlacement(order, keys, row.key);
+      // Server-backed manual movement from another view/window is a drop like a local one. A drop
+      // back on its last place keeps the key and only renews the arrangement.
+      if (
+        old !== undefined &&
+        (old.orderKey !== row.orderKey || (row.arranged && !old.arranged)) &&
+        // Active since the drop: placed by that activity above.
+        incoming.at(-1) !== row
+      ) {
+        moved.add(row.key);
         retainedPending.delete(row.key);
         departures.delete(row.key);
         // Its place is the drop's, so it does not re-form the block as an arrival would.
         arrivals.delete(row.key);
-        placeDropped(order, upper, aside, row.key, row.eligible);
       }
     }
     // Prepend a simultaneous departure batch, most recent first, else in its visible order.
@@ -234,14 +253,19 @@ export function reconcilePlacement(
       incoming,
       new Map(
         rows.flatMap((row) =>
-          row.arranged || upper.has(row.key) || aside.has(row.key)
+          row.arranged || moved.has(row.key) || upper.has(row.key) || aside.has(row.key)
             ? []
             : [[row.key, row.activityAt] as const],
         ),
       ),
     );
-    if (placed.size > 0) {
+    // Last and in canonical order, so the row each one follows already has its place.
+    if (placed.size > 0 || moved.size > 0) {
       keys.forEach((key, index) => {
+        if (moved.has(key)) {
+          order = manualOrderForPlacement(order, keys, key);
+          placeDropped(order, upper, aside, key, eligible.has(key));
+        }
         if (!placed.has(key)) return;
         // Under an active row, an inactive one starts the inactive rows rather than split the block.
         const above = keys[index - 1];
@@ -257,7 +281,10 @@ export function reconcilePlacement(
       rows,
       order,
       upper: order.filter((key) => upper.has(key)),
-      aside: order.filter((key) => aside.has(key)),
+      aside: [
+        ...order.filter((key) => aside.has(key)),
+        ...awaitedAside(previous).filter((key) => isFrozen(key)),
+      ],
     };
   });
   // A frozen environment's whole section can be missing too; keep it as it was, minus
@@ -272,7 +299,8 @@ export function reconcilePlacement(
     const kept = new Set(rows.map((row) => row.key));
     for (const key of kept)
       if (pending.has(key)) retainedPending.set(key, pending.get(key) ?? null);
-    return rows.length === 0 ? [] : [keepRows(group, rows)];
+    const awaited = awaitedAside(group).filter((key) => isFrozen(key));
+    return rows.length === 0 && awaited.length === 0 ? [] : [keepRows(group, rows, awaited)];
   });
   const next = {
     groups: [...groups, ...carried],
@@ -400,9 +428,6 @@ export function readPlacement(value: unknown): PlacementState {
     )
       continue;
     const rows: PlacementRow[] = [];
-    // Saved before activity was recorded: which rows missed a move cannot be told apart, so the
-    // group reseeds, keeping only the rows the user set aside.
-    const undated = new Set<string>();
     for (const row of group.rows) {
       if (
         typeof row !== "object" ||
@@ -413,10 +438,9 @@ export function readPlacement(value: unknown): PlacementState {
       )
         continue;
       if (++count > 10_000) return EMPTY_PLACEMENT;
-      if (typeof row.activityAt !== "number" || typeof row.arranged !== "boolean") {
-        undated.add(row.key);
-        continue;
-      }
+      // Saved before activity was recorded: which rows missed a move cannot be told apart, so the
+      // group reseeds from its live rows, keeping only which ones the user set aside.
+      if (typeof row.activityAt !== "number" || typeof row.arranged !== "boolean") continue;
       rows.push({
         key: row.key,
         eligible: row.eligible,
@@ -425,26 +449,20 @@ export function readPlacement(value: unknown): PlacementState {
         arranged: row.arranged,
       });
     }
-    if (undated.size > 0) {
-      const aside = (Array.isArray(group.aside) ? (group.aside as unknown[]) : []).filter(
-        (key: unknown): key is string => typeof key === "string" && undated.has(key),
-      );
-      if (aside.length > 0) groups.push({ id: group.id, rows: [], order: [], upper: [], aside });
-      continue;
-    }
     const known = new Set(rows.map((row) => row.key));
-    const keys = (list: unknown) => [
+    const strings = (list: unknown) => [
       ...new Set(
         (Array.isArray(list) ? (list as unknown[]) : []).filter(
-          (key: unknown): key is string => typeof key === "string" && known.has(key),
+          (key: unknown): key is string => typeof key === "string",
         ),
       ),
     ];
-    const order = keys(group.order);
-    const upper = keys(group.upper);
-    // Saved before set-aside existed: none.
-    const aside = keys(group.aside).filter((key) => !upper.includes(key));
-    if (order.length > 0) groups.push({ id: group.id, rows, order, upper, aside });
+    const order = strings(group.order).filter((key) => known.has(key));
+    const upper = strings(group.upper).filter((key) => known.has(key));
+    // Set-aside rows can wait for a thread list to supply them; see `keepRows`.
+    const aside = strings(group.aside).filter((key) => !upper.includes(key));
+    if (order.length > 0 || aside.length > 0)
+      groups.push({ id: group.id, rows, order, upper, aside });
   }
   return { groups, pending: [] };
 }

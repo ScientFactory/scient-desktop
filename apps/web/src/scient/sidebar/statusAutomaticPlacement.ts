@@ -35,6 +35,8 @@ export interface StatusPlacementContext {
   /** The same threads in the order placement gives them, before groups gather. */
   readonly placementOrder: readonly string[];
   readonly groupOf: (key: string) => string | null;
+  /** Whether a thread is, or would be, a group's oldest: members with no saved place follow it. */
+  readonly leadsGroup: (key: string, group: string) => boolean;
 }
 
 type StatusDropTarget = Parameters<typeof planSidebarThreadDrop>[0]["target"] & {
@@ -68,7 +70,6 @@ function canonicalDrop(
   shown: readonly string[],
   keys: readonly string[],
   group: string | null,
-  heir: string | undefined,
 ) {
   const { canonicalActiveOrder, placementOrder, groupOf } = context;
   const lead = keys[0]!;
@@ -91,13 +92,7 @@ function canonicalDrop(
         .findLast((key) => !visible.has(key) && (groupOf(key) === null) === (group === null)) ??
       null;
   }
-  // The heir takes over the dragged thread's saved place.
-  const rest = canonicalActiveOrder.flatMap((key) =>
-    key === heir ? [] : key === lead && heir !== undefined ? [heir] : moving.has(key) ? [] : [key],
-  );
-  const aboveGroup = above === null ? null : groupOf(above);
-  if (aboveGroup !== null && aboveGroup !== group)
-    above = rest.find((key) => groupOf(key) === aboveGroup) ?? above;
+  const rest = canonicalActiveOrder.filter((key) => !moving.has(key));
   const slot = above === null ? 0 : rest.indexOf(above) + 1;
   return {
     order: rest.toSpliced(slot, 0, ...keys),
@@ -116,13 +111,7 @@ export function planStatusGroupMove(
   const lead = members[0];
   if (placement === undefined || target.section !== "active" || lead === undefined)
     return planSidebarGroupMove(input);
-  const { bounds } = canonicalDrop(
-    placement,
-    target.activeOrder,
-    members,
-    placement.groupOf(lead),
-    undefined,
-  );
+  const { bounds } = canonicalDrop(placement, target.activeOrder, members, placement.groupOf(lead));
   return planSidebarGroupMove({ ...input, target: { ...target, bounds } });
 }
 
@@ -134,12 +123,23 @@ export function statusDropPlacements(input: {
   readonly keys: readonly string[];
   readonly target: Pick<StatusDropTarget, "activeOrder" | "group">;
   readonly heir: string | undefined;
+  readonly placementOrder: readonly string[];
   readonly groupOf: (key: string) => string | null;
 }): ReadonlyArray<{ readonly key: string; readonly order: readonly string[] }> {
-  const { keys, target, heir, groupOf } = input;
+  const { keys, target, heir, placementOrder, groupOf } = input;
   const waiting = new Set(keys);
   return [
-    ...(heir === undefined ? [] : [{ key: heir, order: [...keys, heir] }]),
+    // In the dragged thread's exact slot, which its neighbours describe once both have left it.
+    ...(heir === undefined
+      ? []
+      : [
+          {
+            key: heir,
+            order: placementOrder.flatMap((key) =>
+              key === keys[0] ? [heir] : key === heir ? [] : [key],
+            ),
+          },
+        ]),
     ...keys.map((key) => {
       waiting.delete(key);
       const listed = target.activeOrder.filter((other) => !waiting.has(other));
@@ -166,31 +166,93 @@ export function planStatusThreadDrop(
     order.every((key, index) => key === input.activeOrder[index])
   )
     return { kind: "none" };
-  const heir =
-    input.activeSection === "active" &&
-    target.heir !== undefined &&
-    input.activeKeysById.get(target.heir) != null
-      ? target.heir
-      : undefined;
-  const saved = canonicalDrop(placement, order, [input.activeKey], target.group ?? null, heir);
+  const reorderableKeys = input.activeReorderableKeys ?? input.reorderableKeys;
+  const { activeKey } = input;
+  const group = target.group ?? null;
+  // The dragged row is not one a filter hides, so nothing may be placed under it.
+  let context: StatusPlacementContext = {
+    ...placement,
+    placementOrder: placement.placementOrder.filter((key) => key !== activeKey),
+  };
+  let keysById = input.activeKeysById;
+  const kept: Array<{ readonly id: string; readonly orderKey: string }> = [];
+  let limit: string | undefined;
+  /** The nearer of the next saved row and `limit`. */
+  const within = (bounds: { readonly before: string | null; readonly after: string | null }) => {
+    if (limit === undefined) return bounds;
+    const after = bounds.after === null ? null : keysById.get(bounds.after);
+    return after != null && after < keysById.get(limit)! ? bounds : { ...bounds, after: limit };
+  };
+  /** Saves the place where a row that is not dragged shows, once the dragged one is out. */
+  const keep = (key: string, shown: readonly string[], group: string | null) => {
+    const place = canonicalDrop(context, shown, [key], group);
+    const writes = planSidebarGroupMove({
+      members: [key],
+      target: {
+        section: "active",
+        bounds: within(place.bounds),
+      },
+      keysById,
+      reorderableKeys,
+    });
+    if (writes === null) return false;
+    kept.push(...writes);
+    context = { ...context, canonicalActiveOrder: place.order };
+    keysById = new Map([
+      ...keysById,
+      ...writes.map((write) => [write.id, write.orderKey] as const),
+    ]);
+    return true;
+  };
+  // The next member of a group takes the place where the group shows, not the dragged member's
+  // saved one: that can be anywhere, and every other window would move the group there.
+  const heir = input.activeSection === "active" ? target.heir : undefined;
+  if (heir !== undefined) {
+    const shown = input.activeOrder.flatMap((key) =>
+      key === activeKey ? [heir] : key === heir ? [] : [key],
+    );
+    if (!keep(heir, shown, placement.groupOf(heir))) return { kind: "none" };
+  }
+  // The group's other members would follow its new oldest one, so those above it need their own.
+  if (group !== null && placement.leadsGroup(activeKey, group)) {
+    const waiting = new Set([activeKey, ...(target.above ?? [])]);
+    for (const key of target.above ?? []) {
+      waiting.delete(key);
+      const shown = order.filter((other) => !waiting.has(other));
+      // An offline machine's member cannot take one; the drop still joins the group.
+      if (key !== heir && !keep(key, shown, group)) break;
+      // Members with no saved place then list from "n" past the first one that has it (see
+      // `groupMemberKeys`), so the rows of this drop stay above that.
+      if (limit === undefined) {
+        limit = "limit";
+        keysById = new Map([...keysById, [limit, `${keysById.get(key)!}n`]]);
+      }
+    }
+  }
+  const saved = canonicalDrop(context, order, [activeKey], group);
+  const { heir: _inherited, ...slot } = target;
   const plan = planSidebarThreadDrop({
     ...input,
-    reorderableKeys: input.activeReorderableKeys ?? input.reorderableKeys,
+    activeKeysById: keysById,
+    reorderableKeys,
     // A changed visual slot is a manual exception even when its saved key need not change.
     activeOrder: [],
     target: {
-      ...target,
+      ...slot,
       activeOrder: saved.order,
-      ...(target.bounds ? { bounds: saved.bounds } : {}),
+      ...(target.bounds ? { bounds: within(saved.bounds) } : {}),
     },
   });
-  return plan.kind === "move-active"
-    ? {
-        ...plan,
-        order,
-        assignments: plan.assignments.filter(
-          ({ id, orderKey }) => input.activeKeysById.get(id) !== orderKey,
-        ),
-      }
-    : plan;
+  if (plan.kind !== "move-active") return plan;
+  return {
+    ...plan,
+    order,
+    assignments: [
+      // The dragged row is written even with its key unchanged: that renews when it was dropped.
+      ...plan.assignments.filter(
+        ({ id, orderKey }) => id === activeKey || keysById.get(id) !== orderKey,
+      ),
+      ...kept,
+    ],
+  };
 }
