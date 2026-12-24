@@ -70,7 +70,7 @@ async function open(resolve: Resolve = "ask") {
       for (const command of list) enter(command.text);
       if (method === "carry")
         return {
-          carried: { ok: true, refused: [], commands: list, clashes: [] },
+          carried: { ok: true, refused: [], commands: list, clashes: [], titles: [] },
           layout: {},
           ...can,
         };

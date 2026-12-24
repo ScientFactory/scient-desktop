@@ -73,6 +73,9 @@ export class Headings {
   private readonly wide = new Map<string, CellBox[]>();
   private readonly covers = new Map<number, CellBox[]>();
   private readonly changed = new Set<string>();
+  /** The rows that are not empty, and the changed titles of each table: words alone at its left, above all the rest. */
+  private readonly places: readonly number[];
+  private readonly titled = new Map<Table, CellPoint[]>();
   private readonly old: SheetContents;
   private readonly next: SheetContents;
 
@@ -94,7 +97,8 @@ export class Headings {
     for (const row of tall.keys()) rows.add(row);
     const changed: CellPoint[] = [];
     let above: { readonly row: number; readonly runs: readonly Run[] } | undefined;
-    for (const row of [...rows].toSorted((a, b) => a - b)) {
+    this.places = [...rows].toSorted((a, b) => a - b);
+    for (const row of this.places) {
       const cells = [old.rows.get(row), next.rows.get(row), own.get(row)];
       const columns = [...new Set(cells.flatMap((line) => [...(line?.keys() ?? [])]))].toSorted(
         (a, b) => a - b,
@@ -155,6 +159,39 @@ export class Headings {
       table = over;
     }
     return undefined;
+  }
+
+  /**
+   * The changed titles over these cells. Nothing in a file tells which columns a title that is not merged is about, so
+   * it stands in no edit's way.
+   */
+  titles(cells: readonly CellPoint[]): readonly CellPoint[] {
+    const over = new Set<Table>();
+    if (this.titled.size === 0) return [];
+    for (const at of cells) {
+      let table = this.table(at);
+      while (table && !over.has(table)) {
+        over.add(table);
+        // A title can stand apart from its table, with nothing else in its row.
+        const [run, ...others] = this.runs.get(lastBefore(this.places, table.top) ?? -1) ?? [];
+        const above = run && others.length === 0 ? tableOf(run) : undefined;
+        table = above && this.start(above) === Infinity ? above : undefined;
+      }
+    }
+    return [...over].flatMap((table) => this.titled.get(table) ?? []);
+  }
+
+  private readonly starts = new Map<Table, number>();
+  /** The first row of a table with more than its first column. */
+  private start(table: Table): number {
+    let start = this.starts.get(table);
+    if (start === undefined) {
+      start = Infinity;
+      for (const [col, { first }] of table.columns)
+        if (col !== table.left && this.at(table, first, col)) start = Math.min(start, first);
+      this.starts.set(table, start);
+    }
+    return start;
   }
 
   /** The cell that says something closest above a place in a column, which may be one merged over it. */
@@ -265,9 +302,12 @@ export class Headings {
       if (!table || !column) continue;
       const words = this.is(at, "words");
       if (words) column.changedWords ??= at;
+      const merged = this.wide.has(pointKey(at));
+      if (words && !merged && at.col === table.left && at.row < this.start(table))
+        push(this.titled, table, at);
       const from = this.from(table, column, at);
       head(column, at, from);
-      if (!words || from === Infinity || this.wide.has(pointKey(at))) continue;
+      if (!words || from === Infinity || merged) continue;
       // Without being merged, words over several columns stand in the first. A title is alone in its row at the left.
       const beside = [...table.columns.keys()].filter((col) => this.at(table, at.row, col));
       if (beside.length === 1 && at.col === table.left) continue;

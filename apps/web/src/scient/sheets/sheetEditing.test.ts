@@ -955,6 +955,82 @@ describe("keeping edits when the file changed", () => {
     }
   });
 
+  it.each<[string, string, Changes, readonly string[], object?, Changes?]>([
+    ["over the table", "C3", { A1: "Mass (g)" }, ["A1"]],
+    ["that is gone", "C3", { A1: undefined }, ["A1"]],
+    ["that is new", "C3", { A1: "Mass (g)" }, ["A1"], {}, { A1: undefined }],
+    ["over an empty row", "C4", { A1: "Mass (g)" }, ["A1"], { gap: true }],
+    ["over the table it is in, not another", "C13", { A1: "Mass (g)", A11: "Dose (l)" }, ["A11"]],
+    ["over another table", "C13", { A1: "Mass (g)" }, []],
+    ["over a later table", "C3", { A11: "Dose (l)" }, []],
+    ["over nothing, only a note", "C3", { H20: "a note", D5: 50 }, []],
+  ])(
+    "names a changed title that is not merged, and keeps the entry: %s",
+    async (_, place, change, titles, form = {}, was = {}) => {
+      disk = new Uint8Array(spans(was, [], form));
+      await leave([enter(place, "99")], spans({ ...was, ...change }, [], form));
+      const outside = disk;
+      const document = await open("keep");
+      const { message, dirty } = document.snapshot();
+      expect(disk).toEqual(outside);
+      expect(dirty).toBe(true);
+      const cells = titles.map((title) => `Data!${title}`);
+      if (cells.length === 0) expect(message).toBeUndefined();
+      else {
+        expect(message).toMatchObject({ kind: "clashes", cells: [], titles: cells });
+        expect(sheetMessage(message!, mSource)).toEqual({
+          label: `Also changed in the file: ${cells.join(", ")}`,
+        });
+      }
+      await document.save();
+      await document.close();
+      expect(cell(place)).toContain("<v>99</v>");
+      for (const [other, value] of Object.entries(change))
+        expect(cell(other)).toContain(value === undefined ? "" : `${value}`);
+      const again = await open();
+      expect(again.snapshot()).toMatchObject({ dirty: false, changed: false, message: undefined });
+      await again.close();
+    },
+  );
+
+  it("names cells it replaced before a title it left, and only refuses for real conflicts", async () => {
+    // Another value is taken for this row's new one only if a name in the row is nowhere else.
+    const other = { A13: "T1" };
+    disk = new Uint8Array(spans(other, []));
+    await leave([enter("C3", "99")], spans({ ...other, A1: "Mass (g)", C3: 77 }, []));
+    const { message } = await keep();
+    expect(message).toMatchObject({ kind: "clashes", cells: ["Data!C3"], titles: ["Data!A1"] });
+    expect(sheetMessage(message!, mSource)).toEqual({
+      label: "Also changed in the file: Data!C3, Data!A1",
+      detail: "Not replaced: Data!A1",
+    });
+    expect(cell("C3")).toContain("<v>99</v>");
+    expect(cell("A1")).toContain(">Mass (g)<");
+
+    // What a cell is about, and a title changed here and there, are real conflicts.
+    const mine = enter("C3", "99");
+    for (const [edits, outside, cells, changed] of [
+      [[mine], { A1: "Mass (g)", C2: "Later" }, ["Data!C3"], ["Data!C2"]],
+      [[mine], { A1: "Mass (g)", A3: "S9" }, ["Data!C3"], ["Data!A3"]],
+      [[enter("A1", "Weight"), mine], { A1: "Mass (g)" }, ["Data!A1"], ["Data!A1"]],
+    ] as const) {
+      name++;
+      disk = new Uint8Array(spans({}, []));
+      await leave([...edits], spans(outside, []));
+      await unplaced([...cells], [["C3", "<v>99</v>"]], [...changed]);
+    }
+  });
+
+  it("names an entry the workbook did not take before a title that changed", () => {
+    const refused = { cell: "B4", reason: "Too much" };
+    expect(
+      sheetMessage({ kind: "refused", ...refused, more: 0, titles: ["Data!A1"] }, mSource),
+    ).toEqual({
+      label: "Not entered: B4",
+      detail: "Too much. Also changed in the file: Data!A1",
+    });
+  });
+
   it("holds a name merged over several rows against each of them", async () => {
     const book = (group: string, merges: readonly string[], more: Changes = {}) =>
       bookOf(

@@ -34,10 +34,12 @@ export function sheetMessage(
         detail: message.text,
       };
     case "clashes": {
-      return {
-        ...notEntered(message.refused, m),
-        label: m(msg`Also changed in the file: ${{ cells: listed(message.cells, m) }}`),
-      };
+      const { cells, titles } = message;
+      const detail = [notEntered(message.refused, m)?.detail];
+      if (cells.length > 0 && titles.length > 0)
+        detail.unshift(m(msg`Not replaced: ${{ cells: listed(titles, m) }}`));
+      const details = detail.filter((one) => one !== undefined).join(". ");
+      return { label: alsoChanged([...cells, ...titles], m), ...(details && { detail: details }) };
     }
     case "unplaced": {
       const edits = listed(message.cells, m);
@@ -58,12 +60,17 @@ export function sheetMessage(
     case "refused":
       return {
         label: m(msg`Not entered: ${{ cell: message.cell }}`),
-        detail: message.reason,
+        detail: message.titles?.length
+          ? `${message.reason}. ${alsoChanged(message.titles, m)}`
+          : message.reason,
       };
     case "unkept":
       return { label: m(msg("Save soon. These edits are not kept if Scient closes.")) };
   }
 }
+
+const alsoChanged = (cells: readonly string[], m: MessageResolver) =>
+  m(msg`Also changed in the file: ${{ cells: listed(cells, m) }}`);
 
 /** The first few of them, and how many more there are. */
 function listed(all: readonly string[], m: MessageResolver): string {

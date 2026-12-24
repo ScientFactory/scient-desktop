@@ -27,6 +27,8 @@ export type Carried = {
       readonly commands: readonly SheetCommand[];
       /** Cells changed in the file as well, which hold what was entered here now. */
       readonly clashes: readonly string[];
+      /** Titles near these edits that changed in the file and stay as they are there. They may be about the edits. */
+      readonly titles: readonly string[];
     }
   /** Nothing was written: these cells have no sure place in the changed file, or it does not take them. */
   | {
@@ -76,6 +78,7 @@ export function carry(
   const lost: string[] = [];
   const causes = new Set<string>();
   const clashes: string[] = [];
+  const titles: string[] = [];
   const planned: { readonly from: number; readonly command: SheetCommand }[] = [];
   const sheets = new Set([...before.touched.keys(), ...after.touched.keys(), ...marks.keys()]);
   for (const from of sheets) {
@@ -97,7 +100,11 @@ export function carry(
       blame(moved);
       continue;
     }
-    const { misplaced, changed } = compare.places({ book: now, sheet: to }, from, edits);
+    const {
+      misplaced,
+      changed,
+      headings: heads,
+    } = compare.places({ book: now, sheet: to }, from, edits);
     blame(misplaced.map(({ because }) => because));
     lose([
       ...stuck,
@@ -115,6 +122,8 @@ export function carry(
       if (has && sameContent(has.value, is.value) && sameLook(has.look, is.look, look)) return [];
       return [{ at, value: is.value, look }];
     });
+    for (const at of heads.titles(cells.map((cell) => cell.at)))
+      titles.push(`${now.sheets[to]?.name ?? ""}!${cellName(at)}`);
     for (const col of columns)
       planned.push({ from, command: { kind: "markText", sheet: to, col } });
     if (cells.length > 0) planned.push({ from, command: { kind: "put", sheet: to, cells } });
@@ -137,7 +146,7 @@ export function carry(
     }
     if (result.box) ran.push(command);
   }
-  return { ok: true, refused, commands: ran, clashes };
+  return { ok: true, refused, commands: ran, clashes, titles };
 }
 
 /** The columns marked as text since the save, by sheet. */
@@ -296,6 +305,7 @@ class Comparison {
   ): {
     readonly misplaced: readonly { readonly at: CellPoint; readonly because: CellPoint }[];
     readonly changed: readonly CellPoint[];
+    readonly headings: Headings;
   } {
     const old = this.contents({ book: this.before, sheet: from });
     const next = this.contents(place);
@@ -338,7 +348,7 @@ class Comparison {
       else if (!same && (!row?.named || went)) misplaced.push({ at, because: at });
       else if (!same) changed.push(at);
     }
-    return { misplaced, changed };
+    return { misplaced, changed, headings };
   }
 
   /** Whether a formula still speaks of the same cells. */

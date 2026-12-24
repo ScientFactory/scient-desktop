@@ -46,6 +46,8 @@ export type SheetMessage =
   | {
       readonly kind: "clashes";
       readonly cells: readonly string[];
+      /** Titles near the edits that changed in the file, and are shown as they are there. */
+      readonly titles: readonly string[];
       readonly refused?: Refusal | undefined;
     }
   /** These edits have no sure place in the changed file, so none was brought there. */
@@ -61,6 +63,7 @@ export type SheetMessage =
       readonly cell: string;
       readonly reason: string;
       readonly more: number;
+      readonly titles?: readonly string[];
     }
   | { readonly kind: "unkept" };
 
@@ -241,17 +244,17 @@ export class SheetDocument {
       this.commands = [...carried.commands];
       if (this.commands.length > 0) await this.keepAll();
       else await this.queue(() => sheetDrafts.remove(this.key, this.owner));
-      const { clashes } = carried;
+      const { clashes, titles } = carried;
       this.update({
         ...can,
         mode: "editing",
         changed: false,
         dirty: this.unsaved,
         message:
-          clashes.length > 0
-            ? { kind: "clashes", cells: clashes, refused }
+          clashes.length > 0 || (titles.length > 0 && !refused)
+            ? { kind: "clashes", cells: clashes, titles, refused }
             : refused
-              ? { kind: "refused", ...refused, more: carried.refused.length - 1 }
+              ? { kind: "refused", ...refused, more: carried.refused.length - 1, titles }
               : this.state.message,
       });
       return { ...value, layout: { ...layout, info: value.layout.info } };
