@@ -70,9 +70,6 @@ describe("Markdown persistence feedback", () => {
       refresh: () => coordinator.refresh(),
       resolveRetainedAttention: (recoveryId, currentRevision) =>
         coordinator.resolveRetainedAttention(recoveryId, currentRevision),
-      reviewRetainedCurrent: (recoveryId) => coordinator.reviewRetainedCurrent(recoveryId),
-      reviewUnchangedRefusal: (currentRevision) =>
-        coordinator.reviewUnchangedRefusal(currentRevision),
       noteMutationFailure: (error) => coordinator.noteMutationFailure(error),
       resolveWithLocal: (revision) => coordinator.resolveWithLocal(revision),
       resolveWithDisk: () => coordinator.resolveWithDisk(),

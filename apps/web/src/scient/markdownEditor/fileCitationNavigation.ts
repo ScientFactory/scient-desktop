@@ -50,10 +50,6 @@ export function fileCitationHash(citation: FileCitation | BrowserCitation): stri
   return PREFIX + Base64Url.encode(formatFileCitationHref(citation));
 }
 
-export function fileCitationFromLocation(href: string): FileCitation | null {
-  return readDocumentLink(href, parseFileCitationHref);
-}
-
 function readDocumentLink<T>(href: string, parse: (link: string) => T | null): T | null {
   const index = href.indexOf("#");
   const hash = index < 0 ? "" : href.slice(index + 1);

@@ -62,7 +62,6 @@ describe("Markdown citation source mapping", () => {
     expect(quote.origin).toBe("saved");
     expect(s.state).toBe(state);
     expect(s.session.draftSource).toBe(text);
-    expect(s.createSaveIntent()).toBeNull();
     expect(onUserSourceChange).not.toHaveBeenCalled();
     expect(resolveMarkdownCitation(s, quote)).toEqual({ from, to });
   });
@@ -86,13 +85,15 @@ describe("Markdown citation source mapping", () => {
 
   it("uses current draft block ranges after structural edits, without saving", () => {
     const s = session("Original.\n\nLast.\n");
-    s.replaceUserSource("# Newly inserted heading\n\nOriginal expanded.\n\nLast.\n");
+    s.synchronizePersistence({
+      ...s.session,
+      draftSource: "# Newly inserted heading\n\nOriginal expanded.\n\nLast.\n",
+    });
     const quote = cite(s, "Last.");
     expect(quote.startLine).toBe(5);
     expect(quote.origin).toBe("draft");
     expect(quote.revision).toBe(markdownCitationRevision(s));
     expect(s.session.baselineSource).toBe("Original.\n\nLast.\n");
-    expect(s.createSaveIntent()).not.toBeNull();
   });
 
   it("trusts exact positions for repeated quotes only on the same revision", () => {

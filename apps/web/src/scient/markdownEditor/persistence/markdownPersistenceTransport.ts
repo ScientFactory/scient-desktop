@@ -24,7 +24,6 @@ import { confirmSavedProjectFile } from "~/scient/files/confirmSavedProjectFile"
 import { projectEnvironment } from "~/state/projects";
 import { normalizeMarkdownReadSnapshot } from "./markdownReadSnapshot";
 import {
-  describeDocumentPublicationAttention,
   documentCurrentMissingReview,
   documentPublicationOutcome,
   isProjectFileFailure,
@@ -103,7 +102,6 @@ export interface MarkdownPersistenceTransport {
   readonly read: () => Promise<DocumentPersistenceReadResult>;
   readonly readForReview?: () => Promise<DocumentPersistenceCurrentReview>;
   readonly resolve?: DocumentPersistenceOptions["resolve"];
-  readonly describeAttention?: DocumentPersistenceOptions["describeAttention"];
   readonly describeOutcome?: DocumentPersistenceOptions["describeOutcome"];
   readonly classifyFailure: typeof classifyMarkdownPersistenceFailure;
   readonly subscribe: (callbacks: {
@@ -188,7 +186,6 @@ export function createMarkdownPersistenceTransport(
       if (result._tag === "Failure") throw result.cause;
       return { revision: result.value.revision };
     },
-    describeAttention: describeDocumentPublicationAttention,
     describeOutcome: documentPublicationOutcome,
     classifyFailure: classifyMarkdownPersistenceFailure,
     subscribe(callbacks) {

@@ -190,7 +190,6 @@ describe("MarkdownPersistenceRegistry", () => {
     ).toEqual({ accepted: false, reason: "unavailable" });
     expect(await first.flushNow()).toBe(false);
     expect(await registry.flushTarget(target)).toBe(false);
-    expect(await registry.flushWorkspace(target.environmentId, target.cwd)).toBe(false);
     expect(first.holdForRename()).toBeNull();
     expect(registry.forgetClean(target)).toBe(false);
     unsubscribe();
@@ -380,12 +379,12 @@ describe("MarkdownPersistenceRegistry", () => {
     expect(registry.getSnapshot()[0]?.attention).toBe(true);
   });
 
-  it("flushes retained pending files even after views have gone", async () => {
+  it("flushes a retained pending file even after its views have gone", async () => {
     const { registry } = setup();
     const lease = registry.acquire(target, initial)!;
     lease.change("B", 0);
     lease.release();
-    expect(await registry.flushWorkspace(target.environmentId, target.cwd)).toBe(true);
+    expect(await registry.flushTarget(target)).toBe(true);
     expect(registry.getSnapshot()[0]?.pending).toBe(false);
   });
 

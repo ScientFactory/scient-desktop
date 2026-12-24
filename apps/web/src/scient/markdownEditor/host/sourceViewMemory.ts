@@ -8,7 +8,6 @@ import {
 import { createPositionMemory } from "~/components/files/previewPosition";
 
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
-import { leaseSharesHistory } from "./sharedHistoryLease";
 import { pierreForm, pierrePosition, sourceOffsetOfPierrePosition } from "./sourceLineEndings";
 
 /**
@@ -94,8 +93,6 @@ export function rememberSourceView(
   lease: MarkdownPersistenceLease,
   editor: SourceViewEditor,
 ): void {
-  // A lease from older code (kept across a hot reload) has no change log to place carets with.
-  if (!leaseSharesHistory(lease)) return;
   const { editVersion, draftSource } = lease.getSnapshot();
   const state = editor.getText() === pierreForm(draftSource) ? editor.getViewState() : null;
   const primary = state?.selections?.at(-1);
@@ -122,7 +119,6 @@ export function rememberedSourceView(
   documentId: string,
   lease: MarkdownPersistenceLease,
 ): EditorViewState | null {
-  if (!leaseSharesHistory(lease)) return null;
   const memory = remembered.get(documentId);
   if (memory === undefined || memory === null) return null;
   const { draftSource } = lease.getSnapshot();
