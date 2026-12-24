@@ -47,7 +47,10 @@ describe("compute host capacity", () => {
       const held = yield* capacity.acquire();
       const asked: Array<string> = [];
       yield* capacity.setReclaim((requester) =>
-        Effect.sync(() => asked.push(requester)).pipe(Effect.andThen(held), Effect.as(true)),
+        Effect.sync(() => asked.push(requester)).pipe(
+          Effect.andThen(held),
+          Effect.as({ ended: true as const }),
+        ),
       );
       const release = yield* capacity.acquire("agent");
       expect(asked).toEqual(["agent"]);
@@ -58,11 +61,27 @@ describe("compute host capacity", () => {
     ),
   );
 
+  it.effect("says when room will be possible if every idle agent session was just used", () =>
+    Effect.gen(function* () {
+      const capacity = yield* ComputeHostCapacity;
+      const held = yield* capacity.acquire();
+      yield* capacity.setReclaim(() => Effect.succeed({ ended: false, roomInMs: 61_000 }));
+      const refused = yield* capacity.acquire("agent").pipe(Effect.result);
+      expect(refused._tag === "Failure" && refused.failure.message).toMatch(
+        /^This host has 1 active .* try again in 2 minutes\.$/u,
+      );
+      yield* held;
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Environment, { SCIENT_COMPUTE_MAX_LIVE_SESSIONS: "1" }),
+    ),
+  );
+
   it.effect("still refuses when nothing can be ended", () =>
     Effect.gen(function* () {
       const capacity = yield* ComputeHostCapacity;
       const held = yield* capacity.acquire();
-      yield* capacity.setReclaim(() => Effect.succeed(false));
+      yield* capacity.setReclaim(() => Effect.succeed({ ended: false, roomInMs: null }));
       const next = yield* capacity.acquire().pipe(Effect.result);
       expect(next._tag === "Failure" && next.failure.reason).toBe("capacity-reached");
       yield* held;

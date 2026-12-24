@@ -303,18 +303,15 @@ export interface ComputeRuntimeVerificationRequest {
 }
 
 /**
- * People's sessions never close for being idle; an agent's does, since its agent is told on the
- * next call and a new session takes about a second. Keep execution/session output ceilings
- * separate so runaway cells and accumulated session output report distinct causes.
+ * Default idle reclamation stays disabled because discarding a user's namespace requires server
+ * policy. Keep execution/session output ceilings separate so runaway cells and accumulated session
+ * output report distinct causes.
  */
 export interface ComputeSessionServiceOptions {
   readonly maximumConcurrentStarts: number;
   readonly maximumPendingExecutions?: number;
   readonly maximumExecutionSources?: number;
-  /** Idle time after which any session is stopped; null keeps people's sessions open. */
   readonly idleTimeoutMs: number | null;
-  /** Idle time after which an agent's own session is stopped; null keeps them open. */
-  readonly agentIdleTimeoutMs?: number | null;
   readonly maximumExecutionOutputBytes: number;
   readonly maximumSessionOutputBytes: number;
 }
@@ -322,19 +319,16 @@ export interface ComputeSessionServiceOptions {
 export const DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS: ComputeSessionServiceOptions = {
   maximumConcurrentStarts: 2,
   idleTimeoutMs: null,
-  agentIdleTimeoutMs: 60 * 60 * 1000,
   maximumExecutionOutputBytes: 8 * 1024 * 1024,
   maximumSessionOutputBytes: 32 * 1024 * 1024,
 };
 
 /**
- * How recently an agent must have used its session for another agent to leave it alone when the
- * host is full. Without it two chats on a small machine take turns closing each other's session.
+ * A safety minimum, not a timer: how long an agent's session must be unused before another agent
+ * may take its slot on a full host. Without it two chats would keep closing each other's session.
  */
 const AGENT_SESSION_IN_USE_MS = 10 * 60 * 1000;
 const CLOSED_FOR_ROOM_REASON = "Closed to make room for another session.";
-const closedAfterIdleReason = (idleMs: number) =>
-  `Closed after ${Math.round(idleMs / 60_000)} minutes idle to free memory.`;
 
 const DEFAULT_MAXIMUM_EXECUTION_SOURCES = 256;
 
@@ -4326,13 +4320,6 @@ const make = Effect.gen(function* () {
   });
 
   const idleTimeoutMs = options.idleTimeoutMs;
-  const agentIdleTimeoutMs = options.agentIdleTimeoutMs ?? null;
-  /** The shorter of the limits that apply to this session, or null when none does. */
-  const idleLimitFor = (record: ComputeSessionRecord): number | null => {
-    const limits = [idleTimeoutMs, record.owner?._tag === "agent" ? agentIdleTimeoutMs : null];
-    const set = limits.filter((limit): limit is number => limit !== null);
-    return set.length === 0 ? null : Math.min(...set);
-  };
 
   /** Ready, nothing running or queued, and not a one-run lifetime that ends by itself. */
   const isIdle = Effect.fn("ComputeSessionService.isIdle")(function* (live: LiveComputeSession) {
@@ -4349,9 +4336,8 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Stops an idle session and records why, so its owner learns what happened: a person on the
-   * tab, an agent on its next call. Stop is admitted only if it is still idle, so a run that
-   * arrived after the check is never cancelled.
+   * Stops an idle session to make room and records why, so its owner learns what happened: a
+   * person on the tab, an agent on its next call. A run that arrived after the check wins.
    */
   const closeIdleSession = Effect.fn("ComputeSessionService.closeIdleSession")(function* (
     live: LiveComputeSession,
@@ -4371,50 +4357,60 @@ const make = Effect.gen(function* () {
   });
 
   const sweepIdleSessions = Effect.gen(function* () {
+    if (idleTimeoutMs === null) return;
     const now = yield* Clock.currentTimeMillis;
     for (const live of (yield* Ref.get(sessionsRef)).values()) {
-      const record = yield* isIdle(live);
-      if (record === null) continue;
-      const limit = idleLimitFor(record);
-      if (limit === null) continue;
+      const record = yield* Ref.get(live.recordRef);
+      if (record.status !== "ready" || record.activity !== "idle") continue;
+      const queue = yield* Ref.get(live.queueRef);
+      if (queue.active !== null || queue.pending.length > 0) continue;
       const idleForMs = now - Date.parse(record.lastActivityAt);
-      if (Number.isNaN(idleForMs) || idleForMs < limit) continue;
-      const closed = yield* closeIdleSession(live, record, closedAfterIdleReason(limit));
-      if (closed)
-        yield* Effect.logInfo("compute session stopped after being idle", {
-          projectId: live.projectId,
-          sessionId: live.sessionId,
-          owner: record.owner?._tag ?? "console",
-          idleForMs,
-        });
+      if (Number.isNaN(idleForMs) || idleForMs < idleTimeoutMs) continue;
+      yield* Effect.logInfo("compute session stopped after being idle", {
+        projectId: live.projectId,
+        sessionId: live.sessionId,
+        idleForMs,
+      });
+      yield* stopSession({
+        projectId: live.projectId,
+        sessionId: live.sessionId,
+        expectedGeneration: record.generation,
+      }).pipe(Effect.ignore);
     }
   });
 
   /**
-   * Ends the idle script tab or agent session used longest ago; never a Console or notebook. A
-   * person may take any idle agent session. An agent leaves one used in the last few minutes alone,
-   * or two chats on a small machine would keep closing each other's work.
+   * Ends the agent session idle longest, or else the script tab idle longest; never a Console or a
+   * notebook. A person may take any idle agent session; an agent leaves one used in the last few
+   * minutes alone and learns when it can be taken.
    */
   const reclaimIdleSession = Effect.fn("ComputeSessionService.reclaimIdleSession")(function* (
     requester: ComputeRequester,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const candidates: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+    const agents: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+    const scripts: typeof agents = [];
+    let roomInMs: number | null = null;
     for (const live of (yield* Ref.get(sessionsRef)).values()) {
       const record = yield* isIdle(live);
       if (record === null) continue;
       const owner = record.owner;
-      const reclaimable =
-        owner?._tag === "agent"
-          ? requester === "person" ||
-            now - Date.parse(record.lastActivityAt) >= AGENT_SESSION_IN_USE_MS
-          : owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb");
-      if (reclaimable) candidates.push({ live, record });
+      if (owner?._tag === "agent") {
+        const wait =
+          requester === "person"
+            ? 0
+            : AGENT_SESSION_IN_USE_MS - (now - Date.parse(record.lastActivityAt));
+        if (wait <= 0) agents.push({ live, record });
+        else roomInMs = Math.min(roomInMs ?? wait, wait);
+      } else if (owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb"))
+        scripts.push({ live, record });
     }
-    candidates.sort((left, right) =>
-      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt),
-    );
-    for (const { live, record } of candidates) {
+    const longestIdleFirst = (left: (typeof agents)[number], right: (typeof agents)[number]) =>
+      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt);
+    for (const { live, record } of [
+      ...agents.sort(longestIdleFirst),
+      ...scripts.sort(longestIdleFirst),
+    ]) {
       const reason =
         record.owner?._tag === "agent"
           ? CLOSED_FOR_ROOM_REASON
@@ -4426,20 +4422,17 @@ const make = Effect.gen(function* () {
         owner: record.owner?._tag ?? "console",
         requester,
       });
-      return true;
+      return { ended: true as const };
     }
-    return false;
+    return { ended: false as const, roomInMs };
   });
   yield* hostCapacity.setReclaim(reclaimIdleSession);
 
-  const shortestIdleLimit = [idleTimeoutMs, agentIdleTimeoutMs].filter(
-    (limit): limit is number => limit !== null,
-  );
-  if (shortestIdleLimit.length > 0) {
+  if (idleTimeoutMs !== null) {
     // A pass every quarter of the timeout keeps the check cheap and bounds how
-    // late a session is reclaimed to a fraction of the window.
+    // late a session is reclaimed to a fraction of the window a user chose.
     const interval = Duration.millis(
-      Math.max(IDLE_SWEEP_MINIMUM_MS, Math.floor(Math.min(...shortestIdleLimit) / 4)),
+      Math.max(IDLE_SWEEP_MINIMUM_MS, Math.floor(idleTimeoutMs / 4)),
     );
     const sweepLoop: Effect.Effect<never> = Effect.sleep(interval).pipe(
       Effect.andThen(

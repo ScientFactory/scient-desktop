@@ -34,14 +34,14 @@ describe("the notice for a replaced session", () => {
       status: "stopped",
       createdAt: "2026-12-18T08:00:00.000Z",
       closedAt: "2026-12-18T09:15:00.000Z",
-      lostReason: "Closed after 60 minutes idle to free memory.",
+      lostReason: "Closed to make room for another session.",
     });
     const previous = endedPredecessor([older, reaped, current], current, owner);
     expect(previous?.sessionId).toBe("agent-reaped");
     const notice = replacedSessionNotice(previous!, current);
     expect(notice).toContain("new python session");
     expect(notice).toContain(
-      "(agent-reaped) ended at 2026-12-18T09:15:00.000Z: Closed after 60 minutes idle to free memory.",
+      "(agent-reaped) ended at 2026-12-18T09:15:00.000Z: Closed to make room for another session.",
     );
     expect(notice).toContain("Variables, imports and data held in memory are gone");
     expect(notice).toContain("files on disk are unchanged");
