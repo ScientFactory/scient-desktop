@@ -6,6 +6,7 @@ import {
   type AnalysisArtifactRepresentationId,
   AnalysisSourceRevision,
   analysisAgentThread,
+  analysisRunAgentThread,
   summarizeAnalysisRun,
   type AnalysisCancelRunInput,
   type AnalysisCleanupProjectInput,
@@ -1210,7 +1211,7 @@ const make = Effect.gen(function* () {
         // Batch does not need the Engine helper, but its native process still
         // consumes the same host budget as a live or fresh Compute session.
         yield* Effect.acquireUseRelease(
-          hostCapacity.acquire(run.agentThreadId === undefined ? "person" : "agent"),
+          hostCapacity.acquire(analysisRunAgentThread(run) === undefined ? "person" : "agent"),
           () => execute,
           (release) => (cleanupFailed ? Effect.void : release),
         ).pipe(

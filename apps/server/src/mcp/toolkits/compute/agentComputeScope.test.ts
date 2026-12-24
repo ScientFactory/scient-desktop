@@ -1,8 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 
-import { ownedSession, ownedSessionWithNotice, type AgentScope } from "./agentComputeScope.ts";
+import { ownedSession, type AgentScope } from "./agentComputeScope.ts";
 
 describe("an agent's compute session", () => {
   it.effect("is started once when a chat's first two calls arrive together", () =>
@@ -10,7 +11,7 @@ describe("an agent's compute session", () => {
       const sessions: ComputeSessionRecord[] = [];
       let starts = 0;
       const gateway = {
-        listSessions: () => Effect.yieldNow.pipe(Effect.as([...sessions])),
+        ownedSessions: () => Effect.yieldNow.pipe(Effect.as([...sessions])),
         startSession: (input: Pick<ComputeSessionRecord, "sessionId" | "languageId" | "owner">) =>
           Effect.sync(() => {
             starts += 1;
@@ -26,7 +27,7 @@ describe("an agent's compute session", () => {
         { concurrency: 2 },
       );
       expect(starts).toBe(1);
-      expect(second.sessionId).toBe(first.sessionId);
+      expect(second.session.sessionId).toBe(first.session.sessionId);
     }),
   );
 
@@ -39,7 +40,7 @@ describe("an agent's compute session", () => {
       return {
         sessions,
         gateway: {
-          listSessions: () => Effect.succeed([...sessions]),
+          ownedSessions: () => Effect.succeed([...sessions]),
           startSession: (input: Pick<ComputeSessionRecord, "sessionId" | "languageId" | "owner">) =>
             Effect.sync(() => {
               started += 1;
@@ -74,10 +75,13 @@ describe("an agent's compute session", () => {
           } as unknown as ComputeSessionRecord,
         ]);
         const scope = { cwd: "/replaced", threadId: "thread", gateway } as unknown as AgentScope;
-        const first = yield* ownedSessionWithNotice(scope, "python", owner);
+        const first = yield* ownedSession(scope, "python", owner);
         expect(first.notice).toContain("Your previous one (agent-old) ended");
         expect(first.notice).toContain("Closed after 60 minutes idle");
-        const second = yield* ownedSessionWithNotice(scope, "python", owner);
+        // A run that failed before its result was returned leaves the notice for the next one.
+        expect((yield* ownedSession(scope, "python", owner)).notice).toBe(first.notice);
+        yield* first.delivered;
+        const second = yield* ownedSession(scope, "python", owner);
         expect(second.session.sessionId).toBe(first.session.sessionId);
         expect(second.notice).toBeNull();
       }),
@@ -87,13 +91,13 @@ describe("an agent's compute session", () => {
       Effect.gen(function* () {
         const { gateway, sessions } = fakeGateway([]);
         const scope = { cwd: "/restarted", threadId: "thread", gateway } as unknown as AgentScope;
-        const first = yield* ownedSessionWithNotice(scope, "python", owner);
+        const first = yield* ownedSession(scope, "python", owner);
         expect(first.notice).toBeNull();
         sessions[0] = { ...sessions[0]!, generation: 2 } as ComputeSessionRecord;
-        expect((yield* ownedSessionWithNotice(scope, "python", owner)).notice).toContain(
-          "was restarted since your last call",
-        );
-        expect((yield* ownedSessionWithNotice(scope, "python", owner)).notice).toBeNull();
+        const restarted = yield* ownedSession(scope, "python", owner);
+        expect(restarted.notice).toContain("was restarted since your last call");
+        yield* restarted.delivered;
+        expect((yield* ownedSession(scope, "python", owner)).notice).toBeNull();
       }),
     );
 
@@ -115,10 +119,62 @@ describe("an agent's compute session", () => {
         const scope = { cwd: "/pending", threadId: "thread", gateway } as unknown as AgentScope;
         // A package install starts the session but has nowhere to say it.
         yield* ownedSession(scope, "python", owner);
-        expect((yield* ownedSessionWithNotice(scope, "python", owner)).notice).toContain(
+        expect((yield* ownedSession(scope, "python", owner)).notice).toContain(
           "The server restarted",
         );
       }),
     );
   });
+
+  it.effect("is not reused while it is closing; a new one starts once its place is free", () =>
+    Effect.gen(function* () {
+      const owner = { _tag: "agent", threadId: "thread" } as const;
+      const closing = {
+        sessionId: "agent-closing",
+        languageId: "python",
+        owner,
+        status: "stopping",
+        generation: 1,
+        identity: {},
+        createdAt: "2026-12-18T08:00:00.000Z",
+        closedAt: null,
+        lostReason: null,
+      } as unknown as ComputeSessionRecord;
+      const ended = {
+        ...closing,
+        status: "stopped",
+        closedAt: "2026-12-18T09:00:00.000Z",
+        lostReason: "Closed after 60 minutes idle to free memory.",
+      } as ComputeSessionRecord;
+      let current = closing;
+      const order: string[] = [];
+      const gateway = {
+        ownedSessions: () => Effect.sync(() => [current]),
+        subscribeSessions: () =>
+          Effect.succeed(
+            Stream.make({ _tag: "session-snapshot", session: closing }).pipe(
+              Stream.concat(
+                Stream.fromEffect(
+                  Effect.sync(() => {
+                    current = ended;
+                    return { _tag: "session-updated", session: ended };
+                  }),
+                ),
+              ),
+            ),
+          ),
+        getSession: () => Effect.sync(() => (order.push("released"), current)),
+        startSession: (input: object) =>
+          Effect.sync(() => {
+            order.push("started");
+            return { ...closing, ...input, status: "ready", createdAt: "2026-12-18T09:00:01.000Z" };
+          }),
+      };
+      const scope = { cwd: "/closing", threadId: "thread", gateway } as unknown as AgentScope;
+      const { session, notice } = yield* ownedSession(scope, "python", owner);
+      expect(session.sessionId).not.toBe("agent-closing");
+      expect(order).toEqual(["released", "started"]);
+      expect(notice).toContain("Closed after 60 minutes idle");
+    }),
+  );
 });

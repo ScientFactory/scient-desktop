@@ -277,6 +277,24 @@ interface HarnessOptions {
  * Rebuild the whole service over the same throwaway directory to prove recovery from disk alone,
  * with no live registry surviving the previous server run.
  */
+/** Launches with a folder for added packages, as a Python session does. */
+const packagesAdapter: NonNullable<HarnessOptions["adapter"]> = {
+  prepareLaunch: (request) =>
+    Effect.succeed({
+      executable: "/bridge/python",
+      args: [],
+      cwd: request.cwd,
+      environment: { ...request.environment, SCIENT_PYTHON_LIBRARIES: "/compute/added" },
+      kernel: {
+        argv: [request.profile.executable, "-c", PRIVATE_KERNEL_STARTER, "/compute/kernel"],
+        language: "python",
+        interruptMode: "signal",
+        variablesExpression: null,
+        pythonFeatures: true,
+      },
+    }),
+};
+
 const harness = (options: HarnessOptions = {}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -910,27 +928,7 @@ describe("compute session startup", () => {
       Effect.gen(function* () {
         const installs: Array<Parameters<PythonLibraries["install"]>[0]> = [];
         const test = yield* harness({
-          adapter: {
-            prepareLaunch: (request) =>
-              Effect.succeed({
-                executable: "/bridge/python",
-                args: [],
-                cwd: request.cwd,
-                environment: { ...request.environment, SCIENT_PYTHON_LIBRARIES: "/compute/added" },
-                kernel: {
-                  argv: [
-                    request.profile.executable,
-                    "-c",
-                    PRIVATE_KERNEL_STARTER,
-                    "/compute/kernel",
-                  ],
-                  language: "python",
-                  interruptMode: "signal",
-                  variablesExpression: null,
-                  pythonFeatures: true,
-                },
-              }),
-          },
+          adapter: packagesAdapter,
           libraries: {
             folder: () => Effect.succeed("/compute/added"),
             install: (target: Parameters<PythonLibraries["install"]>[0]) =>
@@ -1156,6 +1154,7 @@ describe("compute session startup", () => {
           yield* TestClock.adjust("2 minutes");
           const second = startInput({
             sessionId: ComputeSessionId.make("agent-b"),
+            requester: "agent",
             owner: { _tag: "agent", threadId: "b" as never },
           });
           // Without the guard the two chats would close each other's session on every call.
@@ -1196,7 +1195,7 @@ describe("compute session startup", () => {
           ).toBe("ready");
           yield* TestClock.adjust("16 minutes");
           const closedFor = (session: ComputeSessionRecord | null) =>
-            session?.sessionId === agent && session.lostReason !== null ? session : null;
+            session?.sessionId === agent && session.closedAt !== null ? session : null;
           const closed = yield* waitForComputeEvent(
             service
               .getSession({ projectId: PROJECT_ID, sessionId: agent })
@@ -1213,6 +1212,76 @@ describe("compute session startup", () => {
               .filter((session) => session.sessionId !== agent)
               .map((session) => session.status),
           ).toEqual(["ready", "ready"]);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("an agent running a notebook leaves another chat's session alone too", () =>
+    Effect.gen(function* () {
+      const test = yield* harness({ capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(
+            startInput({ owner: { _tag: "agent", threadId: "a" as never }, requester: "agent" }),
+          );
+          yield* TestClock.adjust("2 minutes");
+          // The notebook's session belongs to its file, so only the requester says who is asking.
+          const notebook = startInput({
+            sessionId: ComputeSessionId.make("notebook"),
+            owner: { _tag: "file", path: "study.ipynb" },
+          });
+          const refused = yield* Effect.flip(
+            service.startSession({ ...notebook, requester: "agent" }),
+          );
+          expect(refused.reason).toBe("capacity-reached");
+          expect((yield* service.startSession(notebook)).requester).toBe("person");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("keeps an idle agent session open while a package is being added to it", () =>
+    Effect.gen(function* () {
+      const installing = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const test = yield* harness({
+        adapter: packagesAdapter,
+        libraries: {
+          folder: () => Effect.succeed("/compute/added"),
+          install: () =>
+            Deferred.succeed(installing, undefined).pipe(
+              Effect.andThen(Deferred.await(finish)),
+              Effect.as({ added: [] }),
+            ),
+        } as unknown as PythonLibraries,
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(
+            startInput({ owner: { _tag: "agent", threadId: "a" as never }, requester: "agent" }),
+          );
+          yield* waitForSession("ready");
+          const status = service
+            .getSession({ projectId: PROJECT_ID, sessionId: SESSION_ID })
+            .pipe(Effect.map((session) => session?.status));
+          const add = yield* service
+            .addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pandas",
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(installing);
+          yield* TestClock.adjust("2 hours");
+          expect(yield* status).toBe("ready");
+          yield* Deferred.succeed(finish, undefined);
+          yield* Fiber.join(add);
+          // Idle counts from the end of the install, not from the last run before it.
+          yield* TestClock.adjust("45 minutes");
+          expect(yield* status).toBe("ready");
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

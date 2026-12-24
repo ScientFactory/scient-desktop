@@ -333,6 +333,7 @@ export function makeResultOperations(input: {
         languageId: ComputeLanguageId.make(descriptor.languageId),
         executable: null,
         owner: { _tag: "file", path: request.scriptPath },
+        requester: request.threadId === undefined ? "person" : "agent",
         runOnce: {
           executionId,
           code: file.contents,

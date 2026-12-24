@@ -270,3 +270,83 @@ it.effect("reads a named run directly, however many newer runs its session has",
     expect(result.run).toMatchObject({ run: RUN, status: "succeeded" });
   }),
 );
+
+const closedOld = session("agent-old", {
+  status: "stopped",
+  identity: {},
+  closedAt: "2026-12-18T10:00:00.000Z",
+  lostReason: "Closed after 60 minutes idle to free memory.",
+});
+
+/** A gateway whose idle session closes as soon as code is submitted to it. */
+const closingOnSubmit = () => {
+  let sessions = [session("agent-old", { identity: {} })];
+  const submitted: Array<{ readonly sessionId: string; readonly code: string }> = [];
+  const started: Array<Record<string, unknown>> = [];
+  return {
+    submitted,
+    started,
+    gateway: {
+      ownedSessions: () => Effect.sync(() => sessions),
+      getSession: ({ sessionId }: { readonly sessionId: string }) =>
+        Effect.sync(() => sessions.find((entry) => entry.sessionId === sessionId) ?? null),
+      startSession: (input: Record<string, unknown>) =>
+        Effect.sync(() => {
+          started.push(input);
+          const next = session(String(input["sessionId"]), {
+            identity: {},
+            createdAt: "2026-12-18T10:00:01.000Z",
+          });
+          sessions = [...sessions, next];
+          return next;
+        }),
+      submitExecution: (input: {
+        readonly sessionId: string;
+        readonly executionId: string;
+        readonly code: string;
+      }) =>
+        Effect.suspend(() => {
+          submitted.push({ sessionId: input.sessionId, code: input.code });
+          if (input.sessionId === "agent-old") {
+            sessions = [closedOld];
+            return Effect.fail({
+              _tag: "ComputeOperationError",
+              reason: "session-terminal",
+              message: "Compute session 'agent-old' is stopped and is not running.",
+            });
+          }
+          const done = execution("succeeded");
+          return Effect.succeed({
+            request: { ...done.request, executionId: input.executionId },
+            result: done.result,
+          });
+        }),
+    },
+  };
+};
+
+it.effect("runs in a new session when the idle one closes as the code arrives, and says so", () =>
+  Effect.gen(function* () {
+    const { gateway, started, submitted } = closingOnSubmit();
+    const result = yield* withAgent(runScientCompute({ code: "x = 1" }), gateway);
+    expect(submitted.map(({ sessionId }) => sessionId === "agent-old")).toEqual([true, false]);
+    // The host treats this start as an agent's, so it never closes another chat's recent work.
+    expect(started[0]).toMatchObject({ requester: "agent" });
+    expect(result.session).toMatchObject({
+      session: submitted[1]?.sessionId,
+      notice: expect.stringContaining("Closed after 60 minutes idle"),
+    });
+  }),
+);
+
+it.effect("does not replace a session the agent named, and says how it ended", () =>
+  Effect.gen(function* () {
+    const { gateway, started } = closingOnSubmit();
+    const error = yield* Effect.flip(
+      withAgent(runScientCompute({ code: "x = 1", session: "agent-old" }), gateway),
+    );
+    expect(started).toEqual([]);
+    expect(error.message).toContain("Session 'agent-old' ended at 2026-12-18T10:00:00.000Z");
+    expect(error.message).toContain("Omit session".toLowerCase());
+  }),
+);
