@@ -153,12 +153,8 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
-import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
-import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
-import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
-import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 // SCIENT-FORK:START — Scient WhatsApp link.
@@ -321,7 +317,6 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
@@ -374,7 +369,6 @@ import * as ThreadMcpStatusRegistry from "./mcpApps/ThreadMcpStatusRegistry.ts";
 import * as ConnectorProxyRoute from "./scient/extensions/connectors/ConnectorProxyRoute.ts";
 import * as ConnectorCallbackRoute from "./scient/extensions/connectors/ConnectorCallbackRoute.ts";
 import * as DevConnectorLease from "./scient/extensions/connectors/DevConnectorLease.ts";
-import * as CommandRelay from "./mcp/CommandRelay.ts";
 // SCIENT-FORK:END
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -1264,18 +1258,7 @@ export const layerMakeRoutes = Layer.mergeAll(
     TranscriptionCompletion.layer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),
-  McpGatewayHttp.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectionStoreV2.layer,
-        McpSignInNotices.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
-          ),
-        ),
-      ),
-    ),
-  ),
+  // SCIENT-FORK: no T3 MCP gateway route; see "T3's MCP gateway is not mounted" below.
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
@@ -1758,13 +1741,9 @@ export const layerApplication = Layer.unwrap(
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-      Layer.provideMerge(
-        CommandRelay.layer.pipe(
-          Layer.provideMerge(McpGateway.layer),
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-        ),
-      ),
+      // SCIENT-FORK: T3's MCP gateway is not mounted (UPSTREAM.md Decision A). Scient's connectors
+      // are the one gateway. Sessions, sign-in and Claude look McpGateway, McpClientOAuth and
+      // CommandRelay up as optional services, so leaving them out turns every path off.
       Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),

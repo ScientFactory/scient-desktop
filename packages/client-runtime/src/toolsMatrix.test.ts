@@ -145,11 +145,11 @@ describe("tools matrix", () => {
       }),
       () => env.settings,
     );
+    // SCIENT-FORK:START — the startup choice is never saved: without T3's gateway it does nothing.
     expect(patches).toEqual([
-      {
-        setProjectMcpServer: { projectId, name: "docs", server: { ...stdio("own"), eager: false } },
-      },
+      { setProjectMcpServer: { projectId, name: "docs", server: stdio("own") } },
     ]);
+    // SCIENT-FORK:END
   });
 
   it("shows an environment that wasn't read as unknown, never as not added", () => {

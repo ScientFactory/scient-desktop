@@ -375,7 +375,8 @@ export function McpServerSheet(props: {
             />
           </ListSection>
         </View>
-        {http ? null : (
+        {/* SCIENT-FORK: hidden, not greyed out, when there is no choice */}
+        {http || !canSetStartup ? null : (
           <ListSection footer={m(STARTUP_HINT)}>
             <ListToggleRow
               label={m(STARTUP_LABEL)}
