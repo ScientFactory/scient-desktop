@@ -23,6 +23,8 @@ export type ReadAs =
 /** One way to read what was typed. */
 export interface ReadingChoice {
   readonly as: ReadAs;
+  /** Tells two readings of the same kind apart: the order of a date, the decimal sign, what a percent counts. */
+  readonly way?: DateOrder | Decimal | "points" | "fractions";
   readonly value: CellValue;
   /** The format the cell takes; undefined keeps the one it has. */
   readonly format?: NumberFormat;

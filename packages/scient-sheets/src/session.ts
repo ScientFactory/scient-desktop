@@ -114,12 +114,12 @@ export type SheetCommand =
     }
   /** Marks a column as identifiers: everything entered in it from now on stays text, here and in Excel. */
   | { readonly kind: "markText"; readonly sheet: number; readonly col: number }
-  /** Takes another of the readings a note offered, for every cell in the box that has one. */
+  /** Takes another of the readings a note offered, for the cells the note is about and no others. */
   | {
       readonly kind: "choose";
       readonly sheet: number;
-      readonly box: CellBox;
-      readonly other: number;
+      readonly boxes: readonly CellBox[];
+      readonly to: Way;
     }
   /** Only for the screen so far: a saved file keeps its own widths and heights. */
   | {
@@ -133,16 +133,21 @@ export type SheetCommand =
   | { readonly kind: "undo" }
   | { readonly kind: "redo" };
 
+/** One way to read some cells, whatever each of them says. */
+export type Way = Pick<ReadingChoice, "as" | "way">;
+
 /** Something worth showing about cells just written. */
 export interface SheetNote {
   /** `waiting`: Scient cannot work these results out, so they are empty until Excel does. */
   readonly kind: "reading" | "unchecked" | "waiting";
+  /** Exactly the cells it is about, and what lies around them all. */
+  readonly boxes: readonly CellBox[];
   readonly box: CellBox;
   readonly cells: number;
   /** How the first of them was read. */
   readonly as: Reading["as"];
   readonly label: string;
-  readonly others: readonly { readonly as: Reading["as"]; readonly label: string }[];
+  readonly others: readonly (Way & { readonly label: string })[];
   readonly reason?: string;
 }
 
@@ -286,7 +291,7 @@ export class SheetSession {
       case "markText":
         return this.markText(command.sheet, command.col);
       case "choose":
-        return this.choose(command.sheet, command.box, command.other);
+        return this.choose(command.sheet, command.boxes, command.to);
       case "size":
         return this.resize(command);
       case "undo":
@@ -804,19 +809,19 @@ export class SheetSession {
     return { ok: true, sheet, box, notes: [] };
   }
 
-  private choose(sheet: number, box: CellBox, other: number): SheetResult {
-    const readings = this.done
-      .toReversed()
-      .find((change) => change.sheet === sheet && change.readings.size > 0)?.readings;
-    const pending = [...(readings?.values() ?? [])].flatMap(({ at, reading }): Pending[] => {
-      const choice = reading.others[other];
-      if (!choice || !inBox(at, box)) return [];
+  private choose(sheet: number, boxes: readonly CellBox[], to: Way): SheetResult {
+    const change = this.done.findLast((one) => one.sheet === sheet && one.readings.size > 0);
+    const pending = [...(change?.readings ?? [])].flatMap(([cell, { at, reading }]): Pending[] => {
+      const choice = reading.others.find((one) => one.as === to.as && one.way === to.way);
+      if (!choice || !boxes.some((box) => inBox(at, box))) return [];
+      // Something else was entered in it since.
+      if (this.written.get(`${sheet}!${cell}`) !== change?.after.get(cell)) return [];
       const { others, ...first } = reading;
       const rest = [first, ...others.filter((one) => one !== choice)];
       return [{ at, reading: { ...choice, others: rest } }];
     });
     if (pending.length === 0) return { ok: true, sheet, box: undefined, notes: [] };
-    return this.write(sheet, box, pending, new Map());
+    return this.write(sheet, around(pending.map((one) => one.at)), pending, new Map());
   }
 
   private resize({ sheet, axis, index, size }: Extract<SheetCommand, { kind: "size" }>) {
@@ -1012,6 +1017,7 @@ export class SheetSession {
       ? [
           {
             kind: "waiting",
+            boxes: [box],
             box,
             cells: keys.length,
             as: "formula",
@@ -1344,7 +1350,8 @@ function notesOf(cells: readonly { at: CellPoint; reading: Reading }[]): SheetNo
   const groups = new Map<string, { at: CellPoint; reading: Reading }[]>();
   for (const one of cells) {
     const { reading, at } = one;
-    const key = [at.col, reading.as, ...reading.others.map((other) => other.as)].join(" ");
+    const ways = [reading, ...reading.others].map((one) => `${one.as} ${one.way ?? ""}`);
+    const key = [at.col, ...ways].join("|");
     const group = groups.get(key);
     if (group) group.push(one);
     else groups.set(key, [one]);
@@ -1356,11 +1363,15 @@ function notesOf(cells: readonly { at: CellPoint; reading: Reading }[]): SheetNo
     return [
       {
         kind: "reading" as const,
-        box: around(group.map((one) => one.at)),
+        ...placeOf(group),
         cells: group.length,
         as,
         label,
-        others: others.map((other) => ({ as: other.as, label: other.label })),
+        others: others.map((other) => ({
+          as: other.as,
+          ...(other.way === undefined ? {} : { way: other.way }),
+          label: other.label,
+        })),
       },
     ];
   });
@@ -1373,13 +1384,18 @@ function uncheckedNotes(
   for (const one of cells) groups.set(one.reason, [...(groups.get(one.reason) ?? []), one]);
   return [...groups].map(([reason, group]) => ({
     kind: "unchecked",
-    box: around(group.map((one) => one.at)),
+    ...placeOf(group),
     cells: group.length,
     as: group[0]?.reading.as ?? "text",
     label: group[0]?.reading.label ?? "",
     others: [],
     reason,
   }));
+}
+
+function placeOf(group: readonly { readonly at: CellPoint }[]): Pick<SheetNote, "boxes" | "box"> {
+  const cells = group.map((one) => one.at);
+  return { boxes: columnRuns(cells), box: around(cells) };
 }
 
 function around(cells: readonly CellPoint[]): CellBox {

@@ -9,6 +9,7 @@ import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
   cellName,
+  parseBox,
   parseCell,
   type Region,
   regionFromLocale,
@@ -136,12 +137,12 @@ describe("typing", () => {
 
   it("takes another reading with one step to undo", () => {
     const book = open();
-    const box = { top: 4, left: 12, bottom: 4, right: 12 };
+    const boxes = [{ top: 4, left: 12, bottom: 4, right: 12 }];
     book.type("M5", "4/3/2026");
     expect(book.value("M5")).toBe(46115);
-    book.session.run({ kind: "choose", sheet: 0, box, other: 0 });
+    book.session.run({ kind: "choose", sheet: 0, boxes, to: { as: "date", way: "dmy" } });
     expect(book.value("M5")).toBe(46085);
-    book.session.run({ kind: "choose", sheet: 0, box, other: 1 });
+    book.session.run({ kind: "choose", sheet: 0, boxes, to: { as: "text" } });
     expect(book.value("M5")).toBe("4/3/2026");
     book.session.run({ kind: "undo" });
     book.session.run({ kind: "undo" });
@@ -306,8 +307,48 @@ describe("pasting", () => {
     const result = book.paste("M5", [["4/3/2026"], ["5/3/2026"], ["6/6/2026"]]);
     expect(result).toMatchObject({ notes: [{ cells: 2, label: "3 Apr 2026" }] });
     if (!result.ok || !result.notes[0]) throw new Error("no note");
-    book.session.run({ kind: "choose", sheet: 0, box: result.notes[0].box, other: 0 });
+    const { boxes, others } = result.notes[0];
+    if (!others[0]) throw new Error("no other reading");
+    book.session.run({ kind: "choose", sheet: 0, boxes, to: others[0] });
     expect(book.column("M5", 3)).toEqual([46085, 46086, 46179]);
+  });
+
+  it("reads all of a column's percents the same way when another way is chosen", () => {
+    const made = makeWorkbook({
+      S: `<sheetData><row r="1">${numberCell("A1", 0.4, 4)}</row></sheetData>`,
+    });
+    const type = (texts: readonly string[], way: "points" | "fractions") => {
+      const book = open(made);
+      const boxes = parseBox("A1:A9");
+      const styled = book.session.run({
+        kind: "copy",
+        from: { sheet: 0, box: parseBox("A1:A1")! },
+        sheet: 0,
+        to: parseBox("A1:A4")!,
+      });
+      expect(styled.ok).toBe(true);
+      book.paste(
+        "A1",
+        texts.map((text) => [text]),
+      );
+      if (boxes)
+        book.session.run({ kind: "choose", sheet: 0, boxes: [boxes], to: { as: "number", way } });
+      return book.column("A1", texts.length);
+    };
+    const texts = ["0.5", "12"];
+    // 0.5 is taken for half and 12 for twelve percent. Each choice means one thing for both.
+    expect(type(texts, "points")).toEqual([0.005, 0.12]);
+    expect(type(texts, "fractions")).toEqual([0.5, 12]);
+  });
+
+  it("leaves a cell alone that got another value since the choice was offered", () => {
+    const book = open();
+    const result = book.paste("M5", [["4/3/2026"], ["5/3/2026"]]);
+    if (!result.ok || !result.notes[0]) throw new Error("no note");
+    const { boxes } = result.notes[0];
+    book.type("M5", "");
+    book.session.run({ kind: "choose", sheet: 0, boxes, to: { as: "date", way: "dmy" } });
+    expect(book.column("M5", 2)).toEqual([null, 46086]);
   });
 
   it("10,000 cells are one step to undo", () => {

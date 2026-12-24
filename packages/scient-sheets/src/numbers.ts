@@ -122,7 +122,7 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
   const known = context.decimal;
   if (known !== undefined && /[.,]/.test(typed)) {
     if (known === "mixed")
-      return { stay: true, choices: distinct([regional, other], typed, context) };
+      return { stay: true, choices: distinct({ regional, other }, typed, context) };
     const parsed = parseNumber(typed, known, {
       groups: known === region.decimal ? region.groups : [known === "." ? "," : "."],
       groupSize: 3,
@@ -130,14 +130,14 @@ export function readNumber(typed: string, context: ReadingContext): Found | unde
     // The column's own data settled which sign is the decimal one, so there is nothing to ask.
     return parsed
       ? { choices: numberChoices(parsed, typed, context) }
-      : { stay: true, choices: distinct([regional, other], typed, context) };
+      : { stay: true, choices: distinct({ regional, other }, typed, context) };
   }
   // 12.5 where people write 12,5: it may be a number, a date or a code, so it stays as typed.
-  if (!regional) return { stay: true, choices: distinct([other], typed, context) };
+  if (!regional) return { stay: true, choices: distinct({ other }, typed, context) };
   // "5." is how a list starts as often as it is a number.
   if (typed.endsWith(region.decimal)) return { stay: true, choices: plainChoices(typed, context) };
   if (regional.grouped && other && other.value !== regional.value)
-    return { doubt: true, choices: distinct([regional, other], typed, context) };
+    return { doubt: true, choices: distinct({ regional, other }, typed, context) };
   const choices = numberChoices(regional, typed, context);
   return { choices, ...(inexact(regional) || choices.length > 1 ? { doubt: true } : {}) };
 }
@@ -168,16 +168,24 @@ function plainChoices(typed: string, context: ReadingContext): readonly ReadingC
 }
 
 function distinct(
-  parsed: readonly (Decimals | undefined)[],
+  {
+    regional,
+    other,
+  }: { readonly regional?: Decimals | undefined; readonly other?: Decimals | undefined },
   typed: string,
   context: ReadingContext,
 ): readonly ReadingChoice[] {
-  const seen = new Set<number>();
-  return parsed.flatMap((one) => {
-    if (!one || seen.has(one.value)) return [];
-    seen.add(one.value);
-    return numberChoices(one, typed, context).slice(0, 1);
-  });
+  const { decimal } = context.region;
+  const read = (one: Decimals | undefined, way: Decimal): readonly ReadingChoice[] =>
+    one
+      ? numberChoices(one, typed, context)
+          .slice(0, 1)
+          .map((choice) => ({ ...choice, way }))
+      : [];
+  return [
+    ...read(regional, decimal),
+    ...(other?.value === regional?.value ? [] : read(other, decimal === "." ? "," : ".")),
+  ];
 }
 
 function numberChoices(
@@ -189,12 +197,17 @@ function numberChoices(
   const kind = formatKind(current);
   const label = `${typed.replace(/^\+/, "").startsWith("-") || typed.startsWith("\u2212") ? "-" : ""}${parsed.whole || "0"}${parsed.fraction ? `.${parsed.fraction}` : ""}`;
   if (kind === "percent") {
-    const points = { value: shifted(parsed, -2), label: `${label}%` };
-    const fraction = { value: parsed.value, label: `${plain(shifted(parsed, 2))}%` };
+    const points = { way: "points", value: shifted(parsed, -2), label: `${label}%` } as const;
+    const fraction = {
+      way: "fractions",
+      value: parsed.value,
+      label: `${plain(shifted(parsed, 2))}%`,
+    } as const;
     const isPoints =
       context.percent === undefined ? Math.abs(parsed.value) >= 1 : context.percent === "points";
     return (isPoints ? [points, fraction] : [fraction, points]).map((one) => ({
       as: "number",
+      way: one.way,
       value: { kind: "number", value: one.value },
       label: one.label,
     }));

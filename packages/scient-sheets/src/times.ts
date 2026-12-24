@@ -56,8 +56,7 @@ export function readDate(typed: string, context: ReadingContext): Found | undefi
   if (numeric) {
     const [, a = "", separator, b = "", years = "", time] = numeric;
     const year = fullYear(years);
-    const dmy = dateChoice({ year, month: Number(b), day: Number(a) }, time, context, wordDate);
-    const mdy = dateChoice({ year, month: Number(a), day: Number(b) }, time, context, wordDate);
+    const { dmy, mdy } = bothOrders(year, a, b, time, context);
     const both = [dmy, mdy].filter((one) => one !== undefined);
     if (both.length === 0) return { stay: true, choices: [] };
     const dotted = separator === ".";
@@ -116,6 +115,22 @@ function dateChoice(
   };
 }
 
+/** The same two numbers as day and month, and as month and day. */
+function bothOrders(
+  year: number,
+  a: string,
+  b: string,
+  time: string | undefined,
+  context: ReadingContext,
+): { readonly dmy: ReadingChoice | undefined; readonly mdy: ReadingChoice | undefined } {
+  const read = (way: "dmy" | "mdy", month: string, day: string) => {
+    const date = { year, month: Number(month), day: Number(day) };
+    const choice = dateChoice(date, time, context, wordDate);
+    return choice && { ...choice, way };
+  };
+  return { dmy: read("dmy", b, a), mdy: read("mdy", a, b) };
+}
+
 /** 1/2, 2-5 and SEPT2 stay text. When the year is known, the dates Excel would make are offered. */
 function shortDates(typed: string, context: ReadingContext): readonly ReadingChoice[] {
   const { year, region } = context;
@@ -125,19 +140,8 @@ function shortDates(typed: string, context: ReadingContext): readonly ReadingCho
     /^(\d{1,2})[\s-]?(\p{L}{3,}\.?)$/u.exec(typed);
   if (year === undefined || (!pair && !named)) return [];
   if (pair) {
-    const [, a, b] = pair;
-    const dmy = dateChoice(
-      { year, month: Number(b), day: Number(a) },
-      undefined,
-      context,
-      wordDate,
-    );
-    const mdy = dateChoice(
-      { year, month: Number(a), day: Number(b) },
-      undefined,
-      context,
-      wordDate,
-    );
+    const [, a = "", b = ""] = pair;
+    const { dmy, mdy } = bothOrders(year, a, b, undefined, context);
     const both = a === b ? [dmy] : region.dateOrder === "dmy" ? [dmy, mdy] : [mdy, dmy];
     return both.filter((one) => one !== undefined);
   }

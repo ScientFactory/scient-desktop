@@ -505,11 +505,11 @@ function CellEditor(props: {
             ) : (
               notes?.slice(0, 4).map((note) => (
                 <Note
-                  key={`${note.kind} ${boxName(note.box)} ${note.as}`}
+                  key={`${note.kind} ${placesOf(note)} ${note.as} ${note.reason ?? ""}`}
                   note={note}
                   named={notes.length > 1 || note.cells > 1}
                   onChoose={(other) => {
-                    void run({ kind: "choose", sheet, box: note.box, other });
+                    void run({ kind: "choose", sheet, boxes: note.boxes, to: other });
                     input.current?.focus({ preventScroll: true });
                   }}
                 />
@@ -522,11 +522,17 @@ function CellEditor(props: {
   );
 }
 
+/** The cells a note is about, named one by one while they are few. */
+function placesOf({ boxes }: SheetNote): string {
+  const named = boxes.slice(0, 3).map(boxName).join(", ");
+  return boxes.length > 3 ? `${named}, …` : named;
+}
+
 /** How cells were read, with the other ways to read them, each one click away. */
 function Note(props: {
   readonly note: SheetNote;
   readonly named: boolean;
-  readonly onChoose: (other: number) => void;
+  readonly onChoose: (other: SheetNote["others"][number]) => void;
 }) {
   const { note } = props;
   const gt = useGT();
@@ -552,16 +558,16 @@ function Note(props: {
     <div className="flex items-center gap-1.5 whitespace-nowrap">
       {props.named ? (
         <span dir="ltr" className="text-muted-foreground">
-          {boxName(note.box)}
+          {placesOf(note)}
         </span>
       ) : null}
       <span className="font-medium">{note.reason ?? named(note)}</span>
-      {note.others.map((other, index) => (
+      {note.others.map((other) => (
         <Button
-          key={`${other.as} ${other.label}`}
+          key={`${other.as} ${other.way ?? ""}`}
           size="compact-sm"
           variant="outline"
-          onClick={() => props.onChoose(index)}
+          onClick={() => props.onChoose(other)}
         >
           {named(other)}
         </Button>
