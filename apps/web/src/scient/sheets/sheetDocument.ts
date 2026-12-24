@@ -443,7 +443,9 @@ export class SheetDocument {
       const { rests } = found.state;
       const ended = rests !== undefined && rests === stored?.from;
       const state = arrived(found.state, revision, !left && !ended);
-      const changed = state.revision !== revision ? true : state.changed;
+      // With all of it undone there is nothing to decide. The undo still counts, for a save that has yet to arrive.
+      const undone = state.changed === "unsure" && !unsavedAfter(found.commands, state.saved);
+      const changed = state.revision !== revision ? true : undone ? undefined : state.changed;
       const unsaved =
         changed !== undefined || state.behind
           ? unsavedAfter(found.commands, state.saved)

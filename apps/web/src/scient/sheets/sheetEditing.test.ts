@@ -1935,6 +1935,30 @@ describe("keeping edits when the file changed", () => {
         },
       );
 
+      it.each(["cut off", "closed but not stored"])(
+        "keeps it when nothing tells how the session ended, and the save arrives after that: %s",
+        async (how) => {
+          fresh();
+          const { save, arrives } = sending();
+          const document = await open("ask", save);
+          await run(document, enter("C3", "55"));
+          await document.save();
+          await run(document, undo);
+          await document["keeping"];
+          const works = failing("update", "begin");
+          if (how === "cut off") stops(document);
+          else await document.close();
+          works();
+          const next = await restarted();
+          // With everything undone there is nothing to decide.
+          expect(next.snapshot()).toMatchObject({ dirty: false, changed: false });
+          await next.close();
+          await arrives();
+          expect(cell("C3")).toContain("<v>55</v>");
+          await undone("10");
+        },
+      );
+
       it.each([false, true])(
         "knows which edits it had, in a list that goes on from another: %s",
         async (more) => {
