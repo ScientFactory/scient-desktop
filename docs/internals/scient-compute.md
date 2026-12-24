@@ -61,8 +61,10 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
       not restore.
     - Any other venv gets a resolution constrained by what is installed and by what
       `requirements.txt` (and the files it includes in the project) names, then only the missing
-      pins with `--no-deps`. A listed package installs as listed. An unlisted one is appended as
-      `name>=version`, unless the file is not UTF-8, has hashes or says it is generated
+      pins with `--no-deps`. Scient stops before installing if a file is missing, remote, outside
+      the project or beyond the 16-file limit, counting the root. A listed package installs as listed.
+      An unlisted one is appended as `name>=version`, unless the file is not UTF-8, has hashes
+      or says it is generated
       (`pythonRequirements`); the result then says nothing was recorded.
   - **Any other Python** (an installation, conda or pixi, managed Python or anything else under the
     compute directory, a venv elsewhere or further down, since a project can be a whole home
