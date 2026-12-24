@@ -354,7 +354,9 @@ section when un-settled or woken.
   when it would otherwise shift them. `statusAutomaticPlacement.test.ts` checks that every drop
   shows the same in another window and after a reseed. Two limits remain. A reseed puts an arranged
   row under its saved neighbour, which differs once the row it was dropped under is dragged away.
-  And another window can misplace a group while a drop's writes reach it one at a time.
+  And another window, or a reseed, can misplace a thread group: while a drop's writes arrive one at
+  a time, when a filter hides some of the group's members, and rarely when several groups were
+  rearranged. The window that made the drop shows it right.
   Storage contains scoped IDs, eligibility, order keys, activity times and set-aside rows only.
   Placement saved before activity was recorded reseeds, since the moves it missed cannot be
   told apart, but keeps its set-aside rows. Read defensively;

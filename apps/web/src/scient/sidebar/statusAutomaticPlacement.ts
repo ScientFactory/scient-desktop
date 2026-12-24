@@ -129,6 +129,8 @@ function savedBounds(
   shown: readonly string[],
   keys: readonly string[],
   group: string | null,
+  /** Every row the list shows; the others are hidden by a filter. */
+  listed: ReadonlySet<string> = new Set(shown),
 ) {
   const lead = keys[0]!;
   const moving = new Set(keys);
@@ -144,11 +146,10 @@ function savedBounds(
   if (above === null && below !== undefined) {
     // First among the rows a filter shows: stay below the hidden row that lists above them. A
     // hidden member of the moving group is no neighbour of the group.
-    const visible = new Set(shown);
     const inside = group !== null && groupOf(below) === group;
     above =
       placementOrder.slice(0, Math.max(0, placementOrder.indexOf(below))).findLast((key) => {
-        if (visible.has(key) || moving.has(key)) return false;
+        if (listed.has(key) || moving.has(key)) return false;
         const own = groupOf(key);
         return own === group ? inside || group === null : own !== null && group !== null;
       }) ?? null;
@@ -241,14 +242,12 @@ export function planStatusThreadDrop(
     return { kind: "none" };
   const reorderableKeys = input.activeReorderableKeys ?? input.reorderableKeys;
   const group = target.group ?? null;
-  const above = group === null ? [] : (target.above ?? []);
+  // A shelved thread keeps its own group, even where the pointer is inside another one.
+  const above =
+    group === null ? [] : (target.above ?? []).filter((key) => placement.groupOf(key) === group);
   const heir = input.activeSection === "active" ? target.heir : undefined;
   const ungrouped = group === null && placement.groupOf(activeKey) === null;
-  // The dragged row is not one a filter hides, so nothing may be placed under it.
-  const context = {
-    ...placement,
-    placementOrder: placement.placementOrder.filter((key) => key !== activeKey),
-  };
+  const listed = new Set([...input.activeOrder, ...order]);
   /** Rows beside the dragged one that need a key for it to mean the place it shows. */
   const kept = new Map<string, string>();
   // Until the dragged thread has its place, read the order without it in the group. Once the row
@@ -259,13 +258,17 @@ export function planStatusThreadDrop(
       ? placement.savedAfter(kept, { key: activeKey, group: null })
       : placement.savedAfter(new Map([...kept, [activeKey, held]]), { key: activeKey, group });
   };
-  const keep = (key: string, shown: readonly string[], keyGroup: string | null, held?: string) => {
-    const from = saved(held);
+  const keep = (
+    key: string,
+    shown: readonly string[],
+    keyGroup: string | null,
+    from = saved(undefined),
+  ) => {
     const writes = planSidebarGroupMove({
       members: [key],
       target: {
         section: "active",
-        bounds: savedBounds(from, context, shown, [key], keyGroup).bounds,
+        bounds: savedBounds(from, placement, shown, [key], keyGroup, listed).bounds,
       },
       keysById: new Map([...input.activeKeysById, ...from.keys]),
       reorderableKeys,
@@ -273,65 +276,107 @@ export function planStatusThreadDrop(
     for (const { id, orderKey } of writes ?? []) kept.set(id, orderKey);
     return writes !== null;
   };
-  const { heir: _kept, ...slot } = target;
+  const { heir: _kept, bounds: _shown, ...slot } = target;
   const drop = (held: string | undefined) => {
     const from = saved(held);
-    const place = savedBounds(from, context, order, [activeKey], group);
-    return planSidebarThreadDrop({
-      ...input,
-      activeKeysById: new Map([...input.activeKeysById, ...from.keys]),
-      reorderableKeys,
-      // A changed visual slot is a manual exception even when its saved key need not change.
-      activeOrder: [],
-      target: {
-        ...slot,
-        activeOrder: place.order,
-        ...(target.bounds ? { bounds: place.bounds } : {}),
-      },
-    });
+    const place = savedBounds(from, placement, order, [activeKey], group, listed);
+    const planned = (bounds: typeof target.bounds) =>
+      planSidebarThreadDrop({
+        ...input,
+        activeKeysById: new Map([...input.activeKeysById, ...from.keys]),
+        reorderableKeys,
+        // A changed visual slot is a manual exception even when saved order already has it.
+        activeOrder: [],
+        target: { ...slot, activeOrder: place.order, ...(bounds ? { bounds } : {}) },
+      });
+    // Bounds give a key the row does not hold yet, which is how other windows notice a drop back
+    // on its saved place. Tied neighbours leave no such key; then the order itself decides.
+    const plan = planned(place.bounds);
+    return plan.kind === "none" && target.bounds === undefined ? planned(undefined) : plan;
   };
   // The next member of a group takes the place where the group shows, not the dragged member's
   // saved one: that can be anywhere, and every other window would move the group there.
-  if (heir !== undefined) {
-    const shown = input.activeOrder.flatMap((key) =>
-      key === activeKey ? [heir] : key === heir ? [] : [key],
-    );
-    if (!keep(heir, shown, placement.groupOf(heir))) return { kind: "none" };
-  }
+  const inherited =
+    heir === undefined
+      ? []
+      : input.activeOrder.flatMap((key) =>
+          key === activeKey ? [heir] : key === heir ? [] : [key],
+        );
+  if (heir !== undefined && !keep(heir, inherited, placement.groupOf(heir)))
+    return { kind: "none" };
   const last = above.at(-1);
-  let plan = drop(last === undefined ? undefined : kept.get(last));
-  if (last !== undefined && plan.kind === "move-active") {
-    const own = plan.assignments.find(({ id }) => id === activeKey)?.orderKey;
-    const after =
-      own === undefined
-        ? []
-        : placement.savedAfter(new Map([...kept, [activeKey, own]]), { key: activeKey, group })
-            .order;
-    // Saving its place can shift keyless members past it. Those above it then need their own.
+  const plan = drop(last === undefined ? undefined : kept.get(last));
+  let own =
+    plan.kind === "move-active"
+      ? plan.assignments.find(({ id }) => id === activeKey)?.orderKey
+      : undefined;
+  const moved = { key: activeKey, group };
+  /** Whether the group's rows down to the dragged one are saved in the order they show. */
+  const holds = (writes: ReadonlyMap<string, string>, key: string) => {
+    const after = placement.savedAfter(new Map([...writes, [activeKey, key]]), moved).order;
+    const end = after.indexOf(activeKey) + 1;
+    return [...above, activeKey].every((id, index) => after[end - above.length - 1 + index] === id);
+  };
+  if (last !== undefined && own !== undefined) {
+    const after = placement.savedAfter(new Map([...kept, [activeKey, own]]), moved).order;
     if (after[after.indexOf(activeKey) - 1] !== last) {
-      const waiting = new Set([activeKey, ...above]);
-      let held: string | undefined;
-      for (const key of above) {
-        waiting.delete(key);
-        const shown = order.filter((other) => !waiting.has(other));
-        // An offline machine's member cannot take one; the drop still joins the group.
-        if (key !== heir && !keep(key, shown, group, held)) break;
-        held = kept.get(key);
+      // Saving its place shifts keyless members past it, so save those above it too: the first
+      // where the group shows, the others and the dragged one in a row under it. Members still
+      // without a key follow the group's first saved one, so read their places as if all held its
+      // key. When a row cannot be saved, or the result would differ, only the drop is saved.
+      const [first, ...others] = above;
+      const alone = new Map(kept);
+      const under = [...others, activeKey];
+      const shown = order.filter((key) => !under.includes(key));
+      const placed = first === heir || keep(first!, shown, group);
+      const held = kept.get(first!);
+      if (placed && held !== undefined) {
+        const from = placement.savedAfter(
+          new Map([...kept, ...under.map((key) => [key, held] as const)]),
+          moved,
+        );
+        const run = planSidebarGroupMove({
+          members: under,
+          target: {
+            section: "active",
+            bounds: savedBounds(from, placement, order, under, group, listed).bounds,
+          },
+          keysById: new Map([...input.activeKeysById, ...from.keys]),
+          reorderableKeys,
+        });
+        const writes = new Map([
+          ...kept,
+          ...(run ?? []).map(({ id, orderKey }) => [id, orderKey] as const),
+        ]);
+        const key = writes.get(activeKey);
+        writes.delete(activeKey);
+        const fits = key !== undefined && holds(writes, key);
+        if (fits) own = key;
+        kept.clear();
+        for (const [id, orderKey] of fits ? writes : alone) kept.set(id, orderKey);
       }
-      plan = drop(held);
     }
   }
   if (plan.kind !== "move-active") return plan;
+  // Joining another group can shift the row the heir was saved under. Then, and only then, since a
+  // new key shifts its own followers, read its place again.
+  if (heir !== undefined && own !== undefined && group !== placement.groupOf(heir)) {
+    const heirGroup = placement.groupOf(heir);
+    const after = placement.savedAfter(new Map([...kept, [activeKey, own]]), moved);
+    const { before } = savedBounds(after, placement, inherited, [heir], heirGroup, listed).bounds;
+    if ((after.order[after.order.indexOf(heir) - 1] ?? null) !== before)
+      keep(heir, inherited, heirGroup, after);
+  }
   return {
     ...plan,
     order,
-    // The dragged row is written even with its key unchanged: that renews when it was dropped.
-    // It goes last, so a window that sees one write at a time finds its neighbours in place.
+    // The dragged row goes last, so a window that sees one write at a time finds its neighbours in place.
     assignments: [
       ...[...kept].map(([id, orderKey]) => ({ id, orderKey })),
       ...plan.assignments.filter(
-        ({ id, orderKey }) => id === activeKey || input.activeKeysById.get(id) !== orderKey,
+        ({ id, orderKey }) => id !== activeKey && input.activeKeysById.get(id) !== orderKey,
       ),
+      ...(own === undefined ? [] : [{ id: activeKey, orderKey: own }]),
     ],
   };
 }

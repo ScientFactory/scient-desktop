@@ -101,16 +101,19 @@ it("saves only the dragged row between canonical neighbours, retaining hidden ma
   ]);
 });
 
-it("renews a drop whose saved key does not change, while enforcing reorder support", () => {
+it("saves a new key for a drop back on its saved place, while enforcing reorder support", () => {
   const base = input();
   const drop = {
     ...base,
     target: { ...base.target, activeOrder: ["b", "x", "hidden", "a", "y"] },
   };
-  expect(planStatusThreadDrop(drop)).toMatchObject({
-    kind: "move-active",
-    assignments: [{ id: "a", orderKey: "n" }],
-  });
+  const plan = planStatusThreadDrop(drop);
+  if (plan.kind !== "move-active") throw Error("Missing drop");
+  // Still between hidden ("g") and y ("t"), but not "n", which other windows already hold.
+  const [write] = plan.assignments;
+  expect(plan.assignments).toHaveLength(1);
+  expect(write).toMatchObject({ id: "a", orderKey: expect.stringMatching(/^[h-s]/) });
+  expect(write!.orderKey).not.toBe("n");
   expect(planStatusThreadDrop({ ...drop, activeReorderableKeys: new Set(["b"]) })).toEqual({
     kind: "none",
   });
@@ -280,15 +283,15 @@ it("writes only the dragged thread between rows whose saved order is reversed", 
   expect(dropped(window, key("x"), key("a"), 3_000_000)!.writes).toEqual([key("x")]);
 });
 
-it("keeps a shelved thread out of the group it is dropped on, and that group's places alone", () => {
-  const threads = threadsOf(["g2", "g1", "x"], ["g2", "g1", "x"]);
-  const shelved = threads.find((thread) => thread.id === "x")!;
+it.each(["x", "h1"])("saves only a shelved thread dropped on a group it is not in: %s", (id) => {
+  const threads = threadsOf(["g2", "g1", id], ["g2", "g1", id]);
+  const shelved = threads.find((thread) => thread.id === id)!;
   const window = windowOf(
     threads.filter((thread) => thread !== shelved),
     EMPTY_PLACEMENT,
   );
   const plan = planStatusThreadDrop({
-    activeKey: key("x"),
+    activeKey: key(id),
     activeSection: "settled",
     activeOrder: window.shown,
     pinnedOrder: [],
@@ -297,19 +300,19 @@ it("keeps a shelved thread out of the group it is dropped on, and that group's p
     reorderableKeys: new Set(threads.map((thread) => key(thread.id))),
     placement: {
       placementOrder: window.state.groups[0]!.order,
-      groupOf: (id) => groupOf(id.slice("local:".length)),
+      groupOf: (other) => groupOf(other.slice("local:".length)),
       savedAfter: savedStatusOrders(window.sorted, threads),
     },
     target: {
       section: "active",
       pinnedOrder: [],
-      activeOrder: ["g2", "x", "g1"].map(key),
+      activeOrder: ["g2", id, "g1"].map(key),
       bounds: { before: key("g2"), after: key("g1") },
       above: [key("g2")],
-      group: null,
+      group: groupOf(id),
     },
   });
-  expect(plan).toMatchObject({ kind: "move-active", assignments: [{ id: key("x") }] });
+  expect(plan).toMatchObject({ kind: "move-active", assignments: [{ id: key(id) }] });
   expect(plan.kind === "move-active" && plan.assignments).toHaveLength(1);
 });
 
@@ -340,6 +343,19 @@ it("moves a group's remembered place only when the group is dragged", () => {
     { key: "g1", order: ["h1", "g1"] },
     { key: "g2", order: ["h1", "g1", "g2"] },
   ]);
+});
+
+it("saves a thread among three members whose places an earlier drop saved", () => {
+  const first = windowOf(
+    threadsOf(["g1", "g2", "g3", "x"], ["g1", "g3", "g2", "x"]),
+    EMPTY_PLACEMENT,
+  );
+  const second = windowOf(dropped(first, key("g2"), key("g3"), 3_000_000)!.threads, first.state);
+  expect(second.shown).toEqual(["g1", "g2", "g3", "x"].map(key));
+  const { threads, expected } = dropped(second, key("x"), key("g3"), 4_000_000)!;
+  expect(expected).toEqual(["g1", "g2", "x", "g3"].map(key));
+  for (const state of [second.state, EMPTY_PLACEMENT])
+    expect(windowOf(threads, state).shown).toEqual(expected);
 });
 
 const permutations = (ids: string[]): string[][] =>
@@ -401,8 +417,10 @@ it.each([
   ["g2", "g1", "x"],
   ["x", "g2", "g1"],
   ["g3", "g2", "g1"],
-  ["g1", "h1", "x"],
-])("shows a second drop the same in another window: %s, %s, %s", (...created) => {
+  ["g1", "g2", "g3", "x"],
+  ["x", "g3", "h1", "g1"],
+  ["g2", "h2", "g1", "h1"],
+])("shows a second drop the same in another window: %s, %s, %s, %s", (...created) => {
   const mismatches: string[] = [];
   for (const active of permutations(created)) {
     const first = windowOf(threadsOf(created, active), EMPTY_PLACEMENT);
@@ -412,6 +430,42 @@ it.each([
         if (mismatch !== null) mismatches.push(mismatch);
       });
     });
+  }
+  expect(mismatches).toEqual([]);
+});
+
+it("shows runs of drops the same in another window, with and without a filter", () => {
+  let seed = 7;
+  const below = (limit: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) % limit;
+  };
+  const shuffled = (ids: readonly string[]) =>
+    ids
+      .map((id) => ({ id, rank: below(1_000_000) }))
+      .toSorted((left, right) => left.rank - right.rank)
+      .map(({ id }) => id);
+  const mismatches: string[] = [];
+  for (let run = 0; run < 300; run += 1) {
+    const created = shuffled(["a", "b", "c", "d", "e", "f"]);
+    const hidden = run % 2 === 0 ? [created[below(6)]!] : [];
+    let window = windowOf(threadsOf(created, shuffled(created)), EMPTY_PLACEMENT, hidden);
+    for (let step = 1; step <= 5; step += 1) {
+      const ids = window.items.map(sidebarListItemId);
+      const drop = dropped(
+        window,
+        ids[1 + below(ids.length - 1)]!,
+        ids[below(ids.length)]!,
+        3_000_000 + step * 1_000,
+      );
+      if (drop === null) continue;
+      const before = window.shown;
+      window = windowOf(drop.threads, window.state, hidden);
+      if (window.shown.join() !== drop.expected.join())
+        mismatches.push(`${before}: ${window.shown}, not ${drop.expected}`);
+    }
   }
   expect(mismatches).toEqual([]);
 });
