@@ -99,6 +99,10 @@ once ([above](#when-the-queue-drops-a-pull-request)).
 
 ### December 24, 2026
 
+- Lint › Check › `vpr check`.
+  The [queue job for #1629](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159672437553) hit its 10-minute limit during this step. GitHub retained the timeout annotation but no job log.
+  The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51655669264/job/159681000874) passed on the same queue commit (`3f948f5a5a8`). The step took 2 min 46 s and the full job took 6 min 43 s.
+  CI owns investigating the slowdown if it recurs. The cause is still open.
 - Test Web 2 › Test › `ChatView.previewState.scient.browser.test.tsx` › recovers again when a retry reuses the run and its ending is missed too.
   After the Stop button disappeared, line 263 expected three subscriptions to `reply-retried` and saw two in the [queue run for #1650](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159586069327).
   The [rerun](https://github.com/ScientFactory/scient-desktop/actions/runs/51629743301/job/159600003446) passed on the same merge commit (`d942775f68b`), as did all ten tests in the file on three local Chromium runs.
