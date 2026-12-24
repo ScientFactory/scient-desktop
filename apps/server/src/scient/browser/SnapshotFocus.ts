@@ -39,6 +39,10 @@ const GENERATED = /\[(?:ref=[\w-]+|box=-?\d+,-?\d+,\d+,\d+)\]/g;
 /** A tree line's role, name and state, with its ref: what an agent needs to use it. */
 const BEFORE_VALUE = /^\s*- '?\w+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*(?:'?: )?/;
 
+/** A line up to its ref, the least that is of use. */
+const upToRef = (line: string) =>
+  /^.*\[ref=[\w-]+\]/.exec(BEFORE_VALUE.exec(line)?.[0] ?? "")?.[0] ?? line;
+
 /** The size of something in a reply's JSON. A line's quotes stand for its escaped line break. */
 export const replyBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -119,7 +123,7 @@ interface Node {
   end: number;
   readonly parent: Node | undefined;
   readonly role: string;
-  readonly line: string;
+  line: string;
   readonly match: Match;
   /** The record holding the node: its nearest row, list item or article, or else a card. */
   record: Node | undefined;
@@ -230,17 +234,25 @@ class Selection {
     return lines;
   }
 
-  /** Keeps room for `nodes`, up to a `share` of all, whatever is added before them. */
+  /**
+   * Keeps room for `nodes`, up to a `share` of all, whatever is added before them. Whether there
+   * was room for every one.
+   */
   hold(nodes: ReadonlyArray<Node>, share: number) {
+    let all = true;
     for (const node of nodes) {
       const costs = this.missing(node)
         .filter((line) => !this.held.has(line))
         .map((line) => [line, replyBytes(shorten(line, 0))] as const);
       const bytes = costs.reduce((sum, [, cost]) => sum + cost, this.heldBytes);
-      if (bytes > this.budget * share) continue;
+      if (bytes > this.budget * share) {
+        all = false;
+        continue;
+      }
       for (const [line, cost] of costs) this.held.set(line, cost);
       this.heldBytes = bytes;
     }
+    return all;
   }
 
   addHeld() {
@@ -459,8 +471,9 @@ export const selectSnapshotTree = (
       const frame = closest(node.parent, /^iframe$/);
       seen = frame
         ? onScreen.get(frame)!
-        : x < screen.width && y < screen.height && x + w > 0 && y + h > 0;
-    } else if (box && closest(node.parent, /^combobox$/)) {
+        : // Boxes are in whole pixels, so one on the edge may show in part.
+          x <= screen.width && y <= screen.height && x + w >= 0 && y + h >= 0;
+    } else if (box && node.role === "option" && closest(node, /^combobox$/)) {
       // A closed list's options.
       seen = false;
     } else if (box || (node.parent && unplaced.has(node.parent))) {
@@ -479,10 +492,13 @@ export const selectSnapshotTree = (
   // Then controls on screen: a dialog's, the page's and its menus'.
   const controls = nodes.filter((node) => onScreen.get(node) && CONTROL.test(node.role));
   const plainCut = linesInPlainCut(tree, budget);
-  selection.hold(
-    nodes.slice(0, plainCut).filter((node) => onScreen.get(node) || unplaced.has(node)),
-    1,
-  );
+  const cut = nodes.slice(0, plainCut).filter((node) => onScreen.get(node) || unplaced.has(node));
+  const last = cut.at(-1);
+  // A plain cut can end within a line, after its ref.
+  if (!selection.hold(cut, 1) && last) {
+    last.line = upToRef(last.line);
+    selection.hold([last], 1);
+  }
   selection.hold(
     controls.filter((node) => closest(node, DIALOG)),
     3 / 4,

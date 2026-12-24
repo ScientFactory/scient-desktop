@@ -153,10 +153,12 @@ it.each([
   ["Chinese", "删除预约", 5_000],
 ])("shows all of an %s screen that a plain cut of the page would", (_, word, chars) => {
   const box = (i: number) => `[box=${(i % 10) * 70},${Math.floor(i / 10) * 20},60,18]`;
-  const tree = [
+  const page = [
     // On screen by the frame's own measure, but the frame is not.
-    '- iframe [box=0,9000,500,500]:\n  - button "Framed" [box=0,0,100,20]',
+    '- iframe "" [box=0,9000,500,500]:\n  - button "Framed" [box=0,0,100,20]',
     "- menu [box=0,0,800,20]:",
+    // Its box is rounded to the edge of the screen it shows at.
+    `  - link "${word} edge" [box=800,0,60,18]`,
     ...["menuitemcheckbox", "option", "treeitem", "generic", "cell"].map(
       (role, i) => `  - ${role} "${word} ${role}" ${box(i)}`,
     ),
@@ -167,11 +169,16 @@ it.each([
     "- dialog [box=0,0,800,400]:",
     ...Array.from({ length: 200 }, (_, i) => `  - button "OK ${i}" ${box(i)}`),
   ].join("\n");
+  // Padded so that the cut falls inside a line's box, after its ref.
+  const pad = chars - (page.lastIndexOf("[box=", chars - 6) + 6);
+  const tree = page.replace('""', `"${"x".repeat(pad)}"`);
   const cut = tree.slice(0, chars);
   const budget = Buffer.byteLength(JSON.stringify(`${cut}…`));
   const result = selectSnapshotTree(tree, screen, budget);
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(budget);
   expect(result.split("\n")).toEqual(expect.arrayContaining(cut.split("\n").slice(2, -1)));
+  expect(cut).toMatch(/\] \[box=.$/);
+  expect(result).toContain(cut.slice(cut.lastIndexOf("\n"), cut.lastIndexOf(" [box=")));
   expect(result).not.toContain("Framed");
 });
 
@@ -179,7 +186,7 @@ it.each([
 it("shows links whose empty box doesn't say where they are, unlike a closed list's options", () => {
   const seats = Array.from({ length: 200 }, (_, i) => `- button "Seat ${i}" [box=0,40,20,20]`);
   const tree = [
-    '- combobox "Site" [box=0,0,80,20]:\n  - option "Closed" [box=0,0,0,0]',
+    '- combobox "Site" [box=0,0,80,20]:\n  - option "Closed" [box=0,0,0,0]\n  - button "Clear" [box=0,0,0,0]',
     // Its content may be fixed on screen though the menu is not.
     '- navigation [box=0,-900,800,20]:\n  - link "Fixed" [box=0,-900,0,0]:\n    - text: Go',
     "- generic [box=0,20,800,20]:",
@@ -189,6 +196,7 @@ it("shows links whose empty box doesn't say where they are, unlike a closed list
   const result = selectSnapshotTree(tree, screen, 5_000);
   expect(result.match(/"To /g)).toHaveLength(20);
   expect(result).toContain('"Fixed" [box=0,-900,0,0]:\n    - text: Go');
+  expect(result).toContain('button "Clear"');
   expect(result).not.toContain("Closed");
 });
 
