@@ -1,5 +1,5 @@
 import * as NodeOS from "node:os";
-import { ComputeOperationError } from "@scientfactory/compute";
+import { ComputeOperationError, type ComputeRequester } from "@scientfactory/compute";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,6 +13,28 @@ export const DEFAULT_COMPUTE_HOST_CAPACITY = Math.max(
 );
 
 /**
+ * Who is asking for room. A person's explicit action outranks an agent's idle session; an agent
+ * never takes the session another agent is still working in. Unknown callers count as a person.
+ */
+type ComputeCapacityRequester = ComputeRequester;
+
+/** Whether room was made, or how long until an idle agent session has been unused long enough. */
+export type ComputeCapacityReclaimed =
+  | { readonly ended: true }
+  | { readonly ended: false; readonly roomInMs: number | null };
+
+/** Ends idle work to make room for the requester. */
+export type ComputeCapacityReclaim = (
+  requester: ComputeCapacityRequester,
+) => Effect.Effect<ComputeCapacityReclaimed>;
+
+/** Said to an agent when only recently used agent sessions could give way. */
+const recentlyUsed = (roomInMs: number) => {
+  const minutes = Math.max(1, Math.ceil(roomInMs / 60_000));
+  return `The idle agent sessions were used a few minutes ago, so Scient kept them open. Stop a session you no longer need, or try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+};
+
+/**
  * A small host admission counter shared by session and native batch execution.
  * It does not schedule work or own processes. The caller releases its lease only
  * after its process scope closes, never merely because a result is terminal.
@@ -20,9 +42,11 @@ export const DEFAULT_COMPUTE_HOST_CAPACITY = Math.max(
 export class ComputeHostCapacity extends Context.Service<
   ComputeHostCapacity,
   {
-    readonly acquire: () => Effect.Effect<Effect.Effect<void>, ComputeOperationError>;
-    /** Sets what ends idle work when the host is full. It answers whether anything ended. */
-    readonly setReclaim: (reclaim: Effect.Effect<boolean>) => Effect.Effect<void>;
+    readonly acquire: (
+      requester?: ComputeCapacityRequester,
+    ) => Effect.Effect<Effect.Effect<void>, ComputeOperationError>;
+    /** Sets what ends idle work when the host is full. */
+    readonly setReclaim: (reclaim: ComputeCapacityReclaim) => Effect.Effect<void>;
   }
 >()("t3/scient/compute/ComputeHostCapacity") {}
 
@@ -42,16 +66,15 @@ export const layer = Layer.effect(
       () => DEFAULT_COMPUTE_HOST_CAPACITY,
     );
     const leases = new Set<symbol>();
-    let reclaim: Effect.Effect<boolean> = Effect.succeed(false);
+    let reclaim: ComputeCapacityReclaim = () => Effect.succeed({ ended: false, roomInMs: null });
+    const full = (advice: string) =>
+      new ComputeOperationError({
+        operation: "start",
+        reason: "capacity-reached",
+        message: `This host has ${limit} active or starting compute sessions, tests, or batch runs. ${advice}`,
+      });
     const take = Effect.suspend(() => {
-      if (leases.size >= limit)
-        return Effect.fail(
-          new ComputeOperationError({
-            operation: "start",
-            reason: "capacity-reached",
-            message: `This host has ${limit} active or starting compute sessions, tests, or batch runs. Stop unused work and try again.`,
-          }),
-        );
+      if (leases.size >= limit) return Effect.fail(full("Stop unused work and try again."));
       const lease = Symbol();
       leases.add(lease);
       return Effect.succeed(
@@ -61,11 +84,19 @@ export const layer = Layer.effect(
       );
     });
     return ComputeHostCapacity.of({
-      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* () {
+      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* (
+        requester: ComputeCapacityRequester = "person",
+      ) {
         return yield* take.pipe(
-          Effect.catch((full) =>
-            Effect.suspend(() => reclaim).pipe(
-              Effect.flatMap((ended) => (ended ? take : Effect.fail(full))),
+          Effect.catch((refused) =>
+            Effect.suspend(() => reclaim(requester)).pipe(
+              Effect.flatMap((room) =>
+                room.ended
+                  ? take
+                  : Effect.fail(
+                      room.roomInMs === null ? refused : full(recentlyUsed(room.roomInMs)),
+                    ),
+              ),
             ),
           ),
         );

@@ -90,6 +90,8 @@ export const ComputeToolSession = Schema.Struct({
   owner: Schema.String,
   status: Schema.String,
   busy: Schema.Boolean,
+  /** Present once, when the namespace the agent last ran code in has been replaced or restarted. */
+  notice: Schema.optional(Schema.String),
 });
 export type ComputeToolSession = typeof ComputeToolSession.Type;
 

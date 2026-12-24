@@ -360,6 +360,33 @@ it.layer(Layer.mergeAll(TestNodeServices, ServerSettingsModule.layerTest(), Test
         );
       });
 
+      it("drops Oh My Pi's models when an updated release lists none", () => {
+        const previous: ServerProvider = {
+          driver: ProviderDriverKind.make("omp"),
+          instanceId: ProviderInstanceId.make("omp"),
+          enabled: true,
+          installed: true,
+          status: "ready",
+          auth: { status: "unknown", required: false },
+          version: "17.1.0",
+          checkedAt: "2026-10-02T00:00:00.000Z",
+          models: [{ slug: "ollama/llama", name: "Llama", isCustom: false, capabilities: null }],
+          slashCommands: [],
+          skills: [],
+        };
+        const empty: ServerProvider = {
+          ...previous,
+          status: "warning",
+          version: "17.2.0",
+          models: [],
+        };
+        const merged = mergeProviderSnapshot(previous, empty);
+        assert.deepStrictEqual(merged.models, []);
+        assert.strictEqual(merged.modelsRetained, undefined);
+        const failed: ServerProvider = { ...empty, status: "error" };
+        assert.deepStrictEqual(mergeProviderSnapshot(previous, failed).models, previous.models);
+      });
+
       it("retains stale Droid models when the installed CLI probe fails", () => {
         const previousProvider = {
           instanceId: ProviderInstanceId.make("droid"),

@@ -5,6 +5,7 @@ import type {
   ProviderManagedRuntimeAction,
 } from "@t3tools/contracts/providerLifecycle";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { hasUsableModel } from "@t3tools/shared/model";
 import {
   ClockIcon,
   DownloadIcon,
@@ -29,7 +30,7 @@ import {
   providerConnectionInputNeeded,
 } from "./providerConnectionPresentation";
 import { useEnvironmentIsOnThisDevice } from "./environmentLocality";
-import { needsFirstModel } from "./modelSetupState";
+import { needsUsableModel } from "./modelSetupState";
 import { oneClickSignInMethod } from "./oneClickSignIn";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";
 import type { MessageResolver } from "~/i18n/messages";
@@ -462,9 +463,10 @@ export function useInstallSignIn(props: ProviderSettingsLifecycleActionProps) {
     // Scient Agent advertises its model accounts separately, with an empty methods array.
     const accounts = props.provider.connection?.accounts;
     if (
-      (accounts?.length || needsFirstModel(props.provider)) &&
-      !accounts?.some((account) => account.connected) &&
-      props.provider.models.length === 0
+      needsUsableModel(props.provider) ||
+      (accounts?.length &&
+        !accounts.some((account) => account.connected) &&
+        !hasUsableModel(props.provider.models))
     ) {
       schedule(null);
       return;

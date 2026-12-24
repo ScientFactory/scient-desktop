@@ -38,6 +38,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hasUsableModel } from "@t3tools/shared/model"; // SCIENT-FORK
 
 import { publishProviderSnapshot } from "./publishProviderSnapshot.ts"; // SCIENT-FORK
 
@@ -680,7 +681,7 @@ const retainsReadyCatalog = (
   nextProvider.installed &&
   (status === "error" || status === "warning") &&
   nextProvider.auth.status !== "unauthenticated" &&
-  models.length > 0 &&
+  hasUsableModel(models) && // SCIENT-FORK: an agent's list also keeps models that went away.
   (previousProvider.status === "ready" ||
     // Usage and metadata updates republish the same check.
     (previousProvider.modelsRetained === true &&

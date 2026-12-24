@@ -1383,7 +1383,9 @@ export const layerWithOptions = (
                   .retry({
                     effectId: effect.id,
                     workerId,
-                    // SCIENT-FORK: only a receipt wait lets the same Stop reach delegated tasks.
+                    // SCIENT-FORK: only a receipt wait lets Stop reach delegated tasks, and waiting
+                    // must not use up the attempts a refused interrupt needs.
+                    uncounted: awaitingNativeReceipt,
                     error: awaitingNativeReceipt
                       ? EffectOutbox.WAITING_FOR_PROVIDER_RECEIPT
                       : error,
@@ -1392,12 +1394,22 @@ export const layerWithOptions = (
                     // so retry it rarely.
                     delayMs: deferredDroidSteer
                       ? 100
-                      : Math.min(
-                          effect.request.type === "attachment.rollback-prune"
-                            ? ROLLBACK_PRUNE_MAX_RETRY_DELAY_MS
-                            : 30_000,
-                          100 * 2 ** Math.max(0, effect.attemptCount - 1),
-                        ),
+                      : awaitingNativeReceipt
+                        ? // Uncounted waits back off by age, which doubles as attempts would.
+                          Math.min(
+                            30_000,
+                            Math.max(
+                              100,
+                              DateTime.toEpochMillis(yield* DateTime.now) -
+                                DateTime.toEpochMillis(DateTime.makeUnsafe(effect.createdAt)),
+                            ),
+                          )
+                        : Math.min(
+                            effect.request.type === "attachment.rollback-prune"
+                              ? ROLLBACK_PRUNE_MAX_RETRY_DELAY_MS
+                              : 30_000,
+                            100 * 2 ** Math.max(0, effect.attemptCount - 1),
+                          ),
                     // SCIENT-FORK:END rollback-prune-backoff
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));

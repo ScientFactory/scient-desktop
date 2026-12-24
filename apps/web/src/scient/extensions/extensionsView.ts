@@ -795,6 +795,11 @@ export function extensionKindSearch(raw: Record<string, unknown>): { kind?: "ski
   return raw.kind === "skills" ? { kind: "skills" } : {};
 }
 
+/** `?q=papers` opens a store or the registry already searched. */
+export function extensionQuerySearch(raw: Record<string, unknown>): { q?: string } {
+  return typeof raw.q === "string" && raw.q !== "" ? { q: raw.q } : {};
+}
+
 /** Whether a section of `kind` shows on the list `selected` names. */
 export function showsKind(selected: ExtensionKind | undefined, kind: ExtensionKind): boolean {
   return (selected ?? "plugins") === kind;
@@ -1006,6 +1011,9 @@ function canonicalUrl(value: string): string {
   }
 }
 
+/** GhostPaw and the Claude channel plugin share a name only. */
+export const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
+
 /** Whether an agent-store entry is the same service as one of Scient's curated connectors. */
 export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) {
   return (
@@ -1014,7 +1022,8 @@ export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) 
     curated.agentStores?.antigravity === entry.id ||
     curated.name === entry.id ||
     curated.name === entry.name ||
-    curated.title?.toLowerCase() === entry.displayName.toLowerCase() ||
+    (curated.name !== TELEGRAM_BOT_SERVER &&
+      curated.title?.toLowerCase() === entry.displayName.toLowerCase()) ||
     (entry.website !== undefined &&
       [curated.websiteUrl, ...curated.remotes.map((remote) => remote.url)].some(
         (url) => url !== undefined && canonicalUrl(url) === canonicalUrl(entry.website!),

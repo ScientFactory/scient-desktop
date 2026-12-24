@@ -118,6 +118,34 @@ describe("which connector an agent's name picks out", () => {
   });
 });
 
+it.effect("offers an agent what is named for its search before picks for the subject", () => {
+  const entries = (prefix: string) =>
+    Array.from({ length: 10 }, (_, index) => ({
+      name: `${prefix}/${index}`,
+      title: `${prefix} ${index}`,
+      installable: true,
+      remotes: [{ type: "streamable-http", url: `https://${prefix}.example/${index}` }],
+    }));
+  const found = (bySubject: boolean) =>
+    listConnectors({ query: "genomics" }).pipe(
+      Effect.map((listed) => ("found" in listed ? listed.found : []).map((row) => row.title)),
+      Effect.provide(
+        Layer.merge(
+          runtimeWith([]).layer,
+          Layer.mock(ExtensionsDiscover)({
+            search: ({ scope }) => Effect.succeed({ entries: entries(scope), bySubject } as never),
+          }),
+        ),
+      ),
+    );
+  return Effect.gen(function* () {
+    expect((yield* found(false))[0]).toContain("curated");
+    const subject = yield* found(true);
+    expect(subject[0]).toContain("registry 0");
+    expect(subject.filter((title) => title?.includes("curated"))).toHaveLength(5);
+  });
+});
+
 describe("an agent controlling one of several accounts", () => {
   it.effect("changes nothing when the name fits two accounts", () => {
     const runtime = runtimeWith([personal, work]);

@@ -110,7 +110,8 @@ export function scientAgentAccountOperation(
 /**
  * The model account the selected model signs in with, when its sign-in has ended: the agent
  * signed it out, or it was never renewed. A model's provider prefix is the account it uses; an
- * entry that shares another's sign-in (`sameAccountAs`) answers for that account.
+ * entry that shares another's sign-in (`sameAccountAs`) answers for that account. An account
+ * whose models run without a sign-in, such as a local Ollama, has none to end.
  */
 export function scientAgentSignedOutAccount(
   provider: ServerProvider | undefined,
@@ -124,5 +125,5 @@ export function scientAgentSignedOutAccount(
     entry?.sameAccountAs === undefined
       ? entry
       : (accounts?.find((candidate) => candidate.id === entry.sameAccountAs) ?? entry);
-  return account && !account.connected ? account : undefined;
+  return account && !account.connected && !account.signInOptional ? account : undefined;
 }

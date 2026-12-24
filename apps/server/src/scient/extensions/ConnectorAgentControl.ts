@@ -297,10 +297,10 @@ const searchEntries = Effect.fn("ConnectorAgentControl.search")(function* (
     { concurrency: 2 },
   );
   const byName = new Map<string, DiscoverEntry>();
-  for (const entry of [
-    ...curated.entries,
-    ...(registry._tag === "Success" ? registry.success.entries : []),
-  ])
+  const published = registry._tag === "Success" ? registry.success.entries : [];
+  // Picks for the subject only follow the Registry's best, which name what was asked for.
+  const leading = curated.bySubject ? published.slice(0, MAX_FOUND / 2) : [];
+  for (const entry of [...leading, ...curated.entries, ...published])
     if (!byName.has(entry.name)) byName.set(entry.name, entry);
   return { entries: [...byName.values()], registry };
 });

@@ -36,6 +36,9 @@ const initial = {
   empty: false,
   stale: false,
   catalogError: "",
+  search: false,
+  emptyRegistryPage: false,
+  telegram: false,
 };
 let state = { ...initial };
 function storeFixture() {
@@ -87,26 +90,58 @@ vi.mock("./ExtensionsPage", async (original) => ({
 }));
 vi.mock("../../state/query", async (original) => ({
   ...(await original<typeof import("../../state/query")>()),
-  useEnvironmentQuery: () => ({ data: { entries: [], icons: {} } }),
+  useEnvironmentQuery: (input: { scope?: string } | null) => ({
+    data: {
+      ...(state.emptyRegistryPage && input?.scope === "registry" ? { nextCursor: "next" } : {}),
+      icons: {},
+      entries:
+        state.telegram && input?.scope === "curated"
+          ? ["scient.curated/telegram", "example.com/telegram"].map((name) => ({
+              name,
+              title: "Telegram",
+              description: "Telegram",
+              categories: ["communication"],
+              remotes: [],
+            }))
+          : state.search && input?.scope && !(state.emptyRegistryPage && input.scope === "registry")
+            ? (input.scope === "curated"
+                ? ["Subject pick", "Citations", "Demo papers"]
+                : ["Citations", ...Array.from({ length: 9 }, (_, index) => `Public ${index}`)]
+              ).map((name) => ({
+                name,
+                title: name,
+                description: name === "Subject pick" ? "" : "Demo",
+                categories: [],
+                remotes: [],
+              }))
+            : [],
+    },
+  }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn().mockResolvedValue({ _tag: "Success" }),
 }));
-vi.mock("./AccountServicePages", () => ({
-  accountServicesFor: () =>
-    state.home
-      ? [
-          { id: "gmail", name: "Gmail", stores: { antigravity: "gmail@official" } },
-          {
-            id: "calendar",
-            name: "Calendar",
-            stores: { antigravity: "calendar@official" },
-            categoryPageOnly: ["communication"],
-          },
-        ]
-      : [],
-  AccountServiceItem: () => null,
-}));
+vi.mock("./AccountServicePages", async (original) => {
+  const real = await original<typeof import("./AccountServicePages")>();
+  return {
+    accountServicesFor: (...args: Parameters<typeof real.accountServicesFor>) =>
+      state.telegram
+        ? real.accountServicesFor(...args)
+        : state.home
+          ? [
+              { id: "gmail", name: "Gmail", stores: { antigravity: "gmail@official" } },
+              {
+                id: "calendar",
+                name: "Calendar",
+                stores: { antigravity: "calendar@official" },
+                categoryPageOnly: ["communication"],
+              },
+            ]
+          : [],
+    AccountServiceItem: ({ service }: { service: { id: string } }) =>
+      state.telegram ? <li>{service.id} options</li> : null,
+  };
+});
 // A cached continuation keeps its response until the caller refreshes it.
 const continuation = Atom.make(() =>
   AsyncResult.success(
@@ -128,7 +163,7 @@ const continuation = Atom.make(() =>
 ).pipe(Atom.keepAlive);
 vi.mock("./extensionsState", async (original) => ({
   ...(await original<typeof import("./extensionsState")>()),
-  extensionsDiscoverPage: () => Atom.make(null),
+  extensionsDiscoverPage: ({ input }: { input: unknown }) => input,
   actOnProviderPlugin: { permissionAtom: () => Atom.make(true) },
   extensionsProviderStorePage: ({
     input: { instanceId, cursor },
@@ -261,4 +296,64 @@ it("shows marketplace suggestions if the home catalog fails", async () => {
   );
   expect(screen.container.textContent).toContain("Catalog unavailable");
   expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(4);
+});
+
+it("lists ranked picks, then agents' stores, then a few public servers", async () => {
+  using _fixture = storeFixture();
+  state.search = true;
+  await using screen = await render(<DiscoverPage kind="plugins" />);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "demo");
+  const rows = () =>
+    [...screen.container.querySelectorAll("[data-extension-row]")].map((row) =>
+      row.getAttribute("data-extension-row"),
+    );
+  await expect.poll(rows).toEqual([
+    // The pick named for the search leads the one that only mentions it.
+    "Demo papers",
+    "Citations",
+    // Found by its subject, not its words.
+    "Subject pick",
+    // One per store.
+    "Demo",
+    "Demo",
+    "Demo",
+    // A pick the registry also lists is not repeated.
+    ...Array.from({ length: 6 }, (_, index) => `Public ${index}`),
+  ]);
+  const links = [...screen.container.querySelectorAll("h2 a")].map((link) =>
+    link.getAttribute("href"),
+  );
+  // Each section opens in full with the same search.
+  expect(links).toHaveLength(4);
+  expect(links.every((href) => href?.includes("q=demo"))).toBe(true);
+  expect(links.at(-1)).toContain("/settings/extensions/all");
+});
+
+it("still opens the registry when only its first page has nothing to show", async () => {
+  using _fixture = storeFixture();
+  state.search = true;
+  state.emptyRegistryPage = true;
+  await using screen = await render(<DiscoverPage kind="plugins" />);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "demo");
+  await expect
+    .poll(() => screen.container.textContent)
+    .toContain("Open the registry for more matches.");
+  expect(screen.container.querySelector('a[href*="/settings/extensions/all"]')).toBeTruthy();
+});
+
+it("shows Telegram once with both options and keeps an unrelated namesake", async () => {
+  using fixture = storeFixture();
+  state.telegram = true;
+  state.empty = true;
+  await using screen = await render(
+    <RegistryContext value={fixture.registry}>
+      <DiscoverPage kind="plugins" />
+    </RegistryContext>,
+  );
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "telegram");
+  await expect.poll(() => screen.container.textContent).toContain("telegram options");
+  const matches = screen.container.querySelector('ul[aria-label="Search results"]')!;
+  expect(matches.children).toHaveLength(2);
+  expect(matches.querySelector('a[href*="example.com"]')).toBeTruthy();
+  expect(matches.querySelector('a[href*="scient.curated"]')).toBeNull();
 });
