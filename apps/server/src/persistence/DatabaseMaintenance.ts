@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect has no free-space query.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect has no free-space query.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -154,8 +154,7 @@ type RepairTarget = {
   readonly autoVacuum: number;
 };
 
-type ReclaimRequest = {
-  readonly file: FileSystem.File.Info;
+type ReclaimRequest = RepairTarget & {
   readonly requestedAt: number;
   readonly restart: Effect.Effect<void>;
 };
@@ -416,10 +415,8 @@ const make = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(databasePath);
         const storage = yield* readStorage;
-        // Doctor can deliberately repair an incremental database. Settings only upgrades NONE.
         const onExit = "requestedAt" in target;
-        const expectedMode = onExit ? 0 : target.autoVacuum;
-        if (storage.autoVacuum !== expectedMode) {
+        if (storage.autoVacuum !== target.autoVacuum) {
           return yield* new DatabaseRepairChangedError({ path: databasePath });
         }
         yield* checkReclaimSpace(databasePath, storage.databaseBytes - storage.reclaimableBytes);

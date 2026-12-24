@@ -1,10 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic private state and Accounts integration fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic private state and Accounts integration fixtures.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
-import { Effect } from "effect";
-import { ProjectId, ProviderInstanceId, VaultSecretRef } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import { makeHarness, syntheticValue } from "../accounts/Accounts.testkit.ts";
 import { accountTokenRef } from "../accounts/AccountBoundRef.ts";
 import { makePluginKeyBindings, pluginKeyAccountsEligibilityKey } from "./PluginKeyBindings.ts";

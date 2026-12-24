@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- submitted code is hashed with host SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- submitted code is hashed with host SHA-256.
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -54,6 +54,7 @@ import {
   type ComputeOutputResourceRef,
   type ComputeProjectId,
   type ComputeQueueState,
+  type ComputeRequester,
   type ComputeSessionCommandInput,
   type ComputeStopSessionInput,
   type ComputeSessionGeneration,
@@ -81,8 +82,12 @@ import {
 import {
   COMPUTE_ADDED_LOCATION,
   COMPUTE_LANGUAGE_CATALOG,
-  type ComputeFoundTool,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/computeLanguages";
+import type {
+  ComputeFoundTool,
+  ComputePythonPackageAddition,
+  ComputePythonPackageDestination,
+} from "@t3tools/contracts/scient-compute";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   RESULTS_FOLDER_VARIABLE,
@@ -95,7 +100,11 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { analyticsPackageName, missingPythonModule } from "@scientfactory/analytics";
+import {
+  analyticsPackageName,
+  analyticsRequirementName,
+  missingPythonModule,
+} from "@scientfactory/analytics";
 import * as Option from "effect/Option";
 import { makeOperationAnalytics } from "../../telemetry/OperationAnalytics.ts";
 import {
@@ -104,15 +113,23 @@ import {
   packageInstallAttribution,
   type ComputeLossReason,
   type ComputeRunFailureFacts,
-  type PackageInstallFailure,
 } from "../../telemetry/FailureAttribution.ts";
 import { makeComputeOutputAnalytics } from "../../telemetry/ComputeOutputAnalytics.ts";
 import {
+  computeStartFailure,
+  markComputeFailure,
+  type ComputeFailureMark,
+  type ComputeStartFailure,
+} from "../../telemetry/ComputeFailures.ts";
+import {
+  computeSessionKind,
   makeComputeSessionAnalytics,
   type ComputeSessionEndReason,
-  type ComputeSessionKind,
 } from "../../telemetry/ComputeSessionAnalytics.ts";
-import { packageInstallFacts } from "../../telemetry/PackageInstallAnalytics.ts";
+import {
+  markPackageInstallRuntime,
+  packageInstallFacts,
+} from "../../telemetry/PackageInstallAnalytics.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -159,6 +176,9 @@ import type {
  * replay after restart; mark in-flight work lost and queued work cancelled.
  */
 
+/** How long after startup every project's leftover sessions are settled. */
+const STARTUP_RECOVERY_DELAY = Duration.seconds(5);
+
 /** How long the idle sweep waits between passes, however short the timeout is. */
 const IDLE_SWEEP_MINIMUM_MS = 1_000;
 
@@ -178,21 +198,23 @@ function computeLossReason(failureReason: string | null | undefined): ComputeLos
   const bridge = COMPUTE_BRIDGE_LOSS_PREFIXES.find(([prefix]) => failureReason?.startsWith(prefix));
   return bridge?.[1] ?? "exited";
 }
-/** A reserved session's runtime before launch chooses one; never a resolved runtime's label. */
+/** A reservation's runtime before launch chooses one: a requested selector, not a real runtime. */
 const UNRESOLVED_RUNTIME_LABEL = "Selecting runtime";
-
-/** What a session was opened for, read from its start request; the owner's path stays local. */
-function computeSessionKind(
-  owner: ComputeStartSessionInput["owner"],
-  fresh: { readonly runOnce: boolean; readonly notebookRun: boolean },
-): ComputeSessionKind {
-  const notebook = owner?._tag === "file" && owner.path.toLowerCase().endsWith(".ipynb");
-  if (fresh.notebookRun) return "notebook-run";
-  if (fresh.runOnce) return notebook ? "notebook-run" : "run-once";
-  if (owner?._tag === "agent") return "agent";
-  if (owner?._tag === "file") return notebook ? "notebook" : "file";
-  return "console";
-}
+/** The runtime a session launched with, or null when its start never chose one. */
+export const chosenRuntime = (record: Pick<ComputeSessionRecord, "runtime">): ComputeRuntimeProfile | null =>
+  record.runtime == null || record.runtime.displayName === UNRESOLVED_RUNTIME_LABEL
+    ? null
+    : record.runtime;
+/** Scient could not keep its own files for a run. */
+const STORAGE_FAILURE = {
+  failureOwner: "scient",
+  failureCategory: "persistence-failed",
+} as const;
+/** Looking for runtimes failed, which says nothing about whether the computer has one. */
+const SEARCH_FAILED: ComputeFailureMark = {
+  step: "discovery",
+  attribution: { failureOwner: "unknown", failureCategory: "runtime-missing" },
+};
 const RESTART_DETAIL = "The session was restarted before this ran.";
 const STOP_DETAIL = "The session was stopped before this ran.";
 const INTERRUPT_TIMEOUT_DETAIL = "The runtime did not answer an interrupt.";
@@ -334,6 +356,13 @@ export const DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS: ComputeSessionServiceOptio
   maximumSessionOutputBytes: 32 * 1024 * 1024,
 };
 
+/**
+ * A safety minimum, not a timer: how long an agent's session must be unused before another agent
+ * may take its slot on a full host. Without it two chats would keep closing each other's session.
+ */
+const AGENT_SESSION_IN_USE_MS = 10 * 60 * 1000;
+const CLOSED_FOR_ROOM_REASON = "Closed to make room for another session.";
+
 const DEFAULT_MAXIMUM_EXECUTION_SOURCES = 256;
 
 type ExecutionSourceMap = NonNullable<ComputeDiagnosticContext["executionSources"]>;
@@ -377,6 +406,16 @@ function computeError(
     ...(cause === undefined ? {} : { cause }),
   });
 }
+
+const managedRuntimeRemoved = () =>
+  markComputeFailure(
+    computeError(
+      "start",
+      "runtime-unusable",
+      "The Scient-managed runtime is being removed. Wait for removal to finish, then refresh runtimes.",
+    ),
+    { step: "admission", managed: true },
+  );
 
 /** Durable text fields are bounded by their schemas; clamp before encoding. */
 /** A language with no file check: nothing is known to be missing, so Run finds out. */
@@ -475,6 +514,16 @@ interface LiveComputeSession {
   channel: ComputeChannel | null;
   cleanup: Deferred.Deferred<void, ComputeOperationError> | null;
   startupFiber: Fiber.Fiber<void, ComputeOperationError> | null;
+  /** Work that uses the session without running code in it, such as a package being added. */
+  holds: number;
+  /** Why Scient itself is stopping the session; saved with its end, so no reader sees it without. */
+  closeReason: string | null;
+  /** The runtime a start chose, known before the runtime opens and is recorded. */
+  chosenRuntime?: ComputeRuntimeProfile;
+  /** Whose failure an unsuccessful start was, for the session's telemetry and its run's. */
+  startFailure?: ComputeStartFailure;
+  /** What telemetry says about the end beyond the record; none of it changes the session. */
+  readonly ending: { finished?: true; appQuit?: true; idleMs?: number };
   packageEvidence?: ComputeRuntimePackageEvidence;
   /** Where packages Scient adds for this Python session go, as its kernel was launched. */
   pythonPackages?: {
@@ -549,12 +598,13 @@ export class ComputeSessionService extends Context.Service<
     readonly cancelManagedRuntime: (
       languageId: ComputeLanguageId,
     ) => Effect.Effect<ComputeManagedRuntimeStatus, ComputeOperationError>;
-    /** Adds a package beside the Python a live session runs, for its next run. */
+    /** Adds a package for the Python a session runs (or ran), for its next run. */
     readonly addPythonLibrary: (input: {
       readonly projectId: ComputeProjectId;
       readonly sessionId: ComputeSessionId;
       readonly distribution: string;
-    }) => Effect.Effect<void, ComputeOperationError>;
+      readonly into?: ComputePythonPackageDestination;
+    }) => Effect.Effect<ComputePythonPackageAddition, ComputeOperationError>;
     readonly startSession: (
       input: ComputeStartSessionInput,
     ) => Effect.Effect<ComputeSessionRecord, ComputeOperationError>;
@@ -636,6 +686,8 @@ export class ComputeSessionService extends Context.Service<
     ) => Effect.Effect<void>;
     /** Runs executing or waiting in any session. */
     readonly activeWork: Effect.Effect<number>;
+    /** Completes once sessions an earlier server left open are settled in every project. */
+    readonly startupRecovered: Effect.Effect<void>;
   }
 >()("t3/scient/compute/ComputeSessionService") {}
 
@@ -660,9 +712,6 @@ const make = Effect.gen(function* () {
   const observeOperation = yield* makeOperationAnalytics;
   const observeComputeOutputs = yield* makeComputeOutputAnalytics;
   const sessionAnalytics = yield* makeComputeSessionAnalytics;
-  // Why a start failed, or why Scient itself ended a ready session, until its record says so.
-  const sessionStartFailures = new Map<string, ComputeOperationError["reason"]>();
-  const sessionEndCauses = new Map<string, "idle-timeout" | "reclaimed" | "app-quit">();
   let packageInstallCount = 0;
   const bindings = [...(yield* ComputeRuntimeBindings)];
   const options = yield* ComputeSessionServiceConfig;
@@ -1066,102 +1115,163 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** The session's Python and the folders its kernel was launched with, never the caller's. */
-  const addPythonLibraryEffect = Effect.fn("ComputeSessionService.addPythonLibrary")(
-    function* (input: {
+  /**
+   * Adds a package for the Python a session runs, taken from the server's own record, never the
+   * caller's. A live session's kernel names the folders it reads; a session that has ended (a
+   * fresh file run, an idle one Scient stopped) still names its Python, whose next session finds
+   * the package. Only a session that has not yet chosen its Python has nothing to add to.
+   */
+  const addSessionLibrary = Effect.fn("ComputeSessionService.addSessionLibrary")(function* (input: {
+    readonly projectId: ComputeProjectId;
+    readonly sessionId: ComputeSessionId;
+    readonly distribution: string;
+    readonly into?: ComputePythonPackageDestination;
+  }) {
+    yield* ensureProjectRecovered("manage", input.projectId);
+    const live = (yield* Ref.get(sessionsRef)).get(sessionKey(input.projectId, input.sessionId));
+    // A session being stopped stays listed until its cleanup ends, so read its state under the
+    // same lock Stop takes; an add admitted before Stop may finish on its own.
+    const release =
+      live === undefined
+        ? Effect.void
+        : live.mutation.withPermits(1)(
+            Effect.gen(function* () {
+              live.holds -= 1;
+              const lastActivityAt = yield* nowIso;
+              yield* Ref.update(live.recordRef, (record) =>
+                record.status === "ready" ? { ...record, lastActivityAt } : record,
+              );
+            }),
+          );
+    const record =
+      live === undefined
+        ? yield* loadStoredSession("manage", input.projectId, input.sessionId)
+        : yield* live.mutation.withPermits(1)(
+            Effect.suspend(() => {
+              live.holds += 1;
+              return Ref.get(live.recordRef);
+            }),
+          );
+    // The add counts as use: the session stays open while it runs and is idle only from its end.
+    return yield* addLibraryFor(live, record, input).pipe(Effect.ensuring(release));
+  });
+
+  const addLibraryFor = Effect.fn("ComputeSessionService.addLibraryFor")(function* (
+    live: LiveComputeSession | undefined,
+    record: ComputeSessionRecord | null,
+    input: {
       readonly projectId: ComputeProjectId;
-      readonly sessionId: ComputeSessionId;
       readonly distribution: string;
-    }) {
-      const live = (yield* Ref.get(sessionsRef)).get(sessionKey(input.projectId, input.sessionId));
-      // A session being stopped stays listed until its cleanup ends, so read its state under the
-      // same lock Stop takes; an add admitted before Stop may finish on its own.
-      const ready =
-        live !== undefined &&
-        (yield* live.mutation.withPermits(1)(Ref.get(live.recordRef))).status === "ready";
-      if (!ready)
-        return yield* computeError("manage", "session-not-running", "This session is not running.");
-      const target = live.pythonPackages;
-      const libraries = bindings.find(
-        (candidate) => candidate.adapter.languageId === live.adapter.languageId,
-      )?.libraries;
-      if (libraries === undefined || target === undefined)
-        return yield* computeError(
-          "manage",
-          "capability-missing",
-          "Scient cannot add packages to this session.",
-        );
-      yield* libraries
-        .install({ ...target, distribution: input.distribution })
-        .pipe(
-          Effect.mapError((cause) =>
-            computeError("manage", "operation-failed", shortText(cause.message), cause),
-          ),
-        );
+      readonly into?: ComputePythonPackageDestination | "auto";
     },
-  );
+  ) {
+    if (record === null)
+      return yield* computeError("manage", "session-not-found", "There is no such session.");
+    if (record.languageId !== "python")
+      return yield* computeError("manage", "capability-missing", "This session is not Python.");
+    const launched =
+      live !== undefined && record.status === "ready" ? live.pythonPackages : undefined;
+    const executable = launched?.executable ?? chosenRuntime(record)?.executable;
+    if (executable === undefined)
+      return yield* computeError(
+        "manage",
+        "session-not-running",
+        record.status === "starting"
+          ? "This session has not chosen its Python yet. Try again once it is ready."
+          : "This session never chose a Python, so there is nothing to add the package to.",
+      );
+    const libraries = bindings.find(
+      (candidate) => candidate.adapter.languageId === record.languageId,
+    )?.libraries;
+    if (libraries === undefined)
+      return yield* computeError(
+        "manage",
+        "capability-missing",
+        "Scient cannot add packages on this computer: its package installer is unavailable.",
+      );
+    return yield* libraries
+      .add({
+        executable,
+        projectRoot: live?.workingDirectory ?? record.workingDirectory,
+        distribution: input.distribution,
+        into: input.into ?? "scient",
+        ...(launched === undefined
+          ? {}
+          : {
+              launched: { folder: launched.folder, privateFolder: launched.privateFolder },
+            }),
+      })
+      .pipe(
+        Effect.mapError((cause) =>
+          markPackageInstallRuntime(
+            computeError("manage", "operation-failed", shortText(cause.message), cause),
+            (live?.chosenRuntime ?? chosenRuntime(record))?.source === "managed",
+          ),
+        ),
+      );
+  });
 
   /**
    * One `compute-package-install` operation per request, from the person's library panel or an
    * agent's setup call (an agent's tool call carries its invocation context).
    */
-  const addPythonLibrary = Effect.fn("ComputeSessionService.observePythonLibrary")(
-    function* (input: {
-      readonly projectId: ComputeProjectId;
-      readonly sessionId: ComputeSessionId;
-      readonly distribution: string;
-    }) {
-      const actor = Option.isSome(yield* Effect.serviceOption(AgentInvocationContext))
-        ? ("agent" as const)
-        : ("user" as const);
-      const observation = {
-        // Local-only correlation; never serialized into the analytics payload.
-        key: `package-install|${String((packageInstallCount += 1))}`,
-        operationKind: "compute-package-install" as const,
-        startedAt: yield* Clock.currentTimeMillis,
-        trigger: actor,
-        actor,
-        language: "python",
-      };
-      const packageName = analyticsPackageName(input.distribution) ?? "unlisted";
-      yield* observeOperation({
-        ...observation,
-        status: "active",
-        details: { packageName, installer: "uv" },
-      });
-      return yield* addPythonLibraryEffect(input).pipe(
-        Effect.onExit((exit) =>
-          Effect.gen(function* () {
-            const error = Exit.isFailure(exit)
-              ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
-              : undefined;
-            const facts = error === undefined ? {} : packageInstallFacts(error.cause);
-            const failure: PackageInstallFailure | undefined =
-              error?.reason === "session-not-running"
-                ? "session-not-running"
-                : error?.reason === "capability-missing"
-                  ? "unsupported-runtime"
-                  : facts.failure;
+  const addPythonLibrary = Effect.fn("ComputeSessionService.addPythonLibrary")(function* (
+    input: Parameters<typeof addSessionLibrary>[0],
+  ) {
+    const actor = Option.isSome(yield* Effect.serviceOption(AgentInvocationContext))
+      ? ("agent" as const)
+      : ("user" as const);
+    const observation = {
+      // Local-only correlation; never serialized into the analytics payload.
+      key: `package-install|${String((packageInstallCount += 1))}`,
+      operationKind: "compute-package-install" as const,
+      startedAt: yield* Clock.currentTimeMillis,
+      trigger: actor,
+      actor,
+      language: "python",
+    };
+    const details = {
+      packageName: analyticsRequirementName(input.distribution) ?? "unlisted",
+      installer: "uv" as const,
+    };
+    yield* observeOperation({ ...observation, status: "active", details });
+    return yield* addSessionLibrary(input).pipe(
+      Effect.onExit((exit) =>
+        Effect.gen(function* () {
+          const finishedAt = yield* Clock.currentTimeMillis;
+          if (Exit.isSuccess(exit)) {
+            const packageDestination = exit.value.into === "environment" ? "project" : "beside";
             yield* observeOperation({
               ...observation,
-              status: Exit.isSuccess(exit)
-                ? "completed"
-                : Cause.hasInterruptsOnly(exit.cause)
-                  ? "cancelled"
-                  : "failed",
-              finishedAt: yield* Clock.currentTimeMillis,
-              ...(Exit.isSuccess(exit) ? {} : { attribution: packageInstallAttribution(failure) }),
-              details: {
-                packageName,
-                installer: "uv",
-                ...(facts.step === undefined ? {} : { installStep: facts.step }),
-              },
+              status: "completed",
+              finishedAt,
+              details: { ...details, packageDestination },
             });
-          }),
-        ),
-      );
-    },
-  );
+            return;
+          }
+          const error = Option.getOrUndefined(Cause.findErrorOption(exit.cause));
+          const facts = packageInstallFacts(error);
+          const failure =
+            facts.failure ??
+            (error?.reason === "session-not-running" || error?.reason === "session-not-found"
+              ? "session-not-running"
+              : error?.reason === "capability-missing"
+                ? "unsupported-runtime"
+                : undefined);
+          yield* observeOperation({
+            ...observation,
+            status: Cause.hasInterruptsOnly(exit.cause) ? "cancelled" : "failed",
+            finishedAt,
+            attribution: packageInstallAttribution(failure, facts.managed),
+            details: {
+              ...details,
+              ...(facts.step === undefined ? {} : { installStep: facts.step }),
+            },
+          });
+        }),
+      ),
+    );
+  });
 
   const managedRuntimeStatus = (languageId: ComputeLanguageId) =>
     managedController(languageId).pipe(Effect.flatMap((controller) => controller.status()));
@@ -1335,44 +1445,52 @@ const make = Effect.gen(function* () {
     workspace
       ? JSON.stringify([projectId, workspace.bindingId, workspace.authorityGeneration])
       : projectId;
-  /** Session telemetry from the record as published; never its paths, labels or messages. */
+  /** The chat and language an agent session serves; local correlation only. */
+  const agentChatKey = (record: ComputeSessionRecord) =>
+    record.owner?._tag === "agent" && record.lifetime !== "fresh"
+      ? JSON.stringify([record.projectId, record.owner.threadId, record.languageId])
+      : undefined;
+
+  const sessionEndReason = (
+    session: ComputeSessionRecord,
+    live: LiveComputeSession | undefined,
+  ): ComputeSessionEndReason | undefined => {
+    if (session.status === "lost") return computeLossReason(session.lostReason);
+    if (session.status !== "stopped") return undefined;
+    if (live !== undefined && live.closeReason !== null) return "reclaimed";
+    if (live?.ending.appQuit) return "app-quit";
+    return live?.ending.finished ? "completed" : "stopped";
+  };
+
+  /**
+   * Session telemetry from the record as published; never its paths, labels or messages. `before`
+   * is a session a previous server left open, as it was before this one settled it.
+   */
   const observeSessionRecord = Effect.fn("ComputeSessionService.observeSessionRecord")(function* (
     session: ComputeSessionRecord,
-    recovered: boolean,
+    before?: ComputeSessionRecord,
   ) {
     const key = sessionKey(session.projectId, session.sessionId);
     const live = (yield* Ref.get(sessionsRef)).get(key);
-    const fresh = session.lifetime === "fresh";
-    const terminal = TERMINAL_COMPUTE_SESSION_STATUSES.has(session.status);
-    const startFailure = session.status === "failed" ? sessionStartFailures.get(key) : undefined;
-    const endCause = session.status === "stopped" ? sessionEndCauses.get(key) : undefined;
-    if (terminal) {
-      sessionStartFailures.delete(key);
-      sessionEndCauses.delete(key);
-    }
-    const endReason: ComputeSessionEndReason | undefined =
-      session.status === "lost"
-        ? computeLossReason(session.lostReason)
-        : session.status === "stopped"
-          ? (endCause ?? "stopped")
-          : undefined;
-    const runtime = session.runtime;
+    const runtime = live?.chosenRuntime ?? chosenRuntime(session);
+    const endReason = sessionEndReason(session, live);
+    const chat = agentChatKey(session);
     yield* sessionAnalytics.observe({
       key,
       status: session.status,
       language: session.languageId,
-      kind: computeSessionKind(session.owner, {
-        runOnce: fresh && live?.startRequest.notebookRun === undefined,
-        notebookRun: live?.startRequest.notebookRun !== undefined,
-      }),
+      kind: computeSessionKind(session),
       actor:
-        session.owner?._tag === "agent" || live?.startRequest.runOnce?.actor !== undefined
+        (session.requester ?? (session.owner?._tag === "agent" ? "agent" : "person")) === "agent"
           ? "agent"
           : "user",
-      lifetime: fresh ? "fresh" : "session",
+      lifetime: session.lifetime === "fresh" ? "fresh" : "session",
       createdAt: Date.parse(session.createdAt),
-      observedAt: Date.parse(session.closedAt ?? session.lastActivityAt),
-      ...(runtime == null || runtime.displayName === UNRESOLVED_RUNTIME_LABEL
+      // Nobody saw a session that outlived its server end; its last activity is what is known.
+      observedAt: Date.parse(
+        before === undefined ? (session.closedAt ?? session.lastActivityAt) : before.lastActivityAt,
+      ),
+      ...(runtime === null
         ? {}
         : {
             runtime: {
@@ -1385,20 +1503,46 @@ const make = Effect.gen(function* () {
       ...(live?.pythonPackages === undefined
         ? {}
         : { privateKernel: live.pythonPackages.privateFolder !== null }),
-      ...(startFailure === undefined ? {} : { startFailure }),
+      ...(live?.startFailure === undefined ? {} : { startFailure: live.startFailure }),
       ...(endReason === undefined ? {} : { endReason }),
-      ...(recovered ? { recovered } : {}),
+      ...(live?.ending.idleMs === undefined ? {} : { idleMs: live.ending.idleMs }),
+      ...(chat === undefined ? {} : { chat }),
+      ...(before === undefined ? {} : { recoveredFrom: before.status }),
     });
   });
 
-  const publishSession = (session: ComputeSessionRecord, recovered = false) =>
+  /** A start that ended before a session existed. A reused or conflicting name is not a start. */
+  const observeRefusedStart = Effect.fn("ComputeSessionService.observeRefusedStart")(function* (
+    input: ComputeStartSessionInput,
+    error: ComputeOperationError,
+  ) {
+    if (error.reason === "session-terminal" || error.reason === "session-conflict") return;
+    const key = sessionKey(input.projectId, input.sessionId);
+    if ((yield* Ref.get(sessionsRef)).has(key)) return;
+    const fresh = input.runOnce !== undefined || input.notebookRun !== undefined;
+    yield* sessionAnalytics.refused({
+      key,
+      language: input.languageId,
+      kind: computeSessionKind({
+        owner: input.owner,
+        lifetime: fresh ? "fresh" : undefined,
+        runOnceExecutionId: input.runOnce?.executionId,
+      }),
+      actor: input.requester === "agent" ? "agent" : "user",
+      lifetime: fresh ? "fresh" : "session",
+      failure: { failureStep: "admission", ...computeStartFailure(error) },
+      waiting: input.waitsForRoom === true && error.reason === "capacity-reached",
+    });
+  });
+
+  const publishSession = (session: ComputeSessionRecord, before?: ComputeSessionRecord) =>
     notifications
       .publish(notificationOwner(session.projectId, session.workspace), (eventSequence) => ({
         _tag: "session-updated",
         eventSequence,
         session,
       }))
-      .pipe(Effect.andThen(observeSessionRecord(session, recovered)));
+      .pipe(Effect.andThen(observeSessionRecord(session, before)));
 
   const computeRunDimensions = Effect.fn("ComputeSessionService.computeRunDimensions")(function* (
     live: LiveComputeSession,
@@ -1406,10 +1550,8 @@ const make = Effect.gen(function* () {
   ) {
     const record = yield* Ref.get(live.recordRef);
     // A run settled before launch chose a runtime has none yet, whatever the reservation says.
-    const runtimeSource =
-      record.runtime?.displayName === UNRESOLVED_RUNTIME_LABEL
-        ? "unresolved"
-        : record.runtime?.source;
+    const runtime = live.chosenRuntime ?? chosenRuntime(record);
+    const runtimeSource = runtime?.source ?? "unresolved";
     const { source, actor } = execution.request;
     const result = execution.result;
     const facts: ComputeRunFailureFacts | null =
@@ -1424,7 +1566,7 @@ const make = Effect.gen(function* () {
             ? // An admission that timed out never started, but the runtime did not fail to start.
               result.startedAt === null &&
               computeLossReason(result.failureReason) !== "admission-timeout"
-              ? { kind: "runtime-start" }
+              ? { kind: "runtime-start", start: live.startFailure }
               : { kind: "lost", reason: computeLossReason(result.failureReason) }
             : null;
     const attribution =
@@ -1434,17 +1576,15 @@ const make = Effect.gen(function* () {
       attribution?.failureCategory === "missing-dependency"
         ? missingPythonModule(result?.diagnostics[0]?.message)
         : undefined;
-    const version = record.identity?.languageVersion ?? record.runtime?.languageVersion;
+    const version = record.identity?.languageVersion ?? runtime?.languageVersion;
     return {
       actor: actor === undefined ? ("user" as const) : ("agent" as const),
       entry: source?._tag === "document" ? source.origin : ("console" as const),
-      ...(runtimeSource === undefined ? {} : { runtimeSource }),
+      runtimeSource,
       ...(attribution === undefined ? {} : { attribution }),
       details: {
         lifetime: record.lifetime === "fresh" ? ("fresh" as const) : ("session" as const),
-        ...(runtimeSource === "unresolved" || version === undefined
-          ? {}
-          : { runtimeVersion: version }),
+        ...(runtime === null || version === undefined ? {} : { runtimeVersion: version }),
         ...(missingModule === undefined
           ? {}
           : { missingPackage: analyticsPackageName(missingModule) ?? "unlisted" }),
@@ -2527,6 +2667,19 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /** A start's error, marked with the step that failed and whose runtime it was. */
+  const startError = (
+    live: LiveComputeSession,
+    mark: ComputeFailureMark,
+    reason: ComputeOperationError["reason"],
+    message: string,
+    cause?: unknown,
+  ) =>
+    markComputeFailure(computeError("start", reason, message, cause), {
+      managed: live.chosenRuntime?.source === "managed",
+      ...mark,
+    });
+
   /**
    * The first terminal lease winner settles once. An end during requested Stop is stopped; every
    * other unexpected end is lost. Later transport/command paths must observe the terminal record
@@ -2539,6 +2692,17 @@ const make = Effect.gen(function* () {
     const current = yield* Ref.get(live.recordRef);
     if (TERMINAL_COMPUTE_SESSION_STATUSES.has(current.status)) return current;
     const stopping = current.status === "stopping";
+    const unready = startError(
+      live,
+      {
+        step: "handshake",
+        ...(reason === PERSISTENCE_FAILED_REASON ? { attribution: STORAGE_FAILURE } : {}),
+      },
+      stopping ? "session-terminal" : "transport-failed",
+      shortText(reason),
+    );
+    // A runtime that ends before it is ready is a failed start, for the session and its run alike.
+    if (current.status === "starting") live.startFailure ??= computeStartFailure(unready);
     yield* cancelEverything("stop", live, reason, stopping ? "cancelled" : "lost");
     const settled = yield* Ref.get(live.recordRef);
     const storage = yield* measureStorage(live, settled.storage);
@@ -2556,7 +2720,7 @@ const make = Effect.gen(function* () {
       storage,
       lastActivityAt: observedAt,
       closedAt: observedAt,
-      lostReason: stopping ? settled.lostReason : shortText(reason),
+      lostReason: stopping ? (live.closeReason ?? settled.lostReason) : shortText(reason),
     };
     yield* persistSession("stop", record);
     yield* appendJournal(
@@ -2568,12 +2732,25 @@ const make = Effect.gen(function* () {
     );
     yield* Ref.set(live.recordRef, record);
     yield* publishSession(record);
-    yield* failPendingReady(
-      live,
-      computeError("start", stopping ? "session-terminal" : "transport-failed", shortText(reason)),
-    );
+    yield* failPendingReady(live, unready);
     return record;
-  });
+  }, (effect, live, reason) =>
+    // An end that cannot be saved is still reported; saving it later reports nothing more.
+    effect.pipe(
+      Effect.tapError(() =>
+        Effect.gen(function* () {
+          const record = yield* Ref.get(live.recordRef);
+          if (TERMINAL_COMPUTE_SESSION_STATUSES.has(record.status)) return;
+          yield* observeSessionRecord({
+            ...record,
+            status: record.status === "stopping" ? "stopped" : "lost",
+            closedAt: yield* nowIso,
+            lostReason: shortText(reason),
+          });
+        }),
+      ),
+    ),
+  );
 
   const endSessionUnderLease = (live: LiveComputeSession, reason: string) =>
     live.mutation.withPermits(1)(endSession(live, reason));
@@ -2663,10 +2840,13 @@ const make = Effect.gen(function* () {
         if (missing.length > 0) {
           // Refusing here is better than discovering it from a stop button
           // that does nothing.
-          sessionStartFailures.set(
-            sessionKey(live.projectId, live.sessionId),
+          const unsupported = startError(
+            live,
+            { step: "handshake" },
             "capability-missing",
+            `This ${live.adapter.languageId} runtime cannot ${missing.join(", ")}, which a session needs.`,
           );
+          live.startFailure = computeStartFailure(unsupported);
           yield* setSessionStatus("start", live, "failed", (record) => ({
             ...record,
             identity: event.runtime,
@@ -2678,14 +2858,7 @@ const make = Effect.gen(function* () {
             `The runtime cannot ${missing.join(", ")}.`,
             null,
           );
-          yield* failPendingReady(
-            live,
-            computeError(
-              "start",
-              "capability-missing",
-              `This ${live.adapter.languageId} runtime cannot ${missing.join(", ")}, which a session needs.`,
-            ),
-          );
+          yield* failPendingReady(live, unsupported);
           return false;
         }
         yield* Ref.set(live.capabilitiesRef, new Set(event.capabilities));
@@ -2970,15 +3143,28 @@ const make = Effect.gen(function* () {
         detail: shortText(SERVER_RESTART_REASON),
       })
       .pipe(Effect.mapError(persistenceError(operation, "Unable to record a recovered session.")));
-    yield* publishSession(recovered, true);
+    yield* publishSession(recovered, record);
+  });
+
+  /** Chats whose latest session was closed for room before this server started. */
+  const noteClosedForRoom = Effect.fn("ComputeSessionService.noteClosedForRoom")(function* (
+    stored: ReadonlyArray<ComputeSessionRecord>,
+  ) {
+    const latest = new Map<string, ComputeSessionRecord>();
+    for (const record of stored) {
+      const chat = agentChatKey(record);
+      if (chat === undefined) continue;
+      if ((latest.get(chat)?.createdAt ?? "") <= record.createdAt) latest.set(chat, record);
+    }
+    for (const [chat, record] of latest)
+      if (record.lostReason === CLOSED_FOR_ROOM_REASON)
+        yield* sessionAnalytics.closedForRoom(chat);
   });
 
   /**
-   * Settles what a previous run of this server left behind, once per project.
-   *
-   * Lazy rather than eager at startup: a machine with fifty projects should not
-   * read fifty session histories to open one of them, and a project nobody
-   * touches costs nothing.
+   * Settles what a previous run of this server left behind, once per project. Every caller awaits
+   * it, and one lock covers all projects, so opening a project waits for another's scan. A pass at
+   * startup visits the rest, reading a history only for a session that was still open.
    */
   const ensureProjectRecovered = Effect.fn("ComputeSessionService.ensureProjectRecovered")(
     function* (operation: ComputeOperation, projectId: ComputeProjectId) {
@@ -2997,6 +3183,7 @@ const make = Effect.gen(function* () {
             if (live.has(sessionKey(projectId, record.sessionId))) continue;
             yield* recoverSession(operation, record);
           }
+          yield* noteClosedForRoom(stored);
           yield* Ref.update(recoveredProjectsRef, (projects) => new Set(projects).add(projectId));
         }),
       );
@@ -3061,18 +3248,17 @@ const make = Effect.gen(function* () {
     const binding = yield* requireBinding("start", input.languageId);
     // Removal admission shares the start lock. Once admitted, its background
     // operation must finish before another session can claim this runtime.
-    if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage) {
-      return yield* computeError(
-        "start",
-        "runtime-unusable",
-        "The Scient-managed runtime is being removed. Wait for removal to finish, then refresh runtimes.",
-      );
-    }
+    if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage)
+      return yield* managedRuntimeRemoved();
     const projectRoot = yield* Effect.try({
       try: () => validateProjectRoot(input.workingDirectory),
       catch: (cause) =>
-        computeError(
-          "start",
+        startError(
+          live,
+          {
+            step: "project",
+            attribution: { failureOwner: "input", failureCategory: "unknown" },
+          },
           "runtime-unusable",
           "A session working directory must be an absolute, canonical path.",
           cause,
@@ -3086,8 +3272,9 @@ const make = Effect.gen(function* () {
         .prepareResultsFolder(input.projectId, input.sessionId, executionId)
         .pipe(
           Effect.mapError((cause) =>
-            computeError(
-              "start",
+            startError(
+              live,
+              { step: "setup", attribution: STORAGE_FAILURE },
               "runtime-unusable",
               "The results folder could not be made.",
               cause,
@@ -3112,8 +3299,13 @@ const make = Effect.gen(function* () {
             },
           ),
         catch: (cause) =>
-          computeError(
-            "start",
+          startError(
+            live,
+            // The script's declared inputs, its parameters or Scient's own files.
+            {
+              step: "setup",
+              attribution: { failureOwner: "unknown", failureCategory: "setup-failed" },
+            },
             "operation-failed",
             cause instanceof Error ? cause.message : "The result run setup could not be read.",
             cause,
@@ -3126,8 +3318,9 @@ const make = Effect.gen(function* () {
         yield* Effect.tryPromise({
           try: () => writeResultRunSetup(stagingFolder, setup),
           catch: (cause) =>
-            computeError(
-              "start",
+            startError(
+              live,
+              { step: "setup", attribution: STORAGE_FAILURE },
               "runtime-unusable",
               "The result run setup could not be recorded.",
               cause,
@@ -3146,12 +3339,22 @@ const make = Effect.gen(function* () {
         configuredExecutable: input.requestedExecutable ?? input.configuredExecutable,
       })
       .pipe(
-        Effect.mapError((cause) => computeError("start", "runtime-missing", cause.message, cause)),
+        Effect.mapError((cause) =>
+          startError(live, SEARCH_FAILED, "runtime-missing", cause.message, cause),
+        ),
       );
     const verifyCandidate = (profile: ComputeRuntimeProfile) =>
       binding.adapter.verify({ profile, cwd: projectRoot, environment }).pipe(
         Effect.map((verification) => ({ profile, verification })),
-        Effect.mapError((cause) => computeError("start", "runtime-unusable", cause.message, cause)),
+        Effect.mapError((cause) =>
+          startError(
+            live,
+            { step: "verification", managed: profile.source === "managed" },
+            "runtime-unusable",
+            cause.message,
+            cause,
+          ),
+        ),
       );
     // A one-run choice is exact; otherwise the same rule as inspection decides, so Automatic never
     // treats the first runtime found as a pin and an explicit or project runtime is never replaced.
@@ -3161,8 +3364,9 @@ const make = Effect.gen(function* () {
         : (profiles.find((profile) => profile.executable === input.requestedExecutable) ??
           profiles.find((profile) => profile.source === "configured"));
     if (input.requestedExecutable !== undefined && requested == null) {
-      return yield* computeError(
-        "start",
+      return yield* startError(
+        live,
+        { step: "discovery" },
         "runtime-missing",
         "The selected runtime is no longer available. Refresh runtimes and choose it again.",
       );
@@ -3174,7 +3378,7 @@ const make = Effect.gen(function* () {
             .selectedExecutable({ projectRoot, configuredExecutable: input.configuredExecutable })
             .pipe(
               Effect.mapError((cause) =>
-                computeError("start", "runtime-missing", cause.message, cause),
+                startError(live, SEARCH_FAILED, "runtime-missing", cause.message, cause),
               ),
             );
     const choice =
@@ -3191,8 +3395,11 @@ const make = Effect.gen(function* () {
           });
     if (choice.selected === null) {
       const blocker = "blocker" in choice ? choice.blocker : null;
-      return yield* computeError(
-        "start",
+      return yield* startError(
+        live,
+        blocker == null
+          ? { step: "discovery" }
+          : { step: "verification", managed: blocker.profile.source === "managed" },
         blocker == null ? "runtime-missing" : "runtime-unusable",
         choice.problem ??
           (blocker == null
@@ -3201,10 +3408,13 @@ const make = Effect.gen(function* () {
       );
     }
     const { verification } = choice.selected;
+    live.chosenRuntime = verification.profile;
     const launch = yield* binding.adapter
       .prepareLaunch({ profile: verification.profile, cwd: projectRoot, environment })
       .pipe(
-        Effect.mapError((cause) => computeError("start", "runtime-unusable", cause.message, cause)),
+        Effect.mapError((cause) =>
+          startError(live, { step: "launch" }, "runtime-unusable", cause.message, cause),
+        ),
       );
     const packagesFolder = launch.environment[PYTHON_LIBRARIES_VARIABLE];
     if (packagesFolder !== undefined)
@@ -3238,7 +3448,9 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.provideService(Scope.Scope, live.scope),
-        Effect.mapError((cause) => computeError("start", "transport-failed", cause.message, cause)),
+        Effect.mapError((cause) =>
+          startError(live, { step: "connection" }, "transport-failed", cause.message, cause),
+        ),
       );
     yield* live.mutation.withPermits(1)(
       Effect.gen(function* () {
@@ -3285,6 +3497,7 @@ const make = Effect.gen(function* () {
       projectId: input.projectId,
       label: labelText(input.label),
       ...(input.owner === undefined ? {} : { owner: input.owner }),
+      requester: input.requester ?? "person",
       languageId: binding.adapter.languageId,
       transportKind: binding.adapter.transportKind,
       workingDirectory: shortText(projectRoot),
@@ -3313,6 +3526,7 @@ const make = Effect.gen(function* () {
       ...(input.runOnce === undefined && input.notebookRun === undefined
         ? {}
         : { lifetime: "fresh" as const }),
+      ...(input.runOnce === undefined ? {} : { runOnceExecutionId: input.runOnce.executionId }),
     };
     const ready = yield* Deferred.make<ComputeSessionRecord, ComputeOperationError>();
     const runtimeScope = yield* Scope.make("sequential");
@@ -3328,6 +3542,9 @@ const make = Effect.gen(function* () {
       channel: null,
       cleanup: null,
       startupFiber: null,
+      holds: 0,
+      closeReason: null,
+      ending: {},
       dispatchLock: yield* Semaphore.make(1),
       mutation: yield* Semaphore.make(1),
       recordRef: yield* Ref.make(record),
@@ -3408,8 +3625,9 @@ const make = Effect.gen(function* () {
                 const current = yield* Ref.get(live.recordRef);
                 if (current.status !== "starting") return;
                 const closedAt = yield* nowIso;
+                // The run waiting for this session fails with it, so it needs the same answer.
+                live.startFailure = computeStartFailure(error);
                 yield* cancelEverything("start", live, error.message, "lost");
-                sessionStartFailures.set(sessionKey(live.projectId, live.sessionId), error.reason);
                 yield* setSessionStatus("start", live, "failed", (record) => ({
                   ...record,
                   closedAt,
@@ -3433,11 +3651,10 @@ const make = Effect.gen(function* () {
   const startSession = Effect.fn("ComputeSessionService.startSession")(function* (
     input: ComputeStartSessionInput,
   ) {
-    yield* ensureProjectRecovered("start", input.projectId);
     // Serialize identity admission, not discovery or native startup. Registered
     // starting sessions also exclude unsafe managed-runtime removal.
-    const admitted = yield* startLock.withPermits(1)(
-      Effect.gen(function* () {
+    const admitted = yield* ensureProjectRecovered("start", input.projectId).pipe(
+      Effect.andThen(Effect.gen(function* () {
         const key = sessionKey(input.projectId, input.sessionId);
         const existing = (yield* Ref.get(sessionsRef)).get(key);
         // Idempotent by session id: a retried start must not leave a second
@@ -3486,38 +3703,15 @@ const make = Effect.gen(function* () {
           );
         }
         const binding = yield* requireBinding("start", input.languageId);
-        if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage) {
-          return yield* computeError(
-            "start",
-            "runtime-unusable",
-            "The Scient-managed runtime is being removed. Wait for removal to finish, then refresh runtimes.",
-          );
-        }
+        if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage)
+          return yield* managedRuntimeRemoved();
         // Once ownership is persisted, interruption of the requesting RPC must
         // not strand a reservation before its independent startup fiber exists.
         return yield* Effect.gen(function* () {
-          const releaseCapacity = yield* hostCapacity.acquire().pipe(
-            Effect.tapError((error) =>
-              error.reason === "capacity-reached"
-                ? sessionAnalytics.refused({
-                    reason: error.reason,
-                    language: input.languageId,
-                    kind: computeSessionKind(input.owner, {
-                      runOnce: input.runOnce !== undefined,
-                      notebookRun: input.notebookRun !== undefined,
-                    }),
-                    actor:
-                      input.owner?._tag === "agent" || input.runOnce?.actor !== undefined
-                        ? "agent"
-                        : "user",
-                    lifetime:
-                      input.runOnce === undefined && input.notebookRun === undefined
-                        ? "session"
-                        : "fresh",
-                  })
-                : Effect.void,
-            ),
-          );
+          const releaseCapacity = yield* hostCapacity.acquire({
+            requester: input.requester,
+            oneRun: input.requester === "agent" && input.runOnce !== undefined,
+          });
           return yield* withComputeWorkspaceReservation(
             input.workingDirectory,
             (releaseWorkspace) => reserveSession(input, binding, releaseCapacity, releaseWorkspace),
@@ -3529,7 +3723,8 @@ const make = Effect.gen(function* () {
             ),
           );
         }).pipe(Effect.uninterruptible);
-      }),
+      }).pipe(startLock.withPermits(1))),
+      Effect.tapError((error) => observeRefusedStart(input, error)),
     );
     // Fresh execution is server-owned once admitted. Returning the starting
     // record lets the owner cancel native startup without waiting for it.
@@ -4174,6 +4369,12 @@ const make = Effect.gen(function* () {
     // A second stop while the first is in flight is not an error; it is a
     // user pressing the button twice.
     if (record.status !== "stopping") {
+      if (
+        record.lifetime === "fresh" &&
+        record.status === "ready" &&
+        (yield* Ref.get(live.pendingRef)).size === 0
+      )
+        live.ending.finished = true;
       yield* setSessionStatus("stop", live, "stopping");
       yield* appendJournal("stop", live, "session-stopping", null, null);
       yield* cancelEverything("stop", live, STOP_DETAIL, "cancelled");
@@ -4182,7 +4383,7 @@ const make = Effect.gen(function* () {
   });
 
   const stopSession = Effect.fn("ComputeSessionService.stopSession")(
-    function* (input: ComputeStopSessionInput) {
+    function* (input: ComputeStopSessionInput & { readonly closeReason?: string }) {
       const live = yield* requireLiveSession("stop", input.projectId, input.sessionId);
       const generation = yield* live.mutation
         .withPermits(1)(
@@ -4194,6 +4395,7 @@ const make = Effect.gen(function* () {
               input.onlyIfIdle &&
               (record.status !== "ready" ||
                 record.activity !== "idle" ||
+                live.holds > 0 ||
                 (yield* Ref.get(live.pendingRef)).size > 0)
             ) {
               return yield* computeError(
@@ -4202,6 +4404,7 @@ const make = Effect.gen(function* () {
                 "The session changed or is busy. Wait for it to finish before switching environments.",
               );
             }
+            if (input.closeReason !== undefined) live.closeReason = shortText(input.closeReason);
             return yield* beginStop(live);
           }),
         )
@@ -4424,6 +4627,41 @@ const make = Effect.gen(function* () {
 
   const idleTimeoutMs = options.idleTimeoutMs;
 
+  /** Ready, nothing running or queued, and not a one-run lifetime that ends by itself. */
+  const isIdle = Effect.fn("ComputeSessionService.isIdle")(function* (live: LiveComputeSession) {
+    const record = yield* Ref.get(live.recordRef);
+    const queue = yield* Ref.get(live.queueRef);
+    const idle =
+      record.lifetime !== "fresh" &&
+      record.status === "ready" &&
+      record.activity === "idle" &&
+      live.holds === 0 &&
+      queue.active === null &&
+      queue.pending.length === 0;
+    return idle ? record : null;
+  });
+
+  /**
+   * Stops an idle session to make room and records why, so its owner learns what happened: a
+   * person on the tab, an agent on its next call. A run that arrived after the check wins.
+   */
+  const closeIdleSession = Effect.fn("ComputeSessionService.closeIdleSession")(function* (
+    live: LiveComputeSession,
+    record: ComputeSessionRecord,
+    reason: string,
+  ) {
+    return yield* stopSession({
+      projectId: live.projectId,
+      sessionId: live.sessionId,
+      expectedGeneration: record.generation,
+      onlyIfIdle: true,
+      closeReason: reason,
+    }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
   const sweepIdleSessions = Effect.gen(function* () {
     if (idleTimeoutMs === null) return;
     const now = yield* Clock.currentTimeMillis;
@@ -4439,69 +4677,61 @@ const make = Effect.gen(function* () {
         sessionId: live.sessionId,
         idleForMs,
       });
-      sessionEndCauses.set(sessionKey(live.projectId, live.sessionId), "idle-timeout");
       yield* stopSession({
         projectId: live.projectId,
         sessionId: live.sessionId,
         expectedGeneration: record.generation,
       }).pipe(Effect.ignore);
-      sessionEndCauses.delete(sessionKey(live.projectId, live.sessionId));
     }
   });
 
   /**
-   * Ends the script tab idle longest, so a full host never stops the next Run. A Console, a
-   * notebook and an agent's session hold work built up by hand, so they are never chosen.
+   * Ends the agent session idle longest, or else the script tab idle longest; never a Console or a
+   * notebook. A person may take any idle agent session; an agent leaves one used in the last few
+   * minutes alone and learns when it can be taken.
    */
-  const reclaimIdleSession = Effect.gen(function* () {
-    const idle: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+  const reclaimIdleSession = Effect.fn("ComputeSessionService.reclaimIdleSession")(function* (
+    requester: ComputeRequester,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const agents: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+    const scripts: typeof agents = [];
+    let roomInMs: number | null = null;
     for (const live of (yield* Ref.get(sessionsRef)).values()) {
-      const record = yield* Ref.get(live.recordRef);
-      const queue = yield* Ref.get(live.queueRef);
-      if (
-        record.owner?._tag === "file" &&
-        !record.owner.path.toLowerCase().endsWith(".ipynb") &&
-        record.status === "ready" &&
-        record.activity === "idle" &&
-        queue.active === null &&
-        queue.pending.length === 0
-      )
-        idle.push({ live, record });
+      const record = yield* isIdle(live);
+      if (record === null) continue;
+      const owner = record.owner;
+      if (owner?._tag === "agent") {
+        const wait =
+          requester === "person"
+            ? 0
+            : AGENT_SESSION_IN_USE_MS - (now - Date.parse(record.lastActivityAt));
+        if (wait <= 0) agents.push({ live, record });
+        else roomInMs = Math.min(roomInMs ?? wait, wait);
+      } else if (owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb"))
+        scripts.push({ live, record });
     }
-    idle.sort((left, right) =>
-      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt),
-    );
-    for (const { live, record } of idle) {
-      const key = sessionKey(live.projectId, live.sessionId);
-      sessionEndCauses.set(key, "reclaimed");
-      const stopped = yield* stopSession({
-        projectId: live.projectId,
-        sessionId: live.sessionId,
-        expectedGeneration: record.generation,
-        onlyIfIdle: true,
-      }).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
-      // The stop has published its end by now, so the cause is no longer needed either way.
-      sessionEndCauses.delete(key);
-      if (!stopped) continue;
+    const longestIdleFirst = (left: (typeof agents)[number], right: (typeof agents)[number]) =>
+      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt);
+    for (const { live, record } of [
+      ...agents.sort(longestIdleFirst),
+      ...scripts.sort(longestIdleFirst),
+    ]) {
+      const reason =
+        record.owner?._tag === "agent"
+          ? CLOSED_FOR_ROOM_REASON
+          : "Closed to make room. Run the file again to bring its variables back.";
+      live.ending.idleMs = now - Date.parse(record.lastActivityAt);
+      if (!(yield* closeIdleSession(live, record, reason))) continue;
       yield* Effect.logInfo("compute session stopped to make room", {
         projectId: live.projectId,
         sessionId: live.sessionId,
+        owner: record.owner?._tag ?? "console",
+        requester,
       });
-      const closed = {
-        ...(yield* Ref.get(live.recordRef)),
-        lostReason: shortText(
-          "Closed to make room. Run the file again to bring its variables back.",
-        ),
-      };
-      yield* persistSession("stop", closed).pipe(Effect.ignoreCause({ log: true }));
-      yield* Ref.set(live.recordRef, closed);
-      yield* publishSession(closed);
-      return true;
+      return { ended: true as const };
     }
-    return false;
+    return { ended: false as const, roomInMs };
   });
   yield* hostCapacity.setReclaim(reclaimIdleSession);
 
@@ -4522,13 +4752,33 @@ const make = Effect.gen(function* () {
     yield* sweepLoop.pipe(Effect.forkIn(serviceScope));
   }
 
+  // Settle every project's leftovers, or an unopened project says "ready" forever with no process.
+  // Recovery is one project at a time under one lock, and a project's own reader may get there first.
+  const startupRecovered = yield* Deferred.make<void>();
+  yield* Effect.gen(function* () {
+    yield* Effect.sleep(STARTUP_RECOVERY_DELAY);
+    const projectIds = yield* store.loadProjectIds();
+    for (const projectId of projectIds)
+      yield* ensureProjectRecovered("list", projectId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("compute sessions of a project could not be recovered", {
+            projectId,
+            cause,
+          }),
+        ),
+      );
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("compute startup recovery failed", { cause })),
+    Effect.ensuring(Deferred.succeed(startupRecovered, undefined)),
+    Effect.forkIn(serviceScope),
+  );
+
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
       // Every runtime this process started is stopped before the process goes,
       // so a user does not come back to orphaned kernels holding their ports.
       const live = [...(yield* Ref.get(sessionsRef)).values()];
-      for (const session of live)
-        sessionEndCauses.set(sessionKey(session.projectId, session.sessionId), "app-quit");
+      for (const session of live) session.ending.appQuit = true;
       yield* Effect.forEach(
         live,
         (session) =>
@@ -4645,7 +4895,10 @@ const make = Effect.gen(function* () {
     input: ComputeStartSessionInput,
   ) {
     const receipt = yield* ComputeWorkspaceAdmission;
-    if (receipt) yield* receipt.assertCurrent;
+    if (receipt)
+      yield* receipt.assertCurrent.pipe(
+        Effect.tapError((error) => observeRefusedStart(input, error)),
+      );
     const existing = yield* getSession(input);
     if (existing && !ownsRecord(receipt, existing))
       return yield* computeError(
@@ -4689,6 +4942,7 @@ const make = Effect.gen(function* () {
     settledRuns: Stream.fromPubSub(settledRuns),
     settledRunRecorded,
     activeWork,
+    startupRecovered: Deferred.await(startupRecovered),
   });
 });
 

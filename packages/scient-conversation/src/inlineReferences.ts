@@ -4,17 +4,19 @@
  */
 import {
   CONVERSATION_REFERENCE_URL_PREFIX,
+  type ConversationAttachment,
+  type ConversationInlineReference,
+} from "@t3tools/contracts/scientConversationExport";
+import {
   isComputeCitation,
   isBrowserCitation,
   isOfficeCitation,
   isFileCitation,
   isPdfCitation,
   pdfCitationText,
-  type ComposerContextRecord,
   type PdfCitation,
-  type ConversationAttachment,
-  type ConversationInlineReference,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileCitations";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import { collectComposerCitations } from "@t3tools/shared/composerCitations";
 import { computeCitationPlaceLabel } from "@t3tools/shared/computeCitations";
 import { officeQuotePlace } from "@t3tools/shared/officeCitations";

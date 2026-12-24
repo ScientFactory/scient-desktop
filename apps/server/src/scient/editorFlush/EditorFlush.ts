@@ -13,7 +13,7 @@ import type {
   EditorFlushResponse,
   EditorFlushStreamEvent,
   EditorFlushWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/editorFlush";
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

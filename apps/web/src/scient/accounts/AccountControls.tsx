@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { toastManager } from "~/components/ui/toast";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
-import type { AccountAccess, AccountTarget, GrantScope, EnvironmentId } from "@t3tools/contracts";
+import type { AccountAccess, AccountTarget } from "@t3tools/contracts/scient/accounts";
+import type { GrantScope } from "@t3tools/contracts/scient/secrets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ChevronDownIcon, MoreHorizontalIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import {

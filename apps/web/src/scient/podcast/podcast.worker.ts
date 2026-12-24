@@ -1,7 +1,7 @@
 import { AutoTokenizer, env, StyleTextToSpeech2Model } from "@huggingface/transformers";
 import { env as kokoroEnv, KokoroTTS } from "kokoro-js";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
-import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts";
+import { MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts/project";
 import { generateKokoroPassage, guardKokoroTokenizer, kokoroPassages } from "./kokoroNarration";
 import { isPodcastScriptError, parsePodcastDialogue } from "@t3tools/shared/podcastDialogue";
 import {

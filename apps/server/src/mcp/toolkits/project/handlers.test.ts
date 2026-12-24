@@ -1,22 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off - a directory junction needs no privilege on Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 // SCIENT-FORK: the fallback case reads the clock.
 import * as DateTime from "effect/DateTime";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
-  type RuntimeMode,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -44,6 +37,7 @@ const environmentId = EnvironmentId.make("environment");
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
+  readonly pullRequests?: boolean;
   readonly linked?: boolean;
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly defaultThreadEnvMode?: "local" | "worktree";
@@ -269,7 +263,10 @@ const clientLaunchHarness = (input: {
             }
           : undefined,
       issuedAt: 0,
-      capabilities: new Set(["orchestration" as const]),
+      capabilities: new Set([
+        "orchestration" as const,
+        ...(input.pullRequests ? ["pull-requests" as const] : []),
+      ]),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
   );
@@ -473,6 +470,44 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
 
       const offered = yield* launchPi("approval-required");
       expect(offered.launched[0]?.runtimeMode).toBe("approval-required");
+    }),
+  ),
+);
+
+it.effect("launches a review only with PR access and a recognized URL", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const url = "https://github.com/Acme/App/pull/42";
+      for (const pullRequests of [false, true]) {
+        const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          pullRequests,
+        });
+        const launch = (reviewPullRequest: string) =>
+          call("scient_thread_launch", {
+            projectId,
+            modelSelection,
+            title: "Review",
+            reviewPullRequest,
+          });
+        if (!pullRequests) {
+          expect((yield* launch(url)).at(-1)?.result).toMatchObject({ code: "capability_denied" });
+          continue;
+        }
+        expect(
+          (yield* launch("https://github.com/Acme/App/issues/42")).at(-1)?.result,
+        ).toMatchObject({ code: "invalid_request" });
+        expect(launched).toHaveLength(0);
+        yield* launch(url);
+        expect(launched[0]?.reviewPullRequest).toEqual({
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url,
+        });
+      }
     }),
   ),
 );
@@ -983,6 +1018,34 @@ it.effect("a defaulted worktree launch stays shared only when Git says HEAD has 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+// SCIENT-FORK:START — a retry without history only confirms an existing move.
+it.effect("a linked peer can check a missing import without creating an empty thread", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { projectId, modelSelection, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        linked: true,
+        launched: [],
+      });
+      const move = {
+        source: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread-there"),
+          handoffId: "handoff-1",
+        },
+        projectId,
+        title: "Moved",
+        modelSelection,
+      };
+      const missing = yield* call("scient_thread_import", move);
+      expect(missing.at(-1)?.result).toMatchObject({ code: "thread_not_found" });
+      const imported = yield* call("scient_thread_import", { ...move, messages: [] });
+      expect(imported.at(-1)?.result).toMatchObject({ projectId, created: true });
+    }),
+  ),
+);
+// SCIENT-FORK:END
+
 it.effect("a client that is not a linked environment cannot import a thread", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1099,3 +1162,60 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
     }),
   ),
 );
+
+// SCIENT-FORK:START — a listed model can be known not to run.
+it.effect("a client's launch skips a default known not to run, and refuses to be given one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("scient");
+      const gone = { instanceId, model: "ollama/llama" };
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        overrideModel: gone,
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("scient"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "unknown", required: false },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: [
+              {
+                slug: "ollama/llama",
+                name: "Llama",
+                isCustom: false,
+                capabilities: null,
+                unavailableReason: "Signed out.",
+              },
+              { slug: "ollama/qwen", name: "Qwen", isCustom: false, capabilities: null },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+
+      yield* call("scient_thread_launch", { projectId, title: "Fix" });
+      expect(launched.map((launch) => launch.modelSelection)).toEqual([
+        { instanceId, model: "ollama/qwen" },
+      ]);
+
+      const refused = yield* call("scient_thread_launch", {
+        projectId,
+        title: "Fix",
+        modelSelection: gone,
+      });
+      expect(refused.at(-1)?.result).toMatchObject({
+        code: "model_unavailable",
+        message: expect.stringContaining("Signed out."),
+      });
+      expect(launched).toHaveLength(1);
+    }),
+  ),
+);
+// SCIENT-FORK:END

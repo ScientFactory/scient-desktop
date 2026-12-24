@@ -1,6 +1,12 @@
 import { commandProgramName } from "@t3tools/client-runtime/work-log/command-label";
 import {
+  toolGroupSummaryIconName,
+  workEntryIconName,
+  type WorkEntryIconName,
+} from "@t3tools/client-runtime/work-log/entry-icon";
+import {
   toolGroupAction,
+  type ToolGroupSummaryKind,
   type WorkLogPresentationEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { createLucideIcon } from "lucide-react";
@@ -62,7 +68,7 @@ export type TraceIconOverride = "shield" | "skill" | "image" | "folder" | "globe
  * image view, a file listing, or a command that lists files or fetches from the
  * web. Other actions keep their category's icon.
  */
-export function traceIconOverride(entry: WorkLogPresentationEntry): TraceIconOverride | undefined {
+function traceIconOverride(entry: WorkLogPresentationEntry): TraceIconOverride | undefined {
   if (entry.itemType === "approval_request") return "shield";
   if (isScientSkillTool([entry.toolTitle, entry.label, traceToolName(entry.toolData)])) {
     return "skill";
@@ -82,4 +88,30 @@ export function groupTraceIconOverride(
 ): TraceIconOverride | undefined {
   const [first, ...rest] = entries.map(traceIconOverride);
   return first !== undefined && rest.every((icon) => icon === first) ? first : undefined;
+}
+
+/**
+ * A trace row's icon: the shared one, except that approvals show a shield and an
+ * action's own icon (above) comes ahead of the tool's category icon.
+ */
+export function scientWorkEntryIconName(
+  entry: WorkLogPresentationEntry,
+): WorkEntryIconName | TraceIconOverride {
+  if (entry.structuredPayload?.type !== "notification" && entry.itemType !== "system_notice") {
+    if (entry.itemType === "approval_request") return "shield";
+    if (
+      entry.itemType !== "user_input_request" &&
+      entry.itemType !== "todo_list" &&
+      !entry.toolSurface
+    ) {
+      const override = traceIconOverride(entry);
+      if (override) return override;
+    }
+  }
+  return workEntryIconName(entry);
+}
+
+/** A tool group's icon: the shared one, except that a group of dynamic tools keeps the wrench. */
+export function scientToolGroupSummaryIconName(kind: ToolGroupSummaryKind): WorkEntryIconName {
+  return kind === "dynamic-tool" ? "wrench" : toolGroupSummaryIconName(kind);
 }

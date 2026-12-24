@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Stream archive members to exclusive files and check their CRC without buffering the archive.
+// oxlint-disable effecttsgo/node-builtin-import -- Stream archive members to exclusive files and check their CRC without buffering the archive.
 import * as NodeFS from "node:fs";
 import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeZlib from "node:zlib";

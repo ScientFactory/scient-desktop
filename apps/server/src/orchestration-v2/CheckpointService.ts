@@ -1,17 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off - synchronous SQL/replay identity guards require host-platform absolute-path semantics without filesystem canonicalization.
+// oxlint-disable effecttsgo/node-builtin-import -- synchronous SQL/replay identity guards require host-platform absolute-path semantics without filesystem canonicalization.
 import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
   NodeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointScope,
-  type OrchestrationV2AppThread,
   type ProjectId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  OrchestrationV2Checkpoint,
+  OrchestrationV2CheckpointScope,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import * as Cache from "effect/Cache";
@@ -634,7 +636,6 @@ export const layer: Layer.Layer<
           if (exists) {
             return;
           }
-
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
           yield* captureWorkspaceCheckpoint(
@@ -1034,7 +1035,11 @@ export const layer: Layer.Layer<
         const nested = yield* resolveNestedScopePaths(input.scopes);
         const realPath = (cwd: string) =>
           fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
-        const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
+        const snapshots: Array<
+          Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead"> & {
+            readonly putIndexBack: Effect.Effect<void>;
+          }
+        > = [];
         // A snapshot that could not be put back is the only copy of the folder's pre-rewind state.
         const unrecovered = new Set<string>();
         yield* Effect.forEach(
@@ -1066,13 +1071,14 @@ export const layer: Layer.Layer<
                   target.scope.id,
                   `pre-rewind-${NodeCrypto.randomUUID()}`,
                 ).pipe(Effect.provideService(Digest.Digest, crypto));
+                const putIndexBack = yield* checkpointStore.saveIndex(folder.cwd);
                 yield* checkpointStore.captureCheckpoint({
                   ...folder,
                   checkpointRef: preRewindRef,
                 });
                 yield* Cache.invalidate(preparationAttempts, folder.cwd);
                 // SCIENT-FORK:END rewind-recovery-snapshot
-                snapshots.push({ ...folder, checkpointRef: preRewindRef });
+                snapshots.push({ ...folder, checkpointRef: preRewindRef, putIndexBack });
                 // What this process knew of the folder no longer holds.
                 repositoryStates.delete(target.scope.id);
                 const restored = yield* checkpointStore.restoreCheckpoint({
@@ -1105,7 +1111,7 @@ export const layer: Layer.Layer<
                       .pipe(
                         Effect.flatMap((restored) =>
                           restored
-                            ? Effect.void
+                            ? snapshot.putIndexBack
                             : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
                         ),
                       ),
@@ -1142,6 +1148,7 @@ export const layer: Layer.Layer<
           ),
         );
       },
+      Effect.scoped,
     );
 
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =

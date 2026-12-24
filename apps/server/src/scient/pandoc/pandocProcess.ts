@@ -3,7 +3,7 @@
  * owned-tree kill. Stdin avoids source-file reads, but process isolation is not sandboxing:
  * --sandbox plus pandocResources must enforce resource safety.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Native child streams need an error listener before stdin writes.
+// oxlint-disable effecttsgo/node-builtin-import -- Native child streams need an error listener before stdin writes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 
@@ -140,7 +140,7 @@ export const makePandocScratch = Effect.fn("pandocProcess.makePandocScratch")(fu
 });
 
 /** Pandoc's `[WARNING] …` lines, one entry per warning with continuation lines joined. */
-export function parsePandocWarnings(stderr: string): ReadonlyArray<string> {
+function parsePandocWarnings(stderr: string): ReadonlyArray<string> {
   const warnings: string[] = [];
   let current: string | null = null;
   for (const line of stderr.split(/\r?\n/u)) {

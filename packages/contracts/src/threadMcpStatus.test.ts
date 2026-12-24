@@ -4,7 +4,6 @@ import { ProviderThreadId } from "./baseSchemas.ts";
 import {
   isLegacyMcpStartupNotice,
   isMcpSignInRequestNotice,
-  isProminentThreadMcpIssue,
   requestedMcpSignInIsOpen,
   type ThreadMcpServerObservation,
 } from "./threadMcpStatus.ts";
@@ -29,15 +28,6 @@ const notice = (nativeId: string | null) => ({
 });
 
 describe("thread MCP status", () => {
-  it("draws attention to broken servers, not to ones that only need a sign-in", () => {
-    expect(isProminentThreadMcpIssue(server())).toBe(false);
-    expect(isProminentThreadMcpIssue(server({ status: "unreachable" }))).toBe(true);
-    expect(isProminentThreadMcpIssue(server({ source: "managed" }))).toBe(true);
-    expect(
-      isProminentThreadMcpIssue(server({ source: "native-plugin", status: "unreachable" })),
-    ).toBe(false);
-  });
-
   it("keeps a sign-in the agent asked for and hides old startup notices", () => {
     const requested = notice("mcp-sign-in-request:turn-1:guru");
     expect(isMcpSignInRequestNotice(requested)).toBe(true);

@@ -1,20 +1,18 @@
 import { analyticsRuntimeOrigin } from "@scientfactory/analytics";
+import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { rememberBounded } from "./BoundedMap.ts";
-import {
-  computeSessionStartAttribution,
-  type ComputeLossReason,
-  type FailureAttribution,
-} from "./FailureAttribution.ts";
+import type { ComputeStartFailure } from "./ComputeFailures.ts";
+import { computeLossAttribution, type ComputeLossReason } from "./FailureAttribution.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
 
-/** Why a ready session ended: a stop, Scient closing it, or a loss and its reason. */
+/** Why a ready session ended: its run finished, a stop, Scient closing it, or a loss. */
 export type ComputeSessionEndReason =
+  | "completed"
   | "stopped"
-  | "idle-timeout"
   | "reclaimed"
   | "app-quit"
   | ComputeLossReason;
@@ -27,6 +25,24 @@ export type ComputeSessionKind =
   | "run-once"
   | "notebook-run";
 
+/** What a session is for: who holds it, or the one run it exists for. */
+export function computeSessionKind({
+  owner,
+  lifetime,
+  runOnceExecutionId,
+}: {
+  readonly owner?: ComputeSessionRecord["owner"] | undefined;
+  readonly lifetime?: ComputeSessionRecord["lifetime"] | undefined;
+  readonly runOnceExecutionId?: string | undefined;
+}): ComputeSessionKind {
+  const notebook = owner?._tag === "file" && owner.path.toLowerCase().endsWith(".ipynb");
+  if (lifetime === "fresh")
+    return notebook || runOnceExecutionId === undefined ? "notebook-run" : "run-once";
+  if (owner?._tag === "agent") return "agent";
+  if (owner?._tag === "file") return notebook ? "notebook" : "file";
+  return "console";
+}
+
 /** The runtime a session resolved; only closed categories of it leave this module. */
 export interface ComputeSessionRuntimeFacts {
   readonly source: string;
@@ -35,55 +51,50 @@ export interface ComputeSessionRuntimeFacts {
   readonly architecture: string | null;
 }
 
-/**
- * One published state of a compute session. Keys are local correlation only; the runtime's
- * executable, origin label, working directory and owner path never become properties.
- */
-export interface ComputeSessionObservation {
+interface ComputeSessionDimensions {
+  /** Local correlation only, never a property. */
   readonly key: string;
-  readonly status: "starting" | "ready" | "restarting" | "stopping" | "stopped" | "failed" | "lost";
   readonly language: string;
   readonly kind: ComputeSessionKind;
   readonly actor: "user" | "agent";
   readonly lifetime: "session" | "fresh";
+}
+
+/**
+ * One published state of a compute session. The runtime's executable, origin label, working
+ * directory and owner path never become properties.
+ */
+export interface ComputeSessionObservation extends ComputeSessionDimensions {
+  readonly status: ComputeSessionRecord["status"];
   readonly createdAt: number;
   readonly observedAt: number;
   /** Absent until the session's runtime is chosen. */
   readonly runtime?: ComputeSessionRuntimeFacts | undefined;
   readonly privateKernel?: boolean | undefined;
-  /** `ComputeOperationError.reason` of a start that failed. */
-  readonly startFailure?: string | undefined;
+  /** Whose failure it was that the session never became ready. */
+  readonly startFailure?: ComputeStartFailure | undefined;
   /** Why a session ended, when it ended. */
   readonly endReason?: ComputeSessionEndReason | undefined;
-  /** A session a previous server process left running, settled by this one. */
-  readonly recovered?: boolean | undefined;
-  readonly executionCount?: number | undefined;
+  /** How long a session closed to make room had been idle. */
+  readonly idleMs?: number | undefined;
+  /**
+   * The chat and language an agent session serves, in local memory only: a later session of the
+   * same chat replaces one closed to make room. Never part of the event payload.
+   */
+  readonly chat?: string | undefined;
+  /** Set when a previous server process left the session in this state and this one settled it. */
+  readonly recoveredFrom?: ComputeSessionRecord["status"] | undefined;
 }
 
-/** A start the host refused before any session existed. */
-export interface ComputeSessionRefusal {
-  readonly reason: string;
-  readonly language: string;
-  readonly kind: ComputeSessionKind;
-  readonly actor: "user" | "agent";
-  readonly lifetime: "session" | "fresh";
+/** A start refused before any session existed. */
+export interface ComputeSessionRefusal extends ComputeSessionDimensions {
+  readonly failure: ComputeStartFailure;
+  /** The caller asks again when there is room, so this refusal is not the start's outcome. */
+  readonly waiting: boolean;
 }
 
-const LOSS_OWNERS: Readonly<Record<ComputeSessionEndReason, FailureAttribution | undefined>> = {
-  stopped: undefined,
-  "idle-timeout": undefined,
-  reclaimed: undefined,
-  "app-quit": undefined,
-  "server-restart": { failureOwner: "scient", failureCategory: "app-restart" },
-  "transport-failed": { failureOwner: "scient", failureCategory: "runtime-connection" },
-  "admission-timeout": { failureOwner: "scient", failureCategory: "admission-timeout" },
-  "persistence-failed": { failureOwner: "scient", failureCategory: "persistence-failed" },
-  "protocol-error": { failureOwner: "scient", failureCategory: "protocol-error" },
-  "missing-capability": { failureOwner: "scient", failureCategory: "missing-capability" },
-  "kernel-exited": { failureOwner: "unknown", failureCategory: "kernel-exited" },
-  "kernel-connection": { failureOwner: "unknown", failureCategory: "kernel-connection" },
-  exited: { failureOwner: "unknown", failureCategory: "runtime-exited" },
-};
+const MAX_SESSIONS = 1_000;
+type SessionState = "waiting" | "starting" | "ready" | "done";
 
 function runtimeArchitecture(label: string | null | undefined) {
   if (label === null || label === undefined) return undefined;
@@ -116,12 +127,33 @@ export const makeComputeSessionAnalytics = Effect.gen(function* () {
     return {
       observe: (_input: ComputeSessionObservation) => Effect.void,
       refused: (_input: ComputeSessionRefusal) => Effect.void,
+      closedForRoom: (_chat: string) => Effect.void,
     };
   const analytics = service.value;
   const availability = yield* ScientAnalyticsAvailability;
-  const sessions = new Map<string, "starting" | "ready" | "done">();
+  const sessions = new Map<string, SessionState>();
+  /** Chats whose session was closed to make room, and how long it had been idle, if known. */
+  const closedChats = new Map<string, number | null>();
 
-  const common = (input: ComputeSessionRefusal | ComputeSessionObservation) => ({
+  /** Forgets finished sessions before open ones, whose end is still to be reported. */
+  const enter = (key: string, state: SessionState) => {
+    if (!sessions.has(key) && sessions.size >= MAX_SESSIONS)
+      for (const [other, otherState] of sessions)
+        if (otherState === "done") {
+          sessions.delete(other);
+          break;
+        }
+    rememberBounded(sessions, key, state, MAX_SESSIONS);
+  };
+
+  const available = () => {
+    if (availability.available) return true;
+    sessions.clear();
+    closedChats.clear();
+    return false;
+  };
+
+  const common = (input: ComputeSessionDimensions, state?: SessionState) => ({
     operationKind: "compute-session",
     trigger: input.actor,
     actor: input.actor,
@@ -129,111 +161,125 @@ export const makeComputeSessionAnalytics = Effect.gen(function* () {
     sessionKind: input.kind,
     lifetime: input.lifetime,
     failureClass: "unknown",
+    ...(state === "waiting" ? { waitedForRoom: true } : {}),
   });
 
-  const ended = (input: ComputeSessionObservation) => {
-    const loss = input.endReason === undefined ? undefined : LOSS_OWNERS[input.endReason];
-    return {
+  const recordEnd = (input: ComputeSessionObservation, endReason: ComputeSessionEndReason) => {
+    const reclaimed = endReason === "reclaimed";
+    if (reclaimed && input.chat !== undefined)
+      rememberBounded(closedChats, input.chat, input.idleMs ?? null, MAX_SESSIONS);
+    return analytics.record("compute.session.ended", {
+      endReason,
+      durationMs: input.observedAt - input.createdAt,
       language: input.language,
       actor: input.actor,
       sessionKind: input.kind,
       lifetime: input.lifetime,
       ...runtimeDetails(input.runtime),
-      ...(input.executionCount === undefined ? {} : { executionCount: input.executionCount }),
-      ...loss,
-    };
+      ...computeLossAttribution(endReason),
+      ...(reclaimed && input.idleMs !== undefined ? { idleMs: input.idleMs } : {}),
+      ...(input.recoveredFrom === undefined ? {} : { recovered: true }),
+    });
+  };
+
+  const recordFailedStart = (input: ComputeSessionObservation) => {
+    const loss = input.endReason === undefined ? undefined : computeLossAttribution(input.endReason);
+    return analytics.record("scient.operation.failed", {
+      ...common(input),
+      durationMs: input.observedAt - input.createdAt,
+      ...runtimeDetails(input.runtime),
+      ...(input.startFailure ??
+        loss ?? { failureOwner: "unknown" as const, failureCategory: "unknown" as const }),
+    });
+  };
+
+  /** What a session that became ready replaces, if its chat lost the last one to make room. */
+  const replacement = (input: ComputeSessionObservation) => {
+    const idleMs = input.chat === undefined ? undefined : closedChats.get(input.chat);
+    if (input.chat === undefined || idleMs === undefined) return {};
+    closedChats.delete(input.chat);
+    return { replacesReclaimed: true, ...(idleMs === null ? {} : { idleMs }) };
   };
 
   const observe = Effect.fn("ComputeSessionAnalytics.observe")(function* (
     input: ComputeSessionObservation,
   ) {
-    if (!availability.available) {
-      sessions.clear();
-      return;
-    }
+    if (!available()) return;
     const state = sessions.get(input.key);
     if (state === "done") return;
     const terminal =
       input.status === "stopped" || input.status === "lost" || input.status === "failed";
-    const durationMs = input.observedAt - input.createdAt;
-    if (state === undefined) {
+    if (state === undefined || state === "waiting") {
       if (input.status === "starting") {
-        rememberBounded(sessions, input.key, "starting", 1_000);
-        yield* analytics.record("scient.operation.started", common(input));
+        enter(input.key, "starting");
+        yield* analytics.record("scient.operation.started", common(input, state));
         return;
       }
       // Only a loss this process settled for its predecessor is evidence; other restored
       // states were reported, if at all, by the process that saw them.
-      if (input.recovered === true && input.status === "lost") {
-        rememberBounded(sessions, input.key, "done", 1_000);
-        yield* analytics.record("compute.session.ended", {
-          endReason: "server-restart",
-          recovered: true,
-          durationMs,
-          ...ended(input),
-        });
-      }
+      if (input.recoveredFrom === undefined || input.status !== "lost") return;
+      enter(input.key, "done");
+      yield* input.recoveredFrom === "starting"
+        ? recordFailedStart(input)
+        : recordEnd(input, "server-restart");
       return;
     }
     if (state === "starting") {
       if (input.status === "ready") {
-        rememberBounded(sessions, input.key, "ready", 1_000);
+        enter(input.key, "ready");
         yield* analytics.record("scient.operation.completed", {
           ...common(input),
-          durationMs,
+          durationMs: input.observedAt - input.createdAt,
           ...runtimeDetails(input.runtime),
           ...(input.privateKernel === undefined ? {} : { privateKernel: input.privateKernel }),
+          ...replacement(input),
         });
         return;
       }
       if (!terminal) return;
-      rememberBounded(sessions, input.key, "done", 1_000);
-      const managed = input.runtime?.source === "managed";
-      // Stopped while starting is a cancelled start, unless the start itself failed first.
-      if (input.status === "stopped" && input.startFailure === undefined) {
-        yield* analytics.record("scient.operation.cancelled", {
-          ...common(input),
-          durationMs,
-          ...runtimeDetails(input.runtime),
-        });
+      enter(input.key, "done");
+      if (input.status !== "stopped" || input.startFailure !== undefined) {
+        yield* recordFailedStart(input);
         return;
       }
-      const attribution =
-        input.startFailure !== undefined
-          ? computeSessionStartAttribution(input.startFailure, managed)
-          : input.endReason !== undefined && LOSS_OWNERS[input.endReason] !== undefined
-            ? (LOSS_OWNERS[input.endReason] as FailureAttribution)
-            : { failureOwner: "unknown" as const, failureCategory: "unknown" as const };
-      yield* analytics.record("scient.operation.failed", {
+      // Stopped while starting is a cancelled start.
+      yield* analytics.record("scient.operation.cancelled", {
         ...common(input),
-        durationMs,
+        durationMs: input.observedAt - input.createdAt,
         ...runtimeDetails(input.runtime),
-        ...attribution,
       });
       return;
     }
     if (!terminal) return;
-    rememberBounded(sessions, input.key, "done", 1_000);
-    yield* analytics.record("compute.session.ended", {
-      endReason: input.endReason ?? (input.status === "stopped" ? "stopped" : "exited"),
-      durationMs,
-      ...ended(input),
-    });
+    enter(input.key, "done");
+    yield* recordEnd(input, input.endReason ?? (input.status === "stopped" ? "stopped" : "exited"));
   }, Effect.ignoreCause());
 
-  /** A start refused before reservation (the host is full): its start and failure at once. */
+  /** A start refused before reservation: its start and failure at once, unless it still waits. */
   const refused = Effect.fn("ComputeSessionAnalytics.refused")(function* (
     input: ComputeSessionRefusal,
   ) {
-    if (!availability.available) return;
-    yield* analytics.record("scient.operation.started", common(input));
+    if (!available()) return;
+    const state = sessions.get(input.key);
+    if (input.waiting) {
+      if (state === undefined) enter(input.key, "waiting");
+      return;
+    }
+    sessions.delete(input.key);
+    yield* analytics.record("scient.operation.started", common(input, state));
     yield* analytics.record("scient.operation.failed", {
-      ...common(input),
+      ...common(input, state),
       durationMs: 0,
       runtimeSource: "unresolved",
-      ...computeSessionStartAttribution(input.reason, false),
+      ...input.failure,
     });
   }, Effect.ignoreCause());
 
-  return { observe, refused };
+  /** A chat whose latest session a previous server process closed to make room. */
+  const closedForRoom = (chat: string) =>
+    Effect.sync(() => {
+      if (available()) rememberBounded(closedChats, chat, null, MAX_SESSIONS);
+    });
+
+  return { observe, refused, closedForRoom };
 });

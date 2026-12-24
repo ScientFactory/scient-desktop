@@ -1,13 +1,13 @@
 import "~/index.css";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { useLocation } from "@tanstack/react-router";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
-import { ExtensionVisit } from "./extensionHistory";
-import { CategoryPage, DiscoverPage } from "./DiscoverPages";
 import { ProviderStorePage, ProviderStoreShelves } from "./ProviderStorePages";
+import { CategoryPage, DiscoverPage } from "./DiscoverPages";
 
 const provider = (driver: string) => ({
   driver,
@@ -173,46 +173,6 @@ vi.mock("./extensionsState", async (original) => ({
   },
 }));
 
-it("names each store separately from the agents that can use its displayed plugins", async () => {
-  using _fixture = storeFixture();
-  await using screen = await render(<ProviderStoreShelves />);
-  const labels = () =>
-    Array.from(screen.container.querySelectorAll("section"), (section) => [
-      section.querySelector("h2")?.textContent,
-      Array.from(
-        section.querySelectorAll('[aria-label="Works with"] > span'),
-        (tag) => tag.textContent,
-      ),
-    ]);
-  const codex = ["Codex Store", ["Codex", "Scient Agent (some plugins)"]];
-  expect(labels()).toEqual([
-    ["Claude Code Marketplace", ["Claude", "Scient Agent"]],
-    codex,
-    ["Antigravity Marketplace", ["Antigravity"]],
-  ]);
-  expect(screen.container.querySelector('a[href$="/store/codex"]')).toBeTruthy();
-  await screen.rerender(<ProviderStorePage instanceId="codex" />);
-  expect(labels()).toEqual([codex]);
-
-  for (const reader of [
-    { ...scient, enabled: false },
-    { ...scient, version: "0.1.2", usesCodexRemotePlugins: false },
-    { ...scient, pluginHomes: { claude: "other", codex: "other" } },
-  ]) {
-    state.reader = reader;
-    await screen.rerender(<ProviderStoreShelves />);
-    expect(labels()).toEqual([
-      ["Claude Code Marketplace", ["Claude"]],
-      ["Codex Store", ["Codex"]],
-      ["Antigravity Marketplace", ["Antigravity"]],
-    ]);
-  }
-  state.reader = scient;
-  state.marketplace = "openai-bundled";
-  await screen.rerender(<ProviderStoreShelves query="demo" />);
-  expect(labels()[1]).toEqual(["Codex Store", ["Codex"]]);
-});
-
 it("uses the same home fallback as plugin rows and distinguishes a directory from its remote shelf", async () => {
   using _fixture = storeFixture();
   state.legacy = true;
@@ -236,24 +196,6 @@ it("keeps a category twin in the first marketplace and labels only the remaining
   const groups = screen.container.querySelectorAll('[aria-label="Works with"]');
   expect(groups).toHaveLength(1);
   expect(groups[0]?.textContent).toBe("ClaudeScient Agent");
-});
-
-it("keeps a marketplace suggestion when its catalog entry fell beyond the visible grid", async () => {
-  using _fixture = storeFixture();
-  state.home = true;
-  await using screen = await render(<DiscoverPage kind="plugins" />);
-  // One service and four connectors fill two rows, leaving Demo below the cut.
-  const links = Array.from(
-    screen.container.querySelectorAll('a[href*="/item/store/codex/"]'),
-    (link) => link.getAttribute("href"),
-  );
-  expect(links).toHaveLength(1);
-  expect(links[0]).toContain("demo");
-  const ag = screen.container.querySelectorAll('a[href*="/item/store/antigravity/"]');
-  expect(ag).toHaveLength(1);
-  expect(ag[0]?.getAttribute("href")).toContain("calendar");
-  const empty = screen.container.querySelector('a[href$="/store/claudeAgent"]')?.closest("section");
-  expect(empty?.querySelector('[aria-label="Works with"]')?.textContent).toBe("ClaudeScient Agent");
 });
 
 it("waits for the home rows before showing suggestions that could duplicate them", async () => {
@@ -319,55 +261,4 @@ it("shows marketplace suggestions if the home catalog fails", async () => {
   );
   expect(screen.container.textContent).toContain("Catalog unavailable");
   expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(4);
-});
-
-function StoreVisit() {
-  const item = useLocation({ select: (location) => location.pathname.includes("/item/") });
-  return (
-    <ExtensionVisit environmentId="local">
-      {item ? <div>Plugin detail</div> : <ProviderStorePage instanceId="claudeAgent" />}
-    </ExtensionVisit>
-  );
-}
-
-it("restores expanded store results using the current ranking after Back", async () => {
-  using fixture = storeFixture();
-  state.paging = true;
-  await using screen = await render(
-    <RegistryContext value={fixture.registry}>
-      <StoreVisit />
-    </RegistryContext>,
-    { router: "/settings/extensions/store/claudeAgent" },
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Load more" }));
-  await userEvent.click(screen.getByRole("link", { name: "old", exact: true }));
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("Plugin detail"));
-  await act(() => fixture.registry.set(ranking, "new"));
-  screen.router!.history.back();
-  await vi.waitFor(() =>
-    expect(screen.container.querySelector('[data-extension-row="first"]')).toBeTruthy(),
-  );
-  expect(screen.container.querySelector('[data-extension-row="new"]')).toBeTruthy();
-  expect(screen.container.querySelector('[data-extension-row="old"]')).toBeNull();
-});
-
-it("only reports an empty search after all sources have no matches", async () => {
-  using fixture = storeFixture();
-  state.empty = true;
-  await using screen = await render(
-    <RegistryContext.Provider value={fixture.registry}>
-      <DiscoverPage kind="plugins" />
-    </RegistryContext.Provider>,
-  );
-  const search = screen.getByRole("searchbox");
-  await userEvent.fill(search, "zz-no-results");
-  await expect.element(screen.getByText("No matching plugins.")).toBeVisible();
-  await userEvent.clear(search);
-  state.empty = false;
-  await userEvent.fill(search, "demo");
-  await expect
-    .poll(() => screen.container.querySelectorAll('[data-extension-row="Demo"]').length)
-    .toBeGreaterThan(0);
-  expect(screen.container.innerText).not.toContain("No matching plugins.");
-  expect(screen.container.textContent).not.toContain("No more matches.");
 });

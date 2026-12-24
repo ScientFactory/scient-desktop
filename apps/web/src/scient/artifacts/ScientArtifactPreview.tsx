@@ -1,6 +1,7 @@
 "use client";
 
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PictureInPicture2, RefreshCw } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";

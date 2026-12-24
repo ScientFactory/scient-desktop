@@ -1,4 +1,4 @@
-import type { ConnectorId, ConnectorSummary } from "@t3tools/contracts";
+import type { ConnectorId, ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

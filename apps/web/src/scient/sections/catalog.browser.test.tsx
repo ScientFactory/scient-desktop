@@ -1,6 +1,7 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, ThreadSectionId, type ThreadSection } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadSection } from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { RegistryContext } from "@effect/atom-react";
 import { useLayoutEffect } from "react";
 

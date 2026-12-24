@@ -6,10 +6,10 @@
 import {
   AccountPageOffer,
   AccountSetupPage,
-  BrowserProfileId,
   type AccountPageKeepInput,
   type AccountPageKeepResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { openPageSecrets } from "@t3tools/shared/scientPageSeal";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

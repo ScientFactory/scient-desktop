@@ -2,9 +2,8 @@
 import {
   AUTOMATIC_UPDATE_PATH,
   AutomaticUpdateReadiness,
-  COMPUTE_ACTIVE_WORK_PATH,
-  ComputeActiveWork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientKeepAwake";
+import { COMPUTE_ACTIVE_WORK_PATH, ComputeActiveWork } from "@t3tools/contracts/scient-compute";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

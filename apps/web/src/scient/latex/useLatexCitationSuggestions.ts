@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useLocale, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
 

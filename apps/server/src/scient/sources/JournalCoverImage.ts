@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The cover boundary only decodes bounded downloaded bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- The cover boundary only decodes bounded downloaded bytes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSea from "node:sea";
 import * as NodeServices from "@effect/platform-node/NodeServices";

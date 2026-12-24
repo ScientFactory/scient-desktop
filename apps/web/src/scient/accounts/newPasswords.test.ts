@@ -1,13 +1,12 @@
-import {
-  AccountId,
-  EnvironmentId,
-  type AccountSummary,
-  type DesktopCapturedSignIn,
-  type DesktopLoginForm,
-  type DesktopSignInPage,
-  type DesktopSubmitAnswer,
-} from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopCapturedSignIn,
+  DesktopLoginForm,
+  DesktopSignInPage,
+  DesktopSubmitAnswer,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -60,7 +59,7 @@ const hooks = vi.hoisted(() => ({
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   const { AsyncResult } = await import("effect/reactivity");
   const Cause = await import("effect/Cause");
-  const { AccountsError } = await import("@t3tools/contracts");
+  const { AccountsError } = await import("@t3tools/contracts/scient/accounts");
   let reserved = 0;
   return {
     ...(await importOriginal<object>()),

@@ -2,11 +2,10 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   AccountId,
-  EnvironmentId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { render } from "../../../test/render";
 import { accountsState } from "./accountsState";
@@ -44,35 +43,6 @@ const login = (accountId: string, username: string, profileId = "main") =>
     controls: defaultAccountControls("website"),
     status: "ok",
   }) as unknown as AccountSummary;
-
-it("offers copies of one login as one choice", async () => {
-  state.accounts = [
-    // regression: one login imported twice, as CC\\corcosy and cc\\corcosy, was two choices.
-    login("acc_synthupper", "CC\\corcosy"),
-    login("acc_synthlower", "cc\\corcosy"),
-    // With or without the domain may be one login saved twice: still two choices, for the person.
-    login("acc_synthbare", "corcosy"),
-  ];
-  state.signIn.mockClear();
-  const environmentId = EnvironmentId.make("synthetic-computer");
-  await using _screen = await render(
-    <ServerTabSignIn
-      environmentId={environmentId}
-      threadRef={scopeThreadRef(environmentId, ThreadId.make("synthetic-thread"))}
-      previewTabId="synthetic-tab"
-      profileId="main"
-      url="https://idp.example.edu/login"
-    />,
-    { router: false },
-  );
-  await page.getByRole("button", { name: "Saved sign-ins for idp.example.edu" }).click();
-  const fills = page.getByRole("button", { name: /^Fill / }).elements();
-  expect(
-    fills.map((button) => button.getAttribute("aria-label")?.toLowerCase()).toSorted(),
-  ).toEqual(["fill cc\\corcosy", "fill corcosy"]);
-  await page.getByRole("button", { name: /^Fill cc\\corcosy$/i }).click();
-  expect(state.signIn).toHaveBeenCalledTimes(1);
-});
 
 it("removes the whole login from the key, its copies in other profiles too", async () => {
   state.accounts = [

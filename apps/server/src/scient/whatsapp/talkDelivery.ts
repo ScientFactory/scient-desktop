@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- streaming SHA-256 of the original export and the private copy sent by wacli.
+// oxlint-disable effecttsgo/node-builtin-import -- streaming SHA-256 of the original export and the private copy sent by wacli.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -9,7 +9,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
-import type { ModelSelection, OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 const encodeSample = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const signature = "✦ *Scient*\n";
@@ -104,7 +105,7 @@ const FOLLOW_UP_ATTEMPT = "15 seconds";
  * The thread's model without its reasoning setting, so the provider uses its own default for
  * short text generation (low where it has one). The conversation keeps its setting.
  */
-export const quickSelection = (selection: ModelSelection): ModelSelection =>
+const quickSelection = (selection: ModelSelection): ModelSelection =>
   selection.options === undefined
     ? selection
     : {

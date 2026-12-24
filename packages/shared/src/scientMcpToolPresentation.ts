@@ -5,6 +5,8 @@ export type ScientMcpToolSummaryAction =
   // SCIENT-FORK:START — Scient Accounts: group account operations in the work log.
   | "scient-accounts"
   // SCIENT-FORK:END
+  | "watch-run"
+  | "unwatch-run"
   | "scient-skills"
   | "scient-sources"
   | "scient-documents"
@@ -28,6 +30,14 @@ function tool(
  * the shared resolver's canonical `t3_` prefix; agents call them `scient_*`.
  */
 export const SCIENT_MCP_TOOLS = {
+  // SCIENT-FORK:START
+  watch_workflow_run: tool(["Watch", "Watching", "Watching", "a GitHub Actions run"], "watch-run"),
+  unwatch_workflow_run: tool(
+    ["Stop watching", "Unwatching", "Stopped watching", "a GitHub Actions run"],
+    "unwatch-run",
+  ),
+  // SCIENT-FORK:END
+
   // SCIENT-FORK:START — Scient Accounts: name account tools without exposing values.
   t3_accounts_list: tool(["List", "Listing", "Listed", "accounts"], "scient-accounts"),
   t3_account_sign_in: tool(
@@ -235,6 +245,10 @@ export const SCIENT_MCP_TOOLS = {
   ),
   t3_compute_run: tool(["Run", "Running", "Ran", "code"], "scient-compute"),
   t3_compute_run_file: tool(["Run", "Running", "Ran", "a project file"], "scient-compute"),
+  t3_compute_save: tool(
+    ["Save", "Saving", "Saved", "Compute work as a project file"],
+    "scient-compute",
+  ),
   t3_notebook_read: tool(["Read", "Reading", "Read", "a notebook"], "scient-compute"),
   t3_notebook_edit: tool(["Edit", "Editing", "Edited", "a notebook"], "scient-compute"),
   t3_notebook_run: tool(["Run", "Running", "Ran", "notebook cells"], "scient-compute"),

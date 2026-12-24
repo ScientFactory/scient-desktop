@@ -1,10 +1,10 @@
-// @effect-diagnostics globalTimers:off globalDate:off -- A browser process outlives any one Effect.
-// @effect-diagnostics nodeBuiltinImport:off -- It owns a browser process with two extra pipes.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- A browser process outlives any one Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- It owns a browser process with two extra pipes.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import {
   holdsSignIn,
   jarUnits,

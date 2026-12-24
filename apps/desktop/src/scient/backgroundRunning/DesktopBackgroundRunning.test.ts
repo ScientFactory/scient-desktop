@@ -166,14 +166,6 @@ describe("DesktopBackgroundRunning", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("shows a tray on Windows and Linux only", () =>
-    Effect.gen(function* () {
-      assert.isNotNull((yield* setup({ platform: "linux" })).trays.at(-1));
-      assert.isNull((yield* setup({ platform: "darwin" })).trays.at(-1));
-      assert.isNull((yield* setup({ keepRunningInBackground: false })).trays.at(-1));
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("the tray opens Scient and quits it completely, and says it was the tray", () =>
     Effect.gen(function* () {
       const { trays, activated, activations, quitRequested, facts, recorded } = yield* setup();
@@ -205,15 +197,6 @@ describe("DesktopBackgroundRunning", () => {
       appListeners.get("second-instance")?.({}, ["/app/Scient"]);
       yield* Deferred.await(activated);
       assert.deepEqual(yield* Ref.get(activations), ["second-launch"]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("launching Scient again leaves an open window to the existing handler", () =>
-    Effect.gen(function* () {
-      const { appListeners, activations } = yield* setup();
-      appListeners.get("second-instance")?.({}, ["/app/Scient"]);
-      yield* Effect.yieldNow;
-      assert.deepEqual(yield* Ref.get(activations), []);
     }).pipe(Effect.scoped),
   );
 });

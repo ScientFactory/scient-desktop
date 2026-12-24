@@ -68,8 +68,10 @@ authenticated.
   web. Shared packages are consumed and bundled transitively rather than built separately.
 - `vp run build:desktop`: Builds the desktop pipeline (desktop plus server).
 - `vp run start`: Runs the production server (serves the built web app as static files).
-- `vp check`: Vite+ format, lint, and type checks. This repo sets `typeCheck: false` in its lint
-  options, so workspace type checking runs separately.
+- `vp run check`: format and lint, with the Effect rules, through `effect-tsgo vp check`, the
+  Effect build of Oxlint. Stock `vp lint` and `vp check` reject the config's `effecttsgo` plugin.
+  This repo sets `typeCheck: false` in its lint options, so workspace type checking runs separately.
+  `vp run lint` runs the lint half alone.
 - `vp run typecheck`: Strict TypeScript checks for all packages.
 - `vp run test`: Runs workspace tests.
 - During iteration, use `vp test run <files>` for focused tests and `vp run check:changed <ref>`

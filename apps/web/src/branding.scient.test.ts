@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  resolveServerBackedAppDisplayName,
-  resolveServerBackedAppStageLabel,
-} from "./branding.logic";
+import { resolveServerBackedAppDisplayName } from "./branding.logic";
 
 const originalWindow = globalThis.window;
 
@@ -42,15 +39,6 @@ describe("branding", () => {
 });
 
 describe("branding logic", () => {
-  it("identifies a Beta server explicitly", () => {
-    expect(
-      resolveServerBackedAppStageLabel({
-        primaryServerVersion: "0.6.23-beta.20261010.1",
-        fallbackStageLabel: "Alpha",
-      }),
-    ).toBe("Beta");
-  });
-
   // regression: 8d61172f8b Cosmetic fix: Sync web title with nightly server branding (#3219)
   it("updates the display name for nightly primary server versions", () => {
     expect(

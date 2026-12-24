@@ -24,23 +24,47 @@ export function layoutStorage() {
 const cache = new Map<string, string>();
 const listeners = new Map<string, Set<() => void>>();
 
+const keepsOwnChoices = () =>
+  typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
+
+function readSaved<T, E>(key: string, initial: T, schema: Schema.Codec<T, E>): string {
+  const desktop = keepsOwnChoices();
+  const saved = desktop ? cache.get(key) : undefined;
+  if (saved !== undefined) return saved;
+  const value = Schema.encodeSync(Schema.fromJsonString(schema))(
+    readLocalStorageValue(key, initial, schema),
+  );
+  if (desktop) cache.set(key, value);
+  return value;
+}
+
+/** This window's choice, as `useWindowPreference` shows it. */
+export function readWindowPreference<T, E>(key: string, initial: T, schema: Schema.Codec<T, E>): T {
+  return Schema.decodeSync(Schema.fromJsonString(schema))(readSaved(key, initial, schema));
+}
+
+/** Changes this window's choice, and every control in it that shows the choice. */
+export function writeWindowPreference<T, E>(
+  key: string,
+  value: T,
+  initial: T,
+  schema: Schema.Codec<T, E>,
+): void {
+  const desktop = keepsOwnChoices();
+  if (desktop) cache.set(key, Schema.encodeSync(Schema.fromJsonString(schema))(value));
+  writeLocalStorageValue(key, value, initial, schema);
+  if (desktop) listeners.get(key)?.forEach((fn) => fn());
+}
+
 /** The last choice seeds a new window. Existing windows only follow their own controls. */
 export function useWindowPreference<T, E>(
   key: string,
   initial: T,
   schema: Schema.Codec<T, E>,
 ): [T, (next: T | ((before: T) => T)) => void] {
-  const desktop =
-    typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
-  const encode = Schema.encodeSync(Schema.fromJsonString(schema));
+  const desktop = keepsOwnChoices();
   const decode = Schema.decodeSync(Schema.fromJsonString(schema));
-  const read = () => {
-    const saved = desktop ? cache.get(key) : undefined;
-    if (saved !== undefined) return saved;
-    const value = encode(readLocalStorageValue(key, initial, schema));
-    if (desktop) cache.set(key, value);
-    return value;
-  };
+  const read = () => readSaved(key, initial, schema);
   const subscribe = (fn: () => void) => {
     if (!desktop) return subscribeLocalStorageKey(key, fn);
     const group = listeners.get(key) ?? new Set();
@@ -57,9 +81,7 @@ export function useWindowPreference<T, E>(
     (next) => {
       const resolved =
         typeof next === "function" ? (next as (before: T) => T)(decode(read())) : next;
-      if (desktop) cache.set(key, encode(resolved));
-      writeLocalStorageValue(key, resolved, initial, schema);
-      if (desktop) listeners.get(key)?.forEach((fn) => fn());
+      writeWindowPreference(key, resolved, initial, schema);
     },
   ];
 }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test exercises local process discovery.
+// oxlint-disable effecttsgo/node-builtin-import -- The test exercises local process discovery.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

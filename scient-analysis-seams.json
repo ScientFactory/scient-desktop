@@ -28,6 +28,7 @@
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/server/src/testUtils/ScientRpcServices.test-support.ts",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/server/scripts/compute-recipes.ts",
     "apps/server/scripts/publish-compute-recipe.ts",
@@ -73,6 +74,10 @@
     "apps/server/src/scient/keepAwake/http.ts",
     "apps/web/src/components/files/FileRenameButton.tsx",
     "apps/web/src/scient/markdownEditor/fileCitationNavigation.ts",
+    "apps/web/src/scient/markdownEditor/host/MarkdownViewSwitchNotice.tsx",
+    "apps/web/src/scient/markdownEditor/host/richViewParticipant.ts",
+    "apps/web/src/scient/markdownEditor/host/sourceViewParticipant.ts",
+    "apps/web/src/scient/markdownEditor/host/viewCatchUp.ts",
     "apps/web/src/scient/markdownEditor/persistence/renameOpenDocument.ts",
     "apps/web/src/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice.tsx",
     "apps/server/scripts/scientServerAssets.ts",
@@ -210,6 +215,11 @@
       "purpose": "Settle pending file saves before a chat link opens its turn in the changes panel."
     },
     {
+      "path": "apps/web/src/lib/revealThreadTerminal.ts",
+      "anchor": "requestActiveSurfaceDeparture(threadRef, null,",
+      "purpose": "Settle pending file saves before a terminal reveal closes the sheet or switches the panel to its terminal."
+    },
+    {
       "path": "apps/web/src/components/ChatView.tsx",
       "anchor": "ScientRightPanelContent",
       "purpose": "Mount Scient artifacts and compute in the inherited right panel; useScientBrowserPresentation consumes fresh browser reveal intents and suppresses only the matching browser surface."
@@ -238,6 +248,11 @@
       "path": "apps/web/src/components/files/FilePreviewPanel.tsx",
       "anchor": "ScientComputeFileSurface",
       "purpose": "Mount additive analysis and compute actions, generic freshness controls, and plain-language file failure copy in the file viewer."
+    },
+    {
+      "path": "apps/web/src/components/files/FilePreviewDialog.tsx",
+      "anchor": "DialogFilePreviewPanel",
+      "purpose": "Open Scient's file panel, with its runnable files, in the inherited file dialog. Its editors keep their own undo history because the side panel can hold the same file."
     },
     {
       "path": "apps/web/src/components/files/fileLineReveal.ts",
@@ -315,8 +330,8 @@
       "purpose": "Add producer-neutral analysis artifact and compute output resource kinds."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientCompute.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientCompute.ts",
       "purpose": "Export additive Scient analysis and compute contracts from the inherited contract package."
     },
     {
@@ -388,6 +403,16 @@
       "path": "vite.config.ts",
       "anchor": "const SCIENT_ENGLISH_ONLY_FILES = [",
       "purpose": "Scient-owned screens, including the static asset image surface, stay outside T3's untranslated-copy lint until they are translated."
+    },
+    {
+      "path": "apps/web/src/routes/__root.tsx",
+      "anchor": "<ComputeQuitGuardReport",
+      "purpose": "Mount the report of running Compute work that the desktop quit guard shows, once for the whole app."
+    },
+    {
+      "path": "apps/server/src/policy/fixtures/current.json",
+      "anchor": "\"scientificComputing\":",
+      "purpose": "Freeze Scient's scientific computing setting in the current managed-policy baseline, so a release cannot drop it without a compatible policy."
     }
   ],
   "scientMounts": [

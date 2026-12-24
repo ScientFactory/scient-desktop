@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a synthetic Messages database.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a synthetic Messages database.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -25,14 +25,6 @@ describe("sign-in codes in messages", () => {
     expect(namedCodeInText(text, service)).toEqual(
       code === undefined ? undefined : { code, shared: false },
     );
-  });
-
-  it("names a service by its sites and account, not by what every site shares", () => {
-    expect(serviceWords({ name: "HUJI library", sites: ["huji.ac.il"] })).toEqual(["huji"]);
-    expect(serviceWords({ name: "Work", sites: ["https://login.github.com"] })).toEqual([
-      "github",
-      "work",
-    ]);
   });
 
   it("reads the text out of an archived message body", () => {

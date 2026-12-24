@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- drives the real merge driver through Git in temporary repositories.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the real merge driver through Git in temporary repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -191,26 +191,17 @@ describe("mergeCatalogs", () => {
 });
 
 describe("formatCatalog", () => {
-  it("writes what vp fmt leaves: short arrays inline, objects and long arrays broken", () => {
+  it("writes what vp fmt leaves: one line for what fits, one entry a line for what does not", () => {
+    const long = "x".repeat(300);
+    const isolated = "\u2068".repeat(20) + "a".repeat(290);
+    const wide = "プ".repeat(150);
     const catalog: Catalog = {
       short: ["Thread on ", ["machine"]],
-      long: [
-        ["organization"],
-        " zarządza aktualizacjami Scient. Można zainstalować tylko stabilne wersje.",
-      ],
-      // 101 characters, but the four bidi isolates take no column: 97.
-      "603418af376eb578": [
-        "גרסה ⁨",
-        ["version"],
-        "⁩. Scient ינסה שוב ברקע. יומנים: ⁨",
-        ["logDir"],
-        "⁩",
-      ],
-      // 64 characters, but wide characters count two columns: 103.
-      wide: [
-        "プレビューを利用できません。名前を確認してから、もう一度お試しください。今すぐ",
-        ["name"],
-      ],
+      long: [["organization"], long],
+      // Over 320 characters, but the bidi isolates take no column.
+      isolated: [isolated, ["name"]],
+      // Under 320 characters, but wide characters count two columns.
+      wide: [wide, ["name"]],
       jsx: { t: "Select", i: 1, d: { b: { other: [{ i: 2, v: "v" }, " tabs"] }, t: "s" } },
       last: "end",
     };
@@ -220,29 +211,14 @@ describe("formatCatalog", () => {
   "short": ["Thread on ", ["machine"]],
   "long": [
     ["organization"],
-    " zarządza aktualizacjami Scient. Można zainstalować tylko stabilne wersje."
+    "${long}"
   ],
-  "603418af376eb578": ["גרסה ⁨", ["version"], "⁩. Scient ינסה שוב ברקע. יומנים: ⁨", ["logDir"], "⁩"],
+  "isolated": ["${isolated}", ["name"]],
   "wide": [
-    "プレビューを利用できません。名前を確認してから、もう一度お試しください。今すぐ",
+    "${wide}",
     ["name"]
   ],
-  "jsx": {
-    "t": "Select",
-    "i": 1,
-    "d": {
-      "b": {
-        "other": [
-          {
-            "i": 2,
-            "v": "v"
-          },
-          " tabs"
-        ]
-      },
-      "t": "s"
-    }
-  },
+  "jsx": { "t": "Select", "i": 1, "d": { "b": { "other": [{ "i": 2, "v": "v" }, " tabs"] }, "t": "s" } },
   "last": "end"
 }
 `,

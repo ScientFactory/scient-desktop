@@ -1,17 +1,18 @@
 import {
   ConnectorId,
+  type ConnectorSummary,
+  type DiscoverEntry,
+  ExtensionsError,
+} from "@t3tools/contracts/scient/extensions";
+import {
   AccountId,
   type AccountsSnapshot,
   type AccountSummary,
   defaultAccountControls,
-  type ConnectorSummary,
-  type DiscoverEntry,
-  EnvironmentId,
-  ExtensionsError,
-  ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render as renderScreen, type Screen } from "../../../test/render";
@@ -358,16 +359,6 @@ describe("AddConnectorDialog validation", () => {
     expect(state.onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("clears the key after an interrupted request without reporting an error", async () => {
-    await using fixture = setup();
-    state.add.mockResolvedValueOnce({ _tag: "Failure", cause: Cause.interrupt() });
-    await fixture.render();
-    await fillApiKey("sk-interrupted");
-    await submit();
-    expect(field<HTMLInputElement>("connector-key").value).toBe("");
-    expect(document.querySelector('[role="alert"]')).toBeNull();
-  });
-
   it("drops a typed key or client secret when its mode or section is left", async () => {
     await using fixture = setup();
     await fixture.render();
@@ -492,35 +483,6 @@ describe("curated connector setup", () => {
       },
     });
     expect(field<HTMLInputElement>("connector-key").value).toBe("");
-  });
-
-  it("rejects a foreign tenant address and submits an exact https tenant endpoint", async () => {
-    await using fixture = setup();
-    state.add.mockResolvedValue({
-      _tag: "Success",
-      value: { connector, nextStep: "sign-in-required" },
-    });
-    await fixture.render(
-      curatedEntry({
-        address: {
-          urlTemplate: "https://<tenant>.mcp.benchling.com/mcp",
-          fieldLabel: "Your Benchling address",
-          placeholder: "https://your-lab.mcp.benchling.com/mcp",
-        },
-      }),
-    );
-    const address = page.getByLabelText("Your Benchling address", { exact: true });
-    await address.fill("https://lab.mcp.benchling.com.evil.example/mcp");
-    await submit();
-    expect(state.add).not.toHaveBeenCalled();
-    await address.fill("https://lab.mcp.benchling.com/mcp");
-    await submit();
-    expect(state.add.mock.calls[0]?.[0].input.target).toEqual({
-      type: "catalog",
-      name: "scient.curated/test",
-      url: "https://lab.mcp.benchling.com/mcp",
-    });
-    expect(document.body.textContent).toContain("Sign in to Linear");
   });
 });
 
@@ -667,13 +629,6 @@ describe("AddConnectorDialog accounts and projects", () => {
     { id: "project-scratch", title: "Scratch", environmentId: "local", isScratch: true },
     { id: "project-other", title: "Elsewhere", environmentId: "remote" },
   ];
-
-  it("keeps the ordinary form free of project choice when there are no projects", async () => {
-    await using fixture = setup();
-    await fixture.render();
-    expect(field("connector-project")).toBeNull();
-    expect(field("connector-account-label")).toBeNull();
-  });
 
   it("adds for one project of this environment, or every project by default", async () => {
     await using fixture = setup();

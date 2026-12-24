@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- this service owns loopback TCP reservations.
 import * as NodeNet from "node:net";
 
 import * as Context from "effect/Context";

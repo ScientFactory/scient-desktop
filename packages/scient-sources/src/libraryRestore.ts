@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A restore copies a backup's files beside the personal library.
-// @effect-diagnostics globalDate:off -- Restores carry interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- A restore copies a backup's files beside the personal library.
+// oxlint-disable effecttsgo/global-date -- Restores carry interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

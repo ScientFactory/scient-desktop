@@ -1,8 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- one read-only lookup in the local analytics worker's SQLite outbox.
+// oxlint-disable effecttsgo/node-builtin-import -- one read-only lookup in the local analytics worker's SQLite outbox.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { FeedbackInstallationId } from "@t3tools/contracts";
+import { FeedbackInstallationId } from "@t3tools/contracts/scient/feedback";
 import * as Schema from "effect/Schema";
 
 const isInstallationId = Schema.is(FeedbackInstallationId);

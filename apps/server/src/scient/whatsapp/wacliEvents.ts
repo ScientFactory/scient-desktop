@@ -2,7 +2,7 @@
  * `wacli --events` lifecycle lines (NDJSON on stderr) and the failure messages wacli reports, read
  * into what Scient shows. See docs/internals/scient-whatsapp.md.
  */
-import type { WhatsAppFailureReason } from "@t3tools/contracts";
+import type { WhatsAppFailureReason } from "@t3tools/contracts/scient/whatsapp";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

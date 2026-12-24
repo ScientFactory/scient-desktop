@@ -1,6 +1,6 @@
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as Stream from "effect/Stream";
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -9,9 +9,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { GitCommandError, ProjectId, SourceControlProviderError } from "@t3tools/contracts";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SourceControlProviderError } from "@t3tools/contracts/sourceControl";
 
 import * as ServerConfig from "../config.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";

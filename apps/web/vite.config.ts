@@ -25,6 +25,7 @@ import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 // SCIENT-FORK:START — balance CI's fixed three web shards using recorded file durations.
+import pureUnitFiles from "./src/testUtils/pureUnitFiles.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — opt-in CI attribution of browser page and socket loss.
@@ -138,6 +139,28 @@ const unitTestProject = {
   },
 } satisfies TestProjectInlineConfiguration;
 
+// SCIENT-FORK:START — short unit files that leave nothing behind share a process, because loading
+// their modules takes far longer than their tests. .github/scripts/shared-test-files.mjs has the rule.
+const isolatedUnitTestProject = {
+  ...unitTestProject,
+  test: { ...unitTestProject.test, exclude: [...unitTestProject.test.exclude, ...pureUnitFiles] },
+} satisfies TestProjectInlineConfiguration;
+const sharedUnitTestProject = {
+  ...unitTestProject,
+  test: {
+    ...unitTestProject.test,
+    name: "unit-pure",
+    include: pureUnitFiles,
+    isolate: false,
+    setupFiles: [
+      ...unitTestProject.test.setupFiles,
+      "../../packages/shared/src/testing/leavesNothingBehind.ts",
+    ],
+    benchmark: { exclude: ["**/*"] },
+  },
+} satisfies TestProjectInlineConfiguration;
+// SCIENT-FORK:END
+
 // Starting the browser project costs several seconds; skip whichever project
 // a run of named test files does not need.
 const namedTestFiles = await cliTestFiles();
@@ -148,8 +171,27 @@ const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.t
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+// Requests under this path never answer, so a test can hold a download open without CDP Fetch
+// interception (Fetch.enable can reply before the test frame's requests pass through it).
+function pendingResponsePlugin(): Plugin {
+  return {
+    name: "t3code:test-pending-response",
+    configureServer(server) {
+      server.middlewares.use("/__test-pending/", () => {});
+    },
+  };
+}
+
 const browserTestProject = {
   extends: true,
+  // SCIENT-FORK:START — browser benchmarks cannot read the CI runner's environment.
+  define: {
+    "process.env.SCIENT_MARKDOWN_PERF_STRICT": JSON.stringify(
+      process.env.SCIENT_MARKDOWN_PERF_STRICT === "1" ? "1" : "0",
+    ),
+  },
+  // SCIENT-FORK:END
+  plugins: [pendingResponsePlugin()],
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
@@ -479,6 +521,20 @@ export default defineConfig(({ command, mode }) => {
           command: "effect-tsgo tsrs --noEmit",
           cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
         },
+        test: {
+          // SCIENT-FORK: Include the shared unit-pure project in the full test run.
+          command: "vp test run --passWithNoTests",
+          cache: {
+            // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+            input: [
+              { auto: true },
+              "!**/node_modules/.vite/**",
+              "!**/node_modules/.vitest-cache/**",
+            ],
+            output: [],
+            untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+          },
+        },
       },
     },
     assetsInclude: ["**/*.wasm"],
@@ -613,6 +669,14 @@ export default defineConfig(({ command, mode }) => {
     },
     resolve: {
       tsconfigPaths: true,
+      // SCIENT-FORK:START — Markdown runs on the page and in a worker. Share the package's
+      // DOM-free default decoder so both parse entities identically, including in dev.
+      alias: {
+        "decode-named-character-reference": NodeURL.fileURLToPath(
+          import.meta.resolve("decode-named-character-reference"),
+        ),
+      },
+      // SCIENT-FORK:END
       dedupe: ["react", "react-dom"],
     },
     // Dev transforms default to esnext, so Safari gets `using` it cannot parse.
@@ -699,7 +763,11 @@ export default defineConfig(({ command, mode }) => {
     worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
     test: {
       projects: [
-        ...(namesUnitTest === false ? [] : [defineProject(unitTestProject)]),
+        // SCIENT-FORK:START — the unit project is split in two.
+        ...(namesUnitTest === false
+          ? []
+          : [defineProject(isolatedUnitTestProject), defineProject(sharedUnitTestProject)]),
+        // SCIENT-FORK:END
         ...(namesBrowserTest === false ? [] : [defineProject(browserTestProject)]),
       ],
       // SCIENT-FORK:START — balance both test projects by recorded duration.

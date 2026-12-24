@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectReadFileError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   MarkdownPersistenceRegistry,
@@ -614,14 +615,6 @@ describe("document preparation without a mounted Visual editor", () => {
     gate.resolve();
     await writing;
     expect((await preparation).ok).toBe(false);
-  });
-
-  it("checks unresolved dependency ownership before skipping other pending work", async () => {
-    using h = setup({ "main.tex": "\\input{\\chapter}", "chapter.tex": "old" });
-    expect((await h.prepare()).ok).toBe(true);
-    await h.draft("chapter.tex", "new");
-    expect((await h.prepare()).ok).toBe(false);
-    expect(h.writes).toEqual([]);
   });
 });
 

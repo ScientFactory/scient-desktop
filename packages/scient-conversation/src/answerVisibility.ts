@@ -2,7 +2,7 @@
  * Use structure/length rather than sentence count: progress notes often contain several short
  * sentences. Scan lines without a Markdown parser because the timeline asks on every derivation.
  */
-export const SUBSTANTIVE_ANSWER_MIN_CHARS = 400;
+const SUBSTANTIVE_ANSWER_MIN_CHARS = 400;
 
 const FENCE = /^ {0,3}(?:`{3,}|~{3,})/;
 const ATX_HEADING = /^ {0,3}#{1,6}[ \t]+\S/;

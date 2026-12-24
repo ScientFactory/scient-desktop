@@ -1,5 +1,5 @@
 import * as Deferred from "effect/Deferred";
-import type { ModelConnectionReadiness } from "@t3tools/contracts";
+import type { ModelConnectionReadiness } from "@t3tools/contracts/customModels";
 import type * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

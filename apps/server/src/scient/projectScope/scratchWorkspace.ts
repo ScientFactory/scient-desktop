@@ -1,8 +1,5 @@
-import {
-  GitManagerError,
-  VcsExecutableUnavailableError,
-  VcsProcessSpawnError,
-} from "@t3tools/contracts";
+import { GitManagerError } from "@t3tools/contracts/git";
+import { VcsExecutableUnavailableError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

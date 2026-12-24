@@ -1,25 +1,29 @@
+import type {
+  DisabledSkills,
+  DisabledSkillsProjectOverride,
+  McpServerConfig,
+  McpServerProjectOverrides,
+  McpServers,
+} from "@t3tools/contracts/agentTools";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type DisabledSkills,
-  type DisabledSkillsProjectOverride,
-  type McpServerConfig,
-  type McpServerProjectOverrides,
-  type McpServers,
-  type ModelSelection,
   PROJECT_FILE_BACKED_SETTINGS,
-  PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectFileBackedSettingKey,
-  type ProjectId,
+  type ResolvedServerSettings,
+  type T3ProjectFile,
+} from "@t3tools/contracts/t3ProjectFile";
+import {
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
-  type ResolvedServerSettings,
   type ServerSettings,
   type ServerSettingsPatch,
-  type T3ProjectFile,
-  type ThreadEnvMode,
   type WorktreeCleanupRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 // SCIENT-FORK:START — project and environment share the shipped writer fallback policy.
@@ -162,11 +166,14 @@ function resolveProjectOverrides(
       continue;
     }
     if (
-      (key === "textGenerationModelSelection" || key === "defaultModelSelection") &&
+      (key === "textGenerationModelSelection" ||
+        key === "sourceControlWriterModelSelection" ||
+        key === "reviewGuideModelSelection" ||
+        key === "defaultModelSelection") &&
       value !== undefined &&
       value !== null &&
       !(
-        key === "textGenerationModelSelection"
+        key === "textGenerationModelSelection" || key === "sourceControlWriterModelSelection"
           ? resolveTextGenerationSelectionEnabled
           : resolveProjectProviderInstanceEnabled
       )(settings, projectId, (value as ModelSelection).instanceId)

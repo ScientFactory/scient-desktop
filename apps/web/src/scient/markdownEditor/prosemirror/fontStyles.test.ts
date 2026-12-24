@@ -7,7 +7,6 @@ import {
   type ScientMarkdownCommand,
 } from "./commands";
 import { scientMarkdownSchema } from "./schema";
-import { selectionMarkValue } from "./selectionMarkValue";
 import { ScientProseMirrorSession } from "./session";
 
 function open(source: string) {
@@ -190,15 +189,6 @@ describe("Markdown font size and family", () => {
     expect(markedText(session, "font_size")).toEqual(["A", "B"]);
   });
 
-  it("reads a span inside bold, a list item and a table cell", () => {
-    const bold = open('**a <span style="font-size:16pt">b</span> c**\n');
-    expect(markedText(bold, "font_size")).toEqual(["b"]);
-    const item = open(`- item <span style="font-family:'Times New Roman'">x</span>\n`);
-    expect(markedText(item, "font_family")).toEqual(["x"]);
-    const table = open('| A |\n| --- |\n| <span style="font-size:8pt">t</span> |\n');
-    expect(markedText(table, "font_size")).toEqual(["t"]);
-  });
-
   it.each([
     '- a <span style="font-size:12pt">x `</span>` y</span>',
     '- a <span style="font-size:12pt">x `<span>` y</span>',
@@ -242,17 +232,6 @@ function type(session: ScientProseMirrorSession, offset: number, text: string) {
 }
 
 describe("Whitespace is not styled content", () => {
-  it("accepts a space typed after a sized word and keeps typing unchanged", () => {
-    const session = open("un bien mot\n");
-    select(session, 3, 7);
-    run(session, "font-size-14");
-    type(session, 7, " ");
-    expect(session.pendingWriteback).toBeNull();
-    expect(session.session.draftSource).toBe('un <span style="font-size:14pt">bien</span>  mot\n');
-    expect(markedText(session, "font_size")).toEqual(["bien"]);
-    expect(markedText(open(session.session.draftSource), "font_size")).toEqual(["bien"]);
-  });
-
   it("accepts italic over two sizes", () => {
     const session = open("aa bb cc\n");
     select(session, 0, 2);
@@ -355,38 +334,6 @@ describe("Whitespace is not styled content", () => {
     select(session, 4, 4);
     run(session, "font-size-14");
     expect(session.state.storedMarks).toBeNull();
-  });
-});
-
-describe("Size and font shown for a selection", () => {
-  it("ignores the spaces between words sized one by one", () => {
-    const session = open("one two three\n");
-    for (const [from, to] of [
-      [0, 3],
-      [4, 7],
-      [8, 13],
-    ] as const) {
-      select(session, from, to);
-      run(session, "font-size-14");
-    }
-    select(session, 0, 13);
-    expect(selectionMarkValue<number>(session.state, "font_size", "size", "number")).toEqual({
-      value: 14,
-      mixed: false,
-    });
-  });
-
-  it("still reports a selection that mixes two sizes", () => {
-    const session = open("one two\n");
-    select(session, 0, 3);
-    run(session, "font-size-14");
-    select(session, 4, 7);
-    run(session, "font-size-20");
-    select(session, 0, 7);
-    expect(selectionMarkValue<number>(session.state, "font_size", "size", "number")).toEqual({
-      value: null,
-      mixed: true,
-    });
   });
 });
 

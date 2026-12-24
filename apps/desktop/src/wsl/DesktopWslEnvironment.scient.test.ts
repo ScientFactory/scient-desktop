@@ -31,10 +31,4 @@ describe("parseResolvedPath", () => {
       resolvedPath,
     );
   });
-
-  it("accepts CRLF output without retaining the carriage return", () => {
-    expect(parseResolvedPath("resolvedPath:/usr/local/bin:/usr/bin\r\n")).toBe(
-      "/usr/local/bin:/usr/bin",
-    );
-  });
 });

@@ -1,93 +1,17 @@
-import { traceIconOverride } from "~/scient/presentation/traceIcons";
-import { type M, mSource, msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import {
-  resolveWorkEntryToolPresentation,
-  toolGroupAction,
-} from "@t3tools/client-runtime/work-log/presentation";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
+import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
-import { type TimelineWorkEntry, type TimelineRow } from "./timelineRowContext";
-import { type WorkEntryIconName } from "./TimelineToolActivityIcon";
+import { type TimelineWorkEntry } from "./timelineRowContext";
 
-export function toolGroupSummaryIconName(
-  kind: Extract<TimelineRow, { kind: "work-toggle" }>["summaryKind"],
-): WorkEntryIconName {
-  switch (kind) {
-    case "pull-request":
-    case "link-pr":
-    case "unlink-pr":
-    case "list-prs":
-    case "watch-pr":
-    case "unwatch-pr":
-      return "pull-request";
-    case "read":
-      return "eye";
-    case "edit":
-      return "square-pen";
-    case "command":
-      return "terminal";
-    case "thread-create":
-      // SCIENT-FORK:START — Scient's mark for a created thread.
-      return "scient";
-    // SCIENT-FORK:END
-    case "browser":
-      return "browser";
-    case "device":
-      return "device";
-    case "search":
-      return "globe";
-    case "file-search":
-    case "code-search":
-      return "search";
-    case "other":
-      return "wrench";
-    case "dynamic-tool":
-      // SCIENT-FORK:START
-      return "wrench";
-    // SCIENT-FORK:END
-    case "reasoning":
-      return "brain";
-    case "agent-tool":
-      return "bot";
-    case "tone-tool":
-      return "zap";
-    case "update":
-    case "mixed":
-      return "hammer";
-  }
-}
-
-export function workToneIcon(tone: TimelineWorkEntry["tone"]): {
-  iconName: WorkEntryIconName;
-  className: string;
-} {
-  if (tone === "error") {
-    return {
-      iconName: "circle-alert",
-      className: "text-foreground/92",
-    };
-  }
-  if (tone === "thinking") {
-    return {
-      iconName: "brain",
-      // SCIENT-FORK:START — trace text and icons sit one step lighter (scient-trace.css).
-      className: "text-trace-icon",
-      // SCIENT-FORK:END
-    };
-  }
-  if (tone === "info") {
-    return {
-      iconName: "check",
-      className: "text-muted-foreground",
-    };
-  }
-  return {
-    iconName: "zap",
-    className: "text-foreground/92",
-  };
+export function workToneIconClassName(tone: TimelineWorkEntry["tone"]): string {
+  // SCIENT-FORK:START — trace text and icons sit one step lighter (scient-trace.css).
+  if (tone === "thinking") return "text-trace-icon";
+  // SCIENT-FORK:END
+  if (tone === "info") return "text-muted-foreground";
+  return "text-foreground/92";
 }
 
 export function workEntryRawCommand(
@@ -162,70 +86,6 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
   return blocks.length > 0 ? blocks.join("\n\n") : null;
 }
 
-export function workEntryIconName(workEntry: TimelineWorkEntry, m: M): WorkEntryIconName {
-  if (workEntry.structuredPayload?.type === "notification") {
-    if (workEntry.structuredPayload.outcome === "failed") return "circle-alert";
-    const source = workEntry.structuredPayload.source;
-    switch (source.kind) {
-      case "subagent":
-      case "delegated_task":
-        return "bot";
-      case "command":
-        return "terminal";
-      case "monitor":
-        return "eye";
-      // SCIENT-FORK:START — Scient's provider-work and truncated-output notifications.
-      case "provider_work":
-      // SCIENT-FORK:END
-      case "background_task":
-        return "zap";
-      // SCIENT-FORK:START
-      case "output_truncated":
-        return "circle-alert";
-      // SCIENT-FORK:END
-      case "system":
-        return "t3-code";
-      default:
-        source satisfies never;
-        return "zap";
-    }
-  }
-  if (workEntry.itemType === "system_notice") {
-    return workEntry.structuredPayload?.type === "system_notice" &&
-      workEntry.structuredPayload.level === "info"
-      ? "zap"
-      : "circle-alert";
-  }
-  // SCIENT-FORK:START — approvals show a shield; questions keep the speech bubble.
-  if (workEntry.itemType === "approval_request") return "shield";
-  if (workEntry.itemType === "user_input_request") return "message-circle";
-  // SCIENT-FORK:END
-  if (workEntry.itemType === "todo_list") return "list-todo";
-  if (workEntry.toolSurface) return workEntry.toolSurface;
-  // SCIENT-FORK:START — an icon from what the action did (scient/presentation/traceIcons.ts).
-  const override = traceIconOverride(workEntry);
-  if (override) return override;
-  // SCIENT-FORK:END
-  if (
-    workEntry.structuredPayload?.type === "dynamic_tool" &&
-    isJavaScriptReplTool(workEntry.structuredPayload.toolName)
-  )
-    return "code";
-  const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, m);
-  if (toolPresentation) return toolPresentation.icon;
-  const action = toolGroupAction(workEntry);
-  if (action !== "other") return toolGroupSummaryIconName(action);
-
-  switch (workEntry.itemType) {
-    case "dynamic_tool":
-      return "wrench";
-    case "subagent":
-      return "bot";
-  }
-
-  return workToneIcon(workEntry.tone).iconName;
-}
-
 // Look past the visible label so long destinations and inline delimiters can close.
 // This is bounded lookahead, not document-wide Markdown parity: a closing delimiter
 // or reference definition beyond this prefix remains unresolved by the parser.
@@ -239,6 +99,12 @@ export function sliceThoughtPreviewSource(text: string): string {
       ? THOUGHT_PREVIEW_SOURCE_MAX_LENGTH - 1
       : THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
   );
+}
+
+/** Reads only what the preview shows, so link targets and text cut from it cannot turn it around. */
+export function thoughtPreviewDirection(source: string): TextDirection | undefined {
+  const shown = source.replace(/(?<=\])\([^()`\n]*\)/g, "").slice(0, THOUGHT_PREVIEW_MAX_LENGTH);
+  return markdownProseDirection(shown, { flatten: true });
 }
 
 const thoughtPreviews = new Map<string, MarkdownExtensions>();

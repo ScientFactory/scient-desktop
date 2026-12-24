@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** All manuscript namespace changes share durable native ownership and original intent receipts. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -19,7 +19,7 @@ import type {
   ProjectFilePublicationAttention,
   ProjectResolveFileMutationInput,
   ProjectResolveFileMutationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -32,6 +32,7 @@ import {
   WorkspaceBinaryFileError,
   WorkspaceFilePathEscapeError,
   WorkspaceFileSystemOperationError,
+  type WorkspaceFileChangedError,
   type WorkspaceFileSystemError,
   type WorkspaceFileSystem,
 } from "../../workspace/WorkspaceFileSystem.ts";
@@ -184,9 +185,10 @@ export interface WorkspaceFileMutationMethods extends WorkspaceRetainedFileMetho
   readonly inspectWriteTarget: (
     input: WorkspaceInspectWriteTargetInput,
   ) => Effect.Effect<WorkspaceWriteTargetInspection, MutationError>;
+  // A save made with T3's `ifRevisions` is refused when the file no longer holds that text.
   readonly writeFile: (
     input: ProjectWriteFileInput,
-  ) => Effect.Effect<ProjectWriteFileResult, MutationError>;
+  ) => Effect.Effect<ProjectWriteFileResult, MutationError | WorkspaceFileChangedError>;
   readonly renameFile: (
     input: ProjectRenameFileInput,
   ) => Effect.Effect<ProjectRenameFileResult, MutationError>;

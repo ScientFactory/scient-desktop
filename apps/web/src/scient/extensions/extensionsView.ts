@@ -1,4 +1,4 @@
-import { matchesExtensionAddressTemplate } from "@t3tools/contracts";
+import { matchesExtensionAddressTemplate } from "@t3tools/contracts/scient/extensions";
 import {
   type ConnectorAddInput,
   type ConnectorProviderSupport,
@@ -9,18 +9,19 @@ import {
   type DiscoverEntry,
   ExtensionCategory,
   isCodexRemoteCatalogPlugin,
-  type McpServerConfig,
-  type McpServerTransport,
   supportsScientClaudePlugins,
   type ExtensionAudience,
   type ExtensionDeliverySkipReason,
-  type ProviderInstanceId,
   type ProviderStoreEntry,
-  type ServerProvider,
-  type ServerProviderMcpServer,
-  type ServerProviderMcpServerStatus,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { McpServerConfig, McpServerTransport } from "@t3tools/contracts/agentTools";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerProvider,
+  ServerProviderMcpServer,
+  ServerProviderMcpServerStatus,
+  ServerProviderPlugin,
+} from "@t3tools/contracts/server";
 import { msg, type Msg } from "gt-react";
 
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- build metadata CLI, not a runtime service.
+// oxlint-disable effecttsgo/node-builtin-import -- build metadata CLI, not a runtime service.
 /** Build/CI metadata only. Never installs packages or writes an installed app profile. */
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

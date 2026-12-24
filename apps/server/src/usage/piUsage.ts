@@ -1,8 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
-import type { PiUsageRow, UsageDay, UsageTokenTotals } from "@t3tools/contracts";
+import type { PiUsageRow, UsageDay, UsageTokenTotals } from "@t3tools/contracts/usage";
 
 import { EMPTY_TOTALS } from "@t3tools/provider-core/server/usage";
 import { listTranscriptFiles } from "./usageTranscriptReader.ts";
@@ -189,7 +189,7 @@ export async function scanPiUsage(input: {
   readonly untilDay: string;
 }): Promise<readonly PiUsageRow[]> {
   const reducer = makePiUsageReducer(input);
-  const { files } = await listTranscriptFiles(input.root, input.sinceMs);
+  const { files } = await listTranscriptFiles([input.root], input.sinceMs);
   for (const file of files) {
     await new Promise<void>((resolve) => {
       const stream = NodeFS.createReadStream(file.path, { encoding: "utf8" });

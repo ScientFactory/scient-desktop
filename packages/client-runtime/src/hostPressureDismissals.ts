@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type HostPressure,
   HostPressureKind,
   hostPressureWarningKinds,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
@@ -128,7 +128,7 @@ export function canHideHostPressureUntilClear(targets: ReadonlyArray<HostPressur
 
 /** 9:00 the next local day, the default "Tomorrow" snooze. */
 function tomorrowMorning(now: number): number {
-  // @effect-diagnostics-next-line globalDate:off -- the device's local calendar, outside any Effect.
+  // oxlint-disable-next-line effecttsgo/global-date -- the device's local calendar, outside any Effect.
   const date = new Date(now);
   // Hour first: advancing a late time can land in a DST gap and roll into the day after.
   date.setHours(9, 0, 0, 0);

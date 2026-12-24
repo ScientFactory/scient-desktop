@@ -1,14 +1,8 @@
-import {
-  NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  type OrchestrationV2ProviderTurn,
-  type ServerProvider,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,6 +12,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 // SCIENT-FORK: Scient reports models through its own labeler; see ScientModelLabels.ts.
 import { reportedModelLabel } from "./ScientModelLabels.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import {
   ProviderTurnAnalytics,
   layer,
@@ -49,7 +44,7 @@ const providers: ReadonlyArray<ServerProvider> = [
   makeServerProvider("codex", ["gpt-6-sol"]),
   makeServerProvider("claudeAgent", ["claude-opus-5-5"]),
 ];
-const label = (_driver: string, model: string) => reportedModelLabel(providers, model);
+const label = (driver: string, model: string) => reportedModelLabel(providers, driver, model);
 
 const at = (ms: number) => DateTime.makeUnsafe(ms);
 const complete = (
@@ -105,21 +100,18 @@ describe("provider usage reporting", () => {
   it.effect(
     "records one request across a continuation, a child, a replay, and a late child",
     () => {
-      const recorded: Array<readonly [string, unknown]> = [];
+      const recorded: Array<readonly [string, Readonly<Record<string, unknown>> | undefined]> = [];
       const layerTest = layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(
               AnalyticsService.AnalyticsService,
-              AnalyticsService.AnalyticsService.of({
-                record: (event, properties) =>
-                  Effect.sync(() => {
-                    recorded.push([event, properties]);
-                    return true;
-                  }),
-                flush: Effect.void,
-                recordOwners: () => Effect.void,
-              }),
+              makeTestAnalytics((event, properties) =>
+                Effect.sync(() => {
+                  recorded.push([event, properties]);
+                  return true;
+                }),
+              ),
             ),
             Layer.effect(
               ProviderRegistry.ProviderRegistry,
@@ -168,8 +160,12 @@ describe("provider usage reporting", () => {
         const requests = recorded.filter(([event]) => event === "provider.request.completed");
         expect(recorded.filter(([event]) => event === "provider.turn.completed")).toHaveLength(5);
         expect(requests).toHaveLength(2);
-        // The whole payload excludes run, turn, and thread ids and prompts.
-        expect(requests[0]?.[1]).toEqual({
+        // SCIENT-FORK:START — Scient's own contract, not T3's tiers, decides what is sent.
+        const { rawModel, ...sent } = requests[0]![1] as Record<string, unknown>;
+        expect(rawModel).toBe("gpt-6-sol");
+        // The rest of the payload: no run, turn, or thread ids, or prompts.
+        expect(sent).toEqual({
+          // SCIENT-FORK:END
           reportVersion: 2,
           provider: "codex",
           requestKind: "user",

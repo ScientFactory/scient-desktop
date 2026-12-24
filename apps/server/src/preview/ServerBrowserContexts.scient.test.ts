@@ -1,6 +1,6 @@
 import * as NodeEvents from "node:events";
 
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { chromium, type BrowserContext, type BrowserType } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -175,6 +175,39 @@ describe("a jar's generation is the one its context opened in (round 6e)", () =>
     expect(pool.contextGeneration("work")).toBe(0);
     await pool.closeProfile("work");
     expect(pool.contextGeneration("work")).toBe(1);
+    await pool.close();
+  });
+});
+
+describe("a headless browser update waits for idle time", () => {
+  it("keeps launching the running executable until every Chrome it started has closed", async () => {
+    const executables = ["/test/chromium-old", "/test/chromium-new"];
+    const executable = vi.fn(async () => executables.shift() ?? "/test/chromium-newest");
+    const first = makeContext();
+    const second = makeContext();
+    const third = makeContext();
+    launches.persistent
+      .mockResolvedValueOnce(first as unknown as BrowserContext)
+      .mockResolvedValueOnce(second as unknown as BrowserContext)
+      .mockResolvedValueOnce(third as unknown as BrowserContext);
+    const pool = new ServerBrowserContexts({ ...options(), executable });
+    const launchedWith = () =>
+      launches.persistent.mock.calls.map(([, requested]) => requested?.executablePath);
+
+    await pool.contextFor("work");
+    // The update finished meanwhile; the task still has a Chrome open, so it keeps that one.
+    await pool.contextFor("home");
+    expect(launchedWith()).toEqual(["/test/chromium-old", "/test/chromium-old"]);
+
+    await first.close();
+    await second.close();
+    // Nothing runs now: the next launch takes the updated browser.
+    await pool.contextFor("work");
+    expect(launchedWith()).toEqual([
+      "/test/chromium-old",
+      "/test/chromium-old",
+      "/test/chromium-new",
+    ]);
     await pool.close();
   });
 });

@@ -1,11 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- revision source is hashed on the server.
+// oxlint-disable effecttsgo/node-builtin-import -- revision source is hashed on the server.
 import * as NodeCrypto from "node:crypto";
 
-import type {
-  ComputeExecutionRecord,
-  ComputeResultRevision,
-  NotebookRevisionSource,
-} from "@t3tools/contracts";
+import type { ComputeExecutionRecord } from "@t3tools/contracts/scient-compute";
+import type { ComputeResultRevision } from "@t3tools/contracts/scientComputeResults";
+import type { NotebookRevisionSource } from "@t3tools/contracts/scientNotebook";
 
 export const NOTEBOOK_DIGEST_VERSION = 1;
 

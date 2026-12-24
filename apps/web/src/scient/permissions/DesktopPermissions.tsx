@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import type { SystemSettingsPane } from "@t3tools/contracts";
+import type { SystemSettingsPane } from "@t3tools/contracts/ipc";
 import { T, useGT } from "gt-react";
 import { ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";

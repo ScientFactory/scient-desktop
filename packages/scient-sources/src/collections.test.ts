@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Collection tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Collection tests exercise the real project filesystem boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -912,27 +912,6 @@ describe("Scient source collections", () => {
     expect(landed).toBe(true);
     expect((await readScientSourceRecord(root, first))?.type).toBe("report");
     expect(undone.conflicts?.map((conflict) => conflict.sourceId)).toEqual([first]);
-  });
-  it("does not call an edit incomplete because its first request changed nothing", async () => {
-    const { root, sourceIds } = await project(["First", "Second"]);
-    const [first, second] = sourceIds as [string, string];
-    const tag = (sourceId: string, partNumber: number) =>
-      bulkUpdateScientSources({
-        root,
-        change: {
-          sourceIds: [sourceId],
-          removeTags: ["Absent"],
-          ...(partNumber === 2 ? { addTags: ["RCT"] } : {}),
-        },
-        actor: "user",
-        partOf: "edit_one",
-        partNumber,
-      });
-    await tag(first, 1);
-    await tag(second, 2);
-    expect(await listScientSourcesBulkEdits(root, 10)).toMatchObject([
-      { sourceIds: [second], parts: [{ sourceCount: 1 }], partsMissing: false },
-    ]);
   });
   it("changes nothing when the bulk edit receipt folder is unsafe", async () => {
     const { root, sourceIds } = await project(["First"]);

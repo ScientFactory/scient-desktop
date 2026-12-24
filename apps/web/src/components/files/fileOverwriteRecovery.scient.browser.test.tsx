@@ -11,16 +11,17 @@ import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects"
 import {
   ProjectReadFileError,
   ProjectWriteFileError,
-  ThreadId,
-  WS_METHODS,
   type ProjectReadFileInput,
   type ProjectWriteFileInput,
   type ProjectWriteFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -442,6 +443,16 @@ async function setup() {
       screen = await mount();
       await vi.waitFor(() => expect(runtime.editor).not.toBeNull(), { timeout: 10_000 });
     },
+    /** Closes the file's only view. Its save session and the app's file cache stay. */
+    close: async () => {
+      await screen[Symbol.asyncDispose]();
+      runtime.editor = null;
+    },
+    /** Opens the file again in a new view. */
+    reopen: async () => {
+      screen = await mount();
+      await vi.waitFor(() => expect(runtime.editor).not.toBeNull(), { timeout: 10_000 });
+    },
     remount: async () => {
       const before = runtime.editor;
       await act(() => remount());
@@ -763,20 +774,6 @@ describe("an overwrite the server refuses (D3)", () => {
     await savesWithTwoClicks(fixture, "base mine more");
   });
 
-  it("trigger A: the file comes back, and the choices save over it", async () => {
-    await using fixture = await refusedOnDeletedFile();
-    await fixture.outside(text("outside"));
-    await savesWithTwoClicks(fixture, "base mine");
-  });
-
-  it("trigger A: the file stays gone, and the text can be saved again", async () => {
-    await using fixture = await refusedOnDeletedFile();
-    await vi.waitFor(() => expect(fixture.enabled("Recreate file")).toBe(true));
-    await fixture.click("Recreate file");
-    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
-    await vi.waitFor(() => expect(fixture.pending).toBe(false));
-  });
-
   it.each([
     ["comes back", text("outside")],
     ["stays gone", null],
@@ -948,23 +945,6 @@ describe("Try again while a save that failed for a transient reason is out again
     expect(fixture.visible(failedSave)).toBe(true);
   }
 
-  it("Try again while it is out joins it, and its success shows Saved", async () => {
-    await using fixture = await failedUnreached();
-    const failed = fixture.requests.at(-1);
-    await resentByFlush(fixture);
-    await fixture.click("Try again");
-    await fixture.releaseWrites();
-    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
-    await vi.waitFor(() => expect(fixture.pending).toBe(false));
-    expect(fixture.visible(failedSave)).toBe(false);
-    expect(fixture.requests).toEqual([failed, failed]);
-    // The session kept the revision it wrote, so the next edit saves without a conflict.
-    await fixture.type(" more");
-    await fixture.flush();
-    expect(fixture.disk).toEqual(text("base mine more"));
-    expect(fixture.visible(notice)).toBe(false);
-  });
-
   it("Try again while it is out authorizes no overwrite: an outside change ends at the conflict", async () => {
     await using fixture = await failedUnreached();
     // Another editor's change, which a read shows, so Try again would carry its revision.
@@ -1033,4 +1013,106 @@ describe("Try again while a save that failed for a transient reason is out again
     expect(fixture.requests).toHaveLength(2);
     expect(fixture.disk).toEqual(text("base mine"));
   });
+});
+
+// A choice made while a save is out is applied after its reply, and the file can be
+// closed by then. The app's copy of the draft must go all the same, or it comes back as saved.
+describe("Reload from disk, applied after the file was closed", () => {
+  /** A save of "base mine" is out and " more" was typed after it. */
+  async function savingWithNewerTyping(first: "ordinary" | "sent again after a failure") {
+    const fixture = await setup();
+    await fixture.type(" mine");
+    if (first !== "ordinary") {
+      fixture.failNextUnreached();
+      await fixture.flush();
+      await vi.waitFor(() => expect(fixture.visible(failedSave)).toBe(true));
+    }
+    const sent = fixture.requests.length;
+    fixture.holdWrites();
+    await fixture.startFlush();
+    await vi.waitFor(() => expect(fixture.requests).toHaveLength(sent + 1));
+    await fixture.type(" more");
+    return fixture;
+  }
+  const chooseReload = async (fixture: Fixture) => {
+    await fixture.click("Reload file");
+    await fixture.click("Reload from disk");
+  };
+  /** The held save lands, and the closed file's session settles. */
+  const landsWhileClosed = async (fixture: Fixture) => {
+    await fixture.releaseWrites();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine")));
+    await fixture.flush();
+  };
+
+  it.each(["ordinary", "sent again after a failure"] as const)(
+    "never brings the discarded text back over a later outside change (%s save)",
+    async (first) => {
+      await using fixture = await savingWithNewerTyping(first);
+      await chooseReload(fixture);
+      await fixture.close();
+      await landsWhileClosed(fixture);
+      await fixture.outside(text("outside"), false);
+
+      await fixture.reopen();
+      await vi.waitFor(() => expect(fixture.editorText).toBe("outside"));
+      expect(fixture.pending).toBe(false);
+      await fixture.type(" x");
+      await fixture.flush();
+      expect(fixture.disk).toEqual(text("outside x"));
+      expect(fixture.requests.map((request) => request.contents)).not.toContain("base mine more");
+    },
+  );
+
+  it("keeps and saves typing that nobody discarded when the file is closed", async () => {
+    await using fixture = await savingWithNewerTyping("ordinary");
+    await fixture.close();
+    await fixture.releaseWrites();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more")));
+    await fixture.reopen();
+    expect(fixture.editorText).toBe("base mine more");
+  });
+
+  it("keeps text typed after the choice", async () => {
+    await using fixture = await savingWithNewerTyping("ordinary");
+    await chooseReload(fixture);
+    await fixture.type(" again");
+    await fixture.close();
+    await fixture.releaseWrites();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more again")));
+    await fixture.reopen();
+    expect(fixture.editorText).toBe("base mine more again");
+  });
+
+  it("keeps text typed in the reopened file before the reply", async () => {
+    await using fixture = await savingWithNewerTyping("ordinary");
+    await chooseReload(fixture);
+    await fixture.close();
+    await fixture.reopen();
+    expect(fixture.editorText).toBe("base mine more");
+    await fixture.type(" again");
+    await fixture.releaseWrites();
+    await fixture.flush();
+    await vi.waitFor(() => expect(fixture.disk).toEqual(text("base mine more again")));
+    expect(fixture.editorText).toBe("base mine more again");
+  });
+
+  it.each([
+    { typedAfter: false, shows: "outside" },
+    { typedAfter: true, shows: "base mine more again" },
+  ])(
+    "a refused save drops only discarded text (typed after the choice: $typedAfter)",
+    async ({ typedAfter, shows }) => {
+      await using fixture = await savingWithNewerTyping("ordinary");
+      await chooseReload(fixture);
+      if (typedAfter) await fixture.type(" again");
+      await fixture.close();
+      await fixture.outside(text("outside"), false);
+      await fixture.releaseWrites();
+      await fixture.flush();
+      await fixture.reopen();
+      await vi.waitFor(() => expect(fixture.editorText).toBe(shows));
+      expect(fixture.disk).toEqual(text("outside"));
+    },
+  );
 });

@@ -1,13 +1,11 @@
 import type { FilePostRender } from "~/scient/fileSurfaces/StaticTextFileSurface";
 import type { EditorSelection } from "@pierre/diffs/edit";
 import type { SelectedLineRange } from "@pierre/diffs/react";
-import type {
-  ComputeExecutionId,
-  ComputeSessionId,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
-import { classifyMatlabSource, isSqliteScript } from "@t3tools/contracts";
+import type { ComputeExecutionId, ComputeSessionId } from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { classifyMatlabSource } from "@t3tools/contracts/scient-compute";
+import { isSqliteScript } from "@t3tools/contracts/scient/computeRunTable";
 import * as Schema from "effect/Schema";
 import { Link } from "@tanstack/react-router";
 import { Columns2, LoaderCircle, Play, Rows2 } from "lucide-react";
@@ -81,7 +79,7 @@ const SEGMENT_BUTTON_CLASS =
 
 interface ScientComputeFileSurfaceProps {
   readonly onCite?: import("../markdownEditor/markdownCitation").MarkdownCiteHandler | undefined;
-  readonly citationReveal?: import("@t3tools/contracts").FileCitation | undefined;
+  readonly citationReveal?: import("@t3tools/contracts/fileCitations").FileCitation | undefined;
   readonly citationBaseline?: string | undefined;
   readonly language: ComputeSourceLanguage;
   readonly environmentId: EnvironmentId;

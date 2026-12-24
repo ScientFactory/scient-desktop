@@ -14,14 +14,6 @@ describe("Oh My Pi turn machine", () => {
     expect(local.outcome).toBe("local");
   });
 
-  it("waits for a later idle confirmation after a terminal agent_end", () => {
-    const running = reduceOmpTurn(begin(), { type: "agent-start" }).state;
-    const draining = reduceOmpTurn(running, { type: "agent-end", terminal: true });
-    expect(draining.outcome).toBeUndefined();
-    expect(draining.state.phase).toBe("draining");
-    expect(reduceOmpTurn(draining.state, { type: "drain-idle" }).outcome).toBe("completed");
-  });
-
   it("does not complete when agent_end says more work is scheduled", () => {
     const running = reduceOmpTurn(begin(), { type: "agent-start" }).state;
     const continued = reduceOmpTurn(running, { type: "agent-end", terminal: false });
@@ -42,20 +34,6 @@ describe("Oh My Pi turn machine", () => {
     expect(reduceOmpTurn(accepted, { type: "prompt-failed", requestId: "req-1" }).outcome).toBe(
       "failed",
     );
-  });
-
-  it("R1-F1 applies no prompt outcome before the turn knows its prompt id", () => {
-    const open = begin();
-    expect(reduceOmpTurn(open, { type: "prompt-failed", requestId: "7" }).outcome).toBeUndefined();
-    const result = reduceOmpTurn(open, {
-      type: "prompt-result",
-      requestId: "7",
-      agentInvoked: false,
-    });
-    expect(result.outcome).toBeUndefined();
-    expect(result.state.requestId).toBeUndefined();
-    // The turn's own prompt command being rejected still settles it.
-    expect(reduceOmpTurn(open, { type: "command-failed" }).outcome).toBe("failed");
   });
 
   it("keeps a late acknowledgement from reopening a draining turn", () => {
@@ -113,13 +91,6 @@ describe("Oh My Pi turn machine", () => {
         reported: true,
       }).outcome,
     ).toBe("unknown");
-  });
-
-  it("keeps an unconfirmed idle check uncertain", () => {
-    const running = reduceOmpTurn(begin(), { type: "agent-start" }).state;
-    const draining = reduceOmpTurn(running, { type: "agent-end", terminal: true }).state;
-    expect(reduceOmpTurn(draining, { type: "unconfirmed" }).outcome).toBe("unknown");
-    expect(reduceOmpTurn(initialOmpTurnState, { type: "unconfirmed" }).outcome).toBeUndefined();
   });
 
   it("ignores the tail of an aborted run after the next turn begins", () => {

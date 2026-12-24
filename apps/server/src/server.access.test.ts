@@ -1,23 +1,21 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import { initializeScientProject } from "@scientfactory/project-init";
 import { importScientSource } from "@scientfactory/scient-sources/store";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "node:crypto";
-import { VcsExecutableUnavailableError, VcsProcessSpawnError } from "@t3tools/contracts";
+import { VcsExecutableUnavailableError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as PlatformError from "effect/PlatformError";
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
+import { CommandId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import {
-  AuthStandardClientScopes,
-  CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
-  MessageId,
-  ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it } from "@effect/vitest";
 import { assertInclude } from "@effect/vitest/utils";
 import * as Deferred from "effect/Deferred";
@@ -27,7 +25,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { HttpBody, HttpClient } from "effect/http";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
 import { vi } from "vite-plus/test";
 import {
   NodeHttpServerTest,

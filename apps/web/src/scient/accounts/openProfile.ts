@@ -1,7 +1,8 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { AccountsSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { pickBrowserProfile, profileRows } from "@t3tools/shared/scientBrowserProfileChoice";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { BrowserDefaults } from "~/browser/browserDefaults";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";

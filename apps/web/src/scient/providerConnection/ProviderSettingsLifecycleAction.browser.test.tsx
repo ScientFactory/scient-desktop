@@ -1,17 +1,16 @@
-import { fakeTimers, render } from "../../../test/render";
+import { render, fakeTimers } from "../../../test/render";
 import "../../index.css";
 import { DRIVER_OPTIONS } from "../../components/settings/providerDriverMeta";
 import { mSource } from "gt-react";
 
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionMethod,
-  type ProviderConnectionOperation,
-  type ProviderRuntimeOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderConnectionMethod,
+  ProviderConnectionOperation,
+  ProviderRuntimeOperation,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useContext, useState } from "react";
 import { OnboardingSignInContext } from "./onboardingSignIn";
 
@@ -91,6 +90,41 @@ import {
   ScientGettingStartedShell,
 } from "../onboarding/ScientGettingStartedView";
 import { ProviderSettingsLifecycleAction } from "./ProviderSettingsLifecycleAction";
+
+function parallelSetup(scient: ServerProvider, claude: ServerProvider) {
+  const providers = [
+    {
+      ...scient,
+      driver: ProviderDriverKind.make("scient"),
+      instanceId: ProviderInstanceId.make("scient"),
+      displayName: "Scient",
+      auth: { status: "unauthenticated", required: false },
+      connection: {
+        ...scient.connection!,
+        methods: [],
+        accounts: scient.installed
+          ? [
+              {
+                id: "chatgpt",
+                name: "ChatGPT",
+                kind: "account",
+                connected: false,
+                canDisconnect: false,
+              },
+            ]
+          : [],
+      },
+    },
+    {
+      ...claude,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      displayName: "Claude",
+      connection: { ...claude.connection!, methods: ["claude_subscription", "claude_console"] },
+    },
+  ] satisfies ServerProvider[];
+  return providerList(providers);
+}
 
 function snapshot(): ServerProvider {
   return {
@@ -432,6 +466,7 @@ it("ignores other installs, failures, and late success after failure", async () 
   await screen.rerender(view(finishedInstall()));
   expect(commands.connect).not.toHaveBeenCalled();
 });
+
 it("continues without another login if installation finds a signed-in account", async () => {
   setup();
   const next = vi.fn(),
@@ -503,6 +538,7 @@ it("only brings the initiating window forward on a matching verified request", a
     vi.unstubAllGlobals();
   }
 });
+
 it("starts Claude subscription login on install and keeps its code card available", async () => {
   setup();
   commands.connect.mockResolvedValue({
@@ -552,23 +588,32 @@ it("starts Claude subscription login on install and keeps its code card availabl
   await expect.element(page.getByRole("dialog")).toBeVisible();
 });
 
-it("opens model account choice after installing Scient Agent with no sign-in methods", async () => {
+const UNUSABLE_MODEL = {
+  slug: "apple/on-device",
+  name: "Apple",
+  isCustom: false,
+  capabilities: null,
+  unavailableReason: "Its context window is too small.",
+};
+it.each([
+  ["no model", [], false],
+  ["only a model that cannot run", [UNUSABLE_MODEL], false],
+  ["a connected account but no usable model", [UNUSABLE_MODEL], true],
+])("opens model setup after installing Scient Agent with %s", async (_case, models, connected) => {
   setup();
   const view = (p: ServerProvider) =>
     runtimeSurface("onboarding", {
       ...p,
-      driver: ProviderDriverKind.make("scient-agent"),
+      driver: ProviderDriverKind.make("scient"),
+      instanceId: ProviderInstanceId.make("scient"),
+      status: "warning",
+      auth: { status: "unknown", required: false },
+      models,
       connection: {
         ...p.connection!,
         methods: [],
         accounts: [
-          {
-            id: "chatgpt",
-            name: "ChatGPT",
-            kind: "account",
-            connected: false,
-            canDisconnect: false,
-          },
+          { id: "chatgpt", name: "ChatGPT", kind: "account", connected, canDisconnect: connected },
         ],
       },
     });
@@ -579,85 +624,6 @@ it("opens model account choice after installing Scient Agent with no sign-in met
   await expect.element(page.getByRole("dialog", { name: "Provider details" })).toBeVisible();
   expect(commands.connect).not.toHaveBeenCalled();
 });
-
-it("keeps Manage beside the action at phone width and permits sign-in with the default browser profile", async () => {
-  setup();
-  commands.connect.mockResolvedValue(finishedInstall());
-  const { innerWidth, innerHeight } = window;
-  vi.stubGlobal("desktopBridge", {
-    providerSignInBrowsers: async () => ({
-      defaultChrome: true,
-      profiles: [
-        { directory: "Default", name: "Personal" },
-        { directory: "Profile 1", name: "Work" },
-      ],
-    }),
-  });
-  try {
-    await page.viewport(390, 800);
-    await using screen = await render(runtimeSurface("onboarding", finishedInstall()), {
-      router: false,
-    });
-    await expect.element(page.getByLabelText("Sign-in browser")).toHaveTextContent("Chrome");
-    const signIn = page.getByRole("button", { name: "Sign in", exact: true });
-    await signIn.click();
-    await expect.poll(() => commands.connect.mock.calls).toEqual([["codex_browser"]]);
-    await screen.rerender(
-      runtimeSurface("onboarding", {
-        ...finishedInstall(),
-        auth: { status: "authenticated", required: true },
-      }),
-    );
-    const status = page.getByText("Connected", { exact: true });
-    await expect.element(status).toBeVisible();
-    const manage = page
-      .getByRole("button", { name: "Manage Codex" })
-      .element()
-      .getBoundingClientRect();
-    const label = status.element().getBoundingClientRect();
-    expect(manage.left).toBeGreaterThanOrEqual(label.right);
-    expect(Math.abs(manage.top + manage.height / 2 - label.top - label.height / 2)).toBeLessThan(2);
-    expect(manage.right).toBeLessThanOrEqual(window.innerWidth);
-  } finally {
-    vi.unstubAllGlobals();
-    await page.viewport(innerWidth, innerHeight);
-  }
-});
-
-function parallelSetup(scient: ServerProvider, claude: ServerProvider) {
-  const providers = [
-    {
-      ...scient,
-      driver: ProviderDriverKind.make("scient"),
-      instanceId: ProviderInstanceId.make("scient"),
-      displayName: "Scient",
-      auth: { status: "unauthenticated", required: false },
-      connection: {
-        ...scient.connection!,
-        methods: [],
-        accounts: scient.installed
-          ? [
-              {
-                id: "chatgpt",
-                name: "ChatGPT",
-                kind: "account",
-                connected: false,
-                canDisconnect: false,
-              },
-            ]
-          : [],
-      },
-    },
-    {
-      ...claude,
-      driver: ProviderDriverKind.make("claudeAgent"),
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      displayName: "Claude",
-      connection: { ...claude.connection!, methods: ["claude_subscription", "claude_console"] },
-    },
-  ] satisfies ServerProvider[];
-  return providerList(providers);
-}
 
 function providerList(providers: ServerProvider[], modelsReady = true) {
   return (

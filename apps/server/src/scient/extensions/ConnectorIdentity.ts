@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Hashes identities so a URL's query never travels with them.
+// oxlint-disable effecttsgo/node-builtin-import -- Hashes identities so a URL's query never travels with them.
 /**
  * Offline identities of MCP connections. Equal identities reach the same endpoint as the same
  * account, so a session needs only one of them. `undefined` means equivalence can't be proven
@@ -6,7 +6,7 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 
 import type { ConnectorRecord } from "./connectors/ConnectorStateStore.ts";
 

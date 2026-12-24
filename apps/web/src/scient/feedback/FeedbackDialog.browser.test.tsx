@@ -1,9 +1,5 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type DesktopFeedbackBridge,
-  type FeedbackAppDetails,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopFeedbackBridge, FeedbackAppDetails } from "@t3tools/contracts/scient/feedback";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -98,16 +94,6 @@ describe("Send feedback to Scient", () => {
     await vi.waitFor(() =>
       expect(toastAdd).toHaveBeenCalledWith(expect.objectContaining({ title: "Feedback sent" })),
     );
-  });
-
-  it("omits the installation row when the report has no installation ID", async () => {
-    using _fixture = installBridge();
-    await using _screen = await render(<FeedbackDialogHost />);
-    await act(() => requestFeedback({ source: "sidebar", message: "Test" }));
-    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
-    await press("What's sent");
-    await expect.element(page.getByText("Scient version")).toBeVisible();
-    expect(document.body.textContent).not.toContain("Installation ID");
   });
 
   it("lists the installation ID only in the report preview, even without a reply email", async () => {

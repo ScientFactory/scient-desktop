@@ -1,11 +1,9 @@
-import type { ServerProviderSlashCommand } from "@t3tools/contracts";
+import type { ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { OmpRpcClient } from "effect-omp-rpc/client";
-
-import type { NativeSessionUpdate } from "../../orchestration-v2/Adapters/NativeSessionAdapterV2.ts";
-import type { OmpSessionRuntime } from "./OmpSessionRuntime.ts";
+import type { OmpRpcError } from "effect-omp-rpc/errors";
 
 /** Scient Agent's plan mode; the agent's own `/plan` is a terminal command. */
 export const OMP_PLAN_SLASH_COMMAND: ServerProviderSlashCommand = {
@@ -51,41 +49,32 @@ export const ompPlanMode = (event: unknown): boolean | undefined =>
 const UNSUPPORTED = /unknown command/iu;
 
 /**
- * Applies a `/plan` command. Returns true when the turn was answered here: plan
- * mode turned off, turned on with nothing to plan yet, or the agent refused.
- * With a task, plan mode is on and the caller sends the task as the prompt.
+ * Applies a `/plan` command and returns what to tell the user: plan mode is off, it is on with
+ * nothing to plan yet, or why it could not change. No answer with a task: plan mode is on and the
+ * caller sends the task as the prompt. `refused` means plan mode certainly did not change.
  */
-export const runOmpPlanTurn = Effect.fn("OmpPlan.turn")(function* (input: {
-  readonly client: Pick<OmpRpcClient, "command">;
-  readonly command: OmpPlanCommand;
-  readonly nativeTurnId: string;
-  readonly runtime: Pick<OmpSessionRuntime, "accepted">;
-  readonly onUpdate: (update: NativeSessionUpdate) => Effect.Effect<void>;
-  readonly notice: (message: string) => Effect.Effect<void>;
-  readonly redact: (text: string) => string;
-}) {
-  const answer = yield* input.client.command({ type: "plan", op: input.command.type }).pipe(
-    Effect.as(
-      input.command.type === "exit"
-        ? "Plan mode is off."
-        : input.command.task === ""
-          ? "Plan mode is on. Describe what to plan; Scient Agent proposes a plan and waits for your approval before it changes anything."
-          : undefined,
-    ),
+export const applyOmpPlanCommand = (
+  client: Pick<OmpRpcClient, "command">,
+  command: OmpPlanCommand,
+  redact: (text: string) => string,
+): Effect.Effect<{ readonly answer: string | undefined; readonly refused: boolean }, OmpRpcError> =>
+  client.command({ type: "plan", op: command.type }).pipe(
+    Effect.as({
+      refused: false,
+      answer:
+        command.type === "exit"
+          ? "Plan mode is off."
+          : command.task === ""
+            ? "Plan mode is on. Describe what to plan; Scient Agent proposes a plan and waits for your approval before it changes anything."
+            : undefined,
+    }),
     Effect.catchTags({
       OmpRpcCommandError: (refusal) =>
-        Effect.succeed(
-          UNSUPPORTED.test(refusal.detail)
+        Effect.succeed({
+          refused: refusal.code !== "timeout",
+          answer: UNSUPPORTED.test(refusal.detail)
             ? "This Scient Agent version cannot plan. Update Scient Agent to use /plan."
-            : input.redact(refusal.detail),
-        ),
+            : redact(refusal.detail),
+        }),
     }),
   );
-  if (answer === undefined) return false;
-  yield* input.onUpdate({ type: "offered", nativeTurnId: input.nativeTurnId });
-  yield* input.onUpdate({ type: "accepted", nativeTurnId: input.nativeTurnId });
-  yield* input.notice(answer);
-  // A command the agent handles itself reports no result; the idle session ends the turn.
-  yield* input.runtime.accepted(input.nativeTurnId, false, "prompt", input.nativeTurnId);
-  return true;
-});

@@ -2,7 +2,7 @@
 // and the person may move to another thread meanwhile; the message goes to the
 // thread the request came from, never into whichever composer is showing.
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useRouter } from "@tanstack/react-router";
 
 import { useComposerDraftStore } from "~/composerDraftStore";

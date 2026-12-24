@@ -11,13 +11,11 @@ import {
   ACCOUNTS_PROTOCOL_8,
   ACCOUNTS_PROTOCOL_9,
   ACCOUNTS_PROTOCOL_10,
+  ACCOUNTS_PROTOCOL_13,
   defaultAccountControls,
   type AccountAccess,
   ACCOUNTS_PROTOCOL_1,
   AccountSaveInput,
-  PROVIDER_DISPLAY_NAMES,
-  DEFAULT_BROWSER_PROFILE_ID,
-  resolveBrowserProfiles,
   type AccountDetails,
   type AccountId,
   type ApiKeyAuth,
@@ -26,9 +24,14 @@ import {
   type AccountsSnapshot,
   type AccountSummary,
   type AccountWriteStore,
-  type EnvironmentId,
   type KeychainCandidatesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveAddressBarInput, resolveSearchUrlTemplate } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -41,7 +44,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { toastManager } from "~/components/ui/toast";
 import { PasswordReveal } from "./PasswordReveal";
 import { wrongAccountField } from "./accountsView";
@@ -80,7 +83,7 @@ import { ExtensionIcon } from "../extensions/ExtensionRow";
 import { passwordFindingLabel } from "@t3tools/shared/scientSignInPage";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { AccountLogo } from "./AccountLogo";
-import { UniversityPicker } from "./University";
+import { UniversityPicker, UniversityProfiles } from "./University";
 import { accountsState } from "./accountsState";
 import {
   CLI_LOGIN_COMMANDS,
@@ -483,29 +486,33 @@ function DetailsFields({
 }
 
 function MoreOptionsFields({
+  snapshot,
   details,
   onChange,
 }: {
   details: AccountDetails;
   onChange: (details: AccountDetails) => void;
+  snapshot: AccountsSnapshot;
 }) {
   const profiles = resolveBrowserProfiles(
     useClientSettings((settings) => settings.browserProfiles),
   );
   const gt = useGT();
+  const university =
+    (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_13 && universityDetails(details);
   return (
     <>
       {details.kind === "website" ? (
         // The profile it signs in is shown: two logins of one site differ by it.
-        <AccountField label={gt`Browser profile`}>
+        <AccountField label={university ? gt`Sign-in profile` : gt`Browser profile`}>
           <NativeSelect
-            value={details.profileId ?? ""}
+            value={details.profileId ?? (university ? DEFAULT_BROWSER_PROFILE_ID : "")}
             onChange={(event) => {
               const { profileId: _, ...rest } = details;
               onChange(event.target.value ? { ...details, profileId: event.target.value } : rest);
             }}
           >
-            <option value="">{gt`New tabs profile`}</option>
+            {!university && <option value="">{gt`New tabs profile`}</option>}
             {profiles
               .filter((profile) => profile.kind !== "incognito")
               .map((profile) => (
@@ -516,6 +523,14 @@ function MoreOptionsFields({
           </NativeSelect>
         </AccountField>
       ) : null}
+      {university && !university.oneSession && (
+        <UniversityProfiles
+          home={university.profileId ?? DEFAULT_BROWSER_PROFILE_ID}
+          records={snapshot.profiles}
+          value={university.universityProfiles ?? []}
+          onChange={(universityProfiles) => onChange({ ...university, universityProfiles })}
+        />
+      )}
       {details.kind === "website" ? (
         <details className="grid gap-3">
           <summary className="cursor-pointer text-sm text-muted-foreground">
@@ -1543,11 +1558,7 @@ export function AccountDialog({
                             ? gt`Imported`
                             : gt`Saved in Scient`,
                           account.secrets.password.changedAt &&
-                            formatRelativeTimeLabel(
-                              account.secrets.password.changedAt,
-                              undefined,
-                              messages,
-                            ),
+                            formatRelativeTimeLabel(account.secrets.password.changedAt, messages),
                           account.secrets.password.refusedAt
                             ? gt`Rejected`
                             : account.secrets.password.verifiedAt
@@ -1600,7 +1611,7 @@ export function AccountDialog({
                               Previous password ·{" "}
                               <Var>
                                 {earlier.savedAt
-                                  ? formatRelativeTimeLabel(earlier.savedAt, undefined, messages)
+                                  ? formatRelativeTimeLabel(earlier.savedAt, messages)
                                   : ""}
                               </Var>
                             </T>
@@ -1673,11 +1684,7 @@ export function AccountDialog({
                         <T>
                           Previous password ·{" "}
                           <Var>
-                            {formatRelativeTimeLabel(
-                              account.secrets.password.previousAt,
-                              undefined,
-                              messages,
-                            )}
+                            {formatRelativeTimeLabel(account.secrets.password.previousAt, messages)}
                           </Var>
                         </T>
                         <PasswordReveal
@@ -1726,7 +1733,7 @@ export function AccountDialog({
                     </p>
                   </>
                 ) : details.kind === "api-key" && details.speechOnly ? null : (
-                  <MoreOptionsFields details={details} onChange={setDetails} />
+                  <MoreOptionsFields snapshot={snapshot} details={details} onChange={setDetails} />
                 )}
                 {secretFields(details).length > 0 &&
                 !(details.kind === "api-key" && details.speechOnly) ? (

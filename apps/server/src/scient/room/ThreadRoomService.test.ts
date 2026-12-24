@@ -1,15 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type RoomStreamEvent,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -36,6 +30,7 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../../orchestration-v2/ResourceCleanupService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
+import { docxFixture, docxParagraph } from "../../../testkit/docxFixture.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
@@ -43,6 +38,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import { disabledAnalyticsService } from "../../telemetry/ScientAnalytics.ts";
 import * as ThreadRoomService from "./ThreadRoomService.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -84,6 +80,7 @@ const layerConnect = Layer.mock(CloudManagedEndpointRuntime)({
   inspectConnector: Effect.map(Ref.get(hostname), (value) => ({
     pid: 1,
     readyConnections: 1,
+    connectedOrConfiguredAt: Effect.succeed(0),
     hostname: value,
     origin: null,
     protocol: "http2",
@@ -129,13 +126,13 @@ const layerAnalytics = Layer.effectContext(
       Context.add(
         AnalyticsService.AnalyticsService,
         AnalyticsService.AnalyticsService.of({
+          ...makeTestAnalytics(),
           ...disabledAnalyticsService,
           record: (event, properties) =>
             Ref.update(recorded, (events) => [...events, { event, ...properties }]).pipe(
               Effect.as(true),
             ),
           flush: Effect.void,
-          recordOwners: () => Effect.void,
         }),
       ),
     );
@@ -304,16 +301,22 @@ it.effect("keeps guest documents and extracted text only for accepted posts", ()
     });
     const fileSystem = yield* FileSystem.FileSystem;
     const upload = `${yield* fileSystem.makeTempDirectoryScoped()}/0`;
-    yield* fileSystem.writeFile(upload, new TextEncoder().encode(String.raw`{\rtf1 Available}`));
-    const notes = { name: "notes.rtf", contentType: "application/rtf", path: upload };
+    yield* fileSystem.writeFile(upload, docxFixture(docxParagraph("Available")));
+    const notes = {
+      name: "notes.docx",
+      contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      path: upload,
+    };
     yield* rooms.post(token, { text: "My notes", to: "people" }, [notes]);
     const { attachmentsDir } = yield* ServerConfig.ServerConfig;
     const uploaded = (yield* fileSystem.readDirectory(attachmentsDir, { recursive: true })).filter(
-      (entry) => entry.endsWith(".rtf"),
+      (entry) => entry.endsWith(".docx"),
     );
     assert.lengthOf(uploaded, 1);
     assert.equal(
-      yield* fileSystem.readFileString(extractedTextPath(`${attachmentsDir}/${uploaded[0]}`)),
+      (yield* fileSystem.readFileString(
+        extractedTextPath(`${attachmentsDir}/${uploaded[0]}`),
+      )).trim(),
       "Available",
     );
 

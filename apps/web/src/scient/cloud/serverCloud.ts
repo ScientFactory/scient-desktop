@@ -8,11 +8,11 @@ import {
   takeOverEnvironmentScientCloudThread,
 } from "@t3tools/client-runtime/state/scient-cloud";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientCloudShareBuildRequest,
   ScientCloudTakeOverRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientCloud";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";

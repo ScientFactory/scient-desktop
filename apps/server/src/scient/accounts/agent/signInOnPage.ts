@@ -1,9 +1,7 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type EnvironmentId,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

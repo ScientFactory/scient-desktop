@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Annotation material identity is the sha256 of a project PDF read through the Sources PDF boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Annotation material identity is the sha256 of a project PDF read through the Sources PDF boundary.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -30,7 +30,7 @@ import {
   type ScientAnnotationsSourceResult,
   type ScientPdfAnnotation,
   type ScientPdfTextAnchor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

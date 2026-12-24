@@ -1,4 +1,7 @@
-import { DesktopPodcastNarrator, type PhononPodcastVoice } from "@t3tools/contracts";
+import {
+  DesktopPodcastNarrator,
+  type PhononPodcastVoice,
+} from "@t3tools/contracts/scient/chatGptDictation";
 import { KOKORO_WEIGHTS } from "@t3tools/shared/kokoroAssets";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { useGT } from "gt-react";

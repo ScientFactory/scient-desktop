@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- In-memory indexes of the store's folders, rebuilt from their files.
-// @effect-diagnostics globalDate:off -- File timestamps are compared with the wall clock.
+// oxlint-disable effecttsgo/node-builtin-import -- In-memory indexes of the store's folders, rebuilt from their files.
+// oxlint-disable effecttsgo/global-date -- File timestamps are compared with the wall clock.
 import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

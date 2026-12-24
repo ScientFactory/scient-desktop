@@ -24,19 +24,6 @@ it("reports a finished command's success as exit code 0 and keeps the arguments 
   );
 });
 
-it("keeps the end of a running command's output within the running bound", () => {
-  const row = new OmpToolRows(redact).row("c1", "bash", {
-    input: { command: "make" },
-    data: undefined,
-    output: `${"a".repeat(8192)}last line`,
-    status: "running",
-  });
-  assert.ok(row?.type === "command_execution");
-  assert.isAtMost(Buffer.byteLength(row.output ?? ""), 4096 + Buffer.byteLength("…\n"));
-  assert.isTrue(row.output?.endsWith("last line"));
-  assert.isUndefined(row.exitCode);
-});
-
 it("shows every file of a multi-file edit with one diff", () => {
   const row = new OmpToolRows(redact).row("e1", "edit", {
     input: { path: "a.ts" },

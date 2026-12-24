@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This adapter reads an environment-local staged PDF.
-// @effect-diagnostics globalDate:off -- Staged project metadata uses an interoperable ISO timestamp.
+// oxlint-disable effecttsgo/node-builtin-import -- This adapter reads an environment-local staged PDF.
+// oxlint-disable effecttsgo/global-date -- Staged project metadata uses an interoperable ISO timestamp.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

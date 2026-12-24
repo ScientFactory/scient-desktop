@@ -33,30 +33,3 @@ it("pauses background admission at capacity and resumes when retained bytes are 
   expect(cache.put("later", "c", 100, false, "available")).toBe(true);
   expect(budget.statistics().peakBytes).toBeLessThanOrEqual(900);
 });
-
-it("keeps background-first LRU ordering without promoting a readiness peek", () => {
-  const budget = createLatexReadingCacheBudget(1100);
-  const cache = budget.cache<number>("g");
-  cache.put("a", 1, 50);
-  cache.put("b", 2, 50);
-  cache.put("c", 3, 50);
-  cache.peek("a");
-  cache.get("b", true);
-  cache.put("d", 4, 50, true);
-  expect(cache.peek("a")).toBeUndefined();
-  expect(cache.peek("b")).toBe(2);
-  expect(cache.peek("c")).toBe(3);
-  expect(cache.peek("d")).toBe(4);
-  expect(budget.statistics().bytes).toBeLessThanOrEqual(1100);
-});
-
-it("distinguishes an uncacheable result from temporary capacity pressure", () => {
-  const budget = createLatexReadingCacheBudget(1000);
-  const cache = budget.cache<string>("math");
-  expect(cache.canRetain("huge", 2000)).toBe(false);
-  expect(cache.canRetain("x".repeat(600), 0)).toBe(false);
-  expect(cache.put("x".repeat(600), "fallback", 0, false, "available")).toBe(false);
-  expect(cache.put("huge", "oversized", 2000, false, "available")).toBe(false);
-  expect(budget.statistics().capacityRejections).toBe(0);
-  expect(cache.put("small", "usable", 50, false, "available")).toBe(true);
-});

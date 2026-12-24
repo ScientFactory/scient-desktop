@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- environment inspection needs a stable host cwd.
 import * as NodeOS from "node:os";
 
 import { inspectScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
@@ -30,20 +29,25 @@ import {
   type ComputeStartProjectSessionInput,
   type ComputeSubmitProjectCellsInput,
   type ComputeSubmitProjectExecutionInput,
-  type ComputeTableInput,
   type ComputeRuntimeInventoryInput,
   type ComputeRunHistoryInput,
+  type ComputeSessionOwner,
+  type ComputeSessionRecord,
   type ComputeRunHistoryResult,
-  type AnalysisRunSummary,
   type ComputeVerifyRuntimeInput,
+} from "@t3tools/contracts/scient-compute";
+import type { ComputeTableInput } from "@t3tools/contracts/scientData";
+import type { AnalysisRunSummary } from "@t3tools/contracts/scientAnalysis";
+import {
   resolveScientificComputingLanguageSettings,
   type ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import type * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
-import { COMPUTE_LANGUAGE_CATALOG, type ServerSettingsError } from "@t3tools/contracts";
+import { COMPUTE_LANGUAGE_CATALOG } from "@t3tools/contracts/scient/computeLanguages";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import { analysisRunHistoryCursor } from "../analysis/AnalysisRunIndex.ts";
 import type { AnalysisService } from "../analysis/AnalysisService.ts";
 import type { LocalAnalysisStoreError } from "../analysis/LocalAnalysisStore.ts";
@@ -55,6 +59,9 @@ import {
   type ComputeWorkspaceReceipt,
 } from "./ComputeWorkspaceAdmission.ts";
 import { notebookPathAllowed } from "../notebook/NotebookStore.ts";
+
+const sameSessionOwner = (left: ComputeSessionOwner | undefined, right: ComputeSessionOwner) =>
+  left !== undefined && JSON.stringify(left) === JSON.stringify(right);
 
 interface BoundComputeProject {
   readonly projectId: ComputeProjectId;
@@ -419,12 +426,15 @@ export function makeComputeRpcGateway(input: {
       projectId: project.projectId,
       sessionId: request.sessionId,
       distribution: request.distribution,
+      ...(request.into === undefined ? {} : { into: request.into }),
     });
   });
 
   const startSession = Effect.fn("ComputeRpcGateway.startSession")(function* (
     request: ComputeStartProjectSessionInput &
-      Pick<ComputeStartSessionInput, "notebookRun"> & { readonly publishResults?: false },
+      Pick<ComputeStartSessionInput, "notebookRun" | "requester" | "waitsForRoom"> & {
+        readonly publishResults?: false;
+      },
   ) {
     const project = yield* projectFor("start", request.cwd);
     const { descriptor, preference: hostPreference } = yield* requireLanguage(
@@ -462,6 +472,8 @@ export function makeComputeRpcGateway(input: {
       languageId: request.languageId,
       label: descriptor.displayName,
       ...(request.owner === undefined ? {} : { owner: request.owner }),
+      ...(request.requester === undefined ? {} : { requester: request.requester }),
+      ...(request.waitsForRoom === undefined ? {} : { waitsForRoom: request.waitsForRoom }),
       workingDirectory: project.root,
       configuredExecutable: preference.executable.length === 0 ? null : preference.executable,
       ...(projectChoice === undefined ? {} : { chosenForProject: true }),
@@ -493,6 +505,15 @@ export function makeComputeRpcGateway(input: {
           !TERMINAL_COMPUTE_SESSION_STATUSES.has(session.status) || recent.has(session.sessionId),
       )
       .toReversed();
+  });
+
+  /** Every session this owner has had in the project, oldest first, however many came after. */
+  const ownedSessions = Effect.fn("ComputeRpcGateway.ownedSessions")(function* (
+    request: ComputeProjectInput & { readonly owner: ComputeSessionOwner },
+  ) {
+    const project = yield* projectFor("list", request.cwd);
+    const sessions = yield* input.compute.listSessions({ projectId: project.projectId });
+    return sessions.filter((session) => sameSessionOwner(session.owner, request.owner));
   });
 
   const getSession = Effect.fn("ComputeRpcGateway.getSession")(function* (
@@ -533,6 +554,33 @@ export function makeComputeRpcGateway(input: {
       executionIds: [request.executionId],
     });
     return execution ?? null;
+  });
+
+  /**
+   * The run with this id in any session of the project, however old. A one-run session names its run
+   * before the runtime starts, so `execution` is null while it is starting or if it never ran.
+   */
+  const findRun = Effect.fn("ComputeRpcGateway.findRun")(function* (request: {
+    readonly cwd: string;
+    readonly executionId: ComputeExecutionId;
+  }) {
+    const project = yield* projectFor("list", request.cwd);
+    const sessions = yield* input.compute.listSessions({ projectId: project.projectId });
+    const read = (session: ComputeSessionRecord) =>
+      input.compute
+        .historyExecutions({
+          projectId: project.projectId,
+          sessionId: session.sessionId,
+          executionIds: [request.executionId],
+        })
+        .pipe(Effect.map(([execution]) => execution ?? null));
+    const named = sessions.find((session) => session.runOnceExecutionId === request.executionId);
+    if (named !== undefined) return { session: named, execution: yield* read(named) };
+    for (const session of sessions.toReversed()) {
+      const execution = yield* read(session);
+      if (execution !== null) return { session, execution };
+    }
+    return null;
   });
 
   const runHistory = Effect.fn("ComputeRpcGateway.runHistory")(function* (
@@ -964,6 +1012,8 @@ export function makeComputeRpcGateway(input: {
     listExecutions: inWorkspace("list", listExecutions),
     listAllExecutions: inWorkspace("list", listAllExecutions),
     getExecution: inWorkspace("list", getExecution),
+    findRun: inWorkspace("list", findRun),
+    ownedSessions: inWorkspace("list", ownedSessions),
     runHistory: (
       request: ComputeRunHistoryInput,
       listFileRuns?: AnalysisService["Service"]["listRuns"],

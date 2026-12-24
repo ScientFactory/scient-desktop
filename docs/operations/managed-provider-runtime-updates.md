@@ -119,6 +119,17 @@ pinned identity. Older apps safely lack this new same-date update capability.
 
 ## Automated path
 
+`managed-provider-runtime-updates.yml` also accepts the `scient-agent-release-published`
+repository dispatch from Agent publication. It qualifies only Scient. The payload
+`{tag, sha, repository: "ScientFactory/scient-agent"}` is a notification, not a
+catalog override: discovery still resolves the official stable release, and all native
+qualification and full candidate mirror checks still precede publication. A delayed
+notification cannot publish an older release. Agent needs a token scoped to dispatch to
+this repository; its own `GITHUB_TOKEN` cannot cross repositories. The Agent sender's
+`DESKTOP_QUALIFICATION_TOKEN` must be provisioned separately; adding the receiver does
+not configure that credential. Desktop's existing release app credentials still own
+catalog publication. No runtime activates without its existing local qualification.
+
 `managed-provider-runtime-updates.yml` runs every two hours and may also be
 started manually. It invokes `managed-provider-runtime-update-provider.yml`
 once for each of Codex, Claude, Antigravity, Cursor, Droid,
@@ -227,7 +238,10 @@ keeps the scheduled matrix and manual choices aligned with that list.
 `apps/server/src/scient/providerLifecycle/bundled-managed-runtime-catalog.json` to the
 release the generated branch offered seven days earlier (`--soak-days`), or to an older
 one the branch fell back to since, because a step down is a withdrawal; either must itself
-have been published before that point. The bundle is the rollback floor, so it never moves
+have been published before that point. If the selected release has a valid subset of today's
+approved targets, the snapshot reports which targets are missing and keeps that provider's
+entire bundled entry until a complete release qualifies. Other providers can still advance.
+The bundle is the rollback floor, so it never moves
 back, and a provider it does not carry (Scient Agent) stays unbundled. A feed withdrawal
 cannot reach below a release once an app bundles it: that app keeps offering the bundled
 release for fresh installs, repairs and **Update** from an older install until a newer

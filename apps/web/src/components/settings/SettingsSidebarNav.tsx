@@ -1,5 +1,5 @@
 // SCIENT-FORK:START — Scient Accounts: discover supported Accounts environments.
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { AccountsIcon } from "~/scient/accounts/AccountsIcon";
 import { accountsAvailability, accountsNeedYou } from "~/scient/accounts/accountsState";
@@ -174,7 +174,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
 // SCIENT-FORK:START — Voice settings need the desktop app.
 const settingsNavGroupsWithoutVoice = (hasSecretProvidersEnvironment: boolean) =>
   // SCIENT-FORK: the MCP gateway stays off, so T3's Tools page never joins the sidebar.
-  settingsNavGroups(hasSecretProvidersEnvironment, false).map((group) => ({
+  settingsNavGroups(hasSecretProvidersEnvironment).map((group) => ({
     ...group,
     paths: group.paths.filter((to) => isElectron || to !== "/settings/transcription"),
   }));

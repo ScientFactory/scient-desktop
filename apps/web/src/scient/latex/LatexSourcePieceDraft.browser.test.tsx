@@ -1,5 +1,5 @@
 import { render as _fixtureRender } from "../../../test/render";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Editor } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { useLayoutEffect, useState, type ReactNode } from "react";

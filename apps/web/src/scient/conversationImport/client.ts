@@ -7,10 +7,13 @@ import {
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import type {
   ConversationImportId,
-  EnvironmentId,
   ScientConversationImportConfirmRequest,
-} from "@t3tools/contracts";
-import { SCIC_MEDIA_TYPE, SCIENT_CONVERSATION_IMPORT_UPLOAD_PATH } from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  SCIC_MEDIA_TYPE,
+  SCIENT_CONVERSATION_IMPORT_UPLOAD_PATH,
+} from "@t3tools/contracts/scientConversationImport";
 import { getMessages, msg } from "gt-react";
 
 import { runtime } from "../../lib/runtime";

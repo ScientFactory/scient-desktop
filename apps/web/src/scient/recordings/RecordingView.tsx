@@ -11,7 +11,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useLocale } from "gt-react";
 import {
   ArrowDownIcon,
@@ -30,7 +30,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/u
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { Sheet, SheetPopup, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
-import { languageLabel } from "../../lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { listRecordingNotes, transcriptionCommand } from "../../rpc/transcription";
 import { useClientSettings } from "../../hooks/useSettings";
 import { ScientTooltip } from "../presentation/ScientTooltip";
@@ -432,7 +432,7 @@ export function RecordingView({
               <dd>
                 {current.job.settings.language === "auto"
                   ? gt`Auto-detect`
-                  : languageLabel(current.job.settings.language, locale)}
+                  : speechLanguageLabel(current.job.settings.language, locale)}
               </dd>
               {current.created ? (
                 <>

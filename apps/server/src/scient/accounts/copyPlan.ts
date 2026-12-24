@@ -4,7 +4,7 @@ import type {
   AccountSecretSummary,
   AccountValueSource,
   AccountWriteStore,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 
 export type CopyDestination =
   | AccountValueSource

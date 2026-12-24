@@ -5,15 +5,18 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2Run,
   ContextHandoffId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { hasHistoricalContext } from "./context/historicalItems.ts";
+import type { HandoffHistoryItem } from "../ProjectionStore.ts";
 
 export interface ContextHistoryCandidate {
   readonly sourceOnly: true;
@@ -27,9 +30,11 @@ export interface ContextHistoryCandidate {
   readonly partialSnapshot: boolean;
   readonly forkPosition?: number;
 }
-export type ContextHandoffItem = OrchestrationV2TurnItem | ContextHistoryCandidate;
-export const isContextHistoryItem = (item: ContextHandoffItem) =>
-  "sourceOnly" in item || hasHistoricalContext(item);
+export type ContextHandoffItem = HandoffHistoryItem | ContextHistoryCandidate;
+export const isContextHistoryItem = (
+  item: ContextHandoffItem,
+): item is OrchestrationV2TurnItem | ContextHistoryCandidate =>
+  "sourceOnly" in item || (!("unread" in item) && hasHistoricalContext(item));
 
 export const makeContextHistorySource = (
   id: ContextHandoffId,
@@ -97,8 +102,6 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
     readonly inherited_status: string | null;
     readonly portable: number;
     readonly authority: number;
-    readonly inherited_run: string | null;
-    readonly imported_activity: number;
     readonly answered: number;
     readonly response_mode: string | null;
     readonly fork_position: number | null;
@@ -130,9 +133,6 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
       (NOT inherited AND (json_type(body, '$.runId') NOT IN ('null') OR json_type(body, '$.nodeId') NOT IN ('null')
         OR json_type(body, '$.providerThreadId') NOT IN ('null') OR json_type(body, '$.providerTurnId') NOT IN ('null')
         OR json_type(body, '$.nativeItemRef') NOT IN ('null'))) AS authority,
-      CASE WHEN inherited THEN json_extract(body, '$.runId') ELSE json_extract(body, '$.inheritedFrom.runId') END AS inherited_run,
-      (json_type(body, '$.input.kind') = 'text' AND json_type(body, '$.input.summary') = 'text'
-        AND json_type(body, '$.input.tone') = 'text' AND json_type(body, '$.input.payload') IS NOT NULL) AS imported_activity,
       json_type(body, '$.questionAnswer') = 'object' AS answered, json_extract(body, '$.responseMode') AS response_mode
     FROM shown ORDER BY cohort, ordinal, id
   `;
@@ -146,6 +146,8 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
     "user_message",
     "assistant_message",
     "command_execution",
+    "dynamic_tool",
+    "web_search",
     "error",
     "run_interrupt_result",
     "file_change",
@@ -157,9 +159,6 @@ export const readContextHistoryCandidates = Effect.fn("ContextHistory.readCandid
       (row) =>
         generic.has(row.type) ||
         (row.type === "reasoning" && !row.authority && row.portable === 1) ||
-        (row.type === "dynamic_tool" &&
-          !row.authority &&
-          ((row.portable === 1 && row.imported_activity === 1) || row.inherited_run !== null)) ||
         (row.type === "user_input_request" &&
           row.status === "completed" &&
           row.answered === 1 &&

@@ -1,4 +1,4 @@
-import type { ScientLatexBuildFailureClass } from "@t3tools/contracts";
+import type { ScientLatexBuildFailureClass } from "@t3tools/contracts/scientLatex";
 import type { FailureCategory, FailureOwner } from "@scientfactory/analytics";
 import type { ComputeCaptureReason } from "../scient/compute/ComputeCaptureStatus.ts";
 
@@ -105,7 +105,8 @@ export type ComputeRunFailureFacts =
   | { readonly kind: "runtime-reported"; readonly errorName: string | undefined }
   | { readonly kind: "not-admitted" }
   | { readonly kind: "lost"; readonly reason: ComputeLossReason }
-  | { readonly kind: "runtime-start" };
+  /** The session never became ready; its own failure, when known, is the run's too. */
+  | { readonly kind: "runtime-start"; readonly start?: FailureAttribution | undefined };
 
 /** The fixed starts of the bridge's own fatal reasons (scient_compute_bridge.py `_fail_fatal`). */
 export const COMPUTE_BRIDGE_LOSS_PREFIXES: ReadonlyArray<readonly [string, ComputeLossReason]> = [
@@ -131,6 +132,13 @@ const LOSS_ATTRIBUTION: Readonly<Record<ComputeLossReason, FailureAttribution>> 
   exited: { failureOwner: "unknown", failureCategory: "runtime-exited" },
 };
 
+/** Whose loss a session's end was; undefined when it ended for another reason. */
+export function computeLossAttribution(endReason: string): FailureAttribution | undefined {
+  return Object.hasOwn(LOSS_ATTRIBUTION, endReason)
+    ? LOSS_ATTRIBUTION[endReason as ComputeLossReason]
+    : undefined;
+}
+
 export function computeRunAttribution(
   facts: ComputeRunFailureFacts,
   managedRuntime: boolean,
@@ -143,6 +151,7 @@ export function computeRunAttribution(
     case "not-admitted":
       return { failureOwner: "scient", failureCategory: "dispatch" };
     case "runtime-start":
+      if (facts.start !== undefined) return facts.start;
       return {
         failureOwner: managedRuntime ? "scient" : "environment",
         failureCategory: "runtime-start",
@@ -281,44 +290,6 @@ export function toolFailureAttribution(errorCode: string | undefined): {
   return { failureOwner: owner };
 }
 
-/**
- * Why a compute session did not start, from `ComputeOperationError.reason`. Scient-managed Python
- * is Scient's promise, so a runtime it cannot use or start is Scient's; a person's own runtime that
- * is missing or broken is their environment's. A full host is Scient's limit.
- */
-export function computeSessionStartAttribution(
-  reason: string | undefined,
-  managedRuntime: boolean,
-): FailureAttribution {
-  switch (reason) {
-    case "runtime-missing":
-      return { failureOwner: "environment", failureCategory: "runtime-missing" };
-    case "runtime-unusable":
-      return {
-        failureOwner: managedRuntime ? "scient" : "environment",
-        failureCategory: "runtime-unusable",
-      };
-    case "capability-missing":
-      return {
-        failureOwner: managedRuntime ? "scient" : "environment",
-        failureCategory: "missing-capability",
-      };
-    case "transport-failed":
-      return {
-        failureOwner: managedRuntime ? "scient" : "environment",
-        failureCategory: "runtime-start",
-      };
-    case "capacity-reached":
-      return { failureOwner: "scient", failureCategory: "capacity-reached" };
-    case "persistence-failed":
-      return { failureOwner: "scient", failureCategory: "persistence-failed" };
-    case "workspace-changed":
-      return { failureOwner: "input", failureCategory: "workspace-changed" };
-    default:
-      return { failureOwner: "unknown", failureCategory: "unknown" };
-  }
-}
-
 /** Why adding a package to a session failed, as the install path classified it. */
 export type PackageInstallFailure =
   | "invalid-package-name"
@@ -328,6 +299,7 @@ export type PackageInstallFailure =
   | "installer-unavailable"
   | "package-resolution"
   | "package-conflict"
+  | "destination-refused"
   | "package-download"
   | "filesystem"
   | "network";
@@ -344,17 +316,24 @@ const PACKAGE_INSTALL_OWNERS: Readonly<Record<PackageInstallFailure, FailureOwne
   "package-resolution": "unknown",
   // What the person already installed pins a version the package cannot use.
   "package-conflict": "environment",
+  // The project's own files or folders rule out where the package was asked to go.
+  "destination-refused": "input",
   "package-download": "unknown",
   filesystem: "environment",
   network: "external",
 };
 
+/** Scient-managed Python that changed or cannot list its packages is Scient's, not the person's. */
 export function packageInstallAttribution(
   failure: PackageInstallFailure | undefined,
+  managedRuntime = false,
 ): FailureAttribution {
-  return failure === undefined
-    ? { failureOwner: "unknown", failureCategory: "unknown" }
-    : { failureOwner: PACKAGE_INSTALL_OWNERS[failure], failureCategory: failure };
+  if (failure === undefined) return { failureOwner: "unknown", failureCategory: "unknown" };
+  return {
+    failureOwner:
+      failure === "runtime-changed" && managedRuntime ? "scient" : PACKAGE_INSTALL_OWNERS[failure],
+    failureCategory: failure,
+  };
 }
 
 /** Why a fresh notebook run or sweep did not finish, apart from a cell's own error. */
@@ -366,6 +345,8 @@ export type NotebookRunFailure =
   | "empty-notebook"
   | "cells-incomplete"
   | "output-copy-failed"
+  | "notebook-not-saved"
+  | "no-results"
   | "project-changed"
   | "publication-failed";
 
@@ -379,6 +360,10 @@ const NOTEBOOK_RUN_OWNERS: Readonly<Record<NotebookRunFailure, FailureOwner>> = 
   // The session ended before every cell settled; its own end says why.
   "cells-incomplete": "unknown",
   "output-copy-failed": "scient",
+  // The run finished, but its results could not be written back to the person's notebook file.
+  "notebook-not-saved": "unknown",
+  // A sweep keeps each setting's published results, and the notebook wrote none.
+  "no-results": "code",
   "project-changed": "input",
   "publication-failed": "scient",
 };
@@ -422,16 +407,37 @@ const tagOf = (value: unknown) => {
   return typeof tag === "string" ? tag : undefined;
 };
 
+const failedSetupScripts = new WeakSet<object>();
+
+/** Marks a launch error whose cause is that the project's own setup script ran and failed. */
+export function markSetupScriptFailed<E extends object>(error: E): E {
+  failedSetupScripts.add(error);
+  return error;
+}
+
 export function workspacePreparationAttribution(error: unknown): WorkspacePreparationFacts {
   const operation = tagOf(error) === "ThreadLaunchError" ? fieldOf(error, "operation") : undefined;
   const failureStep = typeof operation === "string" ? operation : undefined;
   const step = failureStep === undefined ? {} : { failureStep };
-  // The project's own setup script failing is the project's code.
+  // The project's own script failing is its code; not getting it to run could be anyone's.
   if (failureStep === "run-setup-script")
-    return { failureOwner: "code", failureCategory: "setup-script", ...step };
+    return {
+      failureOwner: failedSetupScripts.has(error as object) ? "code" : "unknown",
+      failureCategory: "setup-script",
+      ...step,
+    };
   let cause: unknown = failureStep === undefined ? error : fieldOf(error, "cause");
   for (let depth = 0; depth < 6 && cause !== undefined && cause !== null; depth += 1) {
     const tag = tagOf(cause);
+    // Windows refused a symbolic link, and the junction or hard link Scient tried instead failed.
+    if (tag === "ProjectFolderLinkError")
+      return {
+        failureOwner: "environment",
+        failureCategory: "permission",
+        ...step,
+        platformMethod: "symlink",
+        platformReason: "PermissionDenied",
+      };
     if (tag === "PlatformError") {
       const reason = fieldOf(cause, "reason");
       const reasonTag = tagOf(reason);
@@ -446,12 +452,7 @@ export function workspacePreparationAttribution(error: unknown): WorkspacePrepar
           : { platformReason: reasonTag }),
       };
       if (reasonTag === "PermissionDenied")
-        // Windows refuses symbolic links without Developer Mode; relying on one is Scient's choice.
-        return {
-          failureOwner: method === "symlink" ? "scient" : "environment",
-          failureCategory: "permission",
-          ...platform,
-        };
+        return { failureOwner: "environment", failureCategory: "permission", ...platform };
       return { failureOwner: "unknown", failureCategory: "filesystem", ...platform };
     }
     if (tag === "GitCommandError")

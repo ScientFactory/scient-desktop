@@ -1,18 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Verify credential delivery against temporary real files.
+// oxlint-disable effecttsgo/node-builtin-import -- Verify credential delivery against temporary real files.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import {
-  AccountId,
-  AccountsError,
-  BrowserProfileId,
-  EnvironmentId,
-  EventId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type AccountSummary,
-} from "@t3tools/contracts";
+import { AccountId, AccountsError, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import * as Context from "effect/Context";

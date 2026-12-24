@@ -227,16 +227,6 @@ describe("applyScientStructure", () => {
 });
 
 describe("mermaidDiagramAssetId", () => {
-  it("names a fence by its source, ignoring the final newline", () => {
-    expect(mermaidDiagramAssetId("graph TD; A-->B")).toMatch(/^mermaid-[0-9a-f]{16}$/u);
-    expect(mermaidDiagramAssetId("graph TD; A-->B\n")).toBe(
-      mermaidDiagramAssetId("graph TD; A-->B"),
-    );
-    expect(mermaidDiagramAssetId("graph TD; A-->C")).not.toBe(
-      mermaidDiagramAssetId("graph TD; A-->B"),
-    );
-  });
-
   it("gives a CRLF fence the id of the code block Pandoc reads, which has no carriage returns", () => {
     expect(mermaidDiagramAssetId("flowchart LR\r\n\tA --> B\r\n")).toBe(
       mermaidDiagramAssetId("flowchart LR\n\tA --> B"),

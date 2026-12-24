@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** Discard of a kept version an older build left (current and legacy records), killed
  * mid-way: the upgraded file layer, with plain saves, finishes it on its next settled
  * read and saves again. A kept copy that is a folder goes only while empty; a non-empty

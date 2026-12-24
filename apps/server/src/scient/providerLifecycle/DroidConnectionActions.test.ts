@@ -6,7 +6,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
   makeDroidConnectionActionsFromOpen,
-  supportsDroidAcpLogout,
   type DroidAccountAcpSession,
   withDroidSessionShutdown,
 } from "./DroidConnectionActions.ts";
@@ -141,16 +140,4 @@ describe("DroidConnectionActions", () => {
       assert.deepStrictEqual(yield* Ref.get(events), ["stop-sessions", "logout"]);
     }),
   );
-
-  it("recognizes only a concrete ACP logout capability", () => {
-    assert.strictEqual(supportsDroidAcpLogout(initializeResponse({ logout: true })), true);
-    assert.strictEqual(supportsDroidAcpLogout(initializeResponse()), false);
-    assert.strictEqual(
-      supportsDroidAcpLogout({
-        ...initializeResponse(),
-        agentCapabilities: { auth: { logout: null } },
-      }),
-      false,
-    );
-  });
 });

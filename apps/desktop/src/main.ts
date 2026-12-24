@@ -9,7 +9,7 @@ import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Version output must flush before Electron exits, without acquiring the runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Version output must flush before Electron exits, without acquiring the runtime.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -68,6 +68,7 @@ import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
 import * as DesktopClockFormat from "./app/DesktopClockFormat.ts";
+import * as DesktopNetworkCost from "./app/DesktopNetworkCost.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
 import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
@@ -90,6 +91,7 @@ import * as DesktopShellEnvironment from "./shell/DesktopShellEnvironment.ts";
 import * as DesktopSshEnvironment from "./ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "./ssh/DesktopSshPasswordPrompts.ts";
 import * as DesktopState from "./app/DesktopState.ts";
+import * as DesktopLowPowerMode from "./telemetry/DesktopLowPowerMode.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
@@ -238,13 +240,24 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
 );
 
 const layerDesktopWindow = DesktopWindow.layer.pipe(
+  // SCIENT-FORK: the window reports corrected macOS window buttons through this journal.
+  Layer.provide(DesktopUpdateFacts.layer),
   // SCIENT-FORK: the same journal layer as the updater's, so both share one journal.
-  Layer.provideMerge(DesktopTelemetryPublisher.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
+  Layer.provideMerge(
+    DesktopTelemetryPublisher.layer.pipe(
+      Layer.provide(DesktopUpdateFacts.layer),
+      Layer.provide(DesktopLowPowerMode.layer),
+    ),
+  ),
   // SCIENT-FORK:START — startup timing, install timing and background running join that journal,
   // so they follow the same analytics gate.
   Layer.provideMerge(DesktopStartupTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   Layer.provideMerge(DesktopInstallTiming.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
   Layer.provideMerge(DesktopBackgroundFacts.layer.pipe(Layer.provide(DesktopUpdateFacts.layer))),
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the startup splash reads WSL availability; the backend pool shares this
+  // memoized layer, so availability is probed once.
+  Layer.provideMerge(DesktopWslEnvironment.layer),
   // SCIENT-FORK:END
   Layer.provideMerge(layerDesktopShellEnvironment),
   Layer.provideMerge(layerDesktopServerExposure),
@@ -259,10 +272,19 @@ const layerDesktopAppActivation = DesktopAppActivation.layer.pipe(
   Layer.provide(layerDesktopWindow),
 );
 
+const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
+  Layer.provide(
+    Layer.succeed(
+      DesktopWslEnvironment.WslServiceRegistry,
+      DesktopWslEnvironment.makeWslServiceRegistryReader(() => import("koffi")),
+    ),
+  ),
+);
+
 const layerDesktopBackend = DesktopBackendPool.layer.pipe(
   Layer.provideMerge(DesktopAppIdentity.layer),
   Layer.provideMerge(DesktopBackendConfiguration.layer),
-  Layer.provideMerge(DesktopWslEnvironment.layer),
+  Layer.provideMerge(layerDesktopWslEnvironment),
   Layer.provideMerge(DesktopWslServerTree.layer),
   Layer.provideMerge(layerDesktopWindow),
 );
@@ -291,7 +313,14 @@ const layerDesktopApplication = Layer.mergeAll(
   DesktopWebLinks.layer,
   DesktopApplicationMenu.layer,
   DesktopLinuxUrlHandler.layer,
-  DesktopCliCommand.layer,
+  DesktopCliCommand.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        DesktopCliCommand.WindowsUserPathStore,
+        DesktopCliCommand.makeWindowsUserPathStore(() => import("koffi")),
+      ),
+    ),
+  ),
 ).pipe(
   Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),
@@ -300,6 +329,7 @@ const layerDesktopApplication = Layer.mergeAll(
       Layer.provide(DesktopUpdatePolicy.layer),
       // SCIENT-FORK: the same journal layer as the telemetry publisher's.
       Layer.provide(DesktopUpdateFacts.layer),
+      Layer.provide(DesktopNetworkCost.layer),
       // The same layer as the foundation's, so the policy is still read once.
       Layer.provide(DesktopManagedPolicy.layer),
     ),

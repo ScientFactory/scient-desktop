@@ -1,9 +1,9 @@
-import type { ProviderRuntimeSummary } from "@t3tools/contracts";
+import type { ProviderRuntimeSummary } from "@t3tools/contracts/providerLifecycle";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 /**
  * Only managed/manageable runtimes have qualified-catalog freshness. Show last-check failure with
@@ -11,9 +11,9 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
  */
 export function describeProviderRuntimeCatalog(
   runtime: ProviderRuntimeSummary,
-  relativeTime: (iso: string) => string = formatRelativeTimeLabel,
   resolve: MessageResolver,
 ): { readonly text: string; readonly failed: boolean } | null {
+  const relativeTime = (iso: string) => formatRelativeTimeLabel(iso, resolve);
   const { catalog } = runtime;
   const managesRuntime =
     runtime.source === "scient_managed" ||

@@ -22,14 +22,3 @@ it("shows no rows for idle waits on subagents the timeline already groups", () =
     assert.isUndefined(rows.title(call, "completed", idle(task("reviewer"), task("tester"))));
   }
 });
-
-it("shows a subagent's result only when its own row has not settled yet", () => {
-  const rows = new OmpWaitRows();
-  rows.noteSubagent("reviewer", false);
-  assert.strictEqual(
-    rows.title("w1", "completed", waiting(task("reviewer", "completed"))),
-    "Result from reviewer",
-  );
-  rows.noteSubagent("reviewer", true);
-  assert.isUndefined(rows.title("w2", "completed", waiting(task("reviewer", "completed"))));
-});

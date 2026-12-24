@@ -1,5 +1,6 @@
 import { modelKey } from "@scientfactory/analytics";
-import type { ServerProvider, TurnTokenUsage } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 
 import { catalogModelLabel } from "./ProviderDimensions.ts";
 
@@ -10,9 +11,10 @@ import { catalogModelLabel } from "./ProviderDimensions.ts";
  */
 export function reportedModelLabel(
   providers: ReadonlyArray<ServerProvider>,
+  driver: string,
   model: string,
 ): string {
-  return catalogModelLabel(providers, model) ?? modelKey(decodedModelSlug(model));
+  return catalogModelLabel(providers, driver, model) ?? modelKey(decodedModelSlug(model));
 }
 
 // Agent model slugs escape each `provider/model` segment.

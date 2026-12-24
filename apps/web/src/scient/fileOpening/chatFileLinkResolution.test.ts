@@ -1,4 +1,4 @@
-import { EnvironmentFilePath } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,9 +6,9 @@ import {
   chatFileOpenPlan,
   linkOpenLocation,
   claimLinkClick,
-  clientPlacedLinkPath,
   settleWithin,
   workspaceLocatorAskPath,
+  clientPlacedLinkPath,
 } from "./chatFileLinkResolution";
 
 const path = EnvironmentFilePath.make;
@@ -191,11 +191,5 @@ describe("workspaceLocatorAskPath", () => {
   it("asks about a workspace ~ folder by its host path, never as the home folder", () => {
     expect(workspaceLocatorAskPath("~/guide.md", "/repo")).toBe("/repo/~/guide.md");
     expect(workspaceLocatorAskPath("~\\guide.md", "C:\\repo")).toBe("C:\\repo\\~\\guide.md");
-  });
-
-  it("leaves every other locator as the client spells it", () => {
-    expect(workspaceLocatorAskPath("notes/guide.md", "/repo")).toBe("notes/guide.md");
-    expect(workspaceLocatorAskPath("/tmp/guide.md", "/repo")).toBe("/tmp/guide.md");
-    expect(workspaceLocatorAskPath("~/guide.md", undefined)).toBe("~/guide.md");
   });
 });

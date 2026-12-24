@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- hashes identify immutable recipe content.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes identify immutable recipe content.
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";

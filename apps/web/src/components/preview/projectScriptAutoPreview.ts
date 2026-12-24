@@ -1,9 +1,6 @@
-import type {
-  DiscoveredLocalServer,
-  ProjectScript,
-  PreviewSessionSnapshot,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { DiscoveredLocalServer, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";

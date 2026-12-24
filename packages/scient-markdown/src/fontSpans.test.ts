@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { markdownFontSpanOpen, normalizeFontSize, parseMarkdownFontSpanOpen } from "./fontSpans.ts";
+import { markdownFontSpanOpen, parseMarkdownFontSpanOpen } from "./fontSpans.ts";
 
 describe("font span forms", () => {
   it("reads and writes a size in points and a catalogue font", () => {
@@ -28,11 +28,5 @@ describe("font span forms", () => {
       expect(parseMarkdownFontSpanOpen(`<span style="${style}">`), style).toBeNull();
     }
     expect(parseMarkdownFontSpanOpen('<span style="font-size:12pt" onclick="x">')).toBeNull();
-  });
-
-  it("rounds a size to two decimals and refuses values outside 1 to 100", () => {
-    expect(normalizeFontSize(12.600000000000001)).toBe(12.6);
-    expect(normalizeFontSize(0.5)).toBeNull();
-    expect(normalizeFontSize(Number.NaN)).toBeNull();
   });
 });

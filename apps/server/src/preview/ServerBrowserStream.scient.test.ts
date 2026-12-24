@@ -2,16 +2,18 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  AuthOrchestrationReadScope,
-  AuthPreviewOperateScope,
-  AuthSessionId,
-  PreviewTabId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Clock, Context, Effect, Layer, Queue } from "effect";
-import { HttpBody, HttpClient, HttpRouter, HttpServer } from "effect/http";
+import { AuthOrchestrationReadScope, AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import { WebSocket as OriginSocket } from "undici";
 import * as TestClock from "effect/testing/TestClock";
 import { EnvironmentAuth } from "../auth/EnvironmentAuth.ts";

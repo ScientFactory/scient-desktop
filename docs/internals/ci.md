@@ -36,7 +36,7 @@ reports. Nightly runs, manual runs and main pushes without exact queue evidence 
 For every pull request, merge-queue candidate (`merge_group`), and push to `main`, [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs these quality
 gates (a queue candidate or main push may reuse an exact earlier qualification, described below):
 
-- **Check**: `knip:check` rejects unused files/dependencies repository-wide and unused exports in the enabled application/runtime workspaces. `brand:check` verifies Scient product identity on shipped code and `docs/user`; its reviewed exemptions live in `scripts/scient-brand-allowlist.json`, each with a reason, and an entry that no longer exempts anything fails the check. `vp check` (format and lint; this repo sets `typeCheck: false` in its lint options),
+- **Check**: `knip:check` rejects unused files/dependencies repository-wide and unused exports in the enabled application/runtime workspaces. `brand:check` verifies Scient product identity on shipped code and `docs/user`; its reviewed exemptions live in `scripts/scient-brand-allowlist.json`, each with a reason, and an entry that no longer exempts anything fails the check. `vpr check` (format and lint, with the Effect rules, through `effect-tsgo vp check`; this repo sets `typeCheck: false` in its lint options),
   then `vpr typecheck` for the workspace type check. The same job
   builds the desktop pipeline (`vp run build:desktop`) and verifies the preload bundle exists,
   imports only modules that Electron's sandbox can load, and still exports callable expected APIs.
@@ -54,7 +54,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   Package sweeps default to cached batches of four files with isolated workers. `--group-size 1`
   selects individual cache entries. Web and server require `--include-heavy` or `--all` even
   with caching. See [local test commands](./scripts.md#build-check-test) for opt-outs and package coverage.
-- **Test Web**: twelve shards of `vp run --filter @t3tools/web test --shard N/12`, each on its own
+- **Test Web**: seven shards of `vp run --filter @t3tools/web test --shard N/7`, each on its own
   runner, covering both unit tests and `*.browser.test.{ts,tsx}` in headless Chromium. This keeps
   the large web suite from competing with other workspace packages. The last shard first builds
   and boots the production web client and runs the editor timing budgets, on the runner's clean
@@ -68,7 +68,7 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   as `browser-lifecycle-<shard>-attempt-<n>` for 14 days; it is evidence for investigating a
   lost browser connection, not a qualification input, and does not change test results. Raw
   TCP close carries no WebSocket close code or reason.
-- **Test Server**: twelve shards of `vp run --filter t3 test --shard N/12 --fileParallelism
+- **Test Server**: six shards of `vp run --filter t3 test --shard N/6 --fileParallelism
   --maxWorkers=4`. The server config keeps `fileParallelism: false` for local runs; CI runs four
   files at a time, each in its own process, and spends no Electron download on these shards.
   The last shard first runs the compute session Python bridge tests and the server timing
@@ -91,6 +91,11 @@ gates (a queue candidate or main push may reuse an exact earlier qualification, 
   exact store and verification record without downloading them and refreshes only when one is
   missing. The same job looks up the Windows resource monitor by Cargo inputs (including
   `build.rs`) and cross-compiles it on a miss for Windows qualification and release.
+  Other Scient workflows install without a store: setup-vp's own `cache: true` saves a second whole
+  store per lockfile, platform and pull request, evicts main's caches (Windows packaging then
+  reinstalls its MSVC libraries, about three minutes), and restores no faster than a cold install.
+  Only releases and T3's mobile and preview workflows still use it. Packaging's 700 MB speech probe
+  cache is saved only from main for the same reason.
   `Test` and `Test 6` install build-essential only when the image's `cc` cannot build
   and run a pthread program (`.github/scripts/pthread-cc.sh`), then require that it can.
 - **Rust**: `cargo fmt --check` and `cargo test --locked` for the native resource monitor, split
@@ -213,7 +218,8 @@ publishing candidate waits at the protected `production` environment after assem
 artifact can be accepted before publication. macOS publication requires signing and notarization;
 Windows uses Azure Trusted Signing unless an unsigned installer is explicitly approved for that
 candidate. Non-publishing rehearsals may be unsigned, but they never create or overwrite a tag or
-release.
+release. Beta and stable publication both also wait for the Intel Mac's Compute checks, which pull
+requests mostly skip.
 
 Preflight shares pnpm's lockfile verification results with the desktop build jobs through a small
 artifact. This avoids repeating dependency checks, especially on Windows, without transferring the
@@ -221,6 +227,33 @@ large registry metadata cache. pnpm checks the current lockfile and policy befor
 If the artifact is unavailable, installation runs the checks again.
 
 See the [Scient release runbook](../operations/scient-release.md) for the full release/signing setup checklist.
+
+## Test growth
+
+**Test growth** keeps Scient's suite from growing back after a cleanup. It fails a pull request that
+exceeds either limit, counting only test files T3's tree does not have:
+
+- **Cases:** 25 declared cases, net of removals, or 1.5 for every 100 lines of new code, up to 100.
+- **Time:** 40 seconds of added web and server test time, all shards together: about 1% of what those
+  suites take. A new file counts in full and a deleted one as time saved; moving or splitting a file
+  costs nothing. An existing file counts only once it takes more than 2.5 times its recorded
+  [weight](#shard-weights), because one unchanged file can vary that much between runs. So real
+  growth below that in a slow file is missed until the weights are updated. A shard on a slow runner
+  is scaled back to the weights.
+
+A changed web or server test file that no report timed fails the job, and an exception does not cover
+it. An existing file without a recorded weight is named in the summary and not charged.
+
+Replayed on the 293 merges between December 6 and 23, 2026, 29 exceed the case limit. With the
+timings of two later CI runs, 11 exceed the time limit in each, 10 of them in both, and 5 exceed only
+that one. Those runs time each test file as it is today, so the time figures are estimates. Two pull
+requests had made 44% of the growth.
+
+The job reads the web and server shards' reports, so it starts when they finish. To grant an
+exception, write why the tests are worth keeping in the description as `Test growth: <reason>`, add
+the `test-growth-ok` label, and rerun the failed jobs; the tests themselves do not run again. The
+[testing rules](15_testing.md#scient-regression-coverage) say who may add the label. The merge queue
+does not check again. Limits and arithmetic are in `.github/scripts/test-growth.mjs`.
 
 ## Shard weights
 
@@ -248,6 +281,31 @@ used, even when only its lower-numbered shards passed; otherwise its file is not
 specification, and checks that the configured partitions cover each exactly once. Vitest's
 `list --filesOnly --shard` does not apply the sequencer.
 
+## Files that share a test process
+
+Loading a test file's modules usually takes longer than its tests. Short web and server unit files
+that leave nothing behind therefore share a process (the `unit-pure` Vitest projects), listed in
+`apps/{server,web}/src/testUtils/pureUnitFiles.json`. `.github/scripts/shared-test-files.mjs` has
+the rule: no module mocks, global stubs, fake clocks or environment changes, no helper that
+registers hooks, and no real-system or long-running test.
+
+A new file runs in its own process until the lists are rebuilt:
+
+```sh
+node .github/scripts/shared-test-files.mjs --write
+```
+
+A `.github/scripts` test fails when a listed file stops qualifying; remove it from the list. When a
+file passes alone but fails beside others, add it to `NEEDS_OWN_PROCESS` in that script with the
+reason, then rebuild.
+
+Each listed file also fails when it ends with the environment, the working directory, the console, a
+global, or `Object`'s, `Array`'s, `String`'s or `Promise`'s prototype changed
+(`packages/shared/src/testing/leavesNothingBehind.ts`). It cannot see state inside a module or an
+object, so the rule above still matters. A library's change, such
+as pdf.js filling in browser globals, is reported only for the first file in a process that loads
+it, so other files that load the library may need their own process too.
+
 ## Native Compute suites
 
 The required `Check` gate includes applicable native Compute suites, selected by
@@ -262,22 +320,25 @@ The required `Check` gate includes applicable native Compute suites, selected by
 - Broad inputs (package manifests, workspace and root Vite configuration, server
   configuration and settings, `ci.yml`, workspace code and test infrastructure) run both suites on
   Linux only; the nightly run covers all four computers. Any `apps/server/vite.config.ts` edit
-  runs both suites on all platforms. `pnpm-lock.yaml` and root `package.json` diffs are scoped to
+  runs both suites on Apple Silicon, Windows and Linux. `pnpm-lock.yaml` and root `package.json` diffs are scoped to
   the `t3` (plus root `.`) dependency closure and `test*`/`compute*` scripts (including `pre`/`post`
   hooks) via `.github/scripts/lockfile-impact.mjs`.
 - Unit tests, which run in the ordinary lanes, and the server's RPC fixture
   `ComputeRpcServerTests.ts` run neither, as do unrelated UI and docs changes. Mixed changes take
   the union; uncertain diffs run everything.
+- The Intel Mac runs only for changes to how Compute is installed or set up (`COMPUTE_SETUP` in the
+  gate): managed Python, its recipes and toolkits, the R, Julia and bridge kernels, the shared
+  download code, and the native jobs themselves. Other Compute changes run on Apple Silicon,
+  Windows and Linux. The nightly run finds a problem only the Intel Mac has, and
+  [`release.yml`](../../.github/workflows/release.yml) runs the Intel Mac on the exact commit beside
+  the builds, so none is published without it.
 
 Both suites stay enabled on every platform by default for reusable callers and manual dispatch,
 which can also select either suite. The nightly run, and any main push that cannot reuse queue
 qualification, runs both on all four computers.
 
-On Intel Mac PR and merge-group runs, routine Compute changes exercise six single-toolkit
-transitions. Every pair of toolkits visits all four on/off combinations, and the all-on
-kernel must still work after the environment returns to base. Managed lock, recipe,
-provisioner and benchmark changes keep the eight-transition sequence. The other computers,
-fresh main, nightly, manual and recipe promotion runs use all eight.
+Managed Python goes through every combination of the three optional toolkits, one change at a time,
+and the all-on kernel must still work after the environment returns to base.
 
 Mac runner slots are the scarcest (15 macOS jobs at a time, shared by every repository in the
 organization), so a full run uses three of them. `Compute on Mac / macos-15` runs real R and

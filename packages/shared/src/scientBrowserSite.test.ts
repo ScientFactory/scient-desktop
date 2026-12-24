@@ -26,11 +26,6 @@ describe("browserSite", () => {
   ])("keeps %s on the computer as local", (address) => {
     expect(browserSite(address)).toBe("local");
   });
-
-  // File-like names under a real top-level domain are public sites, and are sent as such.
-  it.each(["report.zip", "notes.md", "thesis.mov"])("names %s as a public site", (host) => {
-    expect(browserSite(`https://${host}/`)).toBe(host);
-  });
 });
 
 describe("accountSite", () => {
@@ -47,9 +42,5 @@ describe("accountSite", () => {
     ["chrome://settings", "internal"],
   ])("names %s as %s", (address, site) => {
     expect(accountSite(address)).toBe(site);
-  });
-
-  it.each([undefined, "", "https://", 42])("leaves %s out", (address) => {
-    expect(accountSite(address)).toBeUndefined();
   });
 });

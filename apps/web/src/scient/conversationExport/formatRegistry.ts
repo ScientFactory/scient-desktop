@@ -2,11 +2,11 @@ import type {
   ConversationExportFormat,
   ConversationExportOptions,
   DocumentWarning,
-  EnvironmentId,
   ScientConversationExportPreparation,
   ScientConversationExportRequest,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ComponentType } from "react";
 
 /**

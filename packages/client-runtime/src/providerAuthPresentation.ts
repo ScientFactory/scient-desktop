@@ -1,4 +1,5 @@
-import type { ProviderAuthState, ServerProvider } from "@t3tools/contracts";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** Preserve older servers' success semantics, but never infer verification for explicitly unverified setup. */
 export function providerAuthPresentation(

@@ -2,9 +2,8 @@ import type {
   ExtensionAudience,
   ExtensionCategory,
   ProviderStoreEntry,
-  ServerProvider,
-  ServerProviderMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider, ServerProviderMcpServer } from "@t3tools/contracts/server";
 import { mSource, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -125,7 +124,7 @@ function claudeConnectorFor(
 export const WHATSAPP_BUSINESS_SERVER = "scient.curated/whatsapp-business";
 
 /** GhostPaw's Telegram bot server in the curated catalog (npm @ghostpaw/telegram). */
-export const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
+const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
 
 export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {

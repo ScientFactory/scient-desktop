@@ -127,8 +127,11 @@ jobs:
             mkdir -p "$RUNNER_TEMP/linux-$variant-extracted"
             (cd "$RUNNER_TEMP/linux-$variant-extracted" && "${images[0]}" --appimage-extract > /dev/null)
           done
-      - name: Cache verified speech probe inputs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # 700 MB, so only main saves it, below: a copy per pull request or queue entry fills the
+      # repository's 10 GB cache and evicts main's entries. A miss downloads the model once.
+      - name: Restore verified speech probe inputs
+        id: speech_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/scient-speech-probe
           key: speech-probe-v1-${{ hashFiles('apps/server/src/speech/catalog.json', 'apps/server/src/speech-packaging-probe.ts') }}
@@ -143,6 +146,12 @@ jobs:
             "${{ runner.temp }}/linux-clean/qualification.json" \
             "${{ runner.temp }}"/linux-baseline/*.AppImage \
             "${{ runner.temp }}/linux-baseline-extracted/squashfs-root"
+      - name: Save verified speech probe inputs
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.speech_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/scient-speech-probe
+          key: ${{ steps.speech_cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()
         with:

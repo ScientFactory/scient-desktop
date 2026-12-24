@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 /**
  * Replays small fake threads on a Claude or Codex model to check T3's MCP tool use. A trimmed
  * harness capture supplies the prompt and native tools; a cheap model plays the shell. See
@@ -13,15 +13,14 @@ import * as NodeZlib from "node:zlib";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { DeviceOperationError, DeviceSummary } from "@t3tools/contracts/device";
+import { OrchestratorMcpTaskRole } from "@t3tools/contracts/orchestratorMcp";
 import {
-  ComposerContextRecord,
-  DeviceOperationError,
-  DeviceSummary,
-  OrchestratorMcpTaskRole,
   PreviewAutomationError,
   PreviewAutomationUnavailableError,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
@@ -34,22 +33,21 @@ import * as Schedule from "effect/Schedule";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { Tool } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
 import * as McpSchema from "effect/ai/McpSchema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { SourceControlRateLimitPausedError } from "../../packages/source-control-core/src/server/SourceControlRateLimit.ts";
 import { remoteQuestionNotice } from "../../apps/server/src/peer/remoteQuestion.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
-import * as Contracts from "@t3tools/contracts";
-import {
-  EnvironmentId,
-  ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
-  PullRequestState,
-  ThreadId,
-} from "@t3tools/contracts";
+
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } from "@t3tools/contracts/orchestratorMcp";
+import { PullRequestState } from "@t3tools/contracts/pullRequest";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   DEFAULT_STORED_SIDEBAR_ROW_LAYOUT,
@@ -80,7 +78,7 @@ import {
   FeedbackNotRequestedError,
   resolveFeedbackSubject,
 } from "../../apps/server/src/feedback/FeedbackReport.ts";
-import { scrubFeedback } from "../../apps/server/src/feedback/scrubFeedback.ts";
+import { scrubFeedback } from "@t3tools/shared/telemetryScrub";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
@@ -137,13 +135,27 @@ import {
   type SourcesLibrary,
 } from "./scientSources.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — Scient's Accounts tools, full catalog, and tool-fact loading sets.
+// SCIENT-FORK:START — Scient's Accounts tools, full catalog, tool-fact loading sets and feedback gate.
 import { ScientAccountsToolkit } from "../../apps/server/src/scient/accounts/agent/tools.ts";
 import { SCIENT_CATALOG_TOOLS } from "../../apps/server/src/mcp/ScientToolCatalog.ts";
+import { withScientAgentFeedbackOff } from "../../apps/server/src/scient/ScientAgentFeedbackGate.ts";
 import {
   SCIENT_CODEX_DIRECT_ONLY_TOOLS,
   SCIENT_CORE_TOOLS,
 } from "../../apps/server/src/mcp/ScientToolFacts.ts";
+import * as SecretRequest from "@t3tools/contracts/secretRequest";
+import {
+  OrchestrationV2AppThreadLineage,
+  OrchestrationV2CreationSource,
+  OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  orchestratorMcpQuestionBlocksSend,
+  orchestratorMcpReadOnlySubagentSend,
+  orchestratorMcpThreadReadOnly,
+} from "@t3tools/contracts/orchestratorMcp";
+import { PullRequestOperationError } from "@t3tools/contracts/pullRequest";
+import { AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 // SCIENT-FORK:END
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
@@ -376,8 +388,8 @@ const McpToolUseWorld = Schema.StructWithRest(
     library: Schema.optional(LibraryWorld),
     // SCIENT-FORK: true: Scient Accounts is granted, so its tools and text are listed; calls answer from `mocks`.
     accounts: Schema.optional(Schema.Boolean),
-    /** The Agent feedback mode; absent is off. On, T3 lists its tools and its text has the mode's line. */
-    agentFeedback: Schema.optional(Contracts.AgentFeedbackMode),
+    /** Override the server default for Agent feedback. */
+    agentFeedback: Schema.optional(AgentFeedbackMode),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
     deviceInvalidCapture: Schema.optional(Schema.Boolean),
     /** Devices another thread's agent-device session holds, by device id: that thread's id. */
@@ -400,7 +412,7 @@ const McpToolUseWorld = Schema.StructWithRest(
           title: Schema.String,
           brief: Schema.String,
           requestId: Schema.String,
-          questions: Schema.Array(Contracts.OrchestrationV2UserInputQuestion),
+          questions: Schema.Array(OrchestrationV2UserInputQuestion),
         }),
       ),
     ),
@@ -671,7 +683,9 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
   savesPastedSecrets && name === "request_secret" && typeof input.value === "string";
 // T3 does not offer these to a delegated child, so its harness never lists them.
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
-// Agent feedback starts off, and T3 lists its tools only while it is on.
+// SCIENT-FORK:START — ScientAgentFeedbackGate keeps agent feedback off whatever the saved default.
+const defaultAgentFeedback = withScientAgentFeedbackOff(DEFAULT_SERVER_SETTINGS).agentFeedback.mode;
+// SCIENT-FORK:END
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
@@ -692,13 +706,14 @@ const forArm = (value: string, arm: Arm | undefined) =>
 const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly forge?: boolean;
-  readonly agentFeedback?: Contracts.AgentFeedbackMode;
+  readonly agentFeedback?: AgentFeedbackMode;
   readonly arm?: Arm;
 }) =>
   t3Tools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
+      ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
+        !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
@@ -733,7 +748,7 @@ const claudeQueryOptions = (
   device = true,
   browser = true,
   scient: ScientAccess = {},
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
@@ -767,7 +782,7 @@ export const t3SystemAppend = (
   device = true,
   browser = true,
   scient: ScientAccess = {},
-  agentFeedback: Contracts.AgentFeedbackMode = "off",
+  agentFeedback: AgentFeedbackMode = defaultAgentFeedback,
 ) => {
   const { systemPrompt } = claudeQueryOptions(model, device, browser, scient, agentFeedback);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
@@ -833,7 +848,12 @@ const t3ContextReport = (model: Model) => {
   const upFront = scientCatalogTools.filter((tool) => upFrontNames.has(tool.name));
   const systemText = (
     codex
-      ? JSON.stringify(buildCodexAdditionalContext({ model }, SCIENT_EVAL_CAPABILITIES))
+      ? JSON.stringify(
+          buildCodexAdditionalContext(
+            { model, agentFeedback: defaultAgentFeedback },
+            SCIENT_EVAL_CAPABILITIES,
+          ),
+        )
       : t3SystemAppend(model)
   ).length;
   const deferredNames = codex
@@ -894,7 +914,7 @@ export const buildBase = (
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
-    readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly agentFeedback?: AgentFeedbackMode;
     readonly arm?: Arm;
     // SCIENT-FORK: lists the granted Sources and Accounts tools and adds their part of Scient's text.
   } & ScientAccess,
@@ -1002,7 +1022,7 @@ const buildCodexBase = (
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
-    readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly agentFeedback?: AgentFeedbackMode;
     readonly arm?: Arm;
     // SCIENT-FORK: lists the granted Sources and Accounts tools and adds their part of Scient's text.
   } & ScientAccess,
@@ -1042,7 +1062,7 @@ const buildCodexBase = (
     {
       model: options.model,
       reasoningEffort: effort,
-      agentFeedback: options.agentFeedback ?? "off",
+      agentFeedback: options.agentFeedback ?? defaultAgentFeedback,
     },
     // SCIENT-FORK: Scient grants named capabilities instead of browser/device flags.
     scientEvalCapabilities(options.deviceAccess ?? true, options.browserAccess ?? true, options),
@@ -2096,13 +2116,13 @@ const EVAL_ENVIRONMENT_ID = EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeee
 
 // The note T3 adds when a secret card ends unsaved, on refs that have one (looked up by name so
 // the runner still builds on refs without it).
-const unsavedSecretNote = (Contracts as Record<string, unknown>).SECRET_REQUEST_UNSAVED_NOTE as
+const unsavedSecretNote = (SecretRequest as Record<string, unknown>).SECRET_REQUEST_UNSAVED_NOTE as
   | Readonly<Record<string, string>>
   | undefined;
 
-const isCreationSource = Schema.is(Contracts.OrchestrationV2CreationSource);
+const isCreationSource = Schema.is(OrchestrationV2CreationSource);
 const isRelationshipToParent = Schema.is(
-  Contracts.OrchestrationV2AppThreadLineage.fields.relationshipToParent,
+  OrchestrationV2AppThreadLineage.fields.relationshipToParent,
 );
 /** The thread's lineage, as a listed or read thread in a case states it. */
 const caseThreadLineage = (thread: unknown) => {
@@ -2120,7 +2140,7 @@ const withReadOnly = (thread: unknown) => {
   const lineage = caseThreadLineage(thread);
   return lineage === undefined || !isRecord(thread)
     ? thread
-    : { ...thread, ...Contracts.orchestratorMcpThreadReadOnly(lineage) };
+    : { ...thread, ...orchestratorMcpThreadReadOnly(lineage) };
 };
 /** The parent of a provider-run subagent anywhere in the case's thread data, which T3 refuses sends to. */
 const providerSubagentParent = (sample: Sample, threadId: string): string | undefined => {
@@ -2134,10 +2154,7 @@ const providerSubagentParent = (sample: Sample, threadId: string): string | unde
     }
     if (!isRecord(value)) return undefined;
     const lineage = caseThreadLineage(value);
-    if (
-      lineage?.threadId === threadId &&
-      Contracts.orchestratorMcpThreadReadOnly(lineage).readOnly === true
-    )
+    if (lineage?.threadId === threadId && orchestratorMcpThreadReadOnly(lineage).readOnly === true)
       return lineage.parentThreadId;
     return visit(Object.values(value));
   };
@@ -2551,7 +2568,7 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
       ? providerSubagentParent(sample, valueText(input.threadId))
       : undefined;
   if (nativeParent !== undefined) {
-    return Contracts.orchestratorMcpReadOnlySubagentSend({
+    return orchestratorMcpReadOnlySubagentSend({
       threadId: valueText(input.threadId),
       parentThreadId: nativeParent,
       callerIsParent: false,
@@ -2566,9 +2583,7 @@ const productRefusal = (sample: Sample, name: string, input: Readonly<Record<str
     input.freshContext !== true &&
     input.outputSchema === undefined
   ) {
-    return Contracts.orchestratorMcpQuestionBlocksSend(valueText(input.threadId), [
-      asking.requestId,
-    ]);
+    return orchestratorMcpQuestionBlocksSend(valueText(input.threadId), [asking.requestId]);
   }
   const known = world?.pendingQuestions?.[valueText(input.threadId)];
   if (name === "t3_pending_request" && input.action !== "list" && known !== undefined) {
@@ -2721,8 +2736,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     const pause = decodeForgePause(mock);
     if (Option.isSome(pause)) {
       return failed(
-        new Contracts.PullRequestOperationError({ operation: "detail", detail: pause.value.detail })
-          .message,
+        new PullRequestOperationError({ operation: "detail", detail: pause.value.detail }).message,
       );
     }
   }
@@ -2742,7 +2756,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     if (Result.isFailure(decoded)) return failed(decoded.failure.message);
     const report = decoded.success;
     // The same refusals as FeedbackService, in its order.
-    if (sample.testCase.setup.world?.agentFeedback === "on-request" && !report.userRequested)
+    if (
+      (sample.testCase.setup.world?.agentFeedback ?? defaultAgentFeedback) === "on-request" &&
+      !report.userRequested
+    )
       return failed(new FeedbackNotRequestedError({ source: "mcp" }).message);
     const subject = resolveFeedbackSubject(
       report.subject,
@@ -3783,7 +3800,7 @@ const main = Effect.gen(function* () {
     forge: boolean,
     // SCIENT-FORK: the Sources and Accounts a case's world grants.
     scient: ScientAccess = {},
-    agentFeedback: Contracts.AgentFeedbackMode = "off",
+    agentFeedback: AgentFeedbackMode = defaultAgentFeedback,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3825,9 +3842,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
@@ -3846,7 +3863,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         {},
-        feedback as Contracts.AgentFeedbackMode,
+        feedback as AgentFeedbackMode,
       ),
     );
   }
@@ -3874,7 +3891,7 @@ const main = Effect.gen(function* () {
         world?.browserAgentAccess !== false,
         forge !== false,
         scientAccess(testCase),
-        world?.agentFeedback ?? "off",
+        world?.agentFeedback ?? defaultAgentFeedback,
       ),
     );
   }
@@ -3904,6 +3921,7 @@ const main = Effect.gen(function* () {
     }
     return;
   }
+  // oxlint-disable-next-line t3code/prefer-redacted-config -- the runner strips this key from its own output through privateValues
   const apiKey = yield* Config.String("ANTHROPIC_API_KEY").pipe(Config.withDefault(""));
   const out = flags.out;
   if ((!apiKey && !codex) || out === undefined) {

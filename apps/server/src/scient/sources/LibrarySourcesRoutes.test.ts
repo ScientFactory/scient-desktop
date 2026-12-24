@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise real project and library folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise real project and library folders.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -12,10 +12,7 @@ import {
 import * as LibraryBackup from "@scientfactory/scient-sources/library-backup";
 import * as LibraryJoin from "@scientfactory/scient-sources/library-join";
 import * as LibraryRestore from "@scientfactory/scient-sources/library-restore";
-import {
-  mergeScientLibrarySources,
-  undoScientLibraryMerge,
-} from "@scientfactory/scient-sources/library-merge";
+import { mergeScientLibrarySources } from "@scientfactory/scient-sources/library-merge";
 import { recordScientLibraryNoticeCheck } from "@scientfactory/scient-sources/library-notice-watch";
 import {
   changeScientLibraryReview,
@@ -49,10 +46,11 @@ import {
   ScientSourceMetadataUpdateResult,
   ScientSourceNoteUpdateResult,
   ScientSourcesDuplicatesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { childProjects } from "./LibraryTree.ts";
 import { ServerConfig } from "../../config.ts";
 import { beginBibliographyFileImport } from "./BibliographyFileAdapter.ts";
 import { libraryBackupStatus } from "./LibraryBackupRuns.ts";
@@ -65,7 +63,6 @@ import {
 } from "./LibraryRestoreRuns.ts";
 import { libraryImportPinInstance } from "./LibraryImportPins.ts";
 import {
-  bulkUpdateLibrarySources,
   exportLibrarySources,
   libraryDuplicates,
   libraryImportTarget,
@@ -432,54 +429,6 @@ describe("Library routes on the library backend", () => {
         ),
       ).toEqual({ outcome: "dismissed" });
       expect(yield* overview).not.toHaveProperty("noticeChanges");
-    }),
-  );
-
-  it.effect("lists recent changes: a bulk edit sent in two requests as one, then the removal", () =>
-    Effect.gen(function* () {
-      const fixture = yield* Effect.promise(setup);
-      const { a, b, c } = yield* Effect.promise(() => threeSources(fixture));
-      const store = yield* storeFor(fixture, "write");
-      const tag = (sourceIds: ReadonlyArray<string>, partNumber: number) =>
-        bulkUpdateLibrarySources(store, {
-          change: { sourceIds: [...sourceIds], addTags: ["Screened"] },
-          partOf: "edit_one",
-          partNumber,
-        });
-      yield* Effect.promise(async () => {
-        // The list is ordered by time: a clock set after the fixture moves a second per change.
-        vi.useFakeTimers({ toFake: ["Date"] });
-        let clock = Date.UTC(2100, 0, 1);
-        const later = () => vi.setSystemTime((clock += 1000));
-        later();
-        await tag([a.sourceId], 1);
-        later();
-        await tag([b.sourceId], 2);
-        later();
-        const removed = await removeLibrarySource(store, {
-          sourceId: a.sourceId,
-          expectedRevision: a.revision + 1,
-        });
-        expect(removed.outcome).toBe("removed");
-
-        const listed = await libraryRecentChanges(store, {});
-        expect(listed.more).toBe(false);
-        expect(listed.changes).toMatchObject([
-          { kind: "trash", id: a.sourceId, by: "user" },
-          {
-            kind: "bulk-edit",
-            by: "user",
-            sourceCount: 2,
-            tagsAdded: ["Screened"],
-            parts: [{ sourceCount: 1 }, { sourceCount: 1 }],
-            undone: false,
-          },
-          // The fixture's own removal, the oldest.
-          { kind: "trash", id: c.sourceId, title: "Fluid balance" },
-        ]);
-        expect((await libraryRecentChanges(store, { limit: 1 })).more).toBe(true);
-        vi.useRealTimers();
-      });
     }),
   );
 
@@ -1015,110 +964,6 @@ describe("Library routes on the library backend", () => {
             },
           ],
         });
-      }),
-  );
-
-  it.effect(
-    "shows kept values for a trashed pin whose alias points to another Library record",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* Effect.promise(setup);
-        const chained = yield* Effect.promise(async () => {
-          const a = await libraryRecord(fixture, "chain-a", {
-            title: "Sepsis bundle",
-            containerTitle: "Journal A",
-          });
-          const d = await libraryRecord(fixture, "chain-d", {
-            title: "Sepsis bundle sibling",
-            containerTitle: "Journal D",
-          });
-          const b = await libraryRecord(fixture, "chain-b", {
-            title: "Sepsis bundle",
-            containerTitle: "Journal B",
-          });
-          const c = await libraryRecord(fixture, "chain-c", {
-            title: "Sepsis bundle",
-            containerTitle: "Journal C",
-          });
-          const pinA = await pin(fixture, a.sourceId);
-          const pinD = await pin(fixture, d.sourceId);
-          // Merge A -> B and sibling D -> B, then B -> C, and refresh so both snapshots carry C's details.
-          const firstMerge = await mergeScientLibrarySources({
-            library: fixture.library,
-            sourceIds: [a.sourceId, b.sourceId],
-            survivorId: b.sourceId,
-            actor: "user",
-          });
-          if (firstMerge.outcome !== "merged") throw new Error("Expected A -> B merge.");
-          const siblingMerge = await mergeScientLibrarySources({
-            library: fixture.library,
-            sourceIds: [d.sourceId, b.sourceId],
-            survivorId: b.sourceId,
-            actor: "user",
-          });
-          if (siblingMerge.outcome !== "merged") throw new Error("Expected D -> B merge.");
-          const secondMerge = await mergeScientLibrarySources({
-            library: fixture.library,
-            sourceIds: [b.sourceId, c.sourceId],
-            survivorId: c.sourceId,
-            actor: "user",
-          });
-          if (secondMerge.outcome !== "merged") throw new Error("Expected B -> C merge.");
-          await refreshScientProjectPinSnapshots({
-            projectRoot: fixture.root,
-            library: fixture.library,
-          });
-          // Undo B -> C and refresh: displaced values for both pins are saved under B, not A or D.
-          const undone = await undoScientLibraryMerge({
-            library: fixture.library,
-            mergeId: secondMerge.merge.mergeId,
-            actor: "user",
-          });
-          if (undone.outcome !== "undone") throw new Error("Expected B -> C undo.");
-          await refreshScientProjectPinSnapshots({
-            projectRoot: fixture.root,
-            library: fixture.library,
-          });
-          await removeScientSource({
-            root: fixture.library,
-            sourceId: undone.loser.sourceId,
-            expectedRevision: undone.loser.revision,
-          });
-          return {
-            pinSourceId: a.sourceId,
-            citationKey: pinA.citationKey,
-            siblingCitationKey: pinD.citationKey,
-          };
-        });
-
-        const store = yield* storeFor(fixture, "read");
-        const detail = encodeDetail(
-          yield* Effect.promise(() =>
-            librarySourceDetail(store, { sourceId: chained.pinSourceId }),
-          ),
-        );
-        expect(detail).toMatchObject({
-          fromSnapshot: true,
-          keptCopies: expect.arrayContaining([
-            expect.objectContaining({
-              holder: "citation-key",
-              heldBy: chained.citationKey,
-              holderPresent: true,
-              fields: expect.arrayContaining([
-                { field: "containerTitle", earlier: "Journal C", current: "Journal B" },
-              ]),
-            }),
-            expect.objectContaining({
-              holder: "citation-key",
-              heldBy: chained.siblingCitationKey,
-              holderPresent: true,
-              fields: expect.arrayContaining([
-                { field: "containerTitle", earlier: "Journal C", current: "Journal B" },
-              ]),
-            }),
-          ]),
-        });
-        expect(detail.keptCopies).toHaveLength(2);
       }),
   );
 
@@ -2594,6 +2439,133 @@ it.effect("imports hand edits from a linked folder into only its own library", (
       expect((await readScientProjectPins(child.root)).map((pin) => pin.citationKey)).toContain(
         "babbage1864passages",
       );
+    });
+  }),
+);
+
+it.effect("a project's list holds the papers of the projects inside it, wherever it is read", () =>
+  Effect.gen(function* () {
+    const f = yield* Effect.promise(setup);
+    const thesis = yield* Effect.promise(() => project(f.root, "thesis"));
+    const store = yield* storeFor(f, "write");
+    const inThesis = yield* storeFor(f, "write", thesis);
+    yield* Effect.promise(async () => {
+      const appendix = await project(thesis, "appendix");
+      const twin = await project(f.base, "project-twin");
+      const old = await project(f.root, "old");
+      await NodeFSP.mkdir(NodePath.join(f.root, "plain"));
+      await NodeFSP.mkdir(NodePath.join(old, ".scient/sources/records"), { recursive: true });
+      await importScientSource({
+        root: old,
+        operationId: NodeCrypto.randomUUID(),
+        candidate: {
+          sourceKey: "old",
+          type: "article",
+          customType: null,
+          title: "Not in My Library",
+          creators: [],
+          issuedRaw: null,
+          issuedYear: null,
+          identifiers: [],
+          abstract: null,
+          containerTitle: null,
+          publisher: null,
+          volume: null,
+          issue: null,
+          pages: null,
+          language: null,
+          url: null,
+          tags: [],
+          externalReferences: [],
+          fieldProvenance: [],
+          pdfAvailable: false,
+          pdfFileName: null,
+          pdfAttachmentCount: 0,
+        },
+      });
+      const registered = [
+        { id: "lab", title: "Lab", workspaceRoot: f.root },
+        { id: "twin", title: "Twin", workspaceRoot: twin },
+        { id: "thesis", title: "Thesis", workspaceRoot: thesis },
+        { id: "appendix", title: "Appendix", workspaceRoot: appendix },
+        { id: "old", title: "Old", workspaceRoot: old },
+        { id: "plain", title: "Never set up", workspaceRoot: NodePath.join(f.root, "plain") },
+        { id: "gone", title: "Deleted folder", workspaceRoot: NodePath.join(f.root, "gone") },
+        { id: "hidden", title: "Archived", workspaceRoot: thesis, archivedAt: "2026-12-01" },
+      ];
+      const children = await childProjects(f.root, registered);
+      expect(children.map(({ projectId, parent }) => [projectId, parent])).toEqual([
+        ["appendix", "thesis"],
+        ["old", null],
+        ["thesis", null],
+      ]);
+      // A worktree has its own project's children, though a copied folder has the same identity.
+      const copied = await project(f.base, "copy");
+      await NodeFSP.copyFile(
+        NodePath.join(f.root, ".scient/project.json"),
+        NodePath.join(copied, ".scient/project.json"),
+      );
+      const copiedChild = await project(copied, "other-child");
+      const worktree = NodePath.join(f.base, "worktree");
+      await NodeFSP.mkdir(NodePath.join(worktree, ".scient"), { recursive: true });
+      await NodeFSP.copyFile(
+        NodePath.join(f.root, ".scient/project.json"),
+        NodePath.join(worktree, ".scient/project.json"),
+      );
+      const withCopy = [
+        { id: "copy", title: "Copy", workspaceRoot: copied },
+        { id: "copy-child", title: "Copy child", workspaceRoot: copiedChild },
+        ...registered,
+      ];
+      expect(await childProjects(worktree, withCopy, "lab")).toEqual(children);
+      expect(await childProjects(worktree, withCopy)).toEqual([]);
+
+      const paper = await libraryRecord(f, "inside", { title: "Read for the thesis" });
+      await organizeLibrarySources(inThesis, {
+        change: { action: "edit-library", parent: ".", name: "Methods" },
+      });
+      const methods = (
+        await libraryOverview(inThesis, { scope: "project", background: false })
+      ).libraries!.find((node) => node.name === "Methods")!;
+      await organizeLibrarySources(
+        { ...inThesis, root: methods.root },
+        { change: { action: "pin", sourceId: paper.sourceId, note: "Thesis only" } },
+      );
+
+      // A client that does not ask for them sees sublibraries alone, as before.
+      const alone = await libraryOverview(store, { scope: "project", background: false });
+      expect(alone.records).toEqual([]);
+      expect(alone.libraries).toBeUndefined();
+
+      const all = await libraryOverview(store, { scope: "project", background: false, children });
+      expect(all.records).toMatchObject([
+        { sourceId: paper.sourceId, pinned: false, projectNote: null },
+      ]);
+      expect(all.records[0]?.citationKey).toBeUndefined();
+      expect(all.issues).toEqual([
+        { path: "Old", message: expect.stringContaining("keeps its papers in its own folder") },
+      ]);
+      const byName = new Map(all.libraries!.map((node) => [node.name, node]));
+      expect(byName.get("Methods")).toMatchObject({
+        projectId: "thesis",
+        parent: byName.get("Thesis")!.id,
+        root: methods.root,
+        sourceIds: [paper.sourceId],
+      });
+      expect(byName.get("Appendix")).toMatchObject({ parent: byName.get("Thesis")!.id });
+      // Reading a combined list files nothing and writes nothing in either project.
+      expect(await readScientProjectPins(f.root)).toEqual([]);
+      expect(await readScientProjectPins(thesis)).toEqual([]);
+
+      const offline = { ...store, access: "read" as const, exists: false };
+      const exported = await exportLibrarySources(
+        offline,
+        { format: "bibtex", sourceIds: [paper.sourceId], includeNotes: true },
+        "user",
+        children,
+      );
+      expect(exported.sourceCount).toBe(1);
+      expect(JSON.stringify(exported)).not.toContain("Thesis only");
     });
   }),
 );

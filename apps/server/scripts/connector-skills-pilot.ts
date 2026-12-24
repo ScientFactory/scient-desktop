@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A developer CLI reads a fixture directory.
+// oxlint-disable effecttsgo/node-builtin-import -- A developer CLI reads a fixture directory.
 /**
  * Connector skills pilot as JSON evidence; never part of startup. `--url <mcp>` goes through the
  * connector egress checks with no credential; `--fixture-dir <dir>` serves local skills in memory.

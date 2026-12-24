@@ -1,7 +1,8 @@
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import { FileCitation, type ScopedThreadRef } from "@t3tools/contracts";
+import { FileCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";

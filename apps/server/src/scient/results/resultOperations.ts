@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ids are random UUIDs, an existing figure copy is compared on disk, and paths are POSIX.
+// oxlint-disable effecttsgo/node-builtin-import -- ids are random UUIDs, an existing figure copy is compared on disk, and paths are POSIX.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -6,9 +6,11 @@ import * as NodePath from "node:path";
 import {
   ComputeExecutionId,
   ComputeLanguageId,
-  ComputeResultsError,
   ComputeSessionId,
   TERMINAL_COMPUTE_SESSION_STATUSES,
+} from "@t3tools/contracts/scient-compute";
+import {
+  ComputeResultsError,
   type ComputeResultReference,
   type ComputeResultsRerunInput,
   type ComputeResultsAttemptOutputInput,
@@ -19,7 +21,7 @@ import {
   type ComputeResultsPublicationInput,
   type ComputeResultsSetupInput,
   type ComputeResultsRerunResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import { findMarkdownResultReferences, resultReferenceState } from "@t3tools/shared/computeResults";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -331,6 +333,7 @@ export function makeResultOperations(input: {
         languageId: ComputeLanguageId.make(descriptor.languageId),
         executable: null,
         owner: { _tag: "file", path: request.scriptPath },
+        requester: request.threadId === undefined ? "person" : "agent",
         runOnce: {
           executionId,
           code: file.contents,

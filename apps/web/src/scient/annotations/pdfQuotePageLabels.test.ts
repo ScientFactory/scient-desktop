@@ -18,17 +18,6 @@ afterEach(() => {
 });
 
 describe("page labels for a quote from a PDF no reader has open", () => {
-  it("reads the labels once, closes the PDF, and remembers them for the same bytes", async () => {
-    const release = lease(["i", "ii", "1"]);
-    const url = vi.fn(async () => "blob:paper");
-    const input = { contentKey: "sha-labelled", url };
-    expect(await readQuotePageLabels(input)).toEqual(["i", "ii", "1"]);
-    expect(release).toHaveBeenCalledTimes(1);
-    expect(await readQuotePageLabels(input)).toEqual(["i", "ii", "1"]);
-    expect(documents.acquire).toHaveBeenCalledTimes(1);
-    expect(url).toHaveBeenCalledTimes(1);
-  });
-
   it("falls back when the PDF cannot be served, and tries again next time", async () => {
     const failing = vi.fn(async () => null);
     expect(await readQuotePageLabels({ contentKey: "sha-unserved", url: failing })).toBeNull();

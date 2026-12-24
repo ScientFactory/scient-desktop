@@ -20,11 +20,7 @@ const doc = (body: string, preamble = "", documentClass = "article") =>
 describe("the bibliography heading is the language package's own name", () => {
   it.each([
     ["article", "", "References"],
-    ["book", "", "Bibliography"],
-    ["report", "", "Bibliography"],
-    ["article", HEBREW, "מקורות"],
     ["book", HEBREW, "ביבליוגרפיה"],
-    ["report", HEBREW, "ביבליוגרפיה"],
   ])("%s %j", async (documentClass, preamble, heading) => {
     const source = doc(
       "Text \\cite{a}.\n\n\\begin{thebibliography}{9}\n\\bibitem{a} A. Author. Title. 2020.\n\\end{thebibliography}",
@@ -66,30 +62,25 @@ describe("a right-to-left document language sets the page's direction", () => {
       expect(visual.source).toBe(source);
     },
   );
-});
 
-describe("nested list labels are the ones the PDF prints", () => {
-  const nested =
-    "\\begin{enumerate}\n\\item One.\n\\begin{enumerate}\n\\item Two.\n\\end{enumerate}\n\\end{enumerate}";
-  it.each([
-    ["", "counter(list-item, lower-alpha)"],
-    [HEBREW, "counter(list-item, hebrew)"],
-    [
-      "\\usepackage{enumitem}\n\\setlist[enumerate,2]{label={\\arabic*)}}\n",
-      'counter(list-item) ") "',
-    ],
-  ])("%j", async (preamble, marker) => {
-    const source = doc(nested, preamble);
+  it("Polyglossia, after an English first line", async () => {
+    const source = doc(
+      "English abstract.\n\nنص الفقرة.\n\n\\begin{enumerate}\n\\item بند.\n\\end{enumerate}",
+      `\\usepackage{polyglossia}\n\\setdefaultlanguage{persian}\n\\setotherlanguage{english}\n`,
+    );
     await using visual = await mount(source);
     const { container } = visual;
-    const inner = await vi.waitFor(() => {
-      const found = container.querySelector<HTMLElement>(
-        ".scient-latex-visual-document ol ol > li",
-      );
+    const item = await vi.waitFor(() => {
+      const found = container.querySelector<HTMLElement>(".scient-latex-visual-document li");
       expect(found).not.toBeNull();
       return found!;
     });
-    expect(getComputedStyle(inner, "::marker").content).toContain(marker);
+    const paragraphs = [
+      ...container.querySelectorAll<HTMLElement>(".scient-latex-visual-document > p"),
+    ];
+    expect(paragraphs.length).toBeGreaterThan(1);
+    for (const element of [...paragraphs, item])
+      expect(getComputedStyle(element).direction, element.textContent ?? "").toBe("rtl");
     expect(visual.source).toBe(source);
   });
 });

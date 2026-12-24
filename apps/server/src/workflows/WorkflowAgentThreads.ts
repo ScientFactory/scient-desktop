@@ -2,17 +2,19 @@
 import {
   CommandId,
   MessageId,
-  type ModelSelection,
   ProjectId,
-  ProviderInstanceId,
-  type RunId,
   ThreadId,
-} from "@t3tools/contracts";
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { replaceUnavailableDefault } from "@t3tools/shared/model"; // SCIENT-FORK
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
 import * as Clock from "effect/Clock";
@@ -22,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
@@ -214,12 +217,18 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
+      const listed = yield* providers.getProviders;
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              defaultSelection: defaults.defaultModelSelection,
+              // SCIENT-FORK: a step skips a default known not to run.
+              defaultSelection: replaceUnavailableDefault(
+                defaults.defaultModelSelection,
+                listed,
+                defaults,
+              ),
               fallbackSelection: defaults.fallbackModelSelection,
-              providers: yield* providers.getProviders,
+              providers: listed,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
@@ -328,11 +337,22 @@ const make = Effect.gen(function* () {
               turnItemRunId: run.id,
               turnItemTypes: ["error"],
             })
-            .pipe(Effect.option);
-          const error = Option.getOrUndefined(records)?.turnItems.findLast(
-            (item) => item.type === "error",
-          )?.failure.message;
-          return { ending, detail: error ? `${run.status}: ${error}` : run.status, reply: "" };
+            .pipe(Effect.mapError(failed("Could not read the turn's failure")), Effect.result);
+          if (Result.isFailure(records)) {
+            // A stopped turn only needs the detail for display. A failed turn needs it to decide
+            // whether to start another turn.
+            if (ending === "stopped") return { ending, detail: run.status, reply: "" };
+            return { ending: "unreadable" as const, detail: records.failure.reason, reply: "" };
+          }
+          const items = records.success.turnItems;
+          const error = items.findLast((item) => item.type === "error")?.failure.message;
+          const limited = latestRootProviderFailure(run, items)?.class === "usage_limit";
+          return {
+            ending,
+            detail: error ? `${run.status}: ${error}` : run.status,
+            reply: "",
+            ...(limited ? { usageLimited: true } : {}),
+          };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {

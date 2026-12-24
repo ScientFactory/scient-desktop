@@ -1,5 +1,6 @@
 import { T, useGT, useMessages, select, part, plural } from "gt-react";
-import type { EnvironmentId, ScientSourcesExportRequest } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesExportRequest } from "@t3tools/contracts/scientSources";
 import { Upload } from "lucide-react";
 import { useState, type ReactNode } from "react";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Copy records are plain files written beside the cookie work, outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- Copy records are plain files written beside the cookie work, outside Effect.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

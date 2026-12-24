@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- reason not recorded before the move to Oxlint
 /**
  * Moves items to the computer's own Trash: Foundation's trashItem on macOS (it reports
  * where each went), the freedesktop.org Trash on Linux, and the Recycle Bin on Windows,

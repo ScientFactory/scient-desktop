@@ -1,4 +1,4 @@
-import { type ServerProviderPlugin, type ServerProviderMcpServer } from "@t3tools/contracts";
+import type { ServerProviderPlugin, ServerProviderMcpServer } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

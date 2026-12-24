@@ -1,28 +1,29 @@
 /** Portable history a provider turn start reads before its native offer, and the start of a
  * frozen conversation fork that falls back to its portable prefix when native fork fails. */
+import type { NodeId, ProviderSessionId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  NodeId,
   OrchestrationV2ContextTransfer,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
-  ProviderSessionId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { ContextHandoffServiceV2Shape } from "../ContextHandoffService.ts";
 import type { EventSinkV2Shape } from "../EventSink.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type { ProjectionStoreV2Shape, ProjectionStoreV2Error } from "../ProjectionStore.ts";
+import type {
+  HandoffHistoryItem,
+  ProjectionStoreV2Shape,
+  ProjectionStoreV2Error,
+} from "../ProjectionStore.ts";
 import type {
   ProviderAdapterError,
   ProviderAdapterRuntimePolicy,
   ProviderAdapterSessionRuntime,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTurnStartError } from "../ProviderTurnStartService.ts";
-import type { ContextHandoffItem } from "./ContextHistoryCandidates.ts";
+import { isContextHistoryItem, type ContextHandoffItem } from "./ContextHistoryCandidates.ts";
 import {
   frozenForkCutsExactly,
   frozenForkDecisionSource,
@@ -45,14 +46,28 @@ export const makeTurnStartHistory =
       readonly error: Error;
     }) => Effect.Effect<void, E, R>;
   }) =>
-  (runIds?: ReadonlyArray<RunId>) =>
+  (runIds?: ReadonlyArray<RunId | null>) =>
     Effect.gen(function* () {
+      // Tool rows too old to fit in a handoff stay unread, as in a provider switch.
+      const readBodies = Effect.gen(function* () {
+        const items = (yield* input.projectionStore.getProviderSwitchHistory(
+          input.threadId,
+          runIds,
+        )).filter(
+          (item): item is HandoffHistoryItem =>
+            !("skipped" in item) &&
+            ("unread" in item || item.type !== "reasoning" || isContextHistoryItem(item)),
+        );
+        return runIds === undefined || runIds.includes(null)
+          ? yield* input.projectionStore.getForkHistoryItems(input.threadId, items)
+          : items;
+      });
       const read: Effect.Effect<
         ReadonlyArray<ContextHandoffItem>,
         ProjectionStoreV2Error
       > = input.referenceOnly === true
         ? input.projectionStore.getContextHistoryCandidates(input.threadId, runIds)
-        : input.projectionStore.getTurnStartHistory(input.threadId, runIds);
+        : readBodies;
       const history = yield* Effect.result(read);
       if (history._tag === "Success")
         return history.success.filter(
@@ -158,6 +173,7 @@ export const startFrozenConversationFork = Effect.fn(
         sourceProviderTurns: decisionSource.providerTurns,
         providerTurnId: frozen.providerTurnId,
         targetThreadId: input.threadId,
+        targetProviderThreadId: providerThread.id,
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
       }),

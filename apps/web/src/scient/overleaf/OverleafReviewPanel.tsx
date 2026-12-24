@@ -1,14 +1,14 @@
 // SCIENT-OWNED: the Overleaf tab in the side panel. It opens only for a
 // conflict or by "See changes": what came in, what was sent, and for each
 // conflict the four ways to settle it.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientOverleafChange,
   ScientOverleafConflictChoice,
   ScientOverleafReview,
   ScientOverleafDiffResult,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,

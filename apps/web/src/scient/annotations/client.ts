@@ -2,12 +2,12 @@ import {
   getEnvironmentDocumentAnnotations,
   getEnvironmentSourceAnnotations,
 } from "@t3tools/client-runtime/state/scient-annotations";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientAnnotationMutationRequest,
   ScientAnnotationsDocumentRequest,
   ScientAnnotationsSourceRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";

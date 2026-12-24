@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Removes one known folder of a retired cache.
+// oxlint-disable effecttsgo/node-builtin-import -- Removes one known folder of a retired cache.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

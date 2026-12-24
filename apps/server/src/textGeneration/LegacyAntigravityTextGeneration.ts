@@ -4,12 +4,10 @@ import {
 } from "@t3tools/provider-core/server/textGenerationOperations";
 /** Structured one-shot generation through Antigravity's native NDJSON mode. */
 
-import {
-  type AntigravitySettings,
-  type ChatAttachment,
-  type ModelSelection,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";

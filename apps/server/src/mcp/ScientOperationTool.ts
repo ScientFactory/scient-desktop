@@ -1,6 +1,6 @@
 import type { OperationDefinition } from "@scientfactory/operations";
 import * as Context from "effect/Context";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 export type { OperationDefinition } from "@scientfactory/operations";
 

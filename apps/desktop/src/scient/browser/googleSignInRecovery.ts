@@ -1,4 +1,4 @@
-import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts";
+import type { DesktopPreviewSignInBlockedEvent } from "@t3tools/contracts/ipc";
 import {
   googleSignInPage,
   isGoogleOAuthPage,

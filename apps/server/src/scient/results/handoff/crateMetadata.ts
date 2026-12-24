@@ -1,4 +1,4 @@
-import type { ResultHandoffManifest } from "@t3tools/contracts";
+import type { ResultHandoffManifest } from "@t3tools/contracts/scientResultHandoff";
 
 import { includedDataPath } from "./handoffFiles.ts";
 

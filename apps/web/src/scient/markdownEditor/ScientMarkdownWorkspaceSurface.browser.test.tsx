@@ -9,9 +9,6 @@ import {
 } from "../../../test/render";
 
 import { StrictMode, useEffect, useRef, useState } from "react";
-import { userEvent } from "vitest/browser";
-import { closeHistory, undo } from "prosemirror-history";
-
 import { AllSelection, NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -21,17 +18,18 @@ import {
   type MarkdownSaveIntent,
   type MarkdownPersistenceReadResult,
 } from "@scientfactory/scient-markdown";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { resolveChatShortcutCommand } from "../../keybindings";
 import type { MarkdownPersistenceLease } from "./persistence/markdownPersistenceRegistry";
-import { MarkdownPersistenceRegistry } from "./persistence/markdownPersistenceRegistry";
+import {
+  coordinatorHistoryLeaseMembers,
+  MarkdownPersistenceRegistry,
+} from "./persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./persistence/markdownDraftCheckpointTestkit";
 
-import {
-  ScientMarkdownWorkspaceSurface as ProductionScientMarkdownWorkspaceSurface,
-  type ScientMarkdownWorkspaceSurfaceProps,
-} from "./ScientMarkdownWorkspaceSurface";
+import { RenderedAlone } from "./host/renderedAlone.testkit";
+import type { ScientMarkdownWorkspaceSurfaceProps } from "./ScientMarkdownWorkspaceSurface";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 import { surfaceOwnsShortcut } from "../keyboard/ownership";
 import { useActivePendingSurfaceDeparture } from "../fileSurfaces/usePendingSurfaceDeparture";
@@ -44,8 +42,9 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
 } from "../../hooks/useSettings";
+import { userEvent } from "vitest/browser";
 
-type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence"> & {
+type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence" | "viewBinding"> & {
   readonly source: string;
   readonly revision: string;
   readonly coordinator?: DocumentPersistenceCoordinator<MarkdownReconciliation>;
@@ -101,16 +100,21 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
       if (accepted && previous !== source) bindings.current.onDraftSourceChange?.(source);
       return accepted;
     },
-    applyEdit: coordinator.applyEdit.bind(coordinator),
+    // Rendered's edits arrive as exact patches; the host hears of them as of any other change.
+    applyEdit: (edit) => {
+      const previous = coordinator.getSnapshot().draftSource;
+      const outcome = coordinator.applyEdit(edit);
+      const source = coordinator.getSnapshot().draftSource;
+      if (outcome.accepted && previous !== source) bindings.current.onDraftSourceChange?.(source);
+      return outcome;
+    },
+    ...coordinatorHistoryLeaseMembers(coordinator),
     noteFreshnessHint: (reason) => coordinator.noteFreshnessHint(reason),
     flushNow: () => coordinator.flushNow(),
     recreateMissingCurrent: () => coordinator.recreateMissingCurrent(),
     noteMutationFailure: (error, mutationId) => coordinator.noteMutationFailure(error, mutationId),
     resolveRetainedAttention: (recoveryId, currentRevision) =>
       coordinator.resolveRetainedAttention(recoveryId, currentRevision),
-    reviewRetainedCurrent: (recoveryId) => coordinator.reviewRetainedCurrent(recoveryId),
-    reviewUnchangedRefusal: (currentRevision) =>
-      coordinator.reviewUnchangedRefusal(currentRevision),
     retry: () => coordinator.retry(),
     refresh: () => coordinator.refresh(),
     resolveWithLocal: (revision) => coordinator.resolveWithLocal(revision),
@@ -140,7 +144,20 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
       previous = current;
     });
   }, [coordinator]);
-  return <ProductionScientMarkdownWorkspaceSurface {...props} persistence={persistence} />;
+  return <RenderedAlone {...props} persistence={persistence} />;
+}
+
+/** Types `text` over the whole document, as one plain paragraph. */
+function typeOver(controller: ScientMarkdownEditorView, text: string): void {
+  const view = controller.view!;
+  const { paragraph } = view.state.schema.nodes;
+  view.dispatch(
+    view.state.tr.replaceWith(
+      0,
+      view.state.doc.content.size,
+      paragraph!.create(null, view.state.schema.text(text)),
+    ),
+  );
 }
 
 describe("ScientMarkdownWorkspaceSurface", () => {
@@ -164,7 +181,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
   async function mountPersistenceFixture(_fixture: _Fixture, props: TestSurfaceProps) {
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const changed = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const changed = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -173,7 +190,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const controller = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
       (item) => item.view?.dom.isConnected,
     )!;
-    await act(() => controller.replaceUserSource("My draft"));
+    await act(() => typeOver(controller, "My draft"));
     const coordinator = changed.mock
       .instances[0] as DocumentPersistenceCoordinator<MarkdownReconciliation>;
     return { root, controller, coordinator };
@@ -257,10 +274,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
     _fixture.root0.push(root);
     await act(
-      async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface persistence={firstLease} ariaLabel="Paper" />,
-        ),
+      async () => await root.rerender(<RenderedAlone persistence={firstLease} ariaLabel="Paper" />),
     );
     const first = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     let position = -1;
@@ -288,12 +302,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     )!;
     await act(
       async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface
-            persistence={otherLease}
-            ariaLabel="Other paper"
-          />,
-        ),
+        await root.rerender(<RenderedAlone persistence={otherLease} ariaLabel="Other paper" />),
     );
     const other = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     expect(other.session.state.doc.textContent).toBe("Other project");
@@ -306,9 +315,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const secondLease = registry.acquire(target, null)!;
     await act(
       async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface persistence={secondLease} ariaLabel="Paper" />,
-        ),
+        await root.rerender(<RenderedAlone persistence={secondLease} ariaLabel="Paper" />),
     );
     const second = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     expect(second.session.state.doc.nodeAt(position)?.attrs.source).toBe("@smith\n@jones");
@@ -360,12 +367,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     );
     _fixture.root0.push(firstRoot, secondRoot);
     await act(async () => {
-      await firstRoot.rerender(
-        <ProductionScientMarkdownWorkspaceSurface persistence={firstLease} ariaLabel="First" />,
-      );
-      await secondRoot.rerender(
-        <ProductionScientMarkdownWorkspaceSurface persistence={secondLease} ariaLabel="Second" />,
-      );
+      await firstRoot.rerender(<RenderedAlone persistence={firstLease} ariaLabel="First" />);
+      await secondRoot.rerender(<RenderedAlone persistence={secondLease} ariaLabel="Second" />);
     });
     const controllers = mount.mock.instances as unknown as ScientMarkdownEditorView[];
     const first = controllers.find((item) => firstHost.contains(item.view?.dom ?? null))!;
@@ -468,7 +471,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
 
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
     const opened = vi.fn();
-    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     let resolveSave!: (value: { revision: string }) => void;
     const saved = new Promise<{ revision: string }>((resolve) => {
       resolveSave = resolve;
@@ -537,7 +540,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     let flushing!: Promise<boolean>;
     await act(() => {
       flushing = coordinator.flushNow();
-      controller.replaceUserSource("Latest edit");
+      typeOver(controller, "Latest edit");
     });
     await act(
       async () =>
@@ -580,7 +583,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       .mockResolvedValueOnce({ revision: "r2" });
     const onPendingChange = vi.fn();
     const mount = vi.spyOn(ScientMarkdownEditorView.prototype, "mount");
-    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "change");
+    const synchronize = vi.spyOn(DocumentPersistenceCoordinator.prototype, "applyEdit");
     const host = document.createElement("div");
     document.body.append(_ownDOM(_fixture, host));
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
@@ -918,7 +921,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       pending: true,
     });
     await act(async () => {
-      controller.replaceUserSource("Newer edit");
+      typeOver(controller, "Newer edit");
       coordinator.setConnected(false);
       replayAcknowledgement.resolve();
       await vi.advanceTimersByTimeAsync(0);
@@ -946,89 +949,6 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       pending: false,
     });
     expect(onSaveConfirmed).toHaveBeenLastCalledWith("Newer edit", "r2");
-  });
-
-  it("opens the formatting row only when asked, and keeps that choice for every document", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
-    await freshClientSettings(_fixture);
-
-    // The fixture types into the document before returning.
-    const { controller } = await mountPersistenceFixture(_fixture, {
-      source: "# Results\n",
-      revision: "r0",
-      ariaLabel: "Results",
-      persist: async () => ({ revision: "r1" }),
-    });
-    const rows = () =>
-      Array.from(
-        document.querySelectorAll<HTMLElement>("[role='toolbar'][aria-label='Document actions']"),
-      );
-    const shown = (row: HTMLElement) => row.querySelector("[data-dock-group]") !== null;
-    const toggle = (row: HTMLElement, label: string) =>
-      row.querySelector<HTMLButtonElement>(`[aria-label='${label}']`)!;
-    const [first] = rows();
-    expect(shown(first!)).toBe(false);
-
-    // A caret link opened from the keyboard and cancelled leaves the row as it was.
-    await openCaretLink(controller);
-    await act(() => linkPopupButton("Cancel").click());
-    await vi.waitFor(() => expect(linkInputs()).toHaveLength(0));
-    expect(shown(first!)).toBe(false);
-    expect(toggle(first!, "Show formatting tools")).not.toBeNull();
-
-    await act(() => toggle(first!, "Show formatting tools").click());
-    expect(shown(first!)).toBe(true);
-    // Saved with the client settings, which the desktop app writes to disk at once, so a quit
-    // right after the click keeps it.
-    await vi.waitFor(() => expect(savedRowChoice()).toBe(true));
-
-    const host = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, host));
-    const second = _fixture.stack.use(
-      await _fixtureRender(null, { container: host, router: false }),
-    );
-    _fixture.root0.push(second);
-    await act(
-      async () =>
-        await second.rerender(
-          <ScientMarkdownWorkspaceSurface
-            source={"Another\n"}
-            revision="r0"
-            ariaLabel="Another"
-            persist={async () => ({ revision: "r1" })}
-          />,
-        ),
-    );
-    const secondRow = rows().find((row) => host.contains(row))!;
-    expect(shown(secondRow)).toBe(true);
-
-    await act(() => toggle(secondRow, "Hide formatting tools").click());
-    expect(rows().map(shown)).toEqual([false, false]);
-    await vi.waitFor(() => expect(savedRowChoice()).toBe(false));
-
-    // After a restart, a document opens with the saved choice.
-    writeBrowserClientSettings({ ...readBrowserClientSettings()!, formattingRowVisible: true });
-    __resetClientSettingsPersistenceForTests();
-    await ensureClientSettingsHydrated();
-    const third = document.createElement("div");
-    document.body.append(_ownDOM(_fixture, third));
-    const reopened = _fixture.stack.use(
-      await _fixtureRender(null, { container: third, router: false }),
-    );
-    _fixture.root0.push(reopened);
-    await act(
-      async () =>
-        await reopened.rerender(
-          <ScientMarkdownWorkspaceSurface
-            source={"Reopened\n"}
-            revision="r0"
-            ariaLabel="Reopened"
-            persist={async () => ({ revision: "r1" })}
-          />,
-        ),
-    );
-    expect(shown(rows().find((row) => third.contains(row))!)).toBe(true);
   });
 
   it("opens keyboard link and math tools from a hidden row at any width and never holds it open", async () => {
@@ -1152,10 +1072,11 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const math = () => row.querySelector("[data-dock-group='math']");
     const field = "input[aria-label='Find a math symbol or command']";
     const draft = () => controller.session.session.draftSource.trimEnd();
-    await act(() => controller.replaceUserSource("Take one tablet."));
+    await act(() => typeOver(controller, "Take one tablet."));
     const view = controller.view!;
     const at = view.state.doc.textContent.indexOf("one ") + 1;
-    await act(() => view.dispatch(closeHistory(view.state.tr).delete(at, at + 4)));
+    coordinator.closeHistoryGroup();
+    await act(() => view.dispatch(view.state.tr.delete(at, at + 4)));
     await act(() => {
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
       view.focus();
@@ -1164,7 +1085,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => controller.mathInput.execute("math.palette"));
     await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
     await userEvent.keyboard("alpha");
-    await act(() => undo(view.state, view.dispatch));
+    const { editVersion } = coordinator.getSnapshot();
+    await act(() => coordinator.undo({ basedOnVersion: editVersion }));
     expect(draft()).toBe("Take one tablet.");
 
     for (const visible of [true, false]) {
@@ -1196,10 +1118,10 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(view.isDestroyed).toBe(true);
     expect(controller.view).toBeNull();
-    expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "My draft", pending: true });
+    expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "My draft\n", pending: true });
     expect(await coordinator.flushNow()).toBe(true);
     expect(coordinator.getSnapshot()).toMatchObject({
-      baselineSource: "My draft",
+      baselineSource: "My draft\n",
       baselineRevision: "r1",
       pending: false,
     });

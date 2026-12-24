@@ -1,4 +1,4 @@
-import type { ScientLatexBuildFailureClass } from "@t3tools/contracts";
+import type { ScientLatexBuildFailureClass } from "@t3tools/contracts/scientLatex";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Clock from "effect/Clock";
@@ -33,11 +33,12 @@ export interface OperationDetails {
   readonly missingPackage?: string;
   readonly installer?: "uv" | "pip" | "conda";
   readonly installStep?: "validate" | "identify" | "inspect" | "resolve" | "download" | "publish";
+  /** Where the package went: the project's own environment, or beside the session's Python. */
+  readonly packageDestination?: "project" | "beside";
   readonly notebookMode?: "fresh" | "sweep";
   readonly parameterised?: boolean;
   readonly sweepSize?: number;
   readonly sweepFailed?: number;
-  readonly cellCount?: number;
   readonly failureStep?: string;
   readonly platformMethod?: string;
   readonly platformReason?: string;
@@ -69,7 +70,22 @@ export interface OperationObservation {
   readonly entry?: "console" | "file" | "selection" | "cell" | "run-file";
   readonly runtimeSource?: string;
   readonly details?: OperationDetails;
+  /** A failed LaTeX build's first TeX error, as a closed class (`latexErrorClass`). */
+  readonly texErrorClass?: string;
+  /**
+   * What the operation works on (a document), in local memory only: a success after failures of
+   * the same subject is its recovery. Never part of the event payload.
+   */
+  readonly subject?: string;
 }
+
+/** A subject's failures since it last succeeded. */
+interface Break {
+  readonly since: number;
+  failures: number;
+}
+
+const MAX_BROKEN_SUBJECTS = 1_000;
 
 function failureAttribution(input: OperationObservation): FailureAttribution | undefined {
   if (input.status !== "failed") return undefined;
@@ -94,10 +110,35 @@ export const makeOperationAnalytics = Effect.gen(function* () {
   const analytics = service.value;
   const availability = yield* ScientAnalyticsAvailability;
   const operations = new Map<string, boolean>();
+  const broken = new Map<string, Break>();
+  /** A failure opens (or extends) the subject's break; a success ends it and reports it. */
+  const recovery = (input: OperationObservation) => {
+    if (input.subject === undefined) return {};
+    const current = broken.get(input.subject);
+    if (input.status === "failed") {
+      if (current === undefined)
+        rememberBounded(
+          broken,
+          input.subject,
+          { since: input.finishedAt ?? input.startedAt, failures: 1 },
+          MAX_BROKEN_SUBJECTS,
+        );
+      else current.failures += 1;
+      return {};
+    }
+    if (input.status !== "completed" || current === undefined) return {};
+    broken.delete(input.subject);
+    return {
+      recovered: true,
+      sinceBrokeMs: Math.max(0, (input.finishedAt ?? input.startedAt) - current.since),
+      failedAttempts: current.failures,
+    };
+  };
   return (input: OperationObservation) =>
     Effect.gen(function* () {
       if (!availability.available) {
         operations.clear();
+        broken.clear();
         return;
       }
       const previous = operations.get(input.key);
@@ -119,10 +160,12 @@ export const makeOperationAnalytics = Effect.gen(function* () {
           ...(input.entry === undefined ? {} : { entry: input.entry }),
           ...(input.runtimeSource === undefined ? {} : { runtimeSource: input.runtimeSource }),
           ...input.details,
+          ...(input.texErrorClass === undefined ? {} : { texErrorClass: input.texErrorClass }),
           ...(input.operationKind === "compute-artifact"
             ? { captureSchemaVersion: 2, captureSource: "run-file" }
             : {}),
           ...input.capture,
+          ...recovery(input),
         },
       );
     }).pipe(Effect.ignoreCause());

@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesJoinDifferenceRow,
   ScientSourcesJoinDifferences,
   ScientSourcesLibraryOrganizeAction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { T, useGT, useMessages, select, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

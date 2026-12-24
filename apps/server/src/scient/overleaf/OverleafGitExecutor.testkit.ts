@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds the shipped helper in an isolated test directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds the shipped helper in an isolated test directory.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

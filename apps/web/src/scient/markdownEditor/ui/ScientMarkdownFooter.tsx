@@ -8,10 +8,10 @@ import type { MessageResolver } from "~/i18n/messages";
 import { DocumentFooter } from "../../writing/DocumentFooter";
 import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
 import { countSelectedWords, tableCaretPosition } from "../../writing/caretStatus";
-import { countWords } from "../../writing/documentCounts";
 import { DockDivider, DockMenu } from "../../writing/dockChrome";
 import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
 import { TableActions, TableMenuItems } from "./ScientMarkdownControls";
+import { countDocumentWords } from "./markdownWordCount";
 
 /** Where the caret is, in the words the bar uses for the same things. */
 function markdownCaretPosition(
@@ -42,7 +42,9 @@ function markdownCaretPosition(
  */
 export function ScientMarkdownFooter({
   controller,
+  updating,
 }: {
+  readonly updating?: boolean;
   readonly controller: ScientMarkdownEditorView;
 }) {
   const gt = useGT();
@@ -54,13 +56,21 @@ export function ScientMarkdownFooter({
   );
   const state = controller.view?.state ?? null;
   const document = state?.doc ?? null;
-  const total = document ? countWords(document.textBetween(0, document.content.size, " ", " ")) : 0;
+  // Kept per block: moving the caret or typing does not read the whole document again.
+  const total = document ? countDocumentWords(document) : 0;
   const selected = state ? countSelectedWords(state) : null;
   return (
     <DocumentFooter
       label={gt`Document status`}
-      position={markdownCaretPosition(snapshot, state, messages)}
-      words={document ? { total, selected } : null}
+      leading={
+        updating ? (
+          <span role="status" className="truncate">
+            {gt`Editing paused while the document updates…`}
+          </span>
+        ) : null
+      }
+      position={updating ? null : markdownCaretPosition(snapshot, state, messages)}
+      words={!updating && document ? { total, selected } : null}
     >
       {snapshot.editable && snapshot.inTable ? (
         <>

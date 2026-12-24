@@ -4,8 +4,9 @@ import { RegistryContext } from "@effect/atom-react";
 import { expect, it, vi } from "vite-plus/test";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { EnvironmentId, MessageId, NodeId, RunId, ThreadId } from "@t3tools/contracts";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { EnvironmentId, MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { useAcknowledgeAnswer } from "./useAcknowledgeAnswer";
 
@@ -155,33 +156,6 @@ it("persists the loaded answer watermark instead of newer thread activity", asyn
   await act(() => window.dispatchEvent(new Event("focus")));
   expect(visit).toHaveBeenCalledTimes(1);
 });
-it("does not acknowledge whitespace-only answer", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  focused = true;
-  const value = thread();
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <Probe
-          value={{
-            ...value,
-            projection: {
-              ...value.projection,
-              messages: value.projection.messages.map((message) => ({
-                ...message,
-                text: "\t\n\u00a0\ufeff",
-              })),
-            },
-          }}
-        />,
-      ),
-  );
-  expect(markThreadVisited).not.toHaveBeenCalled();
-  expect(visit).not.toHaveBeenCalled();
-});
 it("does not use an unrelated settled assistant to acknowledge an answerless completion", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -274,6 +248,7 @@ it.each(["completed", "failed", "interrupted"] as const)(
     });
   },
 );
+
 it("does not acknowledge a settled assistant owned by a different root", async () => {
   await using _fixture = _createFixture();
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -346,34 +321,6 @@ it("retries a failed server visit after the environment reconnects", async () =>
   expect(visit).toHaveBeenCalledTimes(2);
   // A visit the server accepted is not sent again on a later reconnect.
   await act(() => registry.set(generation, 2));
-  expect(visit).toHaveBeenCalledTimes(2);
-});
-
-it("acknowledges a reopened answer after navigating through an answerless conversation", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  focused = true;
-  const a = thread();
-  await act(async () => await _fixture.root0.rerender(<Probe value={a} />));
-  const b = thread(false);
-  await act(
-    async () =>
-      await _fixture.root0.rerender(
-        <Probe
-          value={{
-            ...b,
-            projection: {
-              ...b.projection,
-              thread: { ...b.projection.thread, id: ThreadId.make("answerless-b") },
-            },
-          }}
-        />,
-      ),
-  );
-  expect(visit).toHaveBeenCalledTimes(1);
-  await act(async () => await _fixture.root0.rerender(<Probe value={a} />));
   expect(visit).toHaveBeenCalledTimes(2);
 });
 

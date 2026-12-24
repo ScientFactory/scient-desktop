@@ -12,6 +12,8 @@ export type PackageInstallStep =
 export interface PackageInstallFacts {
   readonly failure?: PackageInstallFailure;
   readonly step?: PackageInstallStep;
+  /** The package was being added for Scient-managed Python. */
+  readonly managed?: boolean;
 }
 
 const marked = new WeakMap<object, PackageInstallFacts>();
@@ -29,13 +31,21 @@ export function markPackageInstallFailure<E extends object>(
   return error;
 }
 
-/** The facts an install error was marked with, following its `cause` once. */
+/** Adds whose Python the package was for, which only the session knows. */
+export function markPackageInstallRuntime<E extends object>(error: E, managed: boolean): E {
+  marked.set(error, { ...packageInstallFacts(error), managed });
+  return error;
+}
+
+/** The facts the nearest marked error among an error and its causes carries. */
 export function packageInstallFacts(error: unknown): PackageInstallFacts {
-  if (typeof error !== "object" || error === null) return {};
-  const own = marked.get(error);
-  if (own !== undefined) return own;
-  const cause = (error as { readonly cause?: unknown }).cause;
-  return typeof cause === "object" && cause !== null ? (marked.get(cause) ?? {}) : {};
+  let current = error;
+  for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth += 1) {
+    const facts = marked.get(current);
+    if (facts !== undefined) return facts;
+    current = (current as { readonly cause?: unknown }).cause;
+  }
+  return {};
 }
 
 /**
@@ -46,12 +56,15 @@ export function packageInstallFacts(error: unknown): PackageInstallFacts {
 const NETWORK_FAILURE =
   /dns error|failed to lookup address|error sending request|tcp connect error|connection (?:refused|reset|timed out)|operation timed out|network is unreachable|no route to host|could not connect|certificate verify failed|invalid peer certificate/iu;
 
+/** Whether an installer's own diagnostic says the package index could not be reached. */
+export const isInstallerNetworkFailure = (detail: string) => NETWORK_FAILURE.test(detail);
+
 /** The failure of an installer step from its process failure. */
 export function installerStepFailure(
   step: "inspect" | "resolve" | "download",
   detail: string,
 ): PackageInstallFailure {
-  if (step !== "inspect" && NETWORK_FAILURE.test(detail)) return "network";
+  if (step !== "inspect" && isInstallerNetworkFailure(detail)) return "network";
   switch (step) {
     // The session's own Python could not list what it has installed.
     case "inspect":

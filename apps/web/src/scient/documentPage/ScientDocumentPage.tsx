@@ -1,9 +1,9 @@
 /* oxlint-disable t3code/no-untranslated-copy -- the standalone page the desktop prints to PDF (main.tsx) mounts no GT provider and has no UI language; its placeholders stay English */
-import {
-  DOCUMENT_ASSET_URL_PREFIX,
-  type ScientDocumentPageAsset,
-  type ScientDocumentPageInput,
-} from "@t3tools/contracts";
+import { DOCUMENT_ASSET_URL_PREFIX } from "@t3tools/contracts/scientConversationExport";
+import type {
+  ScientDocumentPageAsset,
+  ScientDocumentPageInput,
+} from "@t3tools/contracts/scientDocumentExport";
 import {
   Children,
   createContext,

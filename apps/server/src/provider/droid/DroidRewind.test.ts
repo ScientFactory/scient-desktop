@@ -1,12 +1,8 @@
 import * as NodeAssert from "node:assert/strict";
 
 import { it } from "@effect/vitest";
-import {
-  NodeId,
-  ProviderThreadId,
-  ProviderTurnId,
-  type OrchestrationV2ProviderTurn,
-} from "@t3tools/contracts";
+import { NodeId, ProviderThreadId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import type { DroidControlClientFactory } from "./DroidControl.ts";

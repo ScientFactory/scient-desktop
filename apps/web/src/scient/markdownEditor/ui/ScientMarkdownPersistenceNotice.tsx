@@ -11,6 +11,10 @@ import {
   documentFailurePlainReason,
   documentFailureReason,
 } from "../persistence/documentFailureReason";
+import {
+  recoveryCopyFailureKind,
+  type RecoveryCopyFailureKind,
+} from "../persistence/markdownDraftCheckpoint";
 
 // The same small number of same-name files the plain viewer offers inline.
 const MAX_MISSING_FILE_CHOICES = 2;
@@ -30,6 +34,23 @@ function saveTextCopy(relativePath: string, text: string) {
   link.click();
   URL.revokeObjectURL(link.href);
 }
+
+/** Why recovery copies are not kept, in words that fit after "Couldn’t save:". */
+function useRecoveryReason() {
+  const gt = useGT();
+  return (kind: RecoveryCopyFailureKind): string =>
+    ({
+      unavailable: gt`recovery storage isn’t available`,
+      damaged: gt`this file’s recovery copy is damaged`,
+      "unknown-format": gt`this file’s recovery copy is from another version of Scient`,
+      owned: gt`this file is open in another window`,
+      unreviewed: gt`reopen this file to review its recovery copy`,
+      "too-large": gt`this file is too large for a recovery copy`,
+      full: gt`recovery storage is full`,
+    })[kind];
+}
+
+const noRecoveryStatus = () => null;
 
 /** Routine persistence is silent. Only an actionable episode is announced. */
 export function ScientMarkdownPersistenceNotice({
@@ -57,6 +78,11 @@ export function ScientMarkdownPersistenceNotice({
   };
   const snapshot = useSyncExternalStore(persistence.subscribe, persistence.getSnapshot);
   const pendingInput = useSyncExternalStore(persistence.subscribe, persistence.getPendingInput);
+  const recoveryStatus = useSyncExternalStore(
+    persistence.subscribe,
+    persistence.getRecoveryCopyStatus ?? noRecoveryStatus,
+  );
+  const recoveryReason = useRecoveryReason();
   const titleId = useId();
   const regionRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
@@ -71,10 +97,20 @@ export function ScientMarkdownPersistenceNotice({
         ? snapshot.pending && !snapshot.restoredDraft
           ? "failure"
           : "refresh"
-        : null;
+        : // Unsaved text with no recovery copy behind it: said once, until copies resume.
+          recoveryStatus !== null &&
+            snapshot.pending &&
+            !snapshot.restoredDraft &&
+            snapshot.recoverySource === null
+          ? "unprotected"
+          : null;
   const failed = issue === "failure";
   const paused = failed && snapshot.savePaused;
-  const plainReason = failed ? documentFailurePlainReason(snapshot.error) : null;
+  const recoveryKind = failed ? recoveryCopyFailureKind(snapshot.error) : null;
+  const plainReason = failed
+    ? (documentFailurePlainReason(snapshot.error) ??
+      (recoveryKind === null ? null : recoveryReason(recoveryKind)))
+    : null;
   // A plain reason is read only for a failed save.
   const title =
     issue === "input"
@@ -83,9 +119,11 @@ export function ScientMarkdownPersistenceNotice({
         ? gt`This file is no longer on disk`
         : issue === "refresh"
           ? refreshCopy.title
-          : plainReason
-            ? gt`Couldn’t save: ${{ reason: plainReason }}`
-            : gt`Couldn’t save`;
+          : issue === "unprotected" && recoveryStatus !== null
+            ? gt`Changes aren’t backed up: ${{ reason: recoveryReason(recoveryStatus) }}`
+            : plainReason
+              ? gt`Couldn’t save: ${{ reason: plainReason }}`
+              : gt`Couldn’t save`;
   const choices =
     issue === "refresh" && onOpenFile ? missingFileChoices.slice(0, MAX_MISSING_FILE_CHOICES) : [];
 
@@ -117,9 +155,11 @@ export function ScientMarkdownPersistenceNotice({
         ? gt`Your text is still here and hasn’t been saved anywhere.`
         : issue === "refresh"
           ? refreshCopy.description
-          : paused || snapshot.attention
-            ? gt`Your changes are still here.`
-            : gt`Your text is still here, and Scient keeps trying.`;
+          : issue === "unprotected"
+            ? gt`Your text is still here. Save a copy to keep it safe.`
+            : paused || snapshot.attention
+              ? gt`Your changes are still here.`
+              : gt`Your text is still here, and Scient keeps trying.`;
 
   const run = (operation: () => Promise<boolean>) =>
     createPersistenceNoticeOperation({ regionRef, setBusy })(operation);
@@ -183,7 +223,7 @@ export function ScientMarkdownPersistenceNotice({
                 <T>Return to Rich</T>
               </Button>
             ) : null
-          ) : issue === "failure" ? (
+          ) : issue === "failure" || issue === "unprotected" ? (
             <Button
               size="xs"
               variant="outline"
@@ -355,7 +395,9 @@ function createPersistenceNoticeOperation({
   setBusy: Dispatch<SetStateAction<boolean>>;
 }) {
   return async (operation: () => Promise<boolean>) => {
-    const focusWasInNotice = regionRef.current?.contains(document.activeElement) ?? false;
+    // The window the notice is drawn in, which can be a popped-out thread's.
+    const doc = regionRef.current?.ownerDocument ?? document;
+    const focusWasInNotice = regionRef.current?.contains(doc.activeElement) ?? false;
     const surface = regionRef.current?.parentElement;
     setBusy(true);
     try {
@@ -365,8 +407,7 @@ function createPersistenceNoticeOperation({
       // Only restore focus when the user's action removed its focused control.
       if (focusWasInNotice)
         requestAnimationFrame(() => {
-          if (document.activeElement !== document.body && document.activeElement?.isConnected)
-            return;
+          if (doc.activeElement !== doc.body && doc.activeElement?.isConnected) return;
           const editor =
             surface?.querySelector<HTMLElement>(
               ".scient-markdown-workspace [contenteditable='true']",

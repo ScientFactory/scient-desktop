@@ -1,12 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: reads produced .docx packages and probes fake Pandoc processes.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: reads produced .docx packages and probes fake Pandoc processes.
 /**
  * Real-Pandoc tests use SCIENT_PANDOC_BINARY and skip when absent; fixtures must never download a
  * tool implicitly.
  */
 import * as NodeFS from "node:fs";
 
-import type { DocumentAsset, DocumentBundle, DocumentCitation } from "@t3tools/contracts";
-import { ThreadId } from "@t3tools/contracts";
+import type {
+  DocumentAsset,
+  DocumentBundle,
+  DocumentCitation,
+} from "@t3tools/contracts/scientConversationExport";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as yauzl from "yauzl";
@@ -84,7 +88,7 @@ export function makeBundle(input: {
 }
 
 /** Every entry of a `.docx` (or any ZIP) as bytes, by path. */
-export function readZipEntries(filePath: string): Promise<Map<string, Buffer>> {
+function readZipEntries(filePath: string): Promise<Map<string, Buffer>> {
   return new Promise((resolve, reject) => {
     yauzl.open(filePath, { lazyEntries: true }, (openError, zip) => {
       if (openError || !zip) return reject(openError ?? new Error("no zip"));

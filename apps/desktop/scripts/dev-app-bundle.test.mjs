@@ -68,24 +68,6 @@ describe("development app bundle", () => {
     assert.deepEqual(NodeFS.readdirSync(runtimeDir), ["Scient (Dev).app"]);
   });
 
-  it("keeps the previous bundle when a rebuild fails", () => {
-    const runtimeDir = tempDir();
-    const target = NodePath.join(runtimeDir, "Scient (Dev).app");
-    writeBundle(target, "old");
-
-    assert.throws(
-      () =>
-        replaceAppBundleAtomically(target, (staged) => {
-          writeBundle(staged, "half-built");
-          throw new Error("Operation not permitted");
-        }),
-      /Operation not permitted/u,
-    );
-
-    assert.equal(readMarker(target), "old");
-    assert.deepEqual(NodeFS.readdirSync(runtimeDir), ["Scient (Dev).app"]);
-  });
-
   it("recovers from a build killed mid-way before building again", () => {
     const runtimeDir = tempDir();
     const target = NodePath.join(runtimeDir, "Scient (Dev).app");

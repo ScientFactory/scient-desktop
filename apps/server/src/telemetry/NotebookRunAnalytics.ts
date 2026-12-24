@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
+import { failedComputeStart } from "./ComputeFailures.ts";
 import {
-  computeSessionStartAttribution,
   notebookRunAttribution,
   type FailureAttribution,
   type NotebookRunFailure,
@@ -32,8 +32,8 @@ export function failedNotebookRun(
   return outcome;
 }
 
-/** Marks an error a notebook run raises with its closed reason. */
-export function markNotebookRunError<E extends object>(error: E, failure: NotebookRunFailure): E {
+/** Marks an error a run raises, or an outcome that lost its results, with its closed reason. */
+export function markNotebookRunFailure<E extends object>(error: E, failure: NotebookRunFailure): E {
   marked.set(error, notebookRunAttribution(failure));
   return error;
 }
@@ -41,24 +41,20 @@ export function markNotebookRunError<E extends object>(error: E, failure: Notebo
 const fieldOf = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
-/** The facts marked on an error or the first cause that has them; a failed start says its reason. */
+/** The facts marked on an error or its first cause that has them, or its failed session start. */
 function errorFacts(error: unknown): NotebookRunFacts {
   let current: unknown = error;
-  for (let depth = 0; depth < 4 && typeof current === "object" && current !== null; depth += 1) {
+  for (let depth = 0; depth < 6 && typeof current === "object" && current !== null; depth += 1) {
     const facts = marked.get(current);
     if (facts !== undefined) return facts;
-    const tag = fieldOf(current, "_tag");
-    const reason = fieldOf(current, "reason");
-    if (
-      (tag === "ComputeOperationError" || tag === "ComputeGatewayError") &&
-      fieldOf(current, "operation") === "start" &&
-      typeof reason === "string"
-    )
-      return computeSessionStartAttribution(reason, false);
     current = fieldOf(current, "cause");
   }
-  return { failureOwner: "unknown", failureCategory: "unknown" };
+  return failedComputeStart(error) ?? { failureOwner: "unknown", failureCategory: "unknown" };
 }
+
+/** An error as a failed outcome, for a sweep that goes on: it keeps whose failure it was. */
+export const failedNotebookRunFrom = (error: { readonly message: string }) =>
+  failedNotebookRun(errorFacts(error), error.message);
 
 export interface NotebookRunDimensions {
   readonly trigger: "user" | "agent";
@@ -103,7 +99,8 @@ const finishNotebookRun = Effect.fn("NotebookRunAnalytics.finish")(function* (
     ...details,
     ...(failed === undefined ? {} : { sweepFailed: failed }),
   };
-  if (Exit.isSuccess(exit) && exit.value._tag !== "failed") {
+  // A run whose results or notebook could not be saved is marked, though its cells finished.
+  if (Exit.isSuccess(exit) && exit.value._tag !== "failed" && !marked.has(exit.value)) {
     yield* observe({
       ...observation,
       status: "completed",

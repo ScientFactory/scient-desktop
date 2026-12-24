@@ -59,6 +59,11 @@ export const ProviderConnectionAccount = Schema.Struct({
   /** A sign-in is stored for it, so signing out has something to remove. */
   canDisconnect: Schema.Boolean,
   /**
+   * Not signed in, but the provider offers its models anyway, as for a local server that usually
+   * asks for no key. A server may still refuse; a turn that proves it does clears this.
+   */
+  signInOptional: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * Another entry of the list whose account this one signs in to: the two keep
    * one stored sign-in (ChatGPT's browser and device flows), so they share
    * their status and their sign-out, and the account is shown once.

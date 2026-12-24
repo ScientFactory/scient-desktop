@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
@@ -58,16 +58,5 @@ it.effect("finds the rebuilt instance when a lookup arrives during a runtime swi
       yield* Scope.close(switching, Exit.void);
       assert.strictEqual((yield* Fiber.join(lookup)).instanceId, instanceId);
     }).pipe(Effect.provide(layerWith(current)));
-  }),
-);
-
-it.effect("still reports an instance that no switch is rebuilding as missing", () =>
-  Effect.gen(function* () {
-    const current = yield* Ref.make<ProviderInstance | undefined>(undefined);
-    const lookup = yield* Effect.gen(function* () {
-      const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
-      return yield* registry.get(instanceId).pipe(Effect.exit);
-    }).pipe(Effect.provide(layerWith(current)));
-    assert.include(JSON.stringify(lookup), "ProviderAdapterRegistryLookupError");
   }),
 );

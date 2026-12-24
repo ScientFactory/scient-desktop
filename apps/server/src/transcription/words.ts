@@ -1,4 +1,4 @@
-import type { TranscriptionWord } from "@t3tools/contracts";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 
 export const wordKey = (word: Pick<TranscriptionWord, "term" | "language">) =>
   JSON.stringify([word.language.toLowerCase(), word.term.normalize("NFC").toLowerCase()]);
@@ -29,12 +29,15 @@ export function mergeWords(
     .map(({ word }) => word);
 }
 
+/** `accepts` skips terms an engine rejects, so they take none of its slots. */
 export function recognitionTerms(
   words: readonly TranscriptionWord[],
   fallback: readonly string[] = [],
+  accepts?: (term: string) => boolean,
 ) {
   const terms = new Map<string, string>();
   for (const term of [...words.map((word) => word.preferred ?? word.term), ...fallback]) {
+    if (accepts !== undefined && !accepts(term)) continue;
     const key = term.normalize("NFC").toLowerCase();
     if (!terms.has(key)) terms.set(key, term);
     if (terms.size === 16) break;

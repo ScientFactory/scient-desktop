@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a benchmark command run with node, outside any Effect runtime; it drives a local server, browser and files.
 // Use docs/internals/scient-latex-visual-performance.md for qualification gates. Read supplied
 // fixtures in place; without one, use a deterministic synthetic manuscript.
 import * as NodeChildProcess from "node:child_process";

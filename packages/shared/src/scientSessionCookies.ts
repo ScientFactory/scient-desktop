@@ -1,13 +1,13 @@
-import {
-  INCOGNITO_BROWSER_PROFILE_ID,
-  type AccountSessionsApplied,
-  type AccountSummary,
-  type BrowserProfileRecord,
-  type DesktopUnitOutcome,
-  type ProfileSendLog,
-  type SentProfileControls,
-  type SessionCookie,
-} from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  AccountSessionsApplied,
+  AccountSummary,
+  BrowserProfileRecord,
+  ProfileSendLog,
+  SentProfileControls,
+  SessionCookie,
+} from "@t3tools/contracts/scient/accounts";
+import type { DesktopUnitOutcome } from "@t3tools/contracts/scient/desktopAccountsBridge";
 
 import { sha256 } from "@noble/hashes/sha2";
 import * as Base64Url from "effect/encoding/Base64Url";

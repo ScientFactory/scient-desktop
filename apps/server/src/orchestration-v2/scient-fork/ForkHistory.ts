@@ -5,13 +5,12 @@ import { shownTurnMetadataSql } from "./ContextHistorySql.ts";
  * change the fork. Point directly to item owners for one-level reads; copy in-flight items and
  * plans. Clear inherited provider/run references while preserving original identity.
  */
-import {
-  TurnItemId,
-  ThreadId,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { TurnItemId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

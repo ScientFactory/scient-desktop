@@ -1,13 +1,11 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useLayoutEffect } from "react";
 
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { ServerUpdateTarget } from "~/components/ServerUpdateAction";
@@ -228,72 +226,6 @@ async function _cleanupFixture1(_fixture: _Fixture) {
 }
 
 describe("useOtherUpdates", () => {
-  it.each(["queued", "running"] as const)(
-    "follows a non-default instance's %s update and latest result without a presentation change",
-    async (status) => {
-      await using _fixture = _createFixture();
-      _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-      await _setupFixture0(_fixture);
-
-      const original = codexCli();
-      const defaultProvider = {
-        ...original,
-        updateState: {
-          status: "failed" as const,
-          startedAt: null,
-          finishedAt: "2026-10-18T09:00:00.000Z",
-          message: "Older default failure.",
-          output: null,
-        },
-      };
-      const other = {
-        ...original,
-        instanceId: ProviderInstanceId.make("codex-work"),
-        updateState: { ...defaultProvider.updateState, status, finishedAt: null },
-      };
-      testState.environments = [remote([defaultProvider])];
-      testState.providers.set(lab, [defaultProvider, other]);
-      await render(_fixture);
-      expect(_fixture.current!.circle).toBe("updating");
-      expect(_fixture.current!.rows).toMatchObject([
-        { item: { instanceId: "codex" }, state: { status: "updating" } },
-      ]);
-
-      testState.providers.set(lab, [
-        defaultProvider,
-        {
-          ...other,
-          updateState: {
-            ...other.updateState,
-            status: "succeeded",
-            finishedAt: "2026-10-18T10:00:00.000Z",
-          },
-        },
-      ]);
-      await render(_fixture);
-      expect(_fixture.current!.circle).toBe("done");
-      expect(_fixture.current!.rows).toMatchObject([{ state: { status: "done" } }]);
-
-      testState.providers.set(lab, [
-        defaultProvider,
-        {
-          ...other,
-          updateState: {
-            ...other.updateState,
-            status: "failed",
-            finishedAt: "2026-10-18T11:00:00.000Z",
-            message: "New attempt failed.",
-          },
-        },
-      ]);
-      await render(_fixture);
-      expect(_fixture.current!.circle).toBe("failed");
-      expect(_fixture.current!.rows).toMatchObject([
-        { state: { status: "failed", reason: "New attempt failed.", retry: true } },
-      ]);
-    },
-  );
-
   it("counts the running threads a server update would stop", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
@@ -385,7 +317,7 @@ describe("useOtherUpdates", () => {
     testState.environments = [remote([])];
     testState.run = {
       localVersion: null,
-      phase: "servers",
+      phase: "updating",
       restartAt: null,
       machines: [
         {

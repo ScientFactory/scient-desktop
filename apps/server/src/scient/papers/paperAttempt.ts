@@ -1,17 +1,19 @@
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import {
-  DEFAULT_BROWSER_PROFILE_ID,
   AccountsError,
-  ThreadId,
   type AccountId,
   type AccountSummary,
   type AccountTarget,
-  type EnvironmentId,
   type PaperAsked,
   type PaperItem,
   type PaperRequest,
+} from "@t3tools/contracts/scient/accounts";
+import {
+  ThreadId,
+  type EnvironmentId,
   type ProjectId,
   type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import { parseUrl } from "@t3tools/shared/url";
 import { publisherOf, universitiesOf, universityDetails } from "@t3tools/shared/scientPaperLinks";
 import { groupOf, universityGroups } from "@t3tools/shared/scientUniversityGroups";

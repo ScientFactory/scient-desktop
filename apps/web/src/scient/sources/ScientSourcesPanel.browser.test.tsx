@@ -1,12 +1,11 @@
 import { render } from "../../../test/render";
 import "../../index.css";
 
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesOverviewResult,
   ScientSourceDetailResult,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { mSource } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -348,6 +347,10 @@ it("shows a shared paper once, groups it by library and opens a child", async ()
   await capture("picker");
   await userEvent.click(page.getByText("Group by library"));
   await userEvent.keyboard("{Escape}");
+  // The closing navigator keeps its library tree (a "Medicine" toggle) until its exit ends.
+  await expect
+    .element(page.getByRole("searchbox", { name: "Search libraries" }))
+    .not.toBeInTheDocument();
   await vi.waitFor(() => expect(screen.getByText("Existing study").elements()).toHaveLength(2));
   await capture("groups");
   await userEvent.click(screen.getByRole("button", { name: "Medicine" }));
@@ -470,4 +473,120 @@ it("confirms both endpoints before a move and asks before converting a linked li
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ type: "error" })),
   );
   expect(config.select).not.toHaveBeenCalled();
+});
+
+it("opens a project inside this one as itself and edits only this project's sublibraries", async () => {
+  setup();
+  const select = vi.fn();
+  const child = { projectId: "p-thesis", sourceIds: ["paper"] };
+  const config: NavigatorProps = {
+    environmentId: "environment-1" as EnvironmentId,
+    target: { owner: "/lab", root: "/lab", title: "Lab" },
+    nodes: [
+      { id: ".", parent: ".", root: "/lab", name: "Lab", sourceIds: ["paper"] },
+      { id: "course", parent: ".", root: "/course", name: "Course", sourceIds: [] },
+      { ...child, id: "project:p", parent: ".", root: "/lab/thesis", name: "Thesis" },
+      { ...child, id: "project:p/m", parent: "project:p", root: "/methods", name: "Methods" },
+    ],
+    direct: false,
+    group: false,
+    pinned: true,
+    write: true,
+    dragging: false,
+    selection: ["paper"],
+    refresh: vi.fn(async () => {}),
+    stop: vi.fn(),
+    select,
+    toggleDirect: vi.fn(),
+    toggleGroup: vi.fn(),
+    togglePin: vi.fn(),
+  };
+  await using screen = await render(<LibraryNavigator config={config} inline />, { router: false });
+  await expect.element(screen.getByRole("button", { name: "Edit Course" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Edit Thesis" })).not.toBeInTheDocument();
+  // A paper can be added to the other project's list; moving stays within one project.
+  await userEvent.click(screen.getByRole("checkbox", { name: "Add to Thesis" }));
+  await expect
+    .element(screen.getByRole("button", { name: "Add to selected libraries" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Move instead…" }))
+    .not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: /^Methods/u }));
+  expect(select).toHaveBeenLastCalledWith({
+    owner: "/lab/thesis",
+    title: "Thesis",
+    root: "/methods",
+  });
+});
+
+it("opens a saved copy only a project inside this one has in that project", async () => {
+  setup();
+  const sample = await mocks.read(null, null, "library");
+  mocks.detail.mockImplementation(async (_environment, { sourceId }) => ({
+    ...sample.records[0],
+    fromSnapshot: true,
+    pinned: true,
+    formatVersion: 1,
+    projectId: "p",
+    sourceId,
+    issuedRaw: null,
+    abstract: "Only the saved copy says this.",
+    publisher: null,
+    volume: null,
+    issue: null,
+    pages: null,
+    language: null,
+    tags: [],
+    fieldProvenance: [],
+    note: null,
+    projectNote: null,
+    personalNote: null,
+  }));
+  // The other project's list comes late, after the panel already shows it as chosen.
+  const late = Promise.withResolvers<void>();
+  const overview = (root: string) => ({
+    ...sample,
+    libraries: [
+      { id: ".", name: ".", parent: ".", root: "/lab", sourceIds: [] },
+      {
+        id: "project:p",
+        name: "Thesis",
+        parent: ".",
+        root: "/lab/thesis",
+        projectId: "p",
+        sourceIds: ["paper"],
+      },
+    ],
+    scopes: { listed: "project", project: 1, library: 0 },
+    records: sample.records.map((r: ScientSourcesOverviewResult["records"][number]) => ({
+      ...r,
+      fromSnapshot: true,
+      pinned: root === "/lab/thesis",
+    })),
+  });
+  mocks.read.mockImplementation(async (_environment, root) => {
+    if (root === "/lab/thesis") await late.promise;
+    return overview(root);
+  });
+  await using screen = await render(
+    <div style={{ width: 580, height: 500, display: "flex", flexDirection: "column" }}>
+      <ScientSourcesPanel
+        environmentId={"environment-1" as EnvironmentId}
+        threadId={"thread-1" as ThreadId}
+        projectTitle="Lab"
+        root="/lab"
+        onOpenPdf={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  await userEvent.click(screen.getByText("Existing study"));
+  await vi.waitFor(() =>
+    expect(mocks.read.mock.calls.some(([, root]) => root === "/lab/thesis")).toBe(true),
+  );
+  late.resolve();
+  await expect.element(screen.getByText("Only the saved copy says this.")).toBeVisible();
+  for (const [, input] of mocks.detail.mock.calls)
+    expect(input).toMatchObject({ root: "/lab/thesis", sourceId: "paper" });
 });

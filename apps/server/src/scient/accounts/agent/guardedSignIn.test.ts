@@ -1,18 +1,16 @@
 import {
   ACCOUNT_CONNECTION_THREAD,
-  DEFAULT_BROWSER_PROFILE_ID,
   AccountId,
-  BrowserProfileId,
   AccountsError,
-  EnvironmentId,
-  PreviewAutomationTimeoutError,
-  PreviewTabId,
-  ProviderInstanceId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID, BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationTimeoutError } from "@t3tools/contracts/previewAutomation";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +22,7 @@ import * as Path from "effect/Path";
 import { AccountAgentService, layer as agentLayer } from "./AccountAgentService.ts";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 import { signInDetectionScript, signInStopScript } from "../signIn/detection.ts";
 import { HujiTrial, observeHujiTrial } from "../hujiDiagnostics.ts";
@@ -43,6 +41,7 @@ import {
   type SignInAttempt,
   type SignInCaller,
 } from "./guardedSignIn.ts";
+import { makeTestAnalytics } from "../../../../testkit/AnalyticsFixtures.ts";
 
 const scope = {
   threadId: ThreadId.make("thread-fixture"),
@@ -2531,7 +2530,7 @@ it.effect("guided HUJI setup only saves after its own submission succeeds", () =
       };
       const events: unknown[] = [];
       const analytics = AnalyticsService.of({
-        recordOwners: () => Effect.void,
+        ...makeTestAnalytics(),
         flush: Effect.void,
         record: (name, properties) =>
           Effect.sync(() => {

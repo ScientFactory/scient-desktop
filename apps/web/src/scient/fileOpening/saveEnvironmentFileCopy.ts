@@ -1,10 +1,7 @@
 import { type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type {
-  AssetCreateUrlResult,
-  AssetResource,
-  DesktopAssetCopyResult,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import type { AssetCreateUrlResult, AssetResource } from "@t3tools/contracts/assets";
+import type { DesktopAssetCopyResult } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { msg } from "gt-react";
 

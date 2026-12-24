@@ -1,7 +1,9 @@
 export {
+  ANALYTICS_TEXT_INPUT_LIMIT,
   BROWSER_ERROR_CODES,
   credentialAgeBucket,
   modelKey,
+  normalizeInheritedEvent,
   type CommandCategory,
   type FailureCategory,
   type FailureOwner,
@@ -13,6 +15,7 @@ export {
 } from "./contract.ts";
 export {
   analyticsPackageName,
+  analyticsRequirementName,
   analyticsRuntimeOrigin,
   missingPythonModule,
   type ComputeRuntimeOrigin,

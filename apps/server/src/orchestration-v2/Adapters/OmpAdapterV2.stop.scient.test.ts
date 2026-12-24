@@ -2,16 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   RunId,
   RunAttemptId,
   ThreadId,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -20,6 +22,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -27,11 +30,13 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { isRecord } from "effect-omp-rpc/schema";
 import * as ServerConfig from "../../config.ts";
+import { nativeOmpOrchestration } from "../../provider/testUtils/nativeOmpOrchestration.ts";
 import { scriptedOmpRpc } from "../../provider/testUtils/scriptedOmpRpc.ts";
 import { ompTarget, type OmpTarget } from "../../provider/omp/OmpTarget.ts";
+import { OmpModelRefreshError } from "../../provider/omp/OmpModel.ts";
 import { scientAgentTarget } from "../../provider/scient/ScientAgentTarget.ts";
 import { makeOmpAdapterV2 } from "./OmpAdapterV2.ts";
 
@@ -49,6 +54,8 @@ const TestLayer = Layer.mergeAll(
 const harness = Effect.fnUntraced(function* (
   configuration: Partial<Parameters<typeof scriptedOmpRpc>[0]> = {},
   target: OmpTarget = ompTarget,
+  /** Runs once a file is written, before the write reports back. */
+  written: (file: string) => Effect.Effect<void> = () => Effect.void,
 ) {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
@@ -79,7 +86,11 @@ const harness = Effect.fnUntraced(function* (
     environment: {},
     homePath: path.join(config.stateDir, "home"),
     spawner: yield* ChildProcessSpawner.ChildProcessSpawner,
-    fileSystem: fs,
+    fileSystem: {
+      ...fs,
+      writeFileString: (file, data, options) =>
+        fs.writeFileString(file, data, options).pipe(Effect.tap(() => written(file))),
+    },
     path,
     random: yield* SecureRandom.SecureRandom,
     serverConfig: config,
@@ -158,12 +169,23 @@ const harness = Effect.fnUntraced(function* (
       if (predicate(event)) return event;
     }
   });
-  const start = Effect.fnUntraced(function* (ordinal: number, continuation = false) {
+  const start = Effect.fnUntraced(function* (
+    ordinal: number,
+    continuation = false,
+    shouldStartProviderTurn: () => Effect.Effect<boolean> = () => Effect.succeed(true),
+    thinkingLevel?: string,
+    message: { readonly text?: string; readonly attachments?: ReadonlyArray<ChatAttachment> } = {},
+    model = modelSelection.model,
+  ) {
     return yield* runtime.startTurn({
       appThread,
+      shouldStartProviderTurn,
       threadId,
       providerThread,
-      modelSelection,
+      modelSelection:
+        thinkingLevel === undefined
+          ? { ...modelSelection, model }
+          : { ...modelSelection, model, options: [{ id: "thinkingLevel", value: thinkingLevel }] },
       runtimePolicy,
       runId: RunId.make(`stop-run-${ordinal}`),
       runOrdinal: ordinal,
@@ -174,6 +196,7 @@ const harness = Effect.fnUntraced(function* (
         messageId: MessageId.make(`stop-message-${ordinal}`),
         text: "Hello",
         attachments: [],
+        ...message,
         createdBy: continuation ? "agent" : "user",
         creationSource: continuation ? "provider" : "web",
       },
@@ -228,6 +251,23 @@ const harness = Effect.fnUntraced(function* (
 });
 
 it.layer(TestLayer)("OMP graceful Stop", (it) => {
+  it.effect(
+    "stops the owned process if an acknowledged abort leaves a background job running",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const h = yield* harness({}, scientAgentTarget);
+          h.peer.state.pendingAsyncWork = true;
+          const stopping = yield* h.stop().pipe(Effect.forkChild);
+          yield* Deferred.await(h.abortSent);
+          yield* h.settle();
+          yield* Fiber.join(stopping);
+          assert.equal(h.peer.state.shutdowns, 1);
+          assert.isFalse(yield* h.lockExists());
+        }),
+      ),
+  );
+
   it.effect.each([ompTarget, scientAgentTarget])(
     "keeps $driverKind alive and fences autonomous starts until the next explicit send",
     (target) =>
@@ -515,3 +555,796 @@ it.layer(TestLayer)("OMP graceful Stop", (it) => {
       ),
   );
 });
+
+/** Turn 1 is done; turn 2's first state request goes unanswered, as when connector tools flood the agent. */
+const busyStart = Effect.fnUntraced(function* () {
+  let busy = false;
+  let stopped = false;
+  const asked = yield* Deferred.make<string | undefined>();
+  const h = yield* harness(
+    {
+      holdReply: (frame) =>
+        busy && frame.type === "get_state"
+          ? Deferred.succeed(asked, frame.id).pipe(Effect.asVoid)
+          : Effect.void,
+      silentReply: (frame) => busy && frame.type === "get_state",
+    },
+    scientAgentTarget,
+  );
+  yield* h.peer.finish();
+  yield* h.until((event) => event.type === "turn.terminal");
+  busy = true;
+  const starting = yield* h
+    .start(2, false, () => Effect.sync(() => !stopped))
+    .pipe(Effect.exit, Effect.forkChild);
+  const requestId = yield* Deferred.await(asked);
+  return {
+    ...h,
+    starting,
+    /** The late answer to the first request. */
+    answer: h.peer.emit([
+      { id: requestId, type: "response", command: "get_state", success: true, data: {} },
+    ]),
+    prompts: () => h.peer.state.prompts.length,
+    recover: () => {
+      busy = false;
+    },
+    recordStop: () => {
+      stopped = true;
+    },
+    ending: h.until((event) => event.type === "turn.terminal" && event.runOrdinal === 2),
+  };
+});
+
+it.layer(TestLayer)("a Scient Agent too busy to answer while a turn starts", (it) => {
+  it.effect("sends the message once the agent answers, past the RPC limit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("29 seconds");
+        h.recover();
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(h.starting)));
+        yield* h.peer.promptDelivered();
+        assert.equal(h.prompts(), 2);
+      }),
+    ),
+  );
+
+  it.effect("fails the turn without waiting when the agent exits", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* h.peer.close();
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(h.starting)));
+        assert.equal(h.prompts(), 1);
+      }),
+    ),
+  );
+
+  it.effect("gives up after two minutes on an agent that never answers", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("119 seconds");
+        assert.isUndefined(h.starting.pollUnsafe());
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(h.starting)));
+        assert.equal(h.prompts(), 1);
+      }),
+    ),
+  );
+
+  it.effect("sends nothing when the agent answers between a Stop and the next look for one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("10200 millis");
+        const before = h.peer.state.frames.length;
+        h.recordStop();
+        yield* h.answer;
+        yield* Fiber.join(h.starting);
+        // The agent, still busy, is asked for nothing more.
+        assert.lengthOf(h.peer.state.frames, before);
+        assert.equal(h.prompts(), 1);
+        assert.deepInclude(yield* h.ending, { status: "interrupted", promptDropped: true });
+        assert.equal(h.peer.state.shutdowns, 0);
+      }),
+    ),
+  );
+
+  it.effect("ends as stopped when a Stop is recorded just before the wait runs out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* busyStart();
+        yield* TestClock.adjust("119500 millis");
+        h.recordStop();
+        yield* TestClock.adjust("500 millis");
+        yield* Fiber.join(h.starting);
+        assert.equal(h.prompts(), 1);
+        assert.deepInclude(yield* h.ending, { status: "interrupted", promptDropped: true });
+      }),
+    ),
+  );
+
+  it.effect.each(["confirmed", "refused", "unanswered"] as const)(
+    "undoes a reasoning change when a Stop is recorded while it is applied (undo %s)",
+    (undo) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let stopped = false;
+          const applying = yield* Deferred.make<void>();
+          const h = yield* harness(
+            {
+              models: [
+                {
+                  provider: "test",
+                  id: "selected",
+                  input: ["text"],
+                  reasoning: true,
+                  thinking: { efforts: ["low", "medium", "high"], defaultLevel: "medium" },
+                },
+              ],
+              initial: { provider: "test", id: "selected", level: "low" },
+              holdReply: (frame) =>
+                Effect.suspend(() => {
+                  if (frame.type !== "set_thinking_level" || frame.level !== "high")
+                    return Effect.void;
+                  stopped = true;
+                  return Deferred.succeed(applying, undefined).pipe(Effect.asVoid);
+                }),
+              silentReply: (frame) =>
+                stopped && undo === "unanswered" && frame.type === "set_model",
+              setThinkingLevelError: (level) =>
+                stopped && undo === "refused" && level === "low" ? "Refused" : undefined,
+            },
+            scientAgentTarget,
+          );
+          yield* h.peer.finish();
+          yield* h.until((event) => event.type === "turn.terminal");
+          const starting = yield* h
+            .start(2, false, () => Effect.sync(() => !stopped), "high")
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(applying);
+          if (undo === "unanswered") yield* TestClock.adjust("3 seconds");
+          yield* Fiber.join(starting);
+          assert.lengthOf(h.peer.state.prompts, 1);
+          if (undo === "confirmed") assert.equal(h.peer.state.thinkingLevel, "low");
+          const ending = yield* h.until(
+            (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
+          );
+          assert.deepInclude(ending, {
+            status: "interrupted",
+            promptDropped: true,
+            threadDisposition: undo === "confirmed" ? "reusable" : "broken",
+          });
+        }),
+      ),
+  );
+
+  // The turn's own requests in order: state, state, model list, then the change and two more states.
+  it.effect.each([
+    { request: "get_state", ordinal: 2, outcome: "unanswered" },
+    { request: "get_available_models", ordinal: 1, outcome: "unanswered" },
+    { request: "set_thinking_level", ordinal: 1, outcome: "unanswered" },
+    { request: "set_thinking_level", ordinal: 1, outcome: "refused" },
+  ])("stops at once when $request is $outcome after a Stop", ({ request, ordinal, outcome }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let stopped = false;
+        let seen = Number.NEGATIVE_INFINITY;
+        const reached = yield* Deferred.make<void>();
+        const h = yield* harness(
+          {
+            models: [
+              {
+                provider: "test",
+                id: "selected",
+                input: ["text"],
+                reasoning: true,
+                thinking: { efforts: ["low", "high"], defaultLevel: "low" },
+              },
+            ],
+            initial: { provider: "test", id: "selected", level: "low" },
+            silentReply: (frame) => {
+              if (frame.type !== request || ++seen !== ordinal) return false;
+              stopped = true;
+              Deferred.doneUnsafe(reached, Effect.void);
+              return outcome === "unanswered";
+            },
+            setThinkingLevelError: (level) =>
+              outcome === "refused" && level === "high" ? "Refused" : undefined,
+          },
+          scientAgentTarget,
+        );
+        yield* h.peer.finish();
+        yield* h.until((event) => event.type === "turn.terminal");
+        seen = 0;
+        const starting = yield* h
+          .start(2, false, () => Effect.sync(() => !stopped), "high")
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reached);
+        if (outcome === "unanswered") yield* TestClock.adjust("1 second");
+        yield* Fiber.join(starting);
+        assert.lengthOf(h.peer.state.prompts, 1);
+        assert.equal(h.peer.state.thinkingLevel, "low");
+        const ending = yield* h.until(
+          (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
+        );
+        assert.deepInclude(ending, {
+          status: "interrupted",
+          promptDropped: true,
+          threadDisposition: "reusable",
+        });
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { name: "answered", ops: ["enter", "exit"], disposition: "reusable" },
+    { name: "unanswered", ops: ["enter", "exit"], disposition: "reusable" },
+    { name: "never undone", ops: ["enter", "exit"], disposition: "broken" },
+    { name: "already on", ops: ["enter"], disposition: "reusable" },
+  ] as const)(
+    "keeps the task of /plan unsent when a Stop is recorded while plan mode turns on ($name)",
+    ({ name, ops, disposition }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let stopped = false;
+          const entering = yield* Deferred.make<void>();
+          const planned: Array<unknown> = [];
+          const h = yield* harness(
+            {
+              silentReply: (frame) => {
+                if (frame.type !== "plan") return false;
+                planned.push((frame as { readonly op?: unknown }).op);
+                stopped = true;
+                Deferred.doneUnsafe(entering, Effect.void);
+                return name === "never undone" || (name === "unanswered" && planned.length === 1);
+              },
+            },
+            scientAgentTarget,
+          );
+          if (name === "already on") yield* h.peer.emit([{ type: "plan_updated", enabled: true }]);
+          yield* h.peer.finish();
+          yield* h.until((event) => event.type === "turn.terminal");
+          const starting = yield* h
+            .start(2, false, () => Effect.sync(() => !stopped), undefined, {
+              text: "/plan compare them",
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(entering);
+          if (name === "unanswered") yield* TestClock.adjust("1 second");
+          if (name === "never undone") yield* TestClock.adjust("4 seconds");
+          yield* Fiber.join(starting);
+          assert.deepEqual(planned, [...ops]);
+          assert.lengthOf(h.peer.state.prompts, 1);
+          const ending = yield* h.until(
+            (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
+          );
+          assert.deepInclude(ending, {
+            status: "interrupted",
+            promptDropped: true,
+            threadDisposition: disposition,
+          });
+          if (disposition === "broken") return;
+          // The conversation takes the next message as usual.
+          yield* h.start(3);
+          yield* h.peer.promptDelivered();
+          yield* h.peer.finish();
+          const next = yield* h.until(
+            (event) => event.type === "turn.terminal" && event.runOrdinal === 3,
+          );
+          assert.deepInclude(next, { status: "completed" });
+          assert.lengthOf(h.peer.state.prompts, 2);
+        }),
+      ),
+  );
+
+  /** Turn 1 is done, and turn 2 starts with a Stop that `stop` records. */
+  const secondTurn = Effect.fnUntraced(function* (
+    configure: (stop: () => void) => Parameters<typeof harness>[0],
+    ...[thinkingLevel, message, model]: [
+      level?: string,
+      message?: { readonly text?: string; readonly attachments?: ReadonlyArray<ChatAttachment> },
+      model?: string,
+    ]
+  ) {
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+    };
+    const h = yield* harness(configure(stop), scientAgentTarget);
+    yield* h.peer.finish();
+    yield* h.until((event) => event.type === "turn.terminal");
+    return {
+      ...h,
+      stop,
+      starting: yield* h
+        .start(2, false, () => Effect.sync(() => !stopped), thinkingLevel, message, model)
+        .pipe(Effect.exit, Effect.forkChild),
+      ending: h.until((event) => event.type === "turn.terminal" && event.runOrdinal === 2),
+    };
+  });
+
+  it.effect("ends as stopped when a Stop is recorded just before custom models time out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* secondTurn(
+          () => ({
+            refreshModels: Effect.sleep("5500 millis").pipe(
+              Effect.andThen(
+                Effect.fail(new OmpModelRefreshError({ reason: "timeout", detail: "Too slow" })),
+              ),
+            ),
+          }),
+          undefined,
+          undefined,
+          "scient_lab/custom",
+        );
+        yield* TestClock.adjust("5200 millis");
+        h.stop();
+        yield* TestClock.adjust("300 millis");
+        assert.isTrue(Exit.isSuccess(yield* Fiber.join(h.starting)));
+        assert.lengthOf(h.peer.state.prompts, 1);
+        assert.deepInclude(yield* h.ending, {
+          status: "interrupted",
+          promptDropped: true,
+          threadDisposition: "reusable",
+        });
+      }),
+    ),
+  );
+
+  it.effect("fails when the agent exits while an image is prepared, even after a Stop", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+        yield* fs.writeFile(
+          path.join(config.attachmentsDir, "stop-image.png"),
+          Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]),
+        );
+        let listing = false;
+        const reached = yield* Deferred.make<void>();
+        const h = yield* secondTurn(
+          () => ({
+            models: [{ provider: "test", id: "selected" }],
+            silentReply: (frame) => {
+              if (!listing || frame.type !== "get_available_models") {
+                listing ||= frame.type === "prompt";
+                return false;
+              }
+              Deferred.doneUnsafe(reached, Effect.void);
+              return true;
+            },
+          }),
+          undefined,
+          {
+            attachments: [
+              {
+                type: "image",
+                id: "stop-image",
+                name: "stop-image.png",
+                mimeType: "image/png",
+                sizeBytes: 12,
+              },
+            ],
+          },
+        );
+        yield* Deferred.await(reached);
+        h.stop();
+        yield* h.peer.close();
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(h.starting)));
+        assert.deepInclude(yield* h.ending, { status: "failed" });
+      }),
+    ),
+  );
+
+  it.effect("undoes a refused reasoning change once when a Stop is recorded with it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const undoing: Array<string> = [];
+        const h = yield* secondTurn(
+          (stop) => ({
+            models: [
+              {
+                provider: "test",
+                id: "selected",
+                input: ["text"],
+                reasoning: true,
+                thinking: { efforts: ["low", "high"], defaultLevel: "low" },
+              },
+            ],
+            initial: { provider: "test", id: "selected", level: "low" },
+            setThinkingLevelError: (level) => {
+              if (level !== "high") return undefined;
+              stop();
+              return "Refused";
+            },
+            // A second undo would go unanswered.
+            silentReply: (frame) => frame.type === "set_model" && undoing.push(frame.type) > 1,
+          }),
+          "high",
+        );
+        yield* Fiber.join(h.starting);
+        assert.lengthOf(undoing, 1);
+        assert.deepInclude(yield* h.ending, {
+          status: "interrupted",
+          threadDisposition: "reusable",
+        });
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { text: "/plan", op: "enter" },
+    { text: "/plan off", op: "exit" },
+  ])("$text completes when a Stop is recorded before the agent confirms it", ({ text, op }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const planned: Array<unknown> = [];
+        const h = yield* secondTurn(
+          (stop) => ({
+            silentReply: (frame) => {
+              if (frame.type === "plan") {
+                planned.push((frame as { readonly op?: unknown }).op);
+                stop();
+              }
+              return false;
+            },
+          }),
+          undefined,
+          { text },
+        );
+        yield* Fiber.join(h.starting);
+        assert.deepEqual(planned, [op]);
+        assert.deepInclude(yield* h.ending, { status: "completed" });
+      }),
+    ),
+  );
+
+  const backgroundResult = [
+    { type: "message_end", message: { role: "assistant", content: "Background result" } },
+    { type: "agent_end", messages: [], isTerminal: true },
+  ];
+
+  it.effect.each([
+    { stopped: true, refused: true, finishes: "after" },
+    { stopped: true, refused: false, finishes: "after" },
+    { stopped: true, refused: false, finishes: "before" },
+    { stopped: false, refused: false, finishes: "after" },
+    { stopped: false, refused: false, finishes: "before" },
+  ])(
+    "shows background work that joins a /plan turn and finishes $finishes the answer (stopped: $stopped, refused: $refused)",
+    ({ stopped, refused, finishes }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const reached = yield* Deferred.make<void>();
+          const answer = yield* Deferred.make<void>();
+          const planned: Array<unknown> = [];
+          const h = yield* secondTurn(
+            () => ({
+              commandError: (frame) => {
+                if (frame.type !== "plan") return undefined;
+                planned.push((frame as { readonly op?: unknown }).op);
+                return refused ? "Plan mode is disabled" : undefined;
+              },
+              holdReply: (frame) =>
+                frame.type === "plan" && planned.length === 1
+                  ? Deferred.succeed(reached, undefined).pipe(
+                      Effect.andThen(Deferred.await(answer)),
+                    )
+                  : Effect.void,
+            }),
+            undefined,
+            { text: "/plan compare them" },
+          );
+          yield* Deferred.await(reached);
+          const shown = (text: string) =>
+            h.until((event) => event.type === "message.updated" && event.message.text === text);
+          yield* h.peer.emit([
+            { type: "agent_start" },
+            { type: "message_end", message: { role: "assistant", content: "Background step" } },
+          ]);
+          yield* shown("Background step");
+          if (finishes === "before") {
+            yield* h.peer.emit(backgroundResult);
+            yield* shown("Background result");
+          }
+          if (stopped) h.stop();
+          yield* Deferred.succeed(answer, undefined);
+          yield* Fiber.join(h.starting);
+          if (!stopped) yield* h.peer.promptDelivered();
+          assert.lengthOf(h.peer.state.prompts, stopped ? 1 : 2);
+          // A refused command left no plan mode to turn off.
+          assert.deepEqual(planned, stopped && !refused ? ["enter", "exit"] : ["enter"]);
+          if (finishes === "after") yield* h.peer.emit(backgroundResult);
+          if (!stopped) yield* h.peer.finish();
+          assert.deepInclude(
+            yield* h.ending,
+            stopped
+              ? { status: "interrupted", promptDropped: true, threadDisposition: "reusable" }
+              : { status: "completed" },
+          );
+          assert.isTrue(
+            h.recorded.some(
+              (event) =>
+                event.type === "message.updated" && event.message.text === "Background result",
+            ),
+          );
+          assert.lengthOf(
+            h.recorded.filter((event) => event.type === "turn.terminal"),
+            2,
+          );
+          assert.equal(h.wakes(), 0);
+        }),
+      ),
+  );
+
+  it.effect.each(["Hello", "/plan compare them"])(
+    "sends nothing when a Stop is recorded while the turn waits to open (%s)",
+    (text) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const asked = yield* Deferred.make<string | undefined>();
+          let changed = false;
+          const h = yield* harness(
+            {
+              silentReply: (frame) => {
+                if (!changed || frame.type !== "get_state") return false;
+                Deferred.doneUnsafe(asked, Effect.succeed(frame.id));
+                return true;
+              },
+            },
+            scientAgentTarget,
+          );
+          yield* h.peer.finish();
+          yield* h.until((event) => event.type === "turn.terminal");
+          let stopped = false;
+          let looks = 0;
+          const starting = yield* h
+            .start(
+              2,
+              false,
+              () =>
+                Effect.gen(function* () {
+                  // The last look before the turn opens follows the whole selection. A model change
+                  // then has the session ask for the state, which goes unanswered.
+                  if (++looks === 3) {
+                    changed = true;
+                    yield* h.peer.emit([{ type: "model_changed" }]);
+                    yield* Deferred.await(asked);
+                    return true;
+                  }
+                  return !stopped;
+                }),
+              undefined,
+              { text },
+            )
+            .pipe(Effect.forkChild);
+          const requestId = yield* Deferred.await(asked);
+          stopped = true;
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(starting);
+          const ending = yield* h.until(
+            (event) => event.type === "turn.terminal" && event.runOrdinal === 2,
+          );
+          assert.deepInclude(ending, {
+            status: "interrupted",
+            promptDropped: true,
+            threadDisposition: "reusable",
+          });
+          changed = false;
+          yield* h.peer.emit([
+            { id: requestId, type: "response", command: "get_state", success: true, data: {} },
+          ]);
+          yield* h.start(3);
+          yield* h.peer.promptDelivered();
+          yield* h.peer.finish();
+          assert.deepInclude(
+            yield* h.until((event) => event.type === "turn.terminal" && event.runOrdinal === 3),
+            { status: "completed" },
+          );
+          assert.lengthOf(h.peer.state.prompts, 2);
+          assert.lengthOf(
+            h.peer.state.frames.filter((frame) => frame.type === "plan"),
+            0,
+          );
+        }),
+      ),
+  );
+
+  it.effect("turns plan mode off when a Stop is recorded just before /plan times out", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const entering = yield* Deferred.make<void>();
+        const planned: Array<unknown> = [];
+        const h = yield* secondTurn(
+          () => ({
+            silentReply: (frame) => {
+              if (frame.type !== "plan") return false;
+              planned.push((frame as { readonly op?: unknown }).op);
+              Deferred.doneUnsafe(entering, Effect.void);
+              return planned.length === 1;
+            },
+          }),
+          undefined,
+          { text: "/plan compare them" },
+        );
+        yield* Deferred.await(entering);
+        yield* h.peer.emit([{ type: "plan_updated", enabled: true }]);
+        yield* TestClock.adjust("29500 millis");
+        h.stop();
+        yield* TestClock.adjust("500 millis");
+        yield* Fiber.join(h.starting);
+        assert.deepEqual(planned, ["enter", "exit"]);
+        assert.deepInclude(yield* h.ending, { status: "interrupted", promptDropped: true });
+      }),
+    ),
+  );
+
+  it.effect("removes the prompt file when a Stop interrupts its write", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      let prompt: string | undefined;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          let stopped = false;
+          const reached = yield* Deferred.make<void>();
+          const h = yield* harness({ maxFrameBytes: 8_192 }, scientAgentTarget, (file) =>
+            Effect.suspend(() => {
+              if (!file.includes("scient-prompt-")) return Effect.void;
+              prompt = file;
+              return Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never));
+            }),
+          );
+          yield* h.peer.finish();
+          yield* h.until((event) => event.type === "turn.terminal");
+          const starting = yield* h
+            .start(2, false, () => Effect.sync(() => !stopped), undefined, {
+              text: "x".repeat(20_000),
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(reached);
+          stopped = true;
+          yield* TestClock.adjust("1 second");
+          yield* Fiber.join(starting);
+          assert.lengthOf(h.peer.state.prompts, 1);
+        }),
+      );
+      assert.isDefined(prompt);
+      assert.isFalse(yield* fs.exists(prompt!));
+    }),
+  );
+});
+
+it.live.each(["run.interrupt", "thread.stop"] as const)(
+  "public %s ends a turn waiting for a busy agent and keeps its message unsent",
+  (type) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let busy = false;
+        const asked = yield* Deferred.make<string | undefined>();
+        const peer = scriptedOmpRpc({
+          models: [{ provider: "test", id: "selected" }],
+          initial: { provider: "test", id: "selected" },
+          abortResponse: { steering: [], followUp: [] },
+          holdReply: (frame) =>
+            Effect.suspend(() => {
+              // Opening the conversation ends with its command list; the turn's own request is next.
+              if (frame.type === "get_available_commands") busy = true;
+              return busy && frame.type === "get_state"
+                ? Deferred.succeed(asked, frame.id).pipe(Effect.asVoid)
+                : Effect.void;
+            }),
+          silentReply: (frame) => busy && frame.type === "get_state",
+        });
+        const f = yield* nativeOmpOrchestration({
+          target: scientAgentTarget,
+          makeProcess: peer.makeProcess,
+        });
+        yield* f.run(({ send, waitFor, orchestrator }) =>
+          Effect.gen(function* () {
+            yield* send("Stopped message");
+            const requestId = yield* Deferred.await(asked);
+            yield* waitFor((p) => p.providerTurns.length === 1);
+            const { runs } = yield* orchestrator.getThreadProjection(f.threadId);
+            const stop = { commandId: CommandId.make("busy-stop"), threadId: f.threadId };
+            yield* orchestrator.dispatch(
+              type === "thread.stop" ? { ...stop, type } : { ...stop, type, runId: runs[0]!.id },
+            );
+            // The agent has not answered: only the turn itself can notice the Stop.
+            const ended = yield* waitFor((p) => p.runs[0]?.status === "interrupted");
+            assert.isTrue(ended.providerTurns[0]?.promptDropped);
+            busy = false;
+            yield* peer.emit([
+              { id: requestId, type: "response", command: "get_state", success: true, data: {} },
+            ]);
+            yield* send("Next message");
+            yield* waitFor((p) => p.providerTurns.some((t) => t.nativeAcceptance === "accepted"));
+            assert.lengthOf(peer.state.prompts, 1);
+            assert.include(String(peer.state.prompts[0]?.frame.message), "Next message");
+            assert.equal(peer.state.shutdowns, 0);
+          }),
+        );
+      }),
+    ).pipe(Effect.provide(TestLayer)),
+);
+
+it.live.each([{ joined: false }, { joined: true }])(
+  "public run.interrupt keeps a /plan task unsent and Resume sends it (background work joined: $joined)",
+  ({ joined }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const entering = yield* Deferred.make<void>();
+        const aborting = yield* Deferred.make<void>();
+        const planned: Array<unknown> = [];
+        const peer = scriptedOmpRpc({
+          models: [{ provider: "test", id: "selected" }],
+          initial: { provider: "test", id: "selected" },
+          abortResponse: { steering: [], followUp: [] },
+          silentReply: (frame) => {
+            if (frame.type === "abort_and_restore_queue")
+              Deferred.doneUnsafe(aborting, Effect.void);
+            if (frame.type !== "plan") return false;
+            planned.push((frame as { readonly op?: unknown }).op);
+            Deferred.doneUnsafe(entering, Effect.void);
+            return planned.length === 1;
+          },
+        });
+        const f = yield* nativeOmpOrchestration({
+          target: scientAgentTarget,
+          makeProcess: peer.makeProcess,
+        });
+        yield* f.run(({ send, waitFor, orchestrator }) =>
+          Effect.gen(function* () {
+            yield* send("/plan compare the two models");
+            yield* Deferred.await(entering);
+            yield* waitFor((p) => p.providerTurns.length === 1);
+            if (joined) {
+              yield* peer.emit([
+                { type: "agent_start" },
+                { type: "message_end", message: { role: "assistant", content: "Background step" } },
+              ]);
+              yield* waitFor((p) => p.messages.some((m) => m.text === "Background step"));
+            }
+            const { runs } = yield* orchestrator.getThreadProjection(f.threadId);
+            yield* orchestrator.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("plan-stop"),
+              threadId: f.threadId,
+              runId: runs[0]!.id,
+            });
+            if (joined) {
+              // The queued Stop reaches the agent while the joined work still runs.
+              yield* Deferred.await(aborting);
+              yield* peer.emit([{ type: "agent_end", messages: [], isTerminal: true }]);
+            }
+            const ended = yield* waitFor((p) => p.runs[0]?.status === "interrupted");
+            assert.isTrue(ended.providerTurns[0]?.promptDropped);
+            assert.deepEqual(planned, ["enter", "exit"]);
+            assert.lengthOf(peer.state.prompts, 0);
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("plan-resume"),
+              threadId: f.threadId,
+              messageId: MessageId.make("plan-resume"),
+              text: "Continue where you left off.",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+              manualContinuationOfRunId: runs[0]!.id,
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* waitFor((p) => p.providerTurns.some((t) => t.nativeAcceptance === "accepted"));
+            assert.lengthOf(peer.state.prompts, 1);
+            assert.include(String(peer.state.prompts[0]?.frame.message), "compare the two models");
+            assert.equal(peer.state.shutdowns, 0);
+          }),
+        );
+      }),
+    ).pipe(Effect.provide(TestLayer)),
+);

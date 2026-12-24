@@ -1,9 +1,9 @@
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderDriverKind,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  type AntigravitySettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { makeAgySession } from "../../provider/antigravity/AgySession.ts";
 import { ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS } from "../../provider/antigravity/WorkspaceInstructions.ts";
@@ -20,6 +20,7 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   nativeSessionFailure,
+  offerNativePrompt,
   NativeSessionOperationError,
   type NativeSession,
   type NativeSessionAdapterV2Options,
@@ -163,6 +164,7 @@ export function makeLegacyAntigravityAdapterV2(options: LegacyAntigravityAdapter
               const text = workspaceRuleSent
                 ? userText
                 : `<scient_instructions>\n${ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS.trim()}\n</scient_instructions>\n\n${userText}`;
+              yield* offerNativePrompt(turnInput);
               workspaceRuleSent = true;
               yield* onUpdate({ type: "offered", nativeTurnId });
               yield* session

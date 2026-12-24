@@ -2,7 +2,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { McpProtocol, type Tool } from "effect/ai";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import type * as Tool from "effect/ai/Tool";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
@@ -18,6 +19,10 @@ import {
 } from "./McpInvocationContext.ts";
 import { scientInvocationForMcp } from "./ScientMcpInvocation.ts";
 import { outsideCall, withProjectInput } from "./toolkits/sources/outside.ts";
+import { UNLISTED_COMPUTE_TOOLS } from "./toolkits/compute/tools.ts";
+
+/** Tools still registered for agents holding an earlier list, but left out of lists and search. */
+export const isUnlistedScientTool = (name: string): boolean => UNLISTED_COMPUTE_TOOLS.has(name);
 
 class ScientToolList extends RpcMiddleware.Service<ScientToolList>()("scient/mcp/ToolList") {}
 class ScientGreeting extends RpcMiddleware.Service<ScientGreeting>()("scient/mcp/Greeting") {}
@@ -48,7 +53,7 @@ function scientMcpInstructions(capabilities: ReadonlySet<McpCapability>): string
 }
 
 /** Listed tools are the server's registered descriptors, so each copy is made once per tool. */
-export function makeScientToolCopy() {
+function makeScientToolCopy() {
   const standard = new WeakMap<object, unknown>();
   const outside = new WeakMap<object, unknown>();
   return <T extends object>(tool: T, isOutside: boolean): T => {
@@ -151,6 +156,7 @@ export function makeScientToolListLayer(
             ...listed,
             tools: listed.tools
               .filter((tool) => {
+                if (isUnlistedScientTool(tool.name)) return false;
                 const operation = scientOperationCatalog.forTool(tool.name);
                 return operation === undefined
                   ? host.listed(tool.name, mcpInvocation.capabilities)

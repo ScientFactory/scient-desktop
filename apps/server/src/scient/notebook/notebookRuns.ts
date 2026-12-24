@@ -1,24 +1,28 @@
-// @effect-diagnostics nodeBuiltinImport:off -- result staging and run identifiers are server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- result staging and run identifiers are server-owned.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import {
   ComputeExecutionId,
   ComputeLanguageId,
-  ComputeResultsError,
   ComputeSessionId,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeExecutionRecord,
   type ComputeNotebookOutputsResult,
+} from "@t3tools/contracts/scient-compute";
+import {
+  ComputeResultsError,
   type ComputeResultParameter,
   type ComputeResultsRerunResult,
-  type NotebookFreshRunInput,
-  type NotebookFreshRun,
-  type NotebookFreshRunStatusInput,
-  type NotebookFreshRunStopInput,
-  type NotebookFreshRunSubscribeInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type {
+  NotebookFreshRunInput,
+  NotebookFreshRun,
+  NotebookFreshRunStatusInput,
+  NotebookFreshRunStopInput,
+  NotebookFreshRunSubscribeInput,
+} from "@t3tools/contracts/scientNotebook";
 import { notebookCellRun } from "@t3tools/shared/notebookStaleness";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -55,7 +59,8 @@ import { planNotebookRun } from "./notebookRunPlan.ts";
 import { computeRunAttribution } from "../../telemetry/FailureAttribution.ts";
 import {
   failedNotebookRun,
-  markNotebookRunError,
+  failedNotebookRunFrom,
+  markNotebookRunFailure,
   observeNotebookRun,
   refuseNotebookRun,
   type NotebookRunDimensions,
@@ -63,6 +68,15 @@ import {
 import type { OperationObservation } from "../../telemetry/OperationAnalytics.ts";
 
 const isComputeResultsError = Schema.is(ComputeResultsError);
+
+/** A run whose cells finished, marked for telemetry when its results or notebook did not save. */
+const finishedRun = <Outcome extends object>(
+  outcome: Outcome,
+  saved: { readonly results: boolean; readonly notebook: boolean },
+): Outcome =>
+  saved.results && saved.notebook
+    ? outcome
+    : markNotebookRunFailure(outcome, saved.results ? "notebook-not-saved" : "publication-failed");
 
 export async function mergedReads(
   executions: ReadonlyArray<ComputeExecutionRecord>,
@@ -231,7 +245,7 @@ export function makeNotebookRuns(deps: {
           inputs: request.inputs,
         }),
       catch: (cause) =>
-        markNotebookRunError(
+        markNotebookRunFailure(
           new ComputeResultsError({
             message:
               cause instanceof Error ? cause.message : "The notebook inputs could not be read.",
@@ -247,7 +261,7 @@ export function makeNotebookRuns(deps: {
     const plan = yield* Effect.try({
       try: () => planNotebookRun(receipt, overrides, injectionId),
       catch: (cause) =>
-        markNotebookRunError(
+        markNotebookRunFailure(
           new ComputeResultsError({
             message:
               cause instanceof Error ? cause.message : "The notebook parameters could not be read.",
@@ -305,6 +319,7 @@ export function makeNotebookRuns(deps: {
         languageId: ComputeLanguageId.make(receipt.language),
         executable: null,
         owner: { _tag: "file", path: request.scriptPath },
+        requester: request.threadId === undefined ? "person" : "agent",
         notebookRun: { executionId, parameters: parameterEnvironment },
       });
       const cellIds = new Map(cells.map(({ executionId, cellId }) => [executionId, cellId]));
@@ -412,9 +427,15 @@ export function makeNotebookRuns(deps: {
             if (cancelled !== undefined) attempt.cancelledCell = cancelled;
           }
         }
+        const interrupted =
+          ran.some((entry) => entry.result?.status === "cancelled") &&
+          !ran.some((entry) => entry.result?.status === "lost");
         // A cell's own error says whose failure it was, as its compute run reports it.
         return failure === undefined
-          ? failedNotebookRun("cells-incomplete", "The notebook stopped before all cells finished.")
+          ? failedNotebookRun(
+              interrupted ? "stopped" : "cells-incomplete",
+              "The notebook stopped before all cells finished.",
+            )
           : failedNotebookRun(
               computeRunAttribution(
                 {
@@ -489,7 +510,12 @@ export function makeNotebookRuns(deps: {
               }).pipe(Effect.as(failedNotebookRun("publication-failed", error.message))),
             ),
           );
-          if (alternative && revision._tag === "failed") return revision;
+          const wroteNothing = "empty" in revision && revision.empty === "nothing-written";
+          if (alternative && revision._tag === "failed")
+            return markNotebookRunFailure(
+              revision,
+              wroteNothing ? "no-results" : "publication-failed",
+            );
           const notebookMessage = alternative
             ? undefined
             : yield* notebooks
@@ -508,14 +534,15 @@ export function makeNotebookRuns(deps: {
                   Effect.match({ onSuccess: () => undefined, onFailure: (cause) => cause.message }),
                 );
           if (revision._tag === "failed") {
-            return {
-              _tag: "completed" as const,
-              notebookSaved: notebookMessage === undefined,
-              ...(notebookMessage === undefined ? {} : { notebookMessage }),
-              ...("empty" in revision && revision.empty === "nothing-written"
-                ? {}
-                : { message: revision.message }),
-            };
+            return finishedRun(
+              {
+                _tag: "completed" as const,
+                notebookSaved: notebookMessage === undefined,
+                ...(notebookMessage === undefined ? {} : { notebookMessage }),
+                ...(wroteNothing ? {} : { message: revision.message }),
+              },
+              { results: wroteNothing, notebook: notebookMessage === undefined },
+            );
           }
           if (!alternative) {
             const { counts } = yield* Effect.promise(() =>
@@ -534,12 +561,15 @@ export function makeNotebookRuns(deps: {
                   : [],
             ),
           );
-          return {
-            _tag: "published" as const,
-            summary,
-            ...(alternative ? {} : { notebookSaved: notebookMessage === undefined }),
-            ...(notebookMessage === undefined ? {} : { notebookMessage }),
-          };
+          return finishedRun(
+            {
+              _tag: "published" as const,
+              summary,
+              ...(alternative ? {} : { notebookSaved: notebookMessage === undefined }),
+              ...(notebookMessage === undefined ? {} : { notebookMessage }),
+            },
+            { results: true, notebook: notebookMessage === undefined },
+          );
         }),
       );
     }).pipe(
@@ -705,7 +735,7 @@ export function makeNotebookRuns(deps: {
         const address = { cwd: project.root, path: request.scriptPath };
         yield* notebooks.reserveFreshRun(address);
         const receipt = yield* notebooks.freshSnapshot(address);
-        let last: ComputeResultsRerunResult = { _tag: "failed", message: "No settings were run." };
+        let last: ComputeResultsRerunResult = failedNotebookRun("stopped", "No settings were run.");
         let saved = 0;
         const failures: NonNullable<NotebookFreshRun["sweepSummary"]>["failures"][number][] = [];
         for (const [index, parameters] of request.sweep.entries()) {
@@ -717,9 +747,7 @@ export function makeNotebookRuns(deps: {
           )
             break;
           const result = yield* execute({ ...request, parameters }, project, receipt, report).pipe(
-            Effect.catch((cause) =>
-              Effect.succeed({ _tag: "failed" as const, message: cause.message }),
-            ),
+            Effect.catch((cause) => Effect.succeed(failedNotebookRunFrom(cause))),
           );
           if (result._tag === "published") {
             last = result;

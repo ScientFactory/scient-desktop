@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the tests copy real files and watch them reach the disk.
+// oxlint-disable effecttsgo/node-builtin-import -- the tests copy real files and watch them reach the disk.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { Sha256Digest } from "@t3tools/contracts";
+import type { Sha256Digest } from "@t3tools/contracts/scientConversationExport";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { copyVerified, type CopyDurability } from "./stagedAttachmentCopy.ts";

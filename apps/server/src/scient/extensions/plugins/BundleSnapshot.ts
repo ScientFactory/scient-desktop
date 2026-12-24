@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bundle snapshots are a Node filesystem boundary, like skill releases.
+// oxlint-disable effecttsgo/node-builtin-import -- Bundle snapshots are a Node filesystem boundary, like skill releases.
 /**
  * Path checks are not race-free containment: an intermediate directory can be swapped/restored
  * around a child read; closing that window needs openat/no-follow traversal. Bound reads and

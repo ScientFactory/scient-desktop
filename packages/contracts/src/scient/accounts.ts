@@ -13,7 +13,7 @@ import {
   BrowserImportFailureReason,
   BrowserImportSourceId,
 } from "../browserImport.ts";
-import { BrowserProfileId } from "../browserProfile.ts";
+import { BROWSER_PROFILE_MAX_COUNT, BrowserProfileId } from "../browserProfile.ts";
 import { PreviewTabId } from "../preview.ts";
 import { SecretProviderId } from "../secretReference.ts";
 import { isSecretReference } from "../settingsSecretValue.ts";
@@ -260,6 +260,13 @@ const WebsiteFields = {
   profileId: Schema.optional(BrowserProfileId),
   /** The university this sign-in belongs to. */
   institution: Schema.optional(Institution),
+  /** Additional profiles for journal browsing. Absence keeps a legacy connection local. */
+  universityProfiles: Schema.optional(
+    Schema.Union([
+      Schema.Literals(["matching", "all"]),
+      Schema.Array(BrowserProfileId).check(Schema.isMaxLength(BROWSER_PROFILE_MAX_COUNT)),
+    ]),
+  ),
   /** Explicit password sharing. Only the selected website rows, never their sessions. */
   passwordPeers: Schema.optional(
     Schema.Array(
@@ -2030,7 +2037,7 @@ export const AccountCodeSourcesResult = Schema.Struct({
  * 3 brought passwords Scient makes in a form, gated by `pendingFeatures` instead of a number; later
  * changes are listed by version below.
  */
-export const ACCOUNTS_PROTOCOL = 11;
+export const ACCOUNTS_PROTOCOL = 13;
 /**
  * 1: imported sessions recorded (`sessionsSeen`), sign-ins received from another computer, sign-in
  * on any website row, and keeping what the user types in a sign-in Scient runs.
@@ -2066,6 +2073,13 @@ export const ACCOUNTS_PROTOCOL_9 = 9;
 export const ACCOUNTS_PROTOCOL_10 = 10;
 /** Continue a successful HUJI trial in the selected profile with a fresh code. */
 export const ACCOUNTS_PROTOCOL_11 = 11;
+/**
+ * 12: HUJI's code tabs in the person's own tab: `fillValues` with `hujiTab` gives the saved
+ * national ID (`hujiId`), and with proven codes the PIN and current code (`hujiCode`, `hujiPeriod`).
+ */
+export const ACCOUNTS_PROTOCOL_12 = 12;
+/** Per-connection university browsing profiles. */
+export const ACCOUNTS_PROTOCOL_13 = 13;
 const AccountSpeechConsumer = Schema.Struct({
   accountId: AccountId,
   label: Schema.String,
@@ -2686,6 +2700,8 @@ export type DesktopWriteCheckResult = typeof DesktopWriteCheckResult.Type;
 
 /** The user's own sign-in on a page they are viewing; refused unless `origin` matches the account. */
 export const AccountFilledTab = Schema.Struct({
+  /** A journal sign-in in another profile. A result there cannot sign in the original profile. */
+  universityProfileId: Schema.optional(BrowserProfileId),
   threadId: ThreadId,
   tabId: PreviewTabId,
   /** The site that was filled, by origin; the tab stays closed to agents that may not use it until it changes. */
@@ -2702,12 +2718,30 @@ export const AccountFillValuesInput = Schema.Struct({
    * it (`AccountFillValues.submit`), and counts it if so.
    */
   autoSubmit: Schema.optional(Schema.Literal(true)),
+  /** HUJI's code tabs on its sign-in: the login's ID and proven codes alone, never a password. */
+  hujiTab: Schema.optional(Schema.Literal(true)),
 });
+
+/** An ID the person typed beside an email on HUJI's texted-code tab, once HUJI matched the two. */
+export const AccountRememberHujiIdInput = Schema.Struct({
+  origin: AccountFillValuesInput.fields.origin,
+  id: Schema.String.check(Schema.isPattern(/^\d{9}$/)),
+  email: TrimmedNonEmptyString.check(Schema.isMaxLength(320)),
+});
+export type AccountRememberHujiIdInput = typeof AccountRememberHujiIdInput.Type;
 
 export const AccountFillValues = Schema.Struct({
   username: Schema.optional(Schema.String),
   password: Schema.optional(Schema.String),
   otp: Schema.optional(Schema.String),
+  /** On HUJI's sign-in, a HUJI login's saved national ID, for its ID box. */
+  hujiId: Schema.optional(Schema.String),
+  /**
+   * There too, with the login's codes proven and never refused: the PIN and the authenticator's
+   * current code, for the "With OTP" box, and the code's period in seconds.
+   */
+  hujiCode: Schema.optional(Schema.String),
+  hujiPeriod: Schema.optional(Schema.Int),
   /** This fill's one-time name for its sign-in's result (`AccountSignInSeenInput`). */
   attempt: Schema.optional(Schema.String),
   /** The form may be submitted by itself, counted against the site's budget. */
@@ -2733,6 +2767,8 @@ export const AccountNeverAskInput = Schema.Struct({
 export const AccountRevealInput = Schema.Struct({
   accountId: AccountId,
   field: Schema.Literals(["password", "previous", "version", "verification", "huji-enrollment"]),
+  /** Groups automatic rotations in one open row for Activity. Never grants access. */
+  verificationViewId: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
   version: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
 });
 export const AccountRevealResult = Schema.Struct({

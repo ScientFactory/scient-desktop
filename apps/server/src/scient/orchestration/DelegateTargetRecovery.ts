@@ -1,4 +1,4 @@
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 
 /** Models or instances a refused delegation names. */
 export const DELEGATE_HINT_LIMIT = 5;
@@ -13,9 +13,25 @@ export type DelegateModelMatch =
 /**
  * After exact slugs and aliases miss: the same model written in another case, or without its
  * account prefix (`gpt-6-luna` for `openai-codex/gpt-6-luna`). It never picks a different model,
- * and a name two models share is refused with both.
+ * and a name two models share is refused with both. An unavailable model matches only when no other
+ * does, so the refusal can say why it cannot run.
  */
 export function matchDelegateModel(
+  models: ReadonlyArray<ServerProviderModel>,
+  requested: string,
+): DelegateModelMatch {
+  const usable = matchModel(
+    models.filter((model) => !model.unavailableReason),
+    requested,
+  );
+  if (usable.kind !== "missing") return usable;
+  const unavailable = matchModel(models, requested);
+  return unavailable.kind === "ambiguous"
+    ? { kind: "found", model: unavailable.candidates[0]! }
+    : unavailable;
+}
+
+function matchModel(
   models: ReadonlyArray<ServerProviderModel>,
   requested: string,
 ): DelegateModelMatch {
@@ -42,7 +58,7 @@ function nearestDelegateModels(
 ): ReadonlyArray<string> {
   const wanted = new Set(terms(leaf(requested)));
   const scored = models
-    .filter((model) => model.isLegacy !== true)
+    .filter((model) => model.isLegacy !== true && !model.unavailableReason)
     .map((model, index) => {
       const own = new Set(terms(`${leaf(model.slug)} ${model.name}`));
       return { slug: model.slug, index, score: [...wanted].filter((term) => own.has(term)).length };
@@ -54,11 +70,24 @@ function nearestDelegateModels(
     .map((entry) => entry.slug);
 }
 
-export function modelUnavailableMessage(provider: ServerProvider, requested: string): string {
+const otherModelsHint = (provider: ServerProvider, requested: string): string => {
   const nearest = nearestDelegateModels(provider.models, requested);
-  return `Model ${requested} is not advertised by provider ${provider.instanceId}.${
+  return `${
     nearest.length === 0 ? "" : ` Closest: ${nearest.join(", ")}.`
   } Pass a model id exactly as \`orchestrator_capabilities\` lists it (\`search\` finds others).`;
+};
+
+export function modelUnavailableMessage(provider: ServerProvider, requested: string): string {
+  return `Model ${requested} is not advertised by provider ${provider.instanceId}.${otherModelsHint(provider, requested)}`;
+}
+
+/** For a model the provider lists only with the reason no work can run on it. */
+export function unusableModelMessage(
+  provider: ServerProvider,
+  requested: string,
+  reason: string,
+): string {
+  return `Model ${requested} is unavailable on provider ${provider.instanceId}: ${reason}${otherModelsHint(provider, requested)}`;
 }
 
 export function ambiguousModelMessage(

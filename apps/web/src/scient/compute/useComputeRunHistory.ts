@@ -3,8 +3,8 @@ import {
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeRunHistoryInput,
   type ComputeRunHistoryResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";

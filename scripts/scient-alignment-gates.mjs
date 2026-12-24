@@ -22,7 +22,11 @@ const WINDOWS_TESTS =
 
 const GATES = [
   { id: "fmt", argv: ["pnpm", "exec", "vp", "fmt", "--check"] },
-  { id: "lint", argv: ["pnpm", "exec", "vp", "lint", "--report-unused-disable-directives"] },
+  // The Effect build of Oxlint: stock `vp lint` rejects the config's `effecttsgo` plugin.
+  {
+    id: "lint",
+    argv: ["pnpm", "exec", "effect-tsgo", "vp", "lint", "--report-unused-disable-directives"],
+  },
   // Hosted CI's check for unused files, dependencies and exports.
   { id: "knip", argv: ["pnpm", "run", "knip:check"] },
   // Includes Vite+ tasks, which no longer need matching package.json scripts.
@@ -614,8 +618,10 @@ function formatTable(record) {
   return [
     `Candidate \`${record.head}\` (tree \`${record.tree}\`${record.dirty ? ", plus uncommitted changes" : ""}), ` +
       `${record.platform}, Node ${record.node}, pnpm ${record.pnpm}, ${record.cores} CPUs` +
-      `${record.load === null ? "" : ` (load average ${record.load} at start)`}` +
-      `${record.fseventsd === null || record.fseventsd === undefined ? "" : `, fseventsd ${record.fseventsd}% CPU`}` +
+      (record.load === null ? "" : ` (load average ${record.load} at start)`) +
+      (record.fseventsd === null || record.fseventsd === undefined
+        ? ""
+        : `, fseventsd ${record.fseventsd}% CPU`) +
       `${record.partial ? `; partial run: ${record.partial.join(", ")}` : ""}.`,
     ...(record.busy?.length
       ? [

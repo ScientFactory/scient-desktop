@@ -1,4 +1,7 @@
-import type { DesktopPodcastNarrator, PodcastLanguage } from "@t3tools/contracts";
+import type {
+  DesktopPodcastNarrator,
+  PodcastLanguage,
+} from "@t3tools/contracts/scient/chatGptDictation";
 import type { EpisodeSettings } from "@t3tools/shared/podcastDocument";
 import type { PodcastNarrator } from "./podcastNarrator";
 import type { PodcastRequest, PodcastWorkerMessage } from "./podcastModels";

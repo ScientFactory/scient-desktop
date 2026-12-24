@@ -1,6 +1,6 @@
 import "@fontsource-variable/inter";
 import "~/index.css";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -71,8 +71,9 @@ it("tracks running state and prevents duplicate project actions during conversio
         updatedAt: "2026-01-01T00:00:00.000Z",
         scripts: [],
       }}
-      parentThreadLink={null}
-      onOpenThread={() => {}}
+      originTitle={null}
+      originDescription={null}
+      onOpenOrigin={() => {}}
       rightPanelOpen={false}
     />,
   );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vitest loads this sequencer from the config,
+// oxlint-disable effecttsgo/node-builtin-import -- Vitest loads this sequencer from the config,
 // outside any Effect runtime, and only needs path.relative.
 import * as NodePath from "node:path";
 

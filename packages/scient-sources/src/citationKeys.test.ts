@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
-  assignCitationKey,
   citationKeyFromZoteroExtra,
   generateCitationKeyBase,
   isValidCitationKey,
@@ -70,22 +69,5 @@ describe("citation keys", () => {
       ...Array.from({ length: 26 }, (_, i) => `k${"abcdefghijklmnopqrstuvwxyz"[i]}`),
     ]);
     expect(uniqueCitationKey("k", taken)).toBe("kaa");
-  });
-
-  it("prefers an imported key and generates one otherwise", () => {
-    const metadata = { creators: [author("Lovelace")], issuedYear: 1843, title: "Notes" };
-    expect(assignCitationKey({ ...metadata, preferred: "LovelaceNotes", taken: new Set() })).toBe(
-      "LovelaceNotes",
-    );
-    expect(
-      assignCitationKey({
-        ...metadata,
-        preferred: "lovelacenotes",
-        taken: new Set(["lovelacenotes"]),
-      }),
-    ).toBe("lovelacenotesa");
-    expect(assignCitationKey({ ...metadata, preferred: "{}", taken: new Set() })).toBe(
-      "lovelace1843notes",
-    );
   });
 });

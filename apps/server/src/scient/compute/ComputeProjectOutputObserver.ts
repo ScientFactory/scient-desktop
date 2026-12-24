@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- execution-scoped project outputs are host files.
+// oxlint-disable effecttsgo/node-builtin-import -- execution-scoped project outputs are host files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

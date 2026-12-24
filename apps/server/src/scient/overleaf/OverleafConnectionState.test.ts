@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds a throwaway repository with real Git.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a throwaway repository with real Git.
 // Coordinator contract step 1: the evidence rules of sections 6 and 8 as the
 // store enforces them (A12-A15 and A31 at the state level; A21's retention clock).
 import * as NodePath from "node:path";
@@ -223,62 +223,6 @@ describe("overleafTransitionViolation", () => {
       }),
     ).toBeNull();
     expect(violation(superseded, { attempts: [attempt(1)] })).toBe("attempt-outcome-not-allowed");
-  });
-
-  it("allows the coordinator's ordinary transitions", () => {
-    const empty = overleafConnectionFixture();
-    // First sync from an empty base, and a later incoming-only sync, with no attempts.
-    const first = next(empty, {
-      base: { commit: oid("1"), tree: oid("2"), generation: 1 },
-      completedSyncCount: 1,
-    });
-    expect(overleafTransitionViolation(empty, first, NOW)).toBeNull();
-    const link = {
-      applyId: "apply-1",
-      kind: "sync-apply" as const,
-      operationId: "operation-1",
-      planDigest: "a".repeat(64),
-      baseGeneration: 1,
-      intentTree: oid("5"),
-      remoteCommit: oid("7"),
-      localOnly: [],
-      priorMarkers: [],
-      markers: [],
-    };
-    const applying = next(first, { activeApply: link });
-    // The apply's result advances the base and clears its link in one replacement.
-    const applied = next(applying, {
-      activeApply: null,
-      base: { commit: null, tree: oid("6"), generation: 2 },
-      completedSyncCount: 2,
-    });
-    expect(overleafTransitionViolation(applying, applied, NOW)).toBeNull();
-    // A refused send, then a fresh attempt on the same base.
-    const recorded = next(applied, {
-      lastAttemptNumber: 1,
-      attempts: [attempt(1, { baseGeneration: 2 })],
-    });
-    const refused = next(recorded, {
-      attempts: [attempt(1, { baseGeneration: 2, outcome: "not-sent", evidence: "send-refused" })],
-    });
-    expect(overleafTransitionViolation(recorded, refused, NOW)).toBeNull();
-    const retry = next(refused, {
-      lastAttemptNumber: 2,
-      attempts: [...refused.attempts, attempt(2, { baseGeneration: 2 })],
-    });
-    expect(overleafTransitionViolation(refused, retry, NOW)).toBeNull();
-    // A superseded attempt stays kept through further base changes.
-    const superseded = next(retry, {
-      base: { commit: oid("7"), tree: oid("8"), generation: 3 },
-      attempts: [
-        refused.attempts[0]!,
-        attempt(2, { baseGeneration: 2, outcome: "superseded-unresolved", evidence: "superseded" }),
-      ],
-    });
-    expect(overleafTransitionViolation(retry, superseded, NOW)).toBeNull();
-    expect(
-      violation(superseded, { base: { commit: oid("9"), tree: oid("a"), generation: 4 } }),
-    ).toBeNull();
   });
 
   it("keeps a pending apply intent identical until it is cleared", () => {

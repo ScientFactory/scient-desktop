@@ -18,6 +18,7 @@ const SEEDED_TABLES = [
   "relay_delivery_attempts",
   "relay_environment_credentials",
   "relay_environment_links",
+  "relay_host_request_addresses",
   "relay_live_activities",
   "relay_managed_endpoint_allocations",
   "relay_managed_tunnel_limits",
@@ -44,6 +45,11 @@ const seedUser = (pg: PGlite, userId: string) =>
     await pg.query(
       `insert into relay_managed_tunnel_limits (user_id, max_tunnels, created_at, updated_at)
         values ($1, 5, $2, $2)`,
+      [userId, NOW],
+    );
+    await pg.query(
+      `insert into relay_host_request_addresses (user_id, digests, expires_at)
+        values ($1, '[]'::jsonb, $2)`,
       [userId, NOW],
     );
   });
@@ -164,6 +170,7 @@ describe("account record deletion", () => {
         relay_delivery_attempts: 3,
         relay_environment_credentials: 1,
         relay_environment_links: 1,
+        relay_host_request_addresses: 1,
         relay_live_activities: 1,
         relay_managed_tunnel_limits: 1,
         relay_mobile_devices: 1,
@@ -174,6 +181,7 @@ describe("account record deletion", () => {
             union select user_id from relay_mobile_devices
             union select user_id from relay_live_activities
             union select user_id from relay_managed_tunnel_limits
+            union select user_id from relay_host_request_addresses
             union select coalesce(user_id, device_id) from relay_delivery_attempts`,
         ),
       );

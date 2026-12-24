@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off globalTimers:off globalRandom:off -- Dedicated Scient analytics worker.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/global-random -- Dedicated Scient analytics worker.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeWorkerThreads from "node:worker_threads";
 
@@ -67,7 +67,7 @@ function acceptedValue(value: unknown): unknown {
     : undefined;
 }
 
-// @effect-diagnostics-next-line extendsNativeError:off - this worker loads no Effect runtime; DeliveryFailure is a local throw sentinel.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- this worker loads no Effect runtime; DeliveryFailure is a local throw sentinel.
 class DeliveryFailure extends Error {
   readonly errorClass: string;
 

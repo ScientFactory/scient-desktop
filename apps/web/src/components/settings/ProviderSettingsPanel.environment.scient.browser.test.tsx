@@ -1,18 +1,16 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
-  // SCIENT-FORK:START
   DEFAULT_SERVER_SETTINGS,
-  type ProviderManagedRuntimeAction,
-  // SCIENT-FORK:END
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ServerProvider,
   type UnifiedSettings,
-} from "@t3tools/contracts";
-import { AsyncResult, type Atom } from "effect/reactivity";
+} from "@t3tools/contracts/settings";
+import type { ProviderManagedRuntimeAction } from "@t3tools/contracts/providerLifecycle";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -302,93 +300,79 @@ async function setup() {
 
 describe("Scient provider settings", () => {
   // regression: b96d7d6a43 fix(alignment): preserve catalog identity and refresh seam witnesses
-  it.each(
-    // pi, omp and scient share one catalog-default branch (resolveProviderModelPreferences).
-    ["missing", "empty"].map((preferences) => ({ driver: "pi", preferences })),
-  )(
-    "saves $driver visibility on its owning environment with $preferences preferences",
-    async ({ driver, preferences }) => {
-      await setup();
-      const instanceId = ProviderInstanceId.make(driver);
-      const models = [
-        "anthropic/claude-haiku-4-5",
-        "anthropic/claude-opus-5-5",
-        "google-antigravity/claude-opus-4-5",
-        "google-antigravity/claude-opus-4-6",
-        "google-antigravity/gemini-3.8-flash",
-        "google-antigravity/gemini-3.1-pro",
-      ].map((slug) => ({ slug, name: slug, isCustom: false, capabilities: {} }));
-      const curatedHidden = [
-        "anthropic/claude-haiku-4-5",
-        "google-antigravity/claude-opus-4-5",
-        "google-antigravity/claude-opus-4-6",
-        "google-antigravity/gemini-3.8-flash",
-        "google-antigravity/gemini-3.1-pro",
-      ];
-      const initialPreferences =
-        preferences === "empty" ? { [instanceId]: { hiddenModels: [], modelOrder: [] } } : {};
-      state.settings = {
-        ...DEFAULT_UNIFIED_SETTINGS,
-        providerInstances: {
-          [instanceId]: { driver: ProviderDriverKind.make(driver), enabled: true },
-        },
-        providerModelPreferences: initialPreferences,
-      };
-      await setProviders([
-        { ...provider(), instanceId, driver: ProviderDriverKind.make(driver), models },
-      ]);
-      await using screen = await render(panel({ targetInstanceId: instanceId }));
-      const hiddenModels = preferences === "missing" ? curatedHidden : [];
-      const modelOrder = models.map((model) => model.slug);
-      for (const model of models) {
-        const toggle = page
-          .getByRole("switch", { name: `Show ${model.name} in the model picker` })
-          .element();
-        expect(toggle.getAttribute("aria-checked")).toBe(
-          String(!hiddenModels.includes(model.slug)),
-        );
-      }
-      const nextHidden = preferences === "missing" ? [] : ["anthropic/claude-opus-5-5"];
-      if (preferences === "missing") {
-        for (const model of curatedHidden)
-          await userEvent.click(
-            page.getByRole("switch", { name: `Show ${model} in the model picker` }),
-          );
-      } else {
-        await userEvent.click(
-          page.getByRole("switch", { name: "Show anthropic/claude-opus-5-5 in the model picker" }),
-        );
-      }
-      const changes = state.updateModelPreferences.mock.calls.flatMap(
-        ([patch]) => patch.setModelsHidden ?? [],
-      );
-      expect(changes).toEqual(
-        (preferences === "missing" ? curatedHidden : nextHidden).map((model) => ({
-          provider: instanceId,
-          model,
-          hidden: nextHidden.includes(model),
-          initialPreferences: { hiddenModels, modelOrder },
-        })),
-      );
-      expect(new Set(state.modelPreferenceEnvironmentIds)).toEqual(new Set([environmentId]));
-      expect(state.updateSettings).not.toHaveBeenCalled();
-      const saved = applyServerSettingsPatch(
-        { ...DEFAULT_SERVER_SETTINGS, providerModelPreferences: initialPreferences },
-        { setModelsHidden: changes },
-      ).providerModelPreferences;
-      expect(saved?.[instanceId]).toEqual({
-        hiddenModels: nextHidden,
-        modelOrder: preferences === "missing" ? modelOrder : [],
-      });
-      state.settings = { ...state.settings, providerModelPreferences: saved ?? {} };
-      await screen.rerender(panel({ targetInstanceId: instanceId }));
+  it("saves only the person's switches for curated pi models on their owning environment", async () => {
+    await setup();
+    // pi, omp and scient share one curated-default branch (resolveProviderModelPreferences).
+    const driver = ProviderDriverKind.make("pi");
+    const instanceId = ProviderInstanceId.make("pi");
+    const curatedHidden = ["anthropic/claude-haiku-4-5", "openai-codex/gpt-6-sol"];
+    const models = [
+      "anthropic/claude-haiku-4-5",
+      "anthropic/claude-opus-5-5",
+      "openai-codex/gpt-6-sol",
+      "openai-codex/gpt-6.1-sol",
+    ].map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: {},
+      hiddenByDefault: curatedHidden.includes(slug),
+    }));
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [instanceId]: { driver, enabled: true } },
+      providerModelPreferences: {},
+    };
+    await setProviders([{ ...provider(), instanceId, driver, models }]);
+    await using screen = await render(panel({ targetInstanceId: instanceId }));
+    const expectShown = (hidden: ReadonlyArray<string>) => {
       for (const model of models)
         expect(
           page
             .getByRole("switch", { name: `Show ${model.name} in the model picker` })
             .element()
             .getAttribute("aria-checked"),
-        ).toBe(String(!nextHidden.includes(model.slug)));
-    },
-  );
+        ).toBe(String(!hidden.includes(model.slug)));
+    };
+    expectShown(curatedHidden);
+    for (const model of ["anthropic/claude-haiku-4-5", "anthropic/claude-opus-5-5"])
+      await userEvent.click(
+        page.getByRole("switch", { name: `Show ${model} in the model picker` }),
+      );
+    const changes = state.updateModelPreferences.mock.calls.flatMap(
+      ([patch]) => patch.setModelsHidden ?? [],
+    );
+    // An older server seeds an absent record from the complete list the person sees.
+    const initialPreferences = {
+      hiddenModels: curatedHidden,
+      modelOrder: models.map((model) => model.slug),
+    };
+    expect(changes).toEqual([
+      {
+        provider: instanceId,
+        model: "anthropic/claude-haiku-4-5",
+        hidden: false,
+        initialPreferences,
+      },
+      {
+        provider: instanceId,
+        model: "anthropic/claude-opus-5-5",
+        hidden: true,
+        initialPreferences,
+      },
+    ]);
+    expect(new Set(state.modelPreferenceEnvironmentIds)).toEqual(new Set([environmentId]));
+    expect(state.updateSettings).not.toHaveBeenCalled();
+    const saved = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      setModelsHidden: changes,
+    }).providerModelPreferences;
+    expect(saved?.[instanceId]).toEqual({
+      hiddenModels: ["anthropic/claude-opus-5-5"],
+      modelOrder: [],
+      shownModels: ["anthropic/claude-haiku-4-5"],
+    });
+    state.settings = { ...state.settings, providerModelPreferences: saved ?? {} };
+    await screen.rerender(panel({ targetInstanceId: instanceId }));
+    expectShown(["anthropic/claude-opus-5-5", "openai-codex/gpt-6-sol"]);
+  });
 });

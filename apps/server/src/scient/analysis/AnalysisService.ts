@@ -5,6 +5,8 @@ import {
   type AnalysisArtifactId,
   type AnalysisArtifactRepresentationId,
   AnalysisSourceRevision,
+  analysisAgentThread,
+  analysisRunAgentThread,
   summarizeAnalysisRun,
   type AnalysisCancelRunInput,
   type AnalysisCleanupProjectInput,
@@ -300,6 +302,8 @@ const make = Effect.gen(function* () {
             notStartedReasons.get(String(receipt.runId)),
           )
         : undefined;
+    const actor =
+      analysisRunAgentThread(run) === undefined ? ("user" as const) : ("agent" as const);
     // Phase/queue updates are not new work.
     if (isNewRun || isTerminal(receipt.status)) {
       yield* observeOperation({
@@ -315,7 +319,8 @@ const make = Effect.gen(function* () {
                 : "active",
         startedAt: Date.parse(receipt.startedAt),
         ...(receipt.finishedAt === null ? {} : { finishedAt: Date.parse(receipt.finishedAt) }),
-        trigger: "user",
+        trigger: actor,
+        actor,
         entry: "run-file",
         language: run.runtime.kind,
         ...(runAttribution === undefined ? {} : { attribution: runAttribution }),
@@ -358,7 +363,8 @@ const make = Effect.gen(function* () {
       ...(captureNeverRan && runAttribution !== undefined ? { attribution: runAttribution } : {}),
       startedAt: Date.parse(receipt.startedAt),
       ...(status === "active" ? {} : { finishedAt: yield* Clock.currentTimeMillis }),
-      trigger: "user",
+      trigger: actor,
+      actor,
       ...(status === "active"
         ? {}
         : {
@@ -601,11 +607,14 @@ const make = Effect.gen(function* () {
           const restored = yield* Effect.forEach(
             nonTerminal,
             (summary) =>
-              store
-                .loadRun(projectId, summary.receipt.runId)
-                .pipe(
-                  failAs("list", "persistence-failed", "Unable to recover an interrupted run."),
+              store.loadRun(projectId, summary.receipt.runId).pipe(
+                // An unreadable receipt cannot be recovered; rebuild the history without it.
+                Effect.catchIf(
+                  (error) => error.operation === "decode-run",
+                  () => Effect.succeed(null),
                 ),
+                failAs("list", "persistence-failed", "Unable to recover an interrupted run."),
+              ),
             { concurrency: 8 },
           );
           if (restored.some((run) => run === null)) {
@@ -1211,7 +1220,11 @@ const make = Effect.gen(function* () {
         // Batch does not need the Engine helper, but its native process still
         // consumes the same host budget as a live or fresh Compute session.
         yield* Effect.acquireUseRelease(
-          hostCapacity.acquire(),
+          hostCapacity.acquire(
+            analysisRunAgentThread(run) === undefined
+              ? { requester: "person" }
+              : { requester: "agent", oneRun: true },
+          ),
           () => execute,
           (release) => (cleanupFailed ? Effect.void : release),
         ).pipe(
@@ -1379,7 +1392,7 @@ const make = Effect.gen(function* () {
           contractVersion: 1,
           projectId: identity.projectId,
           action: "run-file",
-          ...(input.agentThreadId === undefined ? {} : { agentThreadId: input.agentThreadId }),
+          ...(input.agentThreadId === undefined ? {} : analysisAgentThread(input.agentThreadId)),
           ...(input.parameters === undefined ? {} : { parameters: input.parameters }),
           ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
           runtime: profile,

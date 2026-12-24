@@ -42,9 +42,15 @@ A project folder can be linked to one Overleaf project and synced both ways on r
 const buildScientSkillsAwareness = (tools: ScientToolProjection): string => `## Scient skills
 Scient skills are separate from provider skills. Reuse the previous list if unchanged. Load matching or user-selected skills with \`${tools.name("scient_skill_load")}\` before that work. If the list is out of view, first call \`${tools.name("scient_skills_list")}\` and choose only from returned \`name\` fields. A mention in a description doesn't make a skill available. Save a skill the user keeps with \`${tools.name("scient_skill_save")}\`.${tools.deferred ? " If these tools are deferred, find their exact names through `ToolSearch` first." : ""} Skills give guidance only and grant no tools or permissions.`;
 
+/**
+ * The one rule for when agents use Compute rather than their shell; tool descriptions and the
+ * Compute help page say the same. Compute is worth its cost when a result needs its record, so
+ * mechanical work stays in the shell.
+ */
 const buildScientComputeAwareness = (tools: ScientToolProjection): string => `## Scient Compute
-Prefer running saved project scripts with \`${tools.name("scient_compute_run_file")}\` and analysis snippets with \`${tools.name("scient_compute_run")}\` over the shell: they use the project's environment and are recorded.
-Use \`${tools.name("scient_compute_sessions")}\` to find sessions, \`${tools.name("scient_compute_inventory")}\` for runtimes, and \`${tools.name("scient_notebook_run")}\` for notebooks.${tools.deferred ? " Load those three tools through `ToolSearch` first if deferred." : ""}`;
+Run analysis whose numbers, tables or figures the user relies on in Compute: \`${tools.name("scient_compute_run")}\` for snippets, \`${tools.name("scient_compute_run_file")}\` for scripts. It uses the project's environment and records the code, data and runtime behind each result. Use your shell for files, logs, git and orchestration. Save slow or expensive results (a cleaned table, a fitted model) as project files: session variables can be lost.
+Before Compute results change real data or go into a deliverable, make the code a project script (\`${tools.name("scient_compute_save")}\` saves a session's work) and run it with \`${tools.name("scient_compute_run_file")}\`; it starts clean, and \`publish\` makes its results linkable.
+\`${tools.name("scient_compute_sessions")}\` lists sessions, \`${tools.name("scient_compute_inventory")}\` runtimes; \`${tools.name("scient_notebook_run")}\` runs notebooks.${tools.deferred ? " If deferred, load these through `ToolSearch` first." : ""}`;
 
 /** The sign-in sentence needs the browser grant as well as Accounts. */
 const buildScientPapersAwareness = (tools: ScientToolProjection, browser: boolean): string =>
@@ -65,7 +71,7 @@ const buildScientLibraryAwareness = (
   tools: ScientToolProjection,
   skills: boolean,
 ): string => `## Scient Library
-${skills ? "Before checking a document's references, consult the skill list and load a match if listed. " : ""}Start literature or citation work in the project's Library, before web search: \`${tools.name("scient_sources_list")}\` (\`total\` is its size), \`${tools.name("scient_sources_add")}\` by DOI, PMID, arXiv ID or ISBN (\`identifierList\` for several). Answer literature questions from its papers, not memory: search their full text with \`${tools.name("scient_sources_search")}\` and \`${tools.name("scient_sources_read_text")}\`, give the paper and page for each claim, and check quotes with \`${tools.name("scient_sources_quote_check")}\` before giving them. If the Library does not answer, say so; you may then use the web, and say you did. Cite with keys from the \`references.bib\` that \`${tools.name("scient_sources_bibliography")}\` manages.${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
+${skills ? "Before checking a document's references, consult the skill list and load a match if listed. " : ""}Start literature or citation work in the user's Library, before web search: \`${tools.name("scient_sources_list")}\` counts this project's papers (\`total\`) and all of My Library's (\`libraryTotal\`), which \`scope: "library"\` lists from any project. Add papers with \`${tools.name("scient_sources_add")}\` by DOI, PMID, arXiv ID or ISBN (\`identifierList\` for several). Answer literature questions from its papers, not memory: search their full text (all of My Library's PDFs) with \`${tools.name("scient_sources_search")}\` and \`${tools.name("scient_sources_read_text")}\`, give the paper and page for each claim, and check quotes with \`${tools.name("scient_sources_quote_check")}\` before giving them. If the Library does not answer, say so; you may then use the web, and say you did. Cite with keys from the \`references.bib\` that \`${tools.name("scient_sources_bibliography")}\` manages.${tools.deferred ? " If deferred, load these tools through `ToolSearch` first." : ""}`;
 
 /**
  * Compose only the blocks whose tools this session's list can show. The

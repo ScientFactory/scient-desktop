@@ -61,13 +61,10 @@ export function resolveChatCanvasLayout({
       normalWidth === centeredWidth &&
       container.width > padding + minChatWidth + PREVIEW_MINI_PLAYER_MIN_SIZE.width + GAP * 2;
     frame = resolvePreviewMiniPlayerFrame({ ...preview, container });
-    // Reserve a chat lane only if the preview still has room to drag.
-    const minimumPreviewX =
-      explicitlySized ||
-      !canReflowChat ||
-      container.width <= padding + minChatWidth + frame.width + GAP * 2
-        ? GAP
-        : padding + minChatWidth + GAP;
+    // SCIENT-FORK:START — the preview drags anywhere: the chat moves aside while it still fits
+    // beside it, and past that the preview floats over the thread, clear of the composer.
+    const minimumPreviewX = GAP;
+    // SCIENT-FORK:END
     if (preview.position === null) frame = { ...frame, y: container.height - frame.height - GAP };
     if (explicitlySized && composerHeight > 0) {
       const laneWidth = Math.min(normalWidth, minChatWidth);
@@ -126,6 +123,9 @@ export function resolveChatCanvasLayout({
       if (width < minChatWidth) {
         const start = player.x + player.width + GAP;
         if (start <= normalLeft) return chat;
+        // SCIENT-FORK:START — a dragged preview floats over the chat rather than pushing it right.
+        if (!explicitlySized) return null;
+        // SCIENT-FORK:END
         const endWidth = Math.min(maxChatWidth, laneRight - start);
         return endWidth >= minChatWidth ? laneAt(start, endWidth) : null;
       }
@@ -180,6 +180,11 @@ export function resolveChatCanvasLayout({
           ),
         };
       }
+      // SCIENT-FORK:START — a clamp that moved the player clear of the chat ends the overlap.
+      if (frame.x + frame.width <= chat.left || frame.x >= chat.left + chat.width) {
+        overlapsChat = false;
+      }
+      // SCIENT-FORK:END
     }
   }
   const overlapsDetailsCard = Boolean(
@@ -205,5 +210,22 @@ export function resolveChatCanvasLayout({
           width: htmlPreviewWidth,
         }
       : { left: chat.left, width: chat.width };
-  return { chat, htmlPreview, frame, overlapsChat, overlapsDetailsCard };
+  // SCIENT-FORK:START — what the frame keeps clear of, for the controls bubble outside it.
+  const frameObstacles: PreviewMiniPlayerObstacles = {
+    composer:
+      composerHeight > 0
+        ? { left: chat.left, right: chat.left + chat.width, height: composerHeight }
+        : null,
+    detailsCard: overlapsDetailsCard
+      ? findBar
+      : detailsCard && findBar
+        ? {
+            left: Math.min(detailsCard.left, findBar.left),
+            right: Math.max(detailsCard.right, findBar.right),
+            bottom: Math.max(detailsCard.bottom, findBar.bottom),
+          }
+        : (detailsCard ?? findBar),
+  };
+  return { chat, htmlPreview, frame, overlapsChat, overlapsDetailsCard, frameObstacles };
+  // SCIENT-FORK:END
 }

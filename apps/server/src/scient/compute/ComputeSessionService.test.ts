@@ -28,6 +28,8 @@ import {
 } from "@scientfactory/compute";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -58,6 +60,7 @@ import { workspaceScopeForTest } from "../projectScope/WorkspaceBindingTestUtils
 import { withoutComputeWorkspaceOwners } from "./ComputeWorkspaceLifetime.ts";
 import { PRIVATE_KERNEL_STARTER } from "./KernelSpecs.ts";
 import type { PythonLibraries } from "./PythonLibraries.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 const OBSERVED_AT = "2026-08-20T09:00:00.000Z";
 const encodeUnknownJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -293,6 +296,24 @@ interface HarnessOptions {
  * Rebuild the whole service over the same throwaway directory to prove recovery from disk alone,
  * with no live registry surviving the previous server run.
  */
+/** Launches with a folder for added packages, as a Python session does. */
+const packagesAdapter: NonNullable<HarnessOptions["adapter"]> = {
+  prepareLaunch: (request) =>
+    Effect.succeed({
+      executable: "/bridge/python",
+      args: [],
+      cwd: request.cwd,
+      environment: { ...request.environment, SCIENT_PYTHON_LIBRARIES: "/compute/added" },
+      kernel: {
+        argv: [request.profile.executable, "-c", PRIVATE_KERNEL_STARTER, "/compute/kernel"],
+        language: "python",
+        interruptMode: "signal",
+        variablesExpression: null,
+        pythonFeatures: true,
+      },
+    }),
+};
+
 const harness = (options: HarnessOptions = {}) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -847,7 +868,7 @@ describe("compute runtime inspection", () => {
 const analyticsFixture = () => {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });
@@ -1074,38 +1095,26 @@ describe("compute session analytics", () => {
 
 describe("compute session startup", () => {
   it.effect(
-    "adds a package where the session's kernel reads, for that project's session only",
+    "adds a package for the session's Python with the folders its kernel reads, for that project's session only",
     () =>
       Effect.gen(function* () {
-        const installs: Array<Parameters<PythonLibraries["install"]>[0]> = [];
+        const adds: Array<Parameters<PythonLibraries["add"]>[0]> = [];
         const test = yield* harness({
-          adapter: {
-            prepareLaunch: (request) =>
-              Effect.succeed({
-                executable: "/bridge/python",
-                args: [],
-                cwd: request.cwd,
-                environment: { ...request.environment, SCIENT_PYTHON_LIBRARIES: "/compute/added" },
-                kernel: {
-                  argv: [
-                    request.profile.executable,
-                    "-c",
-                    PRIVATE_KERNEL_STARTER,
-                    "/compute/kernel",
-                  ],
-                  language: "python",
-                  interruptMode: "signal",
-                  variablesExpression: null,
-                  pythonFeatures: true,
-                },
-              }),
-          },
+          adapter: packagesAdapter,
           libraries: {
             folder: () => Effect.succeed("/compute/added"),
-            install: (target: Parameters<PythonLibraries["install"]>[0]) =>
+            add: (target: Parameters<PythonLibraries["add"]>[0]) =>
               Effect.sync(() => {
-                installs.push(target);
-                return { added: [] };
+                adds.push(target);
+                return {
+                  package: target.distribution,
+                  python: target.executable,
+                  pythonVersion: "3.13.1",
+                  into: "scient" as const,
+                  installed: [],
+                  recorded: null,
+                  note: "",
+                };
               }),
           } as unknown as PythonLibraries,
         });
@@ -1120,16 +1129,44 @@ describe("compute session startup", () => {
                 sessionId: SESSION_ID,
                 distribution: "pandas",
               });
-            expect((yield* Effect.flip(add(OTHER_PROJECT_ID))).reason).toBe("session-not-running");
+            expect((yield* Effect.flip(add(OTHER_PROJECT_ID))).reason).toBe("session-not-found");
             yield* add(PROJECT_ID);
-            expect(installs).toEqual([
-              {
-                executable: PROFILE.executable,
-                folder: "/compute/added",
-                privateFolder: "/compute/kernel",
-                distribution: "pandas",
-              },
+            yield* service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pyyaml",
+              into: "auto",
+            });
+            const launched = {
+              executable: PROFILE.executable,
+              projectRoot: process.cwd(),
+              launched: { folder: "/compute/added", privateFolder: "/compute/kernel" },
+            };
+            expect(adds).toEqual([
+              { ...launched, distribution: "pandas", into: "scient" },
+              { ...launched, distribution: "pyyaml", into: "auto" },
             ]);
+
+            // A fresh file run's session, or an idle one Scient stopped, still names its Python.
+            yield* service.stopSession({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
+            });
+            yield* waitForSession("stopped");
+            const added = yield* service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pymupdf",
+              into: "auto",
+            });
+            expect(added.python).toBe(PROFILE.executable);
+            expect(adds.at(-1)).toEqual({
+              executable: PROFILE.executable,
+              projectRoot: process.cwd(),
+              distribution: "pymupdf",
+              into: "auto",
+            });
           }),
         );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1151,6 +1188,8 @@ describe("compute session startup", () => {
               }),
             );
             expect(admitted.lifetime).toBe("fresh");
+            // Readable while the runtime starts, before any execution record exists.
+            expect(admitted.runOnceExecutionId).toBe(executionId);
             yield* waitForSession("stopped");
             expect(test.closed()).toEqual([SESSION_ID]);
             expect(
@@ -1173,6 +1212,48 @@ describe("compute session startup", () => {
           }),
         );
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("records and runs an agent session owned by a delegated task", () =>
+    Effect.gen(function* () {
+      // A delegate_task call without clientRequestId: two UUIDs, encoded twice, as on 2026-11.
+      const commandId = CommandId.make(
+        "command:mcp:cfa2a2a9-0676-4514-8bcc-e48299b33d35:delegate-task:166310fb-5d83-4e12-b995-b8ae95ab4d13",
+      );
+      const threadId = IdAllocator.derive.delegatedTaskThread({ commandId });
+      // Host thread ids are unbounded; this one is past the 128 characters an entity id allows.
+      expect(threadId.length).toBeGreaterThan(128);
+      const test = yield* harness();
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const started = yield* service.startSession(
+            startInput({ owner: { _tag: "agent", threadId } }),
+          );
+          expect(started.owner).toEqual({ _tag: "agent", threadId });
+          yield* waitForSession("ready");
+          yield* service.submitExecution({
+            projectId: PROJECT_ID,
+            sessionId: SESSION_ID,
+            executionId: ComputeExecutionId.make("delegated-run"),
+            expectedGeneration: INITIAL_COMPUTE_SESSION_GENERATION,
+            code: "print(1)",
+            source: { _tag: "console" },
+            actor: { _tag: "agent", threadId },
+          });
+          const finished = yield* waitForExecution(
+            ComputeExecutionId.make("delegated-run"),
+            "succeeded",
+          );
+          expect(finished.request.actor).toEqual({ _tag: "agent", threadId });
+          const store = yield* LocalComputeStore.LocalComputeStore;
+          expect((yield* store.loadSession(PROJECT_ID, SESSION_ID))?.owner).toEqual({
+            _tag: "agent",
+            threadId,
+          });
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("a full host ends the session idle longest instead of refusing the next run", () =>
@@ -1202,9 +1283,9 @@ describe("compute session startup", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("a full host leaves Consoles, notebooks and agents' sessions alone", () =>
+  it.effect("a full host leaves Consoles and notebooks alone", () =>
     Effect.gen(function* () {
-      const test = yield* harness({ capacity: 3 });
+      const test = yield* harness({ capacity: 2 });
       yield* test.use(
         Effect.gen(function* () {
           const service = yield* ComputeSessionService;
@@ -1213,10 +1294,6 @@ describe("compute session startup", () => {
             startInput({
               sessionId: ComputeSessionId.make("notebook"),
               owner: { _tag: "file", path: "study.ipynb" },
-            }),
-            startInput({
-              sessionId: ComputeSessionId.make("agent"),
-              owner: { _tag: "agent", threadId: "thread" as never },
             }),
           ];
           yield* Effect.forEach(held, service.startSession);
@@ -1227,6 +1304,267 @@ describe("compute session startup", () => {
           ).toBe("capacity-reached");
           const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
           expect(sessions.every((session) => session.status === "ready")).toBe(true);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  // regression: two idle agent chats on an 8 GB machine made a person's own Run fail.
+  it.effect("a person's run takes the slot of an idle agent session, even a recent one", () =>
+    Effect.gen(function* () {
+      const test = yield* harness({ capacity: 3 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const agent = ComputeSessionId.make("agent");
+          yield* Effect.forEach(
+            [
+              startInput({ sessionId: ComputeSessionId.make("console") }),
+              startInput({
+                sessionId: ComputeSessionId.make("notebook"),
+                owner: { _tag: "file", path: "study.ipynb" },
+              }),
+              startInput({ sessionId: agent, owner: { _tag: "agent", threadId: "a" as never } }),
+            ],
+            service.startSession,
+          );
+          yield* TestClock.adjust("1 minute");
+          const next = yield* service.startSession(
+            startInput({
+              sessionId: ComputeSessionId.make("next"),
+              owner: { _tag: "file", path: "analysis.py" },
+            }),
+          );
+          expect(next.status).toBe("ready");
+          const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
+          const byId = new Map(sessions.map((session) => [session.sessionId, session] as const));
+          expect(byId.get(agent)).toMatchObject({
+            status: "stopped",
+            lostReason: "Closed to make room for another session.",
+          });
+          expect(byId.get(ComputeSessionId.make("console"))?.status).toBe("ready");
+          expect(byId.get(ComputeSessionId.make("notebook"))?.status).toBe("ready");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("an agent leaves another chat's session alone while that chat is using it", () =>
+    Effect.gen(function* () {
+      const test = yield* harness({ capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const first = ComputeSessionId.make("agent-a");
+          yield* service.startSession(
+            startInput({ sessionId: first, owner: { _tag: "agent", threadId: "a" as never } }),
+          );
+          yield* TestClock.adjust("2 minutes");
+          const second = startInput({
+            sessionId: ComputeSessionId.make("agent-b"),
+            requester: "agent",
+            owner: { _tag: "agent", threadId: "b" as never },
+          });
+          // Without the guard the two chats would close each other's session on every call.
+          const refused = yield* Effect.flip(service.startSession(second));
+          expect(refused.reason).toBe("capacity-reached");
+          expect(refused.message).toContain(
+            "Stop a session you no longer need, or try again in 8 minutes.",
+          );
+          expect(
+            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: first }))?.status,
+          ).toBe("ready");
+          yield* TestClock.adjust("10 minutes");
+          expect((yield* service.startSession(second)).status).toBe("ready");
+          expect(
+            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: first }))?.status,
+          ).toBe("stopped");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("an idle agent session stays open for as long as nothing needs its slot", () =>
+    Effect.gen(function* () {
+      const test = yield* harness({ capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(
+            startInput({ owner: { _tag: "agent", threadId: "a" as never }, requester: "agent" }),
+          );
+          yield* TestClock.adjust("48 hours");
+          expect(
+            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: SESSION_ID }))?.status,
+          ).toBe("ready");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect(
+    "the agent session idle longest gives way first, before a researcher's script tab",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* harness({ capacity: 3 });
+        yield* test.use(
+          Effect.gen(function* () {
+            const service = yield* ComputeSessionService;
+            const script = ComputeSessionId.make("script");
+            const older = ComputeSessionId.make("agent-older");
+            const newer = ComputeSessionId.make("agent-newer");
+            yield* service.startSession(
+              startInput({ sessionId: script, owner: { _tag: "file", path: "analysis.py" } }),
+            );
+            for (const [sessionId, threadId] of [
+              [older, "a"],
+              [newer, "b"],
+            ] as const) {
+              yield* TestClock.adjust("1 minute");
+              yield* service.startSession(
+                startInput({
+                  sessionId,
+                  owner: { _tag: "agent", threadId: threadId as never },
+                  requester: "agent",
+                }),
+              );
+            }
+            yield* TestClock.adjust("15 minutes");
+            yield* service.startSession(
+              startInput({
+                sessionId: ComputeSessionId.make("next"),
+                owner: { _tag: "agent", threadId: "c" as never },
+                requester: "agent",
+              }),
+            );
+            const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
+            const status = (sessionId: ComputeSessionId) =>
+              sessions.find((session) => session.sessionId === sessionId)?.status;
+            expect(status(older)).toBe("stopped");
+            expect(status(newer)).toBe("ready");
+            expect(status(script)).toBe("ready");
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("an agent running a notebook leaves another chat's session alone too", () =>
+    Effect.gen(function* () {
+      const test = yield* harness({ capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(
+            startInput({ owner: { _tag: "agent", threadId: "a" as never }, requester: "agent" }),
+          );
+          yield* TestClock.adjust("2 minutes");
+          // The notebook's session belongs to its file, so only the requester says who is asking.
+          const notebook = startInput({
+            sessionId: ComputeSessionId.make("notebook"),
+            owner: { _tag: "file", path: "study.ipynb" },
+          });
+          const refused = yield* Effect.flip(
+            service.startSession({ ...notebook, requester: "agent" }),
+          );
+          expect(refused.reason).toBe("capacity-reached");
+          expect((yield* service.startSession(notebook)).requester).toBe("person");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("never takes an agent session's slot while a package is being added to it", () =>
+    Effect.gen(function* () {
+      const installing = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const test = yield* harness({
+        capacity: 1,
+        adapter: packagesAdapter,
+        libraries: {
+          folder: () => Effect.succeed("/compute/added"),
+          add: (target: Parameters<PythonLibraries["add"]>[0]) =>
+            Deferred.succeed(installing, undefined).pipe(
+              Effect.andThen(Deferred.await(finish)),
+              Effect.as({
+                package: target.distribution,
+                python: target.executable,
+                pythonVersion: "3.13.1",
+                into: "scient" as const,
+                installed: [],
+                recorded: null,
+                note: "",
+              }),
+            ),
+        } as unknown as PythonLibraries,
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(
+            startInput({ owner: { _tag: "agent", threadId: "a" as never }, requester: "agent" }),
+          );
+          yield* waitForSession("ready");
+          const status = service
+            .getSession({ projectId: PROJECT_ID, sessionId: SESSION_ID })
+            .pipe(Effect.map((session) => session?.status));
+          const add = yield* service
+            .addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pandas",
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(installing);
+          yield* TestClock.adjust("2 hours");
+          const next = startInput({
+            sessionId: ComputeSessionId.make("next"),
+            owner: { _tag: "agent", threadId: "b" as never },
+            requester: "agent",
+          });
+          expect((yield* Effect.flip(service.startSession(next))).reason).toBe("capacity-reached");
+          yield* Deferred.succeed(finish, undefined);
+          yield* Fiber.join(add);
+          // Idle counts from the end of the install, not from the last run before it.
+          yield* TestClock.adjust("5 minutes");
+          expect((yield* Effect.flip(service.startSession(next))).message).toContain(
+            "try again in 5 minutes",
+          );
+          expect(yield* status).toBe("ready");
+          yield* TestClock.adjust("5 minutes");
+          expect((yield* service.startSession(next)).status).toBe("ready");
+          expect(yield* status).toBe("stopped");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("never adds a package for a session whose start chose no Python", () =>
+    Effect.gen(function* () {
+      const adds: Array<string> = [];
+      const test = yield* harness({
+        adapter: packagesAdapter,
+        libraries: {
+          folder: () => Effect.succeed("/compute/added"),
+          add: (target: Parameters<PythonLibraries["add"]>[0]) =>
+            Effect.sync(() => adds.push(target.executable)),
+        } as unknown as PythonLibraries,
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* Effect.flip(
+            service.startSession(startInput({ requestedExecutable: "/removed/python" })),
+          );
+          const refused = yield* Effect.flip(
+            service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pandas",
+            }),
+          );
+          expect(refused.reason).toBe("session-not-running");
+          expect(refused.message).toContain("never chose a Python");
+          expect(adds).toEqual([]);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -1726,6 +2064,61 @@ describe("compute session endings", () => {
 });
 
 describe("compute session recovery", () => {
+  // regression: a session claimed "ready" for weeks with no process behind it, because nothing
+  // opened its project again and recovery waited for someone to.
+  it.effect("settles every project's leftover sessions at startup, opened or not", () =>
+    Effect.gen(function* () {
+      const test = yield* harness();
+      const stale: ComputeSessionRecord = {
+        sessionId: SESSION_ID,
+        projectId: OTHER_PROJECT_ID,
+        label: "Analysis",
+        owner: { _tag: "agent", threadId: "a" as never },
+        languageId: PYTHON,
+        transportKind: BRIDGE,
+        workingDirectory: process.cwd(),
+        runtime: PROFILE,
+        identity: IDENTITY,
+        environmentFingerprint: null,
+        generation: INITIAL_COMPUTE_SESSION_GENERATION,
+        status: "ready",
+        activity: "idle",
+        activeExecutionId: null,
+        pendingCount: 0,
+        storage: {
+          status: "retained",
+          outputBytes: 0,
+          imageBytes: 0,
+          totalBytes: 0,
+          removedAt: null,
+        },
+        createdAt: OBSERVED_AT,
+        lastActivityAt: OBSERVED_AT,
+        closedAt: null,
+        lostReason: null,
+      };
+      yield* test.use(
+        Effect.gen(function* () {
+          yield* (yield* LocalComputeStore.LocalComputeStore).writeSession(stale);
+        }),
+      );
+      yield* test.use(
+        Effect.gen(function* () {
+          const store = yield* LocalComputeStore.LocalComputeStore;
+          // Only the other project is used; the stale one is read from disk, never through the
+          // service, so nothing but the startup pass can settle it.
+          yield* (yield* ComputeSessionService).listSessions({ projectId: PROJECT_ID });
+          yield* TestClock.adjust("5 seconds");
+          yield* (yield* ComputeSessionService).startupRecovered;
+          expect(yield* store.loadSession(OTHER_PROJECT_ID, SESSION_ID)).toMatchObject({
+            status: "lost",
+            lostReason: "The server restarted while this session was running.",
+          });
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("reports what a previous run left behind as lost, and replays none of it", () =>
     Effect.gen(function* () {
       const test = yield* harness();

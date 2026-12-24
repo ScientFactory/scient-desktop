@@ -1,19 +1,15 @@
+import { isProviderUpdateActive } from "@t3tools/client-runtime/provider-update";
 import { msg, plural, part } from "gt-react";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import {
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderRuntimeOperation,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderRuntimeOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 
 import {
   collectProviderUpdateCandidates,
   hasOneClickUpdateProviderCandidate,
-  isProviderUpdateActive,
 } from "~/components/ProviderUpdateLaunchNotification.logic";
 import type { ServerUpdateTarget } from "~/components/ServerUpdateAction";
 import {
@@ -54,7 +50,7 @@ export function isUpdateRunActive(run: UpdateEverythingRun | null): boolean {
   return (
     run !== null &&
     (run.localVersion !== null ||
-      run.phase !== "servers" ||
+      run.phase !== "updating" ||
       run.machines.some((machine) => machine.result === null))
   );
 }
@@ -217,7 +213,7 @@ export type OtherUpdateLive =
 
 const IDLE: OtherUpdateLive = { status: "idle" };
 
-export function providerUpdateLive(provider: ServerProvider | undefined): OtherUpdateLive {
+function providerUpdateLive(provider: ServerProvider | undefined): OtherUpdateLive {
   const state = provider?.updateState;
   switch (state?.status) {
     case "queued":
@@ -340,9 +336,7 @@ function updateRunProgress(
     if (machine.handedOffVersion !== null) return { phase: "restarting" };
     return machine.server !== null ? { phase: "queued" } : null;
   }
-  return item.kind === "provider" && run.phase === "providers" && machine.updatesProviders
-    ? { phase: "queued" }
-    : null;
+  return item.kind === "provider" && machine.updatesProviders ? { phase: "queued" } : null;
 }
 
 /** An item seen updating or started here, so it can report "done" once it leaves the list. */

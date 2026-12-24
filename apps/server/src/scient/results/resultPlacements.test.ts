@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- placements are files on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- placements are files on disk.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

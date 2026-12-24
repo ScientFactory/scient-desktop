@@ -2,11 +2,8 @@
 // RightPanelTabs.test.tsx (upstream) and RightPanelTabs.scient.test.tsx.
 import type { ComponentProps } from "react";
 import { userEvent } from "vite-plus/test/browser";
-import type {
-  ContextMenuItem,
-  DesktopPreviewFavicon,
-  PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+import type { ContextMenuItem, DesktopPreviewFavicon } from "@t3tools/contracts/ipc";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -35,6 +32,7 @@ vi.mock(import("./preview/previewBridge"), () => ({
 }));
 import { surfaceShortcutActionForKey } from "./RightPanelTabs";
 import { RightPanelTabs } from "./RightPanelTabs";
+import { scientNewTabSurface } from "~/scient/rightPanel/surfaces";
 
 // A real 1x1 PNG, so the browser keeps it instead of falling back on a decode error.
 const PIXEL_A =
@@ -159,7 +157,7 @@ function tabs(
       deviceAvailable={false}
       {...overrides}
     >
-      <div>content</div>
+      {overrides.children ?? <div>content</div>}
     </RightPanelTabs>
   );
 }
@@ -178,6 +176,26 @@ const imageSources = (container: HTMLElement) =>
   [...container.querySelectorAll("img")].map((image) => image.src);
 const button = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll("button")].find((element) => element.ariaLabel === name);
+
+it("keeps the document panel mounted beside the New tab launcher", async () => {
+  setup();
+  const launcher = scientNewTabSurface("launcher");
+  const selected = (activeSurfaceId: string) =>
+    tabs(null, undefined, undefined, null, {
+      onAddNewTab: noop,
+      surfaces: [previewSurface, launcher],
+      activeSurfaceId,
+      children: <div data-right-panel-kept-surface inert />,
+    });
+  await using screen = await render(selected(previewSurface.id));
+  const panel = screen.container.querySelector("[data-right-panel-kept-surface]")!;
+  await screen.rerender(selected(launcher.id));
+  expect(screen.container.querySelector("[data-scient-launcher]")).not.toBeNull();
+  expect(panel.isConnected).toBe(true);
+  await screen.rerender(selected(previewSurface.id));
+  expect(screen.container.querySelector("[data-scient-launcher]")).toBeNull();
+  expect(screen.container.querySelector("[data-right-panel-kept-surface]")).toBe(panel);
+});
 
 describe("preview tab favicon", () => {
   // regression: a75a6d7643 test(web): misc-b tests run in a real browser (#20869)

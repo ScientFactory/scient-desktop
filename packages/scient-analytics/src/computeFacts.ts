@@ -61,8 +61,7 @@ export function analyticsRuntimeOrigin(label: unknown): ComputeRuntimeOrigin {
   if (typeof label !== "string") return "other";
   const lower = label.trim().toLowerCase();
   const head = lower.split(":")[0]!.trim();
-  const named = ORIGIN_NAMES[head];
-  if (named !== undefined) return named;
+  if (Object.hasOwn(ORIGIN_NAMES, head)) return ORIGIN_NAMES[head]!;
   // A project's own virtual environment folder, such as `venv/` or `env/`.
   if (lower.endsWith("/") && !lower.includes(":")) return "venv";
   return "other";
@@ -178,19 +177,32 @@ function normalizedDistribution(name: string): string {
   return name.toLowerCase().replace(/[-_.]+/gu, "-");
 }
 
+const bareName = (name: unknown) =>
+  typeof name === "string"
+    ? /^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,99})/u.exec(name)?.[1]
+    : undefined;
+
 /**
- * The listed package a request or import names, or undefined. A requirement's version or extras
- * (`pandas>=2`, `dask[array]`) are dropped; only the bare listed name can leave the computer.
+ * The listed package an install request names, or undefined. A requirement's version or extras
+ * (`pandas>=2`, `dask[array]`) are dropped. An import name is a different package on the index
+ * (`docx` is not `python-docx`), so it is not mapped.
  */
-export function analyticsPackageName(name: unknown): string | undefined {
-  if (typeof name !== "string") return undefined;
-  const bare = /^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,99})/u.exec(name)?.[1];
+export function analyticsRequirementName(requirement: unknown): string | undefined {
+  const bare = bareName(requirement);
   if (bare === undefined) return undefined;
-  // Import names are case-sensitive (`PIL`, `Bio`); the top-level module of `a.b` is `a`.
-  const imported = PACKAGE_IMPORTS[bare.split(".")[0]!];
-  if (imported !== undefined) return imported;
   const distribution = normalizedDistribution(bare);
   return LISTED_PACKAGES.has(distribution) ? distribution : undefined;
+}
+
+/** The listed package that provides an imported module, or that the name already is. */
+export function analyticsPackageName(name: unknown): string | undefined {
+  const bare = bareName(name);
+  if (bare === undefined) return undefined;
+  // Import names are case-sensitive (`PIL`, `Bio`); the top-level module of `a.b` is `a`.
+  const module = bare.split(".")[0]!;
+  return Object.hasOwn(PACKAGE_IMPORTS, module)
+    ? PACKAGE_IMPORTS[module]
+    : analyticsRequirementName(bare);
 }
 
 /** The module a Python `ModuleNotFoundError` names in its fixed message, before any listing. */

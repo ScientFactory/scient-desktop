@@ -7,7 +7,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { enabledByDefault, readLinuxTrayHost } from "./DesktopBackgroundDefault.ts";
+import { readLinuxTrayHost } from "./DesktopBackgroundDefault.ts";
 
 /** What each command does: prints its stdout, is not installed, or never answers. */
 type Answer = string | "missing" | "hangs";
@@ -80,14 +80,4 @@ describe("readLinuxTrayHost", () => {
       assert.isFalse(yield* Fiber.join(fiber));
     }),
   );
-});
-
-describe("enabledByDefault", () => {
-  it("is on for macOS and Windows, and on Linux only with a tray area", () => {
-    assert.isTrue(enabledByDefault("darwin", false));
-    assert.isTrue(enabledByDefault("win32", false));
-    assert.isTrue(enabledByDefault("linux", true));
-    assert.isFalse(enabledByDefault("linux", false));
-    assert.isFalse(enabledByDefault("freebsd", true));
-  });
 });

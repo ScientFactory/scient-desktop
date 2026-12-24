@@ -1,12 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthSettingsWriteScope,
-  type DiscoverCatalog,
-  type EnvironmentId,
-  type ExtensionsInventory,
-  type ProjectId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { DiscoverCatalog, ExtensionsInventory } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import {

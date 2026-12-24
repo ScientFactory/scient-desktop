@@ -4,7 +4,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { ProjectFilePublicationOutcome } from "@t3tools/contracts";
+import { ProjectFilePublicationOutcome } from "@t3tools/contracts/project";
 import * as WorkspaceFileSystem from "../../../workspace/WorkspaceFileSystem.ts";
 import { inspectGuardedFile } from "../../../scient/workspace/RetainedFileMutation.ts";
 

@@ -1,8 +1,9 @@
 import type {
   DesktopAccountsBridge,
   DesktopCapturedSignIn,
+  DesktopHujiIdTyped,
   DesktopLoginForm,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import type { IpcRenderer } from "electron";
 import * as Channels from "./protocol.ts";
 
@@ -109,6 +110,12 @@ export function makeDesktopAccountsBridge(
         listener(capture);
       ipc.on(Channels.CAPTURED, handler);
       return () => ipc.removeListener(Channels.CAPTURED, handler);
+    },
+    onHujiIdTyped: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, typed: DesktopHujiIdTyped) =>
+        listener(typed);
+      ipc.on(Channels.HUJI_ID_TYPED, handler);
+      return () => ipc.removeListener(Channels.HUJI_ID_TYPED, handler);
     },
   };
 }

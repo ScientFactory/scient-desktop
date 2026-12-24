@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test reads a recorded Zotero library from a fixture file.
+// oxlint-disable effecttsgo/node-builtin-import -- This test reads a recorded Zotero library from a fixture file.
 import * as NodeFSP from "node:fs/promises";
 
 import { formatBibliography } from "@scientfactory/scient-sources/bibliography";

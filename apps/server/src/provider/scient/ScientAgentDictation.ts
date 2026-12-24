@@ -3,7 +3,10 @@
  * writes the recording to a private folder and runs `scient-agent dictate <file> --json`, which
  * uploads it to ChatGPT's own transcription service and prints the text.
  */
-import { ChatGptDictationError, type ChatGptDictationErrorReason } from "@t3tools/contracts";
+import {
+  ChatGptDictationError,
+  type ChatGptDictationErrorReason,
+} from "@t3tools/contracts/scient/chatGptDictation";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
@@ -11,7 +14,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { canonicalOmpExecutablePath, OmpExecutableGate } from "../omp/OmpExecutableGate.ts";
 import type { ProviderVoiceDictation } from "../ScientProviderInstanceSeams.ts";

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated integration test uses an explicitly selected Python.
 import * as NodeProcess from "node:process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

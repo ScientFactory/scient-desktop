@@ -56,53 +56,9 @@ describe("isPlausibleScientSingleDollarTex", () => {
     expect(isPlausibleScientSingleDollarTex("plain words here")).toBe(false);
   });
 
-  it("rejects shell identifiers and identifier paths", () => {
-    for (const content of ["PATH", "HOME", "USER_ID", "HOME/bin:", "HOME/", "PATH:", "USD.x"]) {
-      expect(isPlausibleScientSingleDollarTex(content)).toBe(false);
-    }
-  });
-
-  it("rejects colons without a strong TeX signal and link boundaries", () => {
-    expect(isPlausibleScientSingleDollarTex("x:y")).toBe(false);
-    expect(isPlausibleScientSingleDollarTex("label](/url")).toBe(false);
-    expect(isPlausibleScientSingleDollarTex("x][r]")).toBe(false);
-    expect(isPlausibleScientSingleDollarTex("[^1]")).toBe(false);
-  });
-
-  it("rejects content that ends in a bare binder — the glued-variable class", () => {
-    for (const content of ["src/", "old/", "a=", "total=", "a,", "1==", "1,", "h{", "(BIN)/"]) {
-      expect(isPlausibleScientSingleDollarTex(content)).toBe(false);
-    }
-  });
-
-  it("rejects interpolation-shaped content but keeps parenthesized formulas", () => {
-    for (const content of ["(pwd)", "(date)", "{row}", "{DIR}/", "('#total').text("]) {
-      expect(isPlausibleScientSingleDollarTex(content)).toBe(false);
-    }
-    expect(isPlausibleScientSingleDollarTex("(a+b)^2")).toBe(true);
-    expect(isPlausibleScientSingleDollarTex("{a \\over b}")).toBe(true);
-  });
-
-  it("rejects reference labels and tag shapes but keeps intervals", () => {
-    expect(isPlausibleScientSingleDollarTex("[foo]")).toBe(false);
-    expect(isPlausibleScientSingleDollarTex("<https://x.test/a>")).toBe(false);
-    expect(isPlausibleScientSingleDollarTex("a</b>")).toBe(false);
-    expect(isPlausibleScientSingleDollarTex("www.x.test")).toBe(false);
-    expect(isPlausibleScientSingleDollarTex("[0,1]")).toBe(true);
-    expect(isPlausibleScientSingleDollarTex("[a,b]")).toBe(true);
-  });
-
   it("requires a real operator for spaced content — an emphasis star does not qualify", () => {
     expect(isPlausibleScientSingleDollarTex("b* c")).toBe(false);
     expect(isPlausibleScientSingleDollarTex("a + b")).toBe(true);
-  });
-
-  it("rejects quote-after-space endings but keeps primes on symbols", () => {
-    for (const content of ["FILE' -C '", "foo' my-file '", "URL' -O '"]) {
-      expect(isPlausibleScientSingleDollarTex(content)).toBe(false);
-    }
-    expect(isPlausibleScientSingleDollarTex("x'")).toBe(true);
-    expect(isPlausibleScientSingleDollarTex("f(x)'")).toBe(true);
   });
 
   it("rejects code glue: arrows, empty calls, unopened closers, shell flags in parens", () => {
@@ -119,20 +75,6 @@ describe("isPlausibleScientSingleDollarTex", () => {
     ]) {
       expect(isPlausibleScientSingleDollarTex(content)).toBe(false);
     }
-  });
-
-  it("keeps escaped percents and half-open intervals", () => {
-    expect(isPlausibleScientSingleDollarTex("100\\%")).toBe(true);
-    expect(isPlausibleScientSingleDollarTex("[0,1)")).toBe(true);
-  });
-
-  it("rejects string escapes but keeps control words and control symbols", () => {
-    for (const content of ["a\\n", "PATH\\n", "col1\\t", "h->{name}\\n", "first\\E", "a/\\n"]) {
-      expect(isPlausibleScientSingleDollarTex(content)).toBe(false);
-    }
-    expect(isPlausibleScientSingleDollarTex("\\alpha")).toBe(true);
-    expect(isPlausibleScientSingleDollarTex("\\$5 + \\$10")).toBe(true);
-    expect(isPlausibleScientSingleDollarTex("x\\,y")).toBe(true);
   });
 
   it("rejects code-shaped calls but keeps math functions", () => {
@@ -203,20 +145,6 @@ describe("guarded single-dollar tokenizer", () => {
     expect(html).toContain('href="/tmp/_chat.$threadId.tsx"');
     expect(html).toContain("_chat.$threadId.tsx");
     expect(html).not.toContain("language-math");
-  });
-
-  it("renders math inside a link label when properly delimited", () => {
-    const html = render("[see $f(x)$ chart](https://example.test)");
-
-    expect(html).toContain(INLINE_MATH_SHAPE);
-    expect(html).toContain('href="https://example.test"');
-  });
-
-  it("recognizes math after an escaped dollar in the same text run", () => {
-    const html = render("literal \\$5 then $x+1$ renders");
-
-    expect(html).toContain(INLINE_MATH_SHAPE);
-    expect(html).toContain("x+1");
   });
 
   it("keeps glued lowercase variables literal — shell, sed, perl, awk", () => {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Native relay discovery and connection deadlines.
+// oxlint-disable effecttsgo/node-builtin-import -- Native relay discovery and connection deadlines.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

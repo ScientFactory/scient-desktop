@@ -1,4 +1,4 @@
-import { PdfCitation, pdfCitationText } from "@t3tools/contracts";
+import { PdfCitation, pdfCitationText } from "@t3tools/contracts/fileCitations";
 import * as Schema from "effect/Schema";
 import { citationLinkCodec } from "./citationLink.ts";
 

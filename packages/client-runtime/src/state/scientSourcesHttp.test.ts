@@ -1,9 +1,9 @@
 import { expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   type ScientSourceDetailResult,
   ScientSourceNoteUpdateRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

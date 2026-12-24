@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - the local stand-in reads the share build from disk.
+import type * as SqlError from "effect/sql/SqlError";
+// oxlint-disable effecttsgo/node-builtin-import -- the local stand-in reads the share build from disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -8,7 +9,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
 
 import { importKek } from "./AtRest.ts";
 import { cloudError } from "./CloudError.ts";
@@ -57,7 +57,7 @@ export const LOCAL_TEST_KEK = "c2NpZW50LWxvY2FsLXRlc3Qta2V5LW5vdC1zZWNyZXQ";
 const objectRun = (
   scope: Scope.Scope,
   filename: string,
-  migrate: Effect.Effect<void, SqlError, SqlClient.SqlClient>,
+  migrate: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
 ) => {
   let context: Context.Context<SqlClient.SqlClient> | undefined;
   const ensure = Effect.suspend(() =>

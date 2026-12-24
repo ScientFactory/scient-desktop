@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { ModelSelection, ScopedThreadRef } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { PodcastsPage } from "./PodcastCollection";
 import { useThreadPodcastHasEpisode } from "./podcastComposerJobs";
 import { ThreadPodcastComposer } from "./ThreadPodcastComposer";

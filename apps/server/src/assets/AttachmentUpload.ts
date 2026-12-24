@@ -1,12 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exclusive copy and streaming hashes are filesystem boundaries missing from Effect's API.
+// oxlint-disable effecttsgo/node-builtin-import -- exclusive copy and streaming hashes are filesystem boundaries missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
-  type AttachmentCreateUploadUrlInput,
   AttachmentUploadSigningKeyError,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
+  type AttachmentCreateUploadUrlInput,
+} from "@t3tools/contracts/assets";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -15,8 +15,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
@@ -34,6 +34,8 @@ import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
 import { inferImageExtension } from "../imageMime.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+// SCIENT-FORK: publishing without replacement, with or without hard links.
+import { publishWithoutReplacing } from "../scient/attachments/publishWithoutReplacing.ts";
 
 export const ATTACHMENT_UPLOAD_ROUTE_PREFIX = "/api/attachments/upload";
 
@@ -121,6 +123,8 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
 
 export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validateToken")(function* (
   token: string,
+  // SCIENT-FORK: a chunked upload session outlives its token's start window.
+  options?: { readonly acceptExpired?: boolean },
 ) {
   const [encodedPayload, signature, unexpectedSegment] = token.split(".");
   if (!encodedPayload || !signature || unexpectedSegment) {
@@ -139,9 +143,14 @@ export const validateAttachmentUploadToken = Effect.fn("AttachmentUpload.validat
   }
 
   const claims = decodeClaims(encodedPayload);
-  if (!claims || claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
+  // SCIENT-FORK:START — chunked uploads check the expiry themselves.
+  if (!claims) {
     return null;
   }
+  if (options?.acceptExpired !== true && claims.expiresAt <= (yield* Clock.currentTimeMillis)) {
+    return null;
+  }
+  // SCIENT-FORK:END
   return claims;
 });
 
@@ -164,34 +173,77 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
 /** Disk room held for the large uploads in progress, by attachments directory. */
 const largeUploadClaimedBytes = new Map<string, number>();
 
+// SCIENT-FORK:START — admission is one synchronous step against a sample no claim release crossed.
 /**
- * Holds disk room for a large upload until the scope closes, or gives false when there is none.
- * A send copies the upload into its thread, so a file needs its size twice, plus a reserve.
- * The free space is sampled before the check, so each upload in progress keeps its whole claim.
- * The check and the claim are one synchronous step, so two requests cannot take the same room.
+ * Counts each claim given back, by directory. A sample taken across one may predate the file that
+ * upload stored, so it is taken again; claims taken meanwhile only count against it.
  */
-const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
-  const claimBytes = sizeBytes * 2;
-  const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
-  return Effect.acquireRelease(
+const largeUploadClaimReleases = new Map<string, number>();
+const LARGE_UPLOAD_SAMPLE_ATTEMPTS = 3;
+
+/**
+ * Takes `bytes` of a directory's disk room without checking for it, in one synchronous step, and
+ * returns what gives it back: for room already in use, such as files that cannot be removed yet.
+ */
+const takeDiskRoom = (directory: string, bytes: number) => {
+  largeUploadClaimedBytes.set(directory, (largeUploadClaimedBytes.get(directory) ?? 0) + bytes);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    largeUploadClaimedBytes.set(directory, (largeUploadClaimedBytes.get(directory) ?? 0) - bytes);
+    largeUploadClaimReleases.set(directory, (largeUploadClaimReleases.get(directory) ?? 0) + 1);
+  };
+};
+
+/**
+ * Checks the sample, checks the room and takes it, all in one synchronous step, so no other
+ * admission runs between them. Gives what gives the room back, or why there is none.
+ */
+const admitLargeUpload = (
+  directory: string,
+  freeBytes: number,
+  releasesAtSample: number,
+  claimBytes: number,
+): (() => void) | "stale" | "full" => {
+  if ((largeUploadClaimReleases.get(directory) ?? 0) !== releasesAtSample) return "stale";
+  const claimedBytes = largeUploadClaimedBytes.get(directory) ?? 0;
+  if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimedBytes + claimBytes) return "full";
+  return takeDiskRoom(directory, claimBytes);
+};
+// SCIENT-FORK:END
+
+/**
+ * Holds disk room for a large upload until the scope closes, or says why there is none.
+ * A send copies the upload into its thread, so a file needs its size twice, plus a reserve.
+ * SCIENT-FORK: a sample taken while another upload gave its room back is taken again; a request
+ * that goes away during a sample holds nothing.
+ */
+const reserveLargeUploadSpace = (
+  directory: string,
+  sizeBytes: number,
+): Effect.Effect<StoreAttachmentUploadResult, never, Scope.Scope> =>
+  // SCIENT-FORK:START
+  Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const readFreeDiskBytes = yield* FreeDiskBytes;
-      const claimedAtSample = claimedBytes();
-      const freeBytes = yield* readFreeDiskBytes(directory);
-      // An upload that ended during the sample may not show in it, so its claim still counts.
-      const claimed = Math.max(claimedAtSample, claimedBytes());
-      if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
-        return false;
+      for (let attempt = 0; attempt < LARGE_UPLOAD_SAMPLE_ATTEMPTS; attempt++) {
+        const releases = largeUploadClaimReleases.get(directory) ?? 0;
+        const freeBytes = yield* restore(readFreeDiskBytes(directory));
+        const admitted = yield* Effect.acquireRelease(
+          Effect.sync(() => admitLargeUpload(directory, freeBytes, releases, sizeBytes * 2)),
+          (outcome) => Effect.sync(() => (typeof outcome === "function" ? outcome() : undefined)),
+        );
+        if (admitted === "stale") continue;
+        if (admitted === "full") {
+          return { ok: false, status: 507, detail: "Not enough disk space for this file." };
+        }
+        return { ok: true };
       }
-      largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
-      return true;
+      return { ok: false, status: 503, detail: "The server is busy with other uploads." };
     }),
-    (reserved) =>
-      Effect.sync(() => {
-        if (reserved) largeUploadClaimedBytes.set(directory, claimedBytes() - claimBytes);
-      }),
   );
-};
+// SCIENT-FORK:END
 
 export type StoreAttachmentUploadResult =
   | { readonly ok: true }
@@ -200,6 +252,8 @@ export type StoreAttachmentUploadResult =
 export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(function* (
   claims: AttachmentUploadClaims,
   body: Uint8Array | HttpServerRequest.HttpServerRequest["stream"],
+  // SCIENT-FORK: a chunked upload already holds its disk room.
+  options?: { readonly spaceReserved?: boolean },
 ) {
   if (body instanceof Uint8Array && body.byteLength !== claims.sizeBytes) {
     return {
@@ -237,16 +291,12 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     const directory = path.dirname(finalPath);
     // Made first, so a new attachments directory still gets its free space checked.
     yield* fileSystem.makeDirectory(directory, { recursive: true });
-    if (
-      claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
-      !(yield* reserveLargeUploadSpace(directory, claims.sizeBytes))
-    ) {
-      return {
-        ok: false,
-        status: 507,
-        detail: "Not enough disk space for this file.",
-      } satisfies StoreAttachmentUploadResult;
+    // SCIENT-FORK:START — a refusal says whether the disk is full or only busy.
+    if (claims.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES && options?.spaceReserved !== true) {
+      const room = yield* reserveLargeUploadSpace(directory, claims.sizeBytes);
+      if (!room.ok) return room;
     }
+    // SCIENT-FORK:END
     yield* Stream.run(
       bodyStream.pipe(
         Stream.takeWhile((chunk) => {
@@ -264,32 +314,8 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
       } satisfies StoreAttachmentUploadResult;
     }
     // Publishing without replacement keeps an upload and its cached text immutable.
-    const published = yield* fileSystem.link(partPath, finalPath).pipe(
-      Effect.as(true),
-      Effect.catch((error) => {
-        if (error.reason._tag === "AlreadyExists") return Effect.succeed(false);
-        return Effect.tryPromise({
-          try: () => NodeFSP.copyFile(partPath, finalPath, NodeFSP.constants.COPYFILE_EXCL),
-          catch: (cause) =>
-            PlatformError.systemError({
-              _tag:
-                cause instanceof Error && "code" in cause && cause.code === "EEXIST"
-                  ? "AlreadyExists"
-                  : "Unknown",
-              module: "FileSystem",
-              method: "copyFile",
-              pathOrDescriptor: finalPath,
-              cause,
-            }),
-        }).pipe(
-          Effect.as(true),
-          Effect.catchIf(
-            (error) => error.reason._tag === "AlreadyExists",
-            () => Effect.succeed(false),
-          ),
-        );
-      }),
-    );
+    // SCIENT-FORK: one publication of a file at a time, moved whole where links are unsupported.
+    const published = yield* publishWithoutReplacing(fileSystem, partPath, finalPath);
     if (!published) {
       if (Number((yield* fileSystem.stat(finalPath)).size) !== receivedBytes) {
         return { ok: false, status: 409, detail: "Attachment already uploaded." };
@@ -353,3 +379,6 @@ export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending
     { discard: true },
   );
 });
+
+// SCIENT-FORK: a chunked upload holds the same disk room for its whole session.
+export { reserveLargeUploadSpace, takeDiskRoom };

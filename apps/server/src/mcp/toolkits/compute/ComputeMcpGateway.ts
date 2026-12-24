@@ -1,13 +1,15 @@
-import type { ComputeOperationError } from "@t3tools/contracts";
+import type { ComputeOperationError } from "@t3tools/contracts/scient-compute";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as WorkspaceEntries from "../../../workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../../../workspace/WorkspaceFileSystem.ts";
 import { ScientificRunServices } from "../../../scient/analysis/ScientificRunServices.ts";
 import type { ComputeRpcGateway } from "../../../scient/compute/ComputeRpcGateway.ts";
+import { makeComputeSessionSave } from "../../../scient/compute/ComputeConsoleNotebook.ts";
 import type { makeComputeNotebookOutputs } from "../../../scient/compute/ComputeNotebookOutputs.ts";
 import * as ComputeSessionService from "../../../scient/compute/ComputeSessionService.ts";
 import type { makeNotebookReader } from "../../../scient/notebook/notebookReader.ts";
@@ -50,6 +52,10 @@ export interface ComputeMcpGatewayShape extends ComputeRpcGateway {
   readonly startFileRun: AnalysisService["Service"]["startRun"];
   readonly subscribeFileRuns: AnalysisService["Service"]["subscribeRuns"];
   readonly readFile: WorkspaceFileSystem.WorkspaceFileSystem["Service"]["readFile"];
+  /** What worked in sessions, as a new project script or notebook, as the Console saves it. */
+  readonly saveSessionFile: ReturnType<typeof makeComputeSessionSave>;
+  /** Finds a file an agent named from the wrong folder, to suggest the path that works. */
+  readonly searchEntries: WorkspaceEntries.WorkspaceEntries["Service"]["search"];
   readonly profileDataset: DataViews["Service"]["profileDataset"];
   readonly previewDataView: DataViews["Service"]["readView"];
   readonly saveDataView: DataViews["Service"]["saveView"];
@@ -66,6 +72,8 @@ export interface ComputeMcpGatewayShape extends ComputeRpcGateway {
   readonly compareResults: ResultOperations["compare"];
   readonly placeResultFigure: ResultOperations["placeFigure"];
   readonly rerunResults: ResultOperations["rerun"];
+  /** What a whole-file run from scratch published, once it settles. */
+  readonly resultPublication: ResultOperations["runPublication"];
   readonly checkResults: ResultOperations["check"];
   readonly placeLatexResult: ResultOperations["placeLatex"];
   readonly latexResultFiles: ResultOperations["placements"];
@@ -104,6 +112,7 @@ export const ComputeMcpGatewayLive = Layer.effect(
     const notebooks = yield* NotebookStore.NotebookStore;
     const fileRuns = yield* AnalysisService;
     const workspaceFiles = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+    const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
     return ComputeMcpGateway.of({
       resultHandoffChoices: resultHandoff.choices,
       exportResultPackage: resultHandoff.exportPackage,
@@ -129,6 +138,12 @@ export const ComputeMcpGatewayLive = Layer.effect(
       startFileRun: fileRuns.startRun,
       subscribeFileRuns: fileRuns.subscribeRuns,
       readFile: workspaceFiles.readFile,
+      saveSessionFile: makeComputeSessionSave({
+        gateway: rpc,
+        notebookOutputs,
+        workspaceFileSystem: workspaceFiles,
+      }),
+      searchEntries: workspaceEntries.search,
       profileDataset: dataViews.profileDataset,
       previewDataView: dataViews.readView,
       saveDataView: dataViews.saveView,
@@ -141,6 +156,7 @@ export const ComputeMcpGatewayLive = Layer.effect(
       compareResults: resultOperations.compare,
       placeResultFigure: resultOperations.placeFigure,
       rerunResults: resultOperations.rerun,
+      resultPublication: resultOperations.runPublication,
       checkResults: resultOperations.check,
       placeLatexResult: resultOperations.placeLatex,
       latexResultFiles: resultOperations.placements,

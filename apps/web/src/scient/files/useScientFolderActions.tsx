@@ -14,13 +14,10 @@ import {
   DialogFooter,
 } from "~/components/ui/dialog";
 import { Button } from "~/components/ui/button";
-import type {
-  ContextMenuItem,
-  EnvironmentId,
-  ProjectDirectoryEntry,
-  ProjectListDirectoryResult,
-  WorkspaceEntryChange,
-} from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDirectoryEntry, ProjectListDirectoryResult } from "@t3tools/contracts/project";
+import type { WorkspaceEntryChange } from "@t3tools/contracts/scient/workspaceEntryChanges";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { msg, useGT, useMessages } from "gt-react";
 import { toastManager } from "~/components/ui/toast";

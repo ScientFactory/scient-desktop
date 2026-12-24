@@ -4,7 +4,7 @@ import type { CustomMathCommand } from "./customMath";
 import { ShortcutReference } from "./ShortcutReference";
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDownIcon, EllipsisIcon, PlusIcon } from "lucide-react";
-import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";

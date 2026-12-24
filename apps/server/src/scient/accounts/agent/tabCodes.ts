@@ -1,14 +1,16 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Opaque attempt ids use the operating system CSPRNG.
+// oxlint-disable effecttsgo/node-builtin-import -- Opaque attempt ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type AccountSummary,
-  type AccountTabCodeInput,
-  type AutomaticSignInBlock,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type {
+  AccountSummary,
+  AccountTabCodeInput,
+  AutomaticSignInBlock,
+} from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import {
   attemptKeys,
   automaticSignInBlocks,

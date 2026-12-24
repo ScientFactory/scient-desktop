@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A short-lived worker contains native decoder faults.
 import * as NodeModule from "node:module";
 import type * as NativeCanvas from "@napi-rs/canvas";
 
@@ -7,7 +6,7 @@ export const MAX_COVER_INPUT_BYTES = 6 * 1024 * 1024;
 /** A shrunk cover is a small JPEG; it must fit this bound. */
 export const MAX_COVER_OUTPUT_BYTES = 128 * 1024;
 /** Tall enough for a crisp cover at card size on a high-density screen. */
-export const COVER_HEIGHT = 240;
+const COVER_HEIGHT = 240;
 
 // This function is also serialized for ordinary Node; keep it independent of module closures.
 async function shrinkCover(

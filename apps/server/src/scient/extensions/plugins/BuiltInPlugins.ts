@@ -4,7 +4,7 @@
  * own settings and grants, so no parallel plugin switch exists. Tool names
  * mirror apps/server/src/mcp/toolkits/<family>/tools.ts.
  */
-import type { ExtensionComponent, ScientPluginSummary } from "@t3tools/contracts";
+import type { ExtensionComponent, ScientPluginSummary } from "@t3tools/contracts/scient/extensions";
 
 const tools = (capability: string, names: ReadonlyArray<string>): ExtensionComponent => ({
   type: "mcp-tools",
@@ -118,6 +118,7 @@ export const BUILT_IN_SCIENT_PLUGINS: ReadonlyArray<ScientPluginSummary> = [
       tools("compute", [
         "scient_compute_run",
         "scient_compute_run_file",
+        "scient_compute_save",
         "scient_compute_output",
         "scient_compute_sessions",
         "scient_compute_variables",
@@ -175,6 +176,8 @@ export const BUILT_IN_SCIENT_PLUGINS: ReadonlyArray<ScientPluginSummary> = [
         "list_thread_pull_requests",
         "watch_pull_request",
         "unwatch_pull_request",
+        "watch_workflow_run",
+        "unwatch_workflow_run",
         "write_pull_request_guides",
         "read_pull_request_guide",
       ]),

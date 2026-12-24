@@ -102,16 +102,6 @@ function fuzzMarkdown(seed: number): string {
 }
 
 describe("createMarkdownSourceLedger", () => {
-  it.each(["\uFEFF", `\uFEFF${SCIENTIFIC_FIXTURE}`])(
-    "round-trips BOM-prefixed source without edits: %j",
-    (source) => {
-      const ledger = createMarkdownSourceLedger(source);
-
-      expect(rebuild(ledger)).toBe(source);
-      expect(ledger.prefix.startsWith("\uFEFF")).toBe(true);
-    },
-  );
-
   it("keeps the BOM and CRLF trivia apart from the first heading", () => {
     const source = "\uFEFF# Title\r\n\r\nBody\r\n";
     const ledger = createMarkdownSourceLedger(source);
@@ -199,24 +189,6 @@ describe("createMarkdownSourceLedger", () => {
     expect(block.textSpans.some((span) => !span.direct)).toBe(true);
   });
 
-  it("keeps CRLF hard-wrap offsets aligned around directly patchable text", () => {
-    const source = "first line\r\nsecond line\r\n";
-    const block = createMarkdownSourceLedger(source).blocks[0]!;
-
-    expect(block.logicalText).toBe("first line\nsecond line");
-    expect(
-      block.textSpans.map((span) => ({
-        direct: span.direct,
-        logical: block.logicalText.slice(span.textStart, span.textEnd),
-        source: source.slice(span.sourceStart, span.sourceEnd),
-      })),
-    ).toEqual([
-      { direct: true, logical: "first line", source: "first line" },
-      { direct: false, logical: "\n", source: "\r\n" },
-      { direct: true, logical: "second line", source: "second line" },
-    ]);
-  });
-
   it("retains whitespace-only documents as prefix source", () => {
     const source = " \t\r\n\r\n";
     const ledger = createMarkdownSourceLedger(source);
@@ -225,37 +197,40 @@ describe("createMarkdownSourceLedger", () => {
     expect(rebuild(ledger)).toBe(source);
   });
 
-  // 500 parses can outlast the default 5 s on a busy CI runner.
-  it("partitions and reconstructs 500 deterministic malformed Unicode documents", () => {
-    for (let seed = 1; seed <= 500; seed += 1) {
-      const source = fuzzMarkdown(seed);
-      const ledger = createMarkdownSourceLedger(source);
-      expect(rebuild(ledger)).toBe(source);
-      expect(
-        ledger.prefix + ledger.blocks.map((block) => block.source + block.trailing).join(""),
-      ).toBe(source);
-      let previousEnd = ledger.prefix.length;
-      for (const block of ledger.blocks) {
-        expect(block.start).toBe(previousEnd);
-        expect(block.start).toBeLessThanOrEqual(block.contentEnd);
-        expect(block.contentEnd).toBeLessThanOrEqual(block.end);
-        expect(block.source).toBe(source.slice(block.start, block.contentEnd));
-        expect(block.trailing).toBe(source.slice(block.contentEnd, block.end));
-        for (const span of block.textSpans) {
-          expect(span.textStart).toBeLessThanOrEqual(span.textEnd);
-          expect(span.sourceStart).toBeGreaterThanOrEqual(block.start);
-          expect(span.sourceEnd).toBeLessThanOrEqual(block.contentEnd);
-          if (span.direct) {
-            expect(source.slice(span.sourceStart, span.sourceEnd)).toBe(
-              block.logicalText.slice(span.textStart, span.textEnd),
-            );
+  // 500 parses in one case can outlast the default 5 s on a busy CI runner.
+  it.each([1, 101, 201, 301, 401])(
+    "partitions and reconstructs 100 deterministic malformed Unicode documents, from seed %i",
+    (from) => {
+      for (let seed = from; seed < from + 100; seed += 1) {
+        const source = fuzzMarkdown(seed);
+        const ledger = createMarkdownSourceLedger(source);
+        expect(rebuild(ledger)).toBe(source);
+        expect(
+          ledger.prefix + ledger.blocks.map((block) => block.source + block.trailing).join(""),
+        ).toBe(source);
+        let previousEnd = ledger.prefix.length;
+        for (const block of ledger.blocks) {
+          expect(block.start).toBe(previousEnd);
+          expect(block.start).toBeLessThanOrEqual(block.contentEnd);
+          expect(block.contentEnd).toBeLessThanOrEqual(block.end);
+          expect(block.source).toBe(source.slice(block.start, block.contentEnd));
+          expect(block.trailing).toBe(source.slice(block.contentEnd, block.end));
+          for (const span of block.textSpans) {
+            expect(span.textStart).toBeLessThanOrEqual(span.textEnd);
+            expect(span.sourceStart).toBeGreaterThanOrEqual(block.start);
+            expect(span.sourceEnd).toBeLessThanOrEqual(block.contentEnd);
+            if (span.direct) {
+              expect(source.slice(span.sourceStart, span.sourceEnd)).toBe(
+                block.logicalText.slice(span.textStart, span.textEnd),
+              );
+            }
           }
+          previousEnd = block.end;
         }
-        previousEnd = block.end;
+        expect(previousEnd).toBe(source.length);
       }
-      expect(previousEnd).toBe(source.length);
-    }
-  });
+    },
+  );
 });
 
 describe("nested block kinds", () => {
