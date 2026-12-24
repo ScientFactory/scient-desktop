@@ -167,7 +167,7 @@ describe("a server that speaks only MCP 2026-07-28", () => {
 
   it("is found by Test too when it refuses the handshake in a successful answer", async () => {
     const seen: boolean[] = [];
-    const { fetch } = makeDualEraFetch(
+    const { fetch, usable } = makeDualEraFetch(
       async (_url, init) =>
         methodOf(init) === "initialize"
           ? json({ id: 0, error: { code: -32601, message: "Method not found" } })
@@ -180,6 +180,48 @@ describe("a server that speaks only MCP 2026-07-28", () => {
     });
     expect(await answer.json()).toMatchObject({ id: 0, result: { capabilities: {} } });
     expect(seen).toEqual([true]);
+    // A tool that asks for a header the specification forbids is neither listed nor called.
+    const size = { type: "number", "x-mcp-header": "Size" };
+    const wrong = { name: "wrong", inputSchema: { type: "object" as const, properties: { size } } };
+    expect(usable([wrong])).toEqual([]);
+    const called = await fetch(url, {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "wrong" },
+      }),
+    });
+    expect(await called.json()).toMatchObject({ id: 2, error: { code: -32602 } });
+  });
+
+  it("is told apart from an older one by what each answers, on a stream left open too", async () => {
+    const seen: boolean[] = [];
+    const spoken = (modern: boolean, answer: (method: string) => Response) =>
+      makeDualEraFetch(async (_url, init) => answer(methodOf(init)), {
+        modern,
+        onVerdict: (verdict) => void seen.push(verdict),
+      }).fetch(url, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+      });
+    const open = await spoken(false, () => {
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(`data: ${REPLY}\n\n`)),
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    expect(new TextDecoder().decode((await open.body!.getReader().read()).value)).toContain(
+      "synthetic",
+    );
+    // Briefly down, then no handshake either: nothing was learned.
+    await spoken(true, (method) =>
+      method === "initialize"
+        ? json({ id: 1, error: { code: -32601, message: "Method not found" } })
+        : new Response(null, { status: 503 }),
+    );
+    expect(seen).toEqual([]);
   });
 
   it("gets arguments as headers only where the specification allows it", () => {

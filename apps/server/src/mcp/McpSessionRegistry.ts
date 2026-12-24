@@ -137,13 +137,15 @@ const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
     : NetAddress.formatUrlHostString(NetAddress.formatIp(address));
 
 // SCIENT-FORK:START Scient Extensions connectors
+const MODERN_PROXY_QUERY = "?mcp=2026-07-28";
+export const isModernProxyUrl = (url: string): boolean => url.endsWith(MODERN_PROXY_QUERY);
 /**
  * The connector proxy endpoint beside the Scient MCP endpoint, same origin and bearer. Agents
  * remember by address which MCP version a server speaks, so a modern one has its own address.
  */
 export const connectorProxyUrl = (endpoint: string, connectorId: string, modern = false): string =>
   new URL(
-    `/mcp/connectors/${encodeURIComponent(connectorId)}${modern ? "?mcp=2026-07-28" : ""}`,
+    `/mcp/connectors/${encodeURIComponent(connectorId)}${modern ? MODERN_PROXY_QUERY : ""}`,
     endpoint,
   ).toString();
 // SCIENT-FORK:END

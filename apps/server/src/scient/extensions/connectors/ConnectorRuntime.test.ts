@@ -156,8 +156,8 @@ interface FakeVendor {
   extraTools: string[];
   /** Every tool called, by name. */
   called: string[];
-  /** The authorization server is found through OpenID discovery and promises `iss`. */
-  promisesIssuer?: boolean;
+  /** How the authorization server is found: `openid` metadata promises `iss`. Default: OAuth. */
+  discovery?: "openid" | "none";
 }
 
 let vendor: FakeVendor;
@@ -554,6 +554,10 @@ const handleVendor = async (
         scopes_supported: ["read"],
       });
     case "/.well-known/openid-configuration/as":
+      if (vendor.discovery === "none") {
+        response.writeHead(404);
+        return response.end();
+      }
       return json(response, 200, {
         ...authServerMetadata(`${vendor.base}/as`),
         jwks_uri: `${vendor.base}/as/keys`,
@@ -562,7 +566,7 @@ const handleVendor = async (
         authorization_response_iss_parameter_supported: true,
       });
     case "/.well-known/oauth-authorization-server/as":
-      if (vendor.promisesIssuer === true) {
+      if (vendor.discovery !== undefined) {
         response.writeHead(404);
         return response.end();
       }
@@ -1027,8 +1031,17 @@ describe("a sign-in answer's issuer", () => {
       });
       expect((yield* finish("https://other.example")).status).toBe(400);
       expect((yield* finish(`${vendor.base}/as/`)).status).toBe(400);
+      // Without any metadata, the server is known by its address.
+      vendor.discovery = "none";
+      const own = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/secure/mcp/own` },
+        oauthClient: { clientId: "lab" },
+      });
+      const { callback } = yield* harness.authorize(own.connector.connectorId);
+      callback.searchParams.set("iss", "https://other.example");
+      expect((yield* harness.send(new Request(callback.href))).status).toBe(400);
       // Its metadata promises one, found through OpenID discovery.
-      vendor.promisesIssuer = true;
+      vendor.discovery = "openid";
       expect((yield* finish(undefined)).status).toBe(400);
       expect(vendor.tokenRequests).toEqual([]);
       expect((yield* finish(`${vendor.base}/as`)).status).toBe(200);
@@ -1167,7 +1180,13 @@ describe("connectors that speak MCP 2026-07-28", () => {
       const refused = yield* ask("server/discover");
       expect(refused.status).toBe(400);
       expect((yield* readRpc(refused)).error.code).not.toBeOneOf([-32020, -32021, -32022]);
-      // It is remembered: down, it no longer claims the new version.
+      // It is remembered at once, in what chats get and on disk: down, it no longer claims it.
+      const { eligible } = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
+      expect(eligible.map((entry) => entry.modern)).toEqual([undefined]);
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      expect(
+        yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+      ).not.toContain('"modern": true');
       modernVendor.mode = "down";
       expect((yield* ask("server/discover")).status).toBe(404);
       // The same from an error in a successful answer, and for an address it moved to.

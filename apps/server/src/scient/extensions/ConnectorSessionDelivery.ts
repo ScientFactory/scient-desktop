@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
+import { isModernProxyUrl } from "../../mcp/McpSessionRegistry.ts";
 import { settingsServerIdentity } from "./ConnectorIdentity.ts";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import {
@@ -137,6 +138,8 @@ export const sameDeliveredConnectors = (
       issued[index]?.serverName === connector.serverName &&
       issued[index]?.displayName === connector.displayName &&
       issued[index]?.authRevision === connector.authRevision &&
+      // The agent would keep asking in a version the service no longer speaks.
+      (connector.modern === true || !isModernProxyUrl(issued[index]?.url ?? "")) &&
       scopeConnectorIds?.has(connector.connectorId) === true,
   );
 

@@ -471,10 +471,12 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
 - Agents learn from `server/discover` which version to use and remember it by address. Such a
   request therefore gets the service's own 400, 404, 405, 415 or 422 back, with its JSON-RPC error
   if it sent one, credentials hidden. Scient keeps the latest verdict for the connector's current
-  address (the record's `modern`; a move forgets it) and uses it in every answer it writes itself:
+  address (the record's `modern`; a move forgets it) and uses it in every delivery and every answer it
+  writes itself:
   a service not seen to speak the new version answers `server/discover` with method not found, and
-  the agent starts a handshake. A modern connector's proxy address ends in `?mcp=2026-07-28`, so a
-  later chat never applies what an agent remembered from before the version changed.
+  the agent starts a handshake. A modern connector's proxy address ends in `?mcp=2026-07-28`, so an
+  agent never applies to it what it remembered of the older one. A chat whose service goes back to
+  an older version is re-issued; one whose service becomes modern keeps running.
 - `mcp-session-id` is proxy-owned: the agent receives an opaque id bound to the
   connector and to the Scient provider session that opened it, and only that
   session can use or terminate it. Vendor session ids never reach the agent.

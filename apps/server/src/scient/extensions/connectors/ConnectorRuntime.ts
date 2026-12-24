@@ -765,7 +765,7 @@ const credentialRefusal = (
     asToolResult: true,
   });
 
-export const connectorUnavailableResponse = (
+const connectorUnavailableResponse = (
   request: Pick<ConnectorForwardRequest, "method" | "body">,
   message: string,
   modern = false,
@@ -3840,6 +3840,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         })).pipe(credentialCauses.around(connectorId, { type: "moved" }));
       }),
     );
+    eraSeen.delete(connectorId);
     sessions.dropConnector(connectorId);
     rejectedCredentialFingerprints.delete(connectorId);
   });
@@ -4100,7 +4101,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         )
       : listing;
     if (callAccess?.aborted) return result("error", CALL_ACCESS_CHANGED);
-    yield* saveEra(record);
     if (Exit.isFailure(listed)) {
       const error = Option.getOrUndefined(Exit.findErrorOption(listed))?.cause;
       if (isConnectorUnavailableError(error)) {
@@ -4305,24 +4305,30 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         } satisfies ConnectorForwardResponse);
   });
 
-  /** What a service's own answers said about MCP 2026-07-28, saved with its next request. */
+  /**
+   * What a service's own answers said about MCP 2026-07-28 at the address they came from. Current
+   * at once for every answer and delivery, and saved beside the exchange that brought it.
+   */
   const eraSeen = new Map<string, { readonly url: string; readonly modern: boolean }>();
-  const seeEra = (record: Pick<ConnectorRecord, "connectorId" | "url">, modern: boolean) =>
-    eraSeen.set(record.connectorId, { url: record.url, modern });
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const speaksModern = (record: Pick<ConnectorRecord, "connectorId" | "url" | "modern">) => {
     const seen = eraSeen.get(record.connectorId);
     return seen?.url === record.url ? seen.modern : record.modern === true;
   };
-  const saveEra = (record: ConnectorRecord) =>
-    Effect.suspend(() => {
-      const modern = speaksModern(record);
-      if ((record.modern === true) === modern) return Effect.void;
-      return updateRecord(record.connectorId, (current, updatedAt) => {
-        if (current.url !== record.url || (current.modern === true) === modern) return current;
+  const seeEra = (record: ConnectorRecord, modern: boolean) => {
+    eraSeen.set(record.connectorId, { url: record.url, modern });
+    if ((record.modern === true) === modern || pluginHttp.has(record.connectorId)) return;
+    runFork(
+      updateRecord(record.connectorId, (current, updatedAt) => {
+        const latest = speaksModern(current);
+        if ((current.modern === true) === latest) return current;
         const { modern: _previous, ...rest } = current;
-        return { ...rest, ...(modern ? { modern } : {}), updatedAt };
-      }).pipe(Effect.ignore);
-    });
+        return { ...rest, ...(latest ? { modern: latest } : {}), updatedAt };
+      }).pipe(Effect.ignore),
+    );
+  };
+  const deliveredOf = (record: ConnectorRecord) =>
+    eligibleOf({ ...record, modern: speaksModern(record) });
 
   const unavailable: ConnectorRuntimeShape["unavailable"] = (request, message) =>
     store.read.pipe(
@@ -4426,8 +4432,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           speaksModern(record),
         );
       }
-
-      yield* saveEra(record);
 
       // The agent only ever holds proxy-owned session ids bound to its own session.
       const { "mcp-session-id": sentSessionId, ...forwarded } = request.headers;
@@ -5350,8 +5354,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           const serviceIdentity = connectorRecordIdentity(record);
           eligible.push(
             serviceIdentity === undefined
-              ? eligibleOf(record)
-              : { ...eligibleOf(record), serviceIdentity },
+              ? deliveredOf(record)
+              : { ...deliveredOf(record), serviceIdentity },
           );
         } else skipped.push({ ...eligibleOf(record), reason });
       }

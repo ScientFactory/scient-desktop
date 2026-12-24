@@ -119,7 +119,8 @@ const readEventStreamReply = async (
       if (done || feed !== "continue") return reply;
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
+    // Not awaited: a cloned body's branch is done only when the other one is.
+    void reader.cancel().catch(() => undefined);
   }
 };
 
@@ -221,6 +222,7 @@ export const makeDualEraFetch = (
 ) => {
   let modern = false;
   let tools: ReadonlyArray<Tool> = [];
+  let invalid: ReadonlySet<unknown> = new Set();
   const json = (value: unknown) =>
     new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
   const fetch: ConnectorFetch = async (url, init) => {
@@ -230,17 +232,19 @@ export const makeDualEraFetch = (
         : undefined;
     if (message?.method === "initialize") {
       const signal = init?.signal ?? new AbortController().signal;
+      const replyIn = (response: Response) =>
+        readReply(response.clone(), signal, message.id).catch(() => undefined);
       const first = options.modern ? undefined : await send(url, init);
       if (first?.ok === true) {
         // An MCP error may mean it does not know `initialize`.
-        const reply = await readReply(first.clone(), signal, message.id).catch(() => undefined);
-        if (reply?.error === undefined) return first;
+        if ((await replyIn(first))?.error === undefined) return first;
       } else if (first !== undefined && !WRONG_ERA_STATUSES.has(first.status)) return first;
       const found = await discoverModern(send, url, signal);
       if (found?.type !== "modern") {
         if (first !== undefined) return first;
         const older = await send(url, init);
-        if (older.ok) options.onVerdict(false);
+        if (older.ok && (await replyIn(older))?.result?.protocolVersion !== undefined)
+          options.onVerdict(false);
         return older;
       }
       const discovered = found.result;
@@ -261,6 +265,12 @@ export const makeDualEraFetch = (
     if (!modern) return await send(url, init);
     if (message === undefined) return new Response(null, { status: 405 });
     if (message.id === undefined) return new Response(null, { status: 202 });
+    if (message.method === "tools/call" && invalid.has(message.params?.name))
+      return json({
+        jsonrpc: "2.0",
+        id: message.id,
+        error: { code: -32602, message: "The service describes this tool's headers wrongly." },
+      });
     const called =
       message.method === "tools/call"
         ? tools.find((tool) => tool.name === message.params?.name)
@@ -273,8 +283,11 @@ export const makeDualEraFetch = (
   return {
     fetch,
     /** The listed tools an agent may call: their schemas say which arguments go in headers too. */
-    usable: (listed: ReadonlyArray<Tool>) =>
-      (tools = modern ? listed.filter(hasValidHeaderParams) : listed),
+    usable: (listed: ReadonlyArray<Tool>) => {
+      tools = modern ? listed.filter(hasValidHeaderParams) : listed;
+      invalid = new Set(listed.filter((tool) => !tools.includes(tool)).map(({ name }) => name));
+      return tools;
+    },
   };
 };
 

@@ -321,9 +321,7 @@ const issuerOf = (state: OAuthDiscoveryState) =>
  * sent to. One is required only from a server whose metadata promises it.
  */
 export const isExpectedIssuer = ({ pending }: ClaimedSignIn, issuer: string | undefined): boolean =>
-  issuer === undefined
-    ? !pending.promisesIssuer
-    : pending.discovery.authorizationServerMetadata === undefined || issuer === pending.issuer;
+  issuer === undefined ? !pending.promisesIssuer : issuer === pending.issuer;
 
 const METADATA_PATH = /\/\.well-known\/(?:oauth-authorization-server|openid-configuration)/u;
 
