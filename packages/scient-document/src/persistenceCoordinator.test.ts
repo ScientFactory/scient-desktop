@@ -205,6 +205,43 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
     },
   );
 
+  it.each([
+    { read: "came back cut short", disk: { truncated: true } },
+    { read: "found the file read-only", disk: { readOnly: true } },
+    { read: "worked", disk: {} },
+  ])("writes nothing over the file after a background read that $read", async ({ disk }) => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      reconcile: () => null,
+      trackSourceChanges: false,
+      classifyFailure: (error) => (error === "conflict" ? "conflict" : "disconnected"),
+    });
+    h.coordinator.change("a=mine\nb=1\n");
+    h.setDisk("a=theirs\nb=1\n");
+    h.read.mockRejectedValueOnce("offline");
+    expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    h.read.mockImplementationOnce(async () => ({ ...h.disk(), ...disk }));
+    h.coordinator.setConnected(true);
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(60_000);
+    h.coordinator.noteFreshnessHint();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(h.disk().source).toBe("a=theirs\nb=1\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: true, savePaused: true });
+    expect(h.coordinator.getSnapshot().error).not.toBeNull();
+
+    void h.coordinator.flushNow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.disk().source).toBe("a=mine\nb=1\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({
+      pending: false,
+      savePaused: false,
+      error: null,
+      recoverySource: "a=theirs\nb=1\n",
+    });
+  });
+
   it("verifies the failed intent before publishing a later edit", async () => {
     installSaveClock();
     const h = fixture();
@@ -882,9 +919,14 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
-  it.each(["", " and the app reconnected", " and a check failed", " and the edit was undone"])(
-    "settles once a merge the view put off twice is taken, after a save failed for long%s",
-    async (since) => {
+  it.each([
+    { since: "" },
+    { since: " and the app reconnected", reconnects: true },
+    { since: " and a check failed", checkFails: true },
+    { since: " and the edit was undone", next: "a=1\n" },
+  ])(
+    "settles once a merge the view put off twice is taken, after a save failed for long$since",
+    async ({ next = "a=3\n", reconnects = false, checkFails = false }) => {
       installSaveClock();
       let full = true;
       let composing = true;
@@ -898,12 +940,11 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       h.coordinator.change("a=2\nb=1\n");
       await vi.advanceTimersByTimeAsync(5_000);
       expect(h.coordinator.getSnapshot().error).toBe("full");
-      const next = since.includes("undone") ? "a=1\n" : "a=3\n";
       h.coordinator.change(`${next}b=1\n`);
       h.setDisk("a=1\nb=9\n");
       full = false;
-      if (since.includes("check")) h.read.mockRejectedValueOnce("unreadable");
-      if (since.includes("reconnected")) {
+      if (checkFails) h.read.mockRejectedValueOnce("unreadable");
+      if (reconnects) {
         h.coordinator.setConnected(false);
         h.coordinator.setConnected(true);
       }

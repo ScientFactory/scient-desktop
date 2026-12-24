@@ -242,7 +242,7 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
   /** Includes a queued read waiting for reconnect or another owned operation. */
   readonly reading: boolean;
   readonly retrying: boolean;
-  /** A failed project write waits for the next edit or explicit save. */
+  /** A project flush stopped here: saving waits for the next edit or explicit save. */
   readonly savePaused: boolean;
   readonly error: unknown | null;
   /** Terminal mutation outcome; no watcher, equal read, or reconnect may dismiss it. */
@@ -311,10 +311,11 @@ export class DocumentPersistenceCoordinator<
   private readonly waiters = new Set<(saved: boolean) => void>();
   /** Flushes waiting that end on a conflict rather than keep the local text over it. */
   private conflictStops = 0;
-  /** A flush ended on this conflict: it waits for the next ordinary save or the person. */
-  private conflictStopped = false;
-  /** Preparing a project stopped on this write. A timer or reconnect must not retry it. */
-  private stoppedWrite: { readonly error: unknown } | null = null;
+  /**
+   * A flush that stops on a conflict ended on one, or on this failure. Nothing is written until
+   * a local edit, an ordinary save or `retry`: reads, timers and reconnects don't count.
+   */
+  private stopped: { readonly error: unknown } | null = null;
   private writeOperation: { readonly id: number; readonly intent: DocumentSaveIntent } | null =
     null;
   private ambiguousIntent: DocumentSaveIntent | null = null;
@@ -568,8 +569,7 @@ export class DocumentPersistenceCoordinator<
     kind: "edit" | "undo" | "redo",
   ): { readonly version: number; readonly change: DocumentSourceChange | null } {
     this.replayingEarlierSave = false;
-    this.conflictStopped = false;
-    this.resumeStoppedWrite();
+    this.releaseStop();
     const origin = options.origin ?? (kind === "edit" ? "edit" : "history");
     if (patches === null) {
       // Untracked: the format's own editor keeps history; nothing to record.
@@ -754,11 +754,11 @@ export class DocumentPersistenceCoordinator<
     this.drive();
   }
 
-  private resumeStoppedWrite(): void {
-    if (this.stoppedWrite === null) return;
-    if (this.snapshot.error === this.stoppedWrite.error)
+  private releaseStop(): void {
+    if (this.stopped === null) return;
+    if (this.snapshot.error === this.stopped.error)
       this.snapshot = { ...this.snapshot, error: null };
-    this.stoppedWrite = null;
+    this.stopped = null;
     this.saveDue = true;
   }
 
@@ -767,12 +767,9 @@ export class DocumentPersistenceCoordinator<
    * Leave its draft and publication intent for the next ordinary save or edit.
    */
   flushNow(options: { readonly stopOnConflict?: boolean } = {}): Promise<boolean> {
-    if (!options.stopOnConflict) {
-      this.conflictStopped = false;
-      if (this.stoppedWrite !== null) {
-        this.resumeStoppedWrite();
-        this.publish();
-      }
+    if (!options.stopOnConflict && this.stopped !== null) {
+      this.releaseStop();
+      this.publish();
     }
     if (
       this.disposed ||
@@ -780,6 +777,7 @@ export class DocumentPersistenceCoordinator<
       this.conflictWaits ||
       this.snapshot.attention !== null ||
       this.missingCreationHold ||
+      this.stopped !== null ||
       (this.snapshot.error !== null && !this.saveDue)
     ) {
       return Promise.resolve(false);
@@ -797,7 +795,9 @@ export class DocumentPersistenceCoordinator<
           ? (saved) => {
               resolve(saved);
               this.conflictStops -= 1;
-              if (this.snapshot.conflict !== null) this.conflictStopped = true;
+              // An ordinary save may already be keeping the local text; it isn't this flush's to stop.
+              if (this.snapshot.conflict !== null && !this.keepingLocal)
+                this.stopped ??= { error: null };
             }
           : resolve,
       );
@@ -985,7 +985,7 @@ export class DocumentPersistenceCoordinator<
       this.snapshot.conflict !== null &&
       (!this.options.keepLocalOverConflicts ||
         this.conflictStops > 0 ||
-        this.conflictStopped ||
+        this.stopped !== null ||
         this.keepLocalRetry !== null ||
         this.snapshot.restoredDraft)
     );
@@ -1017,7 +1017,7 @@ export class DocumentPersistenceCoordinator<
       !this.options.keepLocalOverConflicts ||
       conflict === null ||
       this.conflictStops > 0 ||
-      this.conflictStopped ||
+      this.stopped !== null ||
       this.snapshot.restoredDraft ||
       this.keepingLocal ||
       this.keepLocalRetry !== null
@@ -1165,7 +1165,7 @@ export class DocumentPersistenceCoordinator<
       if (
         this.snapshot.attention === null &&
         this.snapshot.error !== null &&
-        this.stoppedWrite === null &&
+        this.stopped === null &&
         this.classify(this.snapshot.error) === "disconnected"
       ) {
         this.update({ error: null });
@@ -1310,13 +1310,15 @@ export class DocumentPersistenceCoordinator<
       this.snapshot.authorizedCurrentReview !== null;
     if (!needsPublication) {
       this.saveFailures = 0;
-      if (this.saveDue) this.snapshot = { ...this.snapshot, error: null };
+      if (this.saveDue || this.stopped !== null) this.snapshot = { ...this.snapshot, error: null };
     }
+    // Attention holds every save by itself, until the person's review sends the text on.
+    if (!needsPublication || this.snapshot.attention !== null) this.stopped = null;
     if (
       !needsPublication ||
       this.snapshot.conflict !== null ||
       this.snapshot.attention !== null ||
-      this.stoppedWrite !== null
+      this.stopped !== null
     )
       this.saveDue = false;
     const pending =
@@ -1332,10 +1334,10 @@ export class DocumentPersistenceCoordinator<
       editingBlocked: this.renameHold !== null,
       inFlight: this.writeOperation !== null,
       reading: this.readOperation !== null || this.readRequest !== null,
-      savePaused: this.stoppedWrite !== null && this.snapshot.error === this.stoppedWrite.error,
+      savePaused: this.stopped !== null,
       retrying:
         this.snapshot.attention === null &&
-        (this.retryTimer !== null || (!this.connected && needsPublication && !this.stoppedWrite)),
+        (this.retryTimer !== null || (!this.connected && needsPublication && !this.stopped)),
       transitionVersion: this.snapshot.transitionVersion + 1,
       canUndo: this.history.canUndo,
       canRedo: this.history.canRedo,
@@ -1347,7 +1349,8 @@ export class DocumentPersistenceCoordinator<
           ? this.disconnectedError
           : !needsPublication && this.snapshot.error === this.disconnectedError
             ? null
-            : this.snapshot.error,
+            : // A read says nothing about the save that stopped.
+              (this.snapshot.error ?? this.stopped?.error ?? null),
     };
     this.announceChanges();
     for (const listener of this.listeners) {
@@ -1357,7 +1360,6 @@ export class DocumentPersistenceCoordinator<
         console.error("Document persistence observer failed:", error);
       }
     }
-    if (this.snapshot.conflict === null) this.conflictStopped = false;
     this.keepLocalOverConflict();
     this.settleWaiters();
   }
@@ -1470,7 +1472,7 @@ export class DocumentPersistenceCoordinator<
       this.startRead({ purpose: { type: "verify" } });
       return;
     }
-    if (this.debounceTimer !== null) return;
+    if (this.debounceTimer !== null || this.stopped !== null) return;
     if (this.ambiguousIntent !== null) {
       // A failed save never goes out over newer typing or an undo: see what landed first.
       if (!this.publicationUncertain && this.ambiguousIntent.source !== this.snapshot.draftSource)
@@ -1553,7 +1555,6 @@ export class DocumentPersistenceCoordinator<
   }
 
   private startRead(request: ReadRequest): void {
-    this.resumeStoppedWrite();
     const operation: ActiveRead = {
       id: this.nextOperationId++,
       request,
@@ -2181,7 +2182,7 @@ export class DocumentPersistenceCoordinator<
       // End preparation now. Keep the same publication intent in case the response
       // was lost, so a later ordinary save can still verify what reached disk.
       if (kind === "disconnected") this.connected = false;
-      this.stoppedWrite = { error };
+      this.stopped = { error };
       this.update({ error });
       return;
     }

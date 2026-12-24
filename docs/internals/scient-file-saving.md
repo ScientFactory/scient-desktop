@@ -79,9 +79,10 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
   person's undo for someone else's change. So once they have typed on from it nothing merges
   until a later save lands. A failure reported as `"unchanged"` leaves no such doubt.
   `flushNow({ stopOnConflict: true })` is the exception for a caller that must not
-  overwrite, such as LaTeX build preparation. A conflict waits for the next
-  edit or ordinary save. A failed write retains its intent and sets `savePaused`.
-  The shared notice offers **Retry**. A timer or reconnect cannot resume it.
+  overwrite, such as LaTeX build preparation. Once it ends on a conflict or a failed
+  write, nothing is written until an edit, an ordinary save or `retry`. A timer, a
+  reconnect or a read of the file, whatever it finds, cannot resume it. A failed write
+  retains its intent and stays shown, with **Retry** in the shared notice (`savePaused`).
 - A draft restored from an earlier session that conflicts with the file writes
   nothing. A small line offers **Keep my draft** and **Use the file**, and typing on
   counts as keeping it. This restored-draft choice is distinct from the
