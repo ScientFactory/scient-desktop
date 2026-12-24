@@ -242,8 +242,6 @@ class WritebackSnapshot {
     readonly separators: readonly string[],
     readonly starts: readonly number[],
     readonly source: string,
-    /** Indexes of raw blocks and footnote definitions, ascending. */
-    readonly islands: readonly number[],
     checks: {
       readonly pending: readonly number[];
       readonly boundaryProven: boolean;
@@ -696,7 +694,6 @@ export class ScientMarkdownWriteback {
       offset += sources[index]!.length + separators[index]!.length;
     }
     const source = parts.join("");
-    const islands = nodes.flatMap((node, index) => (isIsland(node) ? [index] : []));
     return new WritebackSnapshot(
       this,
       document,
@@ -707,7 +704,6 @@ export class ScientMarkdownWriteback {
       separators,
       starts,
       source,
-      islands,
       {
         pending: nodes.map((_, index) => index),
         boundaryProven: false,
@@ -754,7 +750,6 @@ export class ScientMarkdownWriteback {
       blocks.map((block) => block.trailing),
       blocks.map((block) => block.start),
       ledger.source,
-      nodes.flatMap((node, index) => (isIsland(node) ? [index] : [])),
       {
         pending: [],
         boundaryProven: true,
@@ -861,11 +856,6 @@ export class ScientMarkdownWriteback {
     ];
     const source = base.source.slice(0, textFrom) + middle + base.source.slice(textOldTo);
 
-    const islands = [
-      ...base.islands.filter((index) => index < from),
-      ...range.filter((index) => isIsland(nodes[index]!)),
-      ...base.islands.filter((index) => index >= oldTo).map((index) => index + delta),
-    ];
     // In-line typing in one node that reads back alone is proven in place. Anything else is
     // proven against the whole text's ledger: blocks can merge (lists, lazy lines), raw HTML or
     // a fence can swallow what follows, and a `$` can regroup blocks far from it.
@@ -890,7 +880,6 @@ export class ScientMarkdownWriteback {
       separators,
       starts,
       source,
-      islands,
       {
         pending: inline
           ? base.pending
@@ -1308,7 +1297,6 @@ export class ScientMarkdownWriteback {
       snapshot.separators,
       snapshot.starts,
       snapshot.source,
-      snapshot.islands,
       {
         pending,
         boundaryProven: snapshot.boundaryProven,
@@ -1333,7 +1321,8 @@ export class ScientMarkdownWriteback {
     const definitionFree =
       this.ledger.linkDefinitions.length === 0 &&
       !projection.parseEnvironment.references &&
-      !snapshot.islands.some((index) => snapshot.nodes[index]!.type.name === "raw_block");
+      // A definition needs `]:`, in whichever node it is written.
+      !snapshot.source.includes("]:");
     const ledger = definitionFree ? this.ledger : this.contextLedger(snapshot);
     // A text without a ledger is refused by `prepare`.
     if (!ledger) return null;

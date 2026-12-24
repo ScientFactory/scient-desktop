@@ -159,6 +159,28 @@ describe("reference dependencies survive block serialization", () => {
     }
   });
 
+  // regression: only a top-level reference block was looked at for the first definition.
+  it("binds references to the first definition, added inside a footnote", () => {
+    const source = "See [Methods][m].[^1]\n\n[^1]: note\n";
+    const session = new ScientProseMirrorSession({ source, revision: "r0" });
+    session.applyTransaction(
+      session.state.tr.setNodeAttribute(
+        session.state.doc.firstChild!.nodeSize,
+        "source",
+        "[^1]: note\n\n    [m]: /real",
+      ),
+      "user",
+    );
+    expect(targets(session)).toEqual(["/real"]);
+    session.applyTransaction(
+      session.state.tr.addMark(1, 4, scientMarkdownSchema.marks.strong!.create()),
+      "user",
+    );
+    expect(session.session.draftSource).toBe(
+      "**See** [Methods][m].[^1]\n\n[^1]: note\n\n    [m]: /real\n",
+    );
+  });
+
   // regression: an indented `---` was read as closing front matter, which hid the definition.
   it("keeps references to a definition between two thematic breaks", () => {
     const source = "---\n\n[m]: /real\n\n  ---\n\nSee [Methods][m].\n";
