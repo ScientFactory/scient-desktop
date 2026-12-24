@@ -19,13 +19,12 @@ import * as Schema from "effect/Schema";
 import {
   ArrowRightIcon,
   ChevronRightIcon,
-  PlusIcon,
   EllipsisIcon,
   LogInIcon,
   type LucideIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
@@ -105,6 +104,7 @@ import {
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
 import { ConnectorAccountKey } from "./ConnectorAccountKey";
+import { EditHeadersDialog, takesHeaders } from "./ConnectorHeaders";
 import { accountName, canAddAnotherAccount, sameServiceConnections } from "./connectorAccounts";
 import { useConnectorProjectChoice } from "./connectorProjectChoice";
 import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
@@ -841,6 +841,7 @@ function ConnectorDetail({
   const allowed = connectorActions(connector);
   const [editing, setEditing] = useState(false);
   const [addingAccount, setAddingAccount] = useState(false);
+  const [editingHeaders, setEditingHeaders] = useState(false);
   const connections = sameServiceConnections(connector, inventory?.connectors ?? []);
   const startChat = useConnectorAgentChat(environmentId);
   const signInPerson = useSignIn(environmentId);
@@ -932,6 +933,11 @@ function ConnectorDetail({
               >
                 {gt({ context: "verb, tests a connector" })`Test`}
               </MenuItem>
+              {takesHeaders(connector) && connector.headers === undefined ? (
+                <MenuItem disabled={actions.locked} onClick={() => setEditingHeaders(true)}>
+                  <T>Request headers…</T>
+                </MenuItem>
+              ) : null}
               {connector.local !== undefined ? (
                 <>
                   <MenuItem disabled={actions.locked} onClick={() => void actions.restart()}>
@@ -952,6 +958,24 @@ function ConnectorDetail({
                 <T>Key</T>
               </span>
               <ConnectorAccountKey environmentId={environmentId} connector={connector} />
+            </CardRow>
+          ) : null}
+          {connector.headers !== undefined ? (
+            <CardRow>
+              <span className="min-w-0 flex-1 text-sm">
+                <T>Request headers</T>
+              </span>
+              <span className="min-w-0 truncate text-sm text-muted-foreground">
+                {connector.headers.map((header) => header.name).join(", ")}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={actions.locked}
+                onClick={() => setEditingHeaders(true)}
+              >
+                <T>Edit</T>
+              </Button>
             </CardRow>
           ) : null}
           {local !== undefined && (local.changedBy !== undefined || local.forkedFrom) ? (
@@ -1086,6 +1110,13 @@ function ConnectorDetail({
             connector={{ ...connector, local: connector.local }}
             environmentId={environmentId}
             onClose={() => setEditing(false)}
+          />
+        ) : null}
+        {editingHeaders ? (
+          <EditHeadersDialog
+            environmentId={environmentId}
+            connector={connector}
+            onClose={() => setEditingHeaders(false)}
           />
         ) : null}
         {addingAccount ? (
@@ -1246,10 +1277,9 @@ function ServerDetail({
                 }
                 trigger={
                   <Button size="sm" type="button" variant="ghost-primary" data-primary-action="">
-                    <PlusIcon aria-hidden />
                     {actions.busy === "add"
-                      ? gt`Adding…`
-                      : gt({ context: "verb, adds an extension" })`Add`}
+                      ? gt`Connecting…`
+                      : gt({ context: "verb, connects a service" })`Connect`}
                   </Button>
                 }
               />
@@ -1523,33 +1553,25 @@ export function ServerDetailPage({ name }: { readonly name: string }) {
   );
 }
 
-type ComponentGroupLabel = "Connected services" | "Tools" | "Other";
-/** A plugin's parts other than its skills, which have their own section. */
-type PluginPart = ExtensionComponent & {
-  readonly type: Exclude<ExtensionComponent["type"], "skill">;
+type ComponentGroupLabel = "Connected services" | "Tools";
+/** A plugin's parts beyond its skills, which have their own section, and its settings link. */
+type PluginPart = ExtensionComponent & { readonly type: "connector" | "mcp-tools" };
+
+const isPluginPart = (component: ExtensionComponent): component is PluginPart =>
+  component.type === "connector" || component.type === "mcp-tools";
+
+const COMPONENT_GROUPS: Readonly<Record<PluginPart["type"], ComponentGroupLabel>> = {
+  connector: "Connected services",
+  // Only servers before tools moved to the plugin's contents send these.
+  "mcp-tools": "Tools",
 };
 
-/** `kind` is a `msg()` string. */
-const COMPONENT_KINDS: Readonly<
-  Record<PluginPart["type"], { readonly group: ComponentGroupLabel; readonly kind: string }>
-> = {
-  connector: { group: "Connected services", kind: msg("Connected service") },
-  "mcp-tools": { group: "Tools", kind: msg("Tools") },
-  settings: { group: "Other", kind: msg("Settings") },
-  panel: { group: "Other", kind: msg("Panel") },
-};
-
-const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string | Msg>> = {
+const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string>> = {
   "Connected services": msg("Connected services"),
   Tools: msg("Tools"),
-  Other: msg({ context: "other plugin parts" })`Other`,
 };
 
-const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = [
-  "Connected services",
-  "Tools",
-  "Other",
-];
+const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = ["Connected services", "Tools"];
 
 function componentGroups(
   components: ReadonlyArray<PluginPart>,
@@ -1558,19 +1580,20 @@ function componentGroups(
   return COMPONENT_GROUP_ORDER.map((label) => ({
     label: resolve(COMPONENT_GROUP_LABELS[label]),
     rows: components
-      .filter((component) => COMPONENT_KINDS[component.type].group === label)
-      .map((component) => ({
-        key: `${component.type}:${component.name}`,
-        name:
-          component.type === "mcp-tools" ? (
-            <span className="font-mono text-xs leading-5">{component.name}</span>
-          ) : (
-            component.name
-          ),
-        detail:
-          component.detail ??
-          (label === "Other" ? resolve(COMPONENT_KINDS[component.type].kind) : undefined),
-      })),
+      .filter((component) => COMPONENT_GROUPS[component.type] === label)
+      .flatMap((component): ReadonlyArray<DetailRow> =>
+        component.type === "mcp-tools"
+          ? (component.detail ?? component.name)
+              .split(", ")
+              .map((name) => ({ key: name, name: <Mono>{name}</Mono> }))
+          : [
+              {
+                key: `${component.type}:${component.name}`,
+                name: component.name,
+                detail: component.detail,
+              },
+            ],
+      ),
   }));
 }
 
@@ -1631,16 +1654,11 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
         pluginName={plugin.displayName}
         input={{ pluginId: plugin.pluginId }}
       />
-      {plugin.components.some((component) => component.type !== "skill") ? (
+      {plugin.components.some(isPluginPart) ? (
         <DetailSection title={gt`Includes`}>
           <GroupsCard
             label={gt`Parts`}
-            groups={componentGroups(
-              plugin.components.filter(
-                (component): component is PluginPart => component.type !== "skill",
-              ),
-              messages,
-            )}
+            groups={componentGroups(plugin.components.filter(isPluginPart), messages)}
           />
         </DetailSection>
       ) : null}

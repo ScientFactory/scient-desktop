@@ -431,6 +431,33 @@ class TestMatlabBridge(unittest.IsolatedAsyncioTestCase):
                 [message.get("payload", {}).get("name") for message in decode_frames(output.getvalue())],
             )
 
+    async def test_saved_source_with_a_byte_order_mark_runs(self):
+        # The server reads the file as text, which drops the mark, so its hash never includes it.
+        code = "answer = 41;\r\n"
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "saved.m").write_bytes(b"\xef\xbb\xbf" + code.encode("utf-8"))
+            engine = FakeEngine(figure=False)
+            instance, output = make_bridge(self, engine)
+            instance._working_directory = os.path.realpath(directory)
+            await instance._handle_execute(
+                {
+                    "code": code,
+                    "sourceContext": {
+                        "kind": "file",
+                        "filePath": "saved.m",
+                        "sourceBytesHash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                        "saved": True,
+                    },
+                },
+                "saved-bom",
+            )
+            await instance._execution_task
+            self.assertNotIn(
+                "Scient:SourceConflict",
+                [message.get("payload", {}).get("name") for message in decode_frames(output.getvalue())],
+            )
+            self.assertEqual(len(engine.evaluated_paths), 1)
+
     async def test_saved_source_with_non_matlab_filename_uses_trusted_temporary_submission(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory, "05_expected_error.m")

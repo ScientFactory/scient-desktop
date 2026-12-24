@@ -425,7 +425,15 @@ export const makeExtensionsRpcHandlers = ({
     [WS_METHODS.extensionsConnectorExport]: (input) =>
       observe(WS_METHODS.extensionsConnectorExport, connectorRuntime.exportLocal(input)),
     [WS_METHODS.extensionsConnectorTest]: (input) =>
-      observe(WS_METHODS.extensionsConnectorTest, connectorRuntime.test(input)),
+      observe(
+        WS_METHODS.extensionsConnectorTest,
+        connectorRuntime.test({
+          connectorId: input.connectorId,
+          ...(input.projectId === undefined
+            ? {}
+            : { location: { projectId: input.projectId, worktreePath: null } }),
+        }),
+      ),
     [WS_METHODS.extensionsConnectorInspectLocal]: (input) =>
       observe(WS_METHODS.extensionsConnectorInspectLocal, connectorRuntime.inspectLocal(input)),
     [WS_METHODS.extensionsConnectorImportable]: () =>

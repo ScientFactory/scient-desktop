@@ -113,3 +113,36 @@ it("uses the real settings switch to reveal manual order and preserves off acros
     .click();
   expect(order(remount.container)).toEqual(["a", "b", "x"]);
 });
+
+const at = (hour: number) => `2026-10-25T${String(hour).padStart(2, "0")}:00:00.000Z`;
+/** Created in list order, newest first, and last active at `active`. */
+const idle = (id: string, created: number, active: number) =>
+  makeThreadFixture({
+    id: ThreadId.make(id),
+    environmentId: local,
+    title: id,
+    createdAt: at(created),
+    latestUserMessageAt: at(active),
+  });
+
+it("starts from last activity when no position is remembered", async () => {
+  using fixture = setup();
+  const threads = [idle("new", 5, 5), idle("mid", 4, 4), idle("old", 1, 9)];
+  await using screen = await render(
+    fixture.ui({ ...fixture.input, threads, activeThreads: threads }),
+  );
+  expect(order(screen.container)).toEqual(["old", "new", "mid"]);
+});
+
+it("lifts a thread that ran and was read while the other view was showing", async () => {
+  using fixture = setup();
+  const before = [idle("new", 5, 5), idle("mid", 4, 4), idle("old", 1, 1)];
+  const input = { ...fixture.input, threads: before, activeThreads: before };
+  await using screen = await render(fixture.ui(input));
+  expect(order(screen.container)).toEqual(["new", "mid", "old"]);
+  const after = [before[0]!, before[1]!, idle("old", 1, 9)];
+  const hidden = { ...input, threads: after, activeThreads: after, visible: false };
+  await screen.rerender(fixture.ui(hidden));
+  await screen.rerender(fixture.ui({ ...hidden, visible: true }));
+  expect(order(screen.container)).toEqual(["old", "new", "mid"]);
+});
