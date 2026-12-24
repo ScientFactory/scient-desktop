@@ -85,13 +85,19 @@ describe.runIf(UV !== undefined && PYTHON !== undefined)("adding Python packages
           });
           expect(kept).toMatchObject({ into: "scient", recorded: null });
 
+          // The host may already include tzdata. The new venv belongs to the other project
+          // and lacks tzdata, so this exercises a real addition beside a shared interpreter.
           const beside = yield* libraries.add({
-            executable: PYTHON!,
+            executable: venvPython(NodePath.join(project, ".venv")),
             projectRoot: bare,
             distribution: "tzdata",
             into: "auto",
           });
-          expect(beside).toMatchObject({ into: "scient", recorded: null });
+          expect(beside).toMatchObject({
+            into: "scient",
+            recorded: null,
+            installed: [expect.stringMatching(/^tzdata==/u)],
+          });
           expect(beside.note).toContain("Nothing in the project records it");
           const refused = yield* Effect.flip(
             libraries.add({
