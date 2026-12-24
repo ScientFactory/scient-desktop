@@ -1,8 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Reads other apps' MCP settings files on this computer.
 /**
- * Stdio MCP servers other apps already run here, and those in a chosen folder's `.mcp.json` or
+ * MCP servers other apps already use here, and those in a chosen folder's `.mcp.json` or
  * Antigravity plugin `mcp_config.json`. Relative paths are read against the settings file's
- * folder. Variable values stay on the server: clients see names, and Add reads the file again.
+ * folder. Variable and header values stay on the server: clients see names, and Add reads the
+ * file again.
  */
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -10,12 +11,14 @@ import * as NodePath from "node:path";
 import type {
   LocalImportSource,
   LocalImportableServer,
+  ConnectorAddInput,
 } from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Toml from "smol-toml";
 
+import { REFERENCE } from "../../../mcp/mcpEnvironmentReferences.ts";
 import { commandLineOf } from "./LocalConnectorLaunch.ts";
 
 const MAX_SETTINGS_BYTES = 4 * 1024 * 1024;
@@ -36,10 +39,35 @@ const decodeStdioServer = Schema.decodeUnknownExit(StdioServer);
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const decodeJsonObject = Schema.decodeUnknownExit(JsonObject);
 
-export interface ImportedServer {
+/** A hosted server: `cursor` and Antigravity write its address under other names. */
+const RemoteServer = Schema.Struct({
+  type: Schema.optional(Schema.String),
+  url: Schema.optional(Schema.String),
+  serverUrl: Schema.optional(Schema.String),
+  httpUrl: Schema.optional(Schema.String),
+  headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** Codex: headers, and the variables that hold a bearer token or a header's value. */
+  http_headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  bearer_token_env_var: Schema.optional(Schema.String),
+  env_http_headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  enabled: Schema.optional(Schema.Unknown),
+  disabled: Schema.optional(Schema.Unknown),
+});
+const decodeRemoteServer = Schema.decodeUnknownExit(RemoteServer);
+
+interface ImportedFrom {
   readonly source: LocalImportSource;
   readonly sourceLabel: string;
   readonly name: string;
+}
+
+/** A hosted server, as written: its address and headers may name environment variables. */
+export interface ImportedRemote extends ImportedFrom {
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+}
+
+export interface ImportedProgram extends ImportedFrom {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly env: Readonly<Record<string, string>>;
@@ -49,7 +77,23 @@ export interface ImportedServer {
   readonly passEnv: ReadonlyArray<string>;
 }
 
-export const looksLikeKey = (name: string) => KEY_NAME.test(name);
+export type ImportedServer = ImportedProgram | ImportedRemote;
+export const isRemote = (server: ImportedServer): server is ImportedRemote => "url" in server;
+
+export const looksLikeKey = (name: string) => KEY_NAME.test(name.replaceAll("-", "_"));
+
+/** `text` with its `${NAME}` references filled in from `env`, and what they name. */
+export const fillReferences = (text: string, env: Readonly<Record<string, string | undefined>>) => {
+  const names: string[] = [];
+  const missing: string[] = [];
+  const value = text.replace(REFERENCE, (_match, name: string, fallback: string | undefined) => {
+    names.push(name);
+    const found = env[name] || fallback;
+    if (found === undefined) missing.push(name);
+    return found ?? "";
+  });
+  return { value, names, missing };
+};
 
 const KEY_FLAG =
   /^--?[A-Za-z0-9_-]*(?:key|token|secret|password|passwd|pat|credential|auth)[A-Za-z0-9_-]*$/i;
@@ -113,9 +157,37 @@ const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
 /** A path with a folder part (`./bin/server`, `tools\server.exe`), not a bare program name. */
 const hasFolderPart = (command: string) => /[\\/]/.test(command);
 
+const remoteOf = (raw: unknown, from: ImportedFrom): ReadonlyArray<ImportedRemote> => {
+  const decoded = decodeRemoteServer(raw);
+  if (Exit.isFailure(decoded)) return [];
+  const server = decoded.value;
+  const url = (server.url ?? server.serverUrl ?? server.httpUrl)?.trim();
+  if (!url || server.enabled === false || server.disabled === true) return [];
+  // Scient speaks Streamable HTTP only.
+  if (server.type === "sse" || server.type === "ws") return [];
+  return [
+    {
+      ...from,
+      url,
+      headers: {
+        ...Object.fromEntries(
+          Object.entries(server.env_http_headers ?? {}).map(([name, from]) => [
+            name,
+            `\${${from}}`,
+          ]),
+        ),
+        ...(server.bearer_token_env_var
+          ? { Authorization: `Bearer \${${server.bearer_token_env_var}}` }
+          : {}),
+        ...server.http_headers,
+        ...server.headers,
+      },
+    },
+  ];
+};
+
 /**
- * Stdio entries of an `mcpServers`-style map; remote ones are added by URL instead, and ones the
- * app has turned off are left out. `base` is the settings file's folder, which relative paths
+ * Entries of an `mcpServers`-style map, leaving out ones the app has turned off. `base` is the settings file's folder, which relative paths
  * are read against; `cwd` is where the app runs a server that names no folder.
  */
 const serversOf = (
@@ -126,9 +198,10 @@ const serversOf = (
   cwd: string | undefined,
 ): ReadonlyArray<ImportedServer> =>
   isObject(servers)
-    ? Object.entries(servers).flatMap(([name, raw]) => {
+    ? Object.entries(servers).flatMap(([name, raw]): ReadonlyArray<ImportedServer> => {
         const decoded = decodeStdioServer(raw);
-        if (Exit.isFailure(decoded) || decoded.value.command.trim() === "") return [];
+        if (Exit.isFailure(decoded)) return remoteOf(raw, { source, sourceLabel, name });
+        if (decoded.value.command.trim() === "") return [];
         const server = decoded.value;
         if (server.enabled === false || server.disabled === true) return [];
         const folder =
@@ -227,7 +300,7 @@ const codexServers = Effect.fn("LocalConnectorImport.codex")(function* (home: st
 });
 
 /**
- * Every stdio server set up in the other apps, plus each project's `.mcp.json`. A server found
+ * Every server set up in the other apps, plus each project's `.mcp.json`. A server found
  * in several places is listed once per place, since each may differ.
  */
 export const readImportableServers = Effect.fn("LocalConnectorImport.read")(function* (input: {
@@ -281,7 +354,9 @@ export const folderServers = Effect.fn("LocalConnectorImport.folder")(function* 
     ...antigravity.filter(
       (server) =>
         !names.has(server.name) &&
-        ![server.command, ...server.args, server.cwd ?? ""].some((part) => VARIABLE.test(part)),
+        !(
+          isRemote(server) ? [server.url] : [server.command, ...server.args, server.cwd ?? ""]
+        ).some((part) => VARIABLE.test(part)),
     ),
   ];
 });
@@ -295,6 +370,70 @@ export const importableSummary = (server: ImportedServer): LocalImportableServer
   source: server.source,
   sourceLabel: server.sourceLabel,
   name: server.name,
-  commandLine: commandLineOf({ command: server.command, args: maskedArgs(server.args) }),
-  keys: Object.keys(server.env).filter(looksLikeKey),
+  ...(isRemote(server)
+    ? {
+        commandLine: server.url.split("?")[0]!,
+        keys: Object.keys(server.headers).filter(isKeyHeader),
+      }
+    : {
+        commandLine: commandLineOf({ command: server.command, args: maskedArgs(server.args) }),
+        keys: Object.keys(server.env).filter(looksLikeKey),
+      }),
 });
+
+const isKeyHeader = (name: string) => looksLikeKey(name) || /^authorization$/i.test(name);
+
+type HostedAccess = Pick<ConnectorAddInput, "credential" | "headers">;
+
+/**
+ * An address and its headers as a connector's: the one key goes to Accounts as its credential,
+ * anything else stays an extra header.
+ */
+export const hostedAccessOf = (
+  headers: ReadonlyArray<{
+    readonly name: string;
+    readonly value: string;
+    readonly secret: boolean;
+  }>,
+): HostedAccess => {
+  const isAuthorization = (name: string) => name.toLowerCase() === "authorization";
+  const secrets = headers.filter(({ name, secret }) => secret || isAuthorization(name));
+  const key =
+    secrets.find(({ name }) => isAuthorization(name)) ??
+    (secrets.length === 1 ? secrets[0] : undefined);
+  const rest = headers.filter((header) => header !== key);
+  const [, scheme, token] = /^(bearer|basic)\s+(\S.*)$/i.exec(key?.value.trim() ?? "") ?? [];
+  const basic = scheme?.toLowerCase() === "basic" ? Buffer.from(token!, "base64").toString() : "";
+  return {
+    ...(key === undefined
+      ? {}
+      : {
+          credential:
+            isAuthorization(key.name) && scheme?.toLowerCase() === "bearer"
+              ? { type: "entered", strategy: "bearer", value: token! }
+              : isAuthorization(key.name) && basic.includes(":")
+                ? { type: "entered", strategy: "basic", value: basic }
+                : { type: "entered", strategy: "header", headerName: key.name, value: key.value },
+        }),
+    ...(rest.length === 0 ? {} : { headers: rest }),
+  };
+};
+
+/** What Add needs for a hosted server another app uses, or why it can't be added. */
+export const importedRemoteInput = (
+  server: ImportedRemote,
+  env: Readonly<Record<string, string | undefined>>,
+): (HostedAccess & { readonly url: string }) | { readonly missing: ReadonlyArray<string> } => {
+  const address = fillReferences(server.url, env);
+  const headers = Object.entries(server.headers).map(([name, text]) => {
+    const filled = fillReferences(text, env);
+    return { name, ...filled, secret: isKeyHeader(name) || filled.names.some(looksLikeKey) };
+  });
+  const missing = [address, ...headers].flatMap((part) => part.missing);
+  return missing.length > 0
+    ? { missing: [...new Set(missing)] }
+    : {
+        url: address.value,
+        ...hostedAccessOf(headers.map(({ name, value, secret }) => ({ name, value, secret }))),
+      };
+};

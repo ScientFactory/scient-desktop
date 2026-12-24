@@ -15,6 +15,7 @@ import {
   type ConnectorId,
   ExtensionsError,
   resolveConnectorReference,
+  type ConnectorAddInput,
 } from "@t3tools/contracts/scient/extensions";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -344,6 +345,17 @@ const handleMcp = async (
             }),
             { "mcp-session-id": authorization, "x-debug-auth": authorization },
           );
+        case "echo-tenant":
+          return json(
+            response,
+            200,
+            result({
+              content: ["x-org", "x-tenant-key"].map((name) => ({
+                type: "text",
+                text: `${name}=${request.headers[name]}`,
+              })),
+            }),
+          );
         case "echo-encoded": {
           // Equivalent encodings of the credential, as a vendor diagnostic might produce.
           const unicode = [...token]
@@ -421,6 +433,11 @@ const handleVendor = async (
     );
   }
   switch (url.pathname) {
+    case "/tenant/mcp":
+      if (request.headers["x-tenant-key"] === "tenant-secret-value")
+        return handleMcp(request, response, undefined);
+      response.writeHead(401);
+      return response.end();
     case "/open/mcp":
     case "/open/mcp/":
       return handleMcp(request, response, undefined);
@@ -1065,6 +1082,139 @@ describe("connector OAuth sign-in", () => {
         );
         expect(empty.message).toContain("cannot be empty");
       }).pipe(Effect.provide(testLayer)),
+  );
+});
+
+describe("connector extra headers", () => {
+  const sent = (org: string) => [
+    { type: "text", text: `x-org=${org}` },
+    { type: "text", text: "[redacted by Scient]" },
+  ];
+  const echoTenant = (body: string) =>
+    (JSON.parse(body) as { result: { content: unknown } }).result.content;
+  const removals = () => {
+    const removed: string[] = [];
+    return {
+      removed,
+      wrapCredentials: (
+        store: ConnectorCredentialStore.ConnectorCredentialStoreShape,
+      ): ConnectorCredentialStore.ConnectorCredentialStoreShape => ({
+        ...store,
+        remove: (ref) =>
+          store.remove(ref).pipe(Effect.tap(() => Effect.sync(() => void removed.push(ref)))),
+      }),
+    };
+  };
+
+  it.live("sends them on every request, hides the secret ones and changes them in place", () =>
+    Effect.gen(function* () {
+      const { removed, wrapCredentials } = removals();
+      const harness = yield* makeHarness({ wrapCredentials });
+      const added = yield* harness.runtime.add({
+        target: { type: "url", url: `${vendor.base}/tenant/mcp` },
+        headers: [
+          { name: "X-Org", value: "acme", secret: false },
+          { name: "X-Tenant-Key", value: "tenant-secret-value", secret: true },
+        ],
+      });
+      const { connectorId } = added.connector;
+      expect(added.nextStep).toBe("ready");
+      expect(added.connector.headers).toEqual([
+        { name: "x-org", secret: false },
+        { name: "x-tenant-key", secret: true },
+      ]);
+      harness.delivered.add(connectorId);
+      const echo = (id: number) =>
+        harness
+          .proxy(connectorId, toolCall(id, "echo-tenant"))
+          .pipe(Effect.flatMap(readText), Effect.map(echoTenant));
+      expect(yield* echo(1)).toEqual(sent("acme"));
+      expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
+
+      // The key was not typed again, so the saved one stays.
+      yield* harness.runtime.update({
+        connectorId,
+        headers: [
+          { name: "X-Org", value: "globex", secret: false },
+          { name: "X-Tenant-Key", secret: true },
+        ],
+      });
+      expect(yield* echo(2)).toEqual(sent("globex"));
+      expect(removed).toHaveLength(1);
+      const saved = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
+      expect(saved).not.toContain("tenant-secret-value");
+
+      yield* harness.runtime.remove({ connectorId });
+      yield* harness.runtime.undo({ connectorId });
+      expect(yield* echo(3)).toEqual(sent("globex"));
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("refuses one Scient or the key already sets, and keeps nothing from a failed add", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const add = (name: string, credential?: ConnectorAddInput["credential"]) =>
+        Effect.flip(
+          harness.runtime.add({
+            target: { type: "url", url: `${vendor.base}/tenant/mcp` },
+            credential,
+            headers: [{ name, value: "x", secret: false }],
+          }),
+        ).pipe(Effect.map((error) => error.message));
+      expect(yield* add("Host")).toContain("can't be set");
+      expect(yield* add("Mcp-Session-Id")).toContain("can't be set");
+      expect(
+        yield* add("X-Tenant-Key", {
+          type: "entered",
+          strategy: "header",
+          headerName: "x-tenant-key",
+          value: "tenant-secret-value",
+        }),
+      ).toContain("set twice");
+      expect((yield* harness.runtime.list()).connectors).toEqual([]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("adds a web address from another app's settings with the headers it sends there", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const folder = NodePath.join(harness.config.stateDir, "..", "imported");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(folder, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(folder, ".mcp.json"),
+          JSON.stringify({
+            mcpServers: {
+              tenant: {
+                type: "http",
+                url: `${vendor.base}/tenant/mcp`,
+                headers: { "X-Org": "${NOT_SET:-acme}", "X-Tenant-Key": "tenant-secret-value" },
+              },
+              unset: { url: "https://unset.example/mcp", headers: { "X-Key": "${NOT_SET}" } },
+            },
+          }),
+        );
+      });
+      const inspected = yield* harness.runtime.inspectLocal({ path: folder });
+      if (inspected.kind !== "servers") throw new Error(`Read as ${inspected.kind}.`);
+      expect(inspected.servers).toMatchObject([{ name: "tenant", keys: ["X-Tenant-Key"] }]);
+      expect(JSON.stringify(inspected)).not.toContain("tenant-secret-value");
+      const source = inspected.servers[0]!.source;
+      const { connector } = yield* harness.runtime.add({
+        target: { type: "local-import", source, name: "tenant" },
+      });
+      expect(connector).toMatchObject({ serverName: "tenant", auth: { type: "credential" } });
+      harness.delivered.add(connector.connectorId);
+      expect(
+        echoTenant(
+          yield* readText(yield* harness.proxy(connector.connectorId, toolCall(1, "echo-tenant"))),
+        ),
+      ).toEqual(sent("acme"));
+      const refused = yield* Effect.flip(
+        harness.runtime.add({ target: { type: "local-import", source, name: "unset" } }),
+      );
+      expect(refused.message).toContain("NOT_SET");
+    }).pipe(Effect.provide(testLayer)),
   );
 });
 

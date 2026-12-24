@@ -116,6 +116,13 @@ export const ConnectorRecord = Schema.Struct({
    */
   addressClass: Schema.optional(Schema.Literals(["public", "private", "loopback"])),
   auth: ConnectorAuthRecord,
+  /** Extra request headers. Their values are one connector-owned vault entry. */
+  headers: Schema.optional(
+    Schema.Struct({
+      ref: VaultSecretRef,
+      names: Schema.Array(Schema.Struct({ name: TrimmedNonEmptyString, secret: Schema.Boolean })),
+    }),
+  ),
   status: ConnectorStatus,
   enabled: Schema.Boolean,
   /** Credential generation (see `ConnectorSummary.authRevision`); absent in older records. */

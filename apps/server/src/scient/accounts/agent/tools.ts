@@ -480,14 +480,27 @@ const connectorList = metadata(
   "List connectors",
   { readOnly: true, openWorld: true },
 );
+const AskedValues = Schema.Record(
+  TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
+);
 const connectorAdd = metadata(
   Tool.make("scient_connector_add", {
     failure: AccountsError,
     dependencies: [...connectorDependencies, OrchestratorMcpService, SecretRequests],
     description:
-      "Add by catalog name, MCP URL or .mcpb/.zip path. This tool requests keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
+      "Add by catalog name, MCP URL, .mcpb/.zip path or command. This tool requests keys and sign-in app details privately. Never ask in chat. Use scient_connector_setup for missing settings and scient_connector_control for sign-in.",
     parameters: Schema.Struct({
       from: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      args: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(64))).annotate({
+        description: "Run `from` as a program, such as npx, with these arguments.",
+      }),
+      env: Schema.optional(AskedValues).annotate({
+        description: "A command's variables. null asks the user for a key.",
+      }),
+      headers: Schema.optional(AskedValues).annotate({
+        description: "A URL's request headers. null asks the user for a key.",
+      }),
       scope: Schema.optional(Schema.Literals(["project", "all"])).annotate({
         description: "This project or all (default).",
       }),

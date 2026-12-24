@@ -239,6 +239,9 @@ export const addConnector = Effect.fn("AccountsAgent.connectorAdd")(function* (
   const { projectId } = yield* accountSessionScope();
   return yield* addFor({
     from: input.from,
+    args: input.args,
+    env: input.env,
+    headers: input.headers,
     workingFolder: Option.getOrUndefined(where)?.folder,
     location: yield* callerLocation,
     asks: yield* addAsks,

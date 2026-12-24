@@ -68,7 +68,10 @@ import {
 import {
   folderServers,
   type ImportedServer,
+  fillReferences,
   importableSummary,
+  importedRemoteInput,
+  isRemote,
   keyArgument,
   looksLikeKey,
   readImportableServers,
@@ -507,6 +510,12 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     server: ImportedServer,
   ) {
     const env = yield* HostProcess.Environment;
+    if (isRemote(server)) {
+      const input = importedRemoteInput(server, env);
+      return "missing" in input
+        ? `${server.name} needs ${input.missing.join(", ")} from the environment, which isn't set where Scient runs. Add it by its web address instead.`
+        : undefined;
+    }
     const appOnly = server.passEnv.filter(
       (name) => env[name] === undefined && server.env[name] === undefined && !looksLikeKey(name),
     );
@@ -588,28 +597,53 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   ) {
     const found = yield* importable;
     // Only what would start here is offered; a server another app runs from inside itself is not.
+    const env = yield* HostProcess.Environment;
+    const installedAs = (server: ImportedServer) => {
+      const address = isRemote(server) ? fillReferences(server.url, env).value : undefined;
+      return records.find((record) =>
+        address === undefined
+          ? record.local?.imported !== undefined &&
+            record.local.imported.name === server.name &&
+            sameSource(record.local.imported.source, server.source)
+          : URL.canParse(address) && record.url === new URL(address).href,
+      );
+    };
     const servers = yield* Effect.filter(found, (server) =>
-      records.some(
-        (record) =>
-          record.local?.imported !== undefined &&
-          record.local.imported.name === server.name &&
-          sameSource(record.local.imported.source, server.source),
-      )
+      installedAs(server) !== undefined
         ? Effect.succeed(true)
         : importProblem(server).pipe(Effect.map((problem) => problem === undefined)),
     );
     return servers.map((server): LocalImportableServer => {
-      const installed = records.find(
-        (record) =>
-          record.local?.imported !== undefined &&
-          record.local.imported.name === server.name &&
-          sameSource(record.local.imported.source, server.source),
-      );
+      const installed = installedAs(server);
       return {
         ...importableSummary(server),
         ...(installed === undefined ? {} : { installedConnectorId: installed.connectorId }),
       };
     });
+  });
+
+  const importedServer = Effect.fn("LocalConnectors.importedServer")(function* (
+    target: Extract<ConnectorAddInput["target"], { readonly type: "local-import" }>,
+  ) {
+    const servers =
+      target.source.type === "file" ? yield* folderServers(target.source.path) : yield* importable;
+    const server = servers.find(
+      (item) => item.name === target.name && sameSource(item.source, target.source),
+    );
+    if (server === undefined) return yield* invalid(`${target.name} is no longer set up there.`);
+    const problem = yield* importProblem(server);
+    if (problem !== undefined) return yield* unsupported(problem);
+    return server;
+  });
+
+  /** A hosted server another app uses, as Add takes it; undefined for one that is a program. */
+  const importedRemote = Effect.fn("LocalConnectors.importedRemote")(function* (
+    target: Extract<ConnectorAddInput["target"], { readonly type: "local-import" }>,
+  ) {
+    const server = yield* importedServer(target);
+    if (!isRemote(server)) return undefined;
+    const input = importedRemoteInput(server, yield* HostProcess.Environment);
+    return "missing" in input ? undefined : { ...input, sourceLabel: server.sourceLabel };
   });
 
   /**
@@ -698,31 +732,26 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         case "local-import": {
           let manifest: BundleManifest;
           if (target.type === "local-import") {
-            const servers: ReadonlyArray<ImportedServer> =
-              target.source.type === "file"
-                ? yield* folderServers(target.source.path)
-                : yield* importable;
-            const server = servers.find(
-              (item) => item.name === target.name && sameSource(item.source, target.source),
-            );
-            if (server === undefined) {
-              return yield* invalid(`${target.name} is no longer set up there.`);
-            }
+            const server = yield* importedServer(target);
+            if (isRemote(server)) return yield* unsupported(`${server.name} is a web address.`);
             const flag = keyArgument(server.args);
             if (flag !== undefined) {
               return yield* unsupported(
                 `${server.name} passes a key on its command line (${flag}), where other programs can read it. In ${server.sourceLabel}, give it the key in an environment variable instead, then add it again.`,
               );
             }
-            const problem = yield* importProblem(server);
-            if (problem !== undefined) return yield* unsupported(problem);
             const env = yield* HostProcess.Environment;
             const entries = [
-              ...Object.entries(server.env).map(([name, value]) => ({
-                name,
-                value,
-                secret: looksLikeKey(name),
-              })),
+              // An unset variable's value is asked for later.
+              ...Object.entries(server.env).map(([name, text]) => {
+                const filled = fillReferences(text, env);
+                const unset = filled.missing.length > 0;
+                return {
+                  name,
+                  value: unset ? "" : filled.value,
+                  secret: unset || [name, ...filled.names].some(looksLikeKey),
+                };
+              }),
               // A key the app takes from its environment and this one lacks is asked for later.
               ...server.passEnv
                 .filter((name) => env[name] === undefined && server.env[name] === undefined)
@@ -737,7 +766,12 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               args: server.args,
               fixed: variables.fixed,
               variables: variables.variables,
-              workingDirectory: server.cwd,
+              // Coding agents run a server in the project they work in; Claude Desktop has none.
+              workingDirectory:
+                server.cwd ??
+                (server.source.type === "app" && server.source.app === "claude-desktop"
+                  ? undefined
+                  : "project"),
             });
             keys = variables.keys;
             kind = "import";
@@ -759,6 +793,8 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
               args: target.args,
               fixed: variables.fixed,
               variables: variables.variables,
+              // As an agent runs its own servers, so `.` and relative paths mean the project.
+              workingDirectory: "project",
             });
             keys = variables.keys;
             kind = "command";
@@ -1405,6 +1441,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     historyRoot,
     inspect,
     importables,
+    importedRemote,
     prepare,
     setup,
     relink,

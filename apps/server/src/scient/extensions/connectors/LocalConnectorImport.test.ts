@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { folderServers, readImportableServers } from "./LocalConnectorImport.ts";
+import {
+  folderServers,
+  importedRemoteInput,
+  isRemote,
+  readImportableServers,
+} from "./LocalConnectorImport.ts";
 
 const CODEX_CONFIG = `
 [mcp_servers.helper]
@@ -21,6 +26,12 @@ env_vars = ["APP_PIPE", "NOTES_API_KEY"]
 [mcp_servers.off]
 command = "/opt/tools/off"
 enabled = false
+
+[mcp_servers.hosted]
+url = "https://hosted.example/mcp"
+bearer_token_env_var = "HOSTED_TOKEN"
+http_headers = { "X-Region" = "eu" }
+env_http_headers = { "X-Workspace" = "HOSTED_WORKSPACE" }
 `;
 
 describe("readImportableServers", () => {
@@ -55,8 +66,24 @@ describe("readImportableServers", () => {
           projectFolders: [],
         });
         const codex = NodePath.join(home, ".codex");
+        const hosted = servers.find(isRemote)!;
+        expect(importedRemoteInput(hosted, { HOSTED_TOKEN: "t0ken" })).toEqual({
+          missing: ["HOSTED_WORKSPACE"],
+        });
+        // Codex's bearer variable becomes the connector's key; the rest stay plain headers.
+        expect(
+          importedRemoteInput(hosted, { HOSTED_TOKEN: "t0ken", HOSTED_WORKSPACE: "lab" }),
+        ).toEqual({
+          url: "https://hosted.example/mcp",
+          credential: { type: "entered", strategy: "bearer", value: "t0ken" },
+          headers: [
+            { name: "X-Workspace", value: "lab", secret: false },
+            { name: "X-Region", value: "eu", secret: false },
+          ],
+        });
         expect(servers.map((server) => server.name).toSorted()).toEqual([
           "helper",
+          "hosted",
           "repl",
           "tools",
         ]);
@@ -111,9 +138,12 @@ describe("readImportableServers", () => {
         });
 
         const servers = yield* folderServers(folder);
-        expect(servers.map(({ name, command }) => [name, command])).toEqual([
+        expect(
+          servers.map((server) => [server.name, isRemote(server) ? server.url : server.command]),
+        ).toEqual([
           ["shared", "/opt/tools/first"],
           ["capture", NodePath.join(folder, "bin/capture")],
+          ["remote", "https://tracker.example/mcp"],
         ]);
         expect(servers[1]).toMatchObject({
           source: { type: "file", path: folder },
