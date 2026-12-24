@@ -15,7 +15,7 @@ import { OmpSettings } from "@t3tools/contracts/settings";
 
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
 import { OmpRpcProcessExitedError } from "effect-omp-rpc/errors";
-import type { OmpRpcResponse } from "effect-omp-rpc/schema";
+import type { OmpRpcModel, OmpRpcResponse } from "effect-omp-rpc/schema";
 
 import { makeOmpScriptedWire } from "./omp/OmpCaptureReplay.testFixtures.ts";
 import { makeOmpExecutableGate, OmpExecutableGate } from "./omp/OmpExecutableGate.ts";
@@ -375,6 +375,29 @@ describe("Oh My Pi provider executable checks", () => {
       expect(result.installed).toBe(true);
       expect(result.checkFailure).toBe("version_timeout");
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "marks Apple's on-device model, which cannot hold Scient Agent's prompt, unusable",
+    () =>
+      Effect.gen(function* () {
+        const apple = { provider: "apple", id: "on-device", contextWindow: 8192 };
+        const check = (models: ReadonlyArray<OmpRpcModel>) =>
+          checkOmpProviderStatus(scientAgentTarget, settings, {}, () =>
+            Effect.succeed(process({ getModels: () => Effect.succeed({ models }) })),
+          );
+        const withOthers = yield* check([apple, { provider: "ollama", id: "small" }]);
+        const usable = withOthers.models.filter((model) => !model.unavailableReason);
+        expect(usable.map((model) => model.slug)).toEqual(["ollama/small"]);
+        expect(withOthers.status).toBe("ready");
+
+        const alone = yield* check([apple]);
+        expect(alone.models).toMatchObject([
+          { slug: "apple/on-device", unavailableReason: expect.any(String) },
+        ]);
+        expect(alone.status).toBe("warning");
+        expect(alone.message).toContain(scientAgentTarget.noModelsHint);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("asks for a newer Scient when a Scient Agent release speaks only newer protocols", () =>

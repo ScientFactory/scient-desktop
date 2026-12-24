@@ -147,6 +147,9 @@ export const scientAgentTarget: OmpTarget = {
   minimumVersion: SCIENT_AGENT_MINIMUM_VERSION,
   noModelsHint:
     "Sign in to a model account, add a custom model in Settings, or start a local model server such as Ollama.",
+  // Apple's on-device model holds 8,192 tokens; the agent's opening prompt alone is over 21,000.
+  unavailableModelReason: (model) =>
+    model.provider === "apple" ? "Too small to hold Scient Agent's instructions." : undefined,
   // Each release is checked to resume the sessions earlier releases wrote, so threads keep their
   // native history across an update to a later Oh My Pi, major or not.
   resumesEarlierUpstreamSessions: true,
