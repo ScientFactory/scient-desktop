@@ -17,13 +17,11 @@ import type {
 } from "@t3tools/contracts/scientSkills";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
-import { BotIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import { SecretInput } from "../../components/settings/SecretInput";
 import { Button } from "../../components/ui/button";
-import { Checkbox } from "../../components/ui/checkbox";
 import {
   Dialog,
   DialogDescription,
@@ -63,7 +61,9 @@ import {
   listImportableConnectors,
   testConnector,
 } from "./extensionsState";
+import { ConnectorSignInButton } from "./ConnectorRecoveryAction";
 import { entryName, type ExtensionKind, splitCommandLine } from "./extensionsView";
+import { type NamedValue, NamedValueRows } from "./NamedValueRows";
 import {
   initialAnswers,
   LocalSetupFields,
@@ -71,13 +71,6 @@ import {
   setupInput,
   useKeyAccounts,
 } from "./LocalSetupFields";
-
-interface Variable {
-  readonly id: number;
-  readonly name: string;
-  readonly value: string;
-  readonly secret: boolean;
-}
 
 type Step =
   | { readonly name: "choose" }
@@ -95,6 +88,8 @@ type Step =
       readonly name: "check";
       readonly connector: ConnectorSummary;
       readonly result: ConnectorTestResult | null;
+      /** A web address another app uses: it is checked once the person signed in. */
+      readonly signIn?: boolean;
     };
 
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
@@ -107,9 +102,6 @@ interface Failure {
   readonly message: string;
   readonly summary?: string;
 }
-
-let lastVariableId = 0;
-const newVariableId = () => ++lastVariableId;
 
 /** A registry package's declared variables, asked like a bundle's settings. */
 const packageFields = (entry: DiscoverEntry): ReadonlyArray<LocalBundleField> =>
@@ -144,6 +136,14 @@ function ServerRows({
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{server.name}</p>
               <p className="truncate text-xs text-muted-foreground">{server.sourceLabel}</p>
+              <p className="truncate font-mono text-xs text-muted-foreground">
+                {server.commandLine}
+              </p>
+              {server.variables?.length ? (
+                <p className="text-xs text-muted-foreground">
+                  {gt`Uses ${{ variables: server.variables.join(", ") }} from this environment`}
+                </p>
+              ) : null}
             </div>
             {server.installedConnectorId ? (
               <span className="text-xs text-muted-foreground">
@@ -167,9 +167,30 @@ function ServerRows({
   );
 }
 
-function CheckResult({ step }: { readonly step: Extract<Step, { name: "check" }> }) {
+function CheckResult({
+  step,
+  environmentId,
+}: {
+  readonly step: Extract<Step, { name: "check" }>;
+  readonly environmentId: EnvironmentId;
+}) {
   const gt = useGT();
   const { connector, result } = step;
+  if (step.signIn) {
+    return (
+      <div className="grid justify-items-start gap-2">
+        <p className="text-sm">
+          <T>Added. Sign in to finish connecting. Agents receive it after you sign in.</T>
+        </p>
+        <ConnectorSignInButton
+          environmentId={environmentId}
+          connectorId={connector.connectorId}
+          displayName={connector.displayName}
+          asButton
+        />
+      </div>
+    );
+  }
   if (result === null) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -239,7 +260,14 @@ export function AddLocalConnectorDialog({
   agents,
   onAdded,
   inspectedSkill,
+  command,
 }: {
+  /** Opens on Run a command, filled in from a server another agent runs. */
+  readonly command?: {
+    readonly name: string;
+    readonly commandLine: string;
+    readonly variables: ReadonlyArray<NamedValue>;
+  };
   readonly inspectedSkill?: Extract<PersonalSkillInspection, { kind: "skills" }>;
   /** The agents chosen when it was added from Discover; absent gives it to every agent. */
   readonly agents?: ReadonlyArray<ProviderInstanceId> | undefined;
@@ -266,7 +294,9 @@ export function AddLocalConnectorDialog({
   const accounts = useKeyAccounts(environmentId);
   const filePicker = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>(() =>
-    inspectedSkill ? { name: "skills", ...inspectedSkill } : { name: "choose" },
+    inspectedSkill
+      ? { name: "skills", ...inspectedSkill }
+      : { name: command ? "command" : "choose" },
   );
   const [path, setPath] = useState("");
   const [reading, setReading] = useState(false);
@@ -294,12 +324,12 @@ export function AddLocalConnectorDialog({
   const [answers, setAnswers] = useState<Record<string, SetupAnswer>>(() =>
     entry ? initialAnswers(packageFields(entry), accounts) : {},
   );
-  const [commandLine, setCommandLine] = useState("");
-  const [displayName, setDisplayName] = useState(entry ? entryName(entry) : "");
+  const [commandLine, setCommandLine] = useState(command?.commandLine ?? "");
+  const [displayName, setDisplayName] = useState(entry ? entryName(entry) : (command?.name ?? ""));
   /** The one project it is for; null for every project. */
   const [projectId, setProjectId] = useState<ProjectId | null>(null);
   const projects = useAddProjects(environmentId);
-  const [variables, setVariables] = useState<ReadonlyArray<Variable>>([]);
+  const [variables, setVariables] = useState<ReadonlyArray<NamedValue>>(command?.variables ?? []);
   const [failure, setFailure] = useState<Failure | null>(null);
   const setError = (message: string | null, summary?: string) =>
     setFailure(message === null ? null : { message, ...(summary ? { summary } : {}) });
@@ -311,7 +341,7 @@ export function AddLocalConnectorDialog({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads other apps' servers from the environment's computer once the dialog opens
   useEffect(() => {
-    if (pkg !== undefined || inspectedSkill) return;
+    if (pkg !== undefined || inspectedSkill || command) return;
     let live = true;
     if (skillsFirst) {
       void listSkills({ environmentId, input: {} }).then((result) => {
@@ -325,7 +355,7 @@ export function AddLocalConnectorDialog({
     return () => {
       live = false;
     };
-  }, [environmentId, inspectedSkill, listImportable, listSkills, pkg, skillsFirst]);
+  }, [command, environmentId, inspectedSkill, listImportable, listSkills, pkg, skillsFirst]);
 
   /** Skills come first: a source that holds none falls through to connectors and plugins. */
   const readSkills = async (source: PersonalSkillSource) => {
@@ -485,8 +515,13 @@ export function AddLocalConnectorDialog({
       return;
     }
     const connector = result.value.connector;
-    setStep({ name: "check", connector, result: null });
-    const checked = await test({ environmentId, input: { connectorId: connector.connectorId } });
+    const signIn = result.value.nextStep === "sign-in-required";
+    setStep({ name: "check", connector, result: null, signIn });
+    if (signIn) return;
+    const checked = await test({
+      environmentId,
+      input: { connectorId: connector.connectorId, ...(projectId === null ? {} : { projectId }) },
+    });
     setStep({
       name: "check",
       connector,
@@ -592,11 +627,6 @@ export function AddLocalConnectorDialog({
       server.name,
     );
 
-  const patchVariable = (id: number, next: Partial<Variable>) =>
-    setVariables((current) =>
-      current.map((variable) => (variable.id === id ? { ...variable, ...next } : variable)),
-    );
-
   const title =
     step.name === "check"
       ? gt`${{ name: step.connector.displayName }} added`
@@ -645,7 +675,9 @@ export function AddLocalConnectorDialog({
               void submit();
             }}
           >
-            {step.name === "check" ? <CheckResult step={step} /> : null}
+            {step.name === "check" ? (
+              <CheckResult step={step} environmentId={environmentId} />
+            ) : null}
 
             {choosing ? (
               <>
@@ -882,78 +914,7 @@ export function AddLocalConnectorDialog({
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-2">
-                  <div className="flex items-center justify-between">
-                    <Label>
-                      <T>Environment variables</T>
-                    </Label>
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      onClick={() =>
-                        setVariables((current) => [
-                          ...current,
-                          { id: newVariableId(), name: "", value: "", secret: false },
-                        ])
-                      }
-                    >
-                      <PlusIcon aria-hidden />
-                      <T>Add variable</T>
-                    </Button>
-                  </div>
-                  {variables.map((variable) => {
-                    const ValueInput = variable.secret ? SecretInput : Input;
-                    return (
-                      <div key={variable.id} className="flex items-center gap-2">
-                        <Input
-                          aria-label={gt`Variable name`}
-                          className="w-40"
-                          placeholder="NAME"
-                          value={variable.name}
-                          spellCheck={false}
-                          onChange={(event) =>
-                            patchVariable(variable.id, { name: event.target.value })
-                          }
-                        />
-                        <ValueInput
-                          aria-label={
-                            variable.name
-                              ? gt`${{ name: variable.name }} value`
-                              : gt`Variable value`
-                          }
-                          className="min-w-0 flex-1"
-                          value={variable.value}
-                          onChange={(event) =>
-                            patchVariable(variable.id, { value: event.target.value })
-                          }
-                        />
-                        <label className="flex items-center gap-1.5 text-xs">
-                          <Checkbox
-                            checked={variable.secret}
-                            onCheckedChange={(checked) =>
-                              patchVariable(variable.id, { secret: checked === true })
-                            }
-                          />
-                          {gt({ context: "marks a variable as a secret key" })`Key`}
-                        </label>
-                        <Button
-                          size="icon-sm"
-                          variant="ghost-muted"
-                          aria-label={
-                            variable.name
-                              ? gt`Remove ${{ name: variable.name }}`
-                              : gt`Remove variable`
-                          }
-                          onClick={() =>
-                            setVariables((current) =>
-                              current.filter((item) => item.id !== variable.id),
-                            )
-                          }
-                        >
-                          <XIcon aria-hidden />
-                        </Button>
-                      </div>
-                    );
-                  })}
+                  <NamedValueRows kind="variable" values={variables} onChange={setVariables} />
                   <p className="text-xs text-muted-foreground">
                     <T>A variable marked Key is saved in Accounts & secrets.</T>
                   </p>
@@ -989,7 +950,7 @@ export function AddLocalConnectorDialog({
         </DialogPanel>
         <DialogFooter variant="bare">
           {step.name === "check" ? (
-            <Button disabled={step.result === null} onClick={close}>
+            <Button disabled={step.result === null && !step.signIn} onClick={close}>
               <T>Done</T>
             </Button>
           ) : (
@@ -1007,7 +968,7 @@ export function AddLocalConnectorDialog({
                   <T>Run a command…</T>
                 </Button>
               ) : null}
-              {step.name !== "choose" && pkg === undefined && !inspectedSkill ? (
+              {step.name !== "choose" && pkg === undefined && !inspectedSkill && !command ? (
                 <Button
                   variant="outline"
                   onClick={() => {

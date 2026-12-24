@@ -483,6 +483,8 @@ export interface ConnectorFetchOptions {
    * `error`, an unfollowed same-origin 307/308 throws `ConnectorMoved`; the rest are refused.
    */
   readonly redirect: "unauthenticated-get" | "same-origin-get" | "error";
+  /** Headers the person chose are sent, which no redirect may carry, whatever their names. */
+  readonly ownHeaders?: boolean;
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
   /** Tests only: synthetic DNS answers. */
@@ -513,6 +515,7 @@ export const makeConnectorFetch =
     const headers = new Headers(init?.headers);
     const body = init?.body;
     let redirectable =
+      options.ownHeaders !== true &&
       (options.redirect === "unauthenticated-get" || options.redirect === "same-origin-get") &&
       (method === "GET" || method === "HEAD") &&
       (body === undefined || body === null);
@@ -591,10 +594,11 @@ export const controlFetch = (
   return signal === undefined ? fetch : withSignal(fetch, signal);
 };
 
-export const proxyFetch = (policy: ConnectorEgressPolicy): ConnectorFetch =>
+export const proxyFetch = (policy: ConnectorEgressPolicy, ownHeaders = false): ConnectorFetch =>
   makeConnectorFetch({
     policy,
     redirect: "same-origin-get",
+    ownHeaders,
     timeoutMs: CONNECTOR_PROXY_BACKSTOP_MS,
     maxResponseBytes: CONNECTOR_MAX_RESPONSE_BYTES,
   });

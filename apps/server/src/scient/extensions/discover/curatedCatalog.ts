@@ -654,9 +654,9 @@ const CURATED_SERVER_ENTRIES: ReadonlyArray<CuratedServerEntry> = [
     hosting: "Community",
     accountRequired: true,
     displayName: "Telegram",
-    tagline: "Send, read and search messages with your bot",
+    tagline: "Post to Telegram with GhostPaw",
     description:
-      "Lets agents send, edit and pin messages, read and search the chats your bot is in, and moderate groups it runs. It works through a bot: create one by messaging @BotFather in Telegram, send /newbot, and paste the token it gives you. Runs on your computer and keeps a copy of the bot's messages there.",
+      "GhostPaw runs on your computer. Agents can send, edit and pin messages where your bot has permission. This connector does not fetch incoming messages or chat history. Create a bot with /newbot in @BotFather and enter its token during setup.",
     localPackage: {
       runner: "npx",
       identifier: "@ghostpaw/telegram",

@@ -12,6 +12,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
   type ConnectorAddInput,
+  type ConnectorHeaderInput,
   type ConnectorAddResult,
   type ConnectorAuthSummary,
   ConnectorId,
@@ -191,6 +192,7 @@ import {
   type LocalSignInHandler,
   makeLocalConnectorHost,
 } from "./LocalConnectorProcesses.ts";
+import { hostedAccessOf } from "./LocalConnectorImport.ts";
 import { makeLocalConnectors } from "./LocalConnectors.ts";
 import { makeRunTool, type RunTool } from "./PackageSource.ts";
 
@@ -422,6 +424,7 @@ const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): Connect
   url: record.url,
   source: record.source,
   auth: authSummary(record.auth),
+  ...(record.headers === undefined ? {} : { headers: record.headers.names }),
   status: record.status,
   enabled: record.enabled,
   authRevision: record.authRevision,
@@ -477,7 +480,8 @@ const credentialHeadersFor = (
     case "basic":
       return { authorization: `Basic ${Buffer.from(value).toString("base64")}` };
     case "header":
-      return { [(auth.headerName ?? "authorization").toLowerCase()]: value };
+      // As HTTP sends it, and as a service may echo it.
+      return { [(auth.headerName ?? "authorization").toLowerCase()]: value.trim() };
   }
 };
 
@@ -487,12 +491,81 @@ const credentialHeadersFor = (
  */
 const enteredSecrets = (strategy: string, value: string): ReadonlyArray<string> => {
   const separator = value.indexOf(":");
-  return strategy === "basic" ? [value, separator >= 0 ? value.slice(separator + 1) : ""] : [value];
+  return strategy === "basic"
+    ? [value, separator >= 0 ? value.slice(separator + 1) : ""]
+    : strategy === "header"
+      ? headerValueSecrets(value)
+      : [value];
+};
+
+/** A header value, and its token alone when a scheme such as `Bearer` precedes it. */
+const headerValueSecrets = (header: string): ReadonlyArray<string> => {
+  const value = header.trim();
+  const token = /^(?:bearer|basic|token|api-?key|key)\s+(\S.*)$/i.exec(value)?.[1];
+  return token === undefined ? [value] : [value, token];
 };
 
 /** An empty secret cannot be told apart from none, so every entered part must have a value. */
 const hasEverySecret = (strategy: string, value: string) =>
   enteredSecrets(strategy, value).every((secret) => secret.length > 0);
+
+interface ExtraHeader {
+  /** Lowercase. */
+  readonly name: string;
+  readonly value: string;
+  readonly secret: boolean;
+}
+const ExtraHeadersJson = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({ name: Schema.String, value: Schema.String, secret: Schema.Boolean }),
+  ),
+);
+const encodeExtraHeaders = Schema.encodeSync(ExtraHeadersJson);
+const decodeExtraHeaders = Schema.decodeUnknownOption(ExtraHeadersJson);
+const headerFields = (headers: ReadonlyArray<ExtraHeader>) =>
+  Object.fromEntries(headers.map(({ name, value }) => [name, value]));
+const headerSecrets = (headers: ReadonlyArray<ExtraHeader>) =>
+  headers.flatMap(({ value, secret }) => (secret ? headerValueSecrets(value) : []));
+
+/** What a service's session was opened with; it is not continued with anything else. */
+const sessionReach = (record: Pick<ConnectorRecord, "url" | "headers">) =>
+  `${record.url} ${record.headers?.ref ?? ""}`;
+
+/** Whether a request carries a header whose name the person chose. */
+const sendsOwnHeaders = (record: Pick<ConnectorRecord, "auth" | "headers">) =>
+  record.headers !== undefined ||
+  (record.auth.type === "credential" && record.auth.strategy === "header");
+
+const isCredentialHeader = (name: string) =>
+  /^[a-z0-9-]{1,64}$/.test(name) && FORBIDDEN_CREDENTIAL_HEADERS[name] !== true;
+
+/**
+ * The headers as saved, or why they can't be: `credentialHeader` is what the key already uses.
+ * `Authorization` is always the sign-in's or key's own.
+ */
+const checkExtraHeaders = (
+  input: ReadonlyArray<ConnectorHeaderInput>,
+  credentialHeader: string | undefined,
+  saved: ReadonlyArray<ExtraHeader> = [],
+): Effect.Effect<ReadonlyArray<ExtraHeader>, ExtensionsError> => {
+  const headers: ExtraHeader[] = [];
+  for (const entry of input) {
+    const name = entry.name.toLowerCase();
+    const kept = saved.find((header) => header.name === name);
+    const value = entry.value?.trim() ?? kept?.value;
+    if (!isCredentialHeader(name) || name === "authorization")
+      return Effect.fail(extensionsError("invalid-input", `${entry.name} can't be set here.`));
+    if (name === credentialHeader || headers.some((header) => header.name === name))
+      return Effect.fail(extensionsError("invalid-input", `${entry.name} is set twice.`));
+    // Printable text: a header with other characters is refused before it reaches the network.
+    if (value === undefined || !/^[\x20-\x7e\u0080-\u00ff]+$/.test(value))
+      return Effect.fail(extensionsError("invalid-input", `Enter a value for ${entry.name}.`));
+    // Whoever changes the headers may not know a saved key, so only a new value can be plain.
+    const secret = entry.secret || (entry.value === undefined && kept?.secret === true);
+    headers.push({ name, value, secret });
+  }
+  return Effect.succeed(headers);
+};
 
 const clientSecretOf = (client: Readonly<Record<string, unknown>> | undefined) =>
   typeof client?.client_secret === "string" ? client.client_secret : undefined;
@@ -941,7 +1014,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             // Rediscovery alone bumps the revision but keeps the same auth object.
             (current.status === "connected" &&
               current.auth !== record.auth &&
-              current.authRevision !== record.authRevision)
+              current.authRevision !== record.authRevision) ||
+            // Other headers can name another tenant.
+            current.headers?.ref !== record.headers?.ref
           )
             access.abort();
         };
@@ -1884,7 +1959,53 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       Effect.as({ type: "lost", message: lostGrantMessage(record) } satisfies Credential),
     );
 
+  const storeHeaders = Effect.fn("ConnectorRuntime.storeHeaders")(function* (
+    record: Pick<ConnectorRecord, "connectorId" | "displayName">,
+    headers: ReadonlyArray<ExtraHeader>,
+  ) {
+    if (headers.length === 0) return undefined;
+    const ref = yield* credentials.put(
+      { type: "connector", connectorId: record.connectorId },
+      "header",
+      new TextEncoder().encode(encodeExtraHeaders(headers)),
+      { label: `${record.displayName} headers` },
+    );
+    return { ref, names: headers.map(({ name, secret }) => ({ name, secret })) };
+  });
+
+  const extraHeadersOf = Effect.fn("ConnectorRuntime.extraHeadersOf")(function* (
+    record: Pick<ConnectorRecord, "connectorId" | "headers">,
+  ) {
+    if (record.headers === undefined) return [];
+    const stored = yield* credentials.readOwned(record.headers.ref, {
+      type: "connector",
+      connectorId: record.connectorId,
+    });
+    const headers = Option.flatMap(stored, ({ material }) =>
+      decodeExtraHeaders(new TextDecoder().decode(material)),
+    );
+    if (Option.isNone(headers))
+      return yield* extensionsError("state-unavailable", "Scient couldn't read its headers.");
+    return headers.value;
+  });
+
+  /** What every request to a connector carries: its sign-in or key, and its extra headers. */
   const credentialFor = Effect.fn("ConnectorRuntime.credentialFor")(function* (
+    record: ConnectorRecord,
+    scope?: McpInvocationScope,
+  ) {
+    const credential: Credential = yield* signInFor(record, scope);
+    if (credential.type !== "ok" || record.headers === undefined) return credential;
+    const extra = yield* extraHeadersOf(record).pipe(Effect.option);
+    if (Option.isNone(extra)) return vaultUnavailable;
+    return {
+      ...credential,
+      headers: { ...headerFields(extra.value), ...credential.headers },
+      secrets: [...credential.secrets, ...headerSecrets(extra.value)],
+    } satisfies Credential;
+  });
+
+  const signInFor = Effect.fn("ConnectorRuntime.signInFor")(function* (
     record: ConnectorRecord,
     scope?: McpInvocationScope,
   ) {
@@ -2348,7 +2469,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           message: `${record.displayName} was signed in again in Scient (Dev) · identity. Retry to use that account.`,
         } satisfies SendOutcome;
       }
-      const borrowedReplay = yield* send(leased.headers);
+      const borrowedReplay = yield* send({ ...credential.headers, ...leased.headers });
       if (Exit.isFailure(borrowedReplay)) {
         return egressFailed(
           record,
@@ -2387,7 +2508,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (!sessionServes(refreshed.session, record.url)) {
       return (yield* outsideResource(record)) satisfies SendOutcome;
     }
-    const replay = yield* send({ authorization: `Bearer ${refreshed.session.accessToken}` });
+    const replay = yield* send({
+      ...credential.headers,
+      authorization: `Bearer ${refreshed.session.accessToken}`,
+    });
     if (Exit.isFailure(replay)) {
       if (!isLive(record.connectorId)) return gone;
       return egressFailed(record, Option.getOrUndefined(Exit.findErrorOption(replay))?.cause, [
@@ -2766,7 +2890,33 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return connectorId;
   });
 
-  const add: ConnectorRuntimeShape["add"] = Effect.fn("ConnectorRuntime.add")(function* (input) {
+  const add: ConnectorRuntimeShape["add"] = Effect.fn("ConnectorRuntime.add")(function* (given) {
+    // A web address another app uses is added like a typed one, with the headers it sends.
+    const imported =
+      given.target.type === "local-import"
+        ? yield* localConnectors.importedRemote(given.target)
+        : undefined;
+    // An Authorization header is the key: Accounts keeps it, and its token is hidden by itself.
+    const authorized =
+      given.credential === undefined &&
+      given.headers?.some(({ name }) => name.toLowerCase() === "authorization")
+        ? {
+            headers: undefined,
+            ...hostedAccessOf(
+              given.headers.map((header) => ({ ...header, value: header.value ?? "" })),
+            ),
+          }
+        : {};
+    const input: ConnectorAddInput =
+      imported === undefined || given.target.type !== "local-import"
+        ? { ...given, ...authorized }
+        : {
+            ...given,
+            target: { type: "url", url: imported.url },
+            displayName: given.displayName ?? given.target.name,
+            credential: imported.credential,
+            headers: imported.headers,
+          };
     const target = input.target;
     // Checked first, so a project-only connector is never made for every project.
     const availability: GrantScope =
@@ -2785,6 +2935,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           "invalid-input",
           "Only hosted connections support account labels.",
         );
+      if (input.headers !== undefined)
+        return yield* extensionsError("invalid-input", "Only hosted connections send headers.");
       return yield* addLocal(input, target, availability);
     }
     const accountLabel = input.accountLabel;
@@ -2848,6 +3000,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     const description = input.description ?? curated?.description;
     if (input.credential?.type === "source-control") {
+      if (input.headers !== undefined)
+        return yield* extensionsError(
+          "invalid-input",
+          "GitHub from Source Control takes no extra headers.",
+        );
       return yield* connectSourceControl({
         url,
         policy,
@@ -2866,6 +3023,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const owner = { type: "connector", connectorId } as const;
     const createdAt = yield* isoNow;
     const fetch = controlFetch(policy);
+    const extra = yield* checkExtraHeaders(
+      input.headers ?? [],
+      input.credential?.strategy === "header"
+        ? input.credential.headerName?.toLowerCase()
+        : undefined,
+    );
 
     let auth: ConnectorAuthRecord;
     let status: ConnectorRecord["status"];
@@ -2874,11 +3037,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     if (entered !== undefined) {
       if (entered.strategy === "header") {
         const headerName = entered.headerName?.toLowerCase();
-        if (
-          headerName === undefined ||
-          !/^[a-z0-9-]{1,64}$/.test(headerName) ||
-          FORBIDDEN_CREDENTIAL_HEADERS[headerName] === true
-        ) {
+        if (headerName === undefined || !isCredentialHeader(headerName)) {
           return yield* extensionsError(
             "invalid-input",
             "Enter a valid header name for this credential.",
@@ -2920,14 +3079,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           signal,
           url,
           fetch,
-          headers: credentialHeadersFor(credentialAuth, value),
+          headers: { ...headerFields(extra), ...credentialHeadersFor(credentialAuth, value) },
         }),
       );
       if (probe.type === "auth-required") {
         return yield* extensionsError("sign-in-failed", "The service rejected this credential.");
       }
       if (probe.type !== "open")
-        return yield* probeFailure(probe, displayName, enteredSecrets(entered.strategy, value));
+        return yield* probeFailure(probe, displayName, [
+          ...enteredSecrets(entered.strategy, value),
+          ...headerSecrets(extra),
+        ]);
       // A typed key goes into Accounts, Allowed like any new key, and the connector binds it.
       const keptId =
         entered.type === "entered" && Option.isSome(accounts) && new URL(url).protocol === "https:"
@@ -2963,7 +3125,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       };
       status = "connected";
     } else {
-      const probe = yield* Effect.promise((signal) => probeConnector({ url, fetch, signal }));
+      const probe = yield* Effect.promise((signal) =>
+        probeConnector({ url, fetch, signal, headers: headerFields(extra) }),
+      );
       if (probe.type === "open") {
         auth = { type: "none" };
         status = "connected";
@@ -2993,7 +3157,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         };
         status = "needs-auth";
       } else {
-        return yield* probeFailure(probe, displayName);
+        return yield* probeFailure(probe, displayName, headerSecrets(extra));
       }
     }
     const record: ConnectorRecord = {
@@ -3014,9 +3178,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       createdAt,
       updatedAt: createdAt,
     };
-    // Credential first, then the record that refers to it; a failed record
-    // commit removes the credential so nothing is left unreferenced.
-    const created = yield* commitNewRecord(record, chooseIn).pipe(
+    // Credentials first, then the record that refers to them; a failed record
+    // commit removes them so nothing is left unreferenced.
+    const created = yield* storeHeaders(record, extra).pipe(
+      Effect.flatMap((headers) =>
+        headers === undefined
+          ? commitNewRecord(record, chooseIn)
+          : commitNewRecord({ ...record, headers }, chooseIn).pipe(
+              Effect.tapError(() => credentials.remove(headers.ref).pipe(Effect.ignore)),
+            ),
+      ),
       Effect.tapError(() =>
         keptAccount !== undefined && Option.isSome(accounts)
           ? accounts.value.remove(keptAccount).pipe(Effect.ignore)
@@ -3034,13 +3205,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     } satisfies ConnectorAddResult;
   });
 
-  /** The connector's own vault entry, deleted with it; Accounts' and Source Control's stay. */
-  const ownedRefOf = (record: ConnectorRecord) =>
-    record.auth.type === "none" ||
-    record.auth.type === "source-control" ||
-    (record.auth.type === "credential" && record.auth.storage === "bound")
-      ? undefined
-      : record.auth.credentialRef;
+  /** The connector's own vault entries, deleted with it; Accounts' and Source Control's stay. */
+  const ownedRefsOf = (record: ConnectorRecord) =>
+    [
+      record.auth.type === "none" ||
+      record.auth.type === "source-control" ||
+      (record.auth.type === "credential" && record.auth.storage === "bound")
+        ? undefined
+        : record.auth.credentialRef,
+      record.headers?.ref,
+    ].filter((ref) => ref !== undefined);
 
   // SCIENT-FORK: Decision 9 (2026-12-07): the person's and agents' removals keep the credential
   // and sign-in for Undo (`removedBy`); plugin uninstall and failed-authoring rollback discard now.
@@ -3066,17 +3240,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               ? undefined
               : (oauthCache.get(connectorId) ??
                 (yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined))));
-          // Commit the removal before cleanup: the connector stops being
-          // delivered and granted even if credential cleanup or revocation fails.
-          // Removing GitHub, in the same write, keeps Source Control's account from coming back.
-          // A kept removal is recorded in the same write, so its credential is never orphaned.
-          yield* store.update((current) =>
-            Effect.succeed([
-              undefined,
+          // Committed before cleanup, so a failed cleanup never leaves it delivered or granted.
+          // The same write keeps Source Control's GitHub from coming back, and the record as it is
+          // now for Undo: a change that finished first may have given it new credentials.
+          const last = yield* store.update((current) => {
+            const last =
+              current.connectors.find((entry) => entry.connectorId === connectorId) ?? record;
+            return Effect.succeed([
+              last,
               {
                 connectors: current.connectors.filter((entry) => entry.connectorId !== connectorId),
                 githubFromSourceControlDeclined:
-                  current.githubFromSourceControlDeclined || isGitHubDestination(record.url),
+                  current.githubFromSourceControlDeclined || isGitHubDestination(last.url),
                 ...(retained === undefined
                   ? {}
                   : {
@@ -3084,16 +3259,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                         ...(current.removed ?? []).filter(
                           (entry) => entry.record.connectorId !== connectorId,
                         ),
-                        { record, removedAt, removedBy: retained },
+                        { record: last, removedAt, removedBy: retained },
                       ],
                     }),
               } satisfies ConnectorStateData,
-            ] as const),
-          );
+            ] as const);
+          });
           publishOAuth(connectorId, undefined);
           yield* publishChange;
-          const ref = retained === undefined ? ownedRefOf(record) : undefined;
-          if (ref !== undefined) {
+          for (const ref of retained === undefined ? ownedRefsOf(last) : []) {
             yield* credentials
               .remove(ref)
               .pipe(
@@ -3104,12 +3278,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
           // Its keys are Accounts keys the user may use elsewhere, so they stay. A local connector's
           // folder and record are kept so Undo can bring it back.
-          if (record.local !== undefined) {
-            if (options.keepCopy === false) yield* localConnectors.discard(record.local);
-            else yield* authoring.keepRemoved(record);
+          if (last.local !== undefined) {
+            if (options.keepCopy === false) yield* localConnectors.discard(last.local);
+            else yield* authoring.keepRemoved(last);
           }
           const session = oauth?.material.session;
-          if (session !== undefined) yield* revokeLater(record, session);
+          if (session !== undefined) yield* revokeLater(last, session);
         }),
       )
       .pipe(Effect.exit);
@@ -3169,10 +3343,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return yield* changeTombstone(connectorId, () => undefined);
     if (entry.cleanup === undefined)
       yield* changeTombstone(connectorId, (current) => ({ ...current, cleanup: "pending" }));
-    const ref = ownedRefOf(record);
-    if (ref !== undefined && !live.some((current) => ownedRefOf(current) === ref)) {
+    const inUse = new Set(live.flatMap(ownedRefsOf));
+    const refs = ownedRefsOf(record).filter((ref) => !inUse.has(ref));
+    if (refs.length > 0) {
       const oauth = yield* readStoredOAuth(record).pipe(Effect.orElseSucceed(() => undefined));
-      const deleted = yield* credentials.remove(ref).pipe(Effect.result);
+      const deleted = yield* Effect.forEach(refs, credentials.remove, { discard: true }).pipe(
+        Effect.result,
+      );
       if (deleted._tag === "Failure") {
         yield* Effect.logWarning("removed connector credential could not be deleted yet", {
           connectorId,
@@ -3336,8 +3513,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       return yield* extensionsError("invalid-input", `${record.displayName} does not use sign-in.`);
     }
     const fetch = controlFetch(policyOf(record), lifetimeOf(record.connectorId));
+    const extra = yield* extraHeadersOf(record);
     const probe = yield* Effect.promise((signal) =>
-      probeConnector({ url: record.url, fetch, signal, headers: sentHeadersOf(record) }),
+      probeConnector({
+        url: record.url,
+        fetch,
+        signal,
+        headers: { ...sentHeadersOf(record), ...headerFields(extra) },
+      }),
     );
     if (probe.type === "open") {
       yield* updateRecord(record.connectorId, (current, updatedAt) => ({
@@ -3353,7 +3536,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         `${record.displayName} does not require sign-in; it is now connected.`,
       );
     }
-    if (probe.type !== "auth-required") return yield* probeFailure(probe, record.displayName);
+    if (probe.type !== "auth-required")
+      return yield* probeFailure(probe, record.displayName, headerSecrets(extra));
     const entry = yield* loadOAuth(record);
     const started = yield* Effect.tryPromise({
       try: () =>
@@ -3704,6 +3888,55 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     rejectedCredentialFingerprints.delete(connectorId);
   });
 
+  /** Replaces a hosted connector's extra headers; one sent without a value keeps its saved one. */
+  const setHeaders = Effect.fn("ConnectorRuntime.setHeaders")(function* (
+    connectorId: ConnectorId,
+    input: ReadonlyArray<ConnectorHeaderInput>,
+  ) {
+    yield* lifecycle(connectorId).withPermits(1)(
+      Effect.gen(function* () {
+        const record = yield* requireRecord(connectorId);
+        if (
+          record.local !== undefined ||
+          pluginHttp.has(connectorId) ||
+          record.auth.type === "source-control"
+        )
+          return yield* extensionsError(
+            "invalid-input",
+            `${record.displayName} takes no extra headers.`,
+          );
+        const saved = yield* extraHeadersOf(record);
+        const next = yield* checkExtraHeaders(
+          input,
+          record.auth.type === "credential" ? record.auth.headerName?.toLowerCase() : undefined,
+          saved,
+        );
+        const headers = yield* storeHeaders(record, next);
+        yield* updateRecord(connectorId, ({ headers: _previous, ...latest }, updatedAt) => ({
+          ...latest,
+          ...(headers === undefined ? {} : { headers }),
+          authRevision: latest.authRevision + 1,
+          lastError: undefined,
+          updatedAt,
+        })).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              sessions.dropConnector(connectorId);
+              rejectedCredentialFingerprints.delete(connectorId);
+            }),
+          ),
+          Effect.tapError(() =>
+            headers === undefined
+              ? Effect.void
+              : credentials.remove(headers.ref).pipe(Effect.ignore),
+          ),
+        );
+        if (record.headers !== undefined)
+          yield* credentials.remove(record.headers.ref).pipe(Effect.ignore);
+      }),
+    );
+  });
+
   const runTest = Effect.fn("ConnectorRuntime.test")(function* (
     input: Parameters<ConnectorRuntimeShape["test"]>[0],
     /** Scient's own read for sign-in codes: the person's consent, not an agent's access, allows it. */
@@ -3772,6 +4005,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       policy: policyOf(record),
       // As the proxy, so Test reports a same-origin move.
       redirect: "same-origin-get",
+      ownHeaders: sendsOwnHeaders(record),
       timeoutMs: CONNECTOR_CONTROL_TIMEOUT_MS,
       maxResponseBytes: CONNECTOR_CONTROL_MAX_RESPONSE_BYTES * 8,
     });
@@ -4197,7 +4431,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const { "mcp-session-id": proxySessionId, ...forwarded } = request.headers;
       let upstreamSessionId: string | undefined;
       if (proxySessionId !== undefined) {
-        upstreamSessionId = sessions.resolve(proxySessionId, record.connectorId, providerSessionId);
+        upstreamSessionId = sessions.resolve(
+          proxySessionId,
+          record.connectorId,
+          providerSessionId,
+          sessionReach(record),
+        );
         if (upstreamSessionId === undefined) {
           yield* recordToolCall("error", { failureClass: "session_gone" });
           return yield* sessionGone(record, request);
@@ -4272,7 +4511,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 body: request.body,
                 signal: access ? AbortSignal.any([exchange.signal, access]) : exchange.signal,
               },
-              proxyFetch(policyOf(record)),
+              proxyFetch(policyOf(record), sendsOwnHeaders(record)),
               request.scope,
             )
           : yield* exchangeLocal(
@@ -4404,6 +4643,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           record.connectorId,
           providerSessionId,
           issuedSessionId,
+          sessionReach(record),
         );
       }
       const body = response.body;
@@ -4792,6 +5032,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         yield* checkAvailability({ type: "projects", projectIds: [projectId] });
         return yield* chooseForProject(input.connectorId, projectId, chosen);
       }
+      if (input.headers !== undefined) {
+        if (
+          Object.entries(input).some(
+            ([key, value]) => value !== undefined && key !== "connectorId" && key !== "headers",
+          )
+        )
+          return yield* extensionsError(
+            "invalid-input",
+            "Save request headers separately from other changes.",
+          );
+        return yield* setHeaders(input.connectorId, input.headers);
+      }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
         const record = yield* requireRecord(input.connectorId);
@@ -4843,22 +5095,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                       )
                   : input.credentialValue!;
               if (!hasEverySecret(auth.strategy, value)) return yield* emptySecret("credential");
+              const extra = yield* extraHeadersOf(record);
               const probe = yield* Effect.promise((signal) =>
                 probeConnector({
                   signal,
                   url: record.url,
                   fetch: controlFetch(policyOf(record)),
-                  headers: { ...sentHeadersOf(record), ...credentialHeadersFor(auth, value) },
+                  headers: {
+                    ...sentHeadersOf(record),
+                    ...headerFields(extra),
+                    ...credentialHeadersFor(auth, value),
+                  },
                 }),
               );
               if (probe.type === "auth-required")
                 return yield* extensionsError("sign-in-failed", "The service rejected this key.");
               if (probe.type !== "open")
-                return yield* probeFailure(
-                  probe,
-                  record.displayName,
-                  enteredSecrets(auth.strategy, value),
-                );
+                return yield* probeFailure(probe, record.displayName, [
+                  ...enteredSecrets(auth.strategy, value),
+                  ...headerSecrets(extra),
+                ]);
               const ref =
                 input.credentialRef ??
                 (origin.startsWith("https://") && Option.isSome(accounts)

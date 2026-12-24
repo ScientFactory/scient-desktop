@@ -14,7 +14,11 @@ import {
   type ExtensionDeliverySkipReason,
   type ProviderStoreEntry,
 } from "@t3tools/contracts/scient/extensions";
-import type { McpServerConfig, McpServerTransport } from "@t3tools/contracts/agentTools";
+import type {
+  AgentMcpServer,
+  McpServerConfig,
+  McpServerTransport,
+} from "@t3tools/contracts/agentTools";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProvider,
@@ -971,6 +975,22 @@ export function serverTransportText(transport: McpServerTransport): string {
     .join(" ");
 }
 
+/** Whether a connector already reaches the same address or runs the same command. */
+export function isAgentServerConnector(
+  { transport }: Pick<AgentMcpServer, "transport">,
+  connectors: ReadonlyArray<ConnectorSummary>,
+): boolean {
+  if (transport === undefined) return false;
+  if (transport.type === "http") {
+    if (!URL.canParse(transport.url)) return false;
+    const { href } = new URL(transport.url);
+    return connectors.some((connector) => connector.url === href);
+  }
+  const plain = (commandLine: string) => commandLine.replaceAll(/["']/gu, "");
+  const command = plain([transport.command, ...transport.args].join(" "));
+  return connectors.some(({ local }) => plain(local?.commandLine ?? "") === command);
+}
+
 /** `transport` with its URL or command replaced by what was typed, or why it can't be. */
 export function editedServerTransport(
   transport: McpServerTransport,
@@ -1001,6 +1021,9 @@ function canonicalUrl(value: string): string {
   }
 }
 
+/** GhostPaw and the Claude channel plugin share a name only. */
+export const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
+
 /** Whether an agent-store entry is the same service as one of Scient's curated connectors. */
 export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) {
   return (
@@ -1009,7 +1032,8 @@ export function storeMatches(entry: ProviderStoreEntry, curated: DiscoverEntry) 
     curated.agentStores?.antigravity === entry.id ||
     curated.name === entry.id ||
     curated.name === entry.name ||
-    curated.title?.toLowerCase() === entry.displayName.toLowerCase() ||
+    (curated.name !== TELEGRAM_BOT_SERVER &&
+      curated.title?.toLowerCase() === entry.displayName.toLowerCase()) ||
     (entry.website !== undefined &&
       [curated.websiteUrl, ...curated.remotes.map((remote) => remote.url)].some(
         (url) => url !== undefined && canonicalUrl(url) === canonicalUrl(entry.website!),

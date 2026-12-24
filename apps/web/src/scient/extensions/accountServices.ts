@@ -11,6 +11,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import type { ProviderInventoryView } from "./providerInventory";
 import CLAUDE_CONNECTORS from "./claudeConnectors.json" with { type: "json" };
 import {
+  TELEGRAM_BOT_SERVER,
   audienceReaches,
   codexStoreReady,
   installedStorePlugin,
@@ -127,8 +128,10 @@ function claudeConnectorFor(
 /** Meta's WhatsApp Business Tools in the curated catalog: WhatsApp's page and its page link to each other. */
 export const WHATSAPP_BUSINESS_SERVER = "scient.curated/whatsapp-business";
 
-/** GhostPaw's Telegram bot server in the curated catalog (npm @ghostpaw/telegram). */
-const TELEGRAM_BOT_SERVER = "scient.curated/telegram";
+export const TELEGRAM_CLAUDE_PLUGIN = "telegram@claude-plugins-official";
+export const telegramClaudeDescription = msg(
+  "Anthropic’s plugin forwards messages to Claude Code while you run it in a terminal with --channels enabled. Installing the plugin in Scient alone won’t receive messages.",
+);
 
 export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {
@@ -240,15 +243,16 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {
     id: "telegram",
     name: "Telegram",
-    tagline: msg("Chat with your agent through a Telegram bot"),
+    tagline: msg("Post with a bot or text Claude Code"),
     description: msg(
-      "Use Anthropic’s plugin to chat with Claude through Telegram. The community bot by GhostPaw lets agents work with messages in chats you add it to.",
+      "GhostPaw lets your agents send, edit and pin messages where your bot has permission. It doesn’t fetch incoming messages or chat history.",
     ),
     categories: ["most-used", "communication"],
     categoryPageOnly: ["communication"],
     websiteUrl: "https://telegram.org",
-    stores: { claude: "telegram@claude-plugins-official" },
-    alternatives: [{ catalog: TELEGRAM_BOT_SERVER, label: msg("Telegram bot by GhostPaw") }],
+    searchWords: "Anthropic Claude Code channels terminal BotFather GhostPaw bot",
+    stores: { claude: TELEGRAM_CLAUDE_PLUGIN },
+    alternatives: [{ catalog: TELEGRAM_BOT_SERVER, label: msg("Open GhostPaw connector") }],
   },
   {
     id: "whatsapp",
@@ -624,14 +628,15 @@ export function isAccountServiceStoreEntry(
   const names = [entry.name, entry.displayName].map((name) => name.toLowerCase());
   return services.some(
     (service) =>
-      entry.id === service.stores?.claude ||
+      (entry.kind === "shared" && entry.id === service.stores?.claude) ||
       entry.id === service.stores?.codex ||
       entry.id === service.stores?.antigravity ||
       // A plugin the service's page links to as another option is listed there, by its exact id.
       (service.alternatives ?? []).some(
         (alternative) => "claudeStore" in alternative && alternative.claudeStore === entry.id,
       ) ||
-      (coversStore(service, entry.kind) &&
+      (service.id !== "telegram" &&
+        coversStore(service, entry.kind) &&
         (names.includes(service.name.toLowerCase()) ||
           (service.storeName !== undefined && names.includes(service.storeName.toLowerCase())) ||
           names.includes(service.id) ||
@@ -888,6 +893,8 @@ function accountServiceRoutesFromInventory(
           };
     if (provider.driver === "scient") {
       if (appId === undefined) {
+        // Reading Claude's plugin directory does not provide its terminal channels runtime.
+        if (service.stores?.claude === TELEGRAM_CLAUDE_PLUGIN) return [];
         if (service.stores?.claude) return fromStore("claude-store", service.stores.claude);
         // A Codex plugin reaches a Scient Agent that loads Codex's plugins from the same home,
         // installed through that home's Codex, when that agent loads it at all.
@@ -1046,6 +1053,16 @@ export function storeEntryAudience(
   entry: Pick<ProviderStoreEntry, "kind" | "id" | "apps">,
   providers: ReadonlyArray<ServerProvider>,
 ): ExtensionAudience {
+  if (entry.kind === "shared" && entry.id === TELEGRAM_CLAUDE_PLUGIN) {
+    const shared = providerStoreAudience(provider, entry.kind, providers, entry.id);
+    return {
+      layer: "account",
+      connected: providers
+        .filter((agent) => agent.driver === "claudeAgent" && audienceReaches(shared, agent))
+        .map((agent) => ({ instanceId: agent.instanceId, label: providerLabel(agent) })),
+      pending: [],
+    };
+  }
   const service =
     entry.kind === "codex" && entry.apps[0] ? accountServiceForApp(entry.apps[0]) : undefined;
   return service

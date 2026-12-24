@@ -240,6 +240,10 @@ export const ConnectorSummary = Schema.Struct({
   url: TrimmedNonEmptyString,
   source: ConnectorSource,
   auth: ConnectorAuthSummary,
+  /** Extra request headers, by name; values never leave the server. */
+  headers: Schema.optional(
+    Schema.Array(Schema.Struct({ name: TrimmedNonEmptyString, secret: Schema.Boolean })),
+  ),
   status: ConnectorStatus,
   enabled: Schema.Boolean,
   /**
@@ -532,18 +536,32 @@ export const LocalImportSource = Schema.Union([
 ]);
 export type LocalImportSource = typeof LocalImportSource.Type;
 
-/** A local server another app runs. Variable values stay on the server. */
+/** A server another app uses. Variable and header values stay on the server. */
 export const LocalImportableServer = Schema.Struct({
   source: LocalImportSource,
   /** "Claude Desktop", "Claude Code", "Codex", "Cursor", or the folder's name. */
   sourceLabel: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
+  /** Its command, or its address for a hosted server. */
   commandLine: TrimmedNonEmptyString,
-  /** Variables that look like keys; they become Accounts keys when added. */
+  /** Variables and headers that look like keys; they are kept as keys when added. */
   keys: Schema.Array(TrimmedNonEmptyString),
+  /** Environment variables Scient fills in when it is added. */
+  variables: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   installedConnectorId: Schema.optional(ConnectorId),
 });
 export type LocalImportableServer = typeof LocalImportableServer.Type;
+
+/** A request header a hosted server needs besides its sign-in or key, such as an organization. */
+export const ConnectorHeaderInput = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9-]{1,64}$/)),
+  /** Absent when changing a connector's headers: the saved value stays. */
+  value: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(65_536))),
+  /** A key: hidden wherever the service repeats it. */
+  secret: Schema.Boolean,
+});
+export type ConnectorHeaderInput = typeof ConnectorHeaderInput.Type;
+const ConnectorHeadersInput = Schema.Array(ConnectorHeaderInput).check(Schema.isMaxLength(64));
 
 export const ConnectorAddInput = Schema.Struct({
   target: Schema.Union([
@@ -616,6 +634,8 @@ export const ConnectorAddInput = Schema.Struct({
    */
   accountLabel: Schema.optional(ConnectorAccountLabel),
   oauthClient: Schema.optional(ConnectorOAuthClientInput),
+  /** Hosted targets only. An older server ignores them. */
+  headers: Schema.optional(ConnectorHeadersInput),
   /** API-key style servers. */
   credential: Schema.optional(
     Schema.Union([
@@ -681,6 +701,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   credentialRef: Schema.optional(VaultSecretRef),
   /** A key connector: use this typed key from now on, saved in Accounts where it can be. */
   credentialValue: Schema.optional(TrimmedNonEmptyString),
+  /** A hosted connector: all its extra headers from now on. */
+  headers: Schema.optional(ConnectorHeadersInput),
   /** A hosted connector: its new path on the same origin, as a `movedTo` offered it. */
   url: Schema.optional(TrimmedNonEmptyString),
   /**
@@ -752,7 +774,11 @@ export type LocalImportablesResult = typeof LocalImportablesResult.Type;
 export const ConnectorRemoveInput = Schema.Struct({ connectorId: ConnectorId });
 export type ConnectorRemoveInput = typeof ConnectorRemoveInput.Type;
 
-export const ConnectorTestInput = Schema.Struct({ connectorId: ConnectorId });
+export const ConnectorTestInput = Schema.Struct({
+  connectorId: ConnectorId,
+  /** Test it as a chat in this project gets it. */
+  projectId: Schema.optional(ProjectId),
+});
 export type ConnectorTestInput = typeof ConnectorTestInput.Type;
 
 export const ConnectorTestResult = Schema.Struct({

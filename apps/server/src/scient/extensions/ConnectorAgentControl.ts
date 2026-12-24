@@ -473,11 +473,15 @@ const isHostedTarget = (target: ConnectorAddInput["target"]) =>
   target.type === "url" || target.type === "registry" || target.type === "catalog";
 
 /**
- * Adds a Discover or Registry entry by name, a hosted connector by https address, or a `.mcpb`
- * file, as the Extensions page would; it is on for every project unless `scope` is "project".
+ * Adds a Discover or Registry entry by name, a hosted connector by https address, a `.mcpb`
+ * file or a command, as the Extensions page would; it is on for every project unless `scope` is "project".
  */
 export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (input: {
   readonly from: string;
+  /** Runs `from` as a program with these arguments. */
+  readonly args?: ReadonlyArray<string> | undefined;
+  /** A command's variables or an address's request headers; null has the user enter a key. */
+  readonly values?: AskedValues | undefined;
   /** Where a relative bundle path is read from: the chat's folder. */
   readonly workingFolder?: string | undefined;
   /** The chat's project: the add's own test uses only what that project may use. */
@@ -493,7 +497,14 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
 }) {
   const { runtime, discover, observed } = yield* services;
   const from = input.from.trim();
-  const variant = /^https?:\/\//iu.test(from) ? "url" : isPath(from) ? "bundle" : "discover";
+  const variant =
+    input.args !== undefined
+      ? "command"
+      : /^https?:\/\//iu.test(from)
+        ? "url"
+        : isPath(from)
+          ? "bundle"
+          : "discover";
   const scope = input.scope ?? "all";
   const accountLabel = input.accountLabel?.trim() || undefined;
   return yield* observed("connectors.agent.add", { variant })(
@@ -505,8 +516,30 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
           "Open a chat in the project to add a connector just for that project. Nothing was added.",
         );
       const hereProject = input.projectId ?? input.location?.projectId;
+      if (input.values !== undefined && variant !== "command" && variant !== "url")
+        return yield* invalid("values are for a web address, or for a program run with args.");
       let request: ConnectorAddInput;
-      if (variant === "url") request = { target: { type: "url", url: from } };
+      if (variant === "url")
+        request = {
+          target: { type: "url", url: from },
+          ...(input.values === undefined
+            ? {}
+            : yield* askedHeaders(from, input.values, input.asks)),
+        };
+      else if (variant === "command")
+        request = {
+          target: {
+            type: "local-command",
+            command: from,
+            args: input.args ?? [],
+            // A key left empty here is asked for by scient_connector_setup.
+            environment: Object.entries(input.values ?? {}).map(([name, value]) => ({
+              name,
+              value: value ?? "",
+              secret: value === null,
+            })),
+          },
+        };
       else if (variant === "bundle") {
         if (accountLabel !== undefined)
           return yield* invalid("Local bundles do not support account labels.");
@@ -620,6 +653,48 @@ export const addConnector = Effect.fn("ConnectorAgentControl.add")(function* (in
     }),
     (result) => ({ status: result.status, tools: result.tools.length }),
   );
+});
+
+/** Plain values, or null for a key the user enters privately. */
+type AskedValues = Readonly<Record<string, string | null>>;
+
+/** An address's headers as the add takes them, with its key asked in the private card. */
+const askedHeaders = Effect.fn("ConnectorAgentControl.askedHeaders")(function* (
+  url: string,
+  headers: AskedValues,
+  asks: AddAsks | undefined,
+) {
+  const entries = Object.entries(headers);
+  const [asked, ...more] = entries.filter(([, value]) => value === null);
+  const plain = entries.flatMap(([name, value]) =>
+    value === null ? [] : [{ name, value, secret: false }],
+  );
+  const extra = plain.length === 0 ? {} : { headers: plain };
+  if (asked === undefined) return extra;
+  const name = URL.canParse(url) ? new URL(url).host : url;
+  if (more.length > 0 || asks === undefined || !URL.canParse(url))
+    return yield* invalid(
+      `${name} was not added: Scient can ask for one key here. The user adds it with Add → Add from a file, folder or link in Settings → Extensions, where Advanced takes more headers.`,
+    );
+  const [header] = asked;
+  const bearer = header.toLowerCase() === "authorization";
+  const key = yield* asks.key({
+    name,
+    reason: `${name} needs it to connect.`,
+    site: new URL(url).origin,
+    ...(bearer ? {} : { header }),
+  });
+  if ("problem" in key) return yield* invalid(`${name} was not added: ${key.problem}`);
+  return {
+    ...extra,
+    credential: {
+      type: "bound" as const,
+      secretRef: key.secretRef,
+      ...(bearer
+        ? { strategy: "bearer" as const }
+        : { strategy: "header" as const, headerName: header }),
+    },
+  };
 });
 
 /** A key the user entered that the service turned down, and how the agent has it replaced. */

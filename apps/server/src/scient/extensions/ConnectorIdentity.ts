@@ -45,6 +45,8 @@ export const settingsServerIdentity = (server: ResolvedMcpServer): string | unde
 
 /** OAuth connectors each hold their own sign-in; local connectors have no URL. */
 export const connectorRecordIdentity = (record: ConnectorRecord): string | undefined => {
+  // Extra headers can name another account at the same address.
+  if (record.headers !== undefined) return undefined;
   const auth = record.auth;
   switch (auth.type) {
     case "none":
