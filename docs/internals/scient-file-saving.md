@@ -91,8 +91,10 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
   choice, but there typing on leaves it open. This is not remembered across a restart: a
   waiting draft reopened from its recovery copy is asked about again, but typing on then
   counts as keeping it, like any restored draft. The draft, LaTeX and bibliography included,
-  stays in the recovery copy until it is saved or the file is chosen. This restored-draft
-  choice is distinct from the format-specific recovery and pending-input states below.
+  stays in the recovery copy until it is saved or the file is chosen.
+  Keeping it counts for the version shown (`keptOver`): any other version found before the
+  draft is saved is asked about again. This restored-draft choice is distinct from the
+  format-specific recovery and pending-input states below.
 
 Before a document-session write reaches the server, the registry commits the
 exact publication intent to its recovery journal. This applies to Markdown,
@@ -105,9 +107,8 @@ and each retry looks again until the copy is gone or holds nothing. What the fir
 saved meanwhile may be newer, so text that waited saves by itself only if it merges;
 otherwise it takes the copy, LaTeX and bibliography drafts included, and the person chooses.
 Until they do, the other window's saves wait in turn. Text counts as having waited until a
-save of it lands, nothing is left to save or the person chooses (`waited`). A window that
-opens another's unsaved text from the copy leaves the copy as it is. Once the other
-window writes there again, that text is the other's to save: this window follows the
+save of it lands or nothing is left to save (`waited`). A window that opens another's unsaved text from the copy leaves the copy as it is.
+Once the other window writes there again, that text is the other's to save: this window follows the
 file and keeps only what was typed in it (`yieldToOtherEditor`). If the other window
 is gone, its text is saved from here as before. LaTeX Visual also
 has a separate recovery workflow that pauses editing while an offer that could

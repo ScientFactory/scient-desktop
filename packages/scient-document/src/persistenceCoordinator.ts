@@ -347,11 +347,13 @@ export class DocumentPersistenceCoordinator<
    */
   private restored: { readonly source: string; readonly lost: boolean } | null = null;
   /**
-   * Another editor held the recovery copy while this text was unsaved. What that editor saved may
-   * be newer, so a conflict asks the person. Ends when a save from here lands, nothing is left to
-   * save, or the person says which text to keep.
+   * Another editor held the recovery copy while this text was unsaved, or the person was asked
+   * about it and kept it. What is on disk may be newer, so a conflict asks the person. Ends when a
+   * save from here lands or nothing is left to save.
    */
   private waited = false;
+  /** The version on disk the person last chose to keep their draft over. */
+  private keptOver: string | null = null;
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
   /**
@@ -959,7 +961,11 @@ export class DocumentPersistenceCoordinator<
     if (!this.snapshot.restoredDraft) return Promise.resolve(false);
     if (choice === "keep") {
       this.restored = null;
-      this.waited = false;
+      // The choice is about the version shown; any other is asked about again.
+      this.waited = true;
+      this.keptOver = this.snapshot.conflict?.externalRevision ?? null;
+      if (this.keepLocalRetry !== null) clearTimeout(this.keepLocalRetry);
+      this.keepLocalRetry = null;
       this.update({ restoredDraft: false });
       return this.flushNow();
     }
@@ -982,7 +988,7 @@ export class DocumentPersistenceCoordinator<
       return;
     // A save replayed from an earlier session is no one's action now either.
     if (
-      this.waited ||
+      (this.waited && conflict.externalRevision !== this.keptOver) ||
       (this.restored?.source === this.snapshot.draftSource &&
         this.mayHaveLanded === this.options.initialPublication)
     ) {
