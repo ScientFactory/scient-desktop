@@ -5,6 +5,7 @@ import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { closeHistory } from "prosemirror-history";
 import type { MessageResolver } from "~/i18n/messages";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { MathInputController } from "~/scient/math/input/controller";
 import { MathInputTools } from "~/scient/math/input/MathInputTools";
 import { isPlausibleScientSingleDollarTex } from "~/scient/math/scientSingleDollarMath";
@@ -19,7 +20,6 @@ import {
 } from "~/scient/math/ScientMath";
 
 import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRoots";
-import { rebaseFieldText, replaceFieldText } from "../prosemirror/nestedFieldCarets";
 import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import {
   nestedFieldContaining,
@@ -29,6 +29,7 @@ import {
   textareaSelection,
   type ScientNestedFieldSelection,
 } from "./nestedField";
+import { ScientNestedTextField } from "./nestedTextField";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import {
   runScientMarkdownHistory,
@@ -45,7 +46,8 @@ import {
 class ScientMathNodeView implements NodeView {
   readonly dom: HTMLElement;
   private readonly renderHost: HTMLSpanElement;
-  private readonly sourceEditor: HTMLInputElement | HTMLTextAreaElement;
+  private readonly sourceEditor: HTMLTextAreaElement;
+  private readonly sourceText: ScientNestedTextField;
   private readonly retainedNotice: HTMLSpanElement;
   /** The typeset preview; built only near the visible area (see `LazyViewport`). */
   private reactRoot: EditorWidgetRoot | null = null;
@@ -62,10 +64,6 @@ class ScientMathNodeView implements NodeView {
   private lastValidTex: string | null = null;
   private renderedTex: string | undefined;
   private validationTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The TeX (as the field shows it) the field's text was last taken from or written to. */
-  private fieldBase: string | null = null;
-  /** An input method is composing in the field; its text is not the field's to replace. */
-  private composing = false;
   /** An undo or redo runs from the field: a caret at a change goes after its new text. */
   private replaying = false;
 
@@ -98,14 +96,13 @@ class ScientMathNodeView implements NodeView {
     this.sourceEditor.dir = "ltr";
     this.sourceEditor.dataset.scientMarkdownAtomEditor = "true";
     this.sourceEditor.hidden = true;
-    if (this.sourceEditor instanceof HTMLTextAreaElement) this.sourceEditor.rows = 1;
+    this.sourceEditor.rows = 1;
     this.sourceEditor.setAttribute(
       "aria-label",
       display ? m(msg("Display math source")) : m(msg("Inline math source")),
     );
-    this.sourceEditor.addEventListener("input", this.handleInput);
-    this.sourceEditor.addEventListener("compositionstart", this.handleCompositionStart);
-    this.sourceEditor.addEventListener("compositionend", this.handleInput);
+    this.sourceText = new ScientNestedTextField(this.sourceEditor, this.writeEdit);
+    this.sourceText.show(fieldText(String(node.attrs.tex)));
     this.sourceEditor.addEventListener("keydown", this.handleKeyDown);
     this.dom.append(this.sourceEditor);
     this.toolsHost = document.createElement("span");
@@ -138,8 +135,7 @@ class ScientMathNodeView implements NodeView {
         const next =
           expected.source.slice(0, edit.from) + edit.insert + expected.source.slice(edit.to);
         if (next !== expected.source) this.writeTex(position, next, true);
-        this.sourceEditor.value = next;
-        this.fieldBase = next;
+        this.sourceText.show(next);
         this.sourceEditor.setSelectionRange(edit.selection.from, edit.selection.to);
         return true;
       },
@@ -257,7 +253,7 @@ class ScientMathNodeView implements NodeView {
   stopEvent(event: Event): boolean {
     return (
       event.target === this.sourceEditor ||
-      (event.target instanceof Node && this.toolsHost.contains(event.target))
+      (isElementOfAnyWindow(event.target) && this.toolsHost.contains(event.target))
     );
   }
 
@@ -274,35 +270,21 @@ class ScientMathNodeView implements NodeView {
     this.validationVersion += 1;
     clearTimeout(this.validationTimer);
     this.renderHost.removeEventListener("click", this.handleRenderClick);
-    this.sourceEditor.removeEventListener("input", this.handleInput);
-    this.sourceEditor.removeEventListener("compositionstart", this.handleCompositionStart);
-    this.sourceEditor.removeEventListener("compositionend", this.handleInput);
+    this.sourceText.destroy();
     this.sourceEditor.removeEventListener("keydown", this.handleKeyDown);
     this.reactRoot?.unmount();
     this.reactRoot = null;
   }
 
-  private readonly handleCompositionStart = () => {
-    this.composing = true;
-  };
-
-  private readonly handleInput = (event: Event) => {
-    if (event.type === "compositionend") this.composing = false;
+  private readonly writeEdit = () => {
     if (!this.view.editable) return;
-    if (event instanceof InputEvent && event.isComposing) return;
     const position = this.getPos();
     if (position === undefined) return;
     const currentNode = this.view.state.doc.nodeAt(position);
     if (!currentNode || currentNode.type !== this.node.type) return;
     const current = fieldText(String(currentNode.attrs.tex));
-    if (this.fieldBase !== null) rebaseFieldText(this.sourceEditor, this.fieldBase, current);
-    const { value } = this.sourceEditor;
-    if (value === current) {
-      this.fieldBase = current;
-      return;
-    }
-    this.fieldBase = value;
-    this.writeTex(position, value, false);
+    const value = this.sourceText.takeEdit(current);
+    if (value !== current) this.writeTex(position, value, false);
   };
 
   /** Writes the field's text; CRLF TeX keeps its line ends, so it reads back as entered. */
@@ -327,8 +309,8 @@ class ScientMathNodeView implements NodeView {
     this.view.dispatch(separateHistory ? closeHistory(tr) : tr);
   }
 
-  private readonly handleRenderClick = (event: Event) => {
-    if (!(event instanceof MouseEvent) || event.button !== 0 || !this.view.editable) return;
+  private readonly handleRenderClick = (event: MouseEvent) => {
+    if (event.button !== 0 || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
     const selection = this.view.state.selection;
@@ -345,8 +327,7 @@ class ScientMathNodeView implements NodeView {
     this.sourceEditor.setSelectionRange(caret, caret);
   };
 
-  private readonly handleKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
     if (event.isComposing || event.defaultPrevented || !this.view.editable) return;
     const isUndo = matchesScientMarkdownShortcut(event, "undo");
     const isRedo = matchesScientMarkdownShortcut(event, "redo");
@@ -434,36 +415,18 @@ class ScientMathNodeView implements NodeView {
     if (focused && !view.dom.contains(doc.activeElement)) view.focus();
   }
 
-  /**
-   * The field shows the node's TeX. A focused field keeps its caret through the change; one an
-   * input method is composing in is left alone (its edit is merged when composition ends).
-   */
-  private syncField(replaying = this.replaying): void {
-    const next = fieldText(String(this.node.attrs.tex));
-    if (this.sourceEditor.value === next) {
-      if (!this.composing) this.fieldBase = next;
-      return;
-    }
+  /** The field shows the node's TeX; a writer in it keeps their caret through the change. */
+  private syncField(): void {
     const field = this.sourceEditor;
-    const focused = field.ownerDocument.activeElement === field;
-    if (this.composing && focused) return;
     const previous = field.value;
     const caret = textareaSelection(field);
-    replaceFieldText(field, next);
-    if (replaying && focused) selectTextareaRange(field, replayedSelection(previous, next, caret));
-    this.fieldBase = next;
+    this.sourceText.show(fieldText(String(this.node.attrs.tex)));
+    if (this.replaying && field.value !== previous && field.ownerDocument.activeElement === field)
+      selectTextareaRange(field, replayedSelection(previous, field.value, caret));
   }
 
   private render(): void {
     const tex = String(this.node.attrs.tex);
-    // Rewriting an unchanged value would move a caret placed while the field is not focused.
-    if (
-      this.sourceEditor !== this.sourceEditor.ownerDocument.activeElement &&
-      this.sourceEditor.value !== fieldText(tex)
-    ) {
-      this.sourceEditor.value = fieldText(tex);
-      this.fieldBase = fieldText(tex);
-    }
     if (!this.reactRoot) {
       if (this.renderHost.textContent !== `$$${tex}$$`) {
         this.dom.setAttribute("data-scient-markdown-math-validity", "pending");
@@ -510,9 +473,7 @@ class ScientMathNodeView implements NodeView {
     }
     this.sourceEditor.hidden = false;
     this.toolsHost.hidden = false;
-    const tex = fieldText(String(this.node.attrs.tex));
-    if (this.sourceEditor.value !== tex) this.sourceEditor.value = tex;
-    this.fieldBase = tex;
+    this.sourceText.show(fieldText(String(this.node.attrs.tex)));
   }
 
   private settleInvalid(version: number, tex: string): void {

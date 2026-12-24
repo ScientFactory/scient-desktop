@@ -1,7 +1,6 @@
 import { msg, useGT, useMessages } from "gt-react";
 import { Table as TableIcon } from "lucide-react";
 import type { EditorState } from "prosemirror-state";
-import { useSyncExternalStore } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -10,8 +9,9 @@ import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
 import { countSelectedWords, tableCaretPosition } from "../../writing/caretStatus";
 import { DockDivider, DockMenu } from "../../writing/dockChrome";
 import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
-import { TableActions, TableMenuItems } from "./ScientMarkdownControls";
+import { TableActions, TableMenuItems } from "./MarkdownTableActions";
 import { countDocumentWords } from "./markdownWordCount";
+import { useEditorSnapshot } from "./useEditorSnapshot";
 
 /** Where the caret is, in the words the bar uses for the same things. */
 function markdownCaretPosition(
@@ -49,11 +49,7 @@ export function ScientMarkdownFooter({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const snapshot = useSyncExternalStore(
-    controller.subscribe,
-    controller.getSnapshot,
-    controller.getSnapshot,
-  );
+  const snapshot = useEditorSnapshot(controller);
   const state = controller.view?.state ?? null;
   const document = state?.doc ?? null;
   // Kept per block: moving the caret or typing does not read the whole document again.

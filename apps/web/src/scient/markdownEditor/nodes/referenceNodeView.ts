@@ -15,7 +15,7 @@ import {
   handleInlineAtomEditorKeyDown,
   leaveAtomEditor,
 } from "../prosemirror/safeSelection";
-import { rebaseFieldText, replaceFieldText } from "../prosemirror/nestedFieldCarets";
+import { ScientNestedTextField } from "./nestedTextField";
 
 export interface ScientMarkdownFootnoteNodeViewRegistration {
   readonly element: HTMLElement;
@@ -62,12 +62,9 @@ class ScientReferenceNodeView implements NodeView {
   private readonly label = document.createElement("span");
   private readonly marker: HTMLButtonElement | null;
   private readonly sourceEditor: HTMLInputElement | HTMLTextAreaElement | null;
+  private readonly sourceText: ScientNestedTextField | null;
   private readonly unregisterFootnote: (() => void) | null;
   private node: ProseMirrorNode;
-  /** The node's text the field's text was last taken from or written to. */
-  private fieldBase = "";
-  /** An input method is composing in the field; its text is not the field's to replace. */
-  private composing = false;
   private presentation: () => ScientMarkdownFootnotePresentation = () => new Map();
 
   constructor(
@@ -97,6 +94,7 @@ class ScientReferenceNodeView implements NodeView {
       this.marker.addEventListener("click", this.handleMarkerClick);
       this.dom.append(this.marker);
       this.sourceEditor = null;
+      this.sourceText = null;
     } else {
       this.marker = null;
       this.label.className = "scient-markdown-reference-label";
@@ -121,11 +119,10 @@ class ScientReferenceNodeView implements NodeView {
         "aria-label",
         definition ? messages()(msg("Footnote text")) : messages()(msg("Citation source")),
       );
-      this.sourceEditor.addEventListener("mousedown", this.handleEditorMouseDown);
-      this.sourceEditor.addEventListener("input", this.handleInput);
-      this.sourceEditor.addEventListener("compositionstart", this.handleCompositionStart);
-      this.sourceEditor.addEventListener("compositionend", this.handleInput);
-      this.sourceEditor.addEventListener("keydown", this.handleKeyDown);
+      const field: HTMLElement = this.sourceEditor;
+      field.addEventListener("mousedown", this.handleEditorMouseDown);
+      this.sourceText = new ScientNestedTextField(this.sourceEditor, this.writeEdit);
+      field.addEventListener("keydown", this.handleKeyDown);
       this.dom.append(this.sourceEditor);
     }
 
@@ -171,11 +168,10 @@ class ScientReferenceNodeView implements NodeView {
   destroy(): void {
     this.marker?.removeEventListener("mousedown", this.handleMarkerMouseDown);
     this.marker?.removeEventListener("click", this.handleMarkerClick);
-    this.sourceEditor?.removeEventListener("mousedown", this.handleEditorMouseDown);
-    this.sourceEditor?.removeEventListener("input", this.handleInput);
-    this.sourceEditor?.removeEventListener("compositionstart", this.handleCompositionStart);
-    this.sourceEditor?.removeEventListener("compositionend", this.handleInput);
-    this.sourceEditor?.removeEventListener("keydown", this.handleKeyDown);
+    const field: HTMLElement | null = this.sourceEditor;
+    field?.removeEventListener("mousedown", this.handleEditorMouseDown);
+    this.sourceText?.destroy();
+    field?.removeEventListener("keydown", this.handleKeyDown);
     this.unregisterFootnote?.();
   }
 
@@ -199,8 +195,8 @@ class ScientReferenceNodeView implements NodeView {
     this.navigateToDefinition(entry.definitionPosition);
   };
 
-  private readonly handleEditorMouseDown = (event: Event) => {
-    if (!(event instanceof MouseEvent) || event.button !== 0 || !this.view.editable) return;
+  private readonly handleEditorMouseDown = (event: MouseEvent) => {
+    if (event.button !== 0 || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
     // As with links, Command or Control-click follows a citation while writing.
@@ -223,27 +219,14 @@ class ScientReferenceNodeView implements NodeView {
     this.sourceEditor?.focus({ preventScroll: true });
   };
 
-  private readonly handleCompositionStart = () => {
-    this.composing = true;
-  };
-
-  private readonly handleInput = (event: Event) => {
-    if (event.type === "compositionend") this.composing = false;
-    if (
-      !this.sourceEditor ||
-      !this.view.editable ||
-      (event instanceof InputEvent && event.isComposing)
-    ) {
-      return;
-    }
+  private readonly writeEdit = () => {
+    if (!this.sourceText || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
     const currentNode = this.view.state.doc.nodeAt(position);
     if (!currentNode || currentNode.type !== this.node.type) return;
     const current = sourceValue(currentNode);
-    rebaseFieldText(this.sourceEditor, this.fieldBase, current);
-    const value = this.sourceEditor.value;
-    this.fieldBase = value;
+    const value = this.sourceText.takeEdit(current);
     this.fitCitationField(value);
     if (value === current) return;
     const attrs =
@@ -256,8 +239,8 @@ class ScientReferenceNodeView implements NodeView {
     this.view.dispatch(this.view.state.tr.setNodeMarkup(position, undefined, attrs));
   };
 
-  private readonly handleKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
+    if (event.isComposing) return;
     if (this.node.type.name === "citation" && this.sourceEditor instanceof HTMLInputElement) {
       const surroundingDirection = computedTextDirection(this.dom, "ltr");
       if (
@@ -289,17 +272,10 @@ class ScientReferenceNodeView implements NodeView {
     }
   }
 
-  /**
-   * The field shows the node's text, also while the writer is in it: the next key would write a
-   * stale text back. One an input method is composing in is left alone until composition ends.
-   */
   private syncField(): void {
-    const field = this.sourceEditor;
-    if (!field || (this.composing && field === field.ownerDocument.activeElement)) return;
-    const next = sourceValue(this.node);
-    replaceFieldText(field, next);
-    this.fieldBase = next;
-    this.fitCitationField(next);
+    if (!this.sourceText || !this.sourceEditor) return;
+    this.sourceText.show(sourceValue(this.node));
+    this.fitCitationField(this.sourceEditor.value);
   }
 
   private render(): void {

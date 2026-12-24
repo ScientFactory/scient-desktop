@@ -12,7 +12,7 @@ import { msg, T, useGT, useMessages, plural, part, select } from "gt-react";
 import { Table as TableIcon } from "lucide-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { MenuSub, MenuSubPopup, MenuSubTrigger } from "~/components/ui/menu";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { DockCommandItem as MenuItem } from "./dockChrome";
 import {
   DEFAULT_SCIENT_MARKDOWN_TABLE_DIMENSIONS,
@@ -317,8 +317,8 @@ export function DocumentGridSizeMenu({
 
     const continueFromPointer = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Node && pickerElement.contains(target)) {
-        if (target instanceof Element && target.closest("[data-scient-table-size-cell]") !== null) {
+      if (isElementOfAnyWindow(target) && pickerElement.contains(target)) {
+        if (target.closest("[data-scient-table-size-cell]") !== null) {
           pointerContinuationEnabledRef.current = true;
           return;
         }

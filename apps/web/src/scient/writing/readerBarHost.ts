@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, type ReactNode, type RefObject } from "react";
 
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+
 import { attachShortcutHost } from "../keyboard/host";
 
 /**
@@ -47,7 +49,7 @@ export function useHostedReaderShortcuts(execute: RefObject<(command: string) =>
             execute: (command) => execute.current(command),
             accepts: (event, command) =>
               command === "pdf.find" ||
-              !(event.target instanceof Element && event.target.closest("input,textarea")),
+              !(isElementOfAnyWindow(event.target) && event.target.closest("input,textarea")),
           })
         : undefined,
     [slot, execute],

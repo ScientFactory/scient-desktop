@@ -997,6 +997,26 @@ describe("keyboard popups with the formatting row hidden", () => {
   });
 });
 
+it("shows a format as on in the menu that stays open after a click", async () => {
+  await using resources = new AsyncDisposableStack();
+  const { view, controller } = await mountDocumentPane(
+    resources,
+    { width: 900, height: 400 },
+    "Some words",
+    { expanded: true },
+  );
+  await act(() =>
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 5))),
+  );
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Formatting" }).click();
+  const bold = page.getByRole("menuitemcheckbox", { name: "Bold" });
+  await expect.element(bold).toHaveAttribute("aria-checked", "false");
+  await bold.click();
+  await expect.element(bold).toHaveAttribute("aria-checked", "true");
+  expect(controller.getSnapshot().activeMarks).toContain("strong");
+});
+
 describe("selection toolbar host", () => {
   // Adding or removing a child of the body restyled every block of a long document on the
   // keystroke that hid the toolbar. It shows and hides inside one host kept while it is mounted.
