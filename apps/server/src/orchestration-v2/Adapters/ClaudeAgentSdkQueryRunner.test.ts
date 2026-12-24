@@ -645,12 +645,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         ),
       );
       const command = "/bin/sh";
+      // SCIENT-FORK: macOS ps -E hides the inherited CLI marker on /bin/sleep.
       const args = [
         "-c",
         `read -r line
-        perl -e 'setpgrp(0,0); exec @ARGV' sh -c 'sleep 600 > alive & echo $! > pid'
+        perl -e 'setpgrp(0,0); exec @ARGV' sh -c '"$1" -e "setTimeout(() => {}, 600000)" > alive & echo $! > pid' sh "$1"
         echo '{"id":1,"result":{"capabilities":{}}}'
         cat >/dev/null`,
+        "sh",
+        process.execPath,
       ];
       const session = yield* runner.open({
         threadId,
