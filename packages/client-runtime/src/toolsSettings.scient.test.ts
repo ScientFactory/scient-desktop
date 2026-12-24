@@ -1,4 +1,5 @@
-import { McpServerName, type McpGatewayServer, type McpServerConfig } from "@t3tools/contracts";
+import { McpServerName, type McpServerConfig } from "@t3tools/contracts/agentTools";
+import type { McpGatewayServer } from "@t3tools/contracts/provider";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mcpServerNote } from "./toolsSettings.ts";

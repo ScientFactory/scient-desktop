@@ -7,7 +7,7 @@ import {
   type McpServerTransport,
 } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
-import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { McpGatewayServer, McpGatewaySignOutInput } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpStartupFailure, ServerProvider } from "@t3tools/contracts/server";
@@ -436,8 +436,8 @@ export function isAgentMcpServerInT3(
 }
 
 /** Whether the user picks which command servers start with every session. Without the gateway all do. */
-export const canSetMcpStartup = (policy: ManagedPolicySummary | undefined) =>
-  policy?.limits?.mcpGateway !== false && !isManagedSettingPath(policy, "eagerMcpServers");
+// SCIENT-FORK: Scient doesn't run T3's gateway, so there is no choice to offer.
+export const canSetMcpStartup = (_policy: ManagedPolicySummary | undefined) => false;
 
 function sortAgentMcpServers(
   servers: ReadonlyArray<AgentMcpServer>,
