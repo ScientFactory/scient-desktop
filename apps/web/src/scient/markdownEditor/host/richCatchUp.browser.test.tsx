@@ -9,68 +9,12 @@ import { page, userEvent } from "vitest/browser";
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 
 import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurface";
-import {
-  MarkdownLedgerCancelledError,
-  MarkdownLedgerRefusedError,
-  sharedMarkdownLedgerParser,
-  type MarkdownLedgerParser,
-} from "../parsing/markdownLedgerWorker";
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
+import { heldParses, longDocument, type HeldParses } from "./heldParses.testkit";
 import { MarkdownPairedViews } from "./MarkdownPairedViews";
 import type { MarkdownViewSwitch } from "./markdownViewSwitch";
-
-/**
- * The worker's whole parses, held until the test lets them finish; each still runs in the real
- * shared worker once let go.
- */
-function heldParses() {
-  const state = { held: false, refuse: false, waiting: [] as Array<() => void> };
-  const parser: MarkdownLedgerParser = {
-    usesWorker: true,
-    // The shared parser it hands parses to outlives the test.
-    dispose: () => {},
-    parse: (source, signal) =>
-      new Promise((resolve, reject) => {
-        const cancelled = () => reject(new MarkdownLedgerCancelledError());
-        if (signal?.aborted) return cancelled();
-        signal?.addEventListener("abort", cancelled, { once: true });
-        const finish = () => {
-          if (signal?.aborted) return;
-          if (state.refuse) reject(new MarkdownLedgerRefusedError("refused"));
-          else resolve(sharedMarkdownLedgerParser().parse(source, signal));
-        };
-        if (state.held) state.waiting.push(finish);
-        else finish();
-      }),
-  };
-  return {
-    parser,
-    state,
-    hold: () => {
-      state.held = true;
-    },
-    /** Lets every held parse finish, and later ones run at once. */
-    release: () => {
-      state.held = false;
-      const waiting = state.waiting;
-      state.waiting = [];
-      for (const finish of waiting) finish();
-    },
-  };
-}
-
-type HeldParses = ReturnType<typeof heldParses>;
-
-/** Long enough that Rendered parses it in the worker: a heading and 300 paragraphs. */
-function longDocument(title: string, word = "Paragraph"): string {
-  const paragraphs = Array.from(
-    { length: 300 },
-    (_, i) => `${word} ${i} carries enough words to make the document long quickly.`,
-  );
-  return `# ${title}\n\n${paragraphs.join("\n\n")}\n`;
-}
 
 async function renderRendered(
   name: string,
