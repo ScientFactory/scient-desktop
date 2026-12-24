@@ -9,6 +9,7 @@ import {
   type SheetCommand,
   type SheetNote,
   type SheetResult,
+  standing,
   unsavedAfter,
 } from "@scientfactory/scient-sheets";
 import * as Schema from "effect/Schema";
@@ -246,9 +247,13 @@ export class SheetDocument {
       };
       const told = outside.cells.length > 0 || outside.titles.length > 0;
       this.undecided = undefined;
+      this.outdated = true;
       this.commands = [...carried.commands];
       const lasting = told && this.commands.length > 0;
-      this.draft = { ...this.draft, outside: lasting ? outside : undefined };
+      this.draft = {
+        ...this.draft,
+        outside: lasting ? { ...outside, edits: this.commands.length } : undefined,
+      };
       if (this.commands.length > 0) await this.keepAll();
       else await this.queue(() => sheetDrafts.remove(this.key, this.owner));
       this.update({
@@ -302,9 +307,14 @@ export class SheetDocument {
     return { ...now, also: message };
   }
 
+  /** What else changed in the file, while an edit brought there is in force. One undone for good tells nothing. */
   private get told(): SheetMessage | undefined {
     const { outside } = this.draft;
-    return outside && this.unsaved ? { kind: "clashes", ...outside } : undefined;
+    if (!outside) return undefined;
+    const { cells, titles, edits } = outside;
+    const brought = new Set(this.commands.slice(0, edits));
+    const inForce = standing(this.commands).some((command) => brought.has(command));
+    return inForce ? { kind: "clashes", cells, titles } : undefined;
   }
 
   private async load() {
@@ -316,6 +326,7 @@ export class SheetDocument {
     this.base = this.original;
     this.commands = [];
     this.kept = false;
+    this.outdated = false;
     this.attempt = undefined;
     this.undecided = undefined;
     if (this.state.changed) this.update({ changed: false });
@@ -533,7 +544,7 @@ export class SheetDocument {
 
   private keep(command: SheetCommand) {
     const index = this.commands.push(command) - 1;
-    if (this.kept) this.queue(() => sheetDrafts.append(this.key, this.owner, index, command));
+    if (this.kept) this.add(() => sheetDrafts.append(this.key, this.owner, index, command));
     else void this.keepAll();
   }
 
@@ -541,7 +552,16 @@ export class SheetDocument {
     this.kept = true;
     const { base, draft: state } = this;
     const commands = [...this.commands];
-    return this.queue(() => sheetDrafts.begin(this.key, this.owner, { base, state, commands }));
+    return this.queue(async () => {
+      const kept = await sheetDrafts.begin(this.key, this.owner, { base, state, commands });
+      if (kept) this.outdated = false;
+      return kept;
+    });
+  }
+
+  /** Adds to what this session stored. If that did not work out, the store holds another draft, to be left alone. */
+  private add(write: () => Promise<boolean>): Promise<void> {
+    return this.queue(() => (this.kept ? write() : Promise.resolve(false)));
   }
 
   private queue(write: () => Promise<boolean>): Promise<void> {
@@ -557,10 +577,26 @@ export class SheetDocument {
     return this.keeping;
   }
 
+  /** Whether the store still holds the draft that these edits were brought from, because they did not fit. */
+  private outdated = false;
+  /** Leaves in the store what the file does not have. Only for once a save is confirmed. */
+  private async tidy(): Promise<void> {
+    if (!this.kept && this.unsaved) await this.keepAll();
+    // What this session stored itself may hold more than the file does.
+    if (this.kept || (this.unsaved && !this.outdated)) return;
+    this.keeping = this.keeping
+      .then(() => sheetDrafts.remove(this.key, this.owner))
+      .then(
+        () => void (this.outdated = false),
+        () => undefined,
+      );
+    await this.keeping;
+  }
+
   private setDraft(state: DraftState): Promise<void> {
     this.draft = state;
     return this.kept
-      ? this.queue(() => sheetDrafts.update(this.key, this.owner, state))
+      ? this.add(() => sheetDrafts.update(this.key, this.owner, state))
       : Promise.resolve();
   }
 
@@ -600,6 +636,8 @@ export class SheetDocument {
     const { bytes, revision, mutationId, count } = attempt;
     const earlier = this.draft.sent;
     await this.setDraft({ ...this.draft, sent: { revision, count } });
+    // Edits that could not be stored may fit by now. Then a lost answer does no harm.
+    if (!this.kept) await this.keepAll();
     try {
       const saved = await this.store({
         ...this.file,
@@ -655,15 +693,13 @@ export class SheetDocument {
       changed: undefined,
       outside: undefined,
     });
+    await this.tidy();
     const { message } = this.state;
+    const unkept = message?.kind === "unkept" && this.unsaved;
+    const over = message?.kind === "clashes" || message?.kind === "unkept";
     this.update({
       changed: false,
-      message:
-        message?.kind === "clashes"
-          ? undefined
-          : message?.kind === "unkept"
-            ? { kind: "unkept" }
-            : message,
+      message: unkept ? { kind: "unkept" } : over ? undefined : message,
     });
   }
 
@@ -697,7 +733,7 @@ export class SheetDocument {
       if (this.kept && !this.unsaved && !this.attempt) {
         this.kept = false;
         void this.queue(() => sheetDrafts.remove(this.key, this.owner));
-      }
+      } else if (!this.kept && this.draft.saved > 0) await this.tidy();
       await this.keeping;
     }
     release?.();

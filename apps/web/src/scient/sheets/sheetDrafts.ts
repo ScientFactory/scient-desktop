@@ -14,7 +14,12 @@ export interface DraftState {
   /** The file was found changed. That holds until someone decides, even if it is back as it was. */
   readonly changed?: boolean | undefined;
   /** What else had changed in the file these edits were brought to. Told until they are saved, or it is dismissed. */
-  readonly outside?: OutsideChanges | undefined;
+  readonly outside?:
+    | (OutsideChanges & {
+        /** How many of the commands brought them there. */
+        readonly edits: number;
+      })
+    | undefined;
 }
 
 export interface OutsideChanges {

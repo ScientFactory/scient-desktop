@@ -1123,6 +1123,226 @@ describe("keeping edits when the file changed", () => {
     await again.close();
   });
 
+  it.each([false, true])(
+    "names them only while the kept edits can still be there, storage failing: %s",
+    async (fails) => {
+      const told = { kind: "clashes", cells: ["Data!C3"], titles: ["Data!A1"] };
+      disk = new Uint8Array(book());
+      await leave([enter("C3", "99")], book({ A1: "Mass (g)", C3: 77 }));
+      const failing = fails ? full() : undefined;
+      const document = await open("keep");
+      failing?.mockRestore();
+      document.dismiss(fails ? "message" : "notes");
+      await run(document, undo);
+      expect(document.snapshot().message).toBeUndefined();
+      await run(document, { kind: "redo" });
+      expect(document.snapshot().message).toMatchObject(told);
+      await run(document, undo, enter("B14", "8"));
+      expect(document.snapshot()).toMatchObject({ dirty: true, message: undefined });
+      await document.close();
+      const again = await open();
+      expect(again.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
+      await again.save();
+      await again.close();
+      expect(cell("C3")).toContain("<v>77</v>");
+      expect(cell("B14")).toContain("<v>8</v>");
+    },
+  );
+
+  describe("when they could not be stored, but were saved", () => {
+    const outside = { A1: "Mass (g)", C3: 77 };
+    const unstored = async (save?: typeof saveOfficeFile) => {
+      disk = new Uint8Array(book());
+      await leave([enter("C3", "99")], book(outside));
+      const failing = vi
+        .spyOn(sheetDrafts, "begin")
+        .mockRejectedValue(new DOMException("full", "QuotaExceededError"));
+      return { document: await open("keep", save), failing };
+    };
+    /** The file changes again after the save. None of what was saved may be offered once more. */
+    const settled = async () => {
+      expect(cell("C3")).toContain("<v>99</v>");
+      disk = new Uint8Array(book({ ...outside, C3: 84 }));
+      const later = await open();
+      expect(later.waits).toBe(false);
+      expect(later.snapshot()).toMatchObject({ dirty: false, changed: false });
+      await later.close();
+    };
+
+    it("does not offer them again, whether or not storing works by then", async () => {
+      for (const works of [true, false]) {
+        name++;
+        const { document, failing } = await unstored();
+        if (works) failing.mockRestore();
+        await document.save();
+        expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+        await document.close();
+        failing.mockRestore();
+        await settled();
+      }
+    });
+
+    it("tries again on closing when the old draft could not be removed", async () => {
+      const { document, failing } = await unstored();
+      const removing = vi.spyOn(sheetDrafts, "remove").mockRejectedValueOnce(new Error("busy"));
+      await document.save();
+      expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+      await document.close();
+      removing.mockRestore();
+      failing.mockRestore();
+      await settled();
+    });
+
+    it("keeps the earlier draft as long as no save is confirmed", async () => {
+      const { document, failing } = await unstored(() => Promise.reject(new TypeError("offline")));
+      const removing = vi.spyOn(sheetDrafts, "remove");
+      await document.save();
+      expect(document.snapshot().message?.kind).toBe("unconfirmed");
+      await document.close();
+      expect(removing).not.toHaveBeenCalled();
+      removing.mockRestore();
+      failing.mockRestore();
+      expect(cell("C3")).toContain("<v>77</v>");
+      const again = await open();
+      expect(again.waits).toBe(true);
+      await again.close();
+      await keep();
+      expect(cell("C3")).toContain("<v>99</v>");
+    });
+
+    it("knows a save whose answer was lost, once it could be stored before sending", async () => {
+      const { document, failing } = await unstored(async (input) => {
+        await store(input);
+        throw new TypeError("connection lost");
+      });
+      failing.mockRestore();
+      await document.save();
+      expect(document.snapshot().message?.kind).toBe("unconfirmed");
+      await document.close();
+      const again = await open();
+      expect(again.waits).toBe(false);
+      expect(again.snapshot()).toMatchObject({ dirty: false, changed: false });
+      await again.close();
+      await settled();
+    });
+
+    it("sends the same save again after a lost answer, and forgets the old draft then", async () => {
+      let lost = true;
+      const { document, failing } = await unstored(async (input) => {
+        const saved = await store(input);
+        if (!lost) return saved;
+        lost = false;
+        throw new TypeError("connection lost");
+      });
+      await document.save();
+      await document.save();
+      expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+      await document.close();
+      failing.mockRestore();
+      await settled();
+    });
+
+    it("keeps what was entered during the save, and only that", async () => {
+      let document: SheetDocument;
+      const made = await unstored(async (input) => {
+        await run(document, enter("B14", "8"));
+        made.failing.mockRestore();
+        return store(input);
+      });
+      document = made.document;
+      await document.save();
+      expect(document.snapshot()).toMatchObject({ dirty: true });
+      await document.close();
+      expect(cell("C3")).toContain("<v>99</v>");
+      expect(cell("B14")).not.toContain("<v>8</v>");
+      const again = await open();
+      expect(again.waits).toBe(false);
+      expect(again.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
+      await again.save();
+      await again.close();
+      expect(cell("C3")).toContain("<v>99</v>");
+      expect(cell("B14")).toContain("<v>8</v>");
+    });
+
+    it("does not remove what this window stored of its own, when newer edits do not fit", async () => {
+      disk = new Uint8Array(book());
+      let document: SheetDocument;
+      const failing: { mockRestore(): void }[] = [];
+      document = await open("ask", async (input) => {
+        await run(document, enter("B14", "8"));
+        failing.push(vi.spyOn(sheetDrafts, "append").mockRejectedValueOnce(new Error("full")));
+        await run(document, enter("B15", "9"));
+        failing.push(vi.spyOn(sheetDrafts, "begin").mockRejectedValue(new Error("full")));
+        return store(input);
+      });
+      await run(document, enter("C3", "99"));
+      await document.save();
+      expect(document.snapshot()).toMatchObject({ dirty: true, message: { kind: "unkept" } });
+      await document.close();
+      for (const one of failing) one.mockRestore();
+      const again = await open();
+      expect(again.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await again.save();
+      await again.close();
+      expect(cell("C3")).toContain("<v>99</v>");
+      expect(cell("B14")).toContain("<v>8</v>");
+    });
+
+    it("adds nothing to the earlier draft, though it was entered before storing failed", async () => {
+      disk = new Uint8Array(book());
+      await leave([enter("C3", "99")], book(outside));
+      const { begin } = sheetDrafts;
+      const document = await open("keep");
+      await document.close();
+      disk = new Uint8Array(book({ ...outside, C3: 84 }));
+      let fail = () => {};
+      const failing = vi
+        .spyOn(sheetDrafts, "begin")
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => (fail = () => reject(new Error("full")))),
+        );
+      const opening = open("keep");
+      await vi.waitFor(() => expect(failing).toHaveBeenCalled());
+      fail();
+      const next = await opening;
+      failing.mockImplementationOnce(() => Promise.reject(new Error("full")));
+      await Promise.all([run(next, enter("B14", "8")), run(next, enter("B15", "9"))]);
+      await next.close();
+      failing.mockRestore();
+      expect(sheetDrafts.begin).toBe(begin);
+      const again = await open();
+      expect(again.waits).toBe(true);
+      const mine = await again.mine();
+      expect(cell("C3", 1, mine)).toContain("<v>99</v>");
+      expect(cell("B15", 1, mine)).not.toContain("<v>9</v>");
+      await again.close();
+    });
+
+    it("leaves the draft of a later window alone", async () => {
+      let answer = () => {};
+      const waits = new Promise<void>((resolve) => (answer = resolve));
+      const { document, failing } = await unstored(async (input) => {
+        const saved = await store(input);
+        await waits;
+        return saved;
+      });
+      const saving = document.save();
+      await vi.waitFor(() => expect(cell("C3")).toContain("<v>99</v>"));
+      await document.close();
+      failing.mockRestore();
+      const later = await open("discard");
+      await run(later, enter("B14", "8"));
+      answer();
+      await saving;
+      await later.close();
+      const again = await open();
+      expect(again.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await again.save();
+      await again.close();
+      expect(cell("B14")).toContain("<v>8</v>");
+    });
+  });
+
   it("still names a changed title when the file changes once more before saving", async () => {
     disk = new Uint8Array(book());
     await leave([enter("C3", "99")], book({ A1: "Mass (g)" }));
