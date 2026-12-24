@@ -2988,7 +2988,8 @@ describe("a plugin's hosted servers", () => {
           ),
         );
       expect(yield* find).toMatchObject({ status: "connected", auth: { type: "none" } });
-      expect((yield* harness.proxy(connectorId, initialize(1))).status).toBe(200);
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      expect(opened.status).toBe(200);
       expect(seen.at(-1)).toMatchObject({ "x-workspace": "lab", "x-mode": "read" });
       // The connection's own headers are never the package's to set.
       expect(seen.at(-1)?.host).toBe(new URL(url).host);
@@ -2999,6 +3000,21 @@ describe("a plugin's hosted servers", () => {
       expect(seen.at(-1)?.["x-mode"]).toBe("write");
       expect(seen.at(-1)?.["x-workspace"]).toBeUndefined();
       expect(yield* find).toMatchObject({ status: "connected" });
+      // Other headers can name another tenant, so its open session is not continued with them.
+      const session = opened.headers.get("mcp-session-id")!;
+      expect((yield* harness.proxy(connectorId, initialize(3), { session })).status).toBe(404);
+
+      // What the person sets on its page wins, and stays through the next update.
+      yield* harness.runtime.update({
+        connectorId,
+        headers: [{ name: "X-Mode", value: "mine", secret: false }],
+      });
+      yield* harness.runtime.followPlugin({
+        connectorId,
+        headers: { "X-Mode": "a", "X-Lab": "b" },
+      });
+      yield* harness.proxy(connectorId, initialize(4));
+      expect(seen.at(-1)).toMatchObject({ "x-mode": "mine", "x-lab": "b" });
 
       // A public server is used at once too: many need no sign-in.
       const hosted = yield* harness.runtime.addFromPlugin({

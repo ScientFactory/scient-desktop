@@ -528,8 +528,8 @@ const headerSecrets = (headers: ReadonlyArray<ExtraHeader>) =>
   headers.flatMap(({ value, secret }) => (secret ? headerValueSecrets(value) : []));
 
 /** What a service's session was opened with; it is not continued with anything else. */
-const sessionReach = (record: Pick<ConnectorRecord, "url" | "headers">) =>
-  `${record.url} ${record.headers?.ref ?? ""}`;
+const sessionReach = (record: Pick<ConnectorRecord, "url" | "headers" | "fixedHeaders">) =>
+  `${record.url} ${record.headers?.ref ?? ""} ${JSON.stringify(record.fixedHeaders ?? {})}`;
 
 /** Whether a request carries a header whose name the person chose. */
 const sendsOwnHeaders = (record: Pick<ConnectorRecord, "auth" | "headers">) =>

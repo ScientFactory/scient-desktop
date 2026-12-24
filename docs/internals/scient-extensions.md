@@ -1497,7 +1497,8 @@ A hosted server's address counts as typed by the user, so `http` on this compute
 a private address work, with the address class pinned at install. Fixed headers are
 stored with the connector and sent with every request, except those that belong to the
 connection or that Scient or a sign-in sets. The spec calls them visible package data,
-so they are not kept as secrets. A hosted server starts connected. Scient checks in the
+so they are not kept as secrets. A person's own request headers win over them and stay
+through updates. A hosted server starts connected. Scient checks in the
 background, and at the first 401 in a session, and offers sign-in if the server asks
 for it. The install neither waits for that check nor fails on it. Two servers with one
 address become one connector. If a server disappears from the installed
