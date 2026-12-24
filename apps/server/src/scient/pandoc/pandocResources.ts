@@ -7,7 +7,7 @@ import {
   DOCUMENT_ASSET_URL_PREFIX,
   type DocumentAsset,
   type DocumentWarning,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

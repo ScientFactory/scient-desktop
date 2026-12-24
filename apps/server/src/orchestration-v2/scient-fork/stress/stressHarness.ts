@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodePath from "node:path";
 import { assert } from "@effect/vitest";
-import { CommandId, ProviderDriverKind, ThreadId, type MessageId } from "@t3tools/contracts";
+import { CommandId, ThreadId, type MessageId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";

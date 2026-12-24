@@ -71,19 +71,16 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { Spinner } from "~/components/ui/spinner";
 import { LatexDocumentPreparation } from "~/scient/latex/latexOpeningPresentation";
 import { Button } from "~/components/ui/button";
-import {
-  AuthPreviewOperateScope,
-  type AssetResource,
-  type EditorId,
-  type EnvironmentId,
-  type ProjectFilePublicationAttention,
-  type ProjectId,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectFilePublicationAttention } from "@t3tools/contracts/project";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { readPodcastDocument } from "@t3tools/shared/podcastDocument";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import {
   normalizeLineBreaks,
   VirtualizedFile,
@@ -100,7 +97,7 @@ import {
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
   Editor,
   type EditorChangeEvent,
@@ -139,7 +136,7 @@ import {
 } from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import type { MarkdownCiteHandler } from "~/scient/markdownEditor/markdownCitation";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
@@ -211,10 +208,7 @@ import { FileRenameButton } from "./FileRenameButton";
 import { useNewDocument } from "~/scient/documents/useNewDocument";
 import { normalizeMarkdownCreatePath } from "~/scient/markdownEditor/ui/ScientMarkdownCreateButton";
 import type { LatexRenameContext } from "~/scient/latex/ScientLatexSurface";
-import {
-  isScientMarkdownDocumentPath,
-  shouldUseScientMarkdownEditor,
-} from "~/scient/markdownEditor/markdownDocumentPaths";
+import { isScientMarkdownDocumentPath } from "~/scient/markdownEditor/markdownDocumentPaths";
 import { ScientMarkdownPersistenceNotice } from "~/scient/markdownEditor/ui/ScientMarkdownPersistenceNotice";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -232,7 +226,6 @@ import type {
   MarkdownViewKind,
   MarkdownViewSwitch,
 } from "~/scient/markdownEditor/host/markdownViewSwitch";
-import { leaseSharesHistory } from "~/scient/markdownEditor/host/sharedHistoryLease";
 import {
   useMarkdownSourceView,
   useShownSourceText,
@@ -352,6 +345,8 @@ import {
   templateEdits,
 } from "~/scient/documents/newDocuments";
 import { getProjectFileQueryAtom, setProjectFileQueryData } from "./projectFilesQueryState";
+import { fileReviewCommentMatches } from "~/reviewCommentContext";
+import { restoreFileCommentAnnotations } from "./fileCommentAnnotations";
 
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
@@ -1228,7 +1223,7 @@ export function MarkdownSourceSurface({
   ...props
 }: Omit<
   Parameters<typeof EditableFileEditor>[0],
-  "contents" | "revision" | "onContentsChange" | "viewBinding"
+  "contents" | "revision" | "onContentsChange" | "onSourcePatches" | "viewBinding"
 > & {
   persistence: MarkdownPersistenceLease;
   /** Set when this Source view is paired with Rendered for the same document. */
@@ -1288,7 +1283,8 @@ export function EditableFileEditor({
   | "onSaveResolutionApplied"
   | "saveResolution"
 > & {
-  onContentsChange: (source: string) => void;
+  /** The whole edited text, for a file without a document session. */
+  onContentsChange?: (source: string) => void;
   /** Exact edits for a document session; returns the accepted source, or null when refused. */
   onSourcePatches?: (patches: ReadonlyArray<DocumentSourcePatch>) => string | null;
   onProjectionApplied?: (source: string) => void;
@@ -1304,13 +1300,13 @@ export function EditableFileEditor({
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
-  const promptCommentIds = new Set(
-    useComposerDraftStore(
-      (store) =>
-        store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
-    ).map((comment) => comment.id),
+  const reviewComments = useComposerDraftStore(
+    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
-  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
+  const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
+  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
+    restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+  );
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
@@ -1411,11 +1407,17 @@ export function EditableFileEditor({
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
-    if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+    // The view can open on cached contents, so restored comments are checked again here.
+    const isStale = (entry: FileCommentAnnotationEntry) => {
+      if (entry.kind === "draft") return entry.endLine > lineCount;
+      if (!entry.restored) return false;
+      const comment = reviewComments.find((candidate) => candidate.id === entry.id);
+      return !comment || !fileReviewCommentMatches(comment, contents);
+    };
+    if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
-          if (annotation.lineNumber <= lineCount) return [annotation];
-          const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
+          const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
         }),
       );
@@ -1602,7 +1604,7 @@ export function EditableFileEditor({
     // SCIENT-FORK:START — Pierre also reports incoming prop replacements as edit changes.
     lastEditorSource.current = { file: externalFile, contents: nextContents };
     if (!onSourcePatches && !applyingExternal.current && nextContents !== previousSource)
-      onContentsChange(nextContents);
+      onContentsChange?.(nextContents);
     // SCIENT-FORK:END
     if (nextLineAnnotations) {
       const remapped = remapFileCommentAnnotations(nextLineAnnotations);
@@ -2475,7 +2477,10 @@ function FilePreviewPanelContent({
   const citationRevealActive =
     fileCitation !== undefined && dismissedCitationReveal !== revealRequestId;
   const markdownRenderable =
-    isMarkdownDocument && (queriedFile.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
+    isMarkdownDocument &&
+    // SCIENT-FORK: an editing session older code built (a hot reload) shows Source until a reload.
+    (documentSessionIsCurrent || !isRichMarkdown) &&
+    (queriedFile.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const renderMarkdown =
     markdownRenderable &&
     !(citationRevealActive && fileCitation?.sourceSelection) &&
@@ -2693,16 +2698,6 @@ function FilePreviewPanelContent({
     queriedFile.authoritativeData !== null &&
     !queriedFile.authoritativeData.truncated &&
     !queriedFile.authoritativeData.readOnly;
-  const usesScientMarkdownEditor =
-    relativePath !== null &&
-    markdownLease !== null &&
-    file.data !== null &&
-    shouldUseScientMarkdownEditor({
-      path: relativePath,
-      readOnly: false,
-      renderMarkdown,
-      truncated: false,
-    });
   const applyMarkdownViewChange = (pressed: boolean) => {
     const next = markdownViewTransition(pressed, relativePath, revealRequestId);
     setDismissedCitationReveal(next.dismissedCitationReveal);
@@ -2710,21 +2705,9 @@ function FilePreviewPanelContent({
     setHandledReveal(next.handledReveal);
   };
   // SCIENT-FORK:START — Rendered and Source are two views of one editing session: switching
-  // neither saves nor waits. They share the document's history, which a registry or lease kept
-  // from older code across a hot reload lacks; those keep the save-then-switch views.
+  // neither saves nor waits.
   const pairsMarkdownViews =
-    documentSessionIsCurrent &&
-    relativePath !== null &&
-    markdownLease !== null &&
-    leaseSharesHistory(markdownLease) &&
-    file.data !== null &&
-    markdownRenderable &&
-    shouldUseScientMarkdownEditor({
-      path: relativePath,
-      readOnly: false,
-      renderMarkdown: true,
-      truncated: false,
-    });
+    isRichMarkdown && markdownLease !== null && file.data !== null && markdownRenderable;
   // SCIENT-FORK:END
   // The panel's own view toggle, which a paired Source view does not dismiss its caret for.
   const markdownViewToggleRef = useRef<HTMLSpanElement | null>(null);
@@ -3236,7 +3219,7 @@ function FilePreviewPanelContent({
         <div
           className={cn(
             FILE_SURFACE_SUBHEADER_CLASS,
-            usesScientMarkdownEditor && "in-data-[preview-panel-mode=inline]:mb-2",
+            pairsMarkdownViews && renderMarkdown && "in-data-[preview-panel-mode=inline]:mb-2",
           )}
           data-surface-subheader
         >
@@ -3299,7 +3282,7 @@ function FilePreviewPanelContent({
                       }
                       acknowledgeRefusal={(currentRevision) =>
                         markdownLease
-                          ? markdownLease.reviewUnchangedRefusal(currentRevision)
+                          ? Promise.resolve(false)
                           : genericSaveCoordinator.reviewUnchangedRefusal(currentRevision)
                       }
                       {...(isRichMarkdown
@@ -3476,16 +3459,8 @@ function FilePreviewPanelContent({
               }
               onOpenFile={onOpenFile}
               {...(publicationAttention == null ? {} : { publicationAttention })}
-              reviewRequired={
-                markdownLease
-                  ? markdownSnapshot?.publicationOutcome === "unchanged"
-                  : genericSaveCoordinator.reviewRequired
-              }
-              onReviewCurrent={(currentRevision) =>
-                markdownLease
-                  ? markdownLease.reviewUnchangedRefusal(currentRevision)
-                  : genericSaveCoordinator.reviewUnchangedRefusal(currentRevision)
-              }
+              reviewRequired={!markdownLease && genericSaveCoordinator.reviewRequired}
+              onReviewCurrent={genericSaveCoordinator.reviewUnchangedRefusal}
               {...(markdownLease || genericSaveEnabled
                 ? {
                     onAcceptCurrent: (recoveryId: string, currentRevision: string | null) =>
@@ -4055,28 +4030,7 @@ function FilePreviewPanelContent({
                 }
               />
             ) : // SCIENT-FORK:END
-            usesScientMarkdownEditor && markdownLease ? (
-              <ScientSurfaceSuspense>
-                {/* A new document's file name, drawn on its page. */}
-                {newDocument.startBar}
-                <ScientMarkdownFileSurface
-                  key={documentSurfaceKey}
-                  environmentId={environmentId}
-                  cwd={cwd}
-                  relativePath={relativePath}
-                  threadRef={threadRef}
-                  persistence={markdownLease}
-                  {...(onCiteFile ? { onCite: onCiteFile } : {})}
-                  citationReveal={citationRevealActive ? fileCitation : undefined}
-                  citationRevealId={revealRequestId}
-                  resolvedTheme={resolvedTheme}
-                  onOpenFile={onOpenFile}
-                  onOpenFileSource={(path, line) =>
-                    runAfterPendingSave([relativePath], () => onOpenFileSource(path, line))
-                  }
-                />
-              </ScientSurfaceSuspense>
-            ) : markdownLease ? (
+            markdownLease ? (
               withContentFocus(
                 <MarkdownSourceSurface
                   threadRef={threadRef}

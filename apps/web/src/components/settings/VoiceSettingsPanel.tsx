@@ -23,21 +23,19 @@ import {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthFilesystemReadScope,
-  AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
   DEFAULT_OPENROUTER_TRANSCRIPTION_MODEL,
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-  type EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
-  type ProjectId,
   type SpeechAcceleration,
   type SpeechBenchmarkTier,
   type SpeechModelUnloadTimeout,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
@@ -505,7 +503,11 @@ export function CleanupModelRow({
     selection.model,
   );
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === selection.instanceId);
-  const modelDisabledReason = useScopedModelDisabledReason(settings, instanceEntries, true);
+  const modelDisabledReason = useScopedModelDisabledReason(
+    "speechPostProcessingModelSelection",
+    settings,
+    instanceEntries,
+  );
   const setModel = (next: ReturnType<typeof createModelSelection>) => {
     const reason = modelDisabledReason(next.instanceId, next.model);
     if (reason) {

@@ -225,7 +225,7 @@ describe("inline GFM table keyboard behavior", () => {
     expect(view.state.selection).toBeInstanceOf(TextSelection);
     expect(view.state.doc).toBe(doc);
     expect(view.dom.querySelector("table")).toBe(tableDOM);
-    expect(controller.createSaveIntent()).toBeNull();
+    expect(controller.session.session.draftSource).toBe(controller.session.session.baselineSource);
     expect(controller.getSnapshot().canUndo).toBe(false);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
@@ -633,7 +633,7 @@ describe("whole Markdown table selection", () => {
           resolveMenu = resolve;
         }),
     );
-    const { controller, host, view, onUserSourceChange } = mount(_fixture, SOURCE, {
+    const { controller, host, cells, select, onUserSourceChange } = mount(_fixture, SOURCE, {
       showTableContextMenu,
     });
     const target = host.querySelector<HTMLTableCellElement>("tbody td")!;
@@ -647,7 +647,8 @@ describe("whole Markdown table selection", () => {
     );
     expect(showTableContextMenu).toHaveBeenCalledOnce();
 
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)));
+    // Another row of the same table: deleting it would be the wrong row.
+    select(cells[4]! + 1);
     resolveMenu("delete-row");
     await Promise.resolve();
 

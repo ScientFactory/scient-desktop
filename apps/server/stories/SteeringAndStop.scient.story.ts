@@ -1,5 +1,6 @@
 import { describe, it } from "@effect/vitest";
-import { type ProviderInteractionMode, ScheduledTaskId, type ThreadId } from "@t3tools/contracts";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";

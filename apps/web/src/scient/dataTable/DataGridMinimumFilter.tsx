@@ -1,4 +1,4 @@
-import type { DataTableColumn, DataTableMinimum } from "@t3tools/contracts";
+import type { DataTableColumn, DataTableMinimum } from "@t3tools/contracts/scientData";
 import { useGT } from "gt-react";
 import { use, useState } from "react";
 

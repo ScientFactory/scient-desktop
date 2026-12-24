@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { AccountSummary, ProjectId } from "@t3tools/contracts";
 import {
   connectorMark,
   type IdentityConnector,
   rowMark,
   servicesOf,
 } from "@t3tools/shared/scientAccountIdentity";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import type { TaskPin } from "./AccountPersistence.ts";
 import { connectorIsSomeoneElse } from "./taskPinRules.ts";

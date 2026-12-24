@@ -1,6 +1,8 @@
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH as limit } from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH as limit } from "@t3tools/contracts/assistantCitations";
 import { create } from "zustand";
-import type { BrowserCitation, BrowserQuoteSelection, ScopedThreadRef } from "@t3tools/contracts";
+import type { BrowserCitation } from "@t3tools/contracts/fileCitations";
+import type { BrowserQuoteSelection } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { use, useEffect, useEffectEvent, useId, type ReactElement } from "react";
 import { msg, useGT } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";

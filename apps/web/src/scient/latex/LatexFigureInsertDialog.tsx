@@ -1,6 +1,6 @@
 import { useFocusOnOpen } from "../writing/menuCommand";
 import { LatexSelect } from "./LatexSelect";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, useState } from "react";
 import {
   Dialog,
@@ -13,7 +13,7 @@ import {
 import { useProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
 import { Button } from "~/components/ui/button";
 import { useAssetUrlState } from "~/assets/assetUrls";
-import type { AssetResource } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import { uploadLatexImage } from "./imageUpload";
 import { latexFigureSource } from "./figureSource";
 import { T, useGT } from "gt-react";

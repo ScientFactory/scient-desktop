@@ -5,8 +5,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { createScientSourcesCommands } from "@t3tools/client-runtime/state/scient-sources-commands";
-import type { EnvironmentId } from "@t3tools/contracts";
-import type { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

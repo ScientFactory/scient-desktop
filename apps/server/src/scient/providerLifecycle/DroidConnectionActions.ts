@@ -3,7 +3,8 @@
  * advertised ACP capabilities and scope the child to the attempt; never parse TUI wording as
  * lifecycle authority.
  */
-import type { DroidSettings, ProviderConnectionMethod } from "@t3tools/contracts";
+import type { DroidSettings } from "@t3tools/contracts/settings";
+import type { ProviderConnectionMethod } from "@t3tools/contracts/providerLifecycle";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

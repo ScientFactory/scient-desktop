@@ -8,7 +8,7 @@ import {
   DESKTOP_UPDATE_FACTS_LIMIT,
   DesktopUpdateFact,
   type DesktopUpdateFact as DesktopUpdateFactValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";

@@ -1,13 +1,13 @@
-import {
-  type AccountSummary,
-  type ConnectorSummary,
-  type EnvironmentId,
-  type LocalConnectorSummary,
-  type LocalBundleField,
-  type LocalBundleSettingsInput,
-  type LocalKeysInput,
-  VaultSecretRef,
-} from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type {
+  ConnectorSummary,
+  LocalConnectorSummary,
+  LocalBundleField,
+  LocalBundleSettingsInput,
+  LocalKeysInput,
+} from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { msg, T, useGT, useMessages, Var } from "gt-react";

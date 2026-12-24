@@ -3,12 +3,15 @@
  * session, delivery to that credential, and a still-live connected/enabled/project grant before
  * forwarding.
  */
-import { ConnectorId, type ConnectorSummary, type ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ConnectorId, type ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as McpSessionRegistry from "../../../mcp/McpSessionRegistry.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

@@ -32,16 +32,15 @@ import type {
   ExtensionsChangedEvent,
   ExtensionsDiagnostic,
   ExtensionsError,
-  ProjectId,
-  ProviderInstanceId,
   ProviderPluginActionInput,
   ProviderPluginActionResult,
   ScientPluginInstallInput,
   ScientPluginRemoveInput,
   ScientPluginSetEnabledInput,
   ScientPluginSummary,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -366,13 +365,19 @@ export interface ScientPluginRegistryShape {
   readonly contents?:
     | ((
         pluginId: string,
-      ) => Effect.Effect<import("@t3tools/contracts").ExtensionPluginContents, ExtensionsError>)
+      ) => Effect.Effect<
+        import("@t3tools/contracts/scient/extensions").ExtensionPluginContents,
+        ExtensionsError
+      >)
     | undefined;
   readonly skillDocument?:
     | ((
         pluginId: string,
         skillId: string,
-      ) => Effect.Effect<import("@t3tools/contracts").ExtensionSkillDocument, ExtensionsError>)
+      ) => Effect.Effect<
+        import("@t3tools/contracts/scient/extensions").ExtensionSkillDocument,
+        ExtensionsError
+      >)
     | undefined;
   readonly list: () => Effect.Effect<{
     readonly plugins: ReadonlyArray<ScientPluginSummary>;

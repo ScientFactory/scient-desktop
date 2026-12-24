@@ -1,16 +1,15 @@
 import { Link } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
-import {
-  ScheduledTaskId,
-  type AccountId,
-  type AccountSet,
-  type AccountSummary,
-  type AccountTaskPin,
-  type AccountsSnapshot,
-  type AccountWayRef,
-  type ConnectorSummary,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { ScheduledTaskId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  AccountId,
+  AccountSet,
+  AccountSummary,
+  AccountTaskPin,
+  AccountsSnapshot,
+  AccountWayRef,
+} from "@t3tools/contracts/scient/accounts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import { wayKey } from "@t3tools/shared/scientAccountIdentity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {

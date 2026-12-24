@@ -1,9 +1,9 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientManagedBibliographyFileName,
   ScientManagedBibliographyStatus,
-  ScientSourcesOverviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientBibliography";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { useEffect, useRef, useState } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";

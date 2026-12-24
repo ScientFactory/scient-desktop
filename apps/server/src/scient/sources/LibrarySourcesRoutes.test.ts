@@ -46,7 +46,7 @@ import {
   ScientSourceMetadataUpdateResult,
   ScientSourceNoteUpdateResult,
   ScientSourcesDuplicatesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

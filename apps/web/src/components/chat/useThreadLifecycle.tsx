@@ -22,13 +22,11 @@ import type { PendingThreadSendState } from "./usePendingThreadRequests";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ScopedThreadRef,
-  type ThreadId,
-  ProviderInteractionMode,
-  RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -92,16 +90,21 @@ import {
 import { useForceStopThread } from "./useForceStopThread";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { resolveThreadDetailRef } from "../../state/entities";
 import { environmentThreadDetails } from "../../state/threads";
 import { type SideThreadOpenIntent, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import type { LocalDispatchActions } from "./useLocalDispatchState";
+import { gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 const RELATED_THREAD_SHELL_WAIT_MS = 1_000;
 
 function actionErrorMessage(error: unknown, m: M): string {
-  return errorDisplayMessage(error, m) ?? chatActionErrorMessage(error, m);
+  return (
+    gitCommandErrorDetail(error) ??
+    errorDisplayMessage(error, m) ??
+    chatActionErrorMessage(error, m)
+  );
 }
 const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
   Atom.withLabel("web-thread-run-stop:empty"),

@@ -4,7 +4,7 @@ import {
   type RememberedTimelinePosition,
   type TimelineListMeasurementState,
 } from "./timelineScrollAnchoring";
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 
 /** Exclude reserved anchor padding when deciding whether real content is below the reader. */
 function withRealTimelineEnd<T extends TimelineListMeasurementState>(

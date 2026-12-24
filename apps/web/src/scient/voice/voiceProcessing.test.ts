@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProviderDriverKind, type ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics";
 import {
   cancelVoiceJob,
   finishVoiceJobWithOriginal,

@@ -4,7 +4,7 @@
 // editor also mounts, do not import the thread-queue modules.
 
 import { useNavigate } from "@tanstack/react-router";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useLayoutEffect, useRef } from "react";
 
 import { composerTargetKey, type ComposerThreadTarget } from "../../composerDraftStore.ts";

@@ -7,7 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeStream from "node:stream";
 
-import type { Sha256Digest } from "@t3tools/contracts";
+import type { Sha256Digest } from "@t3tools/contracts/scientConversationExport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

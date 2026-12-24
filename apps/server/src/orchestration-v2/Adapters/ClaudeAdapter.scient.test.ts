@@ -1,10 +1,9 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   isLegacyMcpStartupNotice,
   MCP_SIGN_IN_REQUEST_NATIVE_PREFIX,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadMcpStatus";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, describe, it } from "@effect/vitest";
 import type { ElicitationRequest } from "@anthropic-ai/claude-agent-sdk";
 import type { McpCapability } from "../../mcp/McpInvocationContext.ts";
@@ -20,7 +19,8 @@ import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type ModelSelection, ProviderSessionId, RunAttemptId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderSessionId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { type ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -68,11 +68,13 @@ import {
   wakeAssistant,
 } from "./ClaudeAdapter.wake.testkit.ts";
 
-import { ChatAttachmentId, ChatImageAttachment, RunId } from "@t3tools/contracts";
+import { ChatAttachmentId, ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { type ProviderAdapterTurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ChatFileAttachment, MessageId } from "@t3tools/contracts";
+import { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import {
   makeSubagentAssistantFrames,

@@ -1,10 +1,10 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountId,
-  type AccountSummary,
-  type AccountTaskPin,
-  type AccountsSnapshot,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  AccountId,
+  AccountSummary,
+  AccountTaskPin,
+  AccountsSnapshot,
+} from "@t3tools/contracts/scient/accounts";
 import { confirmedWays, serviceOf } from "@t3tools/shared/scientAccountIdentity";
 
 import {

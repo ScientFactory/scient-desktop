@@ -1,9 +1,7 @@
-import {
-  ACCOUNTS_PROTOCOL_14,
-  resolveBrowserProfiles,
-  type AccountsSaveTaskInput,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { ACCOUNTS_PROTOCOL_14 } from "@t3tools/contracts/scient/accounts";
+import { resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
+import type { AccountsSaveTaskInput } from "@t3tools/contracts/scient/accountRpcs";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, KeyRoundIcon } from "lucide-react";

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as ModelManifest from "./ModelManifest.ts";
 import {

@@ -4,8 +4,8 @@
  * needs, and how each agent session starts it. The manifest is read at every start, so editing
  * the folder and restarting applies the change.
  */
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
-  type AccountSummary,
   type ConnectorAddInput,
   type ConnectorId,
   ExtensionsError,
@@ -18,9 +18,9 @@ import {
   type LocalInspection,
   type LocalKeyInput,
   type LocalKeysInput,
-  type ProjectId,
-  type VaultSecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

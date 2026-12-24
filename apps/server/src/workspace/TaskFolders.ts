@@ -1,26 +1,32 @@
 import {
   GitCommandError,
+  type VcsCreateWorktreeInput,
+  type VcsCreateWorktreeResult,
+} from "@t3tools/contracts/git";
+import {
   isRuntimeModeAbove,
-  linkOriginIsFenced,
-  managedPolicyDeniedMessage,
-  managedRuntimeModeDenial,
-  type OrchestrationV2LinkOrigin,
-  type ProjectId,
-  type ProjectTrackedFolder,
   type ProviderInteractionMode,
   type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2LinkOrigin,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  managedPolicyDeniedMessage,
+  managedRuntimeModeDenial,
+} from "@t3tools/contracts/managedPolicy";
+import { type ProjectId, type ThreadId, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import {
   TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
   type TaskFolder,
   TaskFolderError,
   type TaskFolderRepository,
-  type ThreadId,
-  type VcsCreateWorktreeInput,
-  type VcsCreateWorktreeResult,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
-  T3_PROJECT_FILE_NAME,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workspaceFolders";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
 import { isNetworkPath, isWslSharePath } from "@t3tools/shared/path";
 // SCIENT-FORK:START — worktree containment keeps a POSIX name's edge whitespace.
 import { isSameOrInsideWorktreePath } from "@t3tools/shared/scientWorktreePath";
@@ -1162,7 +1168,7 @@ const make = Effect.gen(function* () {
         // concurrent `git worktree add`'s folder before Git locks it.
         if (laidOut && input.removeCheckout === undefined) {
           yield* git
-            .pruneWorktrees({ cwd: checkout.repositoryPath })
+            .pruneWorktrees({ cwd: checkout.repositoryPath, path: checkout.worktreePath })
             .pipe(Effect.ignoreCause({ log: true }));
         }
         return true;
@@ -1683,7 +1689,10 @@ const make = Effect.gen(function* () {
               layoutStarted
                 ? Effect.forEach(
                     checkedOutFrom,
-                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                    (cwd) =>
+                      git
+                        .pruneWorktrees({ cwd, path: mapped(empty, cwd) })
+                        .pipe(Effect.ignoreCause({ log: true })),
                     { concurrency: REPOSITORY_CONCURRENCY, discard: true },
                   )
                 : Effect.void,

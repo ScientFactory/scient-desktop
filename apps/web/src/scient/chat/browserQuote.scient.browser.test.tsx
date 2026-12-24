@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId, type BrowserQuoteSelection } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserQuoteSelection } from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { useBrowserQuotes } from "./browserQuote";

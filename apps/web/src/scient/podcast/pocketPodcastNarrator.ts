@@ -1,4 +1,4 @@
-import type { PodcastLanguage } from "@t3tools/contracts";
+import type { PodcastLanguage } from "@t3tools/contracts/scient/chatGptDictation";
 import { desktopVoiceSupportsLanguage } from "@t3tools/shared/desktopPodcastVoices";
 import { KOKORO_ASSET_PREFIX } from "@t3tools/shared/kokoroAssets";
 import espeakWasm from "espeak-ng/dist/espeak-ng.wasm?url";

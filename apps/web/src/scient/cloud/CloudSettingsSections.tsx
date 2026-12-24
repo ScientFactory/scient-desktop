@@ -1,6 +1,7 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { shareLink, type ShareRecord } from "@scientfactory/scient-cloud/api";
-import { EnvironmentId, ThreadId, type ScientCloudStatus } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientCloudStatus } from "@t3tools/contracts/scientCloud";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 

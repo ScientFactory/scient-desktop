@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { BROWSER_ERROR_CODES, normalizeInheritedEvent } from "@scientfactory/analytics";
-import { McpSchema } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import {
   BrowserToolCallLedger,

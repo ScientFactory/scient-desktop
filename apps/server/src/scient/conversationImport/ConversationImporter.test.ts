@@ -2,7 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { canonicalSnapshotContent } from "@scientfactory/conversation";
-import { ConversationSnapshotV1 } from "@t3tools/contracts";
+import { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 

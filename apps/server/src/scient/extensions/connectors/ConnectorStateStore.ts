@@ -17,15 +17,16 @@ import {
   CredentialStrategy,
   ExtensionsError,
   type ExtensionsDiagnostic,
-  GrantScope,
-  IsoDateTime,
   LocalConnectorKind,
   LocalImportSource,
+} from "@t3tools/contracts/scient/extensions";
+import { GrantScope, VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import {
+  IsoDateTime,
   NonNegativeInt,
   ProjectId,
   TrimmedNonEmptyString,
-  VaultSecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

@@ -1,13 +1,13 @@
+import type { EnvironmentSessionPrincipalShape } from "@t3tools/contracts/environmentHttp";
 import {
-  type EnvironmentSessionPrincipalShape,
   type ScientCloudEnrollmentProof,
   type ScientCloudShareBuildRequest,
   type ScientCloudStatus,
   type ScientCloudTakeOverRequest,
   type ScientCloudTakeOverResult,
   ScientCloudError,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientCloud";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

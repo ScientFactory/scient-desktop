@@ -1,12 +1,11 @@
 import {
   AccountId,
-  ConnectorId,
   defaultAccountControls,
   type AccountSummary,
   type AccountTaskPin,
   type AccountsSnapshot,
-  type ConnectorSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ConnectorId, type ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import {
   accountServices,
   confirmedWays,

@@ -20,7 +20,7 @@ import {
   ScientSourcesDuplicatesResult,
   ScientSourcesOverviewResult,
   ScientSystematicReviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import * as Schema from "effect/Schema";
 import { mergeScientLibraryDuplicates } from "@scientfactory/scient-sources/library-merge";
 import {

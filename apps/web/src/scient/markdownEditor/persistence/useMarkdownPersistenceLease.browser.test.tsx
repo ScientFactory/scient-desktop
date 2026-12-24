@@ -6,11 +6,8 @@ import {
 } from "../../../../test/render";
 import { createTestCheckpointStore } from "./markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "./markdownDraftCheckpoint";
-import {
-  EnvironmentId,
-  ProjectReadFileError,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import { StrictMode, useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

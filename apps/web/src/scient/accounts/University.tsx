@@ -1,16 +1,15 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ACCOUNTS_PROTOCOL_13,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountDetails,
   type BrowserProfileRecord,
   type AccountId,
   type AccountSummary,
-  type EnvironmentId,
   type Institution,
-  type ThreadId,
   type UniversitySignOutTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { libraryLink, universitiesOf } from "@t3tools/shared/scientPaperLinks";
 import {
   manualUniversityLogin,

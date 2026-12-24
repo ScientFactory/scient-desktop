@@ -4,7 +4,7 @@
  * successful verification: Droid probes can accept invalid keys, and the assisted-sign-in overlay
  * cannot represent environment-owned keys.
  */
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

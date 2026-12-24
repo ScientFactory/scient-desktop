@@ -3,7 +3,7 @@ import type {
   DesktopCapturedSignIn,
   DesktopHujiIdTyped,
   DesktopLoginForm,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import type { IpcRenderer } from "electron";
 import * as Channels from "./protocol.ts";
 

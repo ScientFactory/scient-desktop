@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "@effect/vitest";
-import type { ProviderConnectionAccount } from "@t3tools/contracts";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
 import * as Effect from "effect/Effect";
 
 import {

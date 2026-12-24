@@ -1,11 +1,11 @@
 /** Thread defaults (model, provider, runtime mode) describe the next user turn. While a
  * provider-initiated generation or a held Droid Steer owns the running work, setting them
  * must not replace or detach that owner. */
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2AppThread,
   OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import type { ProviderSwitchPlanV2 } from "../ProviderSwitchService.ts";
 

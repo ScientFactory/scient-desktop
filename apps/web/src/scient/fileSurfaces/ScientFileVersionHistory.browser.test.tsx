@@ -2,9 +2,10 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 
 import type { ReactElement, ReactNode } from "react";
 
-import { EnvironmentId, ProjectReadFileError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";

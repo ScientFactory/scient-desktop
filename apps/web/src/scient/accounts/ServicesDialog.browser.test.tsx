@@ -4,9 +4,6 @@ import {
   ACCOUNTS_PROTOCOL_14,
   AccountId,
   AccountsError,
-  BrowserProfileId,
-  ConnectorId,
-  WS_METHODS,
   defaultAccountControls,
   type AccountControls,
   type AccountSetControlsInput,
@@ -15,9 +12,14 @@ import {
   type AccountsSnapshot,
   type AccountsSortInput,
   type AccountTaskPin,
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import {
+  ConnectorId,
   type ConnectorSummary,
   type ConnectorUpdateInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
   confirmedWays,
   sameSets,

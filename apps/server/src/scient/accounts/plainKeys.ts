@@ -1,5 +1,9 @@
 import * as NodeOS from "node:os";
-import { AccountsError, type AccountPlainKey, type AccountPlainKeyInput } from "@t3tools/contracts";
+import {
+  AccountsError,
+  type AccountPlainKey,
+  type AccountPlainKeyInput,
+} from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

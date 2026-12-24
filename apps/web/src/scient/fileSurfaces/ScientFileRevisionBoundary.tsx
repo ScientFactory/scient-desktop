@@ -1,4 +1,5 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";

@@ -1,19 +1,15 @@
+import { isProviderUpdateActive } from "@t3tools/client-runtime/provider-update";
 import { msg, plural, part } from "gt-react";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
-import {
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderRuntimeOperation,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderRuntimeOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 
 import {
   collectProviderUpdateCandidates,
   hasOneClickUpdateProviderCandidate,
-  isProviderUpdateActive,
 } from "~/components/ProviderUpdateLaunchNotification.logic";
 import type { ServerUpdateTarget } from "~/components/ServerUpdateAction";
 import {

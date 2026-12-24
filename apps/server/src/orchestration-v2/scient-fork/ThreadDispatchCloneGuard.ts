@@ -1,6 +1,6 @@
 /** Rejects thread-management dispatches for a project whose repository clone is
  * still running or failed, before any transcript hydration or native dispatch. */
-import type { CommandId, ProjectId } from "@t3tools/contracts";
+import type { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import * as ProjectCloneTracker from "../../project/ProjectCloneTracker.ts";

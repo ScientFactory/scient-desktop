@@ -1,4 +1,5 @@
-import { EnvironmentId, MessageId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { mSource } from "gt-react";
 import { page, userEvent } from "vite-plus/test/browser";

@@ -5,8 +5,12 @@
  */
 import * as NodeFS from "node:fs";
 
-import type { DocumentAsset, DocumentBundle, DocumentCitation } from "@t3tools/contracts";
-import { ThreadId } from "@t3tools/contracts";
+import type {
+  DocumentAsset,
+  DocumentBundle,
+  DocumentCitation,
+} from "@t3tools/contracts/scientConversationExport";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as yauzl from "yauzl";

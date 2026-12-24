@@ -39,12 +39,8 @@ import { nextScientMarkdownFootnoteLabel } from "../footnotes";
 import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
 import { type FontRun, steppedFontSize, steppedRuns, wordAround } from "../../writing/fontTarget";
 import { catalogueFont, normalizeFontSize } from "@scientfactory/scient-markdown";
-import {
-  canWriteMarkdownDocumentFont,
-  readMarkdownDocumentFont,
-  writeMarkdownDocumentFont,
-  type MarkdownDocumentFont,
-} from "../documentFont";
+import { writeMarkdownDocumentFont, type MarkdownDocumentFont } from "../documentFont";
+import { leadingFrontMatter } from "./frontMatterFont";
 
 export type ScientMarkdownCommand =
   | "add-column-after"
@@ -665,26 +661,6 @@ function fontCommand(command: string): Command {
   return catalogueFont(value) === null
     ? () => false
     : setMarkdownFontMark(markName, { family: value });
-}
-
-/** The leading YAML or TOML front matter block, if the document starts with one. */
-function leadingFrontMatter(doc: ProseMirrorNode): ProseMirrorNode | null {
-  const first = doc.firstChild;
-  const kind = first?.attrs.sourceKind;
-  return first?.type.name === "raw_block" && (kind === "yaml" || kind === "toml") ? first : null;
-}
-
-export function documentFontOf(doc: ProseMirrorNode): MarkdownDocumentFont {
-  return readMarkdownDocumentFont(leadingFrontMatter(doc)?.attrs.source ?? null);
-}
-
-/** Whether the document's front matter can carry font keys (none yet, or YAML). */
-export function documentFontEditable(doc: ProseMirrorNode): boolean {
-  const front = leadingFrontMatter(doc);
-  if (front === null) return true;
-  return (
-    front.attrs.sourceKind === "yaml" && canWriteMarkdownDocumentFont(String(front.attrs.source))
-  );
 }
 
 /** Write the whole-document font keys into the front matter, creating or removing the block. */

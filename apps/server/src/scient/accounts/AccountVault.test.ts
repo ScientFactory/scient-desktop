@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AuthSessionId, RpcClientId, type HostPowerSnapshot } from "@t3tools/contracts";
-import { DateTime, Deferred, Effect, Fiber, Layer, Redacted, Stream } from "effect";
+import { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
+import type { HostPowerSnapshot } from "@t3tools/contracts/background";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import * as BackgroundPolicyModule from "../../background/BackgroundPolicy.ts";
 import { ClientActivityLeases, vouchedClientKind } from "./clientLeases.ts";

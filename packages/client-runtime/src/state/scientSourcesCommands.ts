@@ -1,13 +1,13 @@
 import {
   type ClientGuardedHttpTag,
-  type EnvironmentId,
   SCIENT_SOURCES_HTTP_COMMANDS as tags,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/clientRpcPermissions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { HttpClient } from "effect/http";
-import type { Atom } from "effect/reactivity";
+import type * as HttpClient from "effect/http/HttpClient";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { PreparedConnection } from "../connection/model.ts";
 import type * as EnvironmentRegistry from "../connection/registry.ts";

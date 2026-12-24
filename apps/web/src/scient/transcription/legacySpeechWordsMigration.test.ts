@@ -1,4 +1,5 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, type ClientSettings } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { createClientSettingsWindowSync } from "../multiWindow/clientSettingsSync";
 import { startLegacySpeechWordsMigration } from "./legacySpeechWordsMigration";

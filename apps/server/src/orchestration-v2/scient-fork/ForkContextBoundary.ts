@@ -1,9 +1,9 @@
-import {
-  type OrchestrationV2ThreadProjection,
-  type ScientConversationFork,
-  type OrchestrationV2TurnItem,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { hasForkHistory } from "./ForkHistory.ts";
 import * as Effect from "effect/Effect";

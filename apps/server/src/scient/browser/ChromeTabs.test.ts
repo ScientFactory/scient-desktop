@@ -6,16 +6,14 @@ import * as NodeEvents from "node:events";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { chromeRegistries, connectChrome, type ChromeProfile } from "./ChromeRelay.ts";
 import { expect, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { vi } from "vite-plus/test";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ThreadId,
-  ProviderInstanceId,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import { chromium, type Page, type CDPSession } from "playwright-core";
 import type { PreviewAutomationInvokeInput } from "../../mcp/PreviewAutomationBroker.ts";
 import { SessionControl } from "../../preview/SessionControl.ts";

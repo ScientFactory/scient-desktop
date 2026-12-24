@@ -3,7 +3,7 @@ import * as localApi from "~/localApi";
 
 import { render } from "../../../test/render";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { StrictMode } from "react";
 
@@ -90,6 +90,7 @@ vi.mock("../wordExport/WordFileExportDialog", () => ({
   WordFileExportDialog: () => null,
 }));
 
+import { renderedViewBinding } from "./host/renderedAlone.testkit";
 import { ScientMarkdownFileSurface } from "./ScientMarkdownFileSurface";
 import { coordinatorHistoryLeaseMembers } from "./persistence/markdownPersistenceRegistry";
 
@@ -179,9 +180,6 @@ describe("ScientMarkdownFileSurface", () => {
         coordinator.noteMutationFailure(error, mutationId),
       resolveRetainedAttention: (recoveryId: string, currentRevision: string | null) =>
         coordinator.resolveRetainedAttention(recoveryId, currentRevision),
-      reviewRetainedCurrent: (recoveryId: string) => coordinator.reviewRetainedCurrent(recoveryId),
-      reviewUnchangedRefusal: (currentRevision: string | null) =>
-        coordinator.reviewUnchangedRefusal(currentRevision),
       holdForRename: () => coordinator.holdForRename(),
       registerExternalProjection: () => () => {},
       resumeExternalUpdates: () => coordinator.resumeExternalUpdates(),
@@ -198,6 +196,7 @@ describe("ScientMarkdownFileSurface", () => {
             relativePath={relativePath}
             threadRef={threadRef}
             persistence={persistence}
+            viewBinding={renderedViewBinding(() => persistence)}
             resolvedTheme="light"
             onOpenFile={onOpenFile}
           />

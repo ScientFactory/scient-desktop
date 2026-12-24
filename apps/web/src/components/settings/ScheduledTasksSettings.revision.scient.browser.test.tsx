@@ -1,23 +1,20 @@
 import * as Effect from "effect/Effect";
-import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
-import { RegistryContext } from "@effect/atom-react";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   ACCOUNTS_PROTOCOL_14,
   AccountId,
   type AccountsSnapshot,
-  DEFAULT_UNIFIED_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SCHEDULED_TASK_CHANGED_ELSEWHERE,
-  type ScheduledTask,
-  ScheduledTaskError,
-  ScheduledTaskId,
-  type ServerProvider,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
+import { RegistryContext } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SCHEDULED_TASK_CHANGED_ELSEWHERE } from "@t3tools/contracts/scient/scheduledTaskRevision";
+import { type ScheduledTask, ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

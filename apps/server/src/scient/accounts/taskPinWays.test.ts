@@ -1,12 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  type ScheduledTask,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

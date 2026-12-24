@@ -1,13 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- preview bytes are read from the retained result record.
 import * as NodeFSP from "node:fs/promises";
 
+import { ComputeSessionId } from "@t3tools/contracts/scient-compute";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import {
-  ComputeSessionId,
-  EnvironmentFilePath,
   NotebookError,
   type NotebookAlternatives,
   type NotebookReadInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientNotebook";
 import { readResultValues } from "@t3tools/shared/computeResults";
 import * as Effect from "effect/Effect";
 

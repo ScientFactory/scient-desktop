@@ -1,5 +1,5 @@
 import { render as _fixtureRender } from "../../../test/render";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { Editor, JSONContent } from "@tiptap/core";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";

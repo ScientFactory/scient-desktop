@@ -3,7 +3,7 @@ import "../../../index.css";
 import "../scient-markdown-editor.css";
 
 import type { MarkdownExternalUpdate } from "@scientfactory/scient-markdown";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { mSource } from "gt-react";
 import { TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -144,7 +144,7 @@ function mountStandalone(
     revision: "r0",
     ariaLabel: "Document",
     mode: "write",
-    onUserSourceChange: history ? (_source, _intent, change) => history.record(change) : vi.fn(),
+    onUserSourceChange: history ? (_source, change) => history.record(change) : vi.fn(),
     ...(history ? { history } : {}),
   });
   history?.bind(controller);

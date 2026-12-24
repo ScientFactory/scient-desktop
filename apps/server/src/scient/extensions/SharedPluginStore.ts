@@ -4,14 +4,15 @@ import type {
   ProviderStoreEntry,
   ProviderStorePage,
   ProviderStoreSearchInput,
-  ServerProviderPlugin,
-} from "@t3tools/contracts";
-import { storeCategories } from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
+import { storeCategories } from "@t3tools/contracts/scient/extensions";
 import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";

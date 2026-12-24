@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  VaultSecretRef,
-  type ExtensionPluginContentsInput,
-  type PluginKeyState,
-  type PluginKeyTarget,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type {
+  ExtensionPluginContentsInput,
+  PluginKeyState,
+  PluginKeyTarget,
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";

@@ -1,6 +1,6 @@
 // The voice bridge exists only in Electron; every consumer must treat its absence on web as an
 // optional capability.
-import type { DesktopVoiceBridge } from "@t3tools/contracts";
+import type { DesktopVoiceBridge } from "@t3tools/contracts/ipc";
 
 /**
  * The desktop voice bridge, or `null` on web builds / when the desktop host

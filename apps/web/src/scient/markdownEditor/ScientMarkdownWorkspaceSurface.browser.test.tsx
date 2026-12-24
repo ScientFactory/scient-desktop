@@ -18,7 +18,7 @@ import {
   type MarkdownSaveIntent,
   type MarkdownPersistenceReadResult,
 } from "@scientfactory/scient-markdown";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { resolveChatShortcutCommand } from "../../keybindings";
 import type { MarkdownPersistenceLease } from "./persistence/markdownPersistenceRegistry";
@@ -28,10 +28,8 @@ import {
 } from "./persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "./persistence/markdownDraftCheckpointTestkit";
 
-import {
-  ScientMarkdownWorkspaceSurface as ProductionScientMarkdownWorkspaceSurface,
-  type ScientMarkdownWorkspaceSurfaceProps,
-} from "./ScientMarkdownWorkspaceSurface";
+import { RenderedAlone } from "./host/renderedAlone.testkit";
+import type { ScientMarkdownWorkspaceSurfaceProps } from "./ScientMarkdownWorkspaceSurface";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
 import { surfaceOwnsShortcut } from "../keyboard/ownership";
 import { useActivePendingSurfaceDeparture } from "../fileSurfaces/usePendingSurfaceDeparture";
@@ -45,9 +43,8 @@ import {
   ensureClientSettingsHydrated,
 } from "../../hooks/useSettings";
 import { userEvent } from "vitest/browser";
-import { closeHistory, undo } from "prosemirror-history";
 
-type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence"> & {
+type TestSurfaceProps = Omit<ScientMarkdownWorkspaceSurfaceProps, "persistence" | "viewBinding"> & {
   readonly source: string;
   readonly revision: string;
   readonly coordinator?: DocumentPersistenceCoordinator<MarkdownReconciliation>;
@@ -118,9 +115,6 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
     noteMutationFailure: (error, mutationId) => coordinator.noteMutationFailure(error, mutationId),
     resolveRetainedAttention: (recoveryId, currentRevision) =>
       coordinator.resolveRetainedAttention(recoveryId, currentRevision),
-    reviewRetainedCurrent: (recoveryId) => coordinator.reviewRetainedCurrent(recoveryId),
-    reviewUnchangedRefusal: (currentRevision) =>
-      coordinator.reviewUnchangedRefusal(currentRevision),
     retry: () => coordinator.retry(),
     refresh: () => coordinator.refresh(),
     resolveWithLocal: (revision) => coordinator.resolveWithLocal(revision),
@@ -150,7 +144,20 @@ function ScientMarkdownWorkspaceSurface(props: TestSurfaceProps) {
       previous = current;
     });
   }, [coordinator]);
-  return <ProductionScientMarkdownWorkspaceSurface {...props} persistence={persistence} />;
+  return <RenderedAlone {...props} persistence={persistence} />;
+}
+
+/** Types `text` over the whole document, as one plain paragraph. */
+function typeOver(controller: ScientMarkdownEditorView, text: string): void {
+  const view = controller.view!;
+  const { paragraph } = view.state.schema.nodes;
+  view.dispatch(
+    view.state.tr.replaceWith(
+      0,
+      view.state.doc.content.size,
+      paragraph!.create(null, view.state.schema.text(text)),
+    ),
+  );
 }
 
 describe("ScientMarkdownWorkspaceSurface", () => {
@@ -183,7 +190,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const controller = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).find(
       (item) => item.view?.dom.isConnected,
     )!;
-    await act(() => controller.replaceUserSource("My draft"));
+    await act(() => typeOver(controller, "My draft"));
     const coordinator = changed.mock
       .instances[0] as DocumentPersistenceCoordinator<MarkdownReconciliation>;
     return { root, controller, coordinator };
@@ -267,10 +274,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const root = _fixture.stack.use(await _fixtureRender(null, { container: host, router: false }));
     _fixture.root0.push(root);
     await act(
-      async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface persistence={firstLease} ariaLabel="Paper" />,
-        ),
+      async () => await root.rerender(<RenderedAlone persistence={firstLease} ariaLabel="Paper" />),
     );
     const first = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     let position = -1;
@@ -298,12 +302,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     )!;
     await act(
       async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface
-            persistence={otherLease}
-            ariaLabel="Other paper"
-          />,
-        ),
+        await root.rerender(<RenderedAlone persistence={otherLease} ariaLabel="Other paper" />),
     );
     const other = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     expect(other.session.state.doc.textContent).toBe("Other project");
@@ -316,9 +315,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const secondLease = registry.acquire(target, null)!;
     await act(
       async () =>
-        await root.rerender(
-          <ProductionScientMarkdownWorkspaceSurface persistence={secondLease} ariaLabel="Paper" />,
-        ),
+        await root.rerender(<RenderedAlone persistence={secondLease} ariaLabel="Paper" />),
     );
     const second = (mount.mock.instances as unknown as ScientMarkdownEditorView[]).at(-1)!;
     expect(second.session.state.doc.nodeAt(position)?.attrs.source).toBe("@smith\n@jones");
@@ -370,12 +367,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     );
     _fixture.root0.push(firstRoot, secondRoot);
     await act(async () => {
-      await firstRoot.rerender(
-        <ProductionScientMarkdownWorkspaceSurface persistence={firstLease} ariaLabel="First" />,
-      );
-      await secondRoot.rerender(
-        <ProductionScientMarkdownWorkspaceSurface persistence={secondLease} ariaLabel="Second" />,
-      );
+      await firstRoot.rerender(<RenderedAlone persistence={firstLease} ariaLabel="First" />);
+      await secondRoot.rerender(<RenderedAlone persistence={secondLease} ariaLabel="Second" />);
     });
     const controllers = mount.mock.instances as unknown as ScientMarkdownEditorView[];
     const first = controllers.find((item) => firstHost.contains(item.view?.dom ?? null))!;
@@ -547,7 +540,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     let flushing!: Promise<boolean>;
     await act(() => {
       flushing = coordinator.flushNow();
-      controller.replaceUserSource("Latest edit");
+      typeOver(controller, "Latest edit");
     });
     await act(
       async () =>
@@ -928,7 +921,7 @@ describe("ScientMarkdownWorkspaceSurface", () => {
       pending: true,
     });
     await act(async () => {
-      controller.replaceUserSource("Newer edit");
+      typeOver(controller, "Newer edit");
       coordinator.setConnected(false);
       replayAcknowledgement.resolve();
       await vi.advanceTimersByTimeAsync(0);
@@ -1079,10 +1072,11 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     const math = () => row.querySelector("[data-dock-group='math']");
     const field = "input[aria-label='Find a math symbol or command']";
     const draft = () => controller.session.session.draftSource.trimEnd();
-    await act(() => controller.replaceUserSource("Take one tablet."));
+    await act(() => typeOver(controller, "Take one tablet."));
     const view = controller.view!;
     const at = view.state.doc.textContent.indexOf("one ") + 1;
-    await act(() => view.dispatch(closeHistory(view.state.tr).delete(at, at + 4)));
+    coordinator.closeHistoryGroup();
+    await act(() => view.dispatch(view.state.tr.delete(at, at + 4)));
     await act(() => {
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, at)));
       view.focus();
@@ -1091,7 +1085,8 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => controller.mathInput.execute("math.palette"));
     await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(field)));
     await userEvent.keyboard("alpha");
-    await act(() => undo(view.state, view.dispatch));
+    const { editVersion } = coordinator.getSnapshot();
+    await act(() => coordinator.undo({ basedOnVersion: editVersion }));
     expect(draft()).toBe("Take one tablet.");
 
     for (const visible of [true, false]) {
@@ -1123,10 +1118,10 @@ describe("ScientMarkdownWorkspaceSurface", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(view.isDestroyed).toBe(true);
     expect(controller.view).toBeNull();
-    expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "My draft", pending: true });
+    expect(coordinator.getSnapshot()).toMatchObject({ draftSource: "My draft\n", pending: true });
     expect(await coordinator.flushNow()).toBe(true);
     expect(coordinator.getSnapshot()).toMatchObject({
-      baselineSource: "My draft",
+      baselineSource: "My draft\n",
       baselineRevision: "r1",
       pending: false,
     });

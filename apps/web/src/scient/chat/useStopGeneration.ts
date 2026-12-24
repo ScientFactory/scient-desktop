@@ -1,4 +1,4 @@
-import type { RunId } from "@t3tools/contracts";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { useRef, useState } from "react";
 

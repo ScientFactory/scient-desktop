@@ -8,7 +8,7 @@ import {
   ScientMarkdownImageInvalidError,
   ScientMarkdownImageTooLargeError,
   type ScientMarkdownImageUploadResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientMarkdown";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

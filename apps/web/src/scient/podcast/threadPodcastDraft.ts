@@ -1,10 +1,10 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   PhononPodcastVoice,
-  ScopedThreadRef,
   PodcastLanguage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { createStore, useStore } from "zustand";
 import { getMessages, msg } from "gt-react";
 import { requestConfirmDialog } from "~/confirmDialog";

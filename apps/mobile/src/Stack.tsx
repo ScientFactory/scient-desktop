@@ -175,6 +175,15 @@ import { deriveLayout } from "./lib/layout";
 import { useNativeLayoutMetrics } from "./native/native-layout-metrics";
 import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
+import { SettingsProviderEnvironmentsRouteScreen } from "./features/settings/SettingsProviderEnvironmentsRouteScreen";
+import { SettingsProviderRouteScreen } from "./features/settings/SettingsProviderRouteScreen";
+import { SettingsAccessClientRouteScreen } from "./features/settings/access/SettingsAccessClientRouteScreen";
+import {
+  SettingsAccessEnvironmentRouteScreen,
+  SettingsAccessRouteScreen,
+} from "./features/settings/access/SettingsAccessRouteScreen";
+import { SettingsPairingLinkRouteScreen } from "./features/settings/access/SettingsPairingLinkRouteScreen";
+import { SettingsToolsServerRouteScreen } from "./features/settings/SettingsToolsServerRouteScreen";
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
 
@@ -189,6 +198,10 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   // SCIENT-FORK:START — Scient Accounts on the phone.
   SettingsAccounts: msg("Accounts & secrets"),
   // SCIENT-FORK:END
+  SettingsAccess: msg("Sharing & access"),
+  SettingsAccessClient: msg("Client"),
+  SettingsAccessEnvironment: msg("Sharing & access"),
+  SettingsPairingLink: msg("New pairing link"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
   SettingsSourceControlProvider: msg({
@@ -199,6 +212,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsWorktrees: msg("Worktrees"),
   SettingsLabs: msg("Labs"),
   SettingsProviderAccounts: msg("Providers"),
+  SettingsProviderEnvironments: msg("Account"),
+  SettingsProvider: msg({ context: "settings page of one coding agent provider" })`Provider`,
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -218,6 +233,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsTools: msg("Tools"),
+  SettingsToolsServer: msg("MCP server"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -285,6 +301,23 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   // SCIENT-FORK:END
+  SettingsAccess: createNativeStackScreen({
+    screen: SettingsAccessRouteScreen,
+    linking: "settings/access",
+    options: settingsPage(),
+  }),
+  SettingsAccessClient: createNativeStackScreen({
+    screen: SettingsAccessClientRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsAccessEnvironment: createNativeStackScreen({
+    screen: SettingsAccessEnvironmentRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsPairingLink: createNativeStackScreen({
+    screen: SettingsPairingLinkRouteScreen,
+    options: settingsPage(),
+  }),
   // Old links to New threads and Agent behavior open Threads, which absorbed them.
   SettingsEnvironmentNewThreads: createNativeStackScreen({
     screen: SettingsThreadsRouteScreen,
@@ -322,6 +355,14 @@ const SETTINGS_SCREENS = {
   SettingsProviderAccounts: createNativeStackScreen({
     screen: SettingsProviderAccountsRouteScreen,
     linking: "settings/provider-accounts",
+    options: settingsPage(),
+  }),
+  SettingsProviderEnvironments: createNativeStackScreen({
+    screen: SettingsProviderEnvironmentsRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProvider: createNativeStackScreen({
+    screen: SettingsProviderRouteScreen,
     options: settingsPage(),
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
@@ -416,6 +457,10 @@ const SETTINGS_SCREENS = {
   SettingsTools: createNativeStackScreen({
     screen: SettingsToolsRouteScreen,
     linking: "settings/tools",
+    options: settingsPage(),
+  }),
+  SettingsToolsServer: createNativeStackScreen({
+    screen: SettingsToolsServerRouteScreen,
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({

@@ -2,7 +2,10 @@
  * Scient's queue additions around upstream's `queued-run.start`: a direct user send on an idle
  * thread releases a held queue, and an older Scient client's Send is read as `queued-run.start`.
  */
-import type { OrchestrationV2Command, OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 
 /**
  * Use original Send intent, not the resulting run, to release a held queue. Queue/Steer can start

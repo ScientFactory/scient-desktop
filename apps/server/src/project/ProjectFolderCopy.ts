@@ -4,7 +4,10 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { PROJECT_FOLDER_COPY_CHUNK_BYTES, ProjectFolderCopyError } from "@t3tools/contracts";
+import {
+  PROJECT_FOLDER_COPY_CHUNK_BYTES,
+  ProjectFolderCopyError,
+} from "@t3tools/contracts/projectFolderCopy";
 
 import {
   DISK_CHECK_INTERVAL,

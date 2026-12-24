@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import type * as Yauzl from "yauzl";
 import { openZipArchive } from "../../zipArchive.ts";
 import { getGstatic, isAntigravityGstaticUrl } from "./AntigravityPluginCatalog.ts";

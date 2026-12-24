@@ -814,6 +814,13 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`07972e481983581b43f4036485981a8e95c46e80` is recorded in
+[the 2026-12-24 07972e48198 receipt](docs/internals/t3-upstream-sync-20261224-07972e48198.md), Scient PR #1634.
+Literal merge `7733362bcaf620a977ec7fdf4c2ac1a68e325eae` retains the 285 official commits after
+`56f3548f94f` from owned base `0a7e7ae2694727b9a79caf54e5cfbe267eb1ddf6`.
+T3's migrations 180 and 181 are 190 and 191 here. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
 `56f3548f94f4a778788d3d99eefe83f340db9295` is recorded in
 [the 2026-12-23 56f3548f94f receipt](docs/internals/t3-upstream-sync-20261223-56f3548f94f.md), Scient PR #1594.
 Literal merge `9ae13e96f6eb18d0bbb533ad74e730c4f4e9cc3e` retains the 213 official commits after
@@ -3356,10 +3363,10 @@ starts by itself out of the wrong session.
 ## Connector system and the MCP gateway (Decision A)
 
 The owner decided on 2026-12-07 that Scient's connector system is the product feature, always on
-and not in Labs, and `ConnectorRuntime` stays Scient's one relay and OAuth broker. T3's Labs MCP
-gateway (#47943) stays forced off, with no Labs switch: `ScientMcpGatewayGate.ts` forces routing off
-at the server command/RPC boundary and in session routing even if a saved setting reads `true`, with
-a regression test. The Labs toggle, settings navigation and settings search entries for
+and not in Labs, and `ConnectorRuntime` stays Scient's one relay and OAuth broker. T3 removed its Labs switch in #64068.
+`ScientMcpGatewayGate.ts` keeps gateway routing off in the session manager and the
+live settings service. Gateway sign-in checks that service. An old saved or managed
+setting cannot turn the gateway back on. See `serverSettings.scient.test.ts`. The Labs toggle, settings navigation and settings search entries for
 `/settings/tools` stay hidden while the gateway is off. T3's own Settings → Tools servers (#47948)
 stay supported. T3's gateway includes a destination guard, instance binding, and settings
 re-checks, but lacks Scient's address egress policy, per-agent grants, delivery receipts,

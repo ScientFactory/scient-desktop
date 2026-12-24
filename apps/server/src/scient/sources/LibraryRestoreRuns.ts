@@ -16,7 +16,7 @@ import type {
   ScientSourcesLibraryCopies,
   ScientSourcesLibraryRestoreRequest,
   ScientSourcesRestoreStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import * as Effect from "effect/Effect";
 
 import { libraryBackupStatus } from "./LibraryBackupRuns.ts";

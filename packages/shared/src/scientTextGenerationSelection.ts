@@ -2,13 +2,15 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+} from "@t3tools/contracts/model";
+import {
   defaultInstanceIdForDriver,
   isProviderDriverKind,
-  type ModelSelection,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { readCustomModelEntries } from "./model.ts";
 
 const TEXT_GENERATION_FALLBACK_DRIVERS = [

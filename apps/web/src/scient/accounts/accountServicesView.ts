@@ -3,8 +3,8 @@ import type {
   AccountSummary,
   AccountTaskPin,
   AccountWayRef,
-  ConnectorSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import {
   accountServices,
   confirmedWays,

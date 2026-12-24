@@ -1,18 +1,16 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { RegistryContext } from "@effect/atom-react";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { AssetAccessError, type AssetCreateUrlResult } from "@t3tools/contracts/assets";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthFilesystemReadScope,
-  AssetAccessError,
-  type AssetCreateUrlResult,
-  EnvironmentId,
   EnvironmentFilePath,
   type EnvironmentFileLinkResolution,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileOpening";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 

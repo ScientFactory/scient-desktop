@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Tests verify real atomic filesystem behavior in an isolated temp directory.
-import { DesktopAssetCopyRequestSchema } from "@t3tools/contracts";
+import { DesktopAssetCopyRequestSchema } from "@t3tools/contracts/ipc";
 import { describe, it } from "@effect/vitest";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

@@ -3,24 +3,25 @@ import * as NodeCrypto from "node:crypto";
 import {
   ACCOUNT_CONNECTION_THREAD,
   AccountsError,
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
   type HujiTrialStop,
   type AccountHandoff,
   type AccountId,
   type AccountKeepTypedInput,
   type AccountSignInAttempt,
-  INCOGNITO_BROWSER_PROFILE_ID,
   type AccountSignInEnd,
   type AccountSignInOutcome,
   type AccountsSnapshot,
   type AccountSummary,
   type AutomaticSignInBlock,
-  type PreviewAutomationStatus,
-  type PreviewEvent,
-  type PreviewTabId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  BrowserProfileId,
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewEvent, PreviewTabId } from "@t3tools/contracts/preview";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   attemptKeys,
   automaticSignInBlocks,

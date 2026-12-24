@@ -5,8 +5,11 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentUnaryRpcTag } from "@t3tools/client-runtime/rpc";
-import { type EnvironmentId, WS_METHODS } from "@t3tools/contracts";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Effect from "effect/Effect";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import type { SavedAccount } from "./accountsView";

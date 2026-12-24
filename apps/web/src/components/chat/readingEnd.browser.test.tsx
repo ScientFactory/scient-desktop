@@ -6,7 +6,7 @@ import {
 } from "../../../test/render";
 import { advanceTestClock } from "../../../test/testClock";
 import "../../index.css";
-import { EnvironmentId, MessageId, RunId, TurnId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId, TurnId } from "@t3tools/contracts/baseSchemas";
 import type { LegendListRef } from "@legendapp/list/react";
 import { createRef } from "react";
 

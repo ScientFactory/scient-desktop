@@ -19,7 +19,8 @@ import {
   readScientProjectPins,
 } from "@scientfactory/scient-sources/project-pins";
 import { importScientSource, listScientSourceRecords } from "@scientfactory/scient-sources/store";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

@@ -1,8 +1,8 @@
 import * as ProjectFolderCopyService from "./project/ProjectFolderCopyService.ts";
 import { TranscriptionJobs } from "./transcription/TranscriptionJobs.ts";
+import { AgentToolsListError } from "@t3tools/contracts/agentTools";
+import { GitCommandError } from "@t3tools/contracts/git";
 import {
-  AgentToolsListError,
-  GitCommandError,
   WsWorkspaceRpcGroup,
   WsConversationRpcGroup,
   WsServerManagementRpcGroup,
@@ -10,13 +10,9 @@ import {
   WsInteractiveRpcGroup,
   WsDeviceAndTelemetryRpcGroup,
   WsScientificRpcGroup,
-  // SCIENT-FORK:START — Scient extensions RPCs.
   WsExtensionsRpcGroup,
-  // SCIENT-FORK:END
-  // SCIENT-FORK:START — Scient Accounts: typed RPC family.
   WsAccountsRpcGroup,
-  // SCIENT-FORK:END
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/rpc";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import { pageSealKey } from "@t3tools/shared/scientPageSeal";
 import * as DocumentHostBroker from "./scient/documents/DocumentHostBroker.ts";
@@ -58,10 +54,25 @@ import type * as Scope from "effect/Scope";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import {
-  OrchestrationDispatchCommandError,
   AcpRegistryOperationError,
+  type AcpRegistryDisableProviderInput,
+  type AcpRegistryListProvidersInput,
+  type AcpRegistrySetProviderInput,
+} from "@t3tools/contracts/acpRegistry";
+import {
   CommandId,
+  AuthSessionId,
+  ClientConnectionMethod,
+  ClientDeviceType,
+  ClientOs,
+  ClientSurface,
+  ClientWebDeployment,
+  RpcClientId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -74,51 +85,58 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   type AuthEnvironmentScope,
-  ProviderDriverKind,
-  type RpcScopeAuthorization,
-  type ScheduledTaskListResult,
-  WorkflowRequestError,
-  AuthSessionId,
-  ClientConnectionMethod,
-  ClientDeviceType,
-  ClientOs,
+  EnvironmentAuthorizationError,
+} from "@t3tools/contracts/auth";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { type RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import type { ScheduledTaskListResult } from "@t3tools/contracts/scheduledTask";
+import { WorkflowRequestError } from "@t3tools/contracts/workflow";
+import {
   CLIENT_LABS_SETTING_KEYS,
-  ClientSurface,
-  ClientWebDeployment,
-  type DiscoveredLocalServerList,
-  type EditorId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  type ServerSettings as ContractServerSettings,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+} from "@t3tools/contracts/settings";
+import type { DiscoveredLocalServerList } from "@t3tools/contracts/preview";
+import type { EditorId, FileManagerRevealKind } from "@t3tools/contracts/editor";
+import {
   type ExecutionEnvironmentCapabilities,
-  type FileManagerRevealKind,
-  type OrchestrationV2Command,
-  type GitActionProgressEvent,
-  type GitManagerServiceError,
-  type GitRunStackedActionInput,
-  type GitRunStackedActionResult,
-  type AcpRegistryDisableProviderInput,
-  type AcpRegistryListProvidersInput,
-  type AcpRegistrySetProviderInput,
-  OrchestrationGetFullThreadDiffError,
-  OrchestrationSearchThreadsError,
-  OrchestrationV2SearchThreadError,
-  type OrchestrationV2SearchThreadInput,
-  type OrchestrationV2ThreadProjection,
-  OrchestrationGetTurnDiffError,
-  ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
   HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   SETTINGS_SECRET_REFERENCES_CAPABILITY,
   ORCHESTRATION_PROTOCOL_VERSION,
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+} from "@t3tools/contracts/environment";
+import {
+  type OrchestrationV2Command,
+  OrchestrationV2SearchThreadError,
+  type OrchestrationV2SearchThreadInput,
+  type OrchestrationV2ThreadProjection,
+  ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
-  type OrchestrationProjectShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
-  type ApplicationStoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  GitActionProgressEvent,
+  GitManagerServiceError,
+  GitRunStackedActionInput,
+  GitRunStackedActionResult,
+} from "@t3tools/contracts/git";
+import {
+  OrchestrationGetFullThreadDiffError,
+  OrchestrationGetTurnDiffError,
+} from "@t3tools/contracts/checkpointDiff";
+import { OrchestrationSearchThreadsError } from "@t3tools/contracts/threadSearch";
+import { PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
+import {
   type ProjectEntriesFailure,
   type ProjectFileFailure,
   type ProjectFileOperation,
@@ -130,57 +148,54 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
-  ProviderUploadFeedbackError,
-  ProviderSetupError,
-  RelayClientInstallFailedError,
-  type RelayClientInstallProgressEvent,
-  type CompactServerConfig,
-  type ResolvedKeybindingsConfig,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
-  type ServerConfig as ClientServerConfig,
-  type ServerConfigStreamEvent,
-  type ServerDirectEndpoint,
-  type ServerTelemetryStatus,
-  type ServerLifecycleStreamEvent,
-  type ServerProvider,
-  type ServerSettings as ContractServerSettings,
-  compactProviderModelCapabilities,
-  diffServerSettingsWire,
-  encodeSparseServerSettings,
-  serverConfigSnapshotDigest,
-  serverConfigSnapshotUnchangedEvent,
-  serverProviderCheckStamps,
-  serverProviderDeltas,
-  type ResetActivity, // SCIENT-FORK
-  type UsageLimitSourceSnapshot,
-  usageLimitSourceCheckStamps,
-  type FilesystemBrowseFailure,
-  FilesystemBrowseError,
-  AssetWorkspaceContextNotFoundError,
-  AssetWorkspaceContextResolutionError,
-  type AssetCreateUrlInput,
-  SOURCE_CONTROL_MEDIA_ASSET,
-  RpcClientId,
-  EnvironmentAuthorizationError,
-  ThreadId,
-  type TerminalMetadataStreamEvent,
-  type PullRequestRef,
-  WS_METHODS,
-  WsRpcGroup,
   type ProjectDirectoryFailure,
   type ProjectDirectoryOperation,
   type ProjectFileErrorReason,
   ProjectListDirectoryError,
   ProjectRenameFileError,
   ProjectDeleteFileError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import {
-  HttpRouter,
-  HttpServerRequest,
-  HttpServerRespondable,
-  HttpServerResponse,
-} from "effect/http";
-import { type Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+  RelayClientInstallFailedError,
+  type RelayClientInstallProgressEvent,
+} from "@t3tools/contracts/relayClient";
+import {
+  type CompactServerConfig,
+  type ServerConfig as ClientServerConfig,
+  type ServerConfigStreamEvent,
+  type ServerDirectEndpoint,
+  type ServerTelemetryStatus,
+  type ServerLifecycleStreamEvent,
+  type ServerProvider,
+  compactProviderModelCapabilities,
+  serverConfigSnapshotDigest,
+  serverConfigSnapshotUnchangedEvent,
+  serverProviderCheckStamps,
+  serverProviderDeltas,
+  type ResetActivity,
+  usageLimitSourceCheckStamps,
+} from "@t3tools/contracts/server";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts/providerUsageLimits";
+import { type FilesystemBrowseFailure, FilesystemBrowseError } from "@t3tools/contracts/filesystem";
+import {
+  AssetWorkspaceContextNotFoundError,
+  AssetWorkspaceContextResolutionError,
+  type AssetCreateUrlInput,
+  SOURCE_CONTROL_MEDIA_ASSET,
+} from "@t3tools/contracts/assets";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import type * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcServer from "effect/rpc/RpcServer";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
@@ -207,7 +222,7 @@ import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 // SCIENT-FORK: thread rooms.
 import * as ThreadRoomService from "./scient/room/ThreadRoomService.ts";
-import { RoomInviteError } from "@t3tools/contracts";
+import { RoomInviteError } from "@t3tools/contracts/scient/threadRoom";
 import {
   SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
@@ -459,7 +474,7 @@ import { requireReachableGuestHost } from "./scient/guest/guestLinkReachability.
 // SCIENT-FORK:START — Scient Browser: history and search suggestions.
 import { BrowserHistory } from "./scient/browserHistory/BrowserHistory.ts";
 import { searchSuggestions } from "./scient/browserHistory/searchSuggestions.ts";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient WhatsApp link.
 import { WhatsAppService } from "./scient/whatsapp/WhatsAppService.ts";

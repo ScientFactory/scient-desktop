@@ -4,18 +4,21 @@ import * as NodeFSP from "node:fs/promises";
 
 import type {
   ProjectFilePublicationAttention,
-  FilesystemEntryMetadata,
-  FilesystemGetMetadataInput,
-  FilesystemGetMetadataResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
   ProjectWriteFileResult,
-} from "@t3tools/contracts";
-import { PROJECT_MISSING_FILE_REVISION } from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import type {
+  FilesystemEntryMetadata,
+  FilesystemGetMetadataInput,
+  FilesystemGetMetadataResult,
+} from "@t3tools/contracts/filesystem";
+import { PROJECT_MISSING_FILE_REVISION } from "@t3tools/contracts/project";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Option from "effect/Option";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -1134,6 +1137,7 @@ export const make = Effect.gen(function* () {
   const bomDecisions = new Map<string, boolean>();
   // One at a time per file: two saves made from the same text must not both replace it.
   const writeLocks = yield* KeyedLock.make<string>();
+  const inodeLocks = yield* KeyedLock.make<string>();
   const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
     "WorkspaceFileSystem.writeFile",
   )(function* (input, hostEditing = false) {
@@ -1163,35 +1167,43 @@ export const make = Effect.gen(function* () {
     }
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
     // T3's `ifRevisions` check runs here, before Scient's write, under the same per-file lock.
+    const write = Effect.gen(function* () {
+      if (input.ifRevisions !== undefined) {
+        // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
+        const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
+        const expected = yield* readResolvedFile(
+          { ...target, allowMissing: true },
+          "contained",
+          undefined,
+          SAVE_COMPARE_MAX_BYTES,
+        ).pipe(
+          Effect.map(
+            (disk: ProjectReadFileResult) =>
+              disk.exists !== false &&
+              !disk.truncated &&
+              accepted.includes(fileContentRevision(disk.contents)),
+          ),
+          Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
+        );
+        if (!expected) {
+          return yield* new WorkspaceFileChangedError({
+            workspaceRoot: input.cwd,
+            relativePath: input.relativePath,
+            resolvedPath: realTargetPath,
+          });
+        }
+      }
+      return yield* mutations.writeFile({ ...input, ...target, contents });
+    });
+    // Hard links share an inode. Always take the path lock first.
     const save = writeLocks.withLock(
       realTargetPath,
       Effect.gen(function* () {
-        if (input.ifRevisions !== undefined) {
-          // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-          const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
-          const expected = yield* readResolvedFile(
-            { ...target, allowMissing: true },
-            "contained",
-            undefined,
-            SAVE_COMPARE_MAX_BYTES,
-          ).pipe(
-            Effect.map(
-              (disk: ProjectReadFileResult) =>
-                disk.exists !== false &&
-                !disk.truncated &&
-                accepted.includes(fileContentRevision(disk.contents)),
-            ),
-            Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
-          );
-          if (!expected) {
-            return yield* new WorkspaceFileChangedError({
-              workspaceRoot: input.cwd,
-              relativePath: input.relativePath,
-              resolvedPath: realTargetPath,
-            });
-          }
-        }
-        return yield* mutations.writeFile({ ...input, ...target, contents });
+        const info = yield* fileSystem.stat(realTargetPath).pipe(Effect.option);
+        if (Option.isNone(info)) return yield* write;
+        const { dev, ino, nlink } = info.value;
+        if (Option.isNone(ino) || Option.getOrElse(nlink, () => 1n) <= 1n) return yield* write;
+        return yield* inodeLocks.withLock(`${dev}:${ino.value}`, write);
       }),
     );
     // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the

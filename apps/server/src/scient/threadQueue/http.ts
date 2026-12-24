@@ -1,11 +1,10 @@
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   EnvironmentHttpApi,
   ScientThreadQueueOperationError,
-  OrchestrationDispatchCommandError,
   type EnvironmentInternalError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";

@@ -2,7 +2,7 @@ import {
   ComputeGatewayError,
   type ComputeSaveProjectOutputInput,
   type ComputeSaveProjectOutputResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 

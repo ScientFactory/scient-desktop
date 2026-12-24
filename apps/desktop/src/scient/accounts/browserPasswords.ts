@@ -1,4 +1,4 @@
-import type { BrowserImportSourceId } from "@t3tools/contracts";
+import type { BrowserImportSourceId } from "@t3tools/contracts/browserImport";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as FileSystem from "effect/FileSystem";
 import * as DateTime from "effect/DateTime";

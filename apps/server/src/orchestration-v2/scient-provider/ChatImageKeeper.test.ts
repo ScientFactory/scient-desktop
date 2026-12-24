@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import type { ProviderAdapterV2InternalEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeChatImageCapture } from "./ChatImageKeeper.ts";
 

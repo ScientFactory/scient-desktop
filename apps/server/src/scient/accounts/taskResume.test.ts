@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ScheduledTaskError, type AccountsSnapshot, type ScheduledTask } from "@t3tools/contracts";
+import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

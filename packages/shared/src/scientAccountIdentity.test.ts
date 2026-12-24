@@ -1,11 +1,11 @@
-import { describe, expect, it } from "@effect/vitest";
 import {
   type AccountDetails,
   AccountId,
   type AccountSet,
   type AccountWayRef,
-  ConnectorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { describe, expect, it } from "@effect/vitest";
 
 import {
   accountServices,

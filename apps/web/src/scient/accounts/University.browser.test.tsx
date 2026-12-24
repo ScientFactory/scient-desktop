@@ -4,14 +4,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   AccountId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountSignInAttempt,
-  PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { render } from "../../../test/render";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { UniversityPicker, UniversityCrest } from "./University";

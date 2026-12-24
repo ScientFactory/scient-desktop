@@ -1,5 +1,5 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { ProjectFilePublicationAttention } from "@t3tools/contracts";
+import type { ProjectFilePublicationAttention } from "@t3tools/contracts/project";
 import type {
   DocumentPersistenceFailureKind,
   DocumentPublicationOutcome,

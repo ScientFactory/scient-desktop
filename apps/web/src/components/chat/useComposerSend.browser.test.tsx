@@ -1,17 +1,16 @@
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   EnvironmentId,
   MessageId,
-  OrchestrationV2DispatchCommandError,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";

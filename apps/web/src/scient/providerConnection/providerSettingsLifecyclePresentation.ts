@@ -1,9 +1,9 @@
 import {
   DEFAULT_PROVIDER_STARTING_MESSAGE,
-  type EnvironmentId,
   type ProviderManagedRuntimeAction,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, useMessages, type Msg } from "gt-react";
 
 import {

@@ -1,11 +1,11 @@
 // SCIENT-FORK:START — document rendering owns a narrow desktop request rail.
 import {
   ScientDocumentHostRequest,
-  type PreviewAutomationError,
   type ScientDocumentHost,
   type ScientDocumentHostResponse,
   type ScientDocumentHostStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentHost";
+import type { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

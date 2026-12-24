@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -406,6 +407,40 @@ describe("Regressions: Provider turn startup", () => {
         assert.equal(runs[0]?.status, "interrupted");
         assert.isNull(providerThreads[0]?.nativeThreadRef);
         assert.isEmpty(providerTurns);
+      }),
+    );
+  });
+
+  it.effect("[#63941] two Stops during the start keep the native session", () => {
+    const thread = Thread.ref("stopped-twice-during-start");
+    const stoppedStart = (text: string) => [
+      Story.when(Thread.send(thread, text)),
+      Story.call(Provider.startTurn, { threadId: thread }),
+      // SCIENT-FORK:START — a waiting adapter has yet to offer any inline history.
+      Story.projection(thread, ({ contextHandoffs }) => {
+        assert.isFalse(contextHandoffs.some((handoff) => handoff.delivery?.status === "pending"));
+      }),
+      // SCIENT-FORK:END
+      Story.when(Thread.stop(thread)),
+      // SCIENT-FORK:START — let Codex check Stop, then acknowledge Stop on the retained turn.
+      Story.succeed(Provider.startTurn),
+      Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      // SCIENT-FORK:END
+    ];
+    return Story.make({ name: "stopped-twice-during-start" })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      ...stoppedStart("First stopped"),
+      ...stoppedStart("Second stopped"),
+      // SCIENT-FORK:START — both declined starts must settle before another message.
+      Story.runs(thread, ["completed", "interrupted", "interrupted"]),
+      // SCIENT-FORK:END
+      Story.when(Thread.send(thread, "Continue here")),
+      Story.turnStarts(thread, /Continue here$/),
+      Story.projection(thread, ({ providerThreads, turnItems }) => {
+        assert.equal(providerThreads[0]?.nativeThreadRef?.nativeId, `native:codex:${thread}`);
+        assert.isFalse(turnItems.some((item) => item.type === "handoff"));
       }),
     );
   });

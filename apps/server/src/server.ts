@@ -4,7 +4,8 @@ import { scientAntigravityInstallationLayer } from "./scient/providerLifecycle/S
 // SCIENT-FORK:END
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as DocumentHostBroker from "./scient/documents/DocumentHostBroker.ts";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import * as Random from "effect/Random";
@@ -37,7 +38,9 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -371,6 +374,7 @@ import * as ThreadMcpStatusRegistry from "./mcpApps/ThreadMcpStatusRegistry.ts";
 import * as ConnectorProxyRoute from "./scient/extensions/connectors/ConnectorProxyRoute.ts";
 import * as ConnectorCallbackRoute from "./scient/extensions/connectors/ConnectorCallbackRoute.ts";
 import * as DevConnectorLease from "./scient/extensions/connectors/DevConnectorLease.ts";
+import * as CommandRelay from "./mcp/CommandRelay.ts";
 // SCIENT-FORK:END
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -1756,7 +1760,8 @@ export const layerApplication = Layer.unwrap(
       Layer.merge(layerTailscaleServe),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(
-        McpGateway.layer.pipe(
+        CommandRelay.layer.pipe(
+          Layer.provideMerge(McpGateway.layer),
           Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
         ),
       ),

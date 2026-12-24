@@ -1,10 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  ThreadId,
-  type ComposerCitation,
-  type OfficeCellsCitation,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerCitation, OfficeCellsCitation } from "@t3tools/contracts/fileCitations";
 import JSZip from "jszip";
 import type { RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";

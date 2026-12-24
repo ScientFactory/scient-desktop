@@ -4,9 +4,8 @@ import type {
   AccountSummary,
   AccountWayRef,
   AccountsSortInput,
-  ConnectorSummary,
-} from "@t3tools/contracts";
-
+} from "@t3tools/contracts/scient/accounts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import { loginSiteKey, loginTenant, loginUserKey } from "./scientLoginIdentity.ts";
 import { siteHost, siteOf, siteUnder } from "./scientSiteMatch.ts";
 

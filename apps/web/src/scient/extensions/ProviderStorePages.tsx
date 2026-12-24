@@ -1,16 +1,14 @@
 import { useListState, useRememberListPage } from "./extensionHistory";
 import { PluginContents } from "./PluginContents";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  ProviderInstanceId,
-  type DiscoverEntry,
-  type ProviderStoreEntry,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { DiscoverEntry, ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { type Ref, useContext, useImperativeHandle, useRef } from "react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";

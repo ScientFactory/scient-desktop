@@ -1,4 +1,5 @@
-import type { RepositoryIdentity, SourceControlProviderError } from "@t3tools/contracts";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type { SourceControlProviderError } from "@t3tools/contracts/sourceControl";
 // SCIENT-FORK:START public-origin-credentials
 import { redactRemoteUrl } from "@t3tools/shared/cloneUrl";
 // SCIENT-FORK:END public-origin-credentials

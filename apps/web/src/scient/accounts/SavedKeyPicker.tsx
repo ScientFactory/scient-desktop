@@ -1,4 +1,5 @@
-import type { AccountsSnapshot, EnvironmentId } from "@t3tools/contracts";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ComponentProps, useState } from "react";
 import { AccountDialog, type InitialApiKey } from "./AccountDialog";
 import { ApiKeyAccountPicker } from "./ApiKeyAccountPicker";

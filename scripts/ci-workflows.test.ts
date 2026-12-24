@@ -827,8 +827,16 @@ describe("CI workflow decisions", () => {
     expect(install).toBeGreaterThan(-1);
     expect(nodeTests).toBeGreaterThan(install);
     const test = workflow.jobs.test!.steps!.find((step) => step.name === "Test")!;
-    // T3's client wire benchmark writes its report from the test step.
-    expect(test.env).toEqual({
+    // The report must be produced even when the suite comes from the task cache.
+    const benchmark = workflow.jobs.test!.steps!.find(
+      (step) => step.name === "Measure client wire benchmark",
+    )!;
+    expect(benchmark).toMatchObject({
+      if: "${{ !cancelled() && matrix.part == 3 }}",
+      "working-directory": "packages/client-runtime",
+      run: "vp test run benchmarks/wireEfficiency.test.ts",
+    });
+    expect(benchmark.env).toEqual({
       T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH:
         "${{ runner.temp }}/t3code-client-wire-benchmark.md",
       T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: "${{ runner.temp }}/client-wire-benchmark.json",
@@ -845,6 +853,9 @@ describe("CI workflow decisions", () => {
         include: Array<{ part: number; packages: string; args?: string }>;
       }
     ).include;
+    expect(parts.find((part) => part.part === 3)!.packages).toContain(
+      "--filter @t3tools/client-runtime",
+    );
     expect(parts.find((part) => part.part === 5)!.packages).toContain("--filter @t3tools/ssh");
     expect(parts.map((part) => part.part)).toEqual([1, 2, 3, 4, 5, 6]);
     const filters = (packages: string) =>

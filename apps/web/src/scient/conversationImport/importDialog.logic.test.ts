@@ -6,7 +6,7 @@ import {
   importFailureMessage,
   importFileProblem,
 } from "./importDialog.logic";
-import { ScientConversationImportError } from "@t3tools/contracts";
+import { ScientConversationImportError } from "@t3tools/contracts/scientConversationImport";
 
 describe("importFileProblem", () => {
   it("refuses other formats, empty files, and files over the limit", () => {

@@ -1,9 +1,9 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountBrowserSessions,
-  type AccountId,
-  type AccountSummary,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  AccountBrowserSessions,
+  AccountId,
+  AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
 import { isGoogleSessionRow, signedInMomentsAgo } from "./AccountDecisions.ts";
 
 /**

@@ -1,8 +1,8 @@
 // SCIENT-OWNED: the app's memory of Overleaf links, per workspace. The status
 // reads the folder, so it is read once and refreshed after a sync, on window
 // focus and when an editor in the folder saves, never once per file header.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientOverleafConnectionList,
   ScientOverleafConflictChoice,
   ScientOverleafRemoteState,
@@ -10,7 +10,7 @@ import type {
   ScientOverleafStatus,
   ScientOverleafSyncResult,
   ScientOverleafUnreadableRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 import { getMessages } from "gt-react";
 import { useSyncExternalStore } from "react";
 

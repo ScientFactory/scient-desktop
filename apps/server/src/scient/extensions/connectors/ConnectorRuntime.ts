@@ -9,8 +9,8 @@ import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { type AccountSummary, accountName, AccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  type AccountSummary,
   type ConnectorAddInput,
   type ConnectorAddResult,
   type ConnectorAuthSummary,
@@ -20,13 +20,12 @@ import {
   type ExtensionDeliverySkipReason,
   type ExtensionsChangedEvent,
   ExtensionsError,
-  type GrantScope,
   isReservedConnectorServerName,
   matchesExtensionAddressTemplate,
-  type ProjectId,
-  type ProviderInstanceId,
-  type VaultSecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { GrantScope, VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -49,7 +48,6 @@ import * as Stream from "effect/Stream";
 import { AccountsService, laterThan, typedDigest } from "../../accounts/AccountsService.ts";
 import { connectorKeyAuth, keepTypedConnectorKeys } from "./connectorKeyMigration.ts";
 import { accountTokenRef, boundAccountId } from "../../accounts/AccountBoundRef.ts";
-import { accountName, AccountId } from "@t3tools/contracts";
 import {
   type ConnectorSessionsShape,
   makeConnectorSessions,

@@ -12,7 +12,7 @@ import type {
   ZoteroConnectionStatus,
   ZoteroImportScope,
   ZoteroLibraryPage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 
 import {
   completedImportCounts,

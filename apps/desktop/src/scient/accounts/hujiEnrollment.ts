@@ -3,9 +3,9 @@ import * as NodeCrypto from "node:crypto";
 import {
   AccountId,
   AccountSetupPage,
-  type HujiClosedAt,
   type HujiTrialStop,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { HujiClosedAt } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { readQr } from "@t3tools/shared/scientSetupQr";
 import { setupImageScript } from "@t3tools/shared/scientSetupPage";
 import { sealPageSecrets } from "@t3tools/shared/scientPageSeal";

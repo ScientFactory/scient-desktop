@@ -4,7 +4,7 @@ import {
   type AccountSignInEnd,
   type AccountSummary,
   type UniversitySignOut,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import {
   hasSavedSignIn,
   signedOutOnPurpose,

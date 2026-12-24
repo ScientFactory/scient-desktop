@@ -1,4 +1,4 @@
-import type { NotebookFreshRun } from "@t3tools/contracts";
+import type { NotebookFreshRun } from "@t3tools/contracts/scientNotebook";
 import { T, useGT, Var } from "gt-react";
 
 /** What a running fresh run is doing, short enough to sit in the Run button. */

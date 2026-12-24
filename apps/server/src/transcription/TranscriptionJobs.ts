@@ -2,26 +2,26 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import { NonNegativeInt, type ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  NonNegativeInt,
   RecordingSessionCommand,
   RecordingSessionId,
   RecordingSessionType,
   type RecordingSessionResult,
+} from "@t3tools/contracts/recordingSession";
+import {
   LEGACY_WORDS_TRANSITION_ENABLED,
-  ProviderInstanceId,
-  ModelSelection,
-  type ProjectId,
-  SpeechCustomWords,
   type DictationVocabulary,
   DictationWordsError,
   type WordsCommand,
   type WordsCommandResult,
-  type ThreadId,
   TranscriptionWord,
   TranscriptionWords,
-  type RecordingEngineSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/transcriptionWords";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { SpeechCustomWords } from "@t3tools/contracts/speech";
+import type { RecordingEngineSelection } from "@t3tools/contracts/settings";
 import * as Equal from "effect/Equal";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

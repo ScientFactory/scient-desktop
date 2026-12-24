@@ -1,4 +1,5 @@
-import { EnvironmentId, IsoDateTime, ProjectId, VcsDriverKind } from "@t3tools/contracts";
+import { EnvironmentId, IsoDateTime, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { VcsDriverKind } from "@t3tools/contracts/vcs";
 import * as Schema from "effect/Schema";
 import {
   WorkspaceAuthorityGeneration,

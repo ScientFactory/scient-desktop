@@ -1,12 +1,14 @@
 import {
   SPEECH_MAX_OPTIONS_BYTES,
-  LEGACY_WORDS_TRANSITION_ENABLED,
-  type TranscriptionWord,
   type SpeechCustomWords,
   type SpeechAudioEncoding,
   type SpeechBenchmarkTier,
   SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import {
+  LEGACY_WORDS_TRANSITION_ENABLED,
+  type TranscriptionWord,
+} from "@t3tools/contracts/transcriptionWords";
 import * as Schema from "effect/Schema";
 import recommendationPolicy from "./speechRecommendationPolicy.json" with { type: "json" };
 

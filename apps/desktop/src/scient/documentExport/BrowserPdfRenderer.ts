@@ -1,7 +1,5 @@
-import {
-  BROWSER_PDF_EXPORT_MAX_BYTES,
-  type DesktopPreviewPdfExportArtifact,
-} from "@t3tools/contracts";
+import { BROWSER_PDF_EXPORT_MAX_BYTES } from "@t3tools/contracts/browserPdfExport";
+import type { DesktopPreviewPdfExportArtifact } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

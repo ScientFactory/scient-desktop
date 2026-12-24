@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { ComputeExecutionId, ComputeProjectId, ComputeSessionId } from "@t3tools/contracts";
+import {
+  ComputeExecutionId,
+  ComputeProjectId,
+  ComputeSessionId,
+} from "@t3tools/contracts/scient-compute";
 import { downloadBlob } from "~/components/preview/staticImageActions";
 import { downloadComputeNativeFigure } from "./ComputeOutputViewDownload";
 import {

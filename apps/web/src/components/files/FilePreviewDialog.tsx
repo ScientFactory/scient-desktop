@@ -1,10 +1,8 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type {
-  EditorId,
-  ProjectId,
-  ResolvedKeybindingsConfig,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
@@ -38,6 +36,11 @@ import {
   RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
   RENDER_MARKDOWN_STORAGE_KEY,
 } from "./filePreviewMode";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { resolveShortcutCommand } from "../../keybindings";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
+import { FILE_PREVIEW_DIALOG_ID } from "../../lib/previewFocus";
+import { isMacPlatform } from "../../lib/utils";
 
 // SCIENT-FORK:START — Scient's source editors keep one undo history per file.
 const FilePreviewPanel = lazyPanel(
@@ -89,6 +92,25 @@ function showFileInDialog(threadKey: string, relativePath: string, line: number 
     threadKey,
     value: { relativePath, line, revealRequestId: ++lastRevealRequestId },
   });
+}
+
+/** Focus starts on the header, and only a key press opens the code's search, so pass it on. */
+function passFindToCode(
+  { target, currentTarget, nativeEvent }: ReactKeyboardEvent<HTMLElement>,
+  keybindings: ResolvedKeybindingsConfig,
+) {
+  const viewer = currentTarget.querySelector("diffs-container");
+  const code = viewer?.shadowRoot?.querySelector("[data-content]");
+  if (!code || !isElementOfAnyWindow(target) || !currentTarget.contains(target)) return;
+  if (viewer?.contains(target) || nativeEvent.defaultPrevented) return;
+  const context = { previewFocus: true };
+  if (resolveShortcutCommand(nativeEvent, keybindings, { context }) !== "preview.find") return;
+  // The code answers only its own Find key. The marker keeps app shortcuts on that key from it.
+  const mod = isMacPlatform(navigator.platform) ? "metaKey" : "ctrlKey";
+  const find = { key: "f", [mod]: true, cancelable: true, composed: true };
+  viewer?.setAttribute("data-keybinding-capture", "");
+  if (!code.dispatchEvent(new KeyboardEvent("keydown", find))) nativeEvent.preventDefault();
+  viewer?.removeAttribute("data-keybinding-capture");
 }
 
 /** Opens a file link where the user chose: in a dialog over the chat, or in the side panel. */
@@ -190,14 +212,22 @@ export function FilePreviewDialogHost(props: {
   return (
     <Dialog
       open={open}
-      onOpenChange={(nextOpen) => {
+      onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
+        // An Escape used in the code's search box closed the search. The code text marks every
+        // Escape as used, even with nothing to close, so that alone must not keep the file open.
+        const [source = null] = eventDetails.event.composedPath();
+        const inSearch = isElementOfAnyWindow(source) && source.closest("[data-search-panel]");
+        if (eventDetails.reason === "escape-key" && eventDetails.event.defaultPrevented && inSearch)
+          return eventDetails.cancel();
         // A link clicked in the dialog may still be looking up its file; it must not reopen this.
         useRightPanelStore.getState().markUserAction(threadRef);
         closeThreadOverlay(filePreviewDialogAtom);
       }}
     >
       <DialogPopup
+        id={open ? FILE_PREVIEW_DIALOG_ID : undefined}
+        onKeyDown={(event) => passFindToCode(event, props.keybindings)}
         className="h-[min(85dvh,56rem)] max-w-5xl overflow-hidden"
         closeButtonSize="icon-xs"
         finalFocus={() => refocusOpener(opener)}

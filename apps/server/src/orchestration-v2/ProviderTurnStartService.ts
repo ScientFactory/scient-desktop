@@ -1,4 +1,7 @@
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   type ContextHandoffItem,
   isContextHistoryItem,
@@ -25,7 +28,15 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ProviderTurnId,
+  type ProviderSessionId,
+  RunId,
+  RunAttemptId,
+  NodeId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import {
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
@@ -36,18 +47,12 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  type ProviderTurnId,
   idleCompactionOf,
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
-  type ProviderSessionId,
-  RunId,
-  RunAttemptId,
-  NodeId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -67,7 +72,6 @@ import {
   makeTurnStartHistory,
   startFrozenConversationFork,
 } from "./scient-fork/PortableTurnStart.ts";
-import { providerTurnsOutsideRolledBackRuns } from "./scient-fork/ConversationForkNativeSource.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — a pending start keeps its session out of idle release.
 import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
@@ -527,6 +531,13 @@ export const layer: Layer.Layer<
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    // SCIENT-FORK:START — deferred history exposes the same pasted text paths as immediate history.
+    const resolveHistory = (input: Parameters<typeof projectionStore.resolveContextHistory>[0]) =>
+      projectionStore.resolveContextHistory({
+        ...input,
+        attachmentsDir: serverConfig.attachmentsDir,
+      });
+    // SCIENT-FORK:END
     const skillPlanner = yield* ScientSkillSessionPlanner;
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2849,13 +2860,15 @@ export const layer: Layer.Layer<
             return frozenStart.providerThread;
           }
           // SCIENT-FORK:END
-          let sourceProjection = yield* projectionStore.getThreadRecords(
+          const sourceRunId = nativeForkTransfer.sourcePoint.runId;
+          const sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
             ["runs", "providerThreads", "attempts", "providerTurns"],
+            sourceRunId === undefined
+              ? { runIds: [], providerThreadIds: [], attemptIds: [], providerTurnIds: [] }
+              : { forkSource: { point: { type: "run", runId: sourceRunId }, withLaterWork: true } },
           );
-          const sourceRun = sourceProjection.runs.find(
-            (candidate) => candidate.id === nativeForkTransfer.sourcePoint.runId,
-          );
+          const sourceRun = sourceProjection.runs.find((candidate) => candidate.id === sourceRunId);
           const sourceProviderThread = sourceProjection.providerThreads.find(
             (candidate) => candidate.id === sourceRun?.providerThreadId,
           );
@@ -2894,8 +2907,18 @@ export const layer: Layer.Layer<
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceProviderThread,
-                // SCIENT-FORK:START — one rule drops rolled-back turns here and in frozen forks.
-                sourceProviderTurns: providerTurnsOutsideRolledBackRuns(sourceProjection),
+                sourceRunHasAssistantMessage: projectionStore
+                  .getThreadRecords(nativeForkTransfer.sourceThreadId, ["messages"], {
+                    messageRunIds: [sourceRun.id],
+                    messageRoles: ["assistant"],
+                    recentMessageLimit: 1,
+                  })
+                  .pipe(
+                    Effect.map(({ messages }) => messages.length > 0),
+                    Effect.orElseSucceed(() => true),
+                  ),
+                sourceProviderTurns: sourceProjection.providerTurns,
+                // SCIENT-FORK:START — reserve the destination id.
                 targetProviderThreadId: providerThread.id,
                 // SCIENT-FORK:END
                 targetThreadId: projection.thread.id,
@@ -2923,22 +2946,14 @@ export const layer: Layer.Layer<
               message: startFailureMessage(forked.failure),
               class: "provider_error",
             }).message;
-            sourceProjection = {
-              ...sourceProjection,
-              ...(yield* projectionStore.getThreadRecords(nativeForkTransfer.sourceThreadId, [
-                "runs",
-                "attempts",
-              ])),
-            };
           }
           const nativeForkFailed = nativeForkFailure !== undefined;
           // SCIENT-FORK:START — a frozen parent's rows are read here too, by reference.
-          const sourceItems = yield* ContextHandoffService.readPortableForkItems(
+          const history = yield* ContextHandoffService.readForkHistoryItems(
             projectionStore,
-            sourceProjection,
             sourceRun,
-            !forceBytePolicy,
             projection.thread,
+            !forceBytePolicy,
           );
           // SCIENT-FORK:END
           const createdAt = yield* DateTime.now;
@@ -2954,12 +2969,12 @@ export const layer: Layer.Layer<
             fromProviderInstanceId: sourceRun.providerInstanceId,
             toProviderInstanceId: run.providerInstanceId,
             coveredRunOrdinals: ContextHandoffService.visibleDeltaRunOrdinals(
-              sourceProjection,
-              sourceItems,
+              history,
+              history.items,
             ),
             strategy: "full_thread_summary",
-            items: sourceItems,
-            runs: sourceProjection.runs,
+            items: history.items,
+            runs: history.runs,
             createdAt,
           });
           const loaded = yield* loadFromProvider(
@@ -3238,7 +3253,7 @@ export const layer: Layer.Layer<
             providerThread: { ...resumed.success, id: providerThread.id },
             // SCIENT-FORK:START — Scient policy, source resolver, and provenance.
             budget: context.budget(handoffs),
-            resolveHistory: projectionStore.resolveContextHistory,
+            resolveHistory,
             ...scientHandoffDeliveryProvenance(projection.thread, conversationFork),
             // SCIENT-FORK:END
             deferInline: slashCommand,
@@ -3261,7 +3276,7 @@ export const layer: Layer.Layer<
             providerThread: freshThread,
             // SCIENT-FORK:START — Scient policy, source resolver, and provenance.
             budget: freshContext.budget(withRecoveryHandoff(handoff)),
-            resolveHistory: projectionStore.resolveContextHistory,
+            resolveHistory,
             ...scientHandoffDeliveryProvenance(projection.thread, conversationFork),
             // SCIENT-FORK:END
             alreadyDeliveredItemIds: freshContext.deliveredItemIds,
@@ -3838,7 +3853,7 @@ export const layer: Layer.Layer<
               // SCIENT-FORK:END
               alreadyDeliveredItemIds: deliveryTarget.deliveredItemIds,
               // SCIENT-FORK:START — the required source resolver never falls back to lost history.
-              resolveHistory: projectionStore.resolveContextHistory,
+              resolveHistory,
               // SCIENT-FORK:END
               // SCIENT-FORK:START — fork workspace and import provenance.
               ...scientHandoffDeliveryProvenance(projection.thread, conversationFork),
@@ -3922,6 +3937,32 @@ export const layer: Layer.Layer<
               ? RESUME_PROMPT
               : preparedUserText;
           const text = slashCommand ? preparedUserText : withInlineContext(context, requestText);
+          let offerRecorded = false;
+          const onPromptOffer = Effect.suspend(() => {
+            // An adapter can send the same prompt again, also after its delivery was recorded.
+            if (offerRecorded) return Effect.void;
+            return inlineDeliveryLock.withPermits(1)(
+              Effect.suspend(() => (promptDroppedOnTerminal ? Effect.void : delivery.offered)).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    offerRecorded = true;
+                  }),
+                ),
+                // Sent without this mark, a lost acceptance would send the history twice.
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: session.driver,
+                      threadId: projection.thread.id,
+                      providerThreadId: targetThread.id,
+                      runId: run.id,
+                      cause,
+                      refusedBeforePrompt: true,
+                    }),
+                ),
+              ),
+            );
+          });
           const promptless = turnInput.resume && !prompted;
           const operation = promptless
             ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -3944,6 +3985,7 @@ export const layer: Layer.Layer<
                 ...(text === preparedUserText
                   ? {}
                   : { inlineContextLength: text.length - preparedUserText.length }),
+                ...(delivery.inlineHandoffs.length === 0 ? {} : { onPromptOffer }),
               });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.

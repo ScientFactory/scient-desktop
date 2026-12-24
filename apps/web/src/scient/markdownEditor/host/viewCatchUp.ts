@@ -1,7 +1,6 @@
 import { sourcePatchesReach, sourceStringChange } from "@scientfactory/scient-document";
 
 import type { MarkdownPersistenceLease } from "../persistence/markdownPersistenceRegistry";
-import { leaseSharesHistory } from "./sharedHistoryLease";
 import type { MarkdownViewTarget } from "./markdownViewSwitch";
 
 /** One exact change to the source a view shows. */
@@ -23,10 +22,7 @@ export function viewCatchUpPatches(
   shownVersion: number | null,
   target: MarkdownViewTarget,
 ): ViewCatchUpPatch[] {
-  const span =
-    shownVersion !== null && leaseSharesHistory(persistence)
-      ? persistence.getChangesSince(shownVersion)
-      : null;
+  const span = shownVersion !== null ? persistence.getChangesSince(shownVersion) : null;
   if (
     span !== null &&
     span.toVersion === target.editVersion &&

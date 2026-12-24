@@ -1,4 +1,4 @@
-import type { ConnectorSummary } from "@t3tools/contracts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 
 /** What an agent is told a connector needs, in one word. */
 export const AGENT_CONNECTOR_STATUSES = [

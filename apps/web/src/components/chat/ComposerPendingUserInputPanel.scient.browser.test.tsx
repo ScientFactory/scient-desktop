@@ -1,5 +1,5 @@
 import { render } from "../../../test/render";
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { describe, expect, it } from "vite-plus/test";
 

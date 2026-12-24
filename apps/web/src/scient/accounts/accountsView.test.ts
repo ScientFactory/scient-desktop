@@ -1,19 +1,17 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
   AccountId,
   accountKeyReference,
-  BrowserProfileId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
-  type ConnectorSummary,
-  ConnectorId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { type ConnectorSummary, ConnectorId } from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   captureFollowUp,
   accountStatusLabel,
@@ -52,7 +50,7 @@ import {
   toggleScope,
   changedSourceProfile,
 } from "./accountsView";
-import { keptAgentOf } from "@t3tools/contracts";
+import { keptAgentOf } from "@t3tools/contracts/scient/accounts";
 import { siteMatchesUrl } from "@t3tools/shared/scientSiteMatch";
 
 function website(profileId?: string): AccountSummary {

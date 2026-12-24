@@ -1,11 +1,11 @@
 import { T, useGT, useMessages, Var } from "gt-react";
-import {
-  type EnvironmentId,
-  type ProviderConnectionMethod,
-  type ProviderConnectionOperation,
-  type ProviderManagedRuntimeAction,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderConnectionMethod,
+  ProviderConnectionOperation,
+  ProviderManagedRuntimeAction,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

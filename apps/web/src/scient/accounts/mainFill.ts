@@ -1,24 +1,29 @@
 import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
+  resolveBrowserProfiles,
+  type BrowserProfile,
+  isBuiltInBrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
+import {
   defaultBrowserProfileRecord,
   GOOGLE_SITE,
-  resolveBrowserProfiles,
   type AccountsSnapshot,
   type AccountSummary,
-  type BrowserProfile,
-  type BrowserImportSourceId,
   type BrowserProfileRecord,
-  type DesktopAccountsBridge,
-  type DesktopFillMainInput,
-  type DesktopFillMainResult,
-  type EnvironmentId,
-  isBuiltInBrowserProfileId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { BrowserImportSourceId } from "@t3tools/contracts/browserImport";
+import type {
+  DesktopAccountsBridge,
+  DesktopFillMainInput,
+  DesktopFillMainResult,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { profileSignIns } from "@t3tools/shared/scientBrowserProfileChoice";
 import { holdsSignIn } from "@t3tools/shared/scientSessionCookies";
 import { siteOf, siteUnder, sitesNest } from "@t3tools/shared/scientSiteMatch";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { resolveBrowserDefaults } from "~/browser/browserDefaults";
 import { getClientSettings, persistClientSettingsUpdate } from "~/hooks/useSettings";

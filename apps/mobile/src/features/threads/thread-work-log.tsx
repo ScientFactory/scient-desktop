@@ -48,20 +48,20 @@ import {
   View,
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import type { AssetImageDimensions } from "@t3tools/contracts/assets";
 import {
-  type AssetImageDimensions,
-  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type RunId,
-  type ScopedThreadRef,
-  type ServerSettings,
   type ThreadId,
   type TurnItemId,
   MessageId,
-  type ToolActivityIcon,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE } from "@t3tools/contracts/orchestrationV2";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as DateTime from "effect/DateTime";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -71,7 +71,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 // SCIENT-FORK:START — a requested MCP sign-in follows the chat's live MCP status.
-import { isMcpSignInRequestNotice, requestedMcpSignInIsOpen } from "@t3tools/contracts";
+import {
+  isMcpSignInRequestNotice,
+  requestedMcpSignInIsOpen,
+} from "@t3tools/contracts/threadMcpStatus";
 import { threadMcpStatus } from "../../state/threadMcpStatus";
 // SCIENT-FORK:END
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
@@ -831,6 +834,10 @@ function ThreadWorkGroupList(props: {
         dataKey={props.groupId}
         keyExtractor={workLogRowKey}
         estimatedItemSize={props.rowSizing.estimatedRowHeight + WORK_ROW_GAP}
+        estimatedListSize={{ height, width: 0 }}
+        showImmediately={
+          initialScrollIndex === undefined && props.rowSizing.fixedRowHeight !== undefined
+        }
         getFixedItemSize={getFixedItemSize}
         initialScrollIndex={initialScrollIndex}
         recycleItems={false}
@@ -1382,7 +1389,9 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     <Animated.View
       layout={WORK_LOG_LAYOUT_TRANSITION}
       className="overflow-hidden"
-      {...(isFreshRow(row.createdAt) ? { entering: FadeIn.duration(200) } : {})}
+      {...(!row.groupedToolDetail && isFreshRow(row.createdAt)
+        ? { entering: FadeIn.duration(200) }
+        : {})}
     >
       <WorkLogPressable
         trailing={
@@ -1774,7 +1783,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly summaryKind: ToolGroupSummaryKind;
   readonly summaryToolIcon?: "browser" | "device" | "scient" | "pull-request" | "brain";
   readonly themeAppearance: "light" | "dark";
-  readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;
+  readonly toolSurface?: import("@t3tools/contracts/providerRuntime").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   /** The group's tool source, for an icon T3 found that the provider didn't send. */
   readonly toolSourceKey?: string | undefined;

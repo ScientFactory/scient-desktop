@@ -1,4 +1,4 @@
-import { RoomStreamEvent } from "@t3tools/contracts";
+import { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

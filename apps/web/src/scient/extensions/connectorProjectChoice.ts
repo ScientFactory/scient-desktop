@@ -1,4 +1,5 @@
-import type { ConnectorSummary, ProjectId } from "@t3tools/contracts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useActionLock } from "./extensionActions";

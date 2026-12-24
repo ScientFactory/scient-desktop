@@ -1,5 +1,5 @@
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { saveEnvironmentPdfEdit } from "@t3tools/client-runtime/state/scient-pdf-edits";
 import { runtime } from "~/lib/runtime";
 import { readPreparedConnection } from "~/state/session";

@@ -19,11 +19,11 @@ import {
 // SCIENT-FORK:START — recover MCP tool commands from OMP bash results.
 import { scientOmpCommandIdentity } from "./scientOmpCommandIdentity.ts";
 // SCIENT-FORK:END
+import type { OrchestrationV2ProviderThreadNativeMetadata } from "@t3tools/contracts/orchestrationV2";
 import type {
-  OrchestrationV2ProviderThreadNativeMetadata,
   ThreadTokenUsageSnapshot,
   ToolLifecycleItemType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

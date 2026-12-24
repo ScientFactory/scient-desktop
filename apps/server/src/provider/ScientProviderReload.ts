@@ -2,7 +2,8 @@
  * Strict refresh must fail instead of retaining cached providers. Clear proven authentication
  * failure only after fresh verification of the unchanged instance's replacement succeeds.
  */
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";

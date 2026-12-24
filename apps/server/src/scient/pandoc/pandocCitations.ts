@@ -3,7 +3,11 @@
  * only when every key has a bundled CSL reference; otherwise retain authored text and report
  * unformatted keys instead of silently changing meaning.
  */
-import type { CslItem, DocumentCitation, DocumentWarning } from "@t3tools/contracts";
+import type {
+  CslItem,
+  DocumentCitation,
+  DocumentWarning,
+} from "@t3tools/contracts/scientConversationExport";
 
 import { forEachInlineList, textInlines, type PandocNode } from "./pandocAst.ts";
 

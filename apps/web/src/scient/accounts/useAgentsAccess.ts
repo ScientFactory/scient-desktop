@@ -1,5 +1,5 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, plural, part, useMessages } from "gt-react";
-import type { EnvironmentId } from "@t3tools/contracts";
 import { toastManager } from "~/components/ui/toast";
 import { updateConnector } from "~/scient/extensions/extensionsState";
 import { accountsState } from "./accountsState";

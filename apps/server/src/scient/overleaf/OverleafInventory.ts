@@ -9,7 +9,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 
-import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts";
+import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts/scientOverleaf";
 
 import { SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE } from "@scientfactory/project-init";
 

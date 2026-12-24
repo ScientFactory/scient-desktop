@@ -1,5 +1,5 @@
 /** The address that says whether an account is signed in, and as whom. */
-import type { AccountSummary } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
   OPEN_ATHENS_CHECK_PAGE,
   openAthensUniversity,

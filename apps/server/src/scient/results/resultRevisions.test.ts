@@ -5,7 +5,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { it as effectIt } from "@effect/vitest";
-import { ComputeExecutionId, ComputeProjectId, ComputeSessionId } from "@t3tools/contracts";
+import {
+  ComputeExecutionId,
+  ComputeProjectId,
+  ComputeSessionId,
+} from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 import { makeNotebookReader } from "../notebook/notebookReader.ts";
 import { compareResultRevisions } from "./resultComparison.ts";

@@ -3,12 +3,12 @@
  * inputs to fixed scratch names and share one conversion deadline. Publish only by successful
  * partial-file rename; interruption kills the process and removes partial/scratch state.
  */
-import {
-  SCIENT_WORD_CONVERSION_TIMEOUT_MS,
-  type DocumentBundle,
-  type DocumentCitation,
-  type DocumentWarning,
-} from "@t3tools/contracts";
+import { SCIENT_WORD_CONVERSION_TIMEOUT_MS } from "@t3tools/contracts/scientPandoc";
+import type {
+  DocumentBundle,
+  DocumentCitation,
+  DocumentWarning,
+} from "@t3tools/contracts/scientConversationExport";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

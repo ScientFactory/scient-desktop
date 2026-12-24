@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { isScientRegionAnchor } from "@t3tools/contracts";
+import { isScientRegionAnchor } from "@t3tools/contracts/scientAnnotations";
 
 import {
   importScientAnnotations,

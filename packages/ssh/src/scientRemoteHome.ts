@@ -4,7 +4,7 @@
 // paths.
 import * as Effect from "effect/Effect";
 
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 
 import type * as SshAuth from "./auth.ts";
 import { runSshCommand } from "./command.ts";

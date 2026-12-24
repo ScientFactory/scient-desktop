@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-date -- A backup's end is reported with an interoperable ISO timestamp.
 import { backUpScientLibrary } from "@scientfactory/scient-sources/library-backup";
 import type { ScientLibraryLocation } from "@scientfactory/scient-sources/library-root";
-import type { ScientSourcesBackupStatus } from "@t3tools/contracts";
+import type { ScientSourcesBackupStatus } from "@t3tools/contracts/scientSources";
 
 /**
  * The Library's backup in this server, by Library folder: one at a time, running on after the

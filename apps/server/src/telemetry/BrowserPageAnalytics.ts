@@ -5,9 +5,8 @@
 import {
   INCOGNITO_BROWSER_PROFILE_ID,
   DEFAULT_BROWSER_PROFILE_ID,
-  type PreviewEvent,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { PreviewEvent, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { browserSite } from "@t3tools/shared/scientBrowserSite";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

@@ -3,24 +3,8 @@ import {
   ComputeResultParameterValues,
   ComputeResultValue,
   ComputeResultsRerunInput,
-  NotebookFreshRun,
-  NotebookFreshRunStatusInput,
-  NotebookFreshRunStopInput,
-  ComputeRunHistoryInput,
-  ComputeRunHistoryResult,
   ComputeResultsRerunResult,
-  DataProfile,
-  DataTableColumn,
-  DataViewFilter,
-  DataViewRevision,
-  DataViewSaveInput,
-  DataTableRow,
   ComputeResultRevisionId,
-  ResultHandoffChoices,
-  ResultHandoffExportInput,
-  ResultHandoffExportResult,
-  ResultHandoffVerifyInput,
-  ResultHandoffVerifyResult,
   ComputeResultListedAttempt,
   ComputeResultOutputContent,
   ComputeResultRevision,
@@ -29,9 +13,31 @@ import {
   ComputeResultsCompareInput,
   ComputeResultsCompareResult,
   ComputeResultsHistoryResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import {
+  NotebookFreshRun,
+  NotebookFreshRunStatusInput,
+  NotebookFreshRunStopInput,
+} from "@t3tools/contracts/scientNotebook";
+import { ComputeRunHistoryInput, ComputeRunHistoryResult } from "@t3tools/contracts/scient-compute";
+import {
+  DataProfile,
+  DataTableColumn,
+  DataViewFilter,
+  DataViewRevision,
+  DataViewSaveInput,
+  DataTableRow,
+} from "@t3tools/contracts/scientData";
+import {
+  ResultHandoffChoices,
+  ResultHandoffExportInput,
+  ResultHandoffExportResult,
+  ResultHandoffVerifyInput,
+  ResultHandoffVerifyResult,
+} from "@t3tools/contracts/scientResultHandoff";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import { ScientOperation, type OperationDefinition } from "../../ScientOperationTool.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";

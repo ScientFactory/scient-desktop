@@ -7,7 +7,7 @@ import {
   ComputeSessionId,
   INITIAL_COMPUTE_SESSION_GENERATION,
   type ComputeOutput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 import {
   compareComputeFigureRevisions,

@@ -3,7 +3,7 @@ import {
   type McpServerTransport,
   type McpServerVariable,
   type ResolvedMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 
 import { resolveSpawnCommand } from "./shell.ts";

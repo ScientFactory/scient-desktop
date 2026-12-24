@@ -1,17 +1,17 @@
 import * as Base64Url from "effect/encoding/Base64Url";
 // oxlint-disable effecttsgo/node-builtin-import -- Operation identity stays server-owned.
 import { ArtifactProducerId, ProducingOperationId } from "@scientfactory/document-artifacts";
+import { BROWSER_PDF_EXPORT_MAX_BYTES } from "@t3tools/contracts/browserPdfExport";
 import {
-  BROWSER_PDF_EXPORT_MAX_BYTES,
   ScientDocumentPdfExportError,
   scientDocumentBlockedRequestsNote,
   scientDocumentReadinessRejection,
-  type DocumentWarning,
   type ScientDocumentPageDiagnostic,
   type ScientDocumentPageRenderResult,
   type ScientDocumentPdfPublished,
   type ScientDocumentPdfPublishInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import type { DocumentWarning } from "@t3tools/contracts/scientConversationExport";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";

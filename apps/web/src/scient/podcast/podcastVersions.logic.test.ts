@@ -1,4 +1,4 @@
-import { MAX_PODCAST_SCRIPT_CHARACTERS } from "@t3tools/contracts";
+import { MAX_PODCAST_SCRIPT_CHARACTERS } from "@t3tools/contracts/project";
 import { expect, it } from "vitest";
 import {
   formatPodcastDocument,

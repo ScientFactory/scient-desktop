@@ -1,14 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A task's id uses the operating system CSPRNG.
+import { AccountsError, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
-  AccountsError,
-  type AccountSummary,
   type EnvironmentId,
   type ProjectId,
-  SCHEDULED_TASK_CHANGED_ELSEWHERE,
-  ScheduledTaskError,
   ScheduledTaskId,
+} from "@t3tools/contracts/baseSchemas";
+import { SCHEDULED_TASK_CHANGED_ELSEWHERE } from "@t3tools/contracts/scient/scheduledTaskRevision";
+import {
+  ScheduledTaskError,
   type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";

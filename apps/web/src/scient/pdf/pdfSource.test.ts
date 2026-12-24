@@ -6,7 +6,7 @@ import {
   LogicalDocumentKey,
   PdfSourceDescriptor,
 } from "@scientfactory/document-artifacts";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
 
 import { createMemoryStorage } from "~/lib/storage";

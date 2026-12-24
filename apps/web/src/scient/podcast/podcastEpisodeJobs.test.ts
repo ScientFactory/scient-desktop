@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectId, type PodcastJobState } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PodcastJobState } from "@t3tools/contracts/project";
 import { expect, it, vi } from "vitest";
 import {
   beginPodcastFileMove,

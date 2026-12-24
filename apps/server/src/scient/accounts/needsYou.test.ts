@@ -1,4 +1,4 @@
-import { AccountId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { expect, it } from "vite-plus/test";
 import { withNeedsYouSettled } from "./needsYou.ts";
 

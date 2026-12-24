@@ -1,4 +1,5 @@
-import { DEFAULT_BROWSER_PROFILE_ID, type AccountSummary } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { signInAddress } from "@t3tools/shared/scientAccountIdentity";
 import { siteHost } from "@t3tools/shared/scientSiteMatch";
 

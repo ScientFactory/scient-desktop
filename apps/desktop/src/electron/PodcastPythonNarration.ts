@@ -9,7 +9,7 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { PODCAST_LANGUAGES } from "@t3tools/contracts";
+import { PODCAST_LANGUAGES } from "@t3tools/contracts/scient/chatGptDictation";
 import {
   DEFAULT_DESKTOP_PODCAST_VOICES,
   desktopVoiceSupportsLanguage,

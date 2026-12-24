@@ -1,4 +1,4 @@
-import { EnvironmentFilePath } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

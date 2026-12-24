@@ -11,7 +11,7 @@ import {
   WorkspaceOpenWithError,
   type WorkspaceOpenWithInput,
   type WorkspaceOpenWithTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/workspaceEntryChanges";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Effect from "effect/Effect";

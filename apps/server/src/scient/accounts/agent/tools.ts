@@ -11,21 +11,21 @@ import {
   AccountSite,
   AccountSummary,
   AccountsError,
-  BrowserProfileId,
   EnvironmentVariableName,
   PaperAsked,
   PaperItem,
   PaperItemState,
   PaperVersion,
-  PreviewTabId,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { WorkspaceBindingResolver } from "../../projectScope/WorkspaceBindingResolver.ts";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { ScientOperation, type OperationDefinition } from "../../../mcp/ScientOperationTool.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 

@@ -1,4 +1,4 @@
-import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 export function resolveScientSkillListInput(input: {
   readonly routeKind: "server" | "draft";

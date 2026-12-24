@@ -2,16 +2,15 @@
 import { invitationText, privateSignInMessage } from "./signInMessage.ts";
 import { chatKind, makeWhatsAppUsage } from "./usage.ts";
 import * as NodeCrypto from "node:crypto";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  RunId,
-  ThreadId,
   WhatsAppError,
   WhatsAppToolError,
   type WhatsAppTalkCommand,
   type WhatsAppTalkStatus,
-  type OrchestrationV2ThreadShell,
   type WhatsAppStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/whatsapp";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

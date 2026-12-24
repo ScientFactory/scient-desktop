@@ -1,4 +1,4 @@
-import type { EnvironmentSpeechModel } from "@t3tools/contracts";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import catalog from "./catalog.json" with { type: "json" };
 // SCIENT-FORK: models the generated catalog does not carry, such as ivrit.ai's Hebrew Whisper.
 import scientModels from "./scientSpeechModels.json" with { type: "json" };

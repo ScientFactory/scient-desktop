@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { JsignConfigurationError, signWithJsign } from "./windows-jsign.ts";
 
 // SCIENT-FORK: Scient rejects a signing endpoint that is not a bare HTTPS host before jsign runs.

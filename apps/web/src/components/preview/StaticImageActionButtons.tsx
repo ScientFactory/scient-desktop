@@ -1,6 +1,6 @@
 "use client";
 
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import { CopyIcon, DownloadIcon, LoaderCircleIcon } from "lucide-react";
 import { useState } from "react";

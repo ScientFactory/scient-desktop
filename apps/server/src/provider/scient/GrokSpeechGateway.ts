@@ -2,7 +2,7 @@
  * Grok narration with the user's Grok sign-in: Scient Agent's `auth-gateway stdio` holds the
  * sign-in, so Scient sends it one speech request per passage and never sees the credential.
  */
-import { PodcastNarrationError } from "@t3tools/contracts";
+import { PodcastNarrationError } from "@t3tools/contracts/scient/chatGptDictation";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,7 +10,8 @@ import * as Path from "effect/Path";
 import * as Pull from "effect/Pull";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { PODCAST_SPEECH_ROUTES } from "../../speech/podcastVoiceRoutes.ts";
 import { SCIENT_AGENT_CONFIG_FILES_ENV } from "./ScientAgentHostConfig.ts";
 

@@ -1,19 +1,21 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, expect, it } from "@effect/vitest";
+import { SCHEDULED_TASK_CHANGED_ELSEWHERE } from "@t3tools/contracts/scient/scheduledTaskRevision";
 import {
   type AccountId,
   AccountsError,
   type AccountsSnapshot,
-  BrowserProfileId,
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import {
   CommandId,
   EnvironmentId,
-  PreviewAutomationNoAvailableHostError,
   ProjectId,
-  ProviderInstanceId,
-  SCHEDULED_TASK_CHANGED_ELSEWHERE,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationNoAvailableHostError } from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

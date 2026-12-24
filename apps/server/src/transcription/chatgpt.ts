@@ -1,14 +1,12 @@
-import {
-  ChatGptDictationError,
-  VoiceTranscriptionLanguage,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ChatGptDictationError } from "@t3tools/contracts/scient/chatGptDictation";
+import { VoiceTranscriptionLanguage } from "@t3tools/contracts/voice";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ProviderInstances from "../provider/ProviderInstanceRegistry.ts";
 import {
   makeChatGptDictationThroughCodex,

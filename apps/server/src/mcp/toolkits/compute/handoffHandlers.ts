@@ -2,7 +2,8 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { ComputeResultRevisionId, ResultHandoffVerifyInput } from "@t3tools/contracts";
+import type { ComputeResultRevisionId } from "@t3tools/contracts/scientComputeResults";
+import type { ResultHandoffVerifyInput } from "@t3tools/contracts/scientResultHandoff";
 import * as Effect from "effect/Effect";
 
 import { agentScope, computeFailed, toolError } from "./agentComputeScope.ts";

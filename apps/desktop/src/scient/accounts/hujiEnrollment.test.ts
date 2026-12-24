@@ -1,5 +1,5 @@
 import * as NodeBuffer from "node:buffer";
-import { AccountId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import { expect, it, vi } from "vite-plus/test";
 import { enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
 

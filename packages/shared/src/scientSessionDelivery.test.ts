@@ -1,7 +1,5 @@
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
@@ -10,7 +8,9 @@ import {
   type BrowserProfileRecord,
   type ProfileSendLog,
   type SessionCookie,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "@effect/vitest";
 import * as Redacted from "effect/Redacted";
 

@@ -1,5 +1,5 @@
 import "../../index.css";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { expect, it, vi } from "vite-plus/test";
 

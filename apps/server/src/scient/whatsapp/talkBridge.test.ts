@@ -1,19 +1,17 @@
 import { expect, it } from "@effect/vitest";
+import { MessageId, NodeId, ProjectId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  MessageId,
-  NodeId,
-  PreviewTabId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  RunId,
   WhatsAppError,
   WhatsAppToolError,
   WhatsAppTalkCommand,
-  type OrchestrationV2ThreadShell,
-  type OrchestrationV2TurnItem,
   type WhatsAppMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/whatsapp";
+import type {
+  OrchestrationV2ThreadShell,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

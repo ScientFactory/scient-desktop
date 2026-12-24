@@ -1,18 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  AccountId,
-  AccountsError,
-  BrowserProfileId,
-  EnvironmentId,
-  PreviewTabId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type PreviewEvent,
-  type SessionCookie,
-} from "@t3tools/contracts";
-import { Effect, Fiber, PubSub, Stream } from "effect";
-import { TestClock } from "effect/testing";
+import { AccountId, AccountsError, type SessionCookie } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId, type PreviewEvent } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { makeHarness, memoryStore, website } from "./Accounts.testkit.ts";
 import { AccountsService, type ProfileStore } from "./AccountsService.ts";
 import { settleKeptOnClose } from "./agent/guardedSignIn.ts";

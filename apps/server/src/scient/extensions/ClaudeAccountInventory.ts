@@ -1,5 +1,6 @@
 import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { type ClaudeSettings, ServerProviderMcpServer } from "@t3tools/contracts";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
+import { ServerProviderMcpServer } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

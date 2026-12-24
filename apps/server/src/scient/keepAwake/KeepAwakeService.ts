@@ -1,4 +1,5 @@
-import type { KeepAwakeWork, OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { KeepAwakeWork } from "@t3tools/contracts/scientKeepAwake";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

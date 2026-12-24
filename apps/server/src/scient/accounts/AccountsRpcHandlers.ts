@@ -1,8 +1,12 @@
+import { pinTask, saveTaskAs } from "./pinTask.ts";
+import type { AccountsSaveTaskInput } from "@t3tools/contracts/scient/accountRpcs";
+import type { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import type {
+  ScheduledTaskError,
+  ScheduledTaskMutationResult,
+} from "@t3tools/contracts/scheduledTask";
 import {
   AccountsError,
-  DEFAULT_BROWSER_PROFILE_ID,
-  WS_METHODS,
-  WsAccountsRpcGroup,
   type AccountId,
   type AccountFilledTab,
   type AccountLinkKeyInput,
@@ -14,8 +18,6 @@ import {
   type AccountPaperForSourceInput,
   type AccountPaperForSourceResult,
   type PaperItem,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
   type PaperQueueInput,
   type PaperQueueContinueInput,
   type PaperQueueRequestInput,
@@ -28,16 +30,23 @@ import {
   type AccountPlainKeyInput,
   type AccountsCheckInput,
   type AccountsPinTaskInput,
-  type AccountsSaveTaskInput,
-  type EnvironmentAuthorizationError,
-  type ScheduledTaskError,
-  type ScheduledTaskMutationResult,
-  type EnvironmentId,
+} from "@t3tools/contracts/scient/accounts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
   type BrowserProfileId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { pinTask, saveTaskAs } from "./pinTask.ts";
-import { Clock, Effect, FileSystem, Option, Path, Redacted, Schema, Stream } from "effect";
+} from "@t3tools/contracts/browserProfile";
+import { WS_METHODS, WsAccountsRpcGroup } from "@t3tools/contracts/rpc";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { PreviewManager } from "../../preview/Manager.ts";
 import { isGoogleSessionRow } from "./AccountDecisions.ts";
 import { endedWebsiteSessions } from "./websiteSessions.ts";
@@ -53,7 +62,7 @@ import { AccountAgentService } from "./agent/AccountAgentService.ts";
 import { openThroughUniversity, takeUniversityRoute } from "./universityBrowsing.ts";
 import { signOutUniversity } from "./universitySignOut.ts";
 import { searchUniversities } from "../papers/universityDirectory.ts";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { codeSourcesReadable } from "./signIn/codeSourcesHelper.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";

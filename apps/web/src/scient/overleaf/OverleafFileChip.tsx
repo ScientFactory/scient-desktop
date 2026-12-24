@@ -1,7 +1,8 @@
 // SCIENT-OWNED: the Overleaf chip in the header of every file inside a linked
 // folder, next to "Saved". It reads the offline status; clicking it offers
 // Sync now, the last sync, Undo last send, Open in Overleaf and Overleaf settings.
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {

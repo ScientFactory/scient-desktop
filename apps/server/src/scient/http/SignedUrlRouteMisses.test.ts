@@ -9,18 +9,19 @@ import * as Logger from "effect/Logger";
 import * as References from "effect/References";
 import * as Tracer from "effect/Tracer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Etag from "effect/http/Etag";
 import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
-import {
-  EnvironmentHttpApi,
-  EnvironmentId,
-  SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX,
-} from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX } from "@t3tools/contracts/scient/chunkedAttachmentUpload";
 import { ASSET_ROUTE_PREFIX } from "../../assets/AssetAccess.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";

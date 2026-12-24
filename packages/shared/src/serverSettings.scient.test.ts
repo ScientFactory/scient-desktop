@@ -1,12 +1,11 @@
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
-  ComputeLanguageId,
   DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ServerSettings,
   ServerSettingsPatch,
-  UsageAccountingSourceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageAccountingSourceId } from "@t3tools/contracts/usageAccountingSourceId";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import {

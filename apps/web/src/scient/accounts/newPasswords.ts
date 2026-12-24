@@ -1,20 +1,22 @@
 import {
   AccountsError,
-  BrowserProfileId,
-  ThreadId,
   type AccountId,
   type AccountPendingInput,
   type AccountSummary,
-  type DesktopCapturedSignIn,
-  type DesktopLoginForm,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopCapturedSignIn,
+  DesktopLoginForm,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { secureRandom, strongPassword } from "@t3tools/shared/scientStrongPassword";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { toastManager } from "~/components/ui/toast";

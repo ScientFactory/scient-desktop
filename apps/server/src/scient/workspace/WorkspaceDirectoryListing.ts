@@ -12,7 +12,7 @@ import {
   ProjectDirectoryOperation,
   type ProjectListDirectoryInput,
   type ProjectListDirectoryResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";

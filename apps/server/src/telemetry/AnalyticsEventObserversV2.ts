@@ -1,10 +1,10 @@
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ServerProvider,
-  ScientConversationFork,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";

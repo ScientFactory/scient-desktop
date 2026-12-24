@@ -4,7 +4,7 @@
  *
  * @module ScientAgentFeedbackGate
  */
-import type { AgentFeedbackMode } from "@t3tools/contracts";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 
 export const withScientAgentFeedbackOff = <
   S extends { readonly agentFeedback: { readonly mode: AgentFeedbackMode } },

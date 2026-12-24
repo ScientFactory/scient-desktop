@@ -1,5 +1,8 @@
 import { PDF_TEXT_PROFILE } from "@scientfactory/document-artifacts";
-import type { ScientPdfAnnotation, ScientPdfTextAnchor } from "@t3tools/contracts";
+import type {
+  ScientPdfAnnotation,
+  ScientPdfTextAnchor,
+} from "@t3tools/contracts/scientAnnotations";
 import { describe, expect, it } from "vitest";
 
 import { annotationRangeOnPage } from "./annotationPlacement";

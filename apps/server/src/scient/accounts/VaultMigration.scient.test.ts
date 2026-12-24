@@ -2,7 +2,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ServerConfig } from "../../config.ts";
 import * as NodeCrypto from "node:crypto";
-import { Clock, Effect, Redacted, Option } from "effect";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Option from "effect/Option";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

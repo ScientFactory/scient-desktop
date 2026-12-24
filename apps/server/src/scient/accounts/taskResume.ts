@@ -4,7 +4,8 @@
  * paused task, even one paused as its replay starts, keeps it until turned back on. Pins whose
  * task is gone are dropped.
  */
-import { ScheduledTaskId, type AccountSummary } from "@t3tools/contracts";
+import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

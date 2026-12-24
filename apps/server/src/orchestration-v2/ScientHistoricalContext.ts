@@ -3,7 +3,10 @@
  * handoff utilities. Provider packages own generic formatting and budgeting;
  * the server owns which imported and forked artifacts are safe to retain.
  */
-import type { OrchestrationV2HistoricalMessage, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type {
+  OrchestrationV2HistoricalMessage,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as ProviderHistory from "@t3tools/provider-core/server/handoffBudget";
 
 import {

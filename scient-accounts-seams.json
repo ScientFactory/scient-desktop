@@ -47,7 +47,31 @@
     "apps/server/src/telemetry/AccountCredentialAnalytics.ts",
     "apps/server/src/telemetry/AccountCredentialAnalytics.test.ts",
     "apps/server/src/telemetry/CredentialInventories.ts",
-    "apps/server/src/telemetry/CredentialInventories.test.ts"
+    "apps/server/src/telemetry/CredentialInventories.test.ts",
+    "apps/mobile/src/features/browser/BrowserSignInKey.tsx",
+    "apps/mobile/src/features/settings/SettingsAccountsRouteScreen.tsx",
+    "apps/mobile/src/features/threads/accountRequests.ts",
+    "apps/mobile/src/features/threads/textedCodes.ts",
+    "apps/mobile/src/features/threads/useTextedCode.ts",
+    "apps/server/src/scient/sources/libraryKeys.ts",
+    "apps/server/src/scientServerSettings.ts",
+    "apps/web/src/components/settings/ModelConnectionEditor.tsx",
+    "apps/web/src/lib/finishSignInLink.ts",
+    "apps/web/src/scient/analytics/accountBrowserAnalytics.ts",
+    "apps/web/src/scient/extensions/ExtensionDetailPages.tsx",
+    "apps/web/src/scient/extensions/LocalSetupFields.tsx",
+    "apps/web/src/scient/sources/LibraryKeys.tsx",
+    "apps/web/src/scient/voice/cloudDictation.tsx",
+    "packages/shared/src/scientConnectorKeys.ts",
+    "packages/shared/src/scientCookieWriteBack.ts",
+    "packages/shared/src/scientLibraryKeys.ts",
+    "packages/shared/src/scientLoginIdentity.ts",
+    "packages/shared/src/scientPaperLinks.ts",
+    "packages/shared/src/scientSessionCookies.ts",
+    "packages/shared/src/scientSessionDelivery.ts",
+    "packages/shared/src/scientSessionQualify.ts",
+    "packages/shared/src/scientSetupQr.ts",
+    "packages/shared/src/scientUniversityGroups.ts"
   ],
   "accountsDiffSignals": [
     "scient/accounts",
@@ -284,8 +308,8 @@
       "purpose": "Treat the Accounts change feed as a subscription stream in the shared RPC client."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scient/accounts.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scient/accounts.ts",
       "purpose": "Export the fork-owned Accounts contracts."
     },
     {

@@ -1259,7 +1259,6 @@
   "src/scient/markdownEditor/markdownCitation.dom.browser.test.ts": 0.168,
   "src/scient/markdownEditor/markdownCitation.test.ts": 0.225,
   "src/scient/markdownEditor/MarkdownCitationActions.browser.test.tsx": 1.426,
-  "src/scient/markdownEditor/markdownDocumentPaths.test.ts": 0.011,
   "src/scient/markdownEditor/markdownImageSource.test.ts": 0.006,
   "src/scient/markdownEditor/nodes/codeBlockActions.browser.test.tsx": 0.236,
   "src/scient/markdownEditor/nodes/codeBlockActions.scient.browser.test.tsx": 0.212,
