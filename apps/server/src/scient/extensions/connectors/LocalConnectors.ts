@@ -764,10 +764,14 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
                   secret: unset || isImportedKey(name, filled),
                 };
               }),
-              // A key the app takes from its environment and this one lacks is asked for later.
-              ...server.passEnv
-                .filter((name) => env[name] === undefined && server.env[name] === undefined)
-                .map((name) => ({ name, value: "", secret: true })),
+              // A key the app hands over from its environment; one missing here is asked for later.
+              ...server.passEnv.flatMap((name) => {
+                const value = env[name] ?? "";
+                return server.env[name] === undefined &&
+                  (value === "" || isImportedKey(name, { value, names: [name] }))
+                  ? [{ name, value, secret: true }]
+                  : [];
+              }),
             ];
             const variables = variablesOf(entries);
             manifest = generatedManifest({

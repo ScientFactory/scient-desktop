@@ -43,9 +43,12 @@ describe("an imported server's keys", () => {
     expect(isKey("DATABASE_URL", "postgres://lab:pa55@db.example/lab", ["DB_DSN"])).toBe(true);
     expect(isKey("X-Session", "k3yk3yk3yk3yk3yk3yk3y")).toBe(true);
     expect(isKey("REGION", "eu", ["API_TOKEN"])).toBe(true);
+    expect(isKey("X-Org", "ab12", ["SESSION"])).toBe(true);
+    expect(isKey("LAB", "a1b2c3d4", ["LAB"])).toBe(true);
     // Hidden, these would blank out ordinary results.
     expect(isKey("REGION", "us-east-1", ["AWS_REGION"])).toBe(false);
     expect(isKey("ROOT", "/Users/lab/projects/study-2026/data")).toBe(false);
+    expect(isKey("PROJECT", "study-project-2026-release", ["PROJECT"])).toBe(false);
   });
 
   it("neither lists nor takes along a key in an address", () => {
@@ -56,11 +59,18 @@ describe("an imported server's keys", () => {
       url,
       headers: {},
     });
-    const env = { LAB_KEY: "k-1", LAB_HOST: "lab.example" };
+    const env = {
+      LAB_KEY: "k-1",
+      LAB_HOST: "lab.example",
+      SESSION: "ab12",
+      ENDPOINT: "https://lab.example/mcp?key=k-1",
+    };
     for (const url of [
       "https://lab.example/mcp?key=${LAB_KEY}",
       "https://lab.example/${LAB_KEY}/mcp",
       "https://lab:pa55@lab.example/mcp",
+      "https://lab.example/${SESSION}/mcp",
+      "${ENDPOINT}",
     ])
       expect(importedRemoteInput(server(url), env)).toEqual({ keyInAddress: true });
     expect(importedRemoteInput(server("https://${LAB_HOST}/mcp"), env)).toEqual({

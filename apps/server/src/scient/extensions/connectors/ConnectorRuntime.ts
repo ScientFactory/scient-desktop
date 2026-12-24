@@ -473,7 +473,8 @@ const credentialHeadersFor = (
     case "basic":
       return { authorization: `Basic ${Buffer.from(value).toString("base64")}` };
     case "header":
-      return { [(auth.headerName ?? "authorization").toLowerCase()]: value };
+      // As HTTP sends it, and as a service may echo it.
+      return { [(auth.headerName ?? "authorization").toLowerCase()]: value.trim() };
   }
 };
 
@@ -491,7 +492,8 @@ const enteredSecrets = (strategy: string, value: string): ReadonlyArray<string> 
 };
 
 /** A header value, and its token alone when a scheme such as `Bearer` precedes it. */
-const headerValueSecrets = (value: string): ReadonlyArray<string> => {
+const headerValueSecrets = (header: string): ReadonlyArray<string> => {
+  const value = header.trim();
   const token = /^(?:bearer|basic|token|api-?key|key)\s+(\S.*)$/i.exec(value)?.[1];
   return token === undefined ? [value] : [value, token];
 };
@@ -517,6 +519,10 @@ const headerFields = (headers: ReadonlyArray<ExtraHeader>) =>
   Object.fromEntries(headers.map(({ name, value }) => [name, value]));
 const headerSecrets = (headers: ReadonlyArray<ExtraHeader>) =>
   headers.flatMap(({ value, secret }) => (secret ? headerValueSecrets(value) : []));
+
+/** What a service's session was opened with; it is not continued with anything else. */
+const sessionReach = (record: Pick<ConnectorRecord, "url" | "headers">) =>
+  `${record.url} ${record.headers?.ref ?? ""}`;
 
 /** Whether a request carries a header whose name the person chose. */
 const sendsOwnHeaders = (record: Pick<ConnectorRecord, "auth" | "headers">) =>
@@ -4326,7 +4332,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const { "mcp-session-id": proxySessionId, ...forwarded } = request.headers;
       let upstreamSessionId: string | undefined;
       if (proxySessionId !== undefined) {
-        upstreamSessionId = sessions.resolve(proxySessionId, record.connectorId, providerSessionId);
+        upstreamSessionId = sessions.resolve(
+          proxySessionId,
+          record.connectorId,
+          providerSessionId,
+          sessionReach(record),
+        );
         if (upstreamSessionId === undefined) {
           yield* recordToolCall("error", { failureClass: "session_gone" });
           return yield* sessionGone(record, request);
@@ -4533,6 +4544,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           record.connectorId,
           providerSessionId,
           issuedSessionId,
+          sessionReach(record),
         );
       }
       const body = response.body;

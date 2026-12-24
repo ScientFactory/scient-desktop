@@ -1195,6 +1195,33 @@ describe("connector extra headers", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("never continues an old tenant's session, even while the change is being reported", () =>
+    Effect.gen(function* () {
+      const recorder = outageRecorder();
+      let during: Effect.Effect<Response> | undefined;
+      let answered: Response | undefined;
+      const harness = yield* makeHarness({
+        analytics: AnalyticsService.of({
+          ...recorder.service,
+          record: (name, properties) =>
+            Effect.gen(function* () {
+              const ask = name === "extension.tool.called" ? undefined : during;
+              if (ask !== undefined) during = undefined;
+              if (ask !== undefined) answered = yield* ask;
+              return yield* recorder.service.record(name, properties);
+            }),
+        }),
+      });
+      const connectorId = yield* tenant(harness);
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      expect((yield* harness.proxy(connectorId, toolCall(2), { session })).status).toBe(200);
+      during = harness.proxy(connectorId, toolCall(3), { session });
+      yield* harness.runtime.update({ connectorId, headers: toOrg("globex") });
+      expect(answered?.status).toBe(404);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("brings back the headers it had when it was removed while a change was being saved", () =>
     Effect.gen(function* () {
       const stored = yield* Deferred.make<void>();

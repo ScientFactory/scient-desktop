@@ -80,18 +80,33 @@ export interface ImportedProgram extends ImportedFrom {
 export type ImportedServer = ImportedProgram | ImportedRemote;
 export const isRemote = (server: ImportedServer): server is ImportedRemote => "url" in server;
 
+/** Names of what signs a request in, beside a key's own. */
+const SESSION_NAME = /authorization|session|signature|cookie|jwt/i;
+
 export const looksLikeKey = (name: string) => KEY_NAME.test(name.replaceAll("-", "_"));
 
-/** A value that is a key whatever its name: a URL with a password, or a long random token. */
-const looksLikeKeyValue = (value: string) =>
-  /^[a-z][\w+.-]*:\/\/[^/\s]*:[^/\s]*@/i.test(value) ||
-  (/^[\w.+=~-]{20,}$/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value));
+/** A URL's part before its host that holds a password. */
+const URL_PASSWORD = /^[a-z][\w+.-]*:\/\/[^/\s]*:[^/\s]*@/i;
 
-/** Whether a variable or header another app sets is a key, by its names or its value. */
+/** Whether `value` has a run of at least `length` letters and digits that mixes both. */
+const hasMixedRun = (value: string, length: number) =>
+  (value.match(/[A-Za-z0-9]+/g) ?? []).some(
+    (run) => run.length >= length && /\d/.test(run) && /[A-Za-z]/.test(run),
+  );
+
+/**
+ * Whether a variable or header another app sets is a key, by its names or its value. A value the
+ * app keeps outside its settings (`names`) is one at a shorter length. Anything else stays
+ * readable: a key is blanked wherever a service returns it, which would hide ordinary words.
+ */
 export const isImportedKey = (
   name: string,
   filled: { readonly value: string; readonly names: ReadonlyArray<string> },
-) => [name, ...filled.names].some(looksLikeKey) || looksLikeKeyValue(filled.value.trim());
+) =>
+  [name, ...filled.names].some((each) => looksLikeKey(each) || SESSION_NAME.test(each)) ||
+  URL_PASSWORD.test(filled.value.trim()) ||
+  (!/^(?:[~/\\]|[A-Za-z]:\\)/.test(filled.value.trim()) &&
+    hasMixedRun(filled.value, filled.names.length > 0 ? 6 : 16));
 
 /** `text` with its `${NAME}` references filled in from `env`, and what they name. */
 export const fillReferences = (text: string, env: Readonly<Record<string, string | undefined>>) => {
@@ -400,8 +415,7 @@ export const importableSummary = (server: ImportedServer): LocalImportableServer
   ],
 });
 
-const isKeyHeader = (name: string) =>
-  looksLikeKey(name) || /authorization|session|signature|jwt/i.test(name);
+const isKeyHeader = (name: string) => looksLikeKey(name) || SESSION_NAME.test(name);
 
 /** An address without its query or sign-in, for display. */
 const shownAddress = (url: string) =>
@@ -436,7 +450,12 @@ export const hostedAccessOf = (
               ? { type: "entered", strategy: "bearer", value: token! }
               : isAuthorization(key.name) && basic.includes(":")
                 ? { type: "entered", strategy: "basic", value: basic }
-                : { type: "entered", strategy: "header", headerName: key.name, value: key.value },
+                : {
+                    type: "entered",
+                    strategy: "header",
+                    headerName: key.name,
+                    value: key.value.trim(),
+                  },
         }),
     ...(rest.length === 0 ? {} : { headers: rest }),
   };
@@ -453,8 +472,9 @@ export const importedRemoteInput = (
   const address = fillReferences(server.url, env);
   // Scient keeps an address in the open, so a key the app fills in there can't come along.
   if (
-    fillReferences(server.url.split("?").slice(1).join("?"), env).names.length > 0 ||
-    address.names.some(looksLikeKey) ||
+    // A query comes along only as the app's settings spell it out.
+    address.value.split("?").slice(1).join("?") !== server.url.split("?").slice(1).join("?") ||
+    address.names.some((name) => isImportedKey(name, { value: env[name] ?? "", names: [name] })) ||
     shownAddress(address.value) !== address.value.split(/[?#]/u)[0]
   )
     return { keyInAddress: true };
