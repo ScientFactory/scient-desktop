@@ -11,6 +11,7 @@ const HOST_CODES = new Set(["oom_kill", "retry_stalled", "prompt_inactivity", "s
 /** Scient Agent and Oh My Pi: the agent's error kinds and the OMP host's outcome reasons. */
 const OMP_CODES = new Set([
   "cost_cap",
+  "openrouter_spending_limit",
   "oauth-expiry",
   "usage-limit",
   "account-policy",
