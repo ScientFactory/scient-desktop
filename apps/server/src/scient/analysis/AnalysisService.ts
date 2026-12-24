@@ -5,6 +5,7 @@ import {
   type AnalysisArtifactId,
   type AnalysisArtifactRepresentationId,
   AnalysisSourceRevision,
+  analysisAgentThread,
   summarizeAnalysisRun,
   type AnalysisCancelRunInput,
   type AnalysisCleanupProjectInput,
@@ -596,11 +597,14 @@ const make = Effect.gen(function* () {
           const restored = yield* Effect.forEach(
             nonTerminal,
             (summary) =>
-              store
-                .loadRun(projectId, summary.receipt.runId)
-                .pipe(
-                  failAs("list", "persistence-failed", "Unable to recover an interrupted run."),
+              store.loadRun(projectId, summary.receipt.runId).pipe(
+                // An unreadable receipt cannot be recovered; rebuild the history without it.
+                Effect.catchIf(
+                  (error) => error.operation === "decode-run",
+                  () => Effect.succeed(null),
                 ),
+                failAs("list", "persistence-failed", "Unable to recover an interrupted run."),
+              ),
             { concurrency: 8 },
           );
           if (restored.some((run) => run === null)) {
@@ -1374,7 +1378,7 @@ const make = Effect.gen(function* () {
           contractVersion: 1,
           projectId: identity.projectId,
           action: "run-file",
-          ...(input.agentThreadId === undefined ? {} : { agentThreadId: input.agentThreadId }),
+          ...(input.agentThreadId === undefined ? {} : analysisAgentThread(input.agentThreadId)),
           ...(input.parameters === undefined ? {} : { parameters: input.parameters }),
           ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
           runtime: profile,
