@@ -43,6 +43,9 @@ import type {
 } from "../environmentHttp.ts";
 import type { EnvironmentScopeRequiredError as EnvironmentScopeRequiredErrorSchema } from "../environmentConnectHttp.ts";
 import {
+  OfficeSaveRequest,
+  OfficeSaveResult,
+  OfficeSaveError,
   ScientProjectInspectRequest,
   ScientProjectInspection,
   ScientProjectInitializeRequest,
@@ -332,6 +335,14 @@ export function makeScientEnvironmentHttpGroups({
   // groups so upstream can add new first-party groups without editing the same
   // class-definition or composition seams.
   class EnvironmentScientProjectHttpApi extends HttpApiGroup.make("scientProject")
+    .add(
+      HttpApiEndpoint.post("saveOffice", "/api/scient/projects/office/save", {
+        headers: OptionalBearerHeaders,
+        payload: OfficeSaveRequest,
+        success: OfficeSaveResult,
+        error: [EnvironmentHttpCommonError, OfficeSaveError],
+      }).middleware(EnvironmentAuthenticatedAuth),
+    )
     .add(
       HttpApiEndpoint.post("inspect", "/api/scient/projects/inspect", {
         headers: OptionalBearerHeaders,

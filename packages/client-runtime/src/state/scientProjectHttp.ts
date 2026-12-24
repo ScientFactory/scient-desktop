@@ -47,3 +47,29 @@ export const initializeEnvironmentScientProject = Effect.fn(
       }),
   });
 });
+
+export const saveEnvironmentOfficeFile = Effect.fn("clientRuntime.state.saveEnvironmentOfficeFile")(
+  function* (input: {
+    readonly prepared: PreparedConnection;
+    readonly cwd: string;
+    readonly relativePath: string;
+    readonly expectedRevision: string;
+    readonly mutationId: string;
+    readonly bytes: Uint8Array;
+  }) {
+    const payload = new FormData();
+    payload.append("cwd", input.cwd);
+    payload.append("relativePath", input.relativePath);
+    payload.append("expectedRevision", input.expectedRevision);
+    payload.append("mutationId", input.mutationId);
+    payload.append("file", new Blob([new Uint8Array(input.bytes)]), "document.zip");
+    return yield* executeScientEnvironmentHttpRequest({
+      prepared: input.prepared,
+      method: "POST",
+      url: (urls) => urls.saveOffice(),
+      timeoutMs: 120_000,
+      group: "scientProject",
+      request: ({ client, headers }) => client.saveOffice({ headers, payload }),
+    });
+  },
+);
