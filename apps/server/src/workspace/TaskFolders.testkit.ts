@@ -49,6 +49,10 @@ export interface TaskFoldersTestState {
 export const layerTaskFoldersWithGit = (
   state: TaskFoldersTestState,
   policy?: ManagedPolicyDocument,
+  // SCIENT-FORK:START windows-project-folder-links
+  /** What the service alone sees of its host, such as Windows refusing symbolic links. */
+  host: Layer.Layer<never> = Layer.empty,
+  // SCIENT-FORK:END windows-project-folder-links
 ) => {
   const sqlite = SqlitePersistence.layerMemory;
   const layerWorkflow = Layer.effect(
@@ -140,6 +144,9 @@ export const layerTaskFoldersWithGit = (
     Layer.provide(NodeCrypto.layer),
   );
   return TaskFolders.layer.pipe(
+    // SCIENT-FORK:START windows-project-folder-links
+    Layer.provide(host),
+    // SCIENT-FORK:END windows-project-folder-links
     Layer.provideMerge(
       Layer.effect(
         TaskFolderStore.TaskFolderStore,
