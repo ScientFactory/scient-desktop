@@ -2580,69 +2580,85 @@ const make = Effect.gen(function* () {
       next.delete(executionId);
       return next;
     });
-    yield* setExecutionStatus("submit", live, executionId, "failed", (result) => ({
+    const failed = yield* setExecutionStatus("submit", live, executionId, "failed", (result) => ({
       ...result,
       failureReason: shortText(message),
     }));
+    if (failed === null) return null;
     yield* Ref.update(live.queueRef, (queue) => finishComputeExecution(queue, executionId));
-    yield* syncQueueCounters("submit", live);
+    yield* cancelQueuedNotebookCells(live, failed.request.source);
+    // A refused send has no completion event to advance the remaining work.
+    const next = yield* takeNextDispatch("submit", live);
+    if (next === null) yield* syncQueueCounters("submit", live);
+    return next;
   });
 
   /** The short send lease orders wire admission against stop/restart, not result delivery. */
-  const dispatch = (live: LiveComputeSession, next: ComputeDispatch | null) =>
+  const dispatch = (
+    live: LiveComputeSession,
+    next: ComputeDispatch | null,
+  ): Effect.Effect<void, ComputeOperationError> =>
     next === null
       ? Effect.void
-      : live.dispatchLock.withPermits(1)(
-          Effect.gen(function* () {
-            const record = yield* Ref.get(live.recordRef);
-            const execution = (yield* Ref.get(live.pendingRef)).get(next.executionId);
-            if (
-              record.status !== "ready" ||
-              record.generation !== next.generation ||
-              execution?.result?.status !== "submitting"
-            )
-              return;
-            const observation = yield* live.projectOutputs.begin;
-            yield* Ref.update(live.projectOutputObservationsRef, (observations) =>
-              new Map(observations).set(next.executionId, observation),
-            );
-            const channel = yield* channelFor(live, "submit");
-            if (live.workspaceReceipt) yield* live.workspaceReceipt.assertCurrent;
-            yield* channel
-              .execute({
-                requestId: ComputeRequestId.make(next.executionId),
-                expectedGeneration: next.generation,
-                code: next.code,
-                ...(next.sourceContext === undefined ? {} : { sourceContext: next.sourceContext }),
-              })
-              .pipe(
-                Effect.timeoutOrElse({
-                  duration: "5 seconds",
-                  orElse: () =>
-                    endSessionUnderLease(live, ADMISSION_TIMEOUT_REASON).pipe(
-                      Effect.ensuring(closeRuntimeScope(live).pipe(Effect.orDie)),
-                      Effect.andThen(
-                        Effect.fail(
-                          computeError(
-                            "submit",
-                            "transport-failed",
-                            "The runtime did not acknowledge execution admission.",
+      : live.dispatchLock
+          .withPermits(1)(
+            Effect.gen(function* () {
+              const record = yield* Ref.get(live.recordRef);
+              const execution = (yield* Ref.get(live.pendingRef)).get(next.executionId);
+              if (
+                record.status !== "ready" ||
+                record.generation !== next.generation ||
+                execution?.result?.status !== "submitting"
+              )
+                return;
+              const observation = yield* live.projectOutputs.begin;
+              yield* Ref.update(live.projectOutputObservationsRef, (observations) =>
+                new Map(observations).set(next.executionId, observation),
+              );
+              const channel = yield* channelFor(live, "submit");
+              if (live.workspaceReceipt) yield* live.workspaceReceipt.assertCurrent;
+              yield* channel
+                .execute({
+                  requestId: ComputeRequestId.make(next.executionId),
+                  expectedGeneration: next.generation,
+                  code: next.code,
+                  ...(next.sourceContext === undefined
+                    ? {}
+                    : { sourceContext: next.sourceContext }),
+                })
+                .pipe(
+                  Effect.timeoutOrElse({
+                    duration: "5 seconds",
+                    orElse: () =>
+                      endSessionUnderLease(live, ADMISSION_TIMEOUT_REASON).pipe(
+                        Effect.ensuring(closeRuntimeScope(live).pipe(Effect.orDie)),
+                        Effect.andThen(
+                          Effect.fail(
+                            computeError(
+                              "submit",
+                              "transport-failed",
+                              "The runtime did not acknowledge execution admission.",
+                            ),
                           ),
                         ),
                       ),
+                  }),
+                );
+            }).pipe(
+              Effect.as(null),
+              Effect.catch((cause) =>
+                cause._tag === "ComputeOperationError" && cause.reason === "workspace-changed"
+                  ? endSessionUnderLease(live, cause.message).pipe(
+                      Effect.andThen(retireLiveSession(live)),
+                      Effect.as(null),
+                    )
+                  : live.mutation.withPermits(1)(
+                      failDispatch(live, next.executionId, cause.message),
                     ),
-                }),
-              );
-          }).pipe(
-            Effect.catch((cause) =>
-              cause._tag === "ComputeOperationError" && cause.reason === "workspace-changed"
-                ? endSessionUnderLease(live, cause.message).pipe(
-                    Effect.andThen(retireLiveSession(live)),
-                  )
-                : live.mutation.withPermits(1)(failDispatch(live, next.executionId, cause.message)),
+              ),
             ),
-          ),
-        );
+          )
+          .pipe(Effect.flatMap((following) => dispatch(live, following)));
 
   const advanceQueue = (operation: ComputeOperation, live: LiveComputeSession) =>
     live.mutation

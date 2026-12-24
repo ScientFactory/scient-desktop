@@ -1051,6 +1051,81 @@ describe("compute session analytics", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.live("settles a notebook after a refused dispatch and runs the queued console command", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const sending = yield* Deferred.make<void>();
+      const refuse = yield* Deferred.make<void>();
+      const test = yield* harness({
+        analytics: f.service,
+        transformChannel: (channel) => ({
+          ...channel,
+          execute: (request) =>
+            request.code === "x = 1"
+              ? Deferred.succeed(sending, undefined).pipe(
+                  Effect.andThen(Deferred.await(refuse)),
+                  Effect.andThen(
+                    Effect.fail(
+                      new ComputeTransportError({ operation: "execute", message: "Refused" }),
+                    ),
+                  ),
+                )
+              : channel.execute(request),
+        }),
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const session = yield* start;
+          const address = { projectId: PROJECT_ID, sessionId: SESSION_ID };
+          const id = ComputeExecutionId.make("first");
+          const batch = yield* service
+            .submitExecutions({
+              ...address,
+              submissions: ["x = 1", "print(x)"].map((code, index) => ({
+                ...address,
+                expectedGeneration: session.generation,
+                executionId: index === 0 ? id : ComputeExecutionId.make("last"),
+                code,
+                source: {
+                  _tag: "document",
+                  origin: "cell",
+                  path: "study.ipynb",
+                  cell: String(index),
+                  bufferState: "saved",
+                  revision: null,
+                  range: null,
+                  notebookBatch: { id, mode: "all", index, count: 2 },
+                },
+              })),
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(sending);
+          yield* submit("print(1)", "console");
+          yield* Deferred.succeed(refuse, undefined);
+          yield* Fiber.join(batch);
+          expect((yield* service.getSession(address))?.lastNotebookBatch).toMatchObject({
+            status: "failed",
+            failedCell: 1,
+            notRun: 1,
+          });
+          yield* waitForExecution(ComputeExecutionId.make("console"), "succeeded");
+        }),
+      );
+      expect(test.submitted()).toEqual(["print(1)"]);
+      expect(
+        named(f.events, "compute-run").filter((event) => event.name !== "scient.operation.started"),
+      ).toMatchObject([
+        {
+          name: "scient.operation.failed",
+          properties: { failureOwner: "scient", failureCategory: "dispatch" },
+        },
+        { name: "scient.operation.cancelled" },
+        { name: "scient.operation.completed" },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("reports a reclaimed session and a start refused by a full host", () =>
     Effect.gen(function* () {
       const f = analyticsFixture();
@@ -2256,7 +2331,7 @@ describe("compute session execution", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("stops a notebook's queued cells when one of its cells does not succeed", () =>
+  it.live("stops a notebook's queued cells when one of its cells does not succeed", () =>
     Effect.gen(function* () {
       const test = yield* harness();
       const cell = (path: string, id: string): ComputeExecutionSource => ({
