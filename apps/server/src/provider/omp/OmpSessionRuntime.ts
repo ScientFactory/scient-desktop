@@ -31,7 +31,11 @@ import {
 } from "./OmpTurnMachine.ts";
 import type { OmpTarget } from "./OmpTarget.ts";
 import { type OmpAskQuestion, ompAskQuestions } from "./OmpAsk.ts";
-import { classifyOmpTurnOutcome, clipOmpErrorMessage } from "./OmpTurnOutcome.ts";
+import {
+  classifyOmpTurnOutcome,
+  clipOmpErrorMessage,
+  isOmpMissingCredential,
+} from "./OmpTurnOutcome.ts";
 
 const OMP_DRAIN_RETRY_LIMIT = 20;
 /**
@@ -626,7 +630,11 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
         detail: clipOmpErrorMessage(input.target, failureDetail),
         ...(commandRejected
           ? { source: "command" as const, failureCode: "command_rejected" }
-          : { failureCode: "prompt_command_failed" }),
+          : {
+              failureCode: isOmpMissingCredential(failureDetail)
+                ? "auth-failed"
+                : "prompt_command_failed",
+            }),
       };
     }
     // After a later run, prompt_result describes only the prompt's own run, so the latest run's

@@ -1492,6 +1492,43 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
+  it.effect("offers Reconnect when the agent refuses a prompt for a missing sign-in", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: peer.makeProcess,
+          target: scientAgentTarget,
+        });
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.promptDelivered();
+        yield* peer.emit([
+          {
+            type: "response",
+            id: peer.state.frames.find((frame) => frame.type === "prompt")?.id,
+            command: "prompt",
+            success: false,
+            error:
+              "No API key found for test.\n\nUse /login, set an API key environment variable, or create /tmp/agent.db",
+          },
+        ]);
+        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+        assert.equal(terminal.failure?.code, "auth-failed");
+        assert.equal(
+          terminal.failure?.message,
+          "This model's account is signed out, or its sign-in expired. Sign in again with Reconnect in the composer, or in Settings › Providers.",
+        );
+        const invalidated = yield* h.takeUntil(
+          (event) => event.type === "authentication.invalidated",
+        );
+        if (invalidated.type !== "authentication.invalidated")
+          return yield* Effect.die("Missing invalidated sign-in");
+        assert.equal(invalidated.account, "test");
+      }),
+    ),
+  );
+
   it.effect("reports a model account's sign-in as working after a turn on it succeeds", () =>
     Effect.scoped(
       Effect.gen(function* () {

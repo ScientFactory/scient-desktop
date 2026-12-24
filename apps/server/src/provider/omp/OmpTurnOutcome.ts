@@ -107,6 +107,17 @@ const OMP_FAILURE_KIND_PRIORITY = [
   "transient",
 ] as const;
 
+/**
+ * The agent's two texts for a model whose account has no usable credential: a refused prompt, and a
+ * run that lost its credential. Neither a refused prompt nor a run that continues after its prompt
+ * was reported carries error kinds, so there the text is the only evidence of the cause.
+ */
+const OMP_MISSING_CREDENTIAL =
+  /^No API key (?:for provider: \S+$|found for \S+\.\s+Use \/login, set an API key environment variable\b)/u;
+
+export const isOmpMissingCredential = (message: string | undefined) =>
+  message !== undefined && OMP_MISSING_CREDENTIAL.test(message.trim());
+
 const httpStatus = (value: number | undefined) =>
   value !== undefined && Number.isInteger(value) && value >= 100 && value <= 599
     ? value
@@ -124,10 +135,17 @@ export const OMP_EVIDENCE_FAILURE_CODES: ReadonlySet<string> = new Set([
   "prompt_command_failed",
 ]);
 
+const firstText = (...values: ReadonlyArray<string | undefined>) =>
+  values.find((value) => value !== undefined && value.trim().length > 0);
+
+const failureText = (evidence: OmpTurnEvidence) =>
+  firstText(evidence.retryFinalError, evidence.errorMessage, evidence.promptError);
+
 /**
  * One code for why the provider failed a turn: `cost_cap`, then the agent's most specific error
  * kind, then `http_<status>`. Agents before error kinds report only the status. A failed turn
- * with none of these names its evidence instead.
+ * with none of these is `auth-failed` when its text says the credential is missing, and otherwise
+ * names its evidence.
  */
 const ompFailureCode = (evidence: OmpTurnEvidence, failed: boolean): string | undefined => {
   if (evidence.promptErrorCode === "cost_cap") return "cost_cap";
@@ -138,13 +156,11 @@ const ompFailureCode = (evidence: OmpTurnEvidence, failed: boolean): string | un
   if (status !== undefined) return `http_${status}`;
   if (!failed) return undefined;
   if (kinds.size > 0) return "unrecognized_error_kind";
+  if (isOmpMissingCredential(failureText(evidence))) return "auth-failed";
   if (evidence.promptStatus === "error") return "prompt_result_error";
   if (evidence.retryExhausted === true) return "retry_exhausted";
   return evidence.stopReason === "error" ? "assistant_error" : undefined;
 };
-
-const firstText = (...values: ReadonlyArray<string | undefined>) =>
-  values.find((value) => value !== undefined && value.trim().length > 0);
 
 /**
  * Without confirmed terminal evidence, report unknown. A confirmed abort is failed; the Stop owner
@@ -195,10 +211,7 @@ export const classifyOmpTurnOutcome = (
     return {
       outcome: "failed",
       stopReason: "error",
-      errorMessage: clipOmpErrorMessage(
-        target,
-        firstText(evidence.retryFinalError, evidence.errorMessage, evidence.promptError),
-      ),
+      errorMessage: clipOmpErrorMessage(target, failureText(evidence)),
       ...(usageLimit ? { failureClass: "usage_limit" as const } : {}),
       ...(Option.isSome(resetAt) ? { resetAt: resetAt.value } : {}),
       ...cause,

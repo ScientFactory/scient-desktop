@@ -152,7 +152,10 @@ import {
 } from "../../provider/omp/OmpComputerPresentation.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 // SCIENT-FORK: Scient's wording for an account the agent signed out.
-import { scientAgentSignedOutNotice } from "../../provider/scient/ScientAgentSignedOut.ts";
+import {
+  scientAgentFailureDetail,
+  scientAgentSignedOutNotice,
+} from "../../provider/scient/ScientAgentSignedOut.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
@@ -1335,7 +1338,14 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                             detail: `${target.name} stopped before confirming this turn; its outcome is unknown.`,
                           }
                         : {}
-                      : { detail: client.redaction.text(update.detail) }),
+                      : {
+                          // SCIENT-FORK: a missing sign-in reads as one, not as an API key.
+                          detail: client.redaction.text(
+                            target.driverKind === "scient"
+                              ? scientAgentFailureDetail(update.detail)
+                              : update.detail,
+                          ),
+                        }),
                     ...(update.outcome === "unknown" ? { failureClass: "unknown" as const } : {}),
                     ...(update.failureClass === undefined
                       ? {}

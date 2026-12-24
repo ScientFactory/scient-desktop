@@ -179,6 +179,32 @@ const cases: ReadonlyArray<readonly [string, OmpTurnEvidence, OmpTurnVerdict]> =
     },
   ],
   [
+    "a run without error kinds names a missing credential by its text",
+    { ...terminal, stopReason: "error", errorMessage: "No API key for provider: anthropic" },
+    {
+      outcome: "failed",
+      stopReason: "error",
+      errorMessage: "No API key for provider: anthropic",
+      failureCode: "auth-failed",
+    },
+  ],
+  [
+    "a key set up wrongly for an account pool is not a missing sign-in",
+    {
+      ...terminal,
+      stopReason: "error",
+      errorMessage:
+        "No API key for provider: anthropic (session s1 is restricted to its OAuth account pool, but models.yml configures an apiKey for this provider)",
+    },
+    {
+      outcome: "failed",
+      stopReason: "error",
+      errorMessage:
+        "No API key for provider: anthropic (session s1 is restricted to its OAuth account pool, but models.yml configures an apiKey for this provider)",
+      failureCode: "assistant_error",
+    },
+  ],
+  [
     "a model error prefers the retry's final error",
     {
       ...terminal,
