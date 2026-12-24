@@ -243,6 +243,46 @@ describe("Spec: Stop between native acceptance and the first turn receipt", () =
     );
   });
 
+  it.effect("a second Stop never interrupts a turn the first one is still interrupting", () => {
+    return story(
+      ...lateReceipt.slice(0, -2),
+      // The first Stop's next check is far off, and the Stop button is available again.
+      ...Array.from({ length: 6 }, () => Story.advance("2 seconds")),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+      Story.when(Thread.stop(thread)),
+      // A second call made before this answer would be left unanswered and fail the story.
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.runs(thread, ["interrupted"]),
+    );
+  });
+
+  it.effect("a long wait for the receipt leaves every retry for a refused interrupt", () => {
+    const refuse = Story.fail(Provider.interruptTurn, Provider.interruptError("refused"));
+    const again = Story.call(Provider.interruptTurn, {
+      threadId: thread,
+      requestRuntimeRestart: true,
+    });
+    return story(
+      ...lateReceipt.slice(0, -2),
+      // Each step lets one retry find no receipt.
+      ...Array.from({ length: 8 }, () => Story.advance("30 seconds")),
+      Story.emit(Provider.turnRunning(thread)),
+      again,
+      refuse,
+      Story.advance("30 seconds"),
+      again,
+      // regression: waiting had used up the attempts, so Stop gave up here.
+      refuse,
+      Story.advance("1 second"),
+      again,
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.runs(thread, ["interrupted"]),
+    );
+  });
+
   it.effect("retries a failed immediate interrupt through the durable Stop", () =>
     story(
       ...lateReceipt,

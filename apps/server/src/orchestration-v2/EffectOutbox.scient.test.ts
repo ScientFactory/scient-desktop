@@ -3,6 +3,7 @@ import {
   CommandId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -15,7 +16,7 @@ import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import { EffectOutboxV2, WAITING_FOR_PROVIDER_RECEIPT } from "./EffectOutbox.ts";
 import { pendingStartInterruptEffect } from "./scient-fork/PendingStartInterrupt.ts";
 
-it.effect("only the same Stop's child walk can pass a parent retry waiting for a receipt", () =>
+it.effect("Stop passes a held interrupt except for the same session", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutboxV2;
     const threadId = ThreadId.make("thread:stop");
@@ -37,14 +38,36 @@ it.effect("only the same Stop's child walk can pass a parent retry waiting for a
     yield* outbox.enqueue([
       parent,
       child,
+      {
+        ...parent,
+        id: "later-parent",
+        commandId: CommandId.make("other-stop"),
+      },
+      {
+        id: "later-elsewhere",
+        threadId,
+        commandId: CommandId.make("other-stop"),
+        request: {
+          type: "provider-turn.interrupt",
+          providerSessionId: ProviderSessionId.make("elsewhere"),
+          providerThreadId: ProviderThreadId.make("elsewhere"),
+          providerTurnId: ProviderTurnId.make("elsewhere"),
+        },
+      },
       { ...child, id: "later", commandId: CommandId.make("other-stop") },
     ]);
     const claim = (workerId: string) =>
       outbox
         .claimNext({ workerId, lane: "control" })
         .pipe(Effect.map((row) => Option.getOrUndefined(row)?.id));
-    const retry = (error: string) =>
-      outbox.retry({ effectId: parent.id, workerId: "parent", delayMs: 100, error });
+    const retry = (error: string, effectId = parent.id, workerId = "parent") =>
+      outbox.retry({
+        effectId,
+        workerId,
+        delayMs: 100,
+        error,
+        uncounted: error === WAITING_FOR_PROVIDER_RECEIPT,
+      });
 
     assert.equal(yield* claim("parent"), parent.id);
     assert.isUndefined(yield* claim("other"));
@@ -56,10 +79,20 @@ it.effect("only the same Stop's child walk can pass a parent retry waiting for a
     assert.isTrue(yield* retry(WAITING_FOR_PROVIDER_RECEIPT));
     assert.equal(yield* claim("other"), child.id);
     assert.isTrue(yield* outbox.succeed({ effectId: child.id, workerId: "other" }));
-    assert.isUndefined(yield* claim("other"), "another Stop cannot pass the receipt wait");
+    // regression: a second Stop's work elsewhere waited behind the first one's receipt.
+    const passed: Array<string | undefined> = [];
+    for (let count = 0; count < 2; count++) {
+      const effectId = yield* claim("other");
+      passed.push(effectId);
+      if (effectId !== undefined) yield* outbox.succeed({ effectId, workerId: "other" });
+    }
+    assert.sameMembers(passed, ["later", "later-elsewhere"]);
+    assert.isUndefined(yield* claim("other"), "one session's interrupts keep their order");
     yield* TestClock.adjust(100);
     assert.equal(yield* claim("parent"), parent.id);
+    const claimed = Option.getOrThrow(yield* outbox.get(parent.id));
+    assert.equal(claimed.attemptCount, 2, "waiting for a receipt uses no attempt");
     assert.isTrue(yield* outbox.succeed({ effectId: parent.id, workerId: "parent" }));
-    assert.equal(yield* claim("other"), "later");
+    assert.equal(yield* claim("other"), "later-parent");
   }).pipe(Effect.provide(makePersistenceLayers().layerEffectOutbox)),
 );

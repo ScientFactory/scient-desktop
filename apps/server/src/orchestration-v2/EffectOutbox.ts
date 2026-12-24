@@ -402,6 +402,8 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly error: string;
     readonly delayMs: number;
+    /** SCIENT-FORK: a wait, not a failure. Keep every attempt for the work itself. */
+    readonly uncounted?: boolean;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly fail: (input: {
     readonly effectId: string;
@@ -565,16 +567,29 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     ? sql`active.effect_type != 'provider-runtime.continue'`
                     : sql`1 = 1`
                 }
-                -- SCIENT-FORK:START pending-child-stop
-                -- Only a retry records the missing receipt, and each claim clears it. This gives
-                -- the parent the first attempt without making children wait for its receipt.
+                -- SCIENT-FORK:START stop-past-held-interrupt
+                -- A pending interrupt can be held up by one that found no receipt yet (only its
+                -- retry records that, and each claim clears it). Stop still reaches delegated tasks and other sessions' work.
+                -- An interrupt for the same session keeps its order, so one turn never gets two.
                 AND NOT (
-                  candidate.effect_type = 'delegated-tasks.stop'
-                  AND active.effect_type = 'provider-run.interrupt'
-                  AND active.command_id = candidate.command_id
-                  AND active.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT}
+                  active.effect_type IN ('provider-run.interrupt', 'provider-turn.interrupt')
+                  AND (
+                    candidate.effect_type = 'delegated-tasks.stop'
+                    OR (
+                      candidate.effect_type = 'provider-turn.interrupt'
+                      AND json_extract(candidate.payload_json, '$.providerSessionId')
+                        != json_extract(active.payload_json, '$.providerSessionId')
+                    )
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_effect_outbox AS holding
+                    WHERE holding.thread_id = candidate.thread_id
+                      AND holding.status = 'pending'
+                      AND holding.effect_type = 'provider-run.interrupt'
+                      AND holding.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT}
+                  )
                 )
-                -- SCIENT-FORK:END pending-child-stop
+                -- SCIENT-FORK:END stop-past-held-interrupt
                 -- SCIENT-FORK:START rollback-prune-ordering
                 -- A rollback prune is file cleanup after the rewind committed. Each attempt rechecks
                 -- every owner under the thread lock, and it can defer indefinitely while a native
@@ -1046,7 +1061,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs }) {
+        function* ({ effectId, workerId, error, delayMs, uncounted = false }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const availableAt = DateTime.formatIso(
@@ -1059,6 +1074,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               available_at = ${availableAt},
               lease_owner = NULL,
               updated_at = ${nowIso},
+              attempt_count = attempt_count - ${uncounted ? 1 : 0}, -- SCIENT-FORK
               last_error = ${error}
             WHERE effect_id = ${effectId}
               AND status = 'running'
