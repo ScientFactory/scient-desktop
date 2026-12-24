@@ -1010,6 +1010,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       Effect.ignore,
       Effect.forkScoped,
     );
+  const runtimeScope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const random = yield* SecureRandom.SecureRandom;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -1538,6 +1539,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   for (const record of (yield* store.read).connectors) {
     if (stuckWithoutKey(record)) yield* requireFirstSignIn(record);
   }
+  /** Learns early whether a server wants a sign-in, so its page offers one before a session fails. */
+  const askWhetherSignInIsNeeded = (record: ConnectorRecord) =>
+    Effect.promise((signal) =>
+      probeConnector({
+        url: record.url,
+        fetch: controlFetch(policyOf(record), lifetimeOf(record.connectorId)),
+        headers: sentHeadersOf(record),
+        signal,
+      }),
+    ).pipe(
+      Effect.flatMap((probe) =>
+        probe.type === "auth-required" ? requireFirstSignIn(record) : Effect.void,
+      ),
+    );
 
   /**
    * An OAuth grant was refused outside the lifecycle lock. Under the lock (so
@@ -4658,9 +4673,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const createdAt = yield* isoNow;
       const description = input.description?.trim();
       const fixedHeaders = Object.keys(input.headers ?? {}).length > 0 ? input.headers : undefined;
-      // A server on this computer, or one the package brings headers for, is used as it is; if it
-      // answers that it needs a sign-in after all, the connector asks for one then.
-      const ready = addressClass === "loopback" || fixedHeaders !== undefined;
       const created = yield* commitNewRecord({
         connectorId: yield* newConnectorId,
         serverName: input.displayName,
@@ -4670,9 +4682,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         source,
         addressClass,
         ...(fixedHeaders === undefined ? {} : { fixedHeaders }),
-        // Installing a bundle never signs in or grants anything.
-        auth: ready ? { type: "none" } : { type: "oauth", usesOwnClient: false },
-        status: ready ? "connected" : "needs-auth",
+        // Installing never signs in. Many servers need no sign-in, so each is used as it is until
+        // it asks for one: to the check below, or to a session.
+        auth: { type: "none" },
+        status: "connected",
         enabled: true,
         authRevision: 0,
         availability: { type: "all-projects" },
@@ -4680,6 +4693,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         updatedAt: createdAt,
       });
       yield* publishChange;
+      // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.
+      yield* askWhetherSignInIsNeeded(created).pipe(Effect.forkIn(runtimeScope));
       return created.connectorId;
     }),
     followPlugin: Effect.fn("ConnectorRuntime.followPlugin")(function* (input) {

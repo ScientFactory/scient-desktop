@@ -2669,7 +2669,7 @@ describe("a plugin's hosted servers", () => {
       expect(seen.at(-1)?.["x-workspace"]).toBeUndefined();
       expect(yield* find).toMatchObject({ status: "connected" });
 
-      // A hosted server without headers waits for its sign-in instead.
+      // A public server is used at once too: many need no sign-in.
       const hosted = yield* harness.runtime.addFromPlugin({
         pluginId: "guard",
         displayName: "hosted",
@@ -2678,7 +2678,42 @@ describe("a plugin's hosted servers", () => {
         headers: {},
       });
       const { connectors } = yield* harness.runtime.list();
-      expect(connectors.find((item) => item.connectorId === hosted)?.status).toBe("needs-auth");
+      expect(connectors.find((item) => item.connectorId === hosted)).toMatchObject({
+        status: "connected",
+        auth: { type: "none" },
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("asks for a sign-in as soon as a package's server says it needs one", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const asked = yield* harness.runtime.changes.pipe(
+        Stream.mapEffect(() => harness.runtime.list()),
+        Stream.map(({ connectors }) => connectors.find((item) => item.status === "needs-auth")),
+        Stream.filter((item) => item !== undefined),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/secure/mcp`,
+        headers: {},
+      });
+      expect(Option.getOrThrow(yield* Fiber.join(asked))).toMatchObject({
+        connectorId,
+        enabled: true,
+        auth: { type: "oauth" },
+      });
+      // Nothing failed on the way, and signing in works from here.
+      yield* eligible(connectorId);
+      const started = yield* harness.runtime.startSignIn({
+        connectorId,
+        callbackOrigin: CALLBACK_ORIGIN,
+      });
+      expect(started.authorizationUrl).toContain("/as/authorize");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
