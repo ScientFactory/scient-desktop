@@ -26,6 +26,8 @@ const MAX_WHOLE_LINE_CHARS = 800;
 const EXCERPT_CHARS = 560;
 /** The least of a field's value shown when there is no room for more. */
 const MIN_FIELD_CHARS = 80;
+/** How far off screen a box may be while its text, running past it, still shows. */
+const OVERFLOW_PX = 100;
 
 const RECORD = /^(?:row|article|listitem)$/;
 const TABLE = /^(?:table|grid|treegrid)$/;
@@ -143,7 +145,8 @@ const shorten = ({ line, role, match }: Node, bytes: number) => {
     size = Math.max(least, Math.floor(size * 0.8));
     short = cutValue(line, match, size);
   }
-  return short;
+  // The mark of a cut can take more than was cut.
+  return replyBytes(short) < replyBytes(line) ? short : line;
 };
 
 const closest = (node: Node | undefined, role: RegExp) => {
@@ -455,6 +458,7 @@ export const selectSnapshotTree = (
   );
 
   const onScreen = new Map<Node, boolean>();
+  /** Lines whose box doesn't say whether they show. */
   const unplaced = new Set<Node>();
   const content = new Set<Node>();
   const navigation = new Set<Node>();
@@ -477,10 +481,11 @@ export const selectSnapshotTree = (
     if (w > 0 && h > 0) {
       // A frame's boxes are measured inside it, so what it holds shows if the frame does.
       const frame = closest(node.parent, /^iframe$/);
-      seen = frame
-        ? onScreen.get(frame)!
-        : // Boxes are in whole pixels, so one on the edge may show in part.
-          x <= screen.width && y <= screen.height && x + w >= 0 && y + h >= 0;
+      // Boxes are in whole pixels, so one on the edge may show in part.
+      const within = (px: number) =>
+        x <= screen.width + px && y <= screen.height + px && x + w >= -px && y + h >= -px;
+      seen = frame ? onScreen.get(frame)! : within(0);
+      if (!frame && !seen && within(OVERFLOW_PX)) unplaced.add(node);
     } else if (box && node.role === "option" && isHidden(node)) {
       seen = false;
     } else if (box || (node.parent && unplaced.has(node.parent))) {

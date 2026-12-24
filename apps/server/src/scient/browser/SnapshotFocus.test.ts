@@ -69,7 +69,8 @@ it("leaves a page that fits unchanged, and fills a cut one with what follows the
     ([, i]) => Number(i),
   );
   expect(shown.length).toBeGreaterThan(150);
-  expect(shown).toEqual(Array.from(shown, (_, i) => 100 + i));
+  // It starts with those just above the screen, whose text may run onto it.
+  expect(shown).toEqual(Array.from(shown, (_, i) => 97 + i));
   // What is off screen never costs more than 10 KB, however much room is left.
   const long = `${tree}\n${filler(2_000)}`;
   expect(selectSnapshotTree(long, screen, 40_000).length).toBeLessThan(10_500);
@@ -165,6 +166,8 @@ it.each([
     '- menu "" [box=0,0,800,20]:',
     // Its box is rounded to the edge of the screen it shows at.
     `  - link "${word} edge" [box=800,0,60,18]`,
+    // Cutting these values by a character would take more bytes than it saves.
+    ...[0, 1, 2].map((i) => `  - textbox "${i}" ${box(i)}: ${"a".repeat(81)}`),
     ...["menuitemcheckbox", "option", "treeitem", "generic", "cell"].map(
       (role, i) => `  - ${role} "${word} ${role}" ${box(i)}`,
     ),
@@ -191,13 +194,15 @@ it.each([
 });
 
 // regression: a `display: contents` link has an empty box, and was taken to be off screen.
-it("shows links whose empty box doesn't say where they are, unlike a closed list's options", () => {
+it("shows what may be on screen though its box doesn't say so", () => {
   const seats = Array.from({ length: 200 }, (_, i) => `- button "Seat ${i}" [box=0,40,20,20]`);
   const tree = [
-    '- combobox "Site" [box=0,0,80,20]:\n  - option "Closed" [box=0,0,0,0]\n  - option "Chosen" [selected] [box=0,0,0,0]\n  - button "Clear" [box=0,0,0,0]',
+    '- combobox "Site" [box=0,0,80,20]:\n  - option "Chosen" [selected] [box=0,0,0,0]\n  - button "Clear" [box=0,0,0,0]',
     '- combobox "City" [expanded] [box=0,0,80,20]:\n  - option "Open" [box=0,0,0,0]',
     // Its content may be fixed on screen though the menu is not.
     '- navigation [box=0,-900,800,20]:\n  - link "Fixed" [box=0,-900,0,0]:\n    - text: Go',
+    // Text can wrap past the bottom of its box.
+    '- link "Wrapped" [box=0,-40,80,18]:\n  - /url: /wrapped',
     "- generic [box=0,20,800,20]:",
     ...Array.from({ length: 20 }, (_, i) => `  - link "To ${i}" [box=0,0,0,0]`),
     ...seats,
@@ -205,10 +210,10 @@ it("shows links whose empty box doesn't say where they are, unlike a closed list
   const result = selectSnapshotTree(tree, screen, 5_000);
   expect(result.match(/"To /g)).toHaveLength(20);
   expect(result).toContain('"Fixed" [box=0,-900,0,0]:\n    - text: Go');
+  expect(result).toContain('link "Wrapped" [box=0,-40,80,18]:\n  - /url: /wrapped');
   expect(result).toContain('button "Clear"');
   expect(result).toContain('option "Open"');
   expect(result).toContain('option "Chosen" [selected]');
-  expect(result).not.toContain("Closed");
 });
 
 // regression: with no room left, sizing a plain cut of the tree never ended.
