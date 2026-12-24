@@ -133,10 +133,10 @@ describe("the check on a saved workbook", () => {
 
 describe("what a formula uses", () => {
   const uses = (formula: string, rows = 0, columns = 0) => {
-    const { cells, more } = formulaUses(formula, { rows, columns });
+    const { cells, unknown, timed } = formulaUses(formula, { rows, columns });
     return [
       cells.map(({ sheet: name, box }) => [name, box.top, box.left, box.bottom, box.right]),
-      more,
+      unknown || timed,
     ];
   };
 
@@ -149,6 +149,13 @@ describe("what a formula uses", () => {
       false,
     ]);
     expect(uses("SUM('My data'!A1:B3)*1E5")).toEqual([[["My data", 0, 0, 2, 1]], false]);
+    expect(uses("SUM(B:B)+SUM($3:3)")).toEqual([
+      [
+        [undefined, 0, 1, 1_048_575, 1],
+        [undefined, 2, 0, 2, 16_383],
+      ],
+      false,
+    ]);
     expect(uses('IF(A1="B2",TRUE,LOG10(5))')).toEqual([[[undefined, 0, 0, 0, 0]], false]);
     expect(uses("A1+$B$2+C$3", 2, 1)).toEqual([
       [

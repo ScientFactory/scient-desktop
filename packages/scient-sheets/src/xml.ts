@@ -102,7 +102,7 @@ export function decodeXml(value: string): string {
   });
 }
 
-function encodeXml(value: string): string {
+export function encodeXml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 

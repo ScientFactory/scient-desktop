@@ -38,7 +38,8 @@ export function parseBox(reference: string): CellBox | undefined {
   if (!a || !b) return undefined;
   if ((a.row === undefined) !== (b.row === undefined)) return undefined;
   if ((a.col === undefined) !== (b.col === undefined)) return undefined;
-  if (start === end && (a.row === undefined || a.col === undefined)) return undefined;
+  // A or 5 alone is no reference, though A:A and 5:5 are.
+  if (!reference.includes(":") && (a.row === undefined || a.col === undefined)) return undefined;
   return {
     top: Math.min(a.row ?? 0, b.row ?? 0),
     left: Math.min(a.col ?? 0, b.col ?? 0),

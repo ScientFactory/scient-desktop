@@ -10,3 +10,4 @@ export * from "./region.ts";
 export * from "./validation.ts";
 export * from "./saveCheck.ts";
 export * from "./session.ts";
+export type { OpenWorkbook } from "./engineCopy.ts";

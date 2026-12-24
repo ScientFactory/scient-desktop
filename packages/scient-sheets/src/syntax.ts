@@ -1,6 +1,9 @@
 import { openWorkbook, type WorkbookHandle } from "@betteroffice/xlsx";
 import { strToU8, zipSync } from "fflate";
 
+import { openPackage } from "./package.ts";
+import { fileSheet } from "./results.ts";
+
 let blank: WorkbookHandle | undefined;
 
 /**
@@ -21,6 +24,36 @@ export function formulaProblem(formula: string): string | undefined {
     ],
   });
   return result.ok ? undefined : "This formula cannot be read";
+}
+
+/** How a file spells these formulas: newer functions and the names inside LET get a prefix there. */
+export function spelledFormulas(formulas: readonly string[]): string[] {
+  if (formulas.length === 0) return [];
+  const workbook = openWorkbook(blankWorkbook());
+  try {
+    workbook.applyOps(
+      formulas.map((formula, row) => ({
+        type: "setCell",
+        sheet: 0,
+        at: { row, col: 0 },
+        cell: { value: { kind: "empty" }, formula },
+      })),
+    );
+    const { formulas: saved } = fileSheet(
+      openPackage(workbook.save()),
+      "xl/worksheets/sheet1.xml",
+      [],
+    );
+    const spelled = new Map(saved.map((one) => [one.at.row, one.text]));
+    return formulas.map((formula, row) => {
+      const text = spelled.get(row);
+      if (text === undefined || text.replace(/_xl(?:fn|pm|udf|ws)\./g, "") !== formula)
+        throw new Error(`The formula ${formula} cannot be saved`);
+      return text;
+    });
+  } finally {
+    workbook.dispose();
+  }
 }
 
 function blankWorkbook(): Uint8Array {

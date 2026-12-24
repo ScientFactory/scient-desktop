@@ -1,7 +1,8 @@
 import type { CellValue } from "./choices.ts";
-import { type FormulaUses, formulaUses } from "./formulas.ts";
+import { type FormulaUses, formulaUses, type NameLookup, shiftFormula } from "./formulas.ts";
+import { workbookNames } from "./names.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
-import { type CellPoint, columnName, inBox, parseBox, parseCell } from "./refs.ts";
+import { type CellBox, type CellPoint, columnName, inBox, parseBox, parseCell } from "./refs.ts";
 import type { Written } from "./session.ts";
 import { canonical, children, rootElement, textOf, type XmlElement } from "./xml.ts";
 
@@ -22,6 +23,8 @@ export function checkSaved(
   original: Uint8Array,
   saved: Uint8Array,
   written: ReadonlyMap<number, ReadonlyMap<string, Written>>,
+  /** Formulas left without a result, for Excel to work out. */
+  waiting: ReadonlyMap<number, ReadonlySet<string>> = new Map(),
 ): SaveProblem[] {
   const problems: SaveProblem[] = [];
   const report = (part: string, what: string) => {
@@ -63,11 +66,16 @@ export function checkSaved(
     if (!before.parts.has(name) && !name.endsWith("/sharedStrings.xml"))
       report(name, "The part is new");
 
-  const names = (from: WorkbookPackage) => JSON.stringify(from.sheets);
-  if (names(before) !== names(after)) {
+  if (JSON.stringify(before.sheets) !== JSON.stringify(after.sheets)) {
     report("workbook", "The sheets are not the same");
     return problems;
   }
+  if (
+    waiting.size > 0 &&
+    !/<(?:\w+:)?calcPr[^>]*\sfullCalcOnLoad="1"/.test(after.text(after.workbookPart))
+  )
+    report("workbook", "Excel is not asked to work out the formulas left without a result");
+  const names = workbookNames(before);
   const strings = [before, after].map(sharedStrings);
   const results: ChangedResult[] = [];
   for (const [part, index] of sheetParts) {
@@ -83,8 +91,9 @@ export function checkSaved(
         ...compareCells(
           sources,
           [strings[0] ?? [], strings[1] ?? []],
-          cells ?? new Map(),
+          { written: cells ?? new Map(), waiting: waiting.get(index) ?? new Set() },
           name,
+          names(index),
           report,
         ),
       );
@@ -131,7 +140,8 @@ function unexplained(
       if (at) add(sheet, at);
     }
   const touched = ({ sheet, uses }: ChangedResult) =>
-    uses.more ||
+    uses.unknown ||
+    uses.timed ||
     uses.cells.some((use) =>
       [...(changed.get((use.sheet ?? sheet).toLowerCase()) ?? [])].some(
         ([col, rows]) =>
@@ -159,12 +169,27 @@ type Report = (part: string, what: string) => void;
 function compareCells(
   sources: readonly [string, string],
   strings: readonly [readonly string[], readonly string[]],
-  written: ReadonlyMap<string, Written>,
+  edited: {
+    readonly written: ReadonlyMap<string, Written>;
+    readonly waiting: ReadonlySet<string>;
+  },
   name: string,
-  report: Report,
+  names: NameLookup,
+  tell: Report,
 ): ChangedResult[] {
+  const { written, waiting } = edited;
+  let told = false;
+  const report: Report = (part, what) => {
+    told = true;
+    tell(part, what);
+  };
   const results: ChangedResult[] = [];
-  const [old, now] = [readSheet(sources[0], strings[0]), readSheet(sources[1], strings[1])];
+  const [old, now] = [
+    readSheet(sources[0], strings[0], names),
+    readSheet(sources[1], strings[1], names),
+  ];
+  // Two cells in one place would hide each other here, as they would in Excel.
+  if (now.twice.length > old.twice.length) report(name, `${now.twice[0]} is there twice`);
   for (const [row, attributes] of old.rows)
     if ((now.rows.get(row) ?? "") !== attributes) report(name, `Row ${row} lost its settings`);
   for (const [at, cell] of old.cells) {
@@ -176,25 +201,63 @@ function compareCells(
       continue;
     }
     if (same.style !== cell.style) report(name, `${at} has another format`);
-    if (same.formula !== cell.formula) report(name, `${at} has another formula`);
+    if (same.formula !== cell.formula && !ownText(old, at, cell, same))
+      report(name, `${at} has another formula`);
     if (same.rest !== cell.rest) report(name, `${at} lost its settings`);
-    const array = cell.formula === undefined && old.arrays.find((one) => one.holds(at));
+    const array = cell.formula === undefined ? old.arrays(at) : undefined;
     if (cell.formula === undefined && !array) {
       if (!sameContent(cell, same)) report(name, `${at} has another value`);
-    } else if (cell.value === undefined || sameContent(cell, same)) continue;
-    else if (cell.type !== "e" && (same.value === undefined || same.type === "e"))
-      report(name, `${at} lost its result`);
+    } else if (sameContent(cell, same)) continue;
+    else if (waiting.has(at)) {
+      if (same.value !== undefined) report(name, `${at} has a result Scient cannot vouch for`);
+    } else if (same.value === undefined && !array) report(name, `${at} lost its result`);
     else results.push({ sheet: name, at, uses: array ? array.uses : old.uses(at, cell) });
   }
   for (const [at, cell] of now.cells)
     if (!old.cells.has(at) && !written.has(at) && (cell.value ?? cell.formula) !== undefined)
       report(name, `${at} was empty`);
-  for (const [at, { value, style }] of written) {
+  for (const [at, { value, style, styleOnly }] of written) {
     const cell = now.cells.get(at);
-    if (!holds(cell, value)) report(name, `${at} does not hold what was entered`);
+    const before = old.cells.get(at);
+    const kept =
+      styleOnly &&
+      (before === undefined || cell === undefined
+        ? !filled(before) && !filled(cell)
+        : before.formula === cell.formula &&
+          (sameContent(before, cell) || cell.formula !== undefined));
+    if (styleOnly ? !kept : !holds(cell, value))
+      report(name, `${at} does not hold what was entered`);
     else if (cell && Number(cell.style) !== (style ?? 0)) report(name, `${at} has another format`);
   }
+  // Counting needs no idea of where a cell is, so a mistake in working that out cannot hide a lost one.
+  let expected = filledCells(sources[0]);
+  for (const at of new Set([...old.cells.keys(), ...now.cells.keys()]))
+    if ((written.has(at) && !written.get(at)?.styleOnly) || old.arrays(at))
+      expected += Number(now.cells.get(at)?.holds ?? 0) - Number(old.cells.get(at)?.holds ?? 0);
+  const count = filledCells(sources[1]);
+  if (count !== expected && !told)
+    report(name, `${expected} cells should hold something, and ${count} do`);
   return results;
+}
+
+function filled(cell: SheetCell | undefined): boolean {
+  return cell !== undefined && (cell.value ?? cell.formula) !== undefined;
+}
+
+/** How many cells hold a value or a formula, straight from the text. */
+function filledCells(source: string): number {
+  return (
+    source.match(/<(?:\w+:)?c(?:\s[^<>]*[^/<>]|)>(?=\s*<(?:\w+:)?(?:v|f|is)[\s/>])/g)?.length ?? 0
+  );
+}
+
+/** Whether a cell of a shared formula now holds that formula in full, as it must once the first cell is replaced. */
+function ownText(old: ReadSheet, at: string, before: SheetCell, after: SheetCell): boolean {
+  if (before.shared === undefined || before.source !== "" || after.formula === undefined)
+    return false;
+  const text = old.text(at, before);
+  const spaceless = (formula: string) => formula.replaceAll(" ", "");
+  return after.formula.startsWith("|") && spaceless(after.source) === spaceless(text);
 }
 
 interface SheetCell {
@@ -206,12 +269,22 @@ interface SheetCell {
   readonly source: string;
   readonly shared: string | undefined;
   readonly array: string | undefined;
+  /** Whether there is anything in it at all, even an empty result. */
+  readonly holds: boolean;
   /** Attributes such as cm and vm, which tie a cell to arrays and pictures. */
   readonly rest: string;
 }
 
-function readSheet(source: string, strings: readonly string[]) {
+interface ArrayFormula {
+  readonly box: CellBox;
+  readonly uses: FormulaUses;
+}
+
+type ReadSheet = ReturnType<typeof readSheet>;
+
+function readSheet(source: string, strings: readonly string[], names: NameLookup) {
   const cells = new Map<string, SheetCell>();
+  const twice: string[] = [];
   const rows = new Map<number, string>();
   const root = rootElement(source);
   for (const data of children(source, root.contentStart, root.contentEnd)) {
@@ -225,34 +298,46 @@ function readSheet(source: string, strings: readonly string[]) {
       for (const element of children(source, line.contentStart, line.contentEnd)) {
         const reference = element.attributes.get("r") ?? `${columnName(next - 1)}${row}`;
         next = columnNumber(reference) + 1;
+        if (cells.has(reference)) twice.push(reference);
         cells.set(reference, readCell(source, element, strings));
       }
     }
   }
   const firsts = new Map<string, { readonly at: string; readonly source: string }>();
-  const arrays: { readonly holds: (at: string) => boolean; readonly uses: FormulaUses }[] = [];
+  const alone = new Map<string, ArrayFormula>();
+  const wide: ArrayFormula[] = [];
   for (const [at, cell] of cells) {
     if (cell.shared !== undefined && cell.source !== "") firsts.set(cell.shared, { at, ...cell });
     const box = cell.array === undefined ? undefined : parseBox(cell.array);
-    if (box)
-      arrays.push({
-        holds: (other) => {
-          const point = parseCell(other);
-          return point !== undefined && inBox(point, box);
-        },
-        uses: formulaUses(cell.source),
-      });
+    if (!box) continue;
+    const array = { box, uses: formulaUses(cell.source, undefined, names) };
+    if (box.top === box.bottom && box.left === box.right) alone.set(at, array);
+    else wide.push(array);
   }
-  const uses = (at: string, cell: SheetCell): FormulaUses => {
+  /** The formula that fills this cell and maybe others. */
+  const arrays = (at: string): ArrayFormula | undefined => {
+    const point = wide.length > 0 ? parseCell(at) : undefined;
+    return (point && wide.find(({ box }) => inBox(point, box))) ?? alone.get(at);
+  };
+  const moved = (at: string, cell: SheetCell) => {
     const first = cell.shared === undefined ? undefined : firsts.get(cell.shared);
-    if (!first || cell.source !== "") return formulaUses(cell.source);
+    if (!first || cell.source !== "") return { source: cell.source, rows: 0, columns: 0 };
     const [from, to] = [parseCell(first.at), parseCell(at)];
-    return formulaUses(first.source, {
+    return {
+      source: first.source,
       rows: (to?.row ?? 0) - (from?.row ?? 0),
       columns: (to?.col ?? 0) - (from?.col ?? 0),
-    });
+    };
   };
-  return { cells, rows, arrays, uses };
+  const uses = (at: string, cell: SheetCell): FormulaUses => {
+    const one = moved(at, cell);
+    return formulaUses(one.source, one, names);
+  };
+  const text = (at: string, cell: SheetCell): string => {
+    const one = moved(at, cell);
+    return shiftFormula(one.source, one);
+  };
+  return { cells, rows, arrays, uses, text, twice };
 }
 
 function readCell(source: string, element: XmlElement, strings: readonly string[]): SheetCell {
@@ -260,8 +345,10 @@ function readCell(source: string, element: XmlElement, strings: readonly string[
   let value: string | undefined;
   let formula: string | undefined;
   let written = "";
+  let holds = false;
   let kind: ReadonlyMap<string, string> = new Map();
-  for (const part of children(source, element.contentStart, element.contentEnd))
+  for (const part of children(source, element.contentStart, element.contentEnd)) {
+    holds ||= part.name === "v" || part.name === "is" || part.name === "f";
     if (part.name === "v") value = textOf(source, part);
     else if (part.name === "is") value = stringContent(source, part);
     else if (part.name === "f") {
@@ -269,6 +356,7 @@ function readCell(source: string, element: XmlElement, strings: readonly string[
       kind = part.attributes;
       formula = `${attributesBut(part, new Set(["ca"]))}|${written}`;
     }
+  }
   if (type === "s" && value === "") value = undefined;
   if (type === "s" && value !== undefined)
     value = strings[Number(value)] ?? `missing string ${value}`;
@@ -279,6 +367,7 @@ function readCell(source: string, element: XmlElement, strings: readonly string[
     style: element.attributes.get("s") ?? "0",
     value,
     formula,
+    holds,
     source: written,
     shared: kind.get("t") === "shared" ? kind.get("si") : undefined,
     array: kind.get("t") === "array" ? kind.get("ref") : undefined,
@@ -329,11 +418,13 @@ function holds(cell: SheetCell | undefined, value: CellValue): boolean {
   if (value.kind === "empty")
     return !cell || (cell.value === undefined && cell.formula === undefined);
   if (!cell) return false;
-  if (value.kind === "formula") return cell.formula === `|${value.formula}`;
+  // A file spells newer functions and the names inside LET with a prefix.
+  if (value.kind === "formula")
+    return cell.formula?.replace(/_xl(?:fn|pm|udf|ws)\./g, "") === `|${value.formula}`;
   if (cell.formula !== undefined || cell.value === undefined) return false;
   switch (value.kind) {
     case "text":
-      return cell.type === "text" && cell.value === value.value;
+      return cell.type === "text" && unescaped(cell.value) === value.value;
     case "number":
       return cell.type === "n" && Number(cell.value) === value.value;
     case "bool":
@@ -341,6 +432,13 @@ function holds(cell: SheetCell | undefined, value: CellValue): boolean {
     case "error":
       return cell.type === "e" && cell.value === value.value;
   }
+}
+
+/** Reads _x000B_ as the character it stands for. */
+function unescaped(text: string): string {
+  return text.replace(/_x([\da-f]{4})_/gi, (_, code: string) =>
+    String.fromCharCode(Number.parseInt(code, 16)),
+  );
 }
 
 /** Saving may add styles at the end of each list. A changed or moved one would restyle cells nobody touched. */

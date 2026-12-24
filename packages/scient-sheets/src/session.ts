@@ -17,7 +17,7 @@ import {
   sameFormat,
   textFormat,
 } from "./formats.ts";
-import { needsArrayMark } from "./formulas.ts";
+import { formulaUses, needsArrayMark, type NameLookup } from "./formulas.ts";
 import { lockReason, readLocks, type SheetLocks } from "./locks.ts";
 import { plain } from "./numbers.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
@@ -31,10 +31,17 @@ import {
   lastCol,
   lastRow,
   parseBox,
+  parseCell,
 } from "./refs.ts";
 import type { Region } from "./region.ts";
+import { Dependents, type FormulaNode, nodeKey, type SheetBox } from "./dependents.ts";
+import { engineResults, type EngineCopy, openEngineCopy, type OpenWorkbook } from "./engineCopy.ts";
+import { workbookNames } from "./names.ts";
+import { child, children, rootElement } from "./xml.ts";
+import { sameResult } from "./results.ts";
 import { checkSaved, type SaveProblem } from "./saveCheck.ts";
-import { formulaProblem } from "./syntax.ts";
+import { type SheetChanges, writeCells } from "./writeCells.ts";
+import { formulaProblem, spelledFormulas } from "./syntax.ts";
 import {
   type CellRule,
   checkRule,
@@ -111,7 +118,8 @@ export type SheetCommand =
 
 /** Something worth showing about cells just written. */
 export interface SheetNote {
-  readonly kind: "reading" | "unchecked";
+  /** `waiting`: Scient cannot work these results out, so they are empty until Excel does. */
+  readonly kind: "reading" | "unchecked" | "waiting";
   readonly box: CellBox;
   readonly cells: number;
   /** How the first of them was read. */
@@ -144,7 +152,12 @@ export type SaveOutcome =
 export interface Written {
   readonly value: CellValue;
   readonly style: number | null;
+  /** Only the style is new. What the cell holds, down to the font of single words, is the file's. */
+  readonly styleOnly?: boolean;
 }
+
+/** Formulas left without a result, by sheet and cell, with their text. */
+type Waiting = ReadonlyMap<string, string>;
 
 interface Pending {
   readonly at: CellPoint;
@@ -160,6 +173,8 @@ interface Change {
   readonly before: ReadonlyMap<string, Written | undefined>;
   readonly after: ReadonlyMap<string, Written>;
   readonly readings: ReadonlyMap<string, { readonly at: CellPoint; readonly reading: Reading }>;
+  /** What was waiting before and after it. */
+  readonly waited: readonly [Waiting, Waiting];
 }
 
 /** The engine captures the mark for text typed with an apostrophe and the lock, though its types leave them out. */
@@ -203,23 +218,32 @@ export class SheetSession {
   private readonly original: Uint8Array;
   private readonly source: WorkbookPackage;
 
+  private readonly engine: EngineCopy;
+  private readonly names: (sheet: number) => NameLookup;
+  private waiting: Waiting = new Map();
+
   readonly workbook: WorkbookHandle;
   private readonly region: Region;
   private readonly year: number | undefined;
 
+  /** Opens a workbook for editing. `open` is the engine's own; what it opens is `workbook`, to be shown and closed. */
   constructor(
-    workbook: WorkbookHandle,
+    open: OpenWorkbook,
     original: Uint8Array,
     options: { readonly region: Region; readonly year?: number },
   ) {
-    this.workbook = workbook;
     this.original = original;
     this.source = openPackage(original);
+    this.names = workbookNames(this.source);
+    this.engine = openEngineCopy(open, original, this.source);
+    this.workbook = this.engine.workbook;
     this.region = options.region;
     this.year = options.year;
   }
 
   run(command: SheetCommand): SheetResult {
+    if ("sheet" in command && this.locksOf(command.sheet)?.worksheet !== true)
+      return refusal([{ cell: "", reason: "This sheet has no cells" }]);
     switch (command.kind) {
       case "enter":
         return this.enter(command.sheet, command.at, command.text);
@@ -284,13 +308,172 @@ export class SheetSession {
     return listValues(rule, this.reader(sheet))?.map((item) => item.shown);
   }
 
-  /** Saves, and compares the result with the original part by part. A problem means the file must not be replaced. */
+  /** Whether saving would change the file. */
+  get edited(): boolean {
+    return this.written.size > 0;
+  }
+
+  /**
+   * Writes the edited cells and the results that follow from them into the original file, and compares the outcome
+   * with it part by part. A problem means the file must not be replaced; the edits are still here.
+   */
   save(): SaveOutcome {
-    const { bytes, warnings } = this.workbook.saveWithWarnings();
-    const problems = checkSaved(this.original, bytes, this.expected());
-    for (const warning of warnings)
-      problems.push({ part: "workbook", what: JSON.stringify(warning) });
-    return problems.length > 0 ? { ok: false, problems } : { ok: true, bytes };
+    if (!this.edited) return { ok: true, bytes: this.original };
+    try {
+      const written = this.expected();
+      const sheets = this.changes(written);
+      const styles = this.newStyles(written);
+      const bytes = writeCells(this.source, this.workbook, sheets, styles);
+      const waiting = new Map(
+        [...sheets].flatMap(([sheet, one]) =>
+          one.waiting.size > 0 ? [[sheet, one.waiting] as const] : [],
+        ),
+      );
+      const problems = checkSaved(this.original, bytes, written, waiting);
+      return problems.length > 0 ? { ok: false, problems } : { ok: true, bytes };
+    } catch (error) {
+      const what = error instanceof Error ? error.message : String(error);
+      return { ok: false, problems: [{ part: "workbook", what }] };
+    }
+  }
+
+  /** What each sheet gets: the written cells, and the results the engine changed because of them. */
+  private changes(
+    written: ReadonlyMap<number, ReadonlyMap<string, Written>>,
+  ): Map<number, SheetChanges> {
+    const { filled, timed } = this.engine;
+    const follows = timed.size > 0 ? this.reached([...this.placesOf(written)]) : new Set();
+    const sheets = new Map<number, SheetChanges>();
+    for (const [sheet, known] of filled.entries()) {
+      const cells = written.get(sheet) ?? new Map<string, Written>();
+      const results = new Map<string, CellValue>();
+      const waiting = new Set<string>();
+      const now = engineResults(
+        this.workbook,
+        sheet,
+        [...known.values()].map(({ at }) => at),
+      );
+      for (const [key, { at, formula, value }] of known) {
+        const cell = cellName(at);
+        const own = cells.get(cell);
+        if (own && !own.styleOnly) continue;
+        const next = now.get(key);
+        if (this.waiting.has(formula.key)) waiting.add(cell);
+        else if (formula.kept || (timed.has(formula) && !follows.has(formula))) continue;
+        else if (value && next && !sameResult(value, next)) results.set(cell, next);
+      }
+      const typed = [...cells].flatMap(([cell, { value, styleOnly }]) =>
+        value.kind === "formula" && !styleOnly ? [{ cell, formula: value.formula }] : [],
+      );
+      const texts = spelledFormulas(typed.map((one) => one.formula));
+      for (const { cell } of typed) {
+        const at = parseCell(cell);
+        if (this.waiting.has(`${sheet}!${cell}`)) waiting.add(cell);
+        else if (at) results.set(cell, engineValue(this.read(sheet, boxOf(at))));
+      }
+      if (cells.size > 0 || results.size > 0 || waiting.size > 0)
+        sheets.set(sheet, {
+          written: cells,
+          formulas: new Map(typed.map(({ cell }, index) => [cell, texts[index] ?? ""])),
+          results,
+          waiting,
+        });
+    }
+    return sheets;
+  }
+
+  /** The styles this session added, as the engine writes them after those the file has. */
+  private newStyles(
+    written: ReadonlyMap<number, ReadonlyMap<string, Written>>,
+  ): string | undefined {
+    const highest = Math.max(
+      -1,
+      ...[...written.values()].map((cells) =>
+        [...cells.values()].reduce((most, { style }) => Math.max(most, style ?? 0), 0),
+      ),
+    );
+    const [part] = this.source.linked(this.source.workbookPart, "/styles");
+    if (part !== undefined && highest < styleCount(this.source.text(part))) return undefined;
+    if (part === undefined && highest <= 0) return undefined;
+    const saved = openPackage(this.workbook.save());
+    return saved.text(saved.linked(saved.workbookPart, "/styles")[0] ?? "");
+  }
+
+  private *placesOf(
+    written: ReadonlyMap<number, ReadonlyMap<string, Written>>,
+  ): Generator<SheetBox> {
+    for (const [sheet, cells] of written)
+      for (const [cell, { styleOnly }] of cells) {
+        const at = styleOnly ? undefined : parseCell(cell);
+        if (at) yield { sheet, box: boxOf(at) };
+      }
+  }
+
+  /** The file's formulas that can follow from these cells. One written over no longer takes part. */
+  private reached(starts: readonly SheetBox[]): Set<FormulaNode> {
+    return this.engine.dependents.reached(starts, (node) => {
+      const own = this.written.get(nodeKey(node));
+      return own !== undefined && !own.styleOnly;
+    });
+  }
+
+  /**
+   * The formulas Scient cannot work out once these cells have changed: those it gets wrong anyway that follow from
+   * the change, and everything that follows from one of them.
+   */
+  private waitingAfter(sheet: number, cells: ReadonlyMap<string, Written>): Waiting {
+    const { formulas, anyKept } = this.engine;
+    if (!anyKept && this.waiting.size === 0) return this.waiting;
+    const before = new Map(
+      [...cells].map(([cell]) => [cell, this.written.get(`${sheet}!${cell}`)]),
+    );
+    // The change counts as made while looking for what follows from it.
+    for (const [cell, one] of cells) this.written.set(`${sheet}!${cell}`, one);
+    try {
+      const typed: FormulaNode[] = [];
+      for (const [key, { value, styleOnly }] of this.written) {
+        if (value.kind !== "formula" || styleOnly) continue;
+        const [on = "", cell = ""] = key.split("!");
+        const at = parseCell(cell);
+        if (!at) continue;
+        const uses = formulaUses(value.formula, undefined, this.names(Number(on)));
+        typed.push({ sheet: Number(on), box: boxOf(at), uses });
+      }
+      const more = new Dependents(
+        typed,
+        this.source.sheets.map((one) => one.name),
+      );
+      const follow = (starts: readonly SheetBox[]) => {
+        const found = new Set<FormulaNode>();
+        for (let next = starts; next.length > 0;) {
+          const step = [...this.reached(next), ...more.reached(next, () => false)];
+          next = step.filter((node) => !found.has(node));
+          for (const node of step) found.add(node);
+        }
+        return found;
+      };
+      const roots = [...follow([...this.placesOf(new Map([[sheet, cells]]))])].filter(
+        (node) => formulas.get(nodeKey(node)) === node && formulas.get(nodeKey(node))?.kept,
+      );
+      const waiting = new Map(this.waiting);
+      for (const [cell] of cells) waiting.delete(`${sheet}!${cell}`);
+      const old = [...waiting.keys()].flatMap((key) => {
+        const [on = "", cell = ""] = key.split("!");
+        const box = formulas.get(key)?.box ?? parseBox(cell);
+        return box ? [{ sheet: Number(on), box }] : [];
+      });
+      for (const node of [...roots, ...follow([...roots, ...old])]) {
+        const key = nodeKey(node);
+        const own = this.written.get(key);
+        const text = own?.value.kind === "formula" ? own.value.formula : formulas.get(key)?.text();
+        if (!waiting.has(key)) waiting.set(key, text ?? "");
+      }
+      return waiting;
+    } finally {
+      for (const [cell, one] of before)
+        if (one) this.written.set(`${sheet}!${cell}`, one);
+        else this.written.delete(`${sheet}!${cell}`);
+    }
   }
 
   private expected(): Map<number, Map<string, Written>> {
@@ -534,7 +717,10 @@ export class SheetSession {
     for (const run of runs)
       for (let row = run.top; row <= run.bottom; row++)
         after.set(cellName({ row, col }), {
-          value: valueOf(cells[row]?.[0]),
+          ...(this.written.get(`${sheet}!${cellName({ row, col })}`) ?? {
+            value: valueOf(cells[row]?.[0]),
+            styleOnly: true,
+          }),
           style: marked({ row, col }).index,
         });
     this.remember({ sheet, box, after, readings: new Map() });
@@ -560,6 +746,7 @@ export class SheetSession {
     const change = from.pop();
     if (!change) return { ok: true, sheet: 0, box: undefined, notes: [] };
     const back = from === this.done;
+    this.waiting = change.waited[back ? 0 : 1];
     if (back) this.workbook.undo();
     else this.workbook.redo();
     to.push(change);
@@ -571,14 +758,15 @@ export class SheetSession {
     return { ok: true, sheet: change.sheet, box: change.box, notes: [] };
   }
 
-  private remember(change: Omit<Change, "before">): void {
+  private remember(change: Omit<Change, "before" | "waited">, waiting = this.waiting): void {
     const before = new Map<string, Written | undefined>();
     for (const [cell, written] of change.after) {
       const key = `${change.sheet}!${cell}`;
       before.set(cell, this.written.get(key));
       this.written.set(key, written);
     }
-    this.done.push({ ...change, before });
+    this.done.push({ ...change, before, waited: [this.waiting, waiting] });
+    this.waiting = waiting;
     this.undone.length = 0;
   }
 
@@ -638,15 +826,22 @@ export class SheetSession {
       else fresh.set(wanted.key, { ...wanted, cells: [at] });
       return { at, reading, style: wanted.base.index, key: wanted.key };
     });
+    const waiting = this.waitingAfter(
+      sheet,
+      new Map(placed.map(({ at, reading: { value } }) => [cellName(at), { value, style: null }])),
+    );
     this.workbook.applyOps([
+      ...this.emptied(waiting),
       ...placed.map(({ at, reading: { value }, style }) => ({
         type: "setCell",
         sheet,
         at,
         cell: {
-          ...(value.kind === "formula"
-            ? { value: { kind: "empty" }, formula: value.formula }
-            : { value }),
+          ...(waiting.has(`${sheet}!${cellName(at)}`)
+            ? { value: { kind: "empty" } }
+            : value.kind === "formula"
+              ? { value: { kind: "empty" }, formula: value.formula }
+              : { value }),
           ...(style === null ? {} : { style }),
         },
       })),
@@ -682,13 +877,60 @@ export class SheetSession {
         },
       ]),
     );
-    this.remember({ sheet, box, after, readings });
+    const stopped = [...waiting.keys()].filter((key) => !this.waiting.has(key));
+    this.remember({ sheet, box, after, readings }, waiting);
     return {
       ok: true,
       sheet,
       box,
-      notes: [...notesOf([...readings.values()]), ...uncheckedNotes(unchecked)],
+      notes: [
+        ...notesOf([...readings.values()]),
+        ...uncheckedNotes(unchecked),
+        ...this.waitingNotes(stopped),
+      ],
     };
+  }
+
+  /** Empties the cells that start to wait, so that no result is shown that no longer holds. */
+  private emptied(waiting: Waiting) {
+    const cells = [...waiting.keys()].flatMap((key) => {
+      if (this.waiting.has(key) || this.written.has(key)) return [];
+      const known = this.engine.formulas.get(key);
+      if (!known) return [];
+      const { box, sheet } = known;
+      const styles = this.stylesIn(sheet, box);
+      const points: { sheet: number; at: CellPoint; style: number | null }[] = [];
+      for (let row = box.top; row <= box.bottom; row++)
+        for (let col = box.left; col <= box.right; col++)
+          points.push({ sheet, at: { row, col }, style: styles({ row, col }).index });
+      return points;
+    });
+    return cells.map(({ sheet, at, style }) => ({
+      type: "setCell",
+      sheet,
+      at,
+      cell: { value: { kind: "empty" }, ...(style === null ? {} : { style }) },
+    }));
+  }
+
+  private waitingNotes(keys: readonly string[]): SheetNote[] {
+    const [first] = keys;
+    if (first === undefined) return [];
+    const [sheet = "", cell = ""] = first.split("!");
+    const box = this.engine.formulas.get(first)?.box ?? parseBox(cell);
+    const name = this.source.sheets[Number(sheet)]?.name;
+    return box
+      ? [
+          {
+            kind: "waiting",
+            box,
+            cells: keys.length,
+            as: "formula",
+            label: name === undefined ? cell : `${name}!${cell}`,
+            others: [],
+          },
+        ]
+      : [];
   }
 
   /** The cell's style with the reading's format and text mark, or how to make it. Nothing else about it changes. */
@@ -788,7 +1030,23 @@ export class SheetSession {
       if (!result.ok) throw new Error(result.failure.message);
       rows.push(...(result.ranges[0]?.cells ?? []));
     }
-    return rows;
+    if (!this.engine.anyKept) return rows;
+    // The engine holds only the result of these, or nothing. The formula is still there.
+    return rows.map((row, down) =>
+      row.map((cell, across) => {
+        const at = { row: box.top + down, col: box.left + across };
+        const formula = this.hiddenFormula(`${sheet}!${cellName(at)}`);
+        return formula === undefined ? cell : { ...cell, formula };
+      }),
+    );
+  }
+
+  private hiddenFormula(key: string): string | undefined {
+    const waits = this.waiting.get(key);
+    const own = this.written.get(key);
+    if (waits !== undefined || (own && !own.styleOnly)) return waits;
+    const known = this.engine.formulas.get(key);
+    return known?.kept === true ? known.text() : undefined;
   }
 
   private points(sheet: number, box: CellBox): { at: CellPoint; cell: XlsxCellRead }[] {
@@ -925,6 +1183,17 @@ function outside(at: CellPoint): SheetResult {
 
 function refusal(refused: readonly Refusal[]): SheetResult {
   return { ok: false, refused: refused.slice(0, 20), count: refused.length };
+}
+
+/** What the engine shows for a formula, which may be nothing. */
+function engineValue(rows: readonly (readonly XlsxCellRead[])[]): CellValue {
+  const cell = rows[0]?.[0];
+  return cell ? resultOf(cell) : { kind: "empty" };
+}
+
+function styleCount(styles: string): number {
+  const list = child(styles, rootElement(styles), "cellXfs");
+  return list ? [...children(styles, list.contentStart, list.contentEnd)].length : 0;
 }
 
 function valueOf(cell: XlsxCellRead | undefined): CellValue {

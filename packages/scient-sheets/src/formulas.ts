@@ -46,39 +46,103 @@ export function needsArrayMark(formula: string): boolean {
   return false;
 }
 
-const volatile = /\b(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|OFFSET|INDIRECT|CELL|INFO)\s*\(/i;
+/** Results that change without any edit. */
+const timed = /\b(?:NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY|CELL|INFO)\s*\(/i;
+/** The cells these read are worked out while calculating. ROW(INDIRECT("1:9")) only counts, and reads none. */
+const computed = /\bOFFSET\s*\(|(?<!\bROWS?\s*\(\s*)\bINDIRECT\s*\(/i;
 const reference =
-  /(?:(?:'((?:[^']|'')+)'|([\p{L}\p{N}_.]+))!)?(?<![\p{L}\p{N}_.$])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d+:\$?\d+)(?![\p{L}\p{N}_(.!])/giu;
+  /(?:(?:'((?:[^']|'')+)'|((?:\[\d+\])?[\p{L}\p{N}_.]+))!)?(?<![\p{L}\p{N}_.$])(\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d+:\$?\d+)(?![\p{L}\p{N}_(.!])/giu;
+
+export interface UsedCells {
+  /** The sheet named in the formula, or nothing for the formula's own. */
+  readonly sheet: string | undefined;
+  readonly box: CellBox;
+}
 
 export interface FormulaUses {
-  readonly cells: readonly { readonly sheet: string | undefined; readonly box: CellBox }[];
-  /** It also depends on something that cannot be read from its text: the time, chance, a name or a table. */
-  readonly more: boolean;
+  readonly cells: readonly UsedCells[];
+  /** It also takes something from cells its text does not name. */
+  readonly unknown: boolean;
+  /** Its result also depends on the time, chance or the computer. */
+  readonly timed: boolean;
 }
+
+interface Shift {
+  readonly rows: number;
+  readonly columns: number;
+}
+
+/** What a defined name or a table stands for, as a formula. */
+export type NameLookup = (name: string) => string | undefined;
 
 /** The cells a formula takes its result from. `moved` shifts what a shared formula's first cell says to another. */
 export function formulaUses(
   formula: string,
-  moved: { readonly rows: number; readonly columns: number } = { rows: 0, columns: 0 },
+  moved: Shift = { rows: 0, columns: 0 },
+  names: NameLookup = () => undefined,
+  depth = 0,
 ): FormulaUses {
   const code = formula.replace(/"(?:[^"]|"")*"/g, '""');
-  const cells = [...code.matchAll(reference)].flatMap(([, quoted, plain, range = ""]) => {
-    const shifted = range.replace(/(\$?)([A-Z]+)?(\$?)(\d+)?/gi, (all, _a, column, _b, row) => {
-      if (all === "") return all;
-      const fixedColumn = column !== undefined && all.startsWith("$");
-      const fixedRow = row !== undefined && all.endsWith(`$${row}`);
-      const at = parseBox(`${column ?? "A"}${row ?? 1}:${column ?? "A"}${row ?? 1}`);
-      if (!at) return all;
-      const col = at.left + (fixedColumn ? 0 : moved.columns);
-      const line = at.top + (fixedRow ? 0 : moved.rows);
-      return `${column === undefined ? "" : columnName(col)}${row === undefined ? "" : line + 1}`;
-    });
-    const box = parseBox(shifted);
-    return box ? [{ sheet: quoted?.replaceAll("''", "'") ?? plain, box }] : [];
-  });
+  const cells: UsedCells[] = [];
+  for (const [, quoted, bare, range = ""] of code.matchAll(reference)) {
+    const box = parseBox(shiftRange(range, moved));
+    if (box) cells.push({ sheet: quoted?.replaceAll("''", "'") ?? bare, box });
+  }
+  let unknown = computed.test(code);
+  let changes = timed.test(code);
   const rest = code
     .replace(reference, " ")
     .replace(/[\p{L}_][\p{L}\p{N}_.]*\s*\(/gu, " ")
-    .replace(/\b(?:TRUE|FALSE)\b|\b\d+(?:\.\d+)?E[+-]?\d+\b|#[A-Z/0!?]+/gi, " ");
-  return { cells, more: volatile.test(code) || /[\p{L}_[]/u.test(rest) };
+    .replace(/\b(?:TRUE|FALSE)\b|\b\d+(?:\.\d+)?E[+-]?\d+\b|#[A-Z/0!?]+/gi, " ")
+    // A name, or a table with the columns asked for. The whole table counts as used.
+    .replace(
+      /([\p{L}_\\][\p{L}\p{N}_.\\]*)(?:\[(?:[^[\]]|\[[^\]]*\])*\])?/gu,
+      (all, name: string) => {
+        const stands = depth < 4 ? names(name) : undefined;
+        if (stands === undefined) return all;
+        const inside = formulaUses(stands, undefined, names, depth + 1);
+        cells.push(...inside.cells);
+        unknown ||= inside.unknown;
+        changes ||= inside.timed;
+        return " ";
+      },
+    );
+  return { cells, unknown: unknown || /[\p{L}_[]/u.test(rest), timed: changes };
+}
+
+/** A shared formula's text as it reads in another of its cells. */
+export function shiftFormula(formula: string, moved: Shift): string {
+  return formula
+    .split(/("(?:[^"]|"")*")/)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part.replace(
+            reference,
+            (all: string, _quoted: unknown, _bare: unknown, range: string) =>
+              all.slice(0, all.length - range.length) + shiftRange(range, moved),
+          ),
+    )
+    .join("");
+}
+
+function shiftRange(range: string, { rows, columns }: Shift): string {
+  if (rows === 0 && columns === 0) return range;
+  return range
+    .split(":")
+    .map((point) =>
+      point.replace(
+        /^(\$?)([A-Z]*)(\$?)(\d*)$/i,
+        (_, fixedColumn: string, column: string, fixedRow: string, row: string) => {
+          // In $5 the mark stands before the row, though it is read as the column's.
+          const rowFixed = fixedRow !== "" || (column === "" && fixedColumn !== "");
+          const col = column === "" ? undefined : parseBox(`${column}1:${column}1`)?.left;
+          const movedColumn =
+            col === undefined || fixedColumn !== "" ? column : columnName(col + columns);
+          const movedRow = row === "" || rowFixed ? row : String(Number(row) + rows);
+          return `${fixedColumn}${movedColumn}${fixedRow}${movedRow}`;
+        },
+      ),
+    )
+    .join(":");
 }

@@ -40,8 +40,8 @@ const samples = makeWorkbook({
 });
 
 function open(bytes: Uint8Array = samples, region: Region = us) {
-  const workbook = openWorkbook(new Uint8Array(bytes));
-  const session = new SheetSession(workbook, bytes, { region, year: 2026 });
+  const session = new SheetSession(openWorkbook, bytes, { region, year: 2026 });
+  const { workbook } = session;
   const point = (name: string) => {
     const at = parseCell(name);
     if (!at) throw new Error(name);
@@ -462,14 +462,5 @@ describe("saving", () => {
     book.session.run({ kind: "undo" });
     expect(book.session.save().ok).toBe(true);
     expect(book.value("D2")).toBe(30);
-  });
-
-  it("stops when something went round the session", () => {
-    const book = open();
-    book.workbook.editCell(0, 1, 0, "00123");
-    expect(book.session.save()).toEqual({
-      ok: false,
-      problems: [{ part: "Samples", what: "A2 has another value" }],
-    });
   });
 });

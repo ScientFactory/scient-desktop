@@ -57,7 +57,6 @@ export function lockReason(
   at: CellPoint,
   unlocked: boolean,
 ): string | undefined {
-  if (!locks.worksheet) return "This sheet has no cells";
   if (locks.guarded && !unlocked) return "The file protects this cell";
   const follows = locks.merges.some(
     (box) => inBox(at, box) && (at.row !== box.top || at.col !== box.left),
