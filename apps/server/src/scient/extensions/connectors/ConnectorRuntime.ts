@@ -1377,6 +1377,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           )
         : Option.none();
   const localHost = yield* makeLocalConnectorHost({
+    stateDir: options.stateDir,
+    secretsDir: options.secretsDir,
     onEvent: (event) => {
       switch (event.type) {
         case "stderr":
@@ -1386,6 +1388,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         case "started":
         case "stopped":
           return publishChange;
+        case "tools-changed":
+          // All providers already compare this revision before reusing their MCP setup.
+          return updateRecord(event.connectorId, (current, updatedAt) => ({
+            ...current,
+            authRevision: current.authRevision + 1,
+            updatedAt,
+          })).pipe(Effect.ignore);
         case "ready":
           return updateRecord(event.connectorId, (current, updatedAt) =>
             current.lastError === undefined
@@ -1530,7 +1539,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly signal: AbortSignal;
     },
     location: ConnectorForwardRequest["location"],
-    providerInstanceId?: ProviderInstanceId,
+    agent?: { providerInstanceId: ProviderInstanceId | undefined },
   ) {
     if (
       request.sessionId !== undefined &&
@@ -1549,10 +1558,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         connectorId: record.connectorId,
         displayName: record.displayName,
         projectId: location?.projectId,
-        providerInstanceId,
+        providerInstanceId: agent?.providerInstanceId,
+        test: agent === undefined,
       },
       request,
-      localConnectors.start(record, record.serverName, location),
+      localConnectors.start(record, record.serverName, location, { agent: agent !== undefined }),
       record.local?.signIn === undefined ? undefined : signInHandler(record, location),
     );
     return {
@@ -4540,7 +4550,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 signal: exchange.signal,
               },
               request.location,
-              request.scope.thread?.providerInstanceId,
+              { providerInstanceId: request.scope.thread?.providerInstanceId },
             ).pipe(Effect.onInterrupt(() => release));
       if (access?.aborted) {
         yield* release;

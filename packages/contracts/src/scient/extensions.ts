@@ -141,6 +141,7 @@ export type LocalConnectorSignIn = typeof LocalConnectorSignIn.Type;
 
 export const LocalConnectorSummary = Schema.Struct({
   kind: LocalConnectorKind,
+  startWithEveryChat: Schema.optional(Schema.Boolean),
   /** The folder holding the connector's `manifest.json`, on the environment's computer. */
   directory: TrimmedNonEmptyString,
   /** How the program starts, for display; key values never appear in it. */
@@ -242,7 +243,7 @@ export const ConnectorSummary = Schema.Struct({
   status: ConnectorStatus,
   enabled: Schema.Boolean,
   /**
-   * Credential generation changes even if auth presentation is identical. Tool lists and other
+   * Credential or local discovery generation. Tool lists and other
    * derived evidence bind that revision, not merely connected status.
    */
   authRevision: NonNegativeInt,
@@ -697,6 +698,7 @@ export const ConnectorUpdateInput = Schema.Struct({
     Schema.Struct({
       settings: LocalBundleSettingsInput,
       keys: LocalKeysInput,
+      startWithEveryChat: Schema.optional(Schema.Boolean),
       /** The Accounts website or university sign-in it uses for its `signIn` site. */
       signIn: Schema.optional(TrimmedNonEmptyString),
     }),

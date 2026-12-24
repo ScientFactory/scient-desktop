@@ -22,6 +22,7 @@ import {
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -58,6 +59,7 @@ import {
   inspectionOf,
   manifestSignIn,
   manifestWorkingDirectory,
+  manifestStartsWithChat,
   platformUnavailable,
   readBundleManifest,
   readFolderManifest,
@@ -385,6 +387,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     const author = manifest.author?.name?.trim();
     return {
       ...base,
+      startWithEveryChat: local.startWithEveryChat ?? manifestStartsWithChat(manifest),
       commandLine: commandLineOf(
         programOf(manifest, local.directory, yield* directories, yield* HostProcess.Platform),
       ),
@@ -909,6 +912,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     input: {
       readonly settings: LocalBundleSettingsInput;
       readonly keys: LocalKeysInput;
+      readonly startWithEveryChat?: boolean | undefined;
       readonly signIn?: string | undefined;
     },
   ) {
@@ -928,6 +932,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return {
       ...rest,
       settings: { ...local.settings, ...settings },
+      ...(input.startWithEveryChat === undefined
+        ? {}
+        : { startWithEveryChat: input.startWithEveryChat }),
       keys,
       ...(signIn === undefined ? {} : { signIn }),
       // A sign-in chosen again is a fresh start; the next session finds out whether it works.
@@ -969,7 +976,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             readonly scheduledTaskId?: string | undefined;
           }
         | undefined,
-      mode: { readonly checking?: boolean } = {},
+      mode: { readonly checking?: boolean; readonly agent?: boolean } = {},
     ): Effect.fn.Return<CheckedStart, LocalLaunchError, FileSystem.FileSystem | Path.Path> {
       const local = record.local!;
       const manifest = yield* manifestOf(local.directory).pipe(
@@ -1168,6 +1175,10 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         built.secrets,
         cwd,
       );
+      const executable =
+        mode.agent && !path.isAbsolute(launch.executable)
+          ? yield* resolveCommandPath(launch.executable, { env: launch.environment })
+          : launch.executable;
       const values = Object.values(built.secrets);
       const known = started.get(record.connectorId) ?? new Set<string>();
       for (const value of values) known.add(value);
@@ -1179,6 +1190,22 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       return {
         launch,
         keysCurrent,
+        startWithEveryChat: local.startWithEveryChat ?? manifestStartsWithChat(manifest),
+        ...(mode.agent && executable
+          ? {
+              catalogInputs: [
+                platform,
+                executable,
+                manifests.get(local.directory)?.stamp,
+                manifest,
+                record.source,
+                local,
+                built.launch.environment,
+                built.secrets,
+                generation,
+              ],
+            }
+          : {}),
         credentials: credentialSet(Object.values(built.secrets), session.hide),
         liveCredentials: () => credentialsFor(record.connectorId),
         missing,
@@ -1436,6 +1463,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         owned: true,
         settings,
         keys,
+        ...(keep?.startWithEveryChat === undefined
+          ? {}
+          : { startWithEveryChat: keep.startWithEveryChat }),
         ...(keep?.imported === undefined ? {} : { imported: keep.imported }),
         ...(signIn === undefined ? {} : { signIn }),
       } satisfies LocalLaunchRecord,

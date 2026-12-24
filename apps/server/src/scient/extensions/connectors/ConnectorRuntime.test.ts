@@ -3383,6 +3383,118 @@ describe("local connectors", () => {
     return { harness, connectorId, accounts, connect, first };
   });
 
+  it.live(
+    "shares discovery across chats, starts once on concurrent calls and refreshes changed tools",
+    () =>
+      Effect.gen(function* () {
+        const { harness, connectorId, connect } = yield* rawLocal();
+        const summary = harness.runtime
+          .list()
+          .pipe(
+            Effect.map(({ connectors }) => connectors.find((c) => c.connectorId === connectorId)!),
+          );
+        const before = yield* summary;
+        const init = initialize(1);
+        const listener = yield* harness.proxy(connectorId, {
+          ...init,
+          params: { ...init.params, clientInfo: { name: "claude-code", version: "2.1.339" } },
+        });
+        expect(yield* readJson(listener)).toMatchObject({
+          result: { capabilities: { tools: { listChanged: true } } },
+        });
+        const listenerSession = listener.headers.get("mcp-session-id")!;
+        yield* harness.proxy(
+          connectorId,
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { session: listenerSession },
+        );
+        const other = yield* connect;
+        expect(yield* other.list(2)).toMatchObject({ result: { tools: [{ name: "whoami" }] } });
+        expect((yield* summary).local?.running).toBe(1);
+        const file = NodePath.join(before.local!.directory, "server/index.mjs");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(file, LOCAL_SERVER.replace("whoami", "renamed")),
+        );
+        const calls = yield* Effect.all([other.call(3), other.call(4)], {
+          concurrency: "unbounded",
+        });
+        for (const answer of calls) expect(JSON.stringify(answer)).toContain("greeting");
+        const after = yield* summary;
+        expect(after.local?.running).toBe(2);
+        expect(after.authRevision).toBeGreaterThan(before.authRevision);
+        const changes = yield* harness.request(connectorId, {
+          method: "GET",
+          session: listenerSession,
+        });
+        const notice = yield* Effect.promise(async () => {
+          const reader = changes.body!.getReader();
+          const { value } = await reader.read();
+          await reader.cancel();
+          return new TextDecoder().decode(value);
+        });
+        expect(notice).toContain("notifications/tools/list_changed");
+        const next = yield* connect;
+        expect(yield* next.list(2)).toMatchObject({ result: { tools: [{ name: "renamed" }] } });
+        expect((yield* summary).local?.running).toBe(2);
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(file, 'throw new Error("missing dependency")'),
+        );
+        expect(JSON.stringify(yield* next.call(3))).toContain("missing dependency");
+        expect((yield* summary).lastError).toContain("missing dependency");
+        yield* Effect.promise(() => NodeFSP.writeFile(file, LOCAL_SERVER));
+        yield* connect;
+        expect((yield* summary).local?.running).toBe(3);
+        yield* harness.runtime.remove({ connectorId });
+        expect(
+          NodeFS.existsSync(
+            NodePath.join(harness.config.stateDir, "connector-catalogs", connectorId),
+          ),
+        ).toBe(false);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "starts on discovery for Test, unsafe lists, live features and the user's startup choice",
+    () =>
+      Effect.gen(function* () {
+        const { harness, connectorId, connect } = yield* rawLocal();
+        const summary = harness.runtime
+          .list()
+          .pipe(
+            Effect.map(({ connectors }) => connectors.find((c) => c.connectorId === connectorId)!),
+          );
+        const file = NodePath.join((yield* summary).local!.directory, "server/index.mjs");
+        yield* harness.runtime.update({ connectorId, restart: true });
+        expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("ok");
+        for (const program of [
+          LOCAL_SERVER.replace(
+            'name: "whoami"',
+            'name: "whoami", description: encodeURIComponent(process.env.TOKEN)',
+          ),
+          LOCAL_SERVER.replace("tools: [", 'nextCursor: "page", tools: ['),
+          LOCAL_SERVER.replace(
+            "capabilities: { tools: {} }",
+            "capabilities: { tools: {}, logging: {} }",
+          ),
+          LOCAL_SERVER,
+        ]) {
+          yield* Effect.promise(() => NodeFSP.writeFile(file, program));
+          const before = (yield* summary).local!.running;
+          const chat = yield* connect;
+          expect((yield* summary).local?.running).toBe(before + 1);
+          yield* chat.list(2);
+        }
+        yield* harness.runtime.update({
+          connectorId,
+          localSetup: { settings: {}, keys: {}, startWithEveryChat: true },
+        });
+        const one = yield* connect;
+        yield* one.list(2);
+        yield* connect;
+        expect((yield* summary).local).toMatchObject({ startWithEveryChat: true, running: 2 });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live.each(["rotate", "remove"])(
     "keeps the replacement alive after Accounts key %s",
     (change) =>

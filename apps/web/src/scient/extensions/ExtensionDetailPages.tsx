@@ -1048,7 +1048,7 @@ function ConnectorDetail({
             ) : null}
           </div>
         ) : null}
-        {local !== undefined && (local.setup.length > 0 || signIn !== undefined) ? (
+        {local !== undefined ? (
           <div className={CARD_CLASS}>
             {signIn !== undefined ? (
               <CardRow>
@@ -1093,7 +1093,12 @@ function ConnectorDetail({
               </CardRow>
             ))}
             <CardRow>
-              <span className="min-w-0 flex-1" />
+              <span className="min-w-0 flex-1 text-sm text-foreground">
+                <T>Start with every chat</T>
+              </span>
+              <span className="text-sm text-muted-foreground">
+                {local.startWithEveryChat ? gt`On` : gt`Off`}
+              </span>
               <Button
                 size="sm"
                 variant="outline"

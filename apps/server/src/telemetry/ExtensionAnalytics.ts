@@ -201,7 +201,9 @@ export function connectorChangeEvents(
       event("added", record);
       continue;
     }
-    if (old.status !== record.status || old.authRevision !== record.authRevision) {
+    // A local connector has no credential: its revision counts changes to its tools.
+    const replaced = record.local === undefined && old.authRevision !== record.authRevision;
+    if (old.status !== record.status || replaced) {
       const change =
         record.status === "connected"
           ? old.status === "connected"
