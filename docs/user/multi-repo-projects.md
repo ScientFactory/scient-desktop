@@ -104,11 +104,11 @@ which need no special permission. A file linked this way is shared only while it
 place. A program that saves by replacing the thread's file gives that thread its own copy, and the
 original stays as it was. Replacing the original leaves the thread with the earlier version, and
 Scient then keeps that worktree folder during automatic cleanup, because the file is no longer
-linked. While a worktree links a loose HTML file this
-way, agents cannot show that file inline by its path. Hard links also need the worktree location on the same drive as the
-project; if it is not, turn on Developer Mode (**Settings → System → For developers** in Windows)
-or choose a location on that drive in **Settings → Worktrees**. A project on a network drive
-needs Developer Mode.
+linked. While a worktree links a loose HTML file this way, agents cannot show that file inline by
+its path. Hard links also need the worktree location on the same drive as the project; if it is
+not, turn on Developer Mode (**Settings → System → For developers** in Windows) or choose a
+location on that drive in **Settings → Worktrees**. A project on a network drive needs Developer
+Mode.
 
 ### Lay the folder out yourself
 
