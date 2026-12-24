@@ -329,7 +329,10 @@ function AntigravityServiceRow({
               <T>Off in Antigravity</T>
             </StatusText>
           )
-        ) : state === "added" ? null : entry.data?.disabledReason ? (
+        ) : state === "added" ? (
+          // The line above says it is added, and how it signs in.
+          <CheckIcon aria-hidden className="size-3.5 text-success" />
+        ) : entry.data?.disabledReason ? (
           // The line above says why it can't be added; offer where to act, never a dead button.
           <Button
             variant="ghost-muted"

@@ -21,7 +21,7 @@ export function ConnectOnPage({ service }: { readonly service: AccountService })
         />
       }
     >
-      {gt`Connect`}
+      {gt({ context: "verb, connects a service" })`Connect`}
     </Button>
   );
 }
@@ -42,8 +42,11 @@ export function ConnectService({
   const gt = useGT();
   const { routes, audience, canWrite } = access;
   // While every agent is still being read, Connect could turn into Manage under the pointer.
-  if (!canWrite || (routes.length > 0 && routes.every((route) => route.state === "checking")))
-    return null;
+  // Antigravity alone can stay unread until the card asks its store what it needs.
+  const reading =
+    routes.every((route) => route.state === "checking") &&
+    routes.some((route) => route.family !== "antigravity-store");
+  if (!canWrite || reading) return null;
   if (routes.length === 0) return <ConnectOnPage service={service} />;
   const manage = audience.connected.length > 0 || routes.some((route) => route.state === "off");
   return (
@@ -59,7 +62,7 @@ export function ConnectService({
           />
         }
       >
-        {manage ? gt`Manage` : gt`Connect`}
+        {manage ? gt`Manage` : gt({ context: "verb, connects a service" })`Connect`}
       </PopoverTrigger>
       <PopoverPopup
         side="bottom"
@@ -70,18 +73,33 @@ export function ConnectService({
         className="w-96 max-w-[calc(100vw-2rem)]"
       >
         <div className="grid gap-3">
-          <p className="text-sm font-medium text-foreground">
-            {manage ? (
-              <T>
-                <Var>{service.name}</Var> in your agents
-              </T>
-            ) : (
-              <T>
-                Connect <Var>{service.name}</Var> for
-              </T>
-            )}
-          </p>
-          <ServiceAgentsList service={service} access={access} />
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-medium text-foreground">
+              {manage ? (
+                <T>
+                  <Var>{service.name}</Var> in your agents
+                </T>
+              ) : (
+                <T>
+                  Connect <Var>{service.name}</Var> for
+                </T>
+              )}
+            </p>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              aria-label={gt`Details for ${{ name: service.name }}`}
+              render={
+                <Link
+                  to="/settings/extensions/item/account/$serviceId"
+                  params={{ serviceId: service.id }}
+                />
+              }
+            >
+              {gt`Details`}
+            </Button>
+          </div>
+          <ServiceAgentsList service={service} access={access} showPluginLink />
         </div>
       </PopoverPopup>
     </Popover>

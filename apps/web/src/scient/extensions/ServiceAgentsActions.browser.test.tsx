@@ -319,9 +319,25 @@ it("lets the person pick the agent from the row's Connect before anything opens"
     await expect.element(card.getByText("Connected", { exact: true })).toBeVisible();
     await expect.element(card.getByRole("button", { name: "Connect in ChatGPT" })).toBeVisible();
     expect(screen.container.textContent).toContain("Manage");
+    expect(card.getByRole("link", { name: "Details for Gmail" }).query()).toBeTruthy();
   } finally {
     open.mockRestore();
   }
+});
+
+it("still opens the card when Antigravity is the only agent and cannot list plugins", async () => {
+  const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
+  await using screen = await render(
+    <Current value={[{ ...providers[2], plugins: undefined }]}>
+      <NeedsUpdate value>
+        <AccountServiceItem service={gmail} />
+      </NeedsUpdate>
+    </Current>,
+  );
+  await screen.getByRole("button", { name: "Connect Gmail" }).click();
+  await expect
+    .element(page.getByRole("dialog").getByText("Update Antigravity to add its plugins"))
+    .toBeVisible();
 });
 
 it("adds a plugin to an agent only from the row's card", async () => {

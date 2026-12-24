@@ -1245,7 +1245,9 @@ function ServerDetail({
                 }
                 trigger={
                   <Button size="sm" type="button" variant="ghost-primary" data-primary-action="">
-                    {actions.busy === "add" ? gt`Connecting…` : gt`Connect`}
+                    {actions.busy === "add"
+                      ? gt`Connecting…`
+                      : gt({ context: "verb, connects a service" })`Connect`}
                   </Button>
                 }
               />

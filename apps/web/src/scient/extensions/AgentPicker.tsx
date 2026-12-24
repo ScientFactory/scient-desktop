@@ -130,7 +130,9 @@ export function AddForAgents({
               onAdd(chosenAgents(agents, chosen));
             }}
           >
-            {chosen.size === 0 ? gt`Choose an agent` : gt`Connect`}
+            {chosen.size === 0
+              ? gt`Choose an agent`
+              : gt({ context: "verb, connects a service" })`Connect`}
           </Button>
         </div>
       </PopoverPopup>

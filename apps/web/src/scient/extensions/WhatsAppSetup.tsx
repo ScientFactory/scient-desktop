@@ -438,7 +438,7 @@ export function WhatsAppDetail({ service }: { readonly service: AccountService }
   );
 }
 
-/** WhatsApp's row in Discover and Installed: its link state, or a + that opens its page. */
+/** WhatsApp's row in Discover and Installed: its link state, or a Connect that opens its page. */
 export function WhatsAppServiceItem({ service }: { readonly service: AccountService }) {
   const gt = useGT();
   const messages = useMessages();
@@ -460,7 +460,7 @@ export function WhatsAppServiceItem({ service }: { readonly service: AccountServ
       {...(state?._tag === "Linked" ? { audience: { layer: "scient" } as const } : {})}
       status={status}
       tagline={accountServiceTagline(service, messages) || undefined}
-      trailing={status === null ? <ConnectOnPage service={service} /> : null}
+      trailing={canWrite && status === null ? <ConnectOnPage service={service} /> : null}
     />
   );
 }

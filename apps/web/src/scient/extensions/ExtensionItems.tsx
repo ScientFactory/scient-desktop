@@ -402,19 +402,19 @@ function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
                 }
                 trigger={
                   <Button size="sm" variant="outline" aria-label={gt`Connect ${{ name }}`}>
-                    {gt`Connect`}
+                    {gt({ context: "verb, connects a service" })`Connect`}
                   </Button>
                 }
               />
             ) : (
-              // Its page says what it needs first, or why Scient can't connect it.
+              // Its page says why Scient can't connect it.
               <Button
                 size="sm"
-                variant="outline"
-                aria-label={gt`Connect ${{ name }}`}
+                variant="ghost-muted"
+                aria-label={gt`Details for ${{ name }}`}
                 onClick={() => open(target)}
               >
-                {gt`Connect`}
+                {gt`Details`}
               </Button>
             )
           ) : null
