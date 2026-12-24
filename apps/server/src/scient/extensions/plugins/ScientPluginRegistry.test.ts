@@ -231,11 +231,13 @@ const makeConnectorRuntime = () => {
       ),
     followPlugin: (input) =>
       faults.follow ? rejected("Move failed.") : Effect.sync(() => void followed.push(input)),
-    removeByPlugin: (pluginId) =>
+    removeByPlugin: (pluginId, keep) =>
       Effect.sync(() => {
         connectors = connectors.filter(
           (connector) =>
-            connector.source.type !== "plugin" || connector.source.pluginId !== pluginId,
+            connector.source.type !== "plugin" ||
+            connector.source.pluginId !== pluginId ||
+            keep?.has(connector.connectorId),
         );
       }),
     remove: (input) =>
@@ -796,6 +798,75 @@ describe("Scient plugin registry", () => {
         expect(bundlePlugin((yield* registry.list()).plugins)?.components.length).toBeGreaterThan(
           0,
         );
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("replaces another plugin of the same name on request, passing on nothing of it", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const source = yield* writeBundle(bundleFiles());
+      const other = yield* writeBundle({
+        ...bundleFiles(),
+        "plugin.json": JSON.stringify({
+          ...JSON.parse(bundleFiles()["plugin.json"]!),
+          displayName: "Other Lab",
+          author: { name: "Someone else" },
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        const stateDir = yield* stateDirectory;
+        yield* registry.install({ path: source });
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
+        const [old] = runtime.connectors();
+        const before = bundlePlugin((yield* registry.list()).plugins)!;
+        const dataRoot = NodePath.join(stateDir, "scient-plugin-data");
+        const savedFiles = Effect.promise(async () =>
+          (await NodeFSP.readdir(dataRoot, { recursive: true })).filter((name) =>
+            name.endsWith("notes"),
+          ),
+        );
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(NodePath.join(dataRoot, "acme.lab", "notes"), "old"),
+        );
+        expect(yield* expectRejected(registry.install({ path: other }))).toMatchObject({
+          reason: "invalid-input",
+          sameNamePlugin: { pluginId: "acme.lab", displayName: "Acme Lab" },
+        });
+
+        // A replacement that cannot be saved leaves the old one as it was.
+        yield* withUnwritableState(
+          stateDir,
+          expectRejected(registry.install({ path: other, replace: true })),
+        );
+        expect(bundlePlugin((yield* registry.list()).plugins)).toEqual(before);
+        expect(runtime.connectors()).toEqual([old]);
+        expect(yield* savedFiles).toHaveLength(1);
+
+        yield* registry.install({ path: other, replace: true });
+        expect(bundlePlugin((yield* registry.list()).plugins)).toMatchObject({
+          displayName: "Other Lab",
+          enabled: true,
+        });
+        expect(runtime.connectors()).toHaveLength(1);
+        expect(runtime.connectors()[0]?.connectorId).not.toBe(old?.connectorId);
+        expect(yield* savedFiles).toEqual([]);
+        const [data] = yield* Effect.promise(() => NodeFSP.readdir(dataRoot));
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(NodePath.join(dataRoot, data!, "notes"), "new"),
+        );
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      // Its own data outlives a restart and an update.
+      yield* Effect.gen(function* () {
+        yield* (yield* ScientPluginRegistry).install({ path: other });
+        const [plugin] = yield* (yield* AgentPluginRouting.AgentPluginRouting).active;
+        expect(
+          yield* Effect.promise(() =>
+            NodeFSP.readFile(NodePath.join(plugin!.data, "notes"), "utf8"),
+          ),
+        ).toBe("new");
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

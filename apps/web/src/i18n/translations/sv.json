@@ -15072,6 +15072,7 @@
   "69fbe7ea7787b9dd": "Den här kategorin finns inte.",
   "52a9515d8d2a808a": "Scient på den här datorn har inte den här kategorin än. Uppdatera det för att bläddra här.",
   "7aa547ad231f274a": "Fjärrservrar från MCP Registry.",
+  "279dcdaa921c623c": ["Replace “", ["name"], "”?\n\nIt is a different plugin with the same name. Replacing it removes its saved data and sign-ins."],
   "0157f2ca0b063755": "Färdighet",
   "16dfd96b59d3b1a8": "Verktyg",
   "085e1fa9cef46fbc": "App",

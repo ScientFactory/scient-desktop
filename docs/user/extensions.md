@@ -304,8 +304,9 @@ Use the plugin switch to turn the Scient copy off or on. **Remove** also
 deletes the data shared by its local servers and hooks. Its installed files, and
 those of a version you updated, go when Scient next starts, because an open
 conversation may still use them. Updates keep that data and the sign-in and
-switch of each unchanged connector. To replace a plugin with a different one of
-the same name, remove the first one.
+switch of each unchanged connector. If you add a different plugin with the same
+name, Scient asks whether to replace the first one. Replacing removes its saved data
+and sign-ins.
 
 Sections named **From Codex**, **From Claude**, and so on show plugins and MCP
 servers that each agent manages in its own configuration. Scient lists them so

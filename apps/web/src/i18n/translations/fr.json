@@ -15409,6 +15409,7 @@
   "69fbe7ea7787b9dd": "Cette catégorie n’existe pas.",
   "52a9515d8d2a808a": "Scient sur cet ordinateur n’a pas encore cette catégorie. Mettez-le à jour pour la parcourir ici.",
   "7aa547ad231f274a": "Serveurs distants du registre MCP.",
+  "279dcdaa921c623c": ["Replace “", ["name"], "”?\n\nIt is a different plugin with the same name. Replacing it removes its saved data and sign-ins."],
   "0157f2ca0b063755": "Skill",
   "16dfd96b59d3b1a8": "Outil",
   "085e1fa9cef46fbc": "App",

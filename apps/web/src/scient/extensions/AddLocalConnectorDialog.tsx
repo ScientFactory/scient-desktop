@@ -53,7 +53,9 @@ import { canAddCandidate, ImportableSkillRows, SkillCandidateRows } from "./AddS
 import { MAKE_CONNECTOR_PROMPT, useConnectorAgentChat } from "./connectorAgentChat";
 import { addOptions } from "./connectorAccounts";
 import { AvailableInField, useAddProjects } from "./ConnectorAddOptions";
+import { confirmPluginReplace } from "./extensionActions";
 import { commandFailureMessage, ErrorNote } from "./ExtensionsFeedback";
+import { installOrReplacePlugin } from "./installOrReplacePlugin";
 import {
   addConnector,
   inspectLocalBundle,
@@ -522,8 +524,16 @@ export function AddLocalConnectorDialog({
     if (step.name === "plugin") {
       setBusy("add");
       setError(null);
-      const result = await install({ environmentId, input: { path: step.path } });
+      const result = await installOrReplacePlugin(
+        (replace) =>
+          install({
+            environmentId,
+            input: { path: step.path, ...(replace ? { replace } : {}) },
+          }),
+        confirmPluginReplace(messages),
+      );
       setBusy(null);
+      if (result === null) return;
       if (result._tag === "Success") return onOpenChange(false);
       return setError(
         commandFailureMessage(result, messages),

@@ -1454,10 +1454,14 @@ changes with an update.
 - **Same name.** A package from another repository, or of another author when a
   repository is missing, is another plugin (`isSameAgentPlugin`). It cannot replace
   an installed one, or take over its data and sign-ins. Repositories compare without
-  scheme, `git+`, `.git`, a trailing slash or case. Remove the installed one first.
+  scheme, `git+`, `.git`, a trailing slash or case. The refusal carries
+  `sameNamePlugin`. The same request with `replace: true`, sent after the person
+  confirms, installs the new package with its own data folder and connectors, and only
+  then removes the old one's. If the install fails, the old one keeps working.
 
 Files keep their execute bit (written `0700`, other files `0600`). `PLUGIN_DATA` is
-`<stateDir>/scient-plugin-data/<name>/`, created at install and again before a server
+`<stateDir>/scient-plugin-data/<name>/` (`<name>@<8 hex>` for a package that replaced
+another of its name), created at install and again before a server
 starts if missing, kept across updates and removed with the plugin.
 A stdio server becomes a local connector whose launch has the package's paths
 made absolute, `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` expanded once in `args`,

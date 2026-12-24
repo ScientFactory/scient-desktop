@@ -2685,6 +2685,26 @@ describe("a plugin's hosted servers", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.live("gives a replacing plugin its own connector for an address the replaced one had", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const server = {
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/open/mcp`,
+        headers: {},
+      };
+      const old = yield* harness.runtime.addFromPlugin(server);
+      const own = yield* harness.runtime.addFromPlugin({ ...server, replacing: new Set([old]) });
+      expect(own).not.toBe(old);
+      yield* harness.runtime.removeByPlugin("guard", new Set([own]));
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { connectorId: own, serverName: "guard" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.live("asks for a sign-in as soon as a package's server says it needs one", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

@@ -146,6 +146,13 @@ const InstalledPluginRecord = Schema.Struct({
       /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?:@(?:[0-9A-Za-z.+-]+-)?[0-9a-f]{12}(?:-[0-9a-f]{8})?)?$/u,
     ),
   ),
+  /**
+   * Its folder beneath `<stateDir>/scient-plugin-data` when that is not `<pluginId>`: this plugin
+   * replaced another one of its name, whose data it must not get.
+   */
+  dataDirectory: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?@[0-9a-f]{8}$/u)),
+  ),
   displayName: TrimmedNonEmptyString,
   description: TrimmedNonEmptyString,
   publisher: TrimmedNonEmptyString,
@@ -589,9 +596,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const dataRoot = NodePath.join(config.stateDir, SCIENT_PLUGIN_DATA_DIRECTORY);
   const routing = yield* Effect.serviceOption(AgentPluginRouting);
   const platform = yield* HostProcess.Platform;
-  const pathsOf = (pluginId: string, directory: string) => ({
-    root: NodePath.join(bundlesRoot, directory),
-    data: NodePath.join(dataRoot, pluginId),
+  const dataDirectoryOf = (record: Pick<InstalledPluginRecord, "pluginId" | "dataDirectory">) =>
+    record.dataDirectory ?? record.pluginId;
+  const pathsOf = (
+    record: Pick<InstalledPluginRecord, "pluginId" | "directory" | "dataDirectory">,
+  ) => ({
+    root: NodePath.join(bundlesRoot, record.directory),
+    data: NodePath.join(dataRoot, dataDirectoryOf(record)),
   });
   const writePermit = yield* Semaphore.make(1);
   const changes = yield* PubSub.unbounded<void>();
@@ -750,7 +761,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               pluginId: record.pluginId,
               identity: agentPlugin.identity,
               connectorByServer,
-              ...pathsOf(record.pluginId, record.directory),
+              ...pathsOf(record),
               digest: record.digest,
               hookEvents: agentPlugin.hookEvents,
             },
@@ -860,7 +871,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     const packages = new Set(
       plugins
         .filter((plugin) => plugin.record.format === "agent-plugins")
-        .map((plugin) => plugin.record.pluginId),
+        .map((plugin) => dataDirectoryOf(plugin.record)),
     );
     for (const name of await listed(dataRoot)) {
       if (!packages.has(name)) await discard(NodePath.join(dataRoot, name));
@@ -953,7 +964,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               ? { headers: server.headers ?? {} }
               : {
                   program: server.program({
-                    ...pathsOf(pluginId, plugin.record.directory),
+                    ...pathsOf(plugin.record),
                     platform,
                   }),
                 }),
@@ -1134,9 +1145,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     });
 
   /** `PLUGIN_DATA` exists before any of the package's servers can start. */
-  const ensureDataDirectory = (pluginId: string) =>
+  const ensureDataDirectory = (directory: string) =>
     Effect.tryPromise({
-      try: () => NodeFSP.mkdir(NodePath.join(dataRoot, pluginId), { recursive: true, mode: 0o700 }),
+      try: () =>
+        NodeFSP.mkdir(NodePath.join(dataRoot, directory), { recursive: true, mode: 0o700 }),
       catch: () =>
         new ExtensionsError({
           reason: "state-unavailable",
@@ -1219,22 +1231,36 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       yield* mutate(
         Effect.gen(function* () {
           const current = yield* requireWritable;
-          const previous = current.plugins.find((plugin) => plugin.record.pluginId === pluginId);
+          const installed = current.plugins.find((plugin) => plugin.record.pluginId === pluginId);
           // Names are not unique: an update may not replace, or take over the data and sign-ins of,
           // another plugin that happens to share the name.
-          const replaced = previous?.record.identity ?? previous?.bundle?.agentPlugin?.identity;
+          const installedAs =
+            installed?.record.identity ?? installed?.bundle?.agentPlugin?.identity;
           const offeredAs = loaded.agentPlugin?.identity;
-          if (
-            previous?.record.format === "agent-plugins" &&
+          const different =
+            installed?.record.format === "agent-plugins" &&
             (offeredAs === undefined ||
-              (replaced === undefined
-                ? previous.record.digest !== loaded.digest
-                : !isSameAgentPlugin(replaced, offeredAs)))
-          ) {
-            return yield* invalidInput(
-              `Scient already has a different plugin named '${pluginId}'. Remove it to add this one.`,
-            );
+              (installedAs === undefined
+                ? installed.record.digest !== loaded.digest
+                : !isSameAgentPlugin(installedAs, offeredAs)));
+          if (different && input.replace !== true) {
+            return yield* new ExtensionsError({
+              reason: "invalid-input",
+              message: `Scient already has a different plugin named '${pluginId}'. Remove it to add this one.`,
+              sameNamePlugin: {
+                pluginId: installed.record.pluginId,
+                displayName: installed.record.displayName,
+              },
+            });
           }
+          // One it replaces passes on nothing: not its data, sign-ins, settings or skill names.
+          const previous = different ? undefined : installed;
+          const replacing = new Set(
+            different ? installed.record.connectors.map((entry) => entry.connectorId) : [],
+          );
+          const dataDirectory = different
+            ? `${pluginId}@${NodeCrypto.randomBytes(4).toString("hex")}`
+            : previous?.record.dataDirectory;
           const installedAt = DateTime.formatIso(yield* DateTime.now);
           // A plugin cannot shadow a Scient skill, one the person added, or another plugin's skill,
           // whether that plugin is currently enabled or not. A package's skill waits for the name.
@@ -1314,6 +1340,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                         yieldedSkills,
                       }),
                   directory,
+                  ...(dataDirectory === undefined ? {} : { dataDirectory }),
                   displayName: loaded.displayName,
                   description: loaded.description,
                   publisher: loaded.publisher,
@@ -1381,9 +1408,12 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             ]),
           );
 
-          if (!legacy) yield* ensureDataDirectory(pluginId);
+          if (!legacy) yield* ensureDataDirectory(dataDirectoryOf({ pluginId, dataDirectory }));
           const copy = yield* writeInstalledCopy(baseDirectory, bundle, legacy);
-          const place = { ...pathsOf(pluginId, copy.directory), platform };
+          const place = {
+            ...pathsOf({ pluginId, directory: copy.directory, dataDirectory }),
+            platform,
+          };
           const added: OwnedConnector[] = [];
           // Anything left behind by a failed rollback is an orphan, which the
           // next reconciliation removes.
@@ -1398,22 +1428,17 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const notes: ExtensionsDiagnostic[] = [];
           yield* Effect.gen(function* () {
             for (const server of toAdd) {
+              const common = {
+                pluginId,
+                displayName: server.displayName,
+                description: server.description,
+                ...(different ? { replacing } : {}),
+              };
               const connectorId = yield* connectors
                 .addFromPlugin(
                   server.program === undefined
-                    ? {
-                        pluginId,
-                        url: server.url ?? server.key,
-                        headers: server.headers ?? {},
-                        displayName: server.displayName,
-                        description: server.description,
-                      }
-                    : {
-                        pluginId,
-                        program: server.program(place),
-                        displayName: server.displayName,
-                        description: server.description,
-                      },
+                    ? { ...common, url: server.url ?? server.key, headers: server.headers ?? {} }
+                    : { ...common, program: server.program(place) },
                 )
                 .pipe(
                   // One server Scient cannot carry leaves the rest of the plugin working.
@@ -1448,6 +1473,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             }
             yield* commit(candidateState(copy.directory, others, [...retained, ...added]));
           }).pipe(Effect.onError(() => rollback));
+          // The replaced plugin goes only now that this one is saved. If that fails, the
+          // reconciliation below removes what is left.
+          if (different) {
+            yield* connectors
+              .removeByPlugin(pluginId, new Set(added.map((entry) => entry.connectorId)))
+              .pipe(Effect.ignore);
+          }
           // Only now are dropped connectors retired, retained ones moved to this version, and ones
           // Scient turned off for an unverified copy turned on. A failed state write changes none.
           yield* reconcile;
@@ -1472,7 +1504,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         if (plugin.record.format === "agent-plugins") {
           yield* Effect.tryPromise({
             try: () =>
-              NodeFSP.rm(NodePath.join(dataRoot, plugin.record.pluginId), {
+              NodeFSP.rm(NodePath.join(dataRoot, dataDirectoryOf(plugin.record)), {
                 recursive: true,
                 force: true,
               }),

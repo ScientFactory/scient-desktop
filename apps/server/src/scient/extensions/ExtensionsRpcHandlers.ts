@@ -503,10 +503,12 @@ export const makeExtensionsRpcHandlers = ({
       observe(
         WS_METHODS.extensionsPluginInstall,
         ("path" in input
-          ? pluginRegistry.install({ path: input.path })
+          ? pluginRegistry.install(input)
           : contents
               .agentPluginRoot(input)
-              .pipe(Effect.flatMap((path) => pluginRegistry.install({ path })))
+              .pipe(
+                Effect.flatMap((path) => pluginRegistry.install({ path, replace: input.replace })),
+              )
         ).pipe(Effect.andThen(inventory())),
       ),
     [WS_METHODS.extensionsPluginRemove]: (input) =>

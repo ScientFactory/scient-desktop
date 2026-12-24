@@ -15444,6 +15444,7 @@
   "69fbe7ea7787b9dd": "このカテゴリは存在しません。",
   "52a9515d8d2a808a": "このマシンの Scient にはまだこのカテゴリがありません。ここで閲覧するには Scient を更新してください。",
   "7aa547ad231f274a": "MCP Registry のリモートサーバー。",
+  "279dcdaa921c623c": ["Replace “", ["name"], "”?\n\nIt is a different plugin with the same name. Replacing it removes its saved data and sign-ins."],
   "0157f2ca0b063755": "スキル",
   "16dfd96b59d3b1a8": "ツール",
   "085e1fa9cef46fbc": "アプリ",

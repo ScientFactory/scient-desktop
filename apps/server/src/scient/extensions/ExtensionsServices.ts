@@ -191,6 +191,8 @@ export interface ConnectorRuntimeShape {
       readonly pluginId: string;
       readonly displayName: string;
       readonly description: string | undefined;
+      /** Connectors of the plugin this one takes the place of; they are removed afterwards. */
+      readonly replacing?: ReadonlySet<ConnectorId>;
     } & (
       | {
           readonly url: string;
@@ -210,7 +212,11 @@ export interface ConnectorRuntimeShape {
       | { readonly headers?: undefined; readonly program: PluginProgram }
     ),
   ) => Effect.Effect<void, ExtensionsError>;
-  readonly removeByPlugin: (pluginId: string) => Effect.Effect<void, ExtensionsError>;
+  readonly removeByPlugin: (
+    pluginId: string,
+    /** Connectors of a plugin that took the removed one's name. */
+    keep?: ReadonlySet<ConnectorId>,
+  ) => Effect.Effect<void, ExtensionsError>;
   readonly startSignIn: (
     input: ConnectorStartSignInInput,
   ) => Effect.Effect<ConnectorStartSignInResult, ExtensionsError>;
@@ -413,8 +419,15 @@ export interface ScientPluginRegistryShape {
     readonly plugins: ReadonlyArray<ScientPluginSummary>;
     readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
   }>;
-  /** Installs the plugin package in a folder on the server host, given by its absolute path. */
-  readonly install: (input: { readonly path: string }) => Effect.Effect<void, ExtensionsError>;
+  /**
+   * Installs the plugin package in a folder on the server host, given by its absolute path. Refused
+   * with `sameNamePlugin` when a different plugin has its name, unless `replace` is set: that one
+   * is then removed, with its data and sign-ins, after this one is installed.
+   */
+  readonly install: (input: {
+    readonly path: string;
+    readonly replace?: boolean | undefined;
+  }) => Effect.Effect<void, ExtensionsError>;
   readonly remove: (input: ScientPluginRemoveInput) => Effect.Effect<void, ExtensionsError>;
   readonly setEnabled: (input: ScientPluginSetEnabledInput) => Effect.Effect<void, ExtensionsError>;
   /** Emits after install, removal, or enablement changes. */

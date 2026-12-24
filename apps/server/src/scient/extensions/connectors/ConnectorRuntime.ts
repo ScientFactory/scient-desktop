@@ -2427,15 +2427,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly mode?: "add" | "restore";
       /** This project chooses the new connection, even if an earlier choice was removed. */
       readonly chooseIn?: ProjectId;
+      /** Connectors the new one takes the place of; the caller removes them. */
+      readonly replacing?: ReadonlySet<ConnectorId> | undefined;
     } = {},
   ) {
-    if (current.connectors.length >= MAX_CONNECTORS) {
+    const others = current.connectors.filter(
+      (existing) => options.replacing?.has(existing.connectorId) !== true,
+    );
+    if (others.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
         "limit-reached",
         `Scient supports at most ${MAX_CONNECTORS} connected services.`,
       );
     }
-    const duplicate = duplicateConnection(current.connectors, record, options.mode ?? "add");
+    const duplicate = duplicateConnection(others, record, options.mode ?? "add");
     if (duplicate) {
       return yield* extensionsError(
         "invalid-input",
@@ -2446,7 +2451,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const serverName = uniqueServerName(
       record.serverName,
-      new Set(current.connectors.map((existing) => existing.serverName)),
+      new Set(others.map((existing) => existing.serverName)),
     );
     const created: ConnectorRecord = { ...record, serverName };
     const chooseIn = options.chooseIn;
@@ -2469,9 +2474,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return [created, next] as const;
   });
 
-  const commitNewRecord = (record: ConnectorRecord, chooseIn?: ProjectId) =>
+  const commitNewRecord = (
+    record: ConnectorRecord,
+    chooseIn?: ProjectId,
+    replacing?: ReadonlySet<ConnectorId>,
+  ) =>
     store.update((current) =>
-      withNewRecord(current, record, chooseIn === undefined ? {} : { chooseIn }),
+      withNewRecord(current, record, {
+        ...(chooseIn === undefined ? {} : { chooseIn }),
+        replacing,
+      }),
     );
 
   const newConnectorId = random
@@ -2704,10 +2716,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly pluginId: string;
       readonly displayName: string;
       readonly description: string | undefined;
+      readonly replacing?: ReadonlySet<ConnectorId>;
     },
     program: PluginProgram,
   ) {
-    if ((yield* store.read).connectors.length >= MAX_CONNECTORS) {
+    const others = (yield* store.read).connectors.filter(
+      (record) => input.replacing?.has(record.connectorId) !== true,
+    );
+    if (others.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
         "limit-reached",
         `Scient supports at most ${MAX_CONNECTORS} connected services.`,
@@ -2726,22 +2742,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     );
     const createdAt = yield* isoNow;
     const description = input.description?.trim() || prepared.description;
-    yield* commitNewRecord({
-      connectorId,
-      serverName: prepared.displayName,
-      displayName: prepared.displayName,
-      ...(description ? { description } : {}),
-      url: `scient-local:${connectorId}`,
-      source: { type: "plugin", pluginId: input.pluginId },
-      auth: { type: "none" },
-      status: "connected",
-      enabled: true,
-      authRevision: 0,
-      availability: { type: "all-projects" },
-      createdAt,
-      updatedAt: createdAt,
-      local: { ...prepared.local, changedBy: "you" },
-    }).pipe(Effect.tapError(() => prepared.cleanup));
+    yield* commitNewRecord(
+      {
+        connectorId,
+        serverName: prepared.displayName,
+        displayName: prepared.displayName,
+        ...(description ? { description } : {}),
+        url: `scient-local:${connectorId}`,
+        source: { type: "plugin", pluginId: input.pluginId },
+        auth: { type: "none" },
+        status: "connected",
+        enabled: true,
+        authRevision: 0,
+        availability: { type: "all-projects" },
+        createdAt,
+        updatedAt: createdAt,
+        local: { ...prepared.local, changedBy: "you" },
+      },
+      undefined,
+      input.replacing,
+    ).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return connectorId;
   });
@@ -4667,31 +4687,36 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         (record) =>
           record.source.type === "plugin" &&
           record.source.pluginId === input.pluginId &&
+          input.replacing?.has(record.connectorId) !== true &&
           record.url === url,
       );
       if (existing) return existing.connectorId;
       const createdAt = yield* isoNow;
       const description = input.description?.trim();
       const fixedHeaders = Object.keys(input.headers ?? {}).length > 0 ? input.headers : undefined;
-      const created = yield* commitNewRecord({
-        connectorId: yield* newConnectorId,
-        serverName: input.displayName,
-        displayName: input.displayName,
-        ...(description ? { description } : {}),
-        url,
-        source,
-        addressClass,
-        ...(fixedHeaders === undefined ? {} : { fixedHeaders }),
-        // Installing never signs in. Many servers need no sign-in, so each is used as it is until
-        // it asks for one: to the check below, or to a session.
-        auth: { type: "none" },
-        status: "connected",
-        enabled: true,
-        authRevision: 0,
-        availability: { type: "all-projects" },
-        createdAt,
-        updatedAt: createdAt,
-      });
+      const created = yield* commitNewRecord(
+        {
+          connectorId: yield* newConnectorId,
+          serverName: input.displayName,
+          displayName: input.displayName,
+          ...(description ? { description } : {}),
+          url,
+          source,
+          addressClass,
+          ...(fixedHeaders === undefined ? {} : { fixedHeaders }),
+          // Installing never signs in. Many servers need no sign-in, so each is used as it is until
+          // it asks for one: to the check below, or to a session.
+          auth: { type: "none" },
+          status: "connected",
+          enabled: true,
+          authRevision: 0,
+          availability: { type: "all-projects" },
+          createdAt,
+          updatedAt: createdAt,
+        },
+        undefined,
+        input.replacing,
+      );
       yield* publishChange;
       // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.
       yield* askWhetherSignInIsNeeded(created).pipe(Effect.forkIn(runtimeScope));
@@ -4732,9 +4757,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         };
       });
     }),
-    removeByPlugin: Effect.fn("ConnectorRuntime.removeByPlugin")(function* (pluginId) {
+    removeByPlugin: Effect.fn("ConnectorRuntime.removeByPlugin")(function* (pluginId, keep) {
       const records = (yield* store.read).connectors.filter(
-        (record) => record.source.type === "plugin" && record.source.pluginId === pluginId,
+        (record) =>
+          record.source.type === "plugin" &&
+          record.source.pluginId === pluginId &&
+          keep?.has(record.connectorId) !== true,
       );
       for (const record of records) yield* removeRecord(record);
       // An uninstalled plugin's connectors can't come back, so their kept credentials go now.

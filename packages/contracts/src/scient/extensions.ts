@@ -935,9 +935,13 @@ export const DiscoverPage = Schema.Struct({
 });
 export type DiscoverPage = typeof DiscoverPage.Type;
 
+/**
+ * `replace` is the person's answer after a refusal with `sameNamePlugin`: remove that other plugin,
+ * with its saved data and sign-ins, once this one is installed. It changes nothing otherwise.
+ */
 export const ScientPluginInstallInput = Schema.Union([
   /** Absolute path on the server host to an Agent Plugins package (root `plugin.json`). */
-  Schema.Struct({ path: TrimmedNonEmptyString }),
+  Schema.Struct({ path: TrimmedNonEmptyString, replace: Schema.optional(Schema.Boolean) }),
   /**
    * An Agent Plugins package one agent already has installed, copied into Scient's layer so
    * every agent gets it.
@@ -946,6 +950,7 @@ export const ScientPluginInstallInput = Schema.Union([
     instanceId: ProviderInstanceId,
     pluginId: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)),
     cwd: Schema.optional(TrimmedNonEmptyString),
+    replace: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type ScientPluginInstallInput = typeof ScientPluginInstallInput.Type;
@@ -1065,6 +1070,10 @@ export class ExtensionsError extends Schema.TaggedError<ExtensionsError>()("Exte
   message: TrimmedNonEmptyString,
   /** With `unreachable`: the address it moved to on the same origin (origin and path). */
   movedTo: Schema.optional(TrimmedNonEmptyString),
+  /** An install was refused because this different plugin has the name; `replace` allows it. */
+  sameNamePlugin: Schema.optional(
+    Schema.Struct({ pluginId: ScientPluginId, displayName: TrimmedNonEmptyString }),
+  ),
 }) {}
 
 /** Match a single tenant label without credentials or extra URL components. */
