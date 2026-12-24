@@ -2,13 +2,13 @@ import {
   mcpServerVariableRecord,
   type McpServerTransport,
   type McpServerConfig,
-  type ConnectorProviderSupport,
-  type ProviderInstanceId,
-  type ServerProviders,
-  type ServerSettings,
   type McpServerVariable,
   type ResolvedMcpServer,
 } from "@t3tools/contracts/agentTools";
+import type { ConnectorProviderSupport } from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviders } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 import { resolveSpawnCommand } from "./shell.ts";

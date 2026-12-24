@@ -1,4 +1,5 @@
-import type { ConnectorSummary, McpServerConfig } from "@t3tools/contracts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
 import { settingsMoveReach } from "@t3tools/shared/settingsServerDelivery";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";

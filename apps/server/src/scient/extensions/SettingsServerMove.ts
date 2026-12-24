@@ -7,12 +7,12 @@ import {
   type ConnectorAddInput,
   type ConnectorAddResult,
   ExtensionsError,
-  isManagedSettingPath,
-  type McpServerConfig,
-  type ServerProviders,
-  type ServerSettings,
   type SettingsServerMoveInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
+import type { ServerProviders } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { settingsMoveReach } from "@t3tools/shared/settingsServerDelivery";
 import * as Equal from "effect/Equal";
 import type * as SqlClient from "effect/sql/SqlClient";
