@@ -2802,6 +2802,19 @@ describe("local connectors", () => {
         const [active] = yield* routing.active;
         yield* routing.publish([{ ...active!, connectorByServer: new Map([["new", extra]]) }]);
         expect(yield* delivered("scient", "guard:new")).toEqual([]);
+        // An older agent copy may still be using the retained connector's original name.
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
+        // If that name is reused, it belongs to the new server even when that one is disabled.
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", connectorId],
+            ]),
+          },
+        ]);
         expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([extra]);
       }).pipe(Effect.provide(Layer.merge(AgentPluginRouting.layer, testLayer))),
   );

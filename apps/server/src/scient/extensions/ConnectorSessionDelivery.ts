@@ -134,6 +134,7 @@ const nativePluginServers = (
   servers: ReadonlyArray<ServerProviderMcpServer>,
   rows: ReadonlyArray<ServerProviderPlugin>,
   active: ReadonlyArray<ActiveAgentPlugin>,
+  eligible: ReadonlyArray<EligibleConnector>,
 ): ReadonlySet<string> =>
   new Set(
     servers.flatMap((server) => {
@@ -142,7 +143,17 @@ const nativePluginServers = (
       const own = rows.filter((row) => row.enabled && isPluginRow(row, owned.plugin));
       return active
         .filter((plugin) => own.some((row) => isSameAgentPlugin(row.agentPlugin, plugin.identity)))
-        .flatMap((plugin) => plugin.connectorByServer.get(owned.name) ?? []);
+        .flatMap((plugin) => {
+          const current = plugin.connectorByServer.get(owned.name);
+          if (current !== undefined) return [current];
+          // An older native copy can still use the name that a retained connector kept.
+          // A name reused by the current manifest always wins above.
+          const retained = eligible.find(
+            (connector) =>
+              connector.pluginId === plugin.pluginId && connector.displayName === owned.name,
+          );
+          return retained ? [retained.connectorId] : [];
+        });
     }),
   );
 
@@ -288,6 +299,7 @@ export const make = Effect.gen(function* () {
         nativeServers,
         workspace?.plugins ?? provider?.plugins ?? [],
         Option.isSome(routing) ? yield* routing.value.active : [],
+        resolution.eligible,
       ),
       nativeServerNames: new Set([
         ...nativeServers.map((server) => server.name),
