@@ -12,7 +12,9 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy"; // SCIENT-FORK
+// SCIENT-FORK:START
+import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy";
+// SCIENT-FORK:END
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -84,7 +86,9 @@ function UsageLimitRecoveryCardContent(props: {
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
-  const openRouterLimit = openRouterLimitCopy(code, m); // SCIENT-FORK
+  // SCIENT-FORK:START — a limit set in OpenRouter, not by the model's provider.
+  const openRouterLimit = openRouterLimitCopy(code, m);
+  // SCIENT-FORK:END
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -174,7 +178,7 @@ function UsageLimitRecoveryCardContent(props: {
         )
     : chatGptLimit
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
-      : openRouterLimit // SCIENT-FORK
+      : openRouterLimit
         ? (resetText ?? openRouterLimit.hint)
         : retryPending
           ? m(msg("Usage limit reached. Waiting to retry."))
@@ -209,11 +213,14 @@ function UsageLimitRecoveryCardContent(props: {
           <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
             {m(msg("ChatGPT usage limit reached"))}
           </Text>
-        ) : openRouterLimit ? ( // SCIENT-FORK
+        ) : null}
+        {/* SCIENT-FORK:START */}
+        {openRouterLimit ? (
           <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
             {openRouterLimit.title}
           </Text>
         ) : null}
+        {/* SCIENT-FORK:END */}
         <Text
           fontSize={14}
           color={chatGptLimit || openRouterLimit ? theme.muted : theme.warningForeground}

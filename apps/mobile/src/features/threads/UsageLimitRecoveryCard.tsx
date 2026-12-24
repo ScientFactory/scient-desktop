@@ -13,7 +13,9 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy"; // SCIENT-FORK
+// SCIENT-FORK:START
+import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy";
+// SCIENT-FORK:END
 import * as Clipboard from "expo-clipboard";
 import { useMessages, T, useGT } from "gt-react-native";
 
@@ -68,7 +70,9 @@ export function UsageLimitRecoveryCard({
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
-  const openRouterLimit = openRouterLimitCopy(code, m); // SCIENT-FORK
+  // SCIENT-FORK:START — a limit set in OpenRouter, not by the model's provider.
+  const openRouterLimit = openRouterLimitCopy(code, m);
+  // SCIENT-FORK:END
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -176,9 +180,12 @@ export function UsageLimitRecoveryCard({
           <Text className="text-sm font-t3-medium text-foreground">
             <T>ChatGPT usage limit reached</T>
           </Text>
-        ) : openRouterLimit ? ( // SCIENT-FORK
+        ) : null}
+        {/* SCIENT-FORK:START */}
+        {openRouterLimit ? (
           <Text className="text-sm font-t3-medium text-foreground">{openRouterLimit.title}</Text>
         ) : null}
+        {/* SCIENT-FORK:END */}
         <Text
           className={
             chatGptLimit || openRouterLimit
@@ -192,7 +199,7 @@ export function UsageLimitRecoveryCard({
               : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : chatGptLimit
               ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : openRouterLimit // SCIENT-FORK
+              : openRouterLimit
                 ? (resetText ?? openRouterLimit.hint)
                 : retryPending
                   ? gt`Usage limit reached. Waiting to retry.`

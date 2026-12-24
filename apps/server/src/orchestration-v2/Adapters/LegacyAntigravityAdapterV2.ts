@@ -17,6 +17,7 @@ import type { AgyFailure } from "../../provider/antigravity/AgyFailure.ts";
 import { makeAgySession } from "../../provider/antigravity/AgySession.ts";
 import { ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS } from "../../provider/antigravity/WorkspaceInstructions.ts";
 import type { ServerConfig } from "../../config.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
@@ -31,8 +32,12 @@ const encodeNativeOutput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unkn
 
 /** A failed terminal as agy reported it; without a report, only its text. */
 const failedTerminal = (failure: AgyFailure | undefined, detail: string | undefined) => {
-  if (failure === undefined) return detail === undefined ? {} : { detail };
-  const { message, usageLimit, resetAt, code, httpStatus } = failure;
+  const text = failure?.message ?? detail;
+  if (text === undefined) return {};
+  // The session keeps this text and the turn a cleaned copy; clients match the two.
+  const { message } = makeProviderFailure({ message: text });
+  if (failure === undefined) return { detail: message };
+  const { usageLimit, resetAt, code, httpStatus } = failure;
   return {
     detail: message,
     ...(usageLimit ? { failureClass: "usage_limit" as const } : {}),

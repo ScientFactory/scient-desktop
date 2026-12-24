@@ -36,6 +36,15 @@ const QUOTA_MESSAGE = /\bquota (?:has been )?(?:reached|exceeded|exhausted)\b/iu
 
 export const isAgyFailureReport = (stderr: string): boolean => AGY_ERROR_LINE.test(stderr);
 
+/**
+ * Whether a run's last report repeats the failure its `result` stated. The report can word it
+ * differently: it adds the API status, and a spent quota's countdown moves on.
+ */
+export const isSameAgyFailure = (stated: AgyFailure, reported: AgyFailure): boolean =>
+  (stated.usageLimit && reported.usageLimit) ||
+  stated.message.includes(reported.message) ||
+  reported.message.includes(stated.message);
+
 /** Reads a failed `result` event's error, or the stderr of a run that ended itself. */
 export function agyFailure(text: string, now: DateTime.Utc): AgyFailure {
   const line = AGY_ERROR_LINE.exec(text)?.[1];
