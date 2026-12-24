@@ -146,24 +146,29 @@ it("shows every control on screen, whatever else is too large to come with it", 
     expect(result).toContain(shown);
 });
 
-it("never shows fewer of a crowded screen's controls than its first characters hold", () => {
-  const menu = Array.from({ length: 35 }, (_, i) => `link "Section ${i}" [ref=s${i}]`);
-  const rows = Array.from(
-    { length: 100 },
-    (_, i) =>
-      `  - row [box=200,${i * 8},800,8]:\n    - cell "Order ${i} ${"note ".repeat(20)}" [box=200,${i * 8},90,8]\n    - button "Refund ${i}" [ref=r${i}] [box=700,${i * 8},50,8]`,
-  );
+// regression: menus, options and dense grids lost lines that the start of the page would have shown.
+it.each([
+  ["English", "Seat", 10_000],
+  // Every byte of the reply goes to what a plain cut shows.
+  ["Chinese", "删除预约", 5_000],
+])("shows all of an %s screen that a plain cut of the page would", (_, word, chars) => {
+  const box = (i: number) => `[box=${(i % 10) * 70},${Math.floor(i / 10) * 20},60,18]`;
   const tree = [
     // On screen by the frame's own measure, but the frame is not.
     '- iframe [box=0,9000,500,500]:\n  - button "Framed" [box=0,0,100,20]',
-    "- navigation:",
-    ...menu.map((link, i) => `  - ${link} [box=0,${i * 20},90,18]`),
-    "- table:",
-    ...rows,
+    "- menu [box=0,0,800,20]:",
+    ...["menuitemcheckbox", "option", "treeitem", "generic", "cell"].map(
+      (role, i) => `  - ${role} "${word} ${role}" ${box(i)}`,
+    ),
+    "- table [box=0,0,800,9000]:",
+    ...Array.from({ length: 390 }, (_, i) => `  - button "${word} ${i}" [ref=e${i}] ${box(i)}`),
+    ...Array.from({ length: 90 }, (_, i) => `  - row ${box(i)}: ${word.repeat(20)}`),
   ].join("\n");
-  const result = selectSnapshotTree(tree, screen, 12_000);
-  for (const link of menu) expect(result).toContain(link);
-  expect(result).toContain('button "Refund 0"');
+  const cut = tree.slice(0, chars);
+  const budget = Buffer.byteLength(JSON.stringify(cut));
+  const result = selectSnapshotTree(tree, screen, budget);
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(budget);
+  expect(result.split("\n")).toEqual(expect.arrayContaining(cut.split("\n").slice(2, -1)));
   expect(result).not.toContain("Framed");
 });
 

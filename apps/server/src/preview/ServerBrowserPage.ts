@@ -43,6 +43,8 @@ import {
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const MAX_VISIBLE_TEXT_LENGTH = 20_000;
+// SCIENT-FORK: A picture adds its scale and the path it was saved at to a snapshot's reply.
+const PICTURE_FIELDS_BYTES = 400;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
@@ -1034,7 +1036,10 @@ const capture = async (
     },
   );
   const visibleText = mask(page.visibleText);
-  const room = treeBudget({ ...page, visibleText }, input.otherBytes);
+  const room = treeBudget(
+    { ...page, visibleText, screenshot: { mimeType: "image/png", ...imageSizeOf(rendering) } },
+    (input.otherBytes ?? 0) + (metadataOnly ? 0 : PICTURE_FIELDS_BYTES),
+  );
   const focused = input.query
     ? focusSnapshot(wholeTree, visibleText, input.query, room)
     : undefined;

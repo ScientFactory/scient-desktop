@@ -4,19 +4,21 @@
  * keep a row's text beside its buttons.
  */
 
+import type { PreviewAutomationSnapshot } from "@t3tools/contracts/previewAutomation";
+
 /** The bytes a snapshot's reply may take, and its page text at the least: McpHttpServer's limits. */
 const REPLY_BYTES = 20_000;
 const REPLY_TEXT_CHARS = 2_000;
 const REPLY_NAME_CHARS = 2_048;
-/** Kept for what a reply adds to the page itself: its tab, picture size and emptied logs. */
-const REPLY_FIELDS_BYTES = 600;
 /** How much of a cut tree what is off screen may fill; what is on screen may take all the room. */
 const OFF_SCREEN_BYTES = 10_000;
 const FOCUSED_TREE_BUDGET = 5_000;
 const FOCUSED_TEXT_BUDGET = 2_000;
 const MAX_TABLE_ROWS = 18;
-/** How far a cut at the reply's limit would reach, were nothing chosen. */
-const PLAIN_CUT_CHARS = 10_000;
+/** The most of a tree a reply takes. McpHttpServer halves a longer one until it fits. */
+const REPLY_TREE_CHARS = 20_000;
+/** What a reply says of the text and logs it left out, which its own limit doesn't count. */
+const OMITTED_FIELDS_BYTES = 300;
 /** The most lines a group may have to come with a match inside it. */
 const MAX_GROUP_LINES = 8;
 const MAX_WHOLE_LINE_CHARS = 800;
@@ -29,7 +31,7 @@ const TABLE = /^(?:table|grid|treegrid)$/;
 const SITE_CHROME = /^(?:complementary|navigation|banner|contentinfo)$/;
 const DIALOG = /^(?:dialog|alertdialog)$/;
 const CONTROL =
-  /^(?:button|link|textbox|combobox|listbox|checkbox|radio|switch|slider|spinbutton|searchbox|menuitem|tab)$/;
+  /^(?:button|link|textbox|combobox|listbox|checkbox|radio|switch|slider|spinbutton|searchbox|menuitem|menuitemcheckbox|menuitemradio|treeitem|tab)$/;
 /** What a snapshot adds to a line, which is not the page's own text. */
 const GENERATED = /\[(?:ref=[\w-]+|box=-?\d+,-?\d+,\d+,\d+)\]/g;
 
@@ -39,42 +41,69 @@ const BEFORE_VALUE = /^\s*- '?\w+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*(?:'?: )
 /** The size of something in a reply's JSON. A line's quotes stand for its escaped line break. */
 export const replyBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
-/** A page's address or title, no longer than a reply shows it. */
-export const replyName = (name: string) => name.slice(0, REPLY_NAME_CHARS).toWellFormed();
+const cutText = (text: string, most: number) =>
+  text.length <= most ? text : `${text.slice(0, most).toWellFormed()}…`;
+
+/** A page's address or title as a reply shows it. */
+export const replyName = (name: string) => cutText(name, REPLY_NAME_CHARS);
 
 /**
- * What a snapshot's reply has room for beside the page's address and the text it always keeps, and
- * beside `otherBytes` of an action's own result.
+ * The room a reply has for a page's tree, beside the page's other fields with their logs emptied,
+ * the text it always keeps, and `otherBytes`.
  */
 export const treeBudget = (
-  page: { readonly url: string; readonly title: string; readonly visibleText: string },
+  page: Pick<PreviewAutomationSnapshot, "url" | "title" | "visibleText"> &
+    Partial<PreviewAutomationSnapshot>,
   otherBytes = 0,
 ) =>
   REPLY_BYTES -
-  REPLY_FIELDS_BYTES -
   otherBytes -
-  replyBytes(replyName(page.url)) -
-  replyBytes(replyName(page.title)) -
-  replyBytes(page.visibleText.slice(0, REPLY_TEXT_CHARS));
+  replyBytes({
+    ...page,
+    url: replyName(page.url),
+    title: replyName(page.title),
+    visibleText: cutText(page.visibleText, REPLY_TEXT_CHARS),
+    accessibilityTree: "",
+    consoleEntries: [],
+    networkEntries: [],
+    actionTimeline: [],
+  });
 
-/** Cuts a line's value to `size` characters around a match. All that comes before it is kept. */
-const cutValue = (line: string, match: number, size: number) => {
-  const head = BEFORE_VALUE.exec(line)?.[0] ?? line.slice(0, 80);
-  const before = Math.min(160, Math.floor(size / 4));
-  const start = Math.max(head.length, Math.min(match - before, line.length - size));
-  const value = line.slice(start, start + size).toWellFormed();
-  return `${head}${start > head.length ? "…" : ""}${value}${start + size < line.length ? "…" : ""}`;
+/** How many of a tree's lines a reply with this room would show if it were only cut short. */
+const linesInPlainCut = (tree: string, budget: number) => {
+  let cut = tree.slice(0, REPLY_TREE_CHARS);
+  while (replyBytes(cut) > budget) cut = cut.slice(0, cut.length / 2);
+  return cut.split("\n").length;
 };
 
-/** Where a query is in a line's own text, or -1. */
-const findIn = (line: string, needle: string) =>
-  line
+/** Cuts a line's value to `size` characters around a match. All that comes before it is kept. */
+const cutValue = (line: string, match: Match, size: number) => {
+  const head = BEFORE_VALUE.exec(line)?.[0] ?? line.slice(0, 80);
+  const most = Math.max(size, match.length + 40);
+  const before = Math.min(160, Math.floor((most - match.length) / 2));
+  const start = Math.max(head.length, Math.min(match.at - before, line.length - most));
+  const value = line.slice(start, start + most).toWellFormed();
+  return `${head}${start > head.length ? "…" : ""}${value}${start + most < line.length ? "…" : ""}`;
+};
+
+/** Where a query is in a line, `at` -1 if it isn't. */
+interface Match {
+  readonly at: number;
+  readonly length: number;
+}
+const NO_MATCH: Match = { at: -1, length: 0 };
+
+/** Finds a query in a line's own text. */
+const findIn = (line: string, needle: string): Match => {
+  const at = line
     // Blanked rather than removed, so the match keeps its place in the line.
     .replace(GENERATED, (value) => " ".repeat(value.length))
     .toLowerCase()
     .indexOf(needle);
+  return at < 0 ? NO_MATCH : { at, length: needle.length };
+};
 
-const excerpt = (line: string, match: number) =>
+const excerpt = (line: string, match: Match) =>
   line.length <= MAX_WHOLE_LINE_CHARS ? line : cutValue(line, match, EXCERPT_CHARS);
 
 interface Node {
@@ -84,8 +113,7 @@ interface Node {
   readonly parent: Node | undefined;
   readonly role: string;
   readonly line: string;
-  /** Where the query is in the line, or -1. */
-  readonly match: number;
+  readonly match: Match;
   /** The record holding the node: its nearest row, list item or article, or else a card. */
   record: Node | undefined;
 }
@@ -122,15 +150,14 @@ const parse = (tree: string, needle?: string) => {
     const parent = open.at(-1)?.node;
     // Playwright quotes a whole line whose name holds YAML syntax, such as "Step 1: Install".
     const role = /^\s*- '?(\w+)/.exec(line)?.[1] ?? "";
-    const found = needle === undefined ? -1 : findIn(line, needle);
-    const shown = needle === undefined ? line : excerpt(line, found);
+    const shown = needle === undefined ? line : excerpt(line, findIn(line, needle));
     const node: Node = {
       index,
       end: lines.length,
       parent,
       role,
       line: shown,
-      match: found < 0 ? -1 : findIn(shown, needle!),
+      match: needle === undefined ? NO_MATCH : findIn(shown, needle),
       record: undefined,
     };
     open.push({ indent, node });
@@ -158,17 +185,20 @@ class Selection {
   private readonly picked = new Map<Node, string>();
   private readonly nodes: ReadonlyArray<Node>;
   private readonly budget: number;
+  /** Left for what comes with the lines. Only held ones may use it. */
+  private readonly spare: number;
   /** The size of every line before each one, so a subtree's size is a subtraction. */
   private readonly sizeBefore = [0];
-  private left: number;
+  left: number;
   /** Lines still to come, with the bytes kept for each. */
   private readonly held = new Map<Node, number>();
   private heldBytes = 0;
   private hasRecord = false;
 
-  constructor(nodes: ReadonlyArray<Node>, budget: number) {
+  constructor(nodes: ReadonlyArray<Node>, budget: number, spare = 0) {
     this.nodes = nodes;
     this.budget = budget;
+    this.spare = spare;
     this.left = budget;
     for (const { line } of nodes) this.sizeBefore.push(this.sizeBefore.at(-1)! + replyBytes(line));
   }
@@ -193,17 +223,21 @@ class Selection {
     return lines;
   }
 
-  /** Keeps room for `nodes`, up to `most` in all, so what is added before can't take their place. */
-  hold(nodes: ReadonlyArray<Node>, most: number) {
+  /** Keeps room for `nodes`, up to a `share` of all, whatever is added before them. */
+  hold(nodes: ReadonlyArray<Node>, share: number) {
     for (const node of nodes) {
       const costs = this.missing(node)
         .filter((line) => !this.held.has(line))
         .map((line) => [line, replyBytes(shorten(line, 0))] as const);
       const bytes = costs.reduce((sum, [, cost]) => sum + cost, this.heldBytes);
-      if (bytes > most) continue;
+      if (bytes > this.budget * share) continue;
       for (const [line, cost] of costs) this.held.set(line, cost);
       this.heldBytes = bytes;
     }
+  }
+
+  addHeld() {
+    for (const node of this.held.keys()) this.add(node);
   }
 
   /**
@@ -213,7 +247,8 @@ class Selection {
   add(node: Node, { end = node.index + 1, reserve = 0 } = {}) {
     const lines = this.missing(node, end);
     const held = lines.reduce((sum, line) => sum + (this.held.get(line) ?? 0), 0);
-    const room = this.left - reserve - (this.heldBytes - held);
+    const spare = lines.every((line) => this.held.has(line)) ? 0 : this.spare;
+    const room = this.left - Math.max(reserve, spare) - (this.heldBytes - held);
     for (const most of [Math.max(room / 2, MAX_WHOLE_LINE_CHARS), 0]) {
       const shown = lines.map((line) => [line, shorten(line, most)] as const);
       const cost = shown.reduce((sum, [, line]) => sum + replyBytes(line), 0);
@@ -270,7 +305,7 @@ class Selection {
   }
 }
 
-const isMatch = (node: Node) => node.match >= 0;
+const isMatch = (node: Node) => node.match.at >= 0;
 const isUseful = (node: Node) => node.role === "heading" || CONTROL.test(node.role);
 /** The lines a test picks, with the headings and controls among them first. */
 const usefulFirst = (test: (node: Node) => boolean) => [
@@ -321,9 +356,9 @@ const matchingText = (text: string, needle: string) => {
   const kept: Array<string> = [];
   let left = FOCUSED_TEXT_BUDGET;
   for (const line of text.split("\n")) {
-    const match = line.toLowerCase().indexOf(needle);
-    if (match < 0) continue;
-    const short = excerpt(line, match);
+    const at = line.toLowerCase().indexOf(needle);
+    if (at < 0) continue;
+    const short = excerpt(line, { at, length: needle.length });
     left -= replyBytes(short);
     if (left < 0) return [...kept, "... more matching text omitted ..."].join("\n");
     kept.push(short);
@@ -391,7 +426,11 @@ export const selectSnapshotTree = (
   const nodes = parse(tree);
   const notice = (count: number) =>
     `... ${count} tree lines omitted; preview_snapshot with query finds rows, links or text anywhere on the page ...`;
-  const selection = new Selection(nodes, budget - replyBytes(notice(nodes.length)));
+  const selection = new Selection(
+    nodes,
+    budget,
+    replyBytes(notice(nodes.length)) + OMITTED_FIELDS_BYTES,
+  );
 
   const onScreen = new Map<Node, boolean>();
   const content = new Set<Node>();
@@ -420,19 +459,24 @@ export const selectSnapshotTree = (
     (isContent ? content : navigation).add(unit);
     if (isContent) below = node.index + 1;
   }
-  // Controls on screen come before all else: those a plain cut would show, then a dialog's and
-  // the content's for up to half the reply.
-  const controls = nodes.filter((node) => onScreen.get(node) && CONTROL.test(node.role));
-  const priority = (node: Node) => (closest(node, DIALOG) ? 0 : closest(node, SITE_CHROME) ? 2 : 1);
-  const plainCut = tree.slice(0, PLAIN_CUT_CHARS).split("\n").length;
+  // Whatever of the screen a plain cut would show is shown, so choosing lines only adds to it.
+  // Controls in a dialog come before that, and the others on screen after.
+  const shown = nodes.filter((node) => onScreen.get(node));
+  const controls = shown.filter((node) => CONTROL.test(node.role));
+  const plainCut = linesInPlainCut(tree, budget);
   selection.hold(
-    controls.filter((node) => node.index < plainCut),
-    budget,
+    controls.filter((node) => closest(node, DIALOG)),
+    1 / 2,
   );
   selection.hold(
-    controls.toSorted((a, b) => priority(a) - priority(b)),
-    budget / 2,
+    shown.filter((node) => node.index < plainCut),
+    1,
   );
+  selection.hold(
+    controls.filter((node) => !closest(node, SITE_CHROME)),
+    1 / 2,
+  );
+  selection.hold(controls, 1 / 2);
   selection.addCurrent();
 
   const seenFirst = usefulFirst((node) => onScreen.get(node) === true);
@@ -440,7 +484,7 @@ export const selectSnapshotTree = (
     if (unit.record) selection.addRecord(unit, seenFirst);
     else selection.add(unit, unit.role === "link" ? { end: unit.end } : {});
   }
-  for (const control of controls) selection.add(control);
+  selection.addHeld();
 
   // The rest of the page in reading order from the screen, its menus last.
   const kept = Math.max(0, budget - OFF_SCREEN_BYTES);
@@ -455,7 +499,9 @@ export const selectSnapshotTree = (
       else if (!tried.has(unit)) selection.add(unit, { end: unit.end, reserve: kept });
       tried.add(unit);
     }
-  return [notice(selection.omitted), ...selection.render()].join("\n");
+  const lines = selection.render();
+  const first = notice(selection.omitted);
+  return (replyBytes(first) <= selection.left ? [first, ...lines] : lines).join("\n");
 };
 
 /**

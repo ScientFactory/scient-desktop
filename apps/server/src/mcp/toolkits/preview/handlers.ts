@@ -103,6 +103,8 @@ const OPERATIONS_WITH_INPUT_TIMEOUT: ReadonlySet<PreviewAutomationOperation> = n
   "waitFor",
 ]);
 
+/** A result this long, such as copied text, is returned without the page it could not fit beside. */
+const LONG_RESULT_BYTES = 10_000;
 // SCIENT-FORK:END
 
 const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
@@ -625,15 +627,17 @@ const handlers = {
               timeoutMs,
             ),
           );
+          if (!observe) return result;
           // These already say what the action led to, and an open dialog blocks a read.
-          if (!observe || "interrupted" in result || result.dialog || result.download)
-            return result;
+          if ("interrupted" in result || result.dialog || result.download) return result;
+          const otherBytes = replyBytes(result);
+          if (otherBytes > LONG_RESULT_BYTES) return result;
           const spent = (yield* monotonicMillis) - startedAt;
           const observed = yield* observeAfterAction(
             (fields, budgetMs) =>
               invoke<PreviewAutomationSnapshotMetadata>(
                 "snapshot",
-                { ...fields, otherBytes: replyBytes(result) },
+                { ...fields, otherBytes },
                 budgetMs,
                 input.tabId,
               ).pipe(Effect.map((read) => read.result)),

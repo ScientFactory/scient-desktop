@@ -44,7 +44,7 @@ it.effect("reads the query once the page finished what the action started", () =
     const page = pageShowing("Searching…", "Searching…", "3 trips");
     expect(yield* observe(page, "trips")).toEqual({
       observation: {
-        url: address.slice(0, 2_048),
+        url: `${address.slice(0, 2_048)}…`,
         title: "Trips",
         accessibilityTree: "- text: 3 trips",
       },
