@@ -550,6 +550,55 @@ describe("Scient plugin registry", () => {
     }),
   );
 
+  it.effect("lets the legacy owner update while another package waits for its skill name", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const source = yield* writeBundle(legacyBundleFiles());
+      const waiting = yield* writeBundle(bundleFiles({ id: "a.waiting", connectors: [] }));
+      const next = yield* writeBundle(legacyBundleFiles({ connectors: [] }));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        for (const path of [source, waiting, next]) yield* registry.install({ path });
+        const { plugins } = yield* registry.list();
+        expect(bundlePlugin(plugins, "a.waiting")?.agentPlugin?.notes).toMatchObject([
+          { kind: "skill-name-taken", skill: "lab-notes", holder: "plugin" },
+        ]);
+        yield* registry.remove({ pluginId: "acme.lab" });
+        expect((yield* expectRejected(registry.install({ path: next }))).message).toContain(
+          "conflicts",
+        );
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("preserves skill priority when an earlier package needs repair", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const first = yield* writeBundle(bundleFiles({ id: "z.first", connectors: [] }));
+      const second = yield* writeBundle(bundleFiles({ id: "a.second", connectors: [] }));
+      yield* Effect.gen(function* () {
+        yield* (yield* ScientPluginRegistry).install({ path: first });
+        const stateDir = yield* stateDirectory;
+        const [directory] = yield* installedDirectories(stateDir);
+        yield* Effect.promise(() =>
+          NodeFSP.unlink(NodePath.join(stateDir, "scient-plugins", directory!, "plugin.json")),
+        );
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: second });
+        yield* registry.install({ path: first });
+        const { plugins } = yield* registry.list();
+        expect(bundlePlugin(plugins, "z.first")?.agentPlugin?.notes).toEqual([]);
+        expect(bundlePlugin(plugins, "a.second")?.agentPlugin?.notes).toMatchObject([
+          { kind: "skill-name-taken", skill: "lab-notes", holder: "plugin" },
+        ]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
   it.effect("installs and updates a scient.plugin.json bundle without converting skills", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
@@ -1268,6 +1317,13 @@ describe("Scient plugin registry", () => {
       const note = { kind: "server-not-connected" };
 
       yield* Effect.promise(() => NodeFSP.rm(installedMcp));
+      if (NodePath.sep !== "\\") {
+        // A broken link is omitted on reload. It must also revoke existing grants.
+        yield* Effect.promise(() => NodeFSP.symlink("missing.json", installedMcp));
+        expect(yield* afterStart).toMatchObject({ page: [], delivered: [] });
+        expect(runtime.connectors().map(({ enabled }) => enabled)).toEqual([false, false]);
+        yield* Effect.promise(() => NodeFSP.unlink(installedMcp));
+      }
       expect(yield* afterStart).toEqual({
         page: [],
         notes: [
@@ -1702,7 +1758,9 @@ describe("Scient plugin registry", () => {
         expect(
           persisted.plugins.find((record: { pluginId: string }) => record.pluginId === "acme.lab")
             .connectors,
-        ).toEqual([{ connectorId: connector!.connectorId, url: connector!.url }]);
+        ).toEqual([
+          { connectorId: connector!.connectorId, url: connector!.url, serverNames: ["Acme"] },
+        ]);
         return connector!;
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
 
@@ -1996,9 +2054,36 @@ describe("Scient plugin registry", () => {
         );
         yield* registry.install({ path: renamed });
         expect(runtime.connectors()[0]!.connectorId).toBe(id);
-        expect((yield* routing.active)[0]!.connectorByServer).toEqual(new Map([["new", id]]));
+        expect((yield* routing.active)[0]!.connectorByServer).toEqual(
+          new Map([
+            ["new", id],
+            ["Acme", id],
+          ]),
+        );
         yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
         expect(yield* routing.active).toEqual([]);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        const routing = yield* AgentPluginRouting.AgentPluginRouting;
+        const original = runtime.connectors()[0]!.connectorId;
+        yield* registry.setEnabled({ pluginId: "acme.lab", enabled: true });
+        expect((yield* routing.active)[0]!.connectorByServer.get("Acme")).toBe(original);
+        const reused = yield* writeBundle(
+          bundleFiles({
+            connectors: [
+              { url: "https://mcp.acme.example/mcp", displayName: "new" },
+              { url: "https://other.example/mcp", displayName: "Acme" },
+            ],
+          }),
+        );
+        yield* registry.install({ path: reused });
+        expect((yield* routing.active)[0]!.connectorByServer).toEqual(
+          new Map([
+            ["new", original],
+            ["Acme", runtime.connectors()[1]!.connectorId],
+          ]),
+        );
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

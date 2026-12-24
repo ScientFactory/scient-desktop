@@ -25,7 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
-import { connectorServerNameBase, settingsServerIdentity } from "./ConnectorIdentity.ts";
+import { settingsServerIdentity } from "./ConnectorIdentity.ts";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import {
   connectorTransportSupport,
@@ -134,7 +134,6 @@ const nativePluginServers = (
   servers: ReadonlyArray<ServerProviderMcpServer>,
   rows: ReadonlyArray<ServerProviderPlugin>,
   active: ReadonlyArray<ActiveAgentPlugin>,
-  eligible: ReadonlyArray<EligibleConnector>,
 ): ReadonlySet<string> =>
   new Set(
     servers.flatMap((server) => {
@@ -144,21 +143,8 @@ const nativePluginServers = (
       return active
         .filter((plugin) => own.some((row) => isSameAgentPlugin(row.agentPlugin, plugin.identity)))
         .flatMap((plugin) => {
-          const current = plugin.connectorByServer.get(owned.name);
-          if (current !== undefined) return [current];
-          // An older native copy can still use the name that a retained connector kept.
-          // A name reused by the current manifest always wins above. The server name was made from
-          // it at install and stays when the person renames the connector.
-          const base = connectorServerNameBase(owned.name);
-          const retained = eligible.find(
-            (connector) =>
-              connector.pluginId === plugin.pluginId &&
-              // `_2` was added when the name was taken; then the display name must agree too.
-              (connector.serverName === base ||
-                (connector.serverName.replace(/_\d+$/u, "") === base &&
-                  connector.displayName === owned.name)),
-          );
-          return retained ? [retained.connectorId] : [];
+          const id = plugin.connectorByServer.get(owned.name);
+          return id === undefined ? [] : [id];
         });
     }),
   );
@@ -305,7 +291,6 @@ export const make = Effect.gen(function* () {
         nativeServers,
         workspace?.plugins ?? provider?.plugins ?? [],
         Option.isSome(routing) ? yield* routing.value.active : [],
-        resolution.eligible,
       ),
       nativeServerNames: new Set([
         ...nativeServers.map((server) => server.name),

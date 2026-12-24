@@ -97,6 +97,8 @@ const OwnedConnector = Schema.Struct({
    * package's stdio server definition.
    */
   url: TrimmedNonEmptyString,
+  /** Exact names this hosted server has had in the package, including older native copies. */
+  serverNames: Schema.optional(Schema.Array(Schema.String)),
   /**
    * Scient, not the user, turned it off, because the installed copy could not be verified. It is
    * turned on again once the copy verifies.
@@ -531,6 +533,7 @@ const isLegacyBundle = (bundle: BundleSnapshot) => {
 const withHeld = (entry: OwnedConnector, held: boolean): OwnedConnector => ({
   connectorId: entry.connectorId,
   url: entry.url,
+  ...(entry.serverNames === undefined ? {} : { serverNames: entry.serverNames }),
   ...(held ? { held: true } : {}),
 });
 
@@ -725,9 +728,16 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             record.connectors.map((entry) => [retentionKey(entry.url), entry.connectorId]),
           );
           const connectorByServer = new Map<string, ConnectorId>();
+          for (const entry of record.connectors) {
+            if (!serves({ bundle }, entry)) continue;
+            for (const name of entry.serverNames ?? [])
+              connectorByServer.set(name, entry.connectorId);
+          }
+          // A reused name belongs to the current server, even if it has no connector.
           for (const server of bundle.servers) {
             const id = byKey.get(server.key);
-            if (id !== undefined) connectorByServer.set(server.displayName, id);
+            if (id === undefined) connectorByServer.delete(server.displayName);
+            else connectorByServer.set(server.displayName, id);
           }
           return [
             {
@@ -1222,25 +1232,35 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const installedAt = DateTime.formatIso(yield* DateTime.now);
           // A plugin cannot shadow a Scient skill, one the person added, or another plugin's skill,
           // whether that plugin is currently enabled or not. A package's skill waits for the name.
+          const others = current.plugins.filter((plugin) => plugin.record.pluginId !== pluginId);
           const registered = [
             ...(yield* skillRegistry.current).catalog.releases.filter(
               (release) => !release.origin.startsWith("addon:"),
             ),
-            ...current.plugins
-              .filter((plugin) => plugin.record.pluginId !== pluginId)
-              .flatMap((plugin) => plugin.bundle?.releases ?? []),
+            ...others.flatMap(({ record, bundle }) => {
+              // Only admitted skills had their files recorded. A repair must reclaim their
+              // priority even when the manifest could not be loaded at startup.
+              const claims =
+                bundle?.releases ??
+                (record.skillFiles ?? []).flatMap((path) => {
+                  const [directory, name, file, ...rest] = path.split("/");
+                  return directory === "skills" &&
+                    name &&
+                    file === SKILL_DOCUMENT_FILE &&
+                    rest.length === 0
+                    ? [{ id: undefined, name, origin: `addon:${record.pluginId}` }]
+                    : [];
+                });
+              return claims.map(({ id, name, origin }) => ({
+                id,
+                name,
+                origin,
+                waiting: record.yieldedSkills?.[name.toLowerCase()] !== undefined,
+              }));
+            }),
           ];
           const yieldedSkills: Record<string, string> = {};
           for (const release of loaded.releases) {
-            const clash = registered.find(
-              (other) =>
-                other.id === release.id || other.name.toLowerCase() === release.name.toLowerCase(),
-            );
-            if (clash === undefined) continue;
-            if (legacy)
-              return yield* invalidInput(
-                `Skill '${release.name}' conflicts with the already registered skill '${clash.name}' (${clash.origin}).`,
-              );
             const name = release.name.toLowerCase();
             const since = previous?.record.yieldedSkills?.[name];
             // An update does not take away a name this plugin already had.
@@ -1250,11 +1270,21 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               ) === true ||
               previous?.bundle?.releases.some((other) => other.name.toLowerCase() === name) ===
                 true;
+            const clash = registered.find(
+              (other) =>
+                other.id === release.id ||
+                (other.name.toLowerCase() === name &&
+                  !(legacy && had && "waiting" in other && other.waiting)),
+            );
+            if (clash === undefined) continue;
+            if (legacy)
+              return yield* invalidInput(
+                `Skill '${release.name}' conflicts with the already registered skill '${clash.name}' (${clash.origin}).`,
+              );
             if (since !== undefined || !had) yieldedSkills[name] = since ?? installedAt;
           }
 
           const enabled = previous?.record.enabled ?? true;
-          const others = current.plugins.filter((plugin) => plugin.record.pluginId !== pluginId);
           const candidateState = (
             directory: string,
             otherPlugins: ReadonlyArray<InstalledPlugin>,
@@ -1307,12 +1337,29 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const live = ownedIn(inventory, owned);
           // An update keeps a connector whose server is unchanged, and with it any sign-in. A
           // hosted server keeps its connector across the move from `scient.plugin.json`.
-          const wantedKeys = new Set(wanted.map((server) => server.key));
-          const retained = owned.filter(
-            (entry) =>
-              wantedKeys.has(retentionKey(entry.url)) &&
-              live.some((connector) => connector.connectorId === entry.connectorId),
-          );
+          const byKey = new Map(wanted.map((server) => [server.key, server]));
+          const names = new Set(wanted.map((server) => server.displayName));
+          const rememberNames = (entry: OwnedConnector): OwnedConnector => {
+            const key = retentionKey(entry.url);
+            const server = byKey.get(key);
+            if (legacy || server?.url === undefined) return entry;
+            // Older records have no name history. Recover the previous manifest name while
+            // replacing it, never guessing from the user's label or a generated connector slug.
+            const old = previous?.bundle?.servers.find((candidate) => candidate.key === key);
+            const history = new Set(entry.serverNames);
+            if (old && previous?.bundle?.agentPlugin) history.add(old.displayName);
+            return {
+              ...entry,
+              serverNames: [server.displayName, ...[...history].filter((name) => !names.has(name))],
+            };
+          };
+          const retained = owned
+            .filter(
+              (entry) =>
+                byKey.has(retentionKey(entry.url)) &&
+                live.some((connector) => connector.connectorId === entry.connectorId),
+            )
+            .map(rememberNames);
           const retainedKeys = new Set(retained.map((entry) => retentionKey(entry.url)));
           const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
 
@@ -1322,7 +1369,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           yield* encodeWithinBudget(
             candidateState(`${baseDirectory}-00000000`, pruneOwnership(others, liveIds), [
               ...retained,
-              ...toAdd.map((server) => ({ connectorId: LONGEST_CONNECTOR_ID, url: server.key })),
+              ...toAdd.map((server) =>
+                rememberNames({ connectorId: LONGEST_CONNECTOR_ID, url: server.key }),
+              ),
             ]),
           );
 
@@ -1376,7 +1425,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                   ),
                 );
               if (connectorId === undefined) continue;
-              added.push({ connectorId, url: server.key });
+              added.push(rememberNames({ connectorId, url: server.key }));
               if (!enabled) yield* connectors.update({ connectorId, enabled: false });
             }
             // Revoking retained connectors is safe before the commit; granting

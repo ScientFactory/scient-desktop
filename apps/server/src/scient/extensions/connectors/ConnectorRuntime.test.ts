@@ -2835,11 +2835,21 @@ describe("local connectors", () => {
         expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
         // The manifest renamed a retained server. Its original label stays on the connector.
         const [active] = yield* routing.active;
-        yield* routing.publish([{ ...active!, connectorByServer: new Map([["new", extra]]) }]);
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", extra],
+            ]),
+          },
+        ]);
         expect(yield* delivered("scient", "guard:new")).toEqual([]);
         // An older agent copy may still be using the retained connector's original name.
         expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
         expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
+        // A different name can normalize to the same connector slug.
+        expect(yield* delivered("scient", "guard:extra-tools")).toEqual([extra]);
         // If that name is reused, it belongs to the new server even when that one is disabled.
         yield* routing.publish([
           {
@@ -2854,7 +2864,15 @@ describe("local connectors", () => {
         // The person's own name for a connector says nothing about the package's servers.
         yield* harness.runtime.update({ connectorId: extra, displayName: "Unrelated" });
         expect(yield* delivered("scient", "guard:new")).toEqual([]);
-        yield* routing.publish([{ ...active!, connectorByServer: new Map([["new", extra]]) }]);
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", extra],
+            ]),
+          },
+        ]);
         expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
         expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
       }).pipe(Effect.provide(Layer.merge(AgentPluginRouting.layer, testLayer))),

@@ -1409,8 +1409,10 @@ a stdio `command` is one bare program or a contained `./` path; `env` must not s
 where names ignore case, other spellings are replaced); `cwd` is `./…`, `${PLUGIN_ROOT}…` or `${PLUGIN_DATA}…`; remote URLs
 are https (http only on loopback) without userinfo or fragment, and header names
 must not repeat case-insensitively. A skill that is not a valid Agent Skill, or
-carries a reserved `scient.skill.json`, is left out with a note. A skill that
-reuses a Scient or another plugin's skill id or name refuses the install.
+carries a reserved `scient.skill.json`, is left out with a note. A skill whose
+name is in use waits for that name to become available. The plugin page says
+who has the name. Updates and repairs preserve the original priority. Legacy
+bundles still reject new conflicts.
 
 ### Storage, PLUGIN_ROOT and PLUGIN_DATA
 
@@ -1456,9 +1458,11 @@ A hosted server's address counts as typed by the user, so `http` on this compute
 a private address work, with the address class pinned at install. Fixed headers are
 stored with the connector and sent with every request, except those that belong to the
 connection or that Scient or a sign-in sets. The spec calls them visible package data,
-so they are not kept as secrets. A server on this computer or with fixed headers starts
-connected without a sign-in; any other waits for one. Two servers with one address
-become one connector.
+so they are not kept as secrets. A hosted server starts connected. Scient checks in the
+background and offers sign-in if the server asks for it. Two servers with one
+address become one connector. If a server disappears from the installed
+`mcp.json`, the next startup withholds that connector and explains why on the
+plugin page.
 
 Each server is keyed by its normalized URL, or by `stdio:<name>:<sha256>` of its
 definition. An update keeps a connector whose key is unchanged, with its
@@ -1483,7 +1487,9 @@ hosted HTTPS connectors. Their records omit `format` and refer to
   `plugin:<plugin>:<server>`, Scient Agent `<plugin>[@<market>]:<server>`, Codex the
   server's own name with the plugin in `pluginId`. An explicit
   workspace disable overrides a machine server attributed to that plugin.
-  Missing inventory cannot prove a duplicate.
+  A retained hosted connector remembers its exact package server names so an
+  older native copy can match it after a rename. The current package takes
+  precedence when it reuses a name. Missing inventory cannot prove a duplicate.
 - The registry publishes verified enabled packages to `AgentPluginRouting`.
   Only packages with hooks and a compatible version are sent to Scient Agent.
   Its runtime info must list `hooks` in `agentPlugins.components` and
@@ -1529,9 +1535,12 @@ text generation keeps refusing to run while global hooks or MCP config exist
   unchanged before and after it is listed and after each of its files is read;
   each file is opened with `O_NOFOLLOW | O_NONBLOCK`, its descriptor must be the
   same singly linked regular inode that was listed, and it is read with a bounded
-  loop. Symbolic links, hard links, FIFOs and other special files are rejected;
-  `.git` and `.DS_Store` are skipped; the scan stops when the request is
-  cancelled. Earlier bundles keep their data-only limits (2,000 entries, 1,000
+  loop. For Agent Plugins, Scient copies the contents of symbolic links that resolve
+  inside the package. Links that leave the package, break or form a cycle are
+  omitted with a note. The manifest must resolve inside the package. Earlier
+  bundles reject all symbolic links. Both formats reject hard links, FIFOs
+  and other special files. The scan skips `.git` and `.DS_Store` and stops on
+  cancellation. Earlier bundles keep their data-only limits (2,000 entries, 1,000
   files, 16 levels, 5 MiB per file, 20 MiB in all).
 
   **Accepted residual window (concurrent writer).** Node has no `openat`, so

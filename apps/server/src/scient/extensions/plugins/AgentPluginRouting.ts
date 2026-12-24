@@ -10,7 +10,7 @@ export interface ActiveAgentPlugin {
   readonly pluginId: string;
   /** What the package says it is, to tell it from another plugin with its name. */
   readonly identity: AgentPluginIdentity;
-  /** The current manifest's server names, independent of each retained connector's label. */
+  /** Exact manifest names for each server, including previous names of retained servers. */
   readonly connectorByServer: ReadonlyMap<string, ConnectorId>;
   readonly root: string;
   readonly data: string;

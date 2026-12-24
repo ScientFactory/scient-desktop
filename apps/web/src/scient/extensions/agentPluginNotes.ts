@@ -70,6 +70,35 @@ export function agentPluginNoteText(gt: Gt, note: AgentPluginNote): string {
       }
       break;
     }
+    case "link-left-out": {
+      const path = note.path;
+      const reason =
+        note.reason === "outside"
+          ? gt`Scient skipped “${{ path }}” because it points outside the plugin folder.`
+          : note.reason === "broken"
+            ? gt`Scient skipped “${{ path }}” because the link is broken.`
+            : gt`Scient skipped “${{ path }}” because the link creates a loop.`;
+      if (note.more === 0) return reason;
+      return note.more === 1
+        ? gt`${{ reason }} Scient skipped one more link for the same reason.`
+        : gt`${{ reason }} Scient skipped ${{ count: note.more }} more links for the same reason.`;
+    }
+    case "skill-name-taken": {
+      const skill = note.skill;
+      if (note.holder === "scient")
+        return gt`The built-in skill “${{ skill }}” takes priority over this plugin’s skill.`;
+      if (note.holder === "personal")
+        return gt`You already added a skill named “${{ skill }}”. This plugin’s skill will become available when the name is free.`;
+      return gt`“${{ plugin: note.plugin ?? "" }}” already provides “${{ skill }}”. This plugin’s skill will become available when the name is free.`;
+    }
+    case "server-not-connected": {
+      const server = note.server;
+      if (note.reason === "not-in-file")
+        return gt`“${{ server }}” is off because it is missing from mcp.json. Reinstall the plugin to restore it.`;
+      if (note.reason === "no-connector")
+        return gt`“${{ server }}” has no connector. Reinstall the plugin to add it again.`;
+      return gt`“${{ server }}” uses the same address as “${{ connector: note.connector ?? "" }}”. Scient kept the existing connector.`;
+    }
     case "skill-left-out":
       return note.reason === "duplicate"
         ? gt`Skill “${{ skill: note.skill }}” repeats another skill's name; it is left out.`
@@ -78,6 +107,8 @@ export function agentPluginNoteText(gt: Gt, note: AgentPluginNote): string {
       return note.reason === "sse"
         ? gt`MCP server “${{ server: note.server }}” uses SSE, which Scient's connectors do not carry. An agent with its own copy of the plugin may support it.`
         : gt`MCP server “${{ server: note.server }}” has the same address as another server in this plugin; Scient adds one connector for both.`;
+    default:
+      note satisfies never;
   }
-  return "";
+  return gt`Scient skipped part of this plugin.`;
 }
