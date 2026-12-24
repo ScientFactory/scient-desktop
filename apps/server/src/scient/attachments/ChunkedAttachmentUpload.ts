@@ -1,8 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- streaming SHA-256 is a crypto boundary missing from Effect's API.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   SCIENT_CHUNKED_UPLOAD_CHUNK_BYTES,
   SCIENT_CHUNKED_UPLOAD_MAX_FILE_BYTES,
   SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX,
@@ -10,7 +10,7 @@ import {
   SCIENT_CHUNKED_UPLOAD_SHA256_PATTERN,
   scientChunkedUploadChunkCount,
   scientChunkedUploadChunkLength,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chunkedAttachmentUpload";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -25,7 +25,9 @@ import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import {
   type AttachmentUploadClaims,

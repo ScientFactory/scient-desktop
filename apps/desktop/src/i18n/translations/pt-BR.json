@@ -14,6 +14,7 @@
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
+  "7ac6c5e098aabe51": "O tempo de espera do wslpath pela resposta do WSL se esgotou.",
   "603418af376eb578": ["Versão ", ["version"], ". O Scient tenta novamente em segundo plano. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "ec187695c778947b": "O Scient vai usar o backend do Windows nesta inicialização e tentar o WSL de novo na próxima vez que o app iniciar.",

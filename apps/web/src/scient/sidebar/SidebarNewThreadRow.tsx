@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { MessageSquareDashedIcon, SquarePenIcon } from "lucide-react";
 import { useRef, useState, type MouseEvent as ReactMouseEvent } from "react";

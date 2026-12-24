@@ -1,4 +1,4 @@
-import { VoiceTranscriptCorrectionError } from "@t3tools/contracts";
+import { VoiceTranscriptCorrectionError } from "@t3tools/contracts/voice";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

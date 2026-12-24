@@ -1,4 +1,4 @@
-import type { ScientDocumentPageInput } from "@t3tools/contracts";
+import type { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
 
 const RUNNING_HEADER_MAX_LENGTH = 90;
 

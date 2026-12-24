@@ -1,6 +1,6 @@
 import { render as _fixtureRender, act } from "../../../test/render";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 

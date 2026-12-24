@@ -2,7 +2,11 @@
  * Why a delegated task failed, for `mcp.delegated_task.finished`: read from the child run the task
  * reported, never from the task's result text.
  */
-import type { OrchestrationV2Run, OrchestrationV2Subagent } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Effect from "effect/Effect";
 
@@ -27,11 +31,12 @@ const UNKNOWN: DelegatedTaskFailure = { failurePhase: "unknown" };
 /** The child run that holds the task's outcome, as the orchestrator chose it when finalizing. */
 function taskRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
   task: OrchestrationV2Subagent,
   forkedFromNodeId: string | undefined,
 ): OrchestrationV2Run | undefined {
   const owned = runs.filter((run) => run.delegatedTaskId === task.id);
-  if (owned.length > 0) return delegatedTaskResultRun(owned);
+  if (owned.length > 0) return delegatedTaskResultRun(owned, messages);
   // The task that created the child thread drives its first runs without a task id.
   if (task.id !== forkedFromNodeId) return undefined;
   return runs
@@ -46,12 +51,13 @@ export const delegatedTaskFailure = Effect.fn("DelegatedTaskFailure.summarize")(
   if (task.childThreadId === null) return UNKNOWN;
   const child = yield* orchestrator.getThreadRecords(
     task.childThreadId,
-    ["runs", "providerTurns", "turnItems"],
+    ["runs", "messages", "providerTurns", "turnItems"],
     { turnItemTypes: ["error"] },
   );
   const forkedFrom = child.thread.forkedFrom;
   const run = taskRun(
     child.runs,
+    child.messages,
     task,
     forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined,
   );

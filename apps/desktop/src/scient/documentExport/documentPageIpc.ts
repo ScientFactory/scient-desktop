@@ -1,7 +1,7 @@
 import {
   DesktopDocumentPageRenderInput,
   DesktopDocumentPageRenderOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

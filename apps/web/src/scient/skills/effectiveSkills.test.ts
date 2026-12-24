@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ScientSkillInventory } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ScientSkillInventory } from "@t3tools/contracts/scientSkills";
 import { describe, expect, it } from "@effect/vitest";
 
 import { mergeEffectiveProviderSkills } from "@t3tools/client-runtime/providerSkills";

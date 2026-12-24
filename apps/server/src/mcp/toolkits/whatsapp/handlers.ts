@@ -1,4 +1,4 @@
-import { type WhatsAppStatus, WhatsAppToolError } from "@t3tools/contracts";
+import { type WhatsAppStatus, WhatsAppToolError } from "@t3tools/contracts/scient/whatsapp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

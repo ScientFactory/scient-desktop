@@ -7,7 +7,7 @@ import {
   withPreviewAccounts,
   recordProfileUse,
 } from "../../../scient/accounts/agent/previewProfileAccess.ts";
-import type { AccountsError } from "@t3tools/contracts";
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
 import { previewProfileFallback } from "../../../scient/accounts/agent/previewProfileFallback.ts";
 import { persistentOpen } from "../../../scient/accounts/agent/persistentOpen.ts";
@@ -21,7 +21,7 @@ import {
 import type {
   PreviewAutomationControlInterruptedError,
   PreviewAutomationExecutionError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as Clock from "effect/Clock";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
@@ -35,18 +35,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-  // SCIENT-FORK
   PREVIEW_EVALUATE_INLINE_MAX_BYTES,
   PreviewAutomationRecordingTransferError,
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
-  OrchestratorMcpFailure,
-  type ToolActivityIcon,
-  type ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -55,8 +51,11 @@ import {
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 
 import {
   parseAttachmentUuid,
@@ -116,8 +115,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   interrupted?: PreviewAutomationControlInterruptedError | PreviewAutomationExecutionError,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  | import("@t3tools/contracts").PreviewAutomationError
-  | import("@t3tools/contracts").OrchestratorMcpFailure
+  | import("@t3tools/contracts/previewAutomation").PreviewAutomationError
+  | import("@t3tools/contracts/orchestratorMcp").OrchestratorMcpFailure
   // SCIENT-FORK:START — Scient Accounts: existing-tab operations can deny revoked profiles.
   | AccountsError
   | PreviewAccountCheckTimeoutError,
@@ -486,6 +485,9 @@ const handlers = {
       return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
         target,
         tabId: opened.tabId,
+        ...((input.open ?? input.show) === true
+          ? { [PreviewAutomationBroker.explicitReveal]: true }
+          : {}),
       });
     });
     return withPreviewAccounts(openThenTarget(input), (scope) =>

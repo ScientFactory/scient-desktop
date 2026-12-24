@@ -4,9 +4,9 @@ import {
   ConnectorId,
   isReservedConnectorServerName,
   ExtensionsError,
-  type ProjectId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpPluginKeyPolicy } from "@t3tools/provider-core/server/mcpSession";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";

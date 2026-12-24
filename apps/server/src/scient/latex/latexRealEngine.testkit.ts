@@ -11,7 +11,7 @@ import * as NodePath from "node:path";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";

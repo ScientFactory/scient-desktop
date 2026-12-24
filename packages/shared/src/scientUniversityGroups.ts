@@ -2,9 +2,8 @@ import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type BrowserProfileRecord,
-  type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { BrowserProfileRecord, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
   libraryLink,
   openAthensUniversity,

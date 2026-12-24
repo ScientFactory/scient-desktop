@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { useNavigate } from "@tanstack/react-router";
 
 import { buildThreadRouteParams } from "../../threadRoutes";

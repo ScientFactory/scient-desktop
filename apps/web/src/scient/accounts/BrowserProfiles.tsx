@@ -7,18 +7,20 @@ import { useEffect, useEffectEvent, useState, useSyncExternalStore, type ReactNo
 import {
   BROWSER_PROFILE_MAX_COUNT,
   BROWSER_PROFILE_NAME_MAX_LENGTH,
-  BrowserProfileRecordUpdateInput,
   DEFAULT_BROWSER_PROFILE_ID,
   BrowserProfileId,
-  GOOGLE_SITE,
   isBuiltInBrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
+import {
+  BrowserProfileRecordUpdateInput,
+  GOOGLE_SITE,
   verificationCheckboxEnabled,
   type AccountsSnapshot,
   type AccountSummary,
-  type EnvironmentId,
   type BrowserProfileRecord,
-  type BrowserImportSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserImportSource } from "@t3tools/contracts/browserImport";
 import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-labels";
 import { sitesNest } from "@t3tools/shared/scientSiteMatch";
 import * as Schema from "effect/Schema";

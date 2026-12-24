@@ -1,5 +1,7 @@
 import { expect, it } from "@effect/vitest";
-import { ConnectorId, ThreadId, VaultSecretRef } from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

@@ -2,8 +2,8 @@ import {
   ComputeExecutionId,
   ComputeSessionId,
   type ComputeRunHistoryInput,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 import { ChevronDown, Package, Search, X } from "lucide-react";

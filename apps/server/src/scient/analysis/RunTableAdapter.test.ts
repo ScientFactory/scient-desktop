@@ -4,7 +4,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { ExecutionRunId } from "@scientfactory/execution";
-import { isSqliteScript, COMPUTE_RUN_TABLE, computeRunnableTools } from "@t3tools/contracts";
+import {
+  isSqliteScript,
+  COMPUTE_RUN_TABLE,
+  computeRunnableTools,
+} from "@t3tools/contracts/scient/computeRunTable";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

@@ -34,20 +34,17 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   isProviderNativeSubagentThread,
-  // SCIENT-FORK: native child Stop is shared with server admission.
-  supportsNativeSubagentStop,
-  NodeId,
-  type EnvironmentId,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
-  type ScopedThreadRef,
-  type ServerProvider,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { supportsNativeSubagentStop } from "@t3tools/contracts/scient/nativeSubagentControl";
+import { NodeId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
-import { groupBy } from "effect/Array";
+
 import * as DateTime from "effect/DateTime";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
@@ -127,6 +124,7 @@ import {
   THREAD_DETAILS_PANEL_ROW_CONTENT_CLASS,
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
+import * as Arr from "effect/Array";
 
 const THREAD_LINEAGE_INITIAL_COUNT = 6;
 const THREAD_LINEAGE_PAGE_COUNT = 12;
@@ -724,7 +722,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     active = [],
     previous = [],
     sideChats = [],
-  } = groupBy(visibleRelationships, ({ threadId, edge }) => {
+  } = Arr.groupBy(visibleRelationships, ({ threadId, edge }) => {
     const isParent = isParentThreadRelationship(edge, props.threadId);
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
@@ -772,7 +770,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       remoteByChild.set(key, remote);
     }
   }
-  const { remoteActive = [], remotePrevious = [] } = groupBy(
+  const { remoteActive = [], remotePrevious = [] } = Arr.groupBy(
     [...remoteByChild.values()].map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );

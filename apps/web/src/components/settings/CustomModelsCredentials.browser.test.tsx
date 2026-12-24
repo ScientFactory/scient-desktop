@@ -2,14 +2,14 @@ import "../../index.css";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import {
   AccountId,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   defaultAccountControls,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { render } from "../../../test/render";
 import { EditableCustomModelsContent } from "./CustomModelsPanel";
 

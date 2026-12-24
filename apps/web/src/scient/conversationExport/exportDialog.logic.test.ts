@@ -1,4 +1,5 @@
-import { MessageId, ThreadId, type ScientConversationExportPreparation } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientConversationExportPreparation } from "@t3tools/contracts/scientConversationExport";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 

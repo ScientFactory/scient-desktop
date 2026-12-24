@@ -1,11 +1,6 @@
 /** SCIENT-OWNED: missing native telemetry must not materialize a transcript. */
-import {
-  ThreadId,
-  RunId,
-  ProviderThreadId,
-  TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { ThreadId, RunId, ProviderThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { attachmentTokenAllowance } from "@t3tools/provider-core/server/handoffBudget";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

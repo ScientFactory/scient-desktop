@@ -1,6 +1,6 @@
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { create } from "zustand";

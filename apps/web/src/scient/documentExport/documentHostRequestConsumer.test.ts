@@ -1,11 +1,12 @@
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScientDocumentHostRequest,
-  type ScientDocumentHostResponse,
-  type ScientDocumentHostStreamEvent,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientDocumentHostRequest,
+  ScientDocumentHostResponse,
+  ScientDocumentHostStreamEvent,
+} from "@t3tools/contracts/scientDocumentHost";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createScientDocumentHostRequestConsumerAtom,

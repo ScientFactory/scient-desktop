@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ExecutionProcessError } from "@scientfactory/execution";
-import type { ScientLatexArtworkRequest } from "@t3tools/contracts";
+import type { ScientLatexArtworkRequest } from "@t3tools/contracts/scientLatex";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";

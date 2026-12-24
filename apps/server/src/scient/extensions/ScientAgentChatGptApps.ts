@@ -4,11 +4,9 @@
  * `scient-agent apps --json`; Scient only reports them, and every Scient Agent conversation gets
  * their tools through `SCIENT_AGENT_CHATGPT_APPS`.
  */
-import {
-  supportsScientClaudePlugins,
-  type ProviderConnectionAccount,
-  type ServerProviderMcpServer,
-} from "@t3tools/contracts";
+import { supportsScientClaudePlugins } from "@t3tools/contracts/scient/extensions";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProviderMcpServer } from "@t3tools/contracts/server";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

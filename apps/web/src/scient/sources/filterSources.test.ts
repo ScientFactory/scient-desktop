@@ -1,4 +1,4 @@
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { describe, expect, it } from "vite-plus/test";
 
 import { filterScientSourceSearchIndex, indexScientSourceSummaries } from "./filterSources";

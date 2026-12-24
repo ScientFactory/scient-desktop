@@ -1,13 +1,15 @@
-import type { EnvironmentId, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { isHostPath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, type ComponentProps, type ReactNode } from "react";
 
 import { FileExplorerPane } from "~/components/files/FileExplorerPane";
 import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { type ThreadWorkspace, useThreadFilesMutationId } from "~/hooks/useWorkspaceRevision";
 import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
 import { shortcutLabelForCommand } from "~/keybindings";
 import type { OpenFileOptions, RightPanelSurface } from "~/rightPanelStore";
@@ -164,5 +166,21 @@ export function PanelFilesLayout(props: {
         ) : null}
       </div>
     </div>
+  );
+}
+
+export function ThreadPanelFilesLayout({
+  workspace,
+  filesHead,
+  ...props
+}: Omit<ComponentProps<typeof PanelFilesLayout>, "workspaceMutationId"> & {
+  readonly workspace: ThreadWorkspace;
+  readonly filesHead: string | null;
+}) {
+  return (
+    <PanelFilesLayout
+      {...props}
+      workspaceMutationId={useThreadFilesMutationId(workspace.detailRef, filesHead)}
+    />
   );
 }

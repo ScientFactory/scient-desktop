@@ -1,15 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  DEFAULT_UNIFIED_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ServerProvider,
-  type UnifiedSettings,
-} from "@t3tools/contracts";
-import { AsyncResult, type Atom } from "effect/reactivity";
+import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as Atom from "effect/reactivity/Atom";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -511,7 +507,6 @@ it("revokes just the selected project's Scient grants with the gateway off", asy
   } as const;
   state.settings = {
     ...DEFAULT_UNIFIED_SETTINGS,
-    mcpGatewayEnabled: false,
     codexMcpToolApprovals: [
       grant,
       { ...grant, projectId: ProjectId.make("checkout-b"), tool: "schedule_task" },

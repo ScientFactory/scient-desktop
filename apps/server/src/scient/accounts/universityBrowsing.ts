@@ -1,13 +1,13 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type PreviewAutomationStatus,
-  type AccountId,
-  type AccountFilledTab,
-  type AccountsSnapshot,
-  type AccountSummary,
-  type EnvironmentId,
-  type UniversityBrowseInput,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type {
+  AccountId,
+  AccountFilledTab,
+  AccountsSnapshot,
+  AccountSummary,
+  UniversityBrowseInput,
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isLocalLoopbackHost, isPrivateNetworkHost } from "@t3tools/shared/hostClassification";
 import {
   openAthensLink,
@@ -20,7 +20,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { reconnectUniversity, userRunInvocation } from "./checkAccounts.ts";
 import { signedOutHere } from "./signOuts.ts";

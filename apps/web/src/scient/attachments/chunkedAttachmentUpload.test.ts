@@ -1,6 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import { SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX } from "@t3tools/contracts";
+import { SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX } from "@t3tools/contracts/scient/chunkedAttachmentUpload";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { uploadFileInChunks } from "./chunkedAttachmentUpload";

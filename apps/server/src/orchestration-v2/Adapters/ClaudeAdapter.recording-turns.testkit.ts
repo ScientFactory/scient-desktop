@@ -6,11 +6,9 @@ import {
   type SDKAssistantMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import {
-  ProviderReplayEntry,
-  type ModelSelection,
-  type ProviderApprovalDecision,
-} from "@t3tools/contracts";
+import { ProviderReplayEntry } from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import {
   RecordingPromptQueue,

@@ -1,10 +1,10 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import {
-  AuthFilesystemWriteScope,
-  type EnvironmentId,
-  type ProjectWriteFileResult,
-  type ProjectFilePublicationAttention,
-} from "@t3tools/contracts";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectWriteFileResult,
+  ProjectFilePublicationAttention,
+} from "@t3tools/contracts/project";
 import { createRef, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";

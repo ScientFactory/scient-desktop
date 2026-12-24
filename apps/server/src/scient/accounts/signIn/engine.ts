@@ -2,14 +2,14 @@
 import { universityEntry } from "../universityNames.ts";
 import {
   AccountsError,
-  DEFAULT_BROWSER_PROFILE_ID,
   BACKUP_CODE_ID,
   SAVED_KEY_CODE_ID,
   type AccountHandoff,
   type AccountSummary,
-  type PreviewAutomationStatus,
-  type PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as NodeCrypto from "node:crypto";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";

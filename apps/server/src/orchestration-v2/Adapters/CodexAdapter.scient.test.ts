@@ -6,7 +6,7 @@ import {
   ProviderTurnId,
   ThreadId,
   MessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import { it, assert } from "@effect/vitest";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as DateTime from "effect/DateTime";
@@ -19,8 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
-import { ChildProcess } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -41,7 +41,8 @@ import {
   encodeUnknownJson,
 } from "./CodexAdapter.replay.testkit.ts";
 import { describe } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_CODEX_SETTINGS,
   CODEX_TEST_RUNTIME_POLICY,
@@ -53,24 +54,26 @@ import {
   interruptCommandItem,
 } from "./CodexAdapter.replay.testkit.ts";
 import { assistantMessages } from "./CodexAdapter.replay.testkit.ts";
-import { type OrchestrationV2ProviderTurn, NodeId, EnvironmentId } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import { NodeId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderAdapterForkThreadError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { type OrchestrationV2ProviderThread } from "@t3tools/contracts";
-import { RunId } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { buildScientRuntimeInstructions } from "../../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 // Scient's CodexAdapter cases: native guidance and compaction, Scient MCP namespace and fork
 // refusal, captured Stop, capacity, citations and media. Upstream's own cases live in
 // CodexAdapter.test.ts.
-import { ProviderCitationPresentation, type ModelSelection } from "@t3tools/contracts";
+import { ProviderCitationPresentation } from "@t3tools/contracts/providerCitationPresentation";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CodexSchema from "effect-codex-app-server/schema";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -2549,11 +2552,22 @@ describe("Codex restored CapacitySkills", () => {
               prompt: "€review do it",
               sentPrompt: "$review do it",
             }),
+            // An installed skill would need its own turn. Other mentions still use turn/steer.
+            {
+              type: "expect_outbound",
+              label: "skills/list",
+              frame: { id: 4, method: "skills/list", params: { cwds: ["/workspace"] } },
+            },
+            {
+              type: "emit_inbound",
+              label: "skills/list",
+              frame: { id: 4, result: { data: [{ cwd: "/workspace", errors: [], skills: [] }] } },
+            },
             {
               type: "expect_outbound",
               label: "turn/steer",
               frame: {
-                id: 4,
+                id: 5,
                 method: "turn/steer",
                 params: {
                   clientUserMessageId: "message-skill-sigil-steer",
@@ -2566,7 +2580,7 @@ describe("Codex restored CapacitySkills", () => {
             {
               type: "emit_inbound",
               label: "turn/steer",
-              frame: { id: 4, result: { turnId: nativeTurnId } },
+              frame: { id: 5, result: { turnId: nativeTurnId } },
             },
           ],
         });

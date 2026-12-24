@@ -6,9 +6,9 @@ import {
 } from "../../../test/render";
 import { type ReactElement, type ReactNode } from "react";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({ rename: vi.fn(), read: vi.fn(), resolve: vi.fn() }));

@@ -1,9 +1,9 @@
 import {
   isLiveSubagentShell,
-  type KeepAwakeWork,
   type OrchestrationV2ThreadShell,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { KeepAwakeWork } from "@t3tools/contracts/scientKeepAwake";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 type ThreadLineage = OrchestrationV2ThreadShell["lineage"];
 

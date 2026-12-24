@@ -1,10 +1,7 @@
-import {
-  AnalysisRunId,
-  ComputeExecutionId,
-  ComputeSessionId,
-  type OrchestrationV2TurnItem,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AnalysisRunId } from "@t3tools/contracts/scientAnalysis";
+import { ComputeExecutionId, ComputeSessionId } from "@t3tools/contracts/scient-compute";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import type { ReactNode } from "react";

@@ -1,4 +1,4 @@
-import type { KeybindingShortcut } from "@t3tools/contracts";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import type { ScientMarkdownCommand } from "./prosemirror/commands";
 import type { ShortcutPresentation } from "../keyboard/presentation";
 

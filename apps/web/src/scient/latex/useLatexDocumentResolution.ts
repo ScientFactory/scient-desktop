@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScientLatexResolveResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientLatexResolveResult } from "@t3tools/contracts/scientLatex";
 import { useEffect, useRef, useState } from "react";
 
 import { requestLatexResolution } from "./client";

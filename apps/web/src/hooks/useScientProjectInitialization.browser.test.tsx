@@ -2,7 +2,8 @@ import { render as _fixtureRender, type Screen, act } from "../../test/render";
 import { useLayoutEffect } from "react";
 
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ScientProjectInspection } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientProjectInspection } from "@t3tools/contracts/scientProject";
 import { expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({ inspect: vi.fn(), toast: vi.fn() }));
 vi.mock("../lib/scientProjectInitialization", () => ({

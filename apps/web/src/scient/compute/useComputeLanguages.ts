@@ -1,15 +1,12 @@
 import { useState } from "react";
-import type {
-  ComputeLanguageRuntimeInventory,
-  EnvironmentId,
-  ScientificComputingLanguageSettings,
-} from "@t3tools/contracts";
+import type { ComputeLanguageRuntimeInventory } from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientificComputingLanguageSettings } from "@t3tools/contracts/settings";
+import { ComputeLanguageDescriptor, ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
-  ComputeLanguageDescriptor,
-  ComputeLanguageId,
   resolveScientificComputingExecutable,
   resolveScientificComputingLanguageSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { useEnvironmentSettings } from "~/hooks/useSettings";

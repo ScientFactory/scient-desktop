@@ -5,10 +5,10 @@ import {
   ComputeLanguageId,
   ComputeSessionGeneration,
   ComputeSessionId,
-  EnvironmentId,
   type ComputeLanguageRuntimeInspection,
   type ComputeManagedRuntimeStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { type ReactNode } from "react";
 
 import * as Cause from "effect/Cause";

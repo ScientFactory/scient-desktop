@@ -3,8 +3,8 @@ import type {
   ConversationExportOptions,
   ScientConversationExportPreparation,
   ScientConversationExportRequest,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { msg } from "gt-react";
 

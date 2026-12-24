@@ -4,7 +4,7 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { createRef, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import {
   collectComposerCitations,

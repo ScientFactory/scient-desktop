@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mSource } from "gt-react";
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { isProviderUpdateCandidate } from "./ProviderUpdateLaunchNotification.logic";
 import {

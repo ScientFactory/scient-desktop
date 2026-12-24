@@ -2,27 +2,29 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import { ProviderDriverKind, ProviderSessionId } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type ChatAttachment,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
-  type UserInputAttachments,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

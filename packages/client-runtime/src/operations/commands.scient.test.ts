@@ -3,17 +3,18 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  ORCHESTRATION_V2_WS_METHODS,
   RunId,
   ThreadId,
-  WS_METHODS,
-  WsRpcGroup,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
   type OrchestrationV2ThreadProjection,
-  type ProjectMutation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import type { ProjectMutation } from "@t3tools/contracts/project";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

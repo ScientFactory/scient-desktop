@@ -1,4 +1,4 @@
-import type { ComputeOutput } from "@t3tools/contracts";
+import type { ComputeOutput } from "@t3tools/contracts/scient-compute";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mergeComputeOutputs } from "./computeResultPresentation";

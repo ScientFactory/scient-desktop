@@ -1,5 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentId, ProjectId, WhatsAppTalkStatus } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
 import { useGT } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 

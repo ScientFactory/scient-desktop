@@ -3,15 +3,13 @@
  * one event-log point. Release it before inspecting attachments/rendering; client timeline state is
  * not capture authority.
  */
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  type ChatAttachment,
   type ConversationSnapshotSelection,
   type ConversationSnapshotV1,
-  type ThreadId,
-  MessageId,
-  TurnId,
   ScientConversationExportError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import { type ThreadId, MessageId, TurnId } from "@t3tools/contracts/baseSchemas";
 import {
   SnapshotRangeError,
   buildConversationSnapshot,

@@ -201,8 +201,8 @@
       "purpose": "Keep provider-native project skills global-hidden while allowing exact contextual Scient project entries."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientSkills.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientSkills.ts",
       "purpose": "Export the fork-owned skill management contracts."
     },
     {

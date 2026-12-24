@@ -7,7 +7,7 @@ import {
   type ResultHandoffFinding,
   type ResultHandoffInputFile,
   type ResultHandoffVerifyInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 import * as Schema from "effect/Schema";
 
 import {

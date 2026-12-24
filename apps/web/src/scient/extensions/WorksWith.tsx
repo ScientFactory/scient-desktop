@@ -1,4 +1,7 @@
-import type { ConnectorProviderSupport, ExtensionAudience } from "@t3tools/contracts";
+import type {
+  ConnectorProviderSupport,
+  ExtensionAudience,
+} from "@t3tools/contracts/scient/extensions";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import { ProviderInstanceIcon } from "../../components/chat/ProviderInstanceIcon";

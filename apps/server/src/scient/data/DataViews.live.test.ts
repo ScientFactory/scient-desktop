@@ -4,7 +4,7 @@ import * as NodeZlib from "node:zlib";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import type { DataFileTableError, DataViewError } from "@t3tools/contracts";
+import type { DataFileTableError, DataViewError } from "@t3tools/contracts/scientData";
 
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

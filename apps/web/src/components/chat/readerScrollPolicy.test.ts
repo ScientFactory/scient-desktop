@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { canApplySendAnchor, readingIdentity, resolveReadingRow } from "./readerScrollPolicy";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 

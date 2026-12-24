@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ThreadId, MessageId, type FileCitation } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, MessageId } from "@t3tools/contracts/baseSchemas";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { serializeAssistantCitation } from "./assistantCitations.ts";
 import {
   collectComposerCitations,

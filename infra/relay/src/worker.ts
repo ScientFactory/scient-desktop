@@ -439,9 +439,9 @@ export const layer = Api.make(
           layerTunnelReleaseQueueSender,
         ),
       ),
-      // SCIENT-FORK:START clerk-legacy-instance
-      Layer.provideMerge(ScientIdentityProvider.layerClerk),
-      // SCIENT-FORK:END clerk-legacy-instance
+      Layer.provideMerge(
+        ScientIdentityProvider.layerClerk.pipe(Layer.provide(RelayRuntime.layerWebcrypto)),
+      ),
       Layer.provideMerge(layerDb),
       // SCIENT-FORK:START — with the configured default cap; unset keeps the contract default.
       Layer.provideMerge(

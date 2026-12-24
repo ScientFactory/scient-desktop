@@ -15,7 +15,7 @@ import {
   ClaudeSettings,
   DroidSettings,
   OmpSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { CursorSettings } from "@t3tools/provider-cursor/settings";
 import { PiSettings } from "@t3tools/provider-pi/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";

@@ -1,7 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef, ThreadRoom } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadRoom } from "@t3tools/contracts/scient/threadRoom";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
 
 import { appAtomRegistry } from "../../state/atom-registry";

@@ -4,10 +4,8 @@ import {
   OrchestrationV2SearchThreadInput,
   type OrchestrationV2SearchThreadResult,
   type OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
-  type MessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ThreadId, TurnItemId, type MessageId } from "@t3tools/contracts/baseSchemas";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,

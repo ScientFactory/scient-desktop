@@ -6,7 +6,7 @@ import {
   scientSourceTagKey,
   scientSourceTopicKey,
 } from "@scientfactory/scient-sources";
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import {
   ChevronRightIcon,
   FileTextIcon,

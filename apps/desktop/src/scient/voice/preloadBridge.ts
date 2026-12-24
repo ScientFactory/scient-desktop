@@ -1,4 +1,4 @@
-import type { DesktopVoiceBridge } from "@t3tools/contracts";
+import type { DesktopVoiceBridge } from "@t3tools/contracts/ipc";
 import type { IpcRenderer } from "electron";
 
 import * as IpcChannels from "../../ipc/channels.ts";

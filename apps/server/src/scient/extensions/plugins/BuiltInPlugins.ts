@@ -4,7 +4,7 @@
  * own settings and grants, so no parallel plugin switch exists. Tool names
  * mirror apps/server/src/mcp/toolkits/<family>/tools.ts.
  */
-import type { ExtensionComponent, ScientPluginSummary } from "@t3tools/contracts";
+import type { ExtensionComponent, ScientPluginSummary } from "@t3tools/contracts/scient/extensions";
 
 const tools = (capability: string, names: ReadonlyArray<string>): ExtensionComponent => ({
   type: "mcp-tools",

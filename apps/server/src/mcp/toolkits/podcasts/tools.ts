@@ -1,7 +1,8 @@
 import type { OperationCapability } from "@scientfactory/operations";
-import { PodcastNarrationError } from "@t3tools/contracts";
+import { PodcastNarrationError } from "@t3tools/contracts/scient/chatGptDictation";
 import * as Effect from "effect/Effect";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { accountSessionScope } from "../../../scient/accounts/agent/scope.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";

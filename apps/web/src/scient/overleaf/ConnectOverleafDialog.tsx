@@ -1,7 +1,8 @@
 // SCIENT-OWNED: the one Connect to Overleaf dialog, opened by every entry point. It links a
 // folder or brings a project in as a new folder, then runs and shows the first sync. "Add
 // project" opens it after making the Scient project, bringing the paper in as a subfolder.
-import type { EnvironmentId, ScientOverleafSyncResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientOverleafSyncResult } from "@t3tools/contracts/scientOverleaf";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon, FolderOpenIcon } from "lucide-react";
 import { useState } from "react";

@@ -1,5 +1,5 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useLayoutEffect, useState } from "react";
 

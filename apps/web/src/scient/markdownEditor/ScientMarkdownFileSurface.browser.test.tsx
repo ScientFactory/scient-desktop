@@ -3,7 +3,7 @@ import * as localApi from "~/localApi";
 
 import { render } from "../../../test/render";
 
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { reconcileMarkdown } from "@scientfactory/scient-markdown";
 import { StrictMode } from "react";
 

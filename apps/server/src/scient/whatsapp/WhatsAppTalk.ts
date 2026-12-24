@@ -2,7 +2,7 @@ import {
   WhatsAppError,
   type WhatsAppTalkCommand,
   type WhatsAppTalkStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/whatsapp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

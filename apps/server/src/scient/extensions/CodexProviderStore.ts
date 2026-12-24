@@ -2,13 +2,12 @@ import type {
   ExtensionPluginContents,
   ProviderStoreEntry,
   ProviderStoreApp,
-  ServerProviderMcpServer,
-  ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProviderMcpServer, ServerProviderPlugin } from "@t3tools/contracts/server";
 import { codexPicks } from "./StorePicks.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
-import { storeCategories } from "@t3tools/contracts";
+import { storeCategories } from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";

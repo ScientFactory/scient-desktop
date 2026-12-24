@@ -6,7 +6,7 @@ import {
   resolveInlineWorkspaceImage,
   inlineWorkspaceImageResource,
 } from "./inlineWorkspaceImage";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 describe("inline workspace image resolution", () => {
   it.each([

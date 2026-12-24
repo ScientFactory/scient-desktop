@@ -1,6 +1,6 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { BookOpen } from "lucide-react";
 import { useState } from "react";
 

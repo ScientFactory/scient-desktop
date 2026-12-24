@@ -1,4 +1,5 @@
-import { AccountId, type EnvironmentId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 /** What `/settings/accounts` opens: one account's editor, the API keys, or one site's passwords. */
 export interface AccountsLink {

@@ -10,7 +10,7 @@ import type {
   ScientLatexResolutionIncompleteReason,
   ScientLatexRootCandidate,
   ScientLatexRootEvidenceKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 
 import {
   latexFileName,

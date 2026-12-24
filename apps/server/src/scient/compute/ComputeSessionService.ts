@@ -81,8 +81,8 @@ import {
 import {
   COMPUTE_ADDED_LOCATION,
   COMPUTE_LANGUAGE_CATALOG,
-  type ComputeFoundTool,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/computeLanguages";
+import type { ComputeFoundTool } from "@t3tools/contracts/scient-compute";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   RESULTS_FOLDER_VARIABLE,

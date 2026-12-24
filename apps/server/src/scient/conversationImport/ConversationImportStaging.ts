@@ -7,23 +7,25 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { ATTACHMENT_UPLOAD_URL_TTL_MS } from "@t3tools/contracts/assets";
 import {
-  ATTACHMENT_UPLOAD_URL_TTL_MS,
   ConversationImportId,
-  ConversationSnapshotV1,
   SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES,
   SCIENT_CONVERSATION_IMPORT_UPLOAD_PATH,
   ScientConversationImportError,
   type ConversationImportRejection,
-  type EnvironmentSessionPrincipalShape,
   type ScientConversationImportCancelResult,
   type ScientConversationImportConfirmRequest,
   type ScientConversationImportCreateUploadRequest,
   type ScientConversationImportPreview,
   type ScientConversationImportResult,
   type ScientConversationImportUpload,
+} from "@t3tools/contracts/scientConversationImport";
+import {
+  ConversationSnapshotV1,
   type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import type { EnvironmentSessionPrincipalShape } from "@t3tools/contracts/environmentHttp";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

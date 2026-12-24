@@ -1911,6 +1911,13 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       kind: Schema.Literal("monitor"),
       githubRunUrl: Schema.optional(TrimmedNonEmptyString), // SCIENT-FORK: identify queued Actions wakes.
       pullRequest: Schema.optional(MonitorPullRequestStamp),
+      /** Only for an approval-only notice. Keep the bounded list so later scans can extend it while queued. */
+      approvalBatch: Schema.optional(
+        Schema.Struct({
+          total: PositiveInt,
+          lines: Schema.Array(Schema.String),
+        }),
+      ),
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),
@@ -4121,7 +4128,11 @@ export const OrchestrationV2Command = Schema.Union([
     /** Queue the next run in the same commit as the workspace change. */
     continuation: Schema.optional(
       Schema.Union([
-        Schema.Struct({ messageId: MessageId, text: Schema.String }),
+        Schema.Struct({
+          messageId: MessageId,
+          text: Schema.String,
+          resumeRunId: Schema.optionalKey(RunId),
+        }),
         Schema.Struct({ messageId: MessageId, resumeRunId: RunId }),
       ]),
     ),

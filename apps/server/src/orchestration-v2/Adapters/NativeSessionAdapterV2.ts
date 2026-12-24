@@ -11,14 +11,13 @@ import {
   nativeQuestionSettled,
 } from "../scient-provider/NativeQuestionPublication.ts";
 // SCIENT-FORK:END
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
-  type ThreadTokenUsageSnapshot,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderCapabilities,
@@ -29,14 +28,16 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ToolActivityIcon,
-  type ToolActivitySource,
-  type ToolActivitySurface,
   type ToolHostPermission,
   isDelegatedAppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ThreadTokenUsageSnapshot,
+  ToolActivityIcon,
+  ToolActivitySource,
+  ToolActivitySurface,
+} from "@t3tools/contracts/providerRuntime";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mergeSubagentPresentation } from "./SubagentPresentation.ts";
 import { MODEL_TOKEN_LIMIT_MESSAGE } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
@@ -296,6 +297,15 @@ export const nativeSessionFailure = (cause: unknown): NativeSessionOperationErro
         detail: cause instanceof Error ? cause.message : "The native provider operation failed.",
         cause,
       });
+
+/** A failed offer writes nothing to the native provider, so its session stays reusable. */
+export const offerNativePrompt = (input: ProviderAdapter.ProviderAdapterTurnInput) =>
+  (input.onPromptOffer ?? Effect.void).pipe(
+    Effect.mapError(
+      (cause) =>
+        new NativeSessionOperationError({ detail: cause.message, cause, breaksSession: false }),
+    ),
+  );
 
 export interface NativeSession {
   /** Join an observed process-loss receipt before owner release can cancel the active turn. */

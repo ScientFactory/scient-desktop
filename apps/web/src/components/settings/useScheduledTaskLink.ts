@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts";
+import type { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 
 /** Each changed deep-link target opens once, when its task becomes available. */
 export function useScheduledTaskLink(

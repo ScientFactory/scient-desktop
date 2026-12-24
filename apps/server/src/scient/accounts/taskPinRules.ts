@@ -1,10 +1,7 @@
 /** What a task pin allows, read wherever an account is used: the scheduler and Accounts alike. */
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountSummary,
-  type AccountTarget,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { AccountSummary, AccountTarget } from "@t3tools/contracts/scient/accounts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 
 import * as Option from "effect/Option";

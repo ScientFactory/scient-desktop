@@ -1,7 +1,8 @@
 import { render as renderScreen, act, fakeTimers } from "../../../test/render";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
 import type * as MarkdownCheckpointModule from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import { EnvironmentId, type ProjectReadFileResult } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -46,7 +47,7 @@ vi.mock("@effect/atom-react", async (importOriginal) => {
   return { ...actual, useAtomValue: () => AsyncResult.initial() };
 });
 vi.mock("~/components/files/projectFilesQueryState", async () => {
-  const { ProjectReadFileError } = await import("@t3tools/contracts");
+  const { ProjectReadFileError } = await import("@t3tools/contracts/project");
   const { useSyncExternalStore } = await import("react");
   const subscribe = (listener: () => void) => {
     diskChanges.listeners.add(listener);

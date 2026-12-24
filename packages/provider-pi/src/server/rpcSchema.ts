@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { ModelReasoningMetadata } from "@t3tools/contracts";
+import { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
 
 export const PiThinkingLevel = Schema.Literals([
   "off",

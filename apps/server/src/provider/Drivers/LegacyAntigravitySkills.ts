@@ -1,13 +1,14 @@
 /** Native skill inventory for the legacy `agy` Antigravity runtime. */
 import * as NodeOS from "node:os";
 
-import type { AntigravitySettings, ServerProviderSkill } from "@t3tools/contracts";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { ChildProcess } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
 
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 

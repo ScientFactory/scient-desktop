@@ -1,12 +1,7 @@
-import {
-  NodeId,
-  ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  type ServerProvider,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+import { NodeId, ProviderThreadId, ProviderTurnId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 

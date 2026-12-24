@@ -5,8 +5,8 @@ import {
   BACKUP_CODE_ID,
   SAVED_KEY_CODE_ID,
   type AccountHandoff,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "~/components/ui/button";
 import { InputGroupAddon } from "~/components/ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";

@@ -1,12 +1,13 @@
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER,
-  PreviewCaptureFailure,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
-import type { DesktopPreviewRecordingArtifact, ScopedThreadRef } from "@t3tools/contracts";
+  type DesktopPreviewRecordingArtifact,
+} from "@t3tools/contracts/ipc";
+import { PreviewCaptureFailure } from "@t3tools/contracts/previewCapture";
 import { useAtomValue } from "@effect/atom-react";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { previewBridge } from "~/components/preview/previewBridge";
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
@@ -340,6 +341,13 @@ const prepareTabMediaCapture = (tabId: string, frameRate: number) => {
       }
     },
   };
+  // SCIENT-FORK:START — panel close now imports this module even outside the browser.
+  // Only a prepared capture needs the callback that the desktop invokes.
+  Object.defineProperty(globalThis, DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER, {
+    configurable: true,
+    value: triggerTabMediaCapture,
+  });
+  // SCIENT-FORK:END
   pendingTabMediaCaptures.set(tabId, pending);
   return {
     capturePromise,
@@ -363,11 +371,6 @@ const triggerTabMediaCapture = (tabId: unknown): boolean => {
   pending.start();
   return true;
 };
-
-Object.defineProperty(globalThis, DESKTOP_PREVIEW_RECORDING_CAPTURE_TRIGGER, {
-  configurable: true,
-  value: triggerTabMediaCapture,
-});
 
 const captureTabMediaStreamWithTimeout = async (
   tabId: string,

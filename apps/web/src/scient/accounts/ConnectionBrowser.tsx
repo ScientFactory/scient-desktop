@@ -1,8 +1,5 @@
-import {
-  ACCOUNT_CONNECTION_THREAD,
-  type AccountId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { ACCOUNT_CONNECTION_THREAD, type AccountId } from "@t3tools/contracts/scient/accounts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { googleSignInPage } from "@t3tools/shared/scientGoogleSignIn";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import { useGT, useMessages } from "gt-react";

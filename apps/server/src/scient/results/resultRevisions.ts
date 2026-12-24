@@ -22,14 +22,12 @@ import type {
   ComputeResultRevision,
   ComputeResultScript,
   ComputeResultSummary,
-  NotebookRevisionSource,
   ComputeResultValue,
   ComputeResultsPublicationInput,
-} from "@t3tools/contracts";
-import {
-  ComputeResultRevision as ComputeResultRevisionSchema,
-  NotebookRevisionSource as NotebookRevisionSourceSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { NotebookRevisionSource } from "@t3tools/contracts/scientNotebook";
+import { ComputeResultRevision as ComputeResultRevisionSchema } from "@t3tools/contracts/scientComputeResults";
+import { NotebookRevisionSource as NotebookRevisionSourceSchema } from "@t3tools/contracts/scientNotebook";
 import {
   readResultValues,
   resultFreshnessIncomplete,

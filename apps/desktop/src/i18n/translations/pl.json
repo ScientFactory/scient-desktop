@@ -14,6 +14,7 @@
   "2a1bb6d6e945a5e9": "Skopiuj szczegóły",
   "36376190a4b2e0fa": "Zakończ",
   "8ac85f6f6b935f15": "Serwer nie zwrócił żadnych komunikatów.",
+  "7ac6c5e098aabe51": "Upłynął limit czasu oczekiwania programu wslpath na odpowiedź WSL.",
   "603418af376eb578": ["Wersja ", ["version"], ". Scient ponawia próbę w tle. Dzienniki: ", ["logDir"]],
   "4f12f349194f1c68": "Backend WSL nadal jest niedostępny",
   "ec187695c778947b": "Scient użyje backendu Windows przy tym uruchomieniu. Przy następnym starcie aplikacji ponowi próbę użycia WSL.",

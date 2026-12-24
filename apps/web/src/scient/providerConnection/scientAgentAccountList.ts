@@ -2,9 +2,9 @@ import type {
   ProviderConnectionAccount,
   ProviderConnectionOperation,
   ProviderConnectionSubmitAuthorizationCodeInput,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 export interface ScientAgentAccountSections {
   /**

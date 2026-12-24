@@ -1,14 +1,14 @@
 import {
   EnvironmentId,
-  type ExtensionDeliveryReceipt,
   IsoDateTime,
   NonNegativeInt,
-  ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
-  type ThreadMcpStatusSnapshot,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/baseSchemas";
+import type { ExtensionDeliveryReceipt } from "@t3tools/contracts/scient/extensions";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadMcpStatusSnapshot } from "@t3tools/contracts/threadMcpStatus";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 

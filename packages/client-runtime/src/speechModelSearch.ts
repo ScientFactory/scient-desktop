@@ -1,7 +1,7 @@
 // SCIENT-FORK:START — the voice catalog distinguishes Tagalog and Filipino.
-import { VOICE_LANGUAGE_NAMES, type VoiceTranscriptionLanguage } from "@t3tools/contracts";
+import { VOICE_LANGUAGE_NAMES, type VoiceTranscriptionLanguage } from "@t3tools/contracts/voice";
 // SCIENT-FORK:END
-import type { EnvironmentSpeechModel } from "@t3tools/contracts";
+import type { EnvironmentSpeechModel } from "@t3tools/contracts/speech";
 import { foldSearchText } from "@t3tools/shared/path";
 
 const languageNames = new Map<string, Intl.DisplayNames>();

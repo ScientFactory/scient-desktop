@@ -7,12 +7,12 @@
 import { antigravityPicks, prioritizeStorePicks } from "./StorePicks.ts";
 import type {
   ExtensionPluginContents,
-  ProviderInstallState,
   ProviderStoreEntry,
   ProviderStorePage,
   ProviderStoreSearchInput,
-  ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProviderPlugin } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -25,9 +25,9 @@ import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type {
   ProviderNativeInventory,
   ProviderPluginActions,

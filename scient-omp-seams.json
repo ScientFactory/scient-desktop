@@ -67,8 +67,8 @@
       "purpose": "Present a wrapped MCP result on ACP conversation and child tool cards."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "export * from \"./scient/nativeSubagentControl.ts\";",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scient/nativeSubagentControl.ts",
       "purpose": "Share native child Stop eligibility between server admission and clients."
     },
     {

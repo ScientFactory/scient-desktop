@@ -5,7 +5,8 @@ import {
   orchestrationProtocolCompatibilityError,
 } from "@t3tools/client-runtime/connection";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { Link } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { msg, T, useGT, useMessages, Var } from "gt-react";

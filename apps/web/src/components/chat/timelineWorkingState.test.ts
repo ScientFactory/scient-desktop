@@ -1,4 +1,5 @@
-import { MessageId, ProviderInstanceId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { describe, expect, it } from "vite-plus/test";
 import { hasServerAcknowledgedLocalDispatch, type LocalDispatchSnapshot } from "../ChatView.logic";

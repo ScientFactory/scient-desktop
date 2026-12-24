@@ -13,7 +13,7 @@ import {
   type SkillActivationScope,
   type SkillCatalog,
 } from "@scientfactory/scient-skills";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

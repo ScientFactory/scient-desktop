@@ -1,12 +1,16 @@
 import {
   ProviderRegistryInstallation,
-  type ProviderInstanceId,
-  type ProviderInstanceEnvironment,
   type ProviderManagedRuntimeAction,
   type ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
+import type {
+  ProviderInstanceId,
+  ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
+import {
   type ServerSettings as SettingsSnapshot,
   resolveProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";

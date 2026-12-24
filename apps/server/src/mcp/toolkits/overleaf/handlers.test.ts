@@ -4,13 +4,9 @@ import { OverleafFilesystemError } from "../../../scient/overleaf/overleafHostPa
  * what an editor that could not save says, errors as fixed categories, and the token
  * flow through a secretRef. The real service runs in handlers.git.test.ts.
  */
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  SecretRef,
-  SecretRequestError,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, SecretRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

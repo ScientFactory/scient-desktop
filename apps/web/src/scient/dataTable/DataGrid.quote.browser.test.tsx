@@ -1,14 +1,8 @@
 import "../../index.css";
 
-import {
-  EnvironmentId,
-  ThreadId,
-  type ComposerCitation,
-  type DataTableColumn,
-  type DataTablePage,
-  type DataTableQuery,
-  type OfficeRowsCitation,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ComposerCitation, OfficeRowsCitation } from "@t3tools/contracts/fileCitations";
+import type { DataTableColumn, DataTablePage, DataTableQuery } from "@t3tools/contracts/scientData";
 import { useState, type ReactNode, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

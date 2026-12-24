@@ -1,4 +1,4 @@
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
 import { describe, expect, it } from "vite-plus/test";
 import {

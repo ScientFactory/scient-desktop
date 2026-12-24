@@ -1,11 +1,8 @@
 import { msg } from "gt-react";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderRuntimeSummary,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderRuntimeSummary } from "@t3tools/contracts/providerLifecycle";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { useEffect, useLayoutEffect, useState } from "react";
 

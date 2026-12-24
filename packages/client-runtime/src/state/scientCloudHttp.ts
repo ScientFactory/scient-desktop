@@ -4,7 +4,7 @@ import type {
   ScientCloudEnrollmentProofRequest,
   ScientCloudShareBuildRequest,
   ScientCloudTakeOverRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientCloud";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

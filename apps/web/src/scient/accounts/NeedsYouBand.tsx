@@ -6,9 +6,8 @@ import {
   type AccountNeedsYou,
   type AccountSummary,
   type AccountsSnapshot,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";

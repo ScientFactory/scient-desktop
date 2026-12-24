@@ -26,7 +26,7 @@ import {
   type ScientAnnotationMutationResult,
   type ScientPdfAnnotation as ScientPdfAnnotationType,
   type ScientUnplacedAnnotation as ScientUnplacedAnnotationType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 import * as Schema from "effect/Schema";
 
 const MAX_ANNOTATIONS_PER_PDF = 5_000;

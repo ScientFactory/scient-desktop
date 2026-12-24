@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- This CDP boundary owns and clears its evaluation deadline.
-import { SessionCookie, type PreviewAutomationStatus } from "@t3tools/contracts";
+import { SessionCookie } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import * as Schema from "effect/Schema";
 import { inSignOutTarget } from "@t3tools/shared/scientSiteMatch";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";

@@ -1,10 +1,11 @@
 /** SCIENT-OWNED. Settings > Storage already offers to reclaim freed database space, but few
  * people look there. This reminds once per environment, until dismissed, when a database
  * holds at least the recommended amount of freed space, and leads to that existing control. */
-import { databaseReclaimMinutes, type EnvironmentId } from "@t3tools/contracts";
+import { databaseReclaimMinutes } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, plural, part } from "gt-react";
 
 import { toastManager } from "../../components/ui/toast";

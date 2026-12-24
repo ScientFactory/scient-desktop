@@ -8,9 +8,8 @@ import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
 } from "@t3tools/client-runtime/state/shared-settings";
-import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useMemo } from "react";
 
@@ -166,7 +165,6 @@ export function useSettingsEnvironmentMenu(): {
   } | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
-  readonly hasToolsSettings: boolean;
 } {
   const m = useMessages();
   const {
@@ -224,15 +222,6 @@ export function useSettingsEnvironmentMenu(): {
 
   return {
     noServerTargets: selectedTargets.length === 0,
-    // As on web, Tools shows once an environment has MCP servers or the Labs gateway on.
-    // SCIENT-FORK:START — the MCP gateway stays off (UPSTREAM.md Decision A); as on web, Tools stays
-    // out of the list and search until a server turns the gateway on. The page still opens directly.
-    hasToolsSettings: selectedTargets.some(
-      (target) =>
-        target.serverConfig.settings.mcpGatewayEnabled &&
-        hasToolsSettings(target.serverConfig.settings),
-    ),
-    // SCIENT-FORK:END
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),

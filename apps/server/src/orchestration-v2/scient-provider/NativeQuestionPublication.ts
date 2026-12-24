@@ -1,8 +1,8 @@
 import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2TurnItem,
-  RuntimeRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 

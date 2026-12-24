@@ -1,7 +1,7 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 
 import {
   computeCell,

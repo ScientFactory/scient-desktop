@@ -1,9 +1,6 @@
-import {
-  type McpServerTransport,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { McpServerTransport } from "@t3tools/contracts/agentTools";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 import {

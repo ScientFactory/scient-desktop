@@ -1,10 +1,6 @@
-import {
-  EnvironmentFilePath,
-  EnvironmentId,
-  ThreadId,
-  type AssetCreateUrlResult,
-  type AssetResource,
-} from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssetCreateUrlResult, AssetResource } from "@t3tools/contracts/assets";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { OpenPreviewMutation } from "../browser/openFileInPreview";
 import { getBrowserDefaults, type BrowserDefaults } from "../browser/browserDefaults";
@@ -16,7 +12,7 @@ import {
   readHtmlPdfRelation,
   useHtmlPdfSourceStore,
 } from "../scient/documentExport/htmlPdfSourceStore";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
@@ -120,7 +116,7 @@ vi.mock(import("../state/server"), async (original) => {
 // A standard client session, so environment-owned file links can open.
 vi.mock(import("../state/session"), async (original) => {
   const actual = await original();
-  const { AuthStandardClientScopes } = await import("@t3tools/contracts");
+  const { AuthStandardClientScopes } = await import("@t3tools/contracts/auth");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
@@ -159,6 +155,8 @@ function setMathRenderingEnabled(mathRenderingEnabled: boolean) {
 }
 
 import ChatMarkdown from "./ChatMarkdown";
+import { MarkdownFindContext } from "./chat/markdownFindContext";
+import { collectThreadFindRanges, useThreadFindHighlights } from "./chat/threadFindHighlights";
 
 function setup() {
   setMathRenderingEnabled(false);
@@ -189,6 +187,46 @@ function setup() {
       Promise.resolve(AsyncResult.success({ _tag: "literal", path: target.input.path })),
     );
 }
+
+function FindFormula({ container }: { container: HTMLElement }) {
+  useThreadFindHighlights({
+    container,
+    query: "alpha",
+    activeRowId: "reply",
+    activeOccurrence: 1,
+    navigationId: 1,
+    onActiveRange: () => {},
+  });
+  return null;
+}
+
+it("tints each matched formula once and shows the selected formula's source", async () => {
+  setup();
+  const markdown = "The angle $\\alpha$ is repeated.\n\n$$\n\\alpha + x\n$$";
+  const reply = (searching: boolean) => (
+    <div data-thread-find-highlights="" data-timeline-row-id="reply">
+      <div data-thread-find-text="">
+        <MarkdownFindContext value={searching}>
+          <ChatMarkdown cwd={undefined} text={markdown} />
+        </MarkdownFindContext>
+      </div>
+    </div>
+  );
+  await using screen = await render(reply(true));
+  await vi.waitFor(() =>
+    expect(screen.container.querySelectorAll("span[data-markdown-math]")).toHaveLength(2),
+  );
+  expect(collectThreadFindRanges(screen.container, "alpha")).toHaveLength(2);
+  await using highlights = await render(<FindFormula container={screen.container} />);
+  const [inline, display] = screen.container.querySelectorAll<HTMLElement>("[data-markdown-math]");
+  await vi.waitFor(() => expect(display?.dataset.threadFindMatch).toBe("active"));
+  expect(inline?.dataset.threadFindMatch).toBe("match");
+  expect(getComputedStyle(display!, "::after").content).toContain("alpha");
+  expect(getComputedStyle(inline!, "::after").content).toBe("none");
+  await highlights.unmount();
+  await screen.rerender(reply(false));
+  expect(screen.container.querySelector("[data-thread-find-math]")).toBeNull();
+});
 
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
   return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);

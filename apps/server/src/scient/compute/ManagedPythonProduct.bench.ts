@@ -8,11 +8,11 @@ import {
   ComputeLanguageId,
   ComputeSessionId,
   ComputeToolkitId,
-  DEFAULT_SERVER_SETTINGS,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeManagedRuntimeStatus,
   type ComputeOperationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect } from "@effect/vitest";
 import { describe, it } from "vite-plus/test";

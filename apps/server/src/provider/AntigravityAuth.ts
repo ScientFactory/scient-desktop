@@ -1,13 +1,10 @@
+import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderSetupError,
-  type ProviderAuthState,
-  type ProviderInstanceId,
-  // SCIENT-FORK:START — sign-in failure reasons.
   markProviderConnectionFailure,
   providerConnectionFailureReason,
   type ProviderConnectionFailureReason,
-  // SCIENT-FORK:END
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";

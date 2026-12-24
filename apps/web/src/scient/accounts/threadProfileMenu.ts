@@ -1,10 +1,7 @@
-import {
-  BrowserProfileId,
-  type BrowserProfile,
-  type ContextMenuItem,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { BrowserProfileId, type BrowserProfile } from "@t3tools/contracts/browserProfile";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { getMessages, msg } from "gt-react";
 

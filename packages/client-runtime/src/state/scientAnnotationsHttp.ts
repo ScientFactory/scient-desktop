@@ -3,7 +3,7 @@ import type {
   ScientAnnotationMutationRequest,
   ScientAnnotationsDocumentRequest,
   ScientAnnotationsSourceRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 
 import type { PreparedConnection } from "../connection/model.ts";
 import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";

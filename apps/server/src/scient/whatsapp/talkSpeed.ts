@@ -1,8 +1,5 @@
-import type {
-  ProviderOptionDescriptor,
-  ProviderOptionSelection,
-  WhatsAppReplySpeed,
-} from "@t3tools/contracts";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { WhatsAppReplySpeed } from "@t3tools/contracts/scient/whatsapp";
 
 export function fastOption(
   descriptors: readonly ProviderOptionDescriptor[] = [],

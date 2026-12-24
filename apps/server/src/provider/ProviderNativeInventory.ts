@@ -3,12 +3,12 @@
  * provider snapshot contract. Providers own this inventory; Scient reports it.
  * See docs/internals/scient-extensions.md.
  */
-import {
-  isReservedConnectorServerName,
-  type ServerProviderMcpServer,
-  type ServerProviderMcpServerStatus,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+import { isReservedConnectorServerName } from "@t3tools/contracts/scient/extensions";
+import type {
+  ServerProviderMcpServer,
+  ServerProviderMcpServerStatus,
+  ServerProviderPlugin,
+} from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 
 import type { ProviderNativeInventory } from "./ScientProviderInstanceSeams.ts";

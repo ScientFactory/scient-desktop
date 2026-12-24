@@ -1,4 +1,7 @@
-import { DEFAULT_UNIFIED_SETTINGS, type BackgroundActivitySettings } from "@t3tools/contracts";
+import {
+  DEFAULT_UNIFIED_SETTINGS,
+  type BackgroundActivitySettings,
+} from "@t3tools/contracts/settings";
 import {
   normalizeBackgroundActivitySettings,
   resolveServerBackgroundActivitySettings,

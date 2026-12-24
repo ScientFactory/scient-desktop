@@ -1,10 +1,8 @@
 import { LogicalDocumentKey } from "@scientfactory/document-artifacts";
-import {
-  EnvironmentFilePath,
-  EnvironmentId,
-  type AssetResource,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Schema from "effect/Schema";
 

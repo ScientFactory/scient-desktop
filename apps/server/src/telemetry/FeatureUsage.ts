@@ -1,4 +1,5 @@
-import { type OrchestrationV2Command, WS_METHODS } from "@t3tools/contracts";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 // SCIENT-FORK:START — Scient's own features
 import { scientFeatureUsage } from "./ScientFeatureUsage.ts";
 // SCIENT-FORK:END

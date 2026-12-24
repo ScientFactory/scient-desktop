@@ -1,4 +1,4 @@
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 

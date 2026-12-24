@@ -3,16 +3,14 @@ import { expect, it } from "@effect/vitest";
 import {
   AccountId,
   type AccountSummary,
-  BrowserProfileId,
   defaultBrowserProfileRecord,
-  EnvironmentId,
-  type PreviewAutomationStatus,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { chromium, type CDPSession, type Page } from "playwright-core";
 import { vi } from "vite-plus/test";
 import * as Preview from "../../mcp/PreviewAutomationBroker.ts";

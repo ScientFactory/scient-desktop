@@ -1,9 +1,7 @@
-import {
-  DEFAULT_MODEL,
-  defaultInstanceIdForDriver,
-  type ModelSelection,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { defaultInstanceIdForDriver } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 
 import type { EnvironmentThreadShell } from "./models.ts";

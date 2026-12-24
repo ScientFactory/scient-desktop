@@ -1,4 +1,7 @@
-import type { ScientOverleafDiffFile, ScientOverleafDiffResult } from "@t3tools/contracts";
+import type {
+  ScientOverleafDiffFile,
+  ScientOverleafDiffResult,
+} from "@t3tools/contracts/scientOverleaf";
 import * as Effect from "effect/Effect";
 
 import { OVERLEAF_LIMITS } from "./OverleafInventory.ts";

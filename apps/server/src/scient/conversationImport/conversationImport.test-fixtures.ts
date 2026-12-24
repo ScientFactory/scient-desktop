@@ -7,15 +7,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import {
-  AuthOrchestrationOperateScope,
-  AuthSessionId,
-  ConversationSnapshotV1,
-  ProjectId,
-  ProviderInstanceId,
-  type ConversationImportDestination,
-  type EnvironmentSessionPrincipalShape,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ConversationImportDestination } from "@t3tools/contracts/scientConversationImport";
+import type { EnvironmentSessionPrincipalShape } from "@t3tools/contracts/environmentHttp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

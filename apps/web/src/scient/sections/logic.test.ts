@@ -1,4 +1,5 @@
-import { ThreadSectionId, type ThreadSection } from "@t3tools/contracts";
+import { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadSection } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vitest";
 
 import {

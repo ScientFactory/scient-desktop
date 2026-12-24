@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 import { EnvironmentId, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
@@ -616,7 +616,7 @@ export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
 // SCIENT-FORK:START — Long page scripts keep running past the wait, and their result stays claimable.
 /** The longest a page script may be waited for in one call. */
-export const PREVIEW_EVALUATE_MAX_TIMEOUT_MS = 600_000;
+const PREVIEW_EVALUATE_MAX_TIMEOUT_MS = 600_000;
 /** Results larger than this are written to a file and the path returned instead. */
 export const PREVIEW_EVALUATE_INLINE_MAX_BYTES = 64_000;
 

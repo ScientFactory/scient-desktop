@@ -3,7 +3,7 @@ import type {
   DesktopBridge,
   DesktopUpdateActionResult,
   DesktopUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import {
   SCIENT_DESKTOP_RELEASE_REPOSITORY,
   SCIENT_DESKTOP_BETA_RELEASE_REPOSITORY,

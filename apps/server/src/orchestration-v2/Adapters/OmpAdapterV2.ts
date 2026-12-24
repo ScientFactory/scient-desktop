@@ -4,12 +4,12 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
-  type ThreadTokenUsageSnapshot,
-  type ModelSelection,
-  type OmpSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OmpSettings } from "@t3tools/contracts/settings";
 // SCIENT-FORK: /goal drives Scient Agent's goal command.
-import { parseGoalCommand } from "@t3tools/contracts";
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
@@ -33,7 +33,7 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   OMP_KNOWN_EVENT_TYPES,
   OMP_RPC_PROTOCOL_V2,
@@ -157,6 +157,7 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
   nativeSessionFailure,
+  offerNativePrompt,
   NativeSessionOperationError,
   type NativeSession,
   type NativeSessionUpdate,
@@ -1289,6 +1290,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   )
                 : Effect.void;
             case "turn-outcome": {
+              // The sender reports a refused offer or command. A second terminal can end the next turn.
+              if (update.source === "command") return Effect.void;
               const broken = update.source === "process" || update.source === "unconfirmed";
               // SCIENT-FORK: every sign-in failure the agent names offers Reconnect for that account.
               const signedOutAccount = ompSignInFailed(
@@ -2366,6 +2369,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 return;
               // SCIENT-FORK:END
               if (prompt === undefined) return;
+              yield* offerNativePrompt(turnInput).pipe(
+                Effect.tapError(() =>
+                  restore.pipe(Effect.ensuring(runtime.commandFailed(nativeTurnId))),
+                ),
+              );
               yield* onUpdate({ type: "offered", nativeTurnId });
               yield* client.prompt({ ...prompt, streamingBehavior: "steer" }).pipe(
                 // send() only writes/schedules the command. The correlated native

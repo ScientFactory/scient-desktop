@@ -6,7 +6,7 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 
 import type { ConnectorRecord } from "./connectors/ConnectorStateStore.ts";
 

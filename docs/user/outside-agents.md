@@ -177,6 +177,14 @@ scient thread configure "$id" --provider codex --model gpt-5.5
 scient thread list
 ```
 
+Use `scient thread show "$id" --json` to see who sent each message
+(`createdBy`), where it came from (`creationSource`) and the sending
+thread, if any (`senderThreadId`).
+
+When you finish, `scient thread settle "$id"` takes the thread off the
+active list. Send another message or run `scient thread unsettle "$id"`
+to bring it back.
+
 `.` means the project that contains the current folder, or a git worktree of
 its repository; a project id also works. A new thread uses the project's
 default model and permission mode, and runs in the project folder unless you

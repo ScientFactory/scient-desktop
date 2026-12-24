@@ -2,11 +2,8 @@
 // RightPanelTabs.test.tsx (upstream) and RightPanelTabs.scient.test.tsx.
 import type { ComponentProps } from "react";
 import { userEvent } from "vite-plus/test/browser";
-import type {
-  ContextMenuItem,
-  DesktopPreviewFavicon,
-  PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+import type { ContextMenuItem, DesktopPreviewFavicon } from "@t3tools/contracts/ipc";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 

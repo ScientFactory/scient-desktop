@@ -1,8 +1,8 @@
 import type {
   ProviderRuntimeOperation,
   ProviderStatusCheckFailure,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { analyticsSignInRef } from "./AnalyticsRunRef.ts";
 

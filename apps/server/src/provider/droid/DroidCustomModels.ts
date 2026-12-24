@@ -1,15 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The pure custom-model ID fingerprint retains its persisted identity.
 import * as NodeCrypto from "node:crypto";
-import { customModelImageInput, droidAdaptiveClaudeLevels } from "@t3tools/contracts";
+import { customModelImageInput, droidAdaptiveClaudeLevels } from "@t3tools/contracts/customModels";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { preferredReasoningLevel } from "@t3tools/shared/model";
 import type {
   CustomModel,
   CustomModelConnection,
   CustomModelProtocol,
-  ProviderInstanceId,
-  ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";

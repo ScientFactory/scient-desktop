@@ -1,7 +1,7 @@
 import { page } from "vitest/browser";
 
 import { render as _fixtureRender, type Screen } from "../../../test/render";
-import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateActionResult, DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 

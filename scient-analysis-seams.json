@@ -329,8 +329,8 @@
       "purpose": "Add producer-neutral analysis artifact and compute output resource kinds."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientCompute.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientCompute.ts",
       "purpose": "Export additive Scient analysis and compute contracts from the inherited contract package."
     },
     {

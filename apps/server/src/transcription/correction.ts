@@ -1,4 +1,4 @@
-import { TranscriptionWords, type TranscriptionWord } from "@t3tools/contracts";
+import { TranscriptionWords, type TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Schema from "effect/Schema";
 import { safeEdit } from "./editRules.ts";

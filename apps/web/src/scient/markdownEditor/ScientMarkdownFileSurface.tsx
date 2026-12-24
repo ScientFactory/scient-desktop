@@ -1,6 +1,7 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import type { FileCitation } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import type { MarkdownCiteHandler } from "./markdownCitation";
 import { isHostPath } from "@t3tools/shared/path";
 import { useState } from "react";

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const NEVER_KEY = "scient.accounts.never-save.v1";
 const UPLOADED_KEY = "scient.accounts.never-save.uploaded.v1";

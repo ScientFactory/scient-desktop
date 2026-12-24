@@ -1,19 +1,17 @@
 import { it } from "@effect/vitest";
+import { AccountId, AccountsError, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AccountId,
-  AccountsError,
-  EnvironmentId,
   PreviewAutomationExecutionError,
   PreviewAutomationNoAvailableHostError,
-  type AccountSummary,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
 import { BackgroundPolicy } from "../../background/BackgroundPolicy.ts";

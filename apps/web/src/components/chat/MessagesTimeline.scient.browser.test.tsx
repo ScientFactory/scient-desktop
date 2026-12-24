@@ -1,6 +1,7 @@
 // Scient timeline behavior in the real browser: fork, direction, sanitizing, Mermaid copy
 // and local tool icons. Upstream's own cases stay in MessagesTimeline.browser.test.tsx.
-import { ComposerContextId, EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { ContentDirectionScope } from "../../scient/bidi/ContentDirectionScope";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,

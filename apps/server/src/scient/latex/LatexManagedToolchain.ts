@@ -6,11 +6,11 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import type { ScientLatexManagedInstallState } from "@t3tools/contracts";
+import type { ScientLatexManagedInstallState } from "@t3tools/contracts/scientLatex";
 import {
   ScientLatexManagedInstallFailureReason,
   ScientLatexManagedInstallFailureStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

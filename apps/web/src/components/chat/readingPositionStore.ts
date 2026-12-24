@@ -1,4 +1,4 @@
-import { RunAttemptId, RunId } from "@t3tools/contracts";
+import { RunAttemptId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 
 /**
@@ -18,7 +18,11 @@ function readDisclosures(
       ? input.filter((id): id is string => typeof id === "string").slice(0, 1000)
       : [];
   return {
-    runs: new Set(strings(value.runs).map((id) => RunId.make(id))),
+    runs: {
+      expandedRunIds: new Set(strings(value.runs).map((id) => RunId.make(id))),
+      autoExpandedRunId:
+        typeof value.autoExpandedRunId === "string" ? RunId.make(value.autoExpandedRunId) : null,
+    },
     workGroups: new Set(strings(value.workGroups)),
     attempts: new Set(strings(value.attempts).map((id) => RunAttemptId.make(id))),
     workGroupState: {
@@ -115,7 +119,8 @@ export function flushTimelinePositions() {
             ...(disclosures
               ? {
                   disclosures: {
-                    runs: [...disclosures.runs],
+                    runs: [...disclosures.runs.expandedRunIds],
+                    autoExpandedRunId: disclosures.runs.autoExpandedRunId,
                     workGroups: [...disclosures.workGroups],
                     attempts: [...disclosures.attempts],
                     expandedEntries: [...disclosures.workGroupState.expandedEntries],

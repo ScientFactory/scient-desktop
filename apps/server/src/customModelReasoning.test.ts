@@ -2,11 +2,11 @@ import { describe, vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderInstanceId,
   type CustomModelConnection,
   validateCustomModelConnection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
 import type { ResolvedModelConnection } from "./customModels.ts";
 import { makeCustomModelReasoning } from "./customModelReasoning.ts";
 import { makeModelReasoningResolver } from "./modelReasoning.ts";

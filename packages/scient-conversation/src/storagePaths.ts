@@ -4,7 +4,7 @@
  * its data. Redaction runs on the structured snapshot, before any Markdown
  * escaping can change how a path is spelled.
  */
-import type { ConversationSnapshotV1 } from "@t3tools/contracts";
+import type { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
 
 export const STORAGE_PATH_PLACEHOLDER = "«scient-data»";
 export const SCIENT_ASSET_URL_PLACEHOLDER = "«scient-protected-asset»";

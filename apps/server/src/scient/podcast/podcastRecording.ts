@@ -1,9 +1,8 @@
 import {
   DesktopPodcastNarrator,
   PhononPodcastVoice,
-  type DesktopPodcastRecording,
-  type PodcastNarrationEngine,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { DesktopPodcastRecording, PodcastNarrationEngine } from "@t3tools/contracts/project";
 import { DESKTOP_PODCAST_VOICES } from "@t3tools/shared/desktopPodcastVoices";
 import { PODCAST_VOICES } from "@t3tools/shared/podcastDocument";
 import type { PodcastRecording } from "@t3tools/shared/podcastRecording";

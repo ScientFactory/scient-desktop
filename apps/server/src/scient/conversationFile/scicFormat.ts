@@ -8,18 +8,20 @@ import {
   ConversationExternalId,
   ConversationImportFormatVersion,
   ConversationImportResourceId,
+  SCIC_FORMAT,
+} from "@t3tools/contracts/scientConversationImport";
+import {
   DocumentWarning,
-  IsoDateTime,
-  NonNegativeInt,
+  SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES,
+  Sha256Digest,
+  type ConversationAttachmentKind,
+} from "@t3tools/contracts/scientConversationExport";
+import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-  SCIC_FORMAT,
-  SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES,
-  Sha256Digest,
-  TrimmedNonEmptyString,
-  type ConversationAttachmentKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 import { truncateUtf8 } from "@scientfactory/conversation";
 import * as Schema from "effect/Schema";
 

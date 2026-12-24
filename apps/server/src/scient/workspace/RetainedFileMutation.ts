@@ -6,7 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts";
+import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts/scientOverleaf";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
