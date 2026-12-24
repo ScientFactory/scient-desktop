@@ -23,6 +23,7 @@ import {
   runOwnedProcess,
 } from "./ManagedPythonProvisioner.ts";
 import {
+  MAXIMUM_REQUIREMENT_FILES,
   normalizedName,
   parseRequirements,
   readProjectRequirements,
@@ -513,7 +514,10 @@ export function makePythonLibraries(input: {
               try: () => readProjectRequirements(root, file),
               catch: (cause) =>
                 marked(
-                  librariesError("requirements.txt could not be read.", cause),
+                  librariesError(
+                    `Scient could not check all the package pins. Use up to ${MAXIMUM_REQUIREMENT_FILES} readable files inside the project, including requirements.txt.`,
+                    cause,
+                  ),
                   "filesystem",
                   "validate",
                 ),
