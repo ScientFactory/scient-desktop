@@ -8,10 +8,14 @@ export interface ExtensionSearchText {
   readonly description?: string | undefined;
 }
 
-/** Punctuation separates words as spaces do: "google-drive" is two. "C++" and "C#" stay whole. */
+/** Punctuation separates words as spaces do: "google-drive" is two. "C++", "C#" and "AT&T" are one. */
 const searchWords = (text: string) =>
   normalizeSearchText(text)
-    .replace(/[^\p{L}\p{M}\p{N}+#]+|[+#]+(?=[\p{L}\p{N}])/gu, " ")
+    .replace(
+      /[^\p{L}\p{M}\p{N}+#&]+|[+#]+(?=[\p{L}\p{N}])|(?<![\p{L}\p{N}])&|&(?![\p{L}\p{N}])/gu,
+      " ",
+    )
+    .replace(/ +/g, " ")
     .trim();
 
 /** Empty only for a blank query: one of punctuation alone keeps it, so it finds nothing. */
@@ -28,7 +32,8 @@ const wordMatch = (words: string, term: string): "word" | "start" | "inside" | u
   if (padded.includes(` ${term}`)) return "start";
   if (term.length > 4 && term.endsWith("s") && padded.includes(` ${term.slice(0, -1)} `))
     return "start";
-  return words.includes(term) ? "inside" : undefined;
+  // One or two Latin letters are inside nearly everything.
+  return !/^[a-z0-9]{1,2}$/.test(term) && words.includes(term) ? "inside" : undefined;
 };
 
 const TITLE_SCORE = { word: 8, start: 6, inside: 2 } as const;

@@ -34,11 +34,18 @@ it("splits joined words but keeps C++ and C#, and prefers the number typed", () 
     ["SciSpace", "Research papers"],
     ["Clang", "C++ and C# tools"],
     ["Vitamin", "Vitamin C tips"],
+    ["Carrier", "AT&T plans & bills"],
+    ["论文搜索", "查找论文"],
   ] as const;
   expect(find("calendar", items)).toEqual(["Superhuman"]);
   expect(find("papers", items)).toEqual(["SciSpace", "Alpaca"]);
   expect(find("c++", items)).toEqual(["Clang"]);
   expect(find("c#", items)).toEqual(["Clang"]);
+  expect(find("AT&T", items)).toEqual(["Carrier"]);
+  expect(find("plans & bills", items)).toEqual(["Carrier"]);
+  // Two letters inside a word are no match, but two characters are a word in Chinese.
+  expect(find("la", items)).toEqual([]);
+  expect(find("搜索", items)).toEqual(["论文搜索"]);
 });
 
 it("can leave a store's own order alone, but for the exact name", () => {
