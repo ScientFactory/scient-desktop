@@ -18616,7 +18616,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...run, status: "interrupted", completedAt: now },
       });
       if (command.holdQueue !== false) yield* holdQueuedRuns;
-      yield* stopRemainingWork();
       if (
         settledHeldOwner &&
         providerTurn !== undefined &&
@@ -18844,7 +18843,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return cancelledHeldSteer;
     }
     // SCIENT-FORK:END
-    yield* stopRemainingWork();
     yield* Ref.update(effects, (existing) => [
       ...existing,
       {
