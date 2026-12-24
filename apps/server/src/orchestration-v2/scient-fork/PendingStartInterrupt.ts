@@ -60,6 +60,7 @@ export const pendingStartOwnerForSettlement = Effect.fnUntraced(function* (
   },
 ) {
   if (command.interruptedBy === undefined) return;
+  // The selected provider is no proof of ownership: an earlier provider's own update can move it.
   const { thread, runs, providerThreads } = projection;
   const [parent, another] = runs.filter(
     (run) => run.status === "running" || run.status === "starting" || run.status === "preparing",
@@ -67,7 +68,6 @@ export const pendingStartOwnerForSettlement = Effect.fnUntraced(function* (
   if (
     another !== undefined ||
     parent?.status !== "running" ||
-    parent.providerThreadId !== thread.activeProviderThreadId ||
     parent.providerThreadId === command.providerThreadId
   )
     return;
@@ -173,8 +173,7 @@ export const makeInterruptPendingStart =
         run === undefined ||
         !canOwnPendingStop(run.status) ||
         run.activeAttemptId !== input.expectedAttemptId ||
-        run.providerThreadId !== input.providerThreadId ||
-        projection.thread.activeProviderThreadId !== input.providerThreadId
+        run.providerThreadId !== input.providerThreadId
       )
         return;
       const attempt = projection.attempts.find(
