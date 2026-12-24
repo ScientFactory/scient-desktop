@@ -16,8 +16,8 @@ import * as Stream from "effect/Stream";
 
 import { DuplexProcess } from "../../execution/LocalDuplexProcess.ts";
 import {
-  catalogDigest,
   makeLocalCatalogs,
+  toolsDigest,
   toolsOnly,
   type CatalogEntry,
 } from "./LocalConnectorCatalogs.ts";
@@ -154,6 +154,8 @@ interface AgentSession {
   opening: Deferred.Deferred<Session | undefined, StartFailure> | undefined;
   discovery?: { entry: CatalogEntry; keysCurrent: LocalStart["keysCurrent"] };
   listDigest?: string;
+  /** The remembered answer to its `initialize`, given even if it was forgotten meanwhile. */
+  savedHandshake?: JsonMessage;
   changed?: boolean;
   notice?: string;
 }
@@ -171,7 +173,10 @@ interface Session {
   live: (() => CredentialSet) | undefined;
   entry: CatalogEntry | undefined;
   handshake?: JsonMessage;
+  /** Its answers are not remembered: it offers more than tools, or asks the agent things. */
   eager: boolean;
+  /** The person chose to keep it running, also when idle. */
+  keepRunning: boolean;
   listing?: JsonMessage;
   refreshId?: string;
   readonly posts: Set<PostChannel>;
@@ -184,6 +189,8 @@ interface Session {
   readonly signIn: LocalSignInHandler | undefined;
   signInGeneration: number | undefined;
   waitingForSignIn: boolean;
+  /** It took over from the sign-in placeholder, whose agent was already told to list again. */
+  replacedPlaceholder?: boolean;
   setupAnswerer: boolean;
   /** Only an explicit sign-in expiry can cause an outstanding call to be sent again. */
   readonly inFlight: Map<string, JsonMessage>;
@@ -553,9 +560,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       yield* invalidate(connectorId);
       return;
     }
-    const entry = yield* catalogs.open(connectorId, agent.initialize, prepared);
-    if (entry?.invalidated) yield* changed(agent, entry.file);
-    return entry;
+    return yield* catalogs.open(connectorId, agent.initialize, prepared);
   });
 
   // Only real replies on stdout can teach discovery. A notification fences an older list
@@ -566,8 +571,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   ) {
     if (isRequest(message)) {
       session.eager = true;
-      if (session.entry?.saved) yield* changed(session.agent);
-      else if (session.entry) yield* session.entry.forget;
+      if (session.entry) yield* invalidate(session.identity.connectorId);
       session.entry = undefined;
     }
     if (message.method === TOOLS_CHANGED.method) {
@@ -606,13 +610,19 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       !("nextCursor" in list)
     )
       session.lateList = { jsonrpc: "2.0", result: list };
-    const digest = catalogDigest([list?.tools, list?.nextCursor !== undefined]);
+    const digest = toolsDigest(list);
+    const known = previous ?? session.entry?.staleTools;
     session.agent.listDigest = digest;
     if (session.entry) yield* session.entry.save(session.handshake, list, credentialsOf(session));
-    if (previous !== undefined && previous !== digest) {
+    if (known !== undefined && known !== digest) {
       yield* changed(session.agent, session.entry?.file);
       // A client issuing its own list already has the new answer.
-      if (refresh) announce(session.agent);
+      if (refresh && previous !== undefined) {
+        if (session.agent.lateTools) announce(session.agent);
+        else if (!session.replacedPlaceholder)
+          session.agent.notice ??=
+            "This connector's tools changed. This chat may still list the old ones. A new chat has the new ones.";
+      }
     }
     return refresh;
   });
@@ -968,6 +978,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       live: prepared.liveCredentials,
       entry,
       eager: prepared.startWithEveryChat === true,
+      keepRunning: prepared.startWithEveryChat === true,
       posts: new Set(),
       backlog: [],
       lastActivity: now(),
@@ -1115,6 +1126,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
             "The program restarted after signing in again. Its previous in-memory state was lost.";
         session.entry = undefined;
         session.eager = prepared.startWithEveryChat === true;
+        session.keepRunning = session.eager;
         delete session.handshake;
         delete session.listing;
         delete session.refreshId;
@@ -1122,6 +1134,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         session.credentials = prepared.credentials;
         session.live = prepared.liveCredentials;
         session.signInGeneration = prepared.signInGeneration;
+        session.replacedPlaceholder = session.waitingForSignIn;
         session.waitingForSignIn = prepared.waitingForSignIn === true;
         session.setupAnswerer = prepared.setupAnswerer === true;
         session.stderr = "";
@@ -1308,7 +1321,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       const entry = yield* catalogFor(agent, prepared);
       if (initial && single && entry?.saved && entry.current() && agent.opening === opening) {
         agent.discovery = { entry, keysCurrent: prepared.keysCurrent };
-        agent.listDigest = catalogDigest([entry.saved.list.tools, false]);
+        agent.listDigest = toolsDigest(entry.saved.list);
+        agent.savedHandshake = entry.saved.handshake;
         return undefined;
       }
       delete agent.discovery;
@@ -1337,8 +1351,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       Effect.tapError(({ message }) =>
         Effect.gen(function* () {
           if (agent.opening !== opening) return;
-          if (agent.listDigest !== undefined) yield* changed(agent);
-          else if (!agent.identity.test) yield* invalidate(agent.identity.connectorId);
+          if (!agent.identity.test) yield* invalidate(agent.identity.connectorId);
           if (agent.opening !== opening) return;
           const current = copies.get(agent.id);
           if (current) yield* stopProcess(current, message);
@@ -1447,12 +1460,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       return response;
     }
     const owner = started.success;
-    if (!owner && agent.discovery?.entry.saved) {
-      const answer = {
-        jsonrpc: "2.0",
-        id: agent.initialize.id,
-        result: agent.discovery.entry.saved.handshake,
-      };
+    if (!owner && agent.savedHandshake) {
+      const answer = { jsonrpc: "2.0", id: agent.initialize.id, result: agent.savedHandshake };
       const message = agent.lateTools ? withToolChanges(answer) : answer;
       return jsonResponse(200, Array.isArray(parsed.value) ? [message] : message, {
         "mcp-session-id": agent.id,
@@ -1615,7 +1624,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         copy.keysCurrent === check
       ) {
         yield* stopProcess(copy, "The connector's key changed in Accounts.");
-        yield* changed(session);
+        yield* invalidate(session.identity.connectorId);
       }
     }
     if (request.method === "POST") return yield* post(identity, request, start, signIn);
@@ -1680,7 +1689,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     const cutoff = now() - LOCAL_SESSION_IDLE_MS;
     for (const session of copies.values()) {
       if (
-        !session.eager &&
+        !session.keepRunning &&
         session.posts.size === 0 &&
         !session.agent.opening &&
         session.lastActivity < cutoff

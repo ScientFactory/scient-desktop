@@ -339,8 +339,8 @@ stored credential). If OAuth storage was unavailable during agent discovery,
 the next eligible delivery that can read it advances the revision once so the
 agent discards its empty tool list. Recovery from a false missing-sign-in
 report also advances the revision. Local connectors reuse this revision for
-tool changes, invalidated discovery and explicit restarts, including setup
-changes. Otherwise token refresh of the same grant,
+tool changes and explicit restarts, including setup changes, never for a saved
+list that is only out of date. Otherwise token refresh of the same grant,
 enable/disable, renames, availability changes and Test leave it unchanged. Clients key anything derived
 from the credential, such as a Test tool list, on `connectorId + authRevision`
 and drop results captured under an older revision. Adding the field did not
@@ -717,7 +717,8 @@ Streamable HTTP:
   from the saved results. The first call or other request starts the program,
   replays the handshake and refreshes discovery. Calls go to the program even
   if the name is absent. A changed list prompts listening agents to list again
-  and advances the delivery revision for the next provider setup.
+  and advances the delivery revision for the next provider setup. An agent that
+  never lists again hears of it in its next tool result.
 - `LocalConnectorCatalogs` keeps owner-only files under
   `<stateDir>/connector-catalogs/<connectorId>/`, separate from connector state.
   Agents share entries for the same working folder, protocol and client
@@ -727,7 +728,9 @@ Streamable HTTP:
   replace files atomically under the host's lock. A revision check fences
   delayed replies after invalidation. Entries expire after four hours or a
   shorter server TTL. A changed launch, list change notice, startup failure,
-  Restart, setup edit, Turn off or Remove invalidates discovery.
+  Restart, setup edit, Turn off or Remove invalidates discovery. When the
+  saved list is unusable, the program starts and its real list is compared with
+  the old one: only a different list counts as a tool change.
 - **Start with every chat** in Edit setup sets `local.startWithEveryChat`.
   When absent it defaults to the manifest's
   `_meta["com.scientfactory.scient"].startWithEveryChat`, otherwise false.
@@ -746,7 +749,7 @@ Streamable HTTP:
   list is kept for the agent's next `tools/list`. The program can negotiate an
   older supported MCP version on stdio. On a miss every other agent, including Test, waits for the real handshake.
 - Restart, setup changes, a crash or 30 minutes without requests (swept every
-  minute) stop the process tree. Eager copies skip the idle sweep. Up to 8 processes per connector and 32 total
+  minute) stop the process tree. Copies set to start with every chat skip the idle sweep. Up to 8 processes per connector and 32 total
   can run. The host stops the least recently used idle process to make room.
   After any of these, the first tool result includes a warning that the
   previous program's in-memory state was lost. Clients that ignore server

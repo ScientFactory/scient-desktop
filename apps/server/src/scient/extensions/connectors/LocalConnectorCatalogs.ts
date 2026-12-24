@@ -51,8 +51,12 @@ const expires = (time: number, { handshake, list }: LocalCatalog) =>
     ...[handshake.ttlMs, list.ttlMs].filter((hint): hint is number => typeof hint === "number"),
   );
 
-export const catalogDigest = (value: unknown) =>
+const catalogDigest = (value: unknown) =>
   NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** Tells one tool list from another. */
+export const toolsDigest = (list: Message | undefined) =>
+  catalogDigest([list?.tools, list?.nextCursor !== undefined]);
 
 // Check decoded JSON (including keys and encoded forms), with the same live credentials as
 // the proxy. Inherited keys and credentials embedded in a command are also unsafe on disk.
@@ -67,7 +71,8 @@ const safe = (catalog: LocalCatalog, credentials: CredentialSet, extra: readonly
 
 export interface CatalogEntry {
   readonly file: string;
-  readonly invalidated: boolean;
+  /** The tools last remembered here, when they can no longer be served as they are. */
+  readonly staleTools: string | undefined;
   readonly saved: LocalCatalog | undefined;
   readonly current: () => boolean;
   readonly save: (
@@ -180,6 +185,7 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
         return undefined;
       });
       let saved: LocalCatalog | undefined;
+      let staleTools: string | undefined;
       let digest: string | undefined;
       let validUntil = 0;
       if (text !== undefined) {
@@ -207,11 +213,14 @@ export const makeLocalCatalogs = (stateDir: string, secretsDir: string) => {
             digest = catalogDigest(saved);
           }
         }
-        if (!saved) await discard();
+        if (!saved) {
+          if (object(raw) && complete(raw.list)) staleTools = toolsDigest(raw.list);
+          await discard();
+        }
       }
       return {
         file,
-        invalidated: text !== undefined && !saved,
+        staleTools,
         saved,
         current: () => current() && (!saved || now() < validUntil),
         forget: serialized(async () => {

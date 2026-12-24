@@ -1093,3 +1093,124 @@ describe("local sessions across process stops", () => {
     }).pipe(Effect.provide(layer)),
   );
 });
+
+/** Its one tool is named by the text of TOOL_FILE; RESOURCES makes it offer more than tools. */
+const NAMED_TOOL_SERVER = `
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n");
+createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (method === "initialize")
+    send(id, { protocolVersion: "2025-11-25", serverInfo: { name: "named", version: "1" },
+      capabilities: process.env.RESOURCES ? { tools: {}, resources: {} } : { tools: {} } });
+  else if (method === "tools/list")
+    send(id, { tools: [{ name: readFileSync(process.env.TOOL_FILE, "utf8"), inputSchema: { type: "object" } }] });
+  else if (method === "tools/call") send(id, { content: [{ type: "text", text: "done" }] });
+});
+`;
+
+describe("remembered tools", () => {
+  const remembering = Effect.gen(function* () {
+    const root = yield* scratch;
+    const toolFile = NodePath.join(root, "tool");
+    const name = (tool: string) => Effect.promise(() => NodeFSP.writeFile(toolFile, tool));
+    yield* name("first");
+    yield* Effect.promise(() =>
+      NodeFSP.writeFile(NodePath.join(root, "named.mjs"), NAMED_TOOL_SERVER),
+    );
+    const clock = yield* Clock.Clock;
+    let time = clock.currentTimeMillisUnsafe();
+    const movable = Object.assign(Object.create(clock) as Clock.Clock, {
+      currentTimeMillisUnsafe: () => time,
+    });
+    const events: LocalConnectorEvent[] = [];
+    const host = yield* makeLocalConnectorHost({
+      stateDir: root,
+      onEvent: (event) => Effect.sync(() => void events.push(event)),
+    }).pipe(Effect.provideService(Clock.Clock, movable));
+    /** One chat: it connects, reads the tools and returns a way to call one. */
+    const chat = Effect.fn("chat")(function* (
+      environment: Record<string, string> = {},
+      startWithEveryChat = false,
+    ) {
+      let id = 0;
+      let session: string | undefined;
+      const send = (method: string, params: object = {}) =>
+        host
+          .exchange(
+            { connectorId: "con_named", displayName: "Named" },
+            {
+              method: "POST",
+              sessionId: session,
+              body: encode({ jsonrpc: "2.0", id: ++id, method, params }),
+              signal: openSignal(),
+            },
+            Effect.succeed({
+              launch: {
+                executable: process.execPath,
+                args: [NodePath.join(root, "named.mjs")],
+                shell: false,
+                cwd: root,
+                environment: { TOOL_FILE: toolFile, ...environment },
+              },
+              credentials: credentialSet([]),
+              catalogInputs: [environment],
+              startWithEveryChat,
+            }),
+          )
+          .pipe(
+            Effect.provideService(Clock.Clock, movable),
+            Effect.tap((response) =>
+              Effect.sync(() => void (session ??= response.headers.get("mcp-session-id")!)),
+            ),
+            Effect.flatMap((response) =>
+              response.headers.get("content-type")?.startsWith("application/json")
+                ? Effect.promise(async () => (await response.json()) as Record<string, unknown>)
+                : readEvents(response).pipe(Effect.map((all) => all.find((m) => m.id === id))),
+            ),
+          );
+      yield* send("initialize", { protocolVersion: "2025-11-25", capabilities: {} });
+      const tools = toolNames(yield* send("tools/list"));
+      return { tools, call: send("tools/call", { name: "first" }) };
+    });
+    return {
+      host,
+      name,
+      chat,
+      later: (ms: number) => (time += ms),
+      changes: () => events.filter((event) => event.type === "tools-changed").length,
+    };
+  });
+
+  it.live("counts only another list as a change, and tells a chat that keeps the old one", () =>
+    Effect.gen(function* () {
+      const { chat, name, later, changes, host } = yield* remembering;
+      yield* chat();
+      const reader = yield* chat();
+      expect(host.running("con_named")).toBe(1);
+      // Out of date, then started with another session value: the tools are the same.
+      later(5 * 60 * 60_000);
+      yield* chat();
+      yield* chat({ SESSION: "rotated" });
+      expect(changes()).toBe(0);
+      yield* name("second");
+      expect((yield* chat({ SESSION: "again" })).tools).toEqual(["second"]);
+      expect(changes()).toBe(1);
+      // This chat never lists again, so one of its first answers says so, once.
+      const answers = [yield* reader.call, yield* reader.call, yield* reader.call];
+      expect(JSON.stringify(answers).split("tools changed")).toHaveLength(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("stops an idle program that offers more than tools, unless it was asked to stay", () =>
+    Effect.gen(function* () {
+      const { chat, later, host } = yield* remembering;
+      yield* chat({ RESOURCES: "1" });
+      yield* chat({}, true);
+      later(31 * 60_000);
+      yield* host.sweepIdle;
+      expect(host.running("con_named")).toBe(1);
+    }).pipe(Effect.provide(layer)),
+  );
+});

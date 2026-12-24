@@ -144,7 +144,8 @@ what it still needs, or the program's own error.
 - Each chat gets its own copy of the program. The first time, Scient starts it
   to learn its tools. Later chats can show those tools at once and start the
   program when the agent first uses it. Some programs need to run from the start.
-- For a program that watches files or listens for events, choose **Edit setup**
+- For a program that watches files, listens for events or waits for another app
+  to connect to it (such as a browser extension), choose **Edit setup**
   and turn on **Start with every chat**. This also keeps it running during long
   pauses. Otherwise Scient can stop an idle copy after 30 minutes.
 - If the tools change outside Scient, choose **Restart** to refresh the list.
