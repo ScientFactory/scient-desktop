@@ -1,0 +1,268 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  connectorActions,
+  connectorStatusText,
+  TEST_OUTCOME_LABELS,
+} from "@t3tools/client-runtime/scient-extensions";
+import {
+  type AtomCommandResult,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  type ConnectorSummary,
+  type ConnectorTestResult,
+  type ConnectorUpdateInput,
+  type EnvironmentId,
+  ExtensionsError,
+  type ExtensionsInventory,
+  type RemovedConnectorSummary,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { useGT, useMessages } from "gt-react-native";
+import { useRef, useState } from "react";
+
+import { AppText as Text } from "../../../components/ui/AppText";
+import { ListActionRow } from "../../../components/ui/ListActionRow";
+import { ListInputRow } from "../../../components/ui/ListInputRow";
+import { ListRowLayout } from "../../../components/ui/ListRowLayout";
+import { ListToggleRow } from "../../../components/ui/ListToggleRow";
+import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
+import { usePreparedConnection } from "../../../state/session";
+import { useAtomCommand } from "../../../state/use-atom-command";
+import { SettingsSection } from "../components/SettingsSection";
+import { ConnectorAccess } from "./ConnectorAccess";
+import { phoneCallbackOrigin } from "./connectorOptions";
+import { extensions } from "./extensionsState";
+
+// Never log command failures. A failed request can contain a typed key.
+const quiet = { reportFailure: false, reportDefect: false };
+
+const isExtensionsError = Schema.is(ExtensionsError);
+
+function useAction(disabled: boolean) {
+  const gt = useGT();
+  const running = useRef(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState<string>();
+  const run = async <A,>(name: string, action: () => Promise<AtomCommandResult<A, unknown>>) => {
+    if (disabled || running.current) return;
+    running.current = true;
+    setPending(name);
+    setError(undefined);
+    const result = await action().finally(() => {
+      running.current = false;
+      setPending(null);
+    });
+    if (result._tag === "Success") return result.value;
+    const cause = squashAtomCommandFailure(result);
+    setError(
+      isExtensionsError(cause)
+        ? cause.message
+        : gt`Couldn't finish. Check the connection and update Scient on the computer.`,
+    );
+  };
+  return { run, pending, error, setError, locked: disabled || pending !== null };
+}
+
+export function RemovedConnector({
+  environmentId,
+  item,
+  disabled,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly item: RemovedConnectorSummary;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const undo = useAtomCommand(extensions.undo, quiet);
+  const allowed = useAtomValue(extensions.undo.permissionAtom(environmentId));
+  const { run, pending, error, locked } = useAction(disabled || !allowed);
+  return (
+    <>
+      <ListActionRow
+        label={gt`Undo removal of ${{ name: item.displayName }}`}
+        description={item.serverName}
+        loading={pending !== null}
+        disabled={locked}
+        onPress={() =>
+          void run("undo", () => undo({ environmentId, input: { connectorId: item.connectorId } }))
+        }
+      />
+      {error && (
+        <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
+          {error}
+        </Text>
+      )}
+    </>
+  );
+}
+
+export function ConnectorDetail({
+  environmentId,
+  connector,
+  data,
+  disabled,
+  canWrite,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly connector: ConnectorSummary;
+  readonly data: ExtensionsInventory;
+  readonly disabled: boolean;
+  readonly canWrite: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { connectorId, auth, authRevision, local } = connector;
+  const target = { environmentId, input: { connectorId } };
+  const prepared = usePreparedConnection(environmentId);
+  const origin =
+    prepared._tag === "Some"
+      ? phoneCallbackOrigin(prepared.value.target._tag, prepared.value.httpBaseUrl)
+      : null;
+  const update = useAtomCommand(extensions.update, quiet);
+  const remove = useAtomCommand(extensions.remove, quiet);
+  const test = useAtomCommand(extensions.test, quiet);
+  const signIn = useAtomCommand(extensions.signIn, quiet);
+  const canTest = useAtomValue(extensions.test.permissionAtom(environmentId));
+  const canRemove = useAtomValue(extensions.remove.permissionAtom(environmentId));
+  const canSignIn = useAtomValue(extensions.signIn.permissionAtom(environmentId));
+  const { run, pending, locked, error, setError } = useAction(disabled);
+  const [tested, setTested] = useState<{ revision: number; result: ConnectorTestResult }>();
+  const [opening, setOpening] = useState<string>();
+  const [key, setKey] = useState("");
+  const [savedRevision, setSavedRevision] = useState<number>();
+  const result = tested?.revision === authRevision ? tested.result : undefined;
+  const allowed = connectorActions(connector);
+  const updateSettings = async (patch: Omit<ConnectorUpdateInput, "connectorId">) => {
+    const response = await run(patch.credentialValue ? "key" : "update", () =>
+      update({ environmentId, input: { connectorId, ...patch } }),
+    );
+    return response?.connectors.find((item) => item.connectorId === connectorId);
+  };
+  const saveKey = async (value: string) => {
+    const credentialValue = value.trim();
+    if (locked || !credentialValue) return;
+    setKey("");
+    setSavedRevision(undefined);
+    const saved = await updateSettings({ credentialValue });
+    if (!saved) return;
+    // Older servers can ignore unknown update fields. Only a new generation confirms a change.
+    if (saved.authRevision > authRevision) setSavedRevision(saved.authRevision);
+    else setError(gt`Update Scient on the computer to change this key.`);
+  };
+  const check = async () => {
+    setTested(undefined);
+    const answer = await run("test", () => test(target));
+    if (answer?.connectorId === connectorId) setTested({ revision: authRevision, result: answer });
+  };
+  const open = async (callbackOrigin: string) => {
+    setOpening(undefined);
+    const answer = await run("sign-in", () =>
+      signIn({ environmentId, input: { connectorId, callbackOrigin } }),
+    );
+    if (!answer) return;
+    if (
+      /^https:\/\//i.test(answer.authorizationUrl) &&
+      (await tryOpenExternalUrl(answer.authorizationUrl, "provider-auth"))
+    )
+      setOpening(connector.updatedAt);
+    else setError(gt`Couldn't open sign-in. Sign in on the computer.`);
+  };
+  const signInOnComputer =
+    (auth.type === "oauth" && !origin) ||
+    (auth.type === "source-control" && connector.status === "needs-credential") ||
+    local?.signIn?.state === "needs-user";
+  return (
+    <>
+      <SettingsSection separated title={gt`Connection`} problem={error}>
+        <ListRowLayout
+          label={connector.accountLabel ?? connector.serverName}
+          description={
+            connectorStatusText(connector, m) ??
+            (connector.lastError ? gt`Needs attention` : gt`Connected`)
+          }
+        />
+        <ListToggleRow
+          label={gt`Use with agents`}
+          value={connector.enabled}
+          disabled={locked}
+          onValueChange={(enabled) => void updateSettings({ enabled })}
+        />
+        {canWrite && canTest && allowed.canTest && (
+          <ListActionRow
+            label={gt`Test`}
+            disabled={locked}
+            loading={pending === "test"}
+            onPress={() => void check()}
+          />
+        )}
+        {result && (
+          <ListRowLayout
+            label={m(TEST_OUTCOME_LABELS[result.outcome])}
+            {...(result.message ? { description: result.message } : {})}
+          />
+        )}
+        {auth.type === "oauth" && canSignIn && canWrite && origin && (
+          <ListActionRow
+            label={allowed.signIn ? gt`Sign in` : gt`Reconnect`}
+            disabled={locked}
+            loading={pending === "sign-in"}
+            onPress={() => void open(origin)}
+            {...(opening === connector.updatedAt
+              ? { description: gt`Finish sign-in in your browser.` }
+              : {})}
+          />
+        )}
+        {signInOnComputer && <ListRowLayout label={gt`Sign in on the computer.`} />}
+        {!!local?.missing.length && (
+          <ListRowLayout
+            label={gt`Finish setup on the computer.`}
+            description={local.missing.join(", ")}
+          />
+        )}
+        {local?.problem && <ListRowLayout label={local.problem} tone="danger" />}
+        {connector.lastError && (
+          <ListRowLayout label={gt`Last error`} description={connector.lastError} />
+        )}
+      </SettingsSection>
+      {auth.type === "credential" && canWrite && (
+        <SettingsSection separated title={gt`Key`}>
+          <ListInputRow
+            accessibilityLabel={gt`New key`}
+            placeholder={auth.strategy === "basic" ? gt`Username:password` : gt`New key`}
+            secret
+            value={key}
+            onChangeText={setKey}
+            disabled={locked}
+            onSubmit={(value) => void saveKey(value)}
+          />
+          <ListActionRow
+            label={gt`Save key`}
+            disabled={locked || !key.trim()}
+            loading={pending === "key"}
+            onPress={() => void saveKey(key)}
+          />
+          {savedRevision === authRevision && !key && <ListRowLayout label={gt`Key saved`} />}
+        </SettingsSection>
+      )}
+      <ConnectorAccess
+        environmentId={environmentId}
+        connector={connector}
+        data={data}
+        locked={locked}
+        update={updateSettings}
+      />
+      {canRemove && canWrite && data.removed !== undefined && (
+        <SettingsSection footer={gt`You can undo removal for 30 days.`}>
+          <ListActionRow
+            tone="danger"
+            label={gt`Remove`}
+            loading={pending === "remove"}
+            disabled={locked}
+            onPress={() => void run("remove", () => remove(target))}
+          />
+        </SettingsSection>
+      )}
+    </>
+  );
+}

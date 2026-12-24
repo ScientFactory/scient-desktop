@@ -117,6 +117,12 @@ import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/Settin
 // SCIENT-FORK:START — Scient Accounts on the phone.
 import { SettingsAccountsRouteScreen } from "./features/settings/SettingsAccountsRouteScreen";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — Scient Extensions on the phone.
+import {
+  SettingsExtensionsRouteScreen,
+  SettingsConnectorRouteScreen,
+} from "./features/settings/extensions/SettingsExtensionsRouteScreen";
+// SCIENT-FORK:END
 import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
@@ -202,6 +208,10 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsAccessClient: msg("Client"),
   SettingsAccessEnvironment: msg("Sharing & access"),
   SettingsPairingLink: msg("New pairing link"),
+  // SCIENT-FORK:START — Scient Extensions on the phone.
+  SettingsExtensions: msg("Extensions"),
+  SettingsConnector: msg("Connector"),
+  // SCIENT-FORK:END
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
   SettingsSourceControlProvider: msg({
@@ -318,6 +328,18 @@ const SETTINGS_SCREENS = {
     screen: SettingsPairingLinkRouteScreen,
     options: settingsPage(),
   }),
+  // SCIENT-FORK:START — Scient Extensions on the phone.
+  SettingsExtensions: createNativeStackScreen({
+    screen: SettingsExtensionsRouteScreen,
+    linking: "settings/environments/:environmentId/extensions",
+    options: settingsPage(),
+  }),
+  SettingsConnector: createNativeStackScreen({
+    screen: SettingsConnectorRouteScreen,
+    linking: "settings/environments/:environmentId/extensions/:connectorId",
+    options: settingsPage(),
+  }),
+  // SCIENT-FORK:END
   // Old links to New threads and Agent behavior open Threads, which absorbed them.
   SettingsEnvironmentNewThreads: createNativeStackScreen({
     screen: SettingsThreadsRouteScreen,

@@ -255,6 +255,15 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               />
             </SettingsSection>
             {/* SCIENT-FORK:END */}
+            {/* SCIENT-FORK:START — Scient Extensions on the phone. */}
+            <SettingsSection>
+              <SettingsActionRow
+                icon="square.grid.2x2"
+                label={gt`Extensions`}
+                onPress={() => navigation.navigate("SettingsExtensions", { environmentId })}
+              />
+            </SettingsSection>
+            {/* SCIENT-FORK:END */}
             <EnvironmentRoutesSection
               environmentId={environmentId}
               connected={connected}
