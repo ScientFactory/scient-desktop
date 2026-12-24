@@ -37,6 +37,7 @@ const recordBackground = (
   );
 // SCIENT-FORK:END
 // SCIENT-FORK:START — quitting stops running work, so it asks first.
+import { announceQuit } from "../scient/quitGuard/announceQuit.ts";
 import { confirmQuitStopsRunningWork } from "../scient/quitGuard/quitGuard.ts";
 // SCIENT-FORK:END
 
@@ -121,6 +122,8 @@ const requestDesktopShutdownAndWait = Effect.fn("desktop.lifecycle.requestShutdo
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     yield* desktopWindow.flushMainWindowBounds;
+    // SCIENT-FORK: pages hear of it while they still can.
+    yield* announceQuit;
     yield* afterBoundsFlush;
     yield* shutdown.request;
     yield* shutdown.awaitComplete;

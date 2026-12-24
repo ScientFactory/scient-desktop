@@ -36,6 +36,12 @@ vi.mock("../scient/quitGuard/quitGuard.ts", () => ({
   },
 }));
 
+const announced = vi.hoisted(() => ({ by: () => {} }));
+vi.mock("../scient/quitGuard/announceQuit.ts", async () => {
+  const { sync } = await import("effect/Effect");
+  return { announceQuit: sync(() => announced.by()) };
+});
+
 /** This computer's background default; a Linux desktop has a tray area only when told so. */
 const layerBackgroundDefault = (platform: NodeJS.Platform, linuxTrayHost = false) =>
   DesktopBackgroundDefault.layerTest(
@@ -304,6 +310,48 @@ describe("Scient DesktopLifecycle background running", () => {
         hooks,
         second ? (second === "confirmed" ? [false, true] : [false]) : confirmed ? [true] : [],
       );
+    }),
+  );
+
+  it.effect("tells the pages that Scient quits before their windows are destroyed", () =>
+    Effect.gen(function* () {
+      const events: string[] = [];
+      announced.by = () => events.push("announce");
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const quitRequested = yield* Deferred.make<void>();
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(
+          layerElectronApp(
+            appListeners,
+            Deferred.succeed(quitRequested, undefined).pipe(Effect.asVoid),
+          ),
+        ),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerElectronWindow(Effect.sync(() => void events.push("destroy")))),
+        Layer.provideMerge(layerDesktopWindow()),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "linux",
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+        Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(layerBackgroundDefault("linux")),
+      );
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
+          appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+          const shutdown = yield* DesktopShutdown.DesktopShutdown;
+          yield* shutdown.awaitRequest;
+          assert.deepEqual(events, ["announce", "destroy"]);
+          yield* shutdown.markComplete;
+          yield* Deferred.await(quitRequested);
+        }),
+      ).pipe(Effect.provide(layer), Effect.ensuring(Effect.sync(() => (announced.by = () => {}))));
     }),
   );
 
