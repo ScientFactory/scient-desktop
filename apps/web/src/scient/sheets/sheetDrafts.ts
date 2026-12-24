@@ -13,6 +13,15 @@ export interface DraftState {
   readonly sent?: { readonly revision: string; readonly count: number } | undefined;
   /** The file was found changed. That holds until someone decides, even if it is back as it was. */
   readonly changed?: boolean | undefined;
+  /** What else had changed in the file these edits were brought to. Told until they are saved, or it is dismissed. */
+  readonly outside?: OutsideChanges | undefined;
+}
+
+export interface OutsideChanges {
+  /** Cells the edits replaced. */
+  readonly cells: readonly string[];
+  /** Titles near the edits, which stay as they are in the file. */
+  readonly titles: readonly string[];
 }
 
 /** Edits not yet in the file: the bytes first opened, and everything done to them since. */

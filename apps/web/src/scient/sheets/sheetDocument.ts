@@ -17,7 +17,7 @@ import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 
 import { randomUUID } from "~/lib/utils";
 import { officeRevision, saveOfficeFile } from "../office/saveOfficeFile";
-import { type DraftState, sheetDrafts } from "./sheetDrafts";
+import { type DraftState, type OutsideChanges, sheetDrafts } from "./sheetDrafts";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
 
@@ -42,14 +42,8 @@ export type SheetMessage =
   | { readonly kind: "recovery"; readonly text: string }
   /** No answer came, so the file may or may not hold the edits. Saving again settles it. */
   | { readonly kind: "unconfirmed"; readonly text: string }
-  /** Cells changed both here and in the file. What was entered here is what is shown. */
-  | {
-      readonly kind: "clashes";
-      readonly cells: readonly string[];
-      /** Titles near the edits that changed in the file, and are shown as they are there. */
-      readonly titles: readonly string[];
-      readonly refused?: Refusal | undefined;
-    }
+  /** Cells changed in the file too. Those entered here are what is shown. */
+  | ({ readonly kind: "clashes"; readonly refused?: Refusal | undefined } & OutsideChanges)
   /** These edits have no sure place in the changed file, so none was brought there. */
   | {
       readonly kind: "unplaced";
@@ -65,7 +59,8 @@ export type SheetMessage =
       readonly more: number;
       readonly titles?: readonly string[];
     }
-  | { readonly kind: "unkept" };
+  /** `also` is what there was to say besides. It comes up once this is dismissed. */
+  | { readonly kind: "unkept"; readonly also?: SheetMessage | undefined };
 
 export interface SheetState {
   /** `reading`: Scient cannot edit this workbook. `elsewhere`: another window is editing it. */
@@ -240,22 +235,37 @@ export class SheetDocument {
         this.update({ mode: "editing", message });
         return value;
       }
+      const { clashes, titles } = carried;
+      const before = this.draft.outside;
+      const cells = [...new Set([...(before?.cells ?? []), ...clashes])];
+      const outside = {
+        cells,
+        titles: [...new Set([...(before?.titles ?? []), ...titles])].filter(
+          (one) => !cells.includes(one),
+        ),
+      };
+      const told = outside.cells.length > 0 || outside.titles.length > 0;
       this.undecided = undefined;
       this.commands = [...carried.commands];
+      const lasting = told && this.commands.length > 0;
+      this.draft = { ...this.draft, outside: lasting ? outside : undefined };
       if (this.commands.length > 0) await this.keepAll();
       else await this.queue(() => sheetDrafts.remove(this.key, this.owner));
-      const { clashes, titles } = carried;
       this.update({
         ...can,
         mode: "editing",
         changed: false,
         dirty: this.unsaved,
-        message:
-          clashes.length > 0 || (titles.length > 0 && !refused)
-            ? { kind: "clashes", cells: clashes, titles, refused }
-            : refused
-              ? { kind: "refused", ...refused, more: carried.refused.length - 1, titles }
-              : this.state.message,
+        message: this.afterStorage(
+          told && (outside.cells.length > 0 || !refused)
+            ? { kind: "clashes", ...outside, refused }
+            : refused && {
+                kind: "refused",
+                ...refused,
+                more: carried.refused.length - 1,
+                titles: outside.titles,
+              },
+        ),
       });
       return { ...value, layout: { ...layout, info: value.layout.info } };
     }
@@ -276,11 +286,25 @@ export class SheetDocument {
       canUndo: again.canUndo,
       canRedo: again.canRedo,
       dirty: this.unsaved,
-      message: refused
-        ? { kind: "refused", ...refused, more: again.refused.length - 1 }
-        : this.state.message,
+      message: this.afterStorage(
+        refused
+          ? { kind: "refused", ...refused, more: again.refused.length - 1 }
+          : (this.state.message ?? this.told),
+      ),
     });
     return { ...value, layout: { ...again.layout, info: value.layout.info } };
+  }
+
+  /** That edits are not kept comes first, whatever else there is to say. */
+  private afterStorage(message: SheetMessage | undefined): SheetMessage | undefined {
+    const now = this.state.message;
+    if (now?.kind !== "unkept" || message === now) return message;
+    return { ...now, also: message };
+  }
+
+  private get told(): SheetMessage | undefined {
+    const { outside } = this.draft;
+    return outside && this.unsaved ? { kind: "clashes", ...outside } : undefined;
   }
 
   private async load() {
@@ -300,7 +324,14 @@ export class SheetDocument {
     // A save that arrived, though its answer did not.
     const state =
       sent?.revision === revision
-        ? { ...found.state, revision, saved: sent.count, sent: undefined, changed: undefined }
+        ? {
+            ...found.state,
+            revision,
+            saved: sent.count,
+            sent: undefined,
+            changed: undefined,
+            outside: undefined,
+          }
         : found.state;
     const changed = state.changed === true || state.revision !== revision;
     const left = changed
@@ -318,6 +349,7 @@ export class SheetDocument {
       else await this.setDraft(state);
       return;
     }
+    this.draft = { ...fresh, outside: state.outside };
     this.undecided = {
       from: { original: found.base, locale: state.locale, year: state.year },
       commands: found.commands,
@@ -426,7 +458,7 @@ export class SheetDocument {
       canRedo,
       dirty: this.unsaved,
       version: this.state.version + 1,
-      message: this.state.message?.kind === "unkept" ? this.state.message : undefined,
+      message: this.state.message?.kind === "unkept" ? this.state.message : this.told,
       notes: result.notes.length > 0 ? { sheet: result.sheet, list: result.notes } : undefined,
     });
     const { grid } = this.state;
@@ -490,7 +522,13 @@ export class SheetDocument {
   }
 
   dismiss(what: "message" | "notes") {
-    if (this.state[what]) this.update({ [what]: undefined });
+    const { message, notes } = this.state;
+    if (what === "notes") {
+      if (notes) this.update({ notes: undefined });
+      return;
+    }
+    if (message?.kind === "clashes") void this.setDraft({ ...this.draft, outside: undefined });
+    this.update({ message: (message?.kind === "unkept" ? message.also : undefined) ?? this.told });
   }
 
   private keep(command: SheetCommand) {
@@ -514,7 +552,7 @@ export class SheetDocument {
         if (kept) return;
         // The next edit writes everything again.
         this.kept = false;
-        if (!this.closed) this.update({ message: { kind: "unkept" } });
+        if (!this.closed) this.update({ message: { kind: "unkept", also: this.told } });
       });
     return this.keeping;
   }
@@ -615,8 +653,18 @@ export class SheetDocument {
       saved: count,
       sent: undefined,
       changed: undefined,
+      outside: undefined,
     });
-    this.update({ changed: false });
+    const { message } = this.state;
+    this.update({
+      changed: false,
+      message:
+        message?.kind === "clashes"
+          ? undefined
+          : message?.kind === "unkept"
+            ? { kind: "unkept" }
+            : message,
+    });
   }
 
   /** The file in the project has this revision now. Tells whether it should be opened again. */

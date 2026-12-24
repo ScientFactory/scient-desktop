@@ -16,6 +16,7 @@ import { Transfer } from "~/components/files/office/worker-rpc";
 
 import { officeRevision, type saveOfficeFile } from "../office/saveOfficeFile";
 import { type Resolve, SheetDocument } from "./sheetDocument";
+import { sheetDrafts } from "./sheetDrafts";
 import { openForEditing, sheetEditing } from "./sheetEditWorker";
 import { sheetMessage } from "./sheetMessages";
 
@@ -1019,6 +1020,120 @@ describe("keeping edits when the file changed", () => {
       await leave([...edits], spans(outside, []));
       await unplaced([...cells], [["C3", "<v>99</v>"]], [...changed]);
     }
+  });
+
+  const full = () =>
+    vi
+      .spyOn(sheetDrafts, "begin")
+      .mockRejectedValueOnce(new DOMException("full", "QuotaExceededError"));
+  /** Its own IDs in the second table, so that a new value in the first is taken for the same sample's. */
+  const book = (change: Changes = {}) => spans({ A13: "T1", ...change }, []);
+
+  it.each<[string, Changes, readonly string[], readonly string[]]>([
+    ["a title changed", { A1: "Mass (g)" }, [], ["Data!A1"]],
+    ["a cell was replaced", { A1: "Mass (g)", C3: 77 }, ["Data!C3"], ["Data!A1"]],
+    ["nothing near changed", { H20: "a note" }, [], []],
+  ])("first says that edits are not kept, when %s", async (_, change, cells, titles) => {
+    disk = new Uint8Array(book());
+    await leave([enter("C3", "99")], book(change));
+    const outside = disk;
+    const failing = full();
+    const document = await open("keep");
+    failing.mockRestore();
+    const { message } = document.snapshot();
+    expect(message?.kind).toBe("unkept");
+    const named = [...cells, ...titles];
+    const { label, detail } = sheetMessage(message!, mSource);
+    expect(label).toBe("Save soon. These edits are not kept if Scient closes.");
+    if (named.length === 0) expect(detail).toBeUndefined();
+    else expect(detail).toContain(`Also changed in the file: ${named.join(", ")}`);
+    document.dismiss("message");
+    const next = document.snapshot().message;
+    if (named.length === 0) expect(next).toBeUndefined();
+    else expect(next).toMatchObject({ kind: "clashes", cells, titles });
+    await document.close();
+    expect(disk).toEqual(outside);
+    // Nothing was kept, so the earlier decision is still open.
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ changed: true, editable: false });
+    await again.close();
+    await keep();
+    expect(cell("C3")).toContain("<v>99</v>");
+  });
+
+  it("names what else changed until the edits are saved, also after closing", async () => {
+    const told = { kind: "clashes", cells: ["Data!C3"], titles: ["Data!A1"] };
+    disk = new Uint8Array(book());
+    await leave([enter("C3", "99")], book({ A1: "Mass (g)", C3: 77 }));
+    await (await open("keep")).close();
+    const document = await open();
+    expect(document.snapshot()).toMatchObject({ dirty: true, changed: false, message: told });
+    await run(document, enter("B4", "8"));
+    expect(document.snapshot().message).toMatchObject(told);
+    // Without the edits there is nothing to tell.
+    await run(document, undo, undo);
+    expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+    await run(document, { kind: "redo" });
+    expect(document.snapshot().message).toMatchObject(told);
+    await document.save();
+    expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+    await run(document, enter("B5", "9"));
+    expect(document.snapshot().message).toBeUndefined();
+    await document.close();
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ dirty: true, message: undefined });
+    await again.close();
+    expect(cell("C3")).toContain("<v>99</v>");
+    expect(cell("A1")).toContain(">Mass (g)<");
+  });
+
+  it("does not name them again once dismissed, though a failed save in between keeps them", async () => {
+    disk = new Uint8Array(book());
+    await leave([enter("C3", "99")], book({ A1: "Mass (g)" }));
+    const document = await open("keep", () => Promise.reject(new TypeError("connection lost")));
+    await document.save();
+    expect(document.snapshot().message?.kind).toBe("unconfirmed");
+    document.dismiss("message");
+    expect(document.snapshot().message).toMatchObject({ kind: "clashes", titles: ["Data!A1"] });
+    document.dismiss("message");
+    expect(document.snapshot().message).toBeUndefined();
+    await run(document, enter("B4", "8"));
+    expect(document.snapshot().message).toBeUndefined();
+    await document.close();
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ dirty: true, message: undefined });
+    await again.close();
+  });
+
+  it("does not name them after a save that arrived without an answer", async () => {
+    disk = new Uint8Array(book());
+    await leave([enter("C3", "99")], book({ A1: "Mass (g)" }));
+    const document = await open("keep", async (input) => {
+      await store(input);
+      throw new TypeError("connection lost");
+    });
+    await document.save();
+    await run(document, enter("B4", "8"));
+    expect(document.snapshot().message?.kind).toBe("clashes");
+    document.noticed(await officeRevision(disk));
+    await vi.waitFor(() => expect(document.snapshot().message).toBeUndefined());
+    await document.close();
+    const again = await open();
+    expect(again.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
+    await again.close();
+  });
+
+  it("still names a changed title when the file changes once more before saving", async () => {
+    disk = new Uint8Array(book());
+    await leave([enter("C3", "99")], book({ A1: "Mass (g)" }));
+    await (await open("keep")).close();
+    disk = new Uint8Array(book({ A1: "Mass (g)", C3: 77 }));
+    const document = await open();
+    expect(document.snapshot()).toMatchObject({ changed: true, message: undefined });
+    await document.close();
+    const { message } = await keep();
+    expect(message).toMatchObject({ kind: "clashes", cells: ["Data!C3"], titles: ["Data!A1"] });
+    expect(cell("C3")).toContain("<v>99</v>");
   });
 
   it("names an entry the workbook did not take before a title that changed", () => {

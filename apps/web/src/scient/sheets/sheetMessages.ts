@@ -64,8 +64,12 @@ export function sheetMessage(
           ? `${message.reason}. ${alsoChanged(message.titles, m)}`
           : message.reason,
       };
-    case "unkept":
-      return { label: m(msg("Save soon. These edits are not kept if Scient closes.")) };
+    case "unkept": {
+      const also = message.also && sheetMessage(message.also, m);
+      const label = m(msg("Save soon. These edits are not kept if Scient closes."));
+      const detail = [also?.label, also?.detail].filter((one) => one !== undefined).join(". ");
+      return { label, ...(detail && { detail }) };
+    }
   }
 }
 
