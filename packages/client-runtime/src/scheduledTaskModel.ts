@@ -53,7 +53,12 @@ export function scheduledTaskDefaultModel(
     const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
     if (!provider || !runnable(provider)) continue;
     const model = findModel(provider, selection.model);
-    if (model?.isLegacy || (!model && provider.driver === "antigravity")) continue;
+    if (
+      model?.isLegacy ||
+      model?.unavailableReason ||
+      (!model && provider.driver === "antigravity")
+    )
+      continue;
     return normalizeSelectionOptions(selection, provider.driver, model?.capabilities);
   }
 
@@ -62,7 +67,12 @@ export function scheduledTaskDefaultModel(
     const hidden = new Set(preferences?.hiddenModels ?? []);
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     return provider.models
-      .filter((model) => !model.isLegacy && (model.isCustom || !hidden.has(model.slug)))
+      .filter(
+        (model) =>
+          !model.isLegacy &&
+          !model.unavailableReason &&
+          (model.isCustom || !hidden.has(model.slug)),
+      )
       .sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity))
       .map((model) => ({ instanceId: provider.instanceId, model }));
   });

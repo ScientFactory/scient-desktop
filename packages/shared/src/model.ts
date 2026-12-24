@@ -18,6 +18,7 @@ export {
   type ManifestDefaultModels,
   preferReadyDefaults,
   preferredReasoningLevel,
+  replaceUnavailableDefault,
   resolveAutomaticModel,
   resolveProviderModelPreferences,
   sortAgentModelsByAccount,

@@ -276,6 +276,7 @@ export function resolveSelectableModelSelection(
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
   // The new-thread picker never lists a hidden model, so a remembered one is stale.
   const model = findSelectedModel(provider, selection.model);
+  if (model?.unavailableReason) return null; // SCIENT-FORK: nor one that cannot run.
   if (
     model &&
     !model.isCustom &&
@@ -504,9 +505,17 @@ function computeModelOptions(
     const hiddenModels = new Set(
       resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
     );
+    // SCIENT-FORK
+    const selectedModel =
+      fallbackModelSelection?.instanceId === provider.instanceId
+        ? findSelectedModel(provider, fallbackModelSelection.model)
+        : undefined;
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
-      (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
+      (model) =>
+        // SCIENT-FORK: one that cannot run is listed only while it is the selection.
+        (!model.unavailableReason || model === selectedModel) &&
+        (includeHidden || model.isCustom || !hiddenModels.has(model.slug)),
     );
     if (order.size > 0)
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -531,6 +540,7 @@ function computeModelOptions(
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
+        ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -587,6 +597,12 @@ function computeModelOptions(
         label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
+        // SCIENT-FORK:START — a kept row has the limits its listed row would have.
+        ...(model?.supportsAudioInput ? { supportsAudioInput: true } : {}),
+        ...(provider?.supportedRuntimeModes === undefined
+          ? {}
+          : { supportedRuntimeModes: provider.supportedRuntimeModes }),
+        // SCIENT-FORK:END
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,
         providerDriver,
@@ -595,6 +611,7 @@ function computeModelOptions(
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
+        model?.unavailableReason !== undefined || // SCIENT-FORK
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
