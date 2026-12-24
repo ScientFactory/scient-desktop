@@ -11,7 +11,9 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
+  type AccountSet,
   type AccountSummary,
+  type AccountsSnapshot,
   AccountsError,
   AccountId,
   type ConnectorId,
@@ -690,6 +692,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
       : Effect.provideService(AnalyticsService, options.analytics),
   );
 
+  const accounts = yield* Effect.serviceOption(AccountsService);
   const delivered = new Set<string>();
   let threadProject: ProjectId = PROJECT;
   const scope = (providerSessionId: string): McpThreadInvocationScope => ({
@@ -709,6 +712,12 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     Effect.sync(() =>
       HttpRouter.toWebHandler(
         Layer.mergeAll(ConnectorProxyRoute.layer, ConnectorCallbackRoute.layer).pipe(
+          Layer.provideMerge(
+            Option.match(accounts, {
+              onNone: () => Layer.empty,
+              onSome: (service) => Layer.succeed(AccountsService, service),
+            }),
+          ),
           Layer.provideMerge(Layer.succeed(ConnectorRuntime, runtime)),
           Layer.provideMerge(
             Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
@@ -2086,8 +2095,16 @@ describe("bound connector credentials", () => {
         let rotateDuringRead = false;
         let versionReadable = true;
         const styles: Array<unknown> = [];
-        const ref = accountTokenRef(AccountId.make("acc_synthetic01"));
+        const keyRow = AccountId.make("acc_synthetic01");
+        const ref = accountTokenRef(keyRow);
+        let unnamedRun = false;
+        let sets: ReadonlyArray<AccountSet> | undefined;
         const bindings = Layer.mock(AccountsService)({
+          snapshot: Effect.suspend(() =>
+            sets
+              ? Effect.succeed({ accounts: [], accountSets: sets } as unknown as AccountsSnapshot)
+              : Effect.fail(new AccountsError({ reason: "unavailable", message: "Unreadable." })),
+          ),
           // The gate as the request leaves: turned off, or the key replaced, after the key was
           // read, nothing goes.
           rowVersion: () =>
@@ -2117,7 +2134,10 @@ describe("bound connector credentials", () => {
               return Effect.succeed(Redacted.make(token));
             }),
         });
-        const harness = yield* makeHarness().pipe(Effect.provide(bindings));
+        const harness = yield* makeHarness({
+          threadRecords: () =>
+            unnamedRun ? Effect.fail("unreadable") : Effect.succeed({ runs: [], messages: [] }),
+        }).pipe(Effect.provide(bindings));
         vendor.validTokens.add(token);
         const added = yield* harness.runtime.add({
           target: { type: "url", url: `${vendor.base}/secure/mcp` },
@@ -2173,6 +2193,24 @@ describe("bound connector credentials", () => {
         expect(yield* readJson(unversioned)).toMatchObject({ id: 106, error: { code: -32001 } });
         expect(vendor.upstream.length).toBe(gated);
         versionReadable = true;
+        // A run nobody can name may be any task's: not with a connector whose key was put with an
+        // account, nor when what was said of it can't be read.
+        expect(added.connector.usesAccounts).toEqual([keyRow]);
+        unnamedRun = true;
+        const put = { ways: [{ way: { type: "account" as const, accountId: keyRow }, as: "" }] };
+        for (const [said, answer] of [
+          [undefined, "couldn't tell which account"],
+          [[put], "signed in to another account"],
+          [[], undefined],
+        ] as const) {
+          sets = said;
+          const asked = yield* harness
+            .proxy(connectorId, toolCall(107))
+            .pipe(Effect.flatMap(readText));
+          if (answer) expect(asked).toContain(answer);
+          expect(vendor.upstream.length).toBe(answer ? gated : gated + 1);
+        }
+        unnamedRun = false;
         token = undefined;
         const sent = vendor.upstream.length;
         yield* reloaded.test({ connectorId });

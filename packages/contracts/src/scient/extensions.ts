@@ -241,6 +241,8 @@ export const ConnectorSummary = Schema.Struct({
    * derived evidence bind that revision, not merely connected status.
    */
   authRevision: NonNegativeInt,
+  /** The Accounts rows it signs in with: its key, or a local one's keys and site sign-in. */
+  usesAccounts: Schema.optional(Schema.Array(AccountId)),
   /** Projects whose sessions receive this connector. Shared model with Secrets. */
   availability: GrantScope,
   /** Agents whose sessions receive it; absent means every agent that takes connectors. */

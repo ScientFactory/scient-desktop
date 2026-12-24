@@ -1467,6 +1467,7 @@ it.effect("a task and the account it runs as are saved together or not at all", 
         // Nor in another profile than it was in.
         save(two, { ...hourly, prompt: "Changed elsewhere" }, undefined, {
           as: choiceMark({
+            ...two,
             details: { ...two.details, profileId: "work" } as typeof two.details,
           }),
         }),

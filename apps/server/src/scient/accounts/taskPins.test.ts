@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { AccountSummary, ProjectId } from "@t3tools/contracts";
-import { type IdentityConnector, rowMark, servicesOf } from "@t3tools/shared/scientAccountIdentity";
+import {
+  connectorMark,
+  type IdentityConnector,
+  rowMark,
+  servicesOf,
+} from "@t3tools/shared/scientAccountIdentity";
 
 import type { TaskPin } from "./AccountPersistence.ts";
 import { connectorIsSomeoneElse } from "./taskPinRules.ts";
@@ -152,7 +157,10 @@ describe("connectorIsSomeoneElse", () => {
             services: servicesOf([account]),
             ways: [
               { way: { type: "account", accountId: account.accountId }, as: rowMark(account) },
-              { way: { type: "connector", connectorId: drive.connectorId }, as: "3" },
+              {
+                way: { type: "connector", connectorId: drive.connectorId },
+                as: connectorMark(drive, []),
+              },
             ],
           },
         ],
@@ -191,6 +199,14 @@ describe("connectorIsSomeoneElse", () => {
       const hers = row({ accountId: "acc_gone00001" }, { sites, username: "noa@campus.test" });
       expect(refused(hers)).toBe(true);
     }
+    // Microsoft's addresses are one service, its older sign-in host included.
+    const old = row({}, { sites: ["login.windows.net"] });
+    const bob = row(
+      { accountId: "acc_bob000001" },
+      { sites: ["login.microsoftonline.com"], username: "noa" },
+    );
+    const itsPin = pinFor("task:hours", old, "env-here", PROJECT)!;
+    expect(refused(bob, 3, itsPin, [old, bob])).toBe(true);
     // Whose the task is can't be read: only one nobody said anything of is let through.
     expect(refused(row(), 3, "unreadable")).toBe(true);
     expect(refused(undefined, 3, "unreadable")).toBe(false);

@@ -48,6 +48,7 @@ import { AccountLogo, SiteFavicon } from "./AccountLogo";
 import { ownAccount, sameAccount, wayMark, type Sorting } from "./accountSorting";
 import {
   accountTargets,
+  canBeApart,
   controllableWays,
   matchesServiceAccount,
   matchingServices,
@@ -398,7 +399,7 @@ function AccountWays({
       <MenuItem disabled={!canWrite} onClick={() => onSame(way)}>
         <T>Same account as…</T>
       </MenuItem>
-      {account.ways.length > 1 ? (
+      {canBeApart(way, account.ways) ? (
         <MenuItem disabled={!canWrite} onClick={() => onOwn(way)}>
           <T>Not the same account</T>
         </MenuItem>

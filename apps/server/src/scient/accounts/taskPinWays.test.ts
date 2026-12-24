@@ -468,6 +468,11 @@ describe("a task's other ways into its account", () => {
       expect(
         offered([chosen, other].map((item) => site(item, { username: "someone-else" }))),
       ).toEqual([]);
+      // Google's own session: its state is what Google last said, which no look can renew.
+      const google = [chosen, other].map((item) => site(item, { sites: ["google.com"] }));
+      expect(
+        otherWays(pinFor(TASK, google[0]!, "env-here", projectId)!, { accounts: google }),
+      ).toEqual([]);
       const elsewhere = {
         type: "projects" as const,
         projectIds: [ProjectId.make("project:other")],

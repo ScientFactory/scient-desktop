@@ -26,8 +26,9 @@ const row = (id: string, details: Partial<Extract<AccountDetails, { kind: "websi
     username: "dana@example.com",
     ...details,
   },
+  secrets: {},
 });
-const key = (id: string, sites = ["api.example.com"]) => ({
+const key = (id: string, sites = ["api.example.com"], hint = "1111") => ({
   accountId: AccountId.make(`acc_${id.padEnd(8, "0")}`),
   name: id,
   details: {
@@ -35,6 +36,7 @@ const key = (id: string, sites = ["api.example.com"]) => ({
     sites,
     auth: { type: "header" as const, name: "Authorization" },
   } as AccountDetails,
+  secrets: { token: { source: { type: "scient" as const }, hint } },
 });
 const connector = (
   id: string,
@@ -54,12 +56,15 @@ const of = (item: Row | IdentityConnector): AccountWayRef =>
   "connectorId" in item
     ? { type: "connector", connectorId: item.connectorId }
     : { type: "account", accountId: item.accountId };
-const set = (...items: Array<Row | IdentityConnector>): AccountSet => ({
-  ways: items.map((item) => ({
-    way: of(item),
-    as: "connectorId" in item ? connectorMark(item) : rowMark(item),
-  })),
-});
+const set = (...items: Array<Row | IdentityConnector>): AccountSet => {
+  const rows = items.flatMap((item) => ("connectorId" in item ? [] : [item]));
+  return {
+    ways: items.map((item) => ({
+      way: of(item),
+      as: "connectorId" in item ? connectorMark(item, rows) : rowMark(item),
+    })),
+  };
+};
 const names = (ways: ReadonlyArray<AccountWayRef>) =>
   ways
     .map((way) =>
@@ -145,28 +150,24 @@ describe("confirmedWays", () => {
 
   it("takes a connector for the one row it acts as", () => {
     const token = key("token");
-    const byKey = connector("bykey", {
-      type: "credential",
-      strategy: "bearer",
-      storage: "bound",
-      accountId: token.accountId,
-    });
+    const using = (id: string, ...rows: Row[]) =>
+      connector(id, undefined, { usesAccounts: rows.map(({ accountId }) => accountId) });
+    const byKey = using("bykey", token);
     expect(confirmed(byKey, [token], { connectors: [byKey] })).toEqual(["bykey", "token"]);
     const site = row("site");
-    const local = (sensitive: boolean) =>
-      connector(
-        "local",
-        { type: "none" },
-        {
-          local: {
-            signIn: { site: "https://example.com", accountId: site.accountId },
-            setup: [{ field: { sensitive } }],
-          },
-        },
-      );
-    expect(confirmed(site, [site], { connectors: [local(false)] })).toEqual(["local", "site"]);
-    // It also takes a key, which may be another person's.
-    expect(confirmed(site, [site], { connectors: [local(true)] })).toEqual(["site"]);
+    const local = using("local", site);
+    expect(confirmed(site, [site], { connectors: [local] })).toEqual(["local", "site"]);
+    // With a key too, it may be another person's.
+    const both = using("local", site, token);
+    expect(confirmed(site, [site, token], { connectors: [both] })).toEqual(["site"]);
+    // Another key put in its place may be anyone's, wherever the connector was put.
+    const other = key("token", undefined, "2222");
+    for (const uses of [byKey, both]) {
+      const sets = [set(site, token, uses)];
+      const now = (accounts: Row[]) => confirmed(site, accounts, { connectors: [uses], sets });
+      expect(now([site, token])).toHaveLength(3);
+      expect(now([site, other])).toEqual(["site"]);
+    }
   });
 });
 
@@ -186,12 +187,7 @@ describe("accountServices", () => {
       row("session", { username: undefined }),
       key("token"),
     ];
-    const uses = connector("uses", {
-      type: "credential",
-      strategy: "bearer",
-      storage: "bound",
-      accountId: accounts[4]!.accountId,
-    });
+    const uses = connector("uses", undefined, { usesAccounts: [accounts[4]!.accountId] });
     const shown = accountServices({ accounts, connectors: [uses] });
     expect(shown.map(({ service }) => service)).toEqual(["example.com"]);
     expect(shown[0]!.accounts.map(({ username, ways }) => [username, names(ways)])).toEqual([
@@ -267,14 +263,11 @@ describe("accountServices", () => {
             sites: [`https://${["a", "b", "c"][index % 3]}.example${index % 2}.com`],
           }),
     );
-    const connectors = accounts.slice(0, 6).map((item, index) =>
-      connector(`con${index}x`, {
-        type: "credential",
-        strategy: "bearer",
-        storage: "bound",
-        accountId: item.accountId,
-      }),
-    );
+    const connectors = accounts
+      .slice(0, 6)
+      .map((item, index) =>
+        connector(`con${index}x`, undefined, { usesAccounts: [item.accountId] }),
+      );
     const sets = [
       set(accounts[1]!, accounts[2]!, connectors[0]!),
       // Named twice, and one that is gone: the first set naming a way has it.

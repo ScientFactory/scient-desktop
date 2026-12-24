@@ -8,6 +8,7 @@ import type {
 import {
   accountServices,
   confirmedWays,
+  connectorRow,
   serviceOf,
   wayKey,
   type AccountService,
@@ -41,6 +42,21 @@ export interface ServiceView {
   readonly service: string;
   readonly accounts: ReadonlyArray<ServiceAccountView>;
 }
+
+/**
+ * Whether `way` can be said to be none of the others' beside it. A connector and the one row it
+ * signs in with are the same account whatever anyone says.
+ */
+export const canBeApart = (way: ServiceWay, ways: ReadonlyArray<ServiceWay>) => {
+  const rowOf = (each: ServiceWay) =>
+    each.type === "account"
+      ? each.account.accountId
+      : each.type === "connector"
+        ? connectorRow(each.connector)
+        : undefined;
+  const row = rowOf(way);
+  return ways.some((other) => other !== way && (row === undefined || rowOf(other) !== row));
+};
 
 /** Every way in by service and account, joined with the rows that show them. */
 export function serviceViews(input: {

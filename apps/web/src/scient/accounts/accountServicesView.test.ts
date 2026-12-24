@@ -7,12 +7,19 @@ import {
   type AccountsSnapshot,
   type ConnectorSummary,
 } from "@t3tools/contracts";
-import { accountServices, confirmedWays, withSorting } from "@t3tools/shared/scientAccountIdentity";
+import {
+  accountServices,
+  confirmedWays,
+  connectorMark,
+  sameSets,
+  withSorting,
+} from "@t3tools/shared/scientAccountIdentity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ownAccount, sameAccount } from "./accountSorting";
 import {
   accountTargets,
+  canBeApart,
   controllableWays,
   matchesServiceAccount,
   matchingServices,
@@ -258,10 +265,27 @@ describe("sorting", () => {
       const apart = withSorting(paired, ownAccount({ ...lab, sets: paired }, way)!.change);
       const left = apart.find(({ ways }) => ways.some((each) => each.way.type === "connector"));
       expect(left).toEqual({
-        ways: [{ way: wayOfMcp, as: "1" }],
+        ways: [{ way: wayOfMcp, as: connectorMark(mcp, []) }],
         services: ["github.com"],
       });
     }
+    // An Undo from before one of them moved in and out again is a late one: the services differ.
+    const wider = sameAccount(
+      { ...lab, accounts: [main, mail], sets: paired },
+      refOf(mail),
+      wayOfMcp,
+    )!;
+    const widened = withSorting(paired, wider.change);
+    const parted = ownAccount({ ...lab, accounts: [main, mail], sets: widened }, refOf(mail))!;
+    const later = withSorting(widened, parted.change).filter(({ ways }) => ways.length > 1);
+    expect(later[0]!.ways).toHaveLength(paired[0]!.ways.length);
+    expect(sameSets(later, paired)).toBe(false);
+    // A connector that is only its one row's is never offered to be told from it.
+    const itsOwn = { ...mcp, usesAccounts: [main.accountId] };
+    const [shown] = viewOf([main], { connectors: [itsOwn] })[0]!.accounts;
+    expect(shown!.ways.map((way) => canBeApart(way, shown!.ways))).toEqual([false, false]);
+    const [three] = viewOf([main, copy], { connectors: [itsOwn] })[0]!.accounts;
+    expect(three!.ways.map((way) => canBeApart(way, three!.ways))).toEqual([true, true, true]);
     // Not set apart, the copy comes along with what is said of either.
     for (const way of [main, copy]) {
       const { sets } = sameAccount(rows, wayOfDrive, refOf(way))!.change;

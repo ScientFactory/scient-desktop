@@ -328,13 +328,14 @@ an agent to pin the task. **Any account** leaves the choice to the task. Before 
 checks that the sign-in you chose still works in its profile on this computer, signing back in by
 itself when it can. When it doesn't work, the run uses another saved sign-in into the same account,
 if one is signed in and you allow agents to use it and its profile. That is the same username at the
-same site saved in another profile, or a sign-in you marked **Same account as…**, never a guess. If you also keep another account with
+same site saved in another profile, or a sign-in you marked **Same account as…**, never a guess. A Google
+session kept without a password isn't switched to: only Google can say who it is. If you also keep another account with
 that username at the same site, such as one for each organization, only the sign-in you chose is used, until you say they are one account.
 **Only** one sign-in keeps the task to that one. A sign-in or profile set to **Ask me** isn't used,
 because nobody is there to answer: allow it for the task's project, or everywhere. No run ever uses
 someone else's session: when the profile you chose is signed in as another person, the task stops
 and tells you. The run also can't use a connector you said is another account there, or one you sorted
-and then signed in again: choose **Same account as…** for it once more. **Services** lists the tasks under
+and then signed in again or gave another key: choose **Same account as…** for it once more. **Services** lists the tasks under
 the account they run as.
 
 For Google sessions it uses Google's report for that address. On other sites it

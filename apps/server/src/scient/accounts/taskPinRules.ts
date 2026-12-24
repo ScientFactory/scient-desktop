@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import {
   confirmedWays,
+  connectorRow,
   connectorService,
   servicesOf,
   signInAddress,
@@ -23,7 +24,7 @@ import { sitesNest, siteUnder } from "@t3tools/shared/scientSiteMatch";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { authorizationDecision } from "./AccountDecisions.ts";
+import { authorizationDecision, isGoogleSessionRow } from "./AccountDecisions.ts";
 import { TaskPin } from "./AccountPersistence.ts";
 import { checkAddress } from "./checkAddress.ts";
 
@@ -149,6 +150,8 @@ export function otherWays(
       !row.details.institution &&
       !row.details.proxyUrl &&
       Boolean(usernameOf(row)) &&
+      // Its state is what Google last said of the profile; no look can say it still is.
+      !isGoogleSessionRow(row) &&
       authorizationDecision(true, row.controls, {
         projectId: pin.projectId as ProjectId | undefined,
         unattended: true,
@@ -159,7 +162,7 @@ export function otherWays(
 }
 
 /**
- * Whether a connector the person sorted is not, as far as they said, the pinned sign-in's account,
+ * Whether a connector the person sorted, itself or by its row, is not, as far as they said, the pinned sign-in's account,
  * at a service the task runs at: put with another, set apart, or signed in again since. One they
  * never sorted stays usable; when the pin or its row can't be read, any they sorted is refused.
  */
@@ -168,15 +171,21 @@ export function connectorIsSomeoneElse(
   { accounts, accountSets }: PinnedAmong,
   connector: IdentityConnector,
 ): boolean {
-  const { connectorId } = connector;
-  const isIt = (way: AccountWayRef) => way.type === "connector" && way.connectorId === connectorId;
-  const said = accountSets?.find(({ ways }) => ways.some(({ way }) => isIt(way)));
+  const isIt = (way: AccountWayRef) =>
+    way.type === "connector" && way.connectorId === connector.connectorId;
+  const its = connectorRow(connector);
+  const said =
+    accountSets?.find(({ ways }) => ways.some(({ way }) => isIt(way))) ??
+    // One they didn't sort is whoever its row is.
+    accountSets?.find(({ ways }) =>
+      ways.some(({ way }) => way.type === "account" && way.accountId === its),
+    );
   if (said === undefined) return false;
   if (pin === "unreadable") return true;
   const row = accounts.find(({ accountId }) => accountId === pin.accountId);
   if (!stillPinned(pin, row)) return true;
-  const its = confirmedWays({ accounts, connectors: [connector], sets: accountSets });
-  if (its({ type: "account", accountId: row.accountId }).some(isIt)) return false;
+  const waysOf = confirmedWays({ accounts, connectors: [connector], sets: accountSets });
+  if (waysOf({ type: "account", accountId: row.accountId }).some(isIt)) return false;
   const beside = accounts.filter(({ accountId }) =>
     said.ways.some(({ way }) => way.type === "account" && way.accountId === accountId),
   );

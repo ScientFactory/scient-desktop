@@ -49,7 +49,7 @@ import * as Stream from "effect/Stream";
 import { AccountsService, laterThan, typedDigest } from "../../accounts/AccountsService.ts";
 import { connectorKeyAuth, keepTypedConnectorKeys } from "./connectorKeyMigration.ts";
 import { accountTokenRef, boundAccountId } from "../../accounts/AccountBoundRef.ts";
-import { accountName, type AccountId } from "@t3tools/contracts";
+import { accountName, AccountId } from "@t3tools/contracts";
 import {
   type ConnectorSessionsShape,
   makeConnectorSessions,
@@ -190,7 +190,7 @@ import {
   type LocalSignInHandler,
   makeLocalConnectorHost,
 } from "./LocalConnectorProcesses.ts";
-import { makeLocalConnectors } from "./LocalConnectors.ts";
+import { makeLocalConnectors, signInAccountOf } from "./LocalConnectors.ts";
 import { makeRunTool, type RunTool } from "./PackageSource.ts";
 
 const MAX_CONNECTORS = 30;
@@ -400,6 +400,19 @@ const authSummary = (auth: ConnectorAuthRecord): ConnectorAuthSummary => {
   }
 };
 
+const isAccountId = Schema.is(AccountId);
+
+/** The Accounts rows a connector signs in with, by its record alone. */
+const usesAccounts = ({ auth, local }: ConnectorRecord) => {
+  const keys = [
+    ...(auth.type === "credential" ? [auth.accountRef ?? auth.credentialRef] : []),
+    ...Object.values(local?.keys ?? {}),
+  ].flatMap((ref) => Option.toArray(boundAccountId(ref)));
+  const signIn = local && signInAccountOf(local);
+  const rows = [...new Set([...keys, ...(isAccountId(signIn) ? [signIn] : [])])].toSorted();
+  return rows.length ? { usesAccounts: rows } : {};
+};
+
 const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): ConnectorSummary => ({
   connectorId: record.connectorId,
   serverName: record.serverName,
@@ -412,6 +425,7 @@ const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): Connect
   status: record.status,
   enabled: record.enabled,
   authRevision: record.authRevision,
+  ...usesAccounts(record),
   availability: record.availability,
   ...(record.agents === undefined ? {} : { agents: record.agents }),
   ...(view === undefined ? {} : choiceFieldsOf(record, view)),
@@ -3996,6 +4010,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ? "This connected service was removed in Scient."
             : lostGrantMessage(record),
         );
+      }
+      const notFor = request.refuses?.(toSummary(record));
+      if (notFor !== undefined) {
+        yield* recordToolUse("denied");
+        yield* recordToolCall("denied", { failureClass: "unavailable" });
+        return connectorUnavailableResponse(request, notFor);
       }
       const providerSessionId = request.scope.thread?.providerSessionId;
       if (providerSessionId === undefined) {

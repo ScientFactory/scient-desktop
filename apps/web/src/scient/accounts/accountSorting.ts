@@ -35,7 +35,7 @@ function named({ accounts, connectors }: Sortable, way: AccountWayRef) {
     return row && { way, as: rowMark(row) };
   }
   const connector = connectors.find(({ connectorId }) => connectorId === way.connectorId);
-  return connector && { way, as: connectorMark(connector) };
+  return connector && { way, as: connectorMark(connector, accounts) };
 }
 
 /** Who `way` is now, to tell whether it still is when the person has chosen. */

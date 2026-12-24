@@ -1,4 +1,5 @@
 import type {
+  AccountId,
   AccountSet,
   AccountSummary,
   AccountWayRef,
@@ -18,19 +19,19 @@ import { siteHost, siteOf, siteUnder } from "./scientSiteMatch.ts";
 /** A connector, as far as whose it is goes. */
 export type IdentityConnector = Pick<
   ConnectorSummary,
-  "connectorId" | "displayName" | "accountLabel" | "url" | "auth" | "authRevision" | "enabled"
+  | "connectorId"
+  | "displayName"
+  | "accountLabel"
+  | "url"
+  | "auth"
+  | "authRevision"
+  | "usesAccounts"
+  | "enabled"
 > & {
-  readonly local?:
-    | {
-        readonly signIn?:
-          | { readonly site: string; readonly accountId?: string | undefined }
-          | undefined;
-        readonly setup: ReadonlyArray<{ readonly field: { readonly sensitive: boolean } }>;
-      }
-    | undefined;
+  readonly local?: { readonly signIn?: { readonly site: string } | undefined } | undefined;
 };
 
-type IdentityRow = Pick<AccountSummary, "accountId" | "name" | "details">;
+type IdentityRow = Pick<AccountSummary, "accountId" | "name" | "details" | "secrets">;
 
 export const wayKey = (way: AccountWayRef): string =>
   way.type === "account" ? `account:${way.accountId}` : `connector:${way.connectorId}`;
@@ -42,6 +43,7 @@ const ALSO: ReadonlyArray<readonly [domain: string, service: string]> = [
   ["youtube.com", "google.com"],
   ["live.com", "microsoft.com"],
   ["microsoftonline.com", "microsoft.com"],
+  ["login.windows.net", "microsoft.com"],
   ["office.com", "microsoft.com"],
   ["microsoft365.com", "microsoft.com"],
   ["outlook.com", "microsoft.com"],
@@ -69,11 +71,19 @@ export const signInAddress = ({
   return (loginSiteKey(loginUrl ?? sites[0] ?? "") ?? "") + loginTenant(loginUrl) + search + hash;
 };
 
-/** What a row is right now: who it signs in as, and where. `AccountSet` remembers it. */
-export function rowMark({ details }: Pick<IdentityRow, "details">): string {
+/**
+ * What a row is right now: who it signs in as, and where. A key says no name, so it is the key it
+ * holds, as far as Scient shows it: another put in its place may be anyone's. `AccountSet` remembers it.
+ */
+export function rowMark({ details, secrets }: Pick<IdentityRow, "details" | "secrets">): string {
   return details.kind === "website"
     ? JSON.stringify([loginUserKey(details.username), signInAddress(details)])
-    : details.kind;
+    : JSON.stringify([
+        details.kind,
+        ...Object.keys(secrets)
+          .sort()
+          .map((field) => [field, secrets[field]?.source, secrets[field]?.hint ?? ""]),
+      ]);
 }
 
 /** Every service `rows` open, each once. */
@@ -84,14 +94,23 @@ export const servicesOf = (rows: ReadonlyArray<Pick<IdentityRow, "details">>): s
 ];
 
 /** What a task's choice of a row means: who it is, in which profile, and what it opens. */
-export const choiceMark = (row: Pick<IdentityRow, "details">): string =>
+export const choiceMark = (row: Pick<IdentityRow, "details" | "secrets">): string =>
   row.details.kind === "website"
     ? JSON.stringify([rowMark(row), row.details.profileId ?? "", row.details.sites])
     : rowMark(row);
 
-/** Signed in again, a connector may be anyone's: its grant's own number says so. */
-export const connectorMark = (connector: Pick<IdentityConnector, "authRevision">) =>
-  String(connector.authRevision);
+/** Signed in again, or given another key, a connector may be anyone's: its grant and rows say so. */
+export const connectorMark = (
+  { authRevision, usesAccounts = [] }: Pick<IdentityConnector, "authRevision" | "usesAccounts">,
+  accounts: ReadonlyArray<IdentityRow>,
+) =>
+  JSON.stringify([
+    authRevision,
+    ...usesAccounts.map((id) => {
+      const row = accounts.find(({ accountId }) => accountId === id);
+      return [id, row ? rowMark(row) : ""];
+    }),
+  ]);
 
 /**
  * The same sign-in kept twice, in two profiles or two rows: one username, exactly the same sites,
@@ -105,14 +124,11 @@ function signInKey({ details }: Pick<IdentityRow, "details">): string | undefine
   return JSON.stringify([username, signInAddress(details), [...new Set(sites)].sort()]);
 }
 
-/** The one saved row a connector acts as: its key, or the sign-in it uses and nothing else. */
-function connectorRow(connector: IdentityConnector): string | undefined {
-  if (connector.auth.type === "credential") return connector.auth.accountId;
-  return connector.auth.type === "none" &&
-    !connector.local?.setup.some(({ field }) => field.sensitive)
-    ? connector.local?.signIn?.accountId
-    : undefined;
-}
+/** The one saved row a connector acts as: the key or sign-in it uses, and nothing else. */
+export const connectorRow = ({
+  usesAccounts = [],
+}: Pick<IdentityConnector, "usesAccounts">): AccountId | undefined =>
+  usesAccounts.length === 1 ? usesAccounts[0] : undefined;
 
 export interface IdentityInput {
   readonly accounts: ReadonlyArray<IdentityRow>;
@@ -127,7 +143,8 @@ function sorting({ accounts, connectors, sets }: IdentityInput) {
   const marks = new Map<string, string>([
     ...accounts.map((row) => [`account:${row.accountId}`, rowMark(row)] as const),
     ...(connectors ?? []).map(
-      (connector) => [`connector:${connector.connectorId}`, connectorMark(connector)] as const,
+      (connector) =>
+        [`connector:${connector.connectorId}`, connectorMark(connector, accounts)] as const,
     ),
   ]);
   const saidOf = new Map<string, { readonly set: AccountSet; readonly current: boolean }>();
@@ -201,7 +218,9 @@ export function withSorting(said: ReadonlyArray<AccountSet>, sorted: SortedWays)
 /** The same sets, saying the same. */
 export const sameSets = (a: ReadonlyArray<AccountSet>, b: ReadonlyArray<AccountSet>) => {
   const said = (sets: ReadonlyArray<AccountSet>) =>
-    JSON.stringify(sets.map(({ ways }) => ways.map(({ way, as }) => [wayKey(way), as])));
+    JSON.stringify(
+      sets.map(({ ways, services }) => [ways.map(({ way, as }) => [wayKey(way), as]), services]),
+    );
   return said(a) === said(b);
 };
 

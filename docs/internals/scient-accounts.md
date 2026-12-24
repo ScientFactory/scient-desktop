@@ -324,7 +324,7 @@ about identity is written on a row, and two relations are never mixed:
   the row it acts as, and keys of one value together.
 - **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
   sites and the same sign-in address, query and fragment included (`signInAddress`: a tenant can be only there); a
-  connector whose only credential is that row; or ways the person put together. A university's row is
+  connector whose only credential is that row (`usesAccounts`); or ways the person put together. A university's row is
   never confirmed by likeness. Each way is in exactly one confirmed account.
 
 The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
@@ -334,7 +334,8 @@ or the first connector put beside a row they set apart would bring back what the
 A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`), and a way left
 alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
 the `services` its rows were at, since a connector names none of them. Each member keeps what it was
-(`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is confirmed no
+(`as`: username and tenant; for a key, which key it holds, by the hint Scient shows; for a connector, its
+`authRevision` and the rows it uses). Once that differs the way is confirmed no
 longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
 says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
 the guesses shown with them, so two tenants with one username are two choices, told apart by name, site,
@@ -2044,7 +2045,8 @@ included, so one set to Ask counts only once approved for the project. It is loo
 since it can list its sites in another order. One counts for nothing while another row here, not confirmed
 the same, has its username where a look could show it (`showTogether`: one's site holds or lies under
 the other's, or both are asked on one page, as all of Microsoft's are): the look reads a username, so it could
-take one tenant for the other. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
+take one tenant for the other. Google's own session rows are never another way: their state is what Google last
+said, which no look can renew. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
 instead. Another way that shows someone else is only passed over: it is never used, and which way is
 looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
 written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
@@ -2126,8 +2128,9 @@ the proxy route, so their linked grant is checked against the pin before Scient 
 signs in. A connector the person put with another account at the pin's service is refused
 (`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was
 put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
-put with frees nothing, and signed in again it is nobody's until the person says whose it is. One nobody sorted
-may be anyone's and stays usable. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused. A run whose records
+put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it
+is. The runtime asks it of the record the request goes out with (`refuses`). One nobody sorted, itself or by its row,
+may be anyone's and stays usable. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused, and every connector while Accounts can't be read. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a

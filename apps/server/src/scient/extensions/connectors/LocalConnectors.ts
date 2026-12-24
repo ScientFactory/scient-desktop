@@ -226,7 +226,7 @@ const tokenParams = (params: unknown) => {
 };
 
 /** The account id a record's `signIn` names. */
-const signInAccountOf = (local: Pick<LocalLaunchRecord, "signIn">) =>
+export const signInAccountOf = (local: Pick<LocalLaunchRecord, "signIn">) =>
   local.signIn?.startsWith(ACCOUNT_PREFIX) ? local.signIn.slice(ACCOUNT_PREFIX.length) : undefined;
 
 const NO_CREDENTIALS = credentialSet([]);
