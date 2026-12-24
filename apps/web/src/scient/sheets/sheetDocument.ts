@@ -205,6 +205,8 @@ export class SheetDocument {
         readonly count: number;
         /** Whether the server already answered this once without knowing. */
         readonly again?: boolean;
+        /** The saves without an answer before this one. One of them can have the same bytes. */
+        readonly before?: DraftState["sends"];
       }
     | undefined;
 
@@ -453,12 +455,15 @@ export class SheetDocument {
       const from = stored?.from;
       const ended = from !== undefined && (rests === from || here.has(from));
       const state = arrived(found.state, revision, !left && !ended);
+      // A save without an answer may have reached the file, and that be put back since. One under way will still tell.
+      const unanswered = found.state.sends?.some((one) => !one.decided && one.count > state.saved);
+      const doubt = state.changed ?? (unanswered && !this.underWay ? "unsure" : undefined);
       // With all of it undone there is nothing to decide. That, or Keep, goes on with the edits as they were made, for
       // this is the version they were made for: a save may still arrive, and an undo has to count against it.
-      const settled =
-        state.changed === "unsure" &&
-        (resolve === "keep" || !unsavedAfter(found.commands, state.saved));
-      const changed = state.revision !== revision ? true : settled ? undefined : state.changed;
+      const keeps = doubt === "unsure" && resolve === "keep";
+      const settled = keeps || (doubt === "unsure" && !unsavedAfter(found.commands, state.saved));
+      const changed = state.revision !== revision ? true : settled ? undefined : doubt;
+      const sends = keeps ? state.sends?.map((one) => ({ ...one, decided: true })) : state.sends;
       const unsaved =
         changed !== undefined || state.behind
           ? unsavedAfter(found.commands, state.saved)
@@ -472,7 +477,8 @@ export class SheetDocument {
         resolve = "ask";
         continue;
       }
-      await this.takeUp({ ...found, state: { ...state, changed } }, left !== undefined, resolve);
+      const now = { ...state, changed, sends };
+      await this.takeUp({ ...found, state: now }, left !== undefined, resolve);
       return;
     }
   }
@@ -938,7 +944,8 @@ export class SheetDocument {
       }
       const { bytes } = outcome;
       const revision = await officeRevision(bytes);
-      this.attempt = { bytes, revision, mutationId: randomUUID(), count };
+      const before = this.draft.sends;
+      this.attempt = { bytes, revision, mutationId: randomUUID(), count, before };
       await this.send();
     } catch (cause) {
       const kind = this.attempt ? "unconfirmed" : "failed";
@@ -993,7 +1000,7 @@ export class SheetDocument {
       if (before) {
         // The save before this one did arrive. These bytes hold its edits too.
         await this.landed(before.revision, before.count);
-        this.attempt = { ...attempt, mutationId: randomUUID() };
+        this.attempt = { ...attempt, mutationId: randomUUID(), before: undefined };
         return this.send();
       }
       const untouched = failure === "revision_conflict" || cause.publicationOutcome === "unchanged";
@@ -1005,7 +1012,7 @@ export class SheetDocument {
       }
       this.attempt = undefined;
       const changed = failure === "revision_conflict" ? true : this.draft.changed;
-      const sends = untouched ? earlier : [...earlier, { revision, count }];
+      const sends = untouched ? attempt.before : [...earlier, { revision, count }];
       await this.setDraft({ ...this.draft, sends, changed });
       if (failure === "revision_conflict") this.update({ changed: true });
       else {

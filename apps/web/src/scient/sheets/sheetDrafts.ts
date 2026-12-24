@@ -9,6 +9,8 @@ export interface SentSave {
   readonly count: number;
   /** Whether it has edits besides that are not in the list. */
   readonly more?: boolean | undefined;
+  /** Someone chose Keep without knowing whether it arrived. It is not asked about again. */
+  readonly decided?: boolean | undefined;
 }
 
 /** Which version of the file the edits go with, and how many of them it already has. */

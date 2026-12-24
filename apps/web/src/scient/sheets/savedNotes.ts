@@ -98,10 +98,17 @@ export const savedNotes = {
       return { ...draft, state: { ...state, ...rest, revision, saved, behind, sends } };
     }
     const waiting = known.flatMap(({ sends }) => sends.filter((one) => one.count > state.saved));
+    // Only this very list tells what was decided: one before it does not know, and a note of its own can be newer.
+    const mine = [state.sends, notes[state.by]?.sends].filter((list) => list !== undefined);
+    const decided = (revision: string) => {
+      const same = mine.flatMap((list) => list.filter((one) => one.revision === revision));
+      return (same.length > 0 && same.every((one) => one.decided)) || undefined;
+    };
     // Of the same save, what is known of this very list tells more than what is known of one before it.
     const sends = [...(state.sends ?? []), ...waiting]
       .toSorted((one, other) => other.count - one.count)
-      .filter((one, at, all) => all.findIndex((same) => same.revision === one.revision) === at);
+      .filter((one, at, all) => all.findIndex((same) => same.revision === one.revision) === at)
+      .map((one) => ({ ...one, decided: decided(one.revision) }));
     return { ...draft, state: { ...state, sends } };
   },
 };
