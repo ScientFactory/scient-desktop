@@ -18,6 +18,14 @@ const comparable = (text: string) =>
     .replace(/\/+$/u, "")
     .replace(/\.git$/u, "");
 
+/** One repository, however it is written: `git+https://…/x.git`, `http://…/x/`, `git@host:o/x`. */
+const comparableRepository = (text: string) =>
+  comparable(text)
+    .replace(/^git\+/u, "")
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//u, "")
+    .replace(/^[^/@]+@/u, "")
+    .replace(/^([^/:]+):(?!\d+(?:\/|$))/u, "$1/");
+
 /**
  * Whether two packages are the same plugin, in any version. Names are not globally unique, so a
  * different repository, or a different author when a repository is missing, means another plugin.
@@ -28,7 +36,7 @@ export const isSameAgentPlugin = (
 ): boolean => {
   if (left === undefined || right === undefined || left.name !== right.name) return false;
   if (left.repository !== undefined && right.repository !== undefined)
-    return comparable(left.repository) === comparable(right.repository);
+    return comparableRepository(left.repository) === comparableRepository(right.repository);
   return (
     left.author === undefined ||
     right.author === undefined ||
