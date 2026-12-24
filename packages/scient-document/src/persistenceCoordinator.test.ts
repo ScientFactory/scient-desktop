@@ -882,31 +882,46 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
-  it("saves once a merge the view put off is taken, however long the save had failed", async () => {
-    installSaveClock();
-    let full = true;
-    let composing = true;
-    const h = fixture({
-      classifyFailure: () => "transient",
-      describeOutcome: () => "unchanged",
-      prepareExternalUpdate: () => (composing ? "defer" : () => {}),
-    });
-    const save = h.write.getMockImplementation()!;
-    h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
-    h.coordinator.change("a=2\nb=1\n");
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(h.coordinator.getSnapshot().error).toBe("full");
-    h.coordinator.change("a=3\nb=1\n");
-    h.setDisk("a=1\nb=9\n");
-    full = false;
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(h.write).toHaveBeenCalledTimes(4);
-    composing = false;
-    h.coordinator.resumeExternalUpdates();
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(h.disk().source).toBe("a=3\nb=9\n");
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
-  });
+  it.each(["", " and the app reconnected", " and a check failed", " and the edit was undone"])(
+    "settles once a merge the view put off twice is taken, after a save failed for long%s",
+    async (since) => {
+      installSaveClock();
+      let full = true;
+      let composing = true;
+      const h = fixture({
+        classifyFailure: () => "transient",
+        describeOutcome: () => "unchanged",
+        prepareExternalUpdate: () => (composing ? "defer" : () => {}),
+      });
+      const save = h.write.getMockImplementation()!;
+      h.write.mockImplementation((intent) => (full ? Promise.reject("full") : save(intent)));
+      h.coordinator.change("a=2\nb=1\n");
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.coordinator.getSnapshot().error).toBe("full");
+      const next = since.includes("undone") ? "a=1\n" : "a=3\n";
+      h.coordinator.change(`${next}b=1\n`);
+      h.setDisk("a=1\nb=9\n");
+      full = false;
+      if (since.includes("check")) h.read.mockRejectedValueOnce("unreadable");
+      if (since.includes("reconnected")) {
+        h.coordinator.setConnected(false);
+        h.coordinator.setConnected(true);
+      }
+      await vi.advanceTimersByTimeAsync(60_000);
+      h.coordinator.resumeExternalUpdates();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.write).toHaveBeenCalledTimes(4);
+      composing = false;
+      h.coordinator.resumeExternalUpdates();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.disk().source).toBe(`${next}b=9\n`);
+      expect(h.coordinator.getSnapshot()).toMatchObject({
+        draftSource: `${next}b=9\n`,
+        pending: false,
+        error: null,
+      });
+    },
+  );
 
   it.each([
     ["the version", false],

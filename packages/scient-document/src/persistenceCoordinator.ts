@@ -345,8 +345,11 @@ export class DocumentPersistenceCoordinator<
   /** Where saves and reads go; replaced only by the holder of a rename. */
   private io: DocumentPersistenceIo<R>;
   private publicationUncertain = false;
-  /** A failed save is due again, so its shown error doesn't hold the next write. */
-  private savingAgain = false;
+  /**
+   * A save failed or was refused and goes again, whatever its error shows or its reads do. Ends
+   * when a write starts, nothing is left to save, or saving stops for the person (`publish`).
+   */
+  private saveDue = false;
   private keepingLocal = false;
   /** The person's text was kept over the version now the baseline, and the save is still due. */
   private replacesOther = false;
@@ -566,7 +569,7 @@ export class DocumentPersistenceCoordinator<
   ): { readonly version: number; readonly change: DocumentSourceChange | null } {
     this.replayingEarlierSave = false;
     this.conflictStopped = false;
-    const resume = this.resumeStoppedWrite();
+    this.resumeStoppedWrite();
     const origin = options.origin ?? (kind === "edit" ? "edit" : "history");
     if (patches === null) {
       // Untracked: the format's own editor keeps history; nothing to record.
@@ -586,7 +589,6 @@ export class DocumentPersistenceCoordinator<
     const version = this.snapshot.editVersion + 1;
     // Recorded before any observer runs, so an edit an observer makes cannot change it.
     const change = this.update({
-      ...(resume ? { error: null } : {}),
       draftSource: source,
       editVersion: this.snapshot.editVersion + 1,
       // Editing on means this text was kept; the other stays in the file's history.
@@ -752,10 +754,12 @@ export class DocumentPersistenceCoordinator<
     this.drive();
   }
 
-  private resumeStoppedWrite(): boolean {
-    const stopped = this.stoppedWrite;
+  private resumeStoppedWrite(): void {
+    if (this.stoppedWrite === null) return;
+    if (this.snapshot.error === this.stoppedWrite.error)
+      this.snapshot = { ...this.snapshot, error: null };
     this.stoppedWrite = null;
-    return stopped !== null && this.snapshot.error === stopped.error;
+    this.saveDue = true;
   }
 
   /**
@@ -765,7 +769,10 @@ export class DocumentPersistenceCoordinator<
   flushNow(options: { readonly stopOnConflict?: boolean } = {}): Promise<boolean> {
     if (!options.stopOnConflict) {
       this.conflictStopped = false;
-      if (this.resumeStoppedWrite()) this.update({ error: null });
+      if (this.stoppedWrite !== null) {
+        this.resumeStoppedWrite();
+        this.publish();
+      }
     }
     if (
       this.disposed ||
@@ -773,15 +780,14 @@ export class DocumentPersistenceCoordinator<
       this.conflictWaits ||
       this.snapshot.attention !== null ||
       this.missingCreationHold ||
-      (this.snapshot.error !== null && this.retryTimer === null)
+      (this.snapshot.error !== null && !this.saveDue)
     ) {
       return Promise.resolve(false);
     }
     this.clearDebounce();
     // Saving by hand doesn't wait out the delay of a failed save.
-    if (this.retryTimer !== null) {
+    if (this.retryTimer !== null || this.snapshot.error !== null) {
       this.clearRetry();
-      this.savingAgain = true;
       this.update({ error: null });
     }
     if (options.stopOnConflict) this.conflictStops += 1;
@@ -1152,8 +1158,6 @@ export class DocumentPersistenceCoordinator<
     this.connected = connected;
     if (connected) {
       this.requestedGeneration += 1;
-      // A failed save that was waiting goes now, instead of being forgotten.
-      if (this.retryTimer !== null && this.ambiguousIntent !== null) this.savingAgain = true;
       this.saveFailures = 0;
       this.readFailures = 0;
       this.clearRetry();
@@ -1303,6 +1307,17 @@ export class DocumentPersistenceCoordinator<
       this.snapshot.currentMissing ||
       this.snapshot.attention !== null ||
       this.snapshot.authorizedCurrentReview !== null;
+    if (!needsPublication) {
+      this.saveFailures = 0;
+      if (this.saveDue) this.snapshot = { ...this.snapshot, error: null };
+    }
+    if (
+      !needsPublication ||
+      this.snapshot.conflict !== null ||
+      this.snapshot.attention !== null ||
+      this.stoppedWrite !== null
+    )
+      this.saveDue = false;
     const pending =
       needsPublication ||
       this.renameHold !== null ||
@@ -1396,7 +1411,7 @@ export class DocumentPersistenceCoordinator<
       this.writeOperation !== null ||
       this.externalUpdateHolds.size > 0 ||
       this.readOperation !== null ||
-      this.snapshot.error !== null ||
+      (this.snapshot.error !== null && !this.saveDue) ||
       this.snapshot.attention !== null ||
       this.snapshot.conflict !== null ||
       this.missingCreationHold ||
@@ -1448,8 +1463,7 @@ export class DocumentPersistenceCoordinator<
       this.startRead(request);
       return;
     }
-    if (this.snapshot.conflict !== null || (this.snapshot.error !== null && !this.savingAgain))
-      return;
+    if (this.snapshot.conflict !== null || (this.snapshot.error !== null && !this.saveDue)) return;
     if (this.missingCreationHold) return;
     if (this.verificationNeeded) {
       this.startRead({ purpose: { type: "verify" } });
@@ -1478,7 +1492,7 @@ export class DocumentPersistenceCoordinator<
 
   private startWrite(intent: DocumentSaveIntent): void {
     const id = this.nextOperationId++;
-    this.savingAgain = false;
+    this.saveDue = false;
     this.writeOperation = { id, intent };
     this.ambiguousIntent = intent;
     this.publish();
@@ -1509,6 +1523,7 @@ export class DocumentPersistenceCoordinator<
     } catch (error) {
       if (this.writeOperation?.id !== id) return;
       this.writeOperation = null;
+      this.saveDue = true;
       const kind = this.classify(error);
       if (kind === "conflict") {
         this.publicationUncertain = false;
@@ -1537,7 +1552,7 @@ export class DocumentPersistenceCoordinator<
   }
 
   private startRead(request: ReadRequest): void {
-    this.savingAgain = false;
+    this.resumeStoppedWrite();
     const operation: ActiveRead = {
       id: this.nextOperationId++,
       request,
@@ -1660,25 +1675,21 @@ export class DocumentPersistenceCoordinator<
       }
       if (disk.truncated || disk.readOnly) {
         operation.request.resolve?.(false);
-        this.update({
-          error: new Error(
+        this.handleReadFailure(
+          new Error(
             disk.truncated
               ? "The file is too large to read completely; your local edits remain open."
               : "The file is now read-only; your local edits remain open.",
           ),
-        });
+          "terminal",
+        );
         return;
       }
       this.reconciledGeneration = operation.generation;
       this.readFailures = 0;
-      const failing = this.failingSaveError;
       const accepted = this.acceptRead(disk, purpose);
-      // The save this check was for is still due, now or once a view takes the merge.
-      if (failing !== null && this.snapshot.error === failing) this.savingAgain = true;
-      if (this.snapshot.draftSource === this.snapshot.baselineSource) this.saveFailures = 0;
       operation.request.resolve?.(accepted);
       this.scheduleDraft();
-      if (this.savingAgain) this.drive();
     } catch (error) {
       if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
@@ -1704,18 +1715,15 @@ export class DocumentPersistenceCoordinator<
       }
       const kind = this.classify(error);
       const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
-      const failures = this.checkingFailedSave ? this.saveFailures : this.readFailures;
+      // The check before a save goes again is one of that save's tries.
+      const failures = this.saveDue ? this.saveFailures : this.readFailures;
       const delay = delays[failures];
       if (kind === "transient" && delay !== undefined) {
         this.readRequest ??= operation.request;
         this.clearDebounce();
-        if (this.checkingFailedSave) this.saveFailures += 1;
+        if (this.saveDue) this.saveFailures += 1;
         else this.readFailures += 1;
-        this.retryTimer = setTimeout(() => {
-          this.retryTimer = null;
-          this.publish();
-          this.drive();
-        }, delay);
+        this.retryAfter(delay);
         this.publish();
       } else {
         operation.request.resolve?.(false);
@@ -1979,19 +1987,26 @@ export class DocumentPersistenceCoordinator<
     const clean =
       !current.pending ||
       (refused && this.mayHaveLanded === null && current.draftSource === current.baselineSource);
-    const failing = this.failingSaveError;
+    if (matchesAttempt) {
+      this.saveDue = false;
+      this.saveFailures = 0;
+    }
+    // A save still due shows its failure until it lands. A read that worked ends a read's own.
+    const failing = this.saveDue && current.error !== this.readFailure ? current.error : null;
     // Text the person has since moved on from may or may not be on disk, so a merge can't
     // tell their undo from someone else's change.
     const canReconcile =
       !this.publicationUncertain &&
       this.reconciliationCount < 3 &&
       !(this.mayHaveLanded !== null && attempted?.source !== current.draftSource);
-    this.ambiguousIntent = null;
-    this.verificationNeeded = false;
+    const settle = () => {
+      this.ambiguousIntent = null;
+      this.verificationNeeded = false;
+    };
     if (matchesDraft || matchesAttempt || matchesBaseline) {
+      settle();
       this.publicationUncertain = false;
       const adopt = matchesDraft || clean;
-      if (matchesAttempt) this.saveFailures = 0;
       if (!adopt && matchesAttempt && !matchesBaseline)
         this.confirmedBaselineVersion =
           attempted !== null && this.issuedIntents.has(attempted) ? attempted.editVersion : null;
@@ -2009,7 +2024,7 @@ export class DocumentPersistenceCoordinator<
             ? Math.max(current.confirmedEditVersion, attempted.editVersion)
             : current.confirmedEditVersion,
         conflict: null,
-        error: adopt || matchesAttempt ? null : failing,
+        error: failing,
       });
       return true;
     }
@@ -2039,8 +2054,6 @@ export class DocumentPersistenceCoordinator<
             return false;
           }
           if (prepared === "defer") {
-            // Nothing is settled yet, so the save this check was for is still the one due.
-            this.ambiguousIntent = attempted;
             this.reconciliationDeferred = true;
             this.verificationNeeded = true;
             this.publish();
@@ -2066,6 +2079,7 @@ export class DocumentPersistenceCoordinator<
             } catch {
               exact = null;
             }
+            settle();
             this.nextChange = { patches: exact, origin: "external", kind: "external" };
             this.update({
               baselineSource: disk.source,
@@ -2074,7 +2088,7 @@ export class DocumentPersistenceCoordinator<
               editVersion: update.editVersion,
               ...(clean ? { confirmedEditVersion: update.editVersion } : {}),
               conflict: null,
-              error: merged.source === disk.source ? null : failing,
+              error: failing,
             });
             return true;
           }
@@ -2087,6 +2101,7 @@ export class DocumentPersistenceCoordinator<
       this.verificationNeeded = true;
       return false;
     }
+    settle();
     if (clean) {
       // Preserve the established clean-refresh behavior when an incremental
       // projection is unavailable. No unpublished local content is discarded.
@@ -2143,22 +2158,9 @@ export class DocumentPersistenceCoordinator<
     }
   }
 
-  /** What a save that still fails shows. It stays up through the check before the next try. */
-  private get failingSaveError(): unknown {
-    const { error } = this.snapshot;
-    return this.saveFailures > 0 && this.stoppedWrite === null && error !== this.readFailure
-      ? error
-      : null;
-  }
-
-  /** A read now is the check before a failed or refused save goes again, so it is one of its tries. */
-  private get checkingFailedSave(): boolean {
-    return this.ambiguousIntent !== null && !this.publicationUncertain;
-  }
-
   private handleReadFailure(error: unknown, kind: DocumentPersistenceFailureKind): void {
     // The check before saving again failed: the save still goes on trying.
-    if (this.checkingFailedSave) {
+    if (this.saveDue) {
       this.handleFailure(error, kind);
       return;
     }
@@ -2190,12 +2192,7 @@ export class DocumentPersistenceCoordinator<
     const delays = this.options.retryDelaysMs ?? SAVE_RETRY_DELAYS_MS;
     const delay = delays[Math.min(this.saveFailures, delays.length - 1)] ?? 0;
     this.saveFailures += 1;
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      this.savingAgain = true;
-      this.publish();
-      this.drive();
-    }, delay);
+    this.retryAfter(delay);
     if (kind !== "transient" || this.saveFailures > QUIET_SAVE_RETRIES) this.update({ error });
     else this.publish();
   }
@@ -2203,6 +2200,14 @@ export class DocumentPersistenceCoordinator<
   private clearDebounce(): void {
     if (this.debounceTimer !== null) clearTimeout(this.debounceTimer);
     this.debounceTimer = null;
+  }
+
+  private retryAfter(delay: number): void {
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.publish();
+      this.drive();
+    }, delay);
   }
 
   private clearRetry(): void {
