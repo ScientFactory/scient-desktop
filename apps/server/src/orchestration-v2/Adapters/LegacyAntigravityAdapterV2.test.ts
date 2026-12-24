@@ -588,6 +588,42 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
     ),
   );
 
+  it.effect.each(["QUOTA", "QUOTA_WITHOUT_RESULT", "QUOTA_LINK"])(
+    "reports a spent quota once, as a usage limit, when agy ends the run: %s",
+    (prompt) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // Clients see links without their query.
+          const link = prompt === "QUOTA_LINK" ? "See https://example.org/quota for more. " : "";
+          const message = `Individual quota reached. ${link}Please upgrade your subscription to increase your limits. Resets in 74h30m15s.`;
+          const h = yield* setupNative(prompt.toLowerCase());
+          const before = yield* DateTime.now;
+          yield* h.start(1, prompt);
+          const terminal = yield* h.terminal();
+          assert.equal(terminal.type, "turn.terminal");
+          if (terminal.type !== "turn.terminal" || terminal.status !== "failed")
+            return yield* Effect.die("Missing failed terminal");
+          assert.include(terminal.failure, { class: "usage_limit", message });
+          const wait = Date.parse(terminal.failure.resetAt ?? "") - DateTime.toEpochMillis(before);
+          assert.isAtLeast(wait, (74 * 3600 + 30 * 60 + 15) * 1000 - 1000);
+          // The exit ends the session with the turn's own message, so the banner stays a limit.
+          const errors = () =>
+            h.recorded.flatMap((event) =>
+              event.type === "provider_session.updated" && event.providerSession.status === "error"
+                ? [event.providerSession.lastError]
+                : [],
+            );
+          if (errors().length === 0)
+            yield* h.takeUntil(
+              (event) =>
+                event.type === "provider_session.updated" &&
+                event.providerSession.status === "error",
+            );
+          assert.deepEqual([...new Set(errors())], [message]);
+        }),
+      ),
+  );
+
   it.effect("rejects fabricated interactive responses and unsupported native rollback", () =>
     Effect.scoped(
       Effect.gen(function* () {

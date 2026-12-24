@@ -2701,6 +2701,8 @@
   "7d822069545a9d88": ["Este cliente é mais antigo que o servidor em ", ["environment"], "; o uso dele fica fora dos totais."],
   "c0866aaf188ceac1": ["Hoje às ", ["hour"]],
   "0104ebdbc1ec7df1": ["Ontem às ", ["hour"]],
+  "eb66cb3a1e684b00": "Limite de gastos do OpenRouter atingido",
+  "e0679d4dd22c010d": "Aumente-o no OpenRouter ou escolha outro modelo",
   "d940d01c67aba38b": "Geral",
   "94edf69eaf5edc87": "Todo o uso do seu plano neste ciclo de cobrança.",
   "9de99270831274a7": "Modelos do Cursor",
