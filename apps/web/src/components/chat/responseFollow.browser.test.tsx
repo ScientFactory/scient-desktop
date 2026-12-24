@@ -655,12 +655,15 @@ it("rests between changes: no frame loop while the run works and nothing changes
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
   await _setupFixture0(_fixture);
 
-  const key = "follow:idle";
+  const key = `follow:idle:${randomUUID()}`;
   const { history, runs } = await answeredThread(_fixture, key);
   const prompt = message(10, "user", { text: "Short follow-up", runId: "run-10" });
   const runningRuns = [...runs, run("run-10", "message-10", "running")];
   await _fixtureAct(() => _fixture.chat.sendAtEnd("message-10"));
+  // Left streaming at the end: under a shared id, a later test's message would resume its reveal.
+  const answerId = MessageId.make(`${key}:answer`);
   const answer = message(11, "assistant", {
+    id: answerId,
     runId: "run-10",
     streaming: true,
     text: "A short streaming answer.",
@@ -669,6 +672,15 @@ it("rests between changes: no frame loop while the run works and nothing changes
   // The answer appears and the follow catches up; then the provider pauses.
   await playUntil(_fixture, () => toEnd(_fixture) <= 1);
   await play(_fixture, 2000);
+  // The browser may measure the revealed row only now, and the follow then scrolls the rest of the
+  // way: a change, not a loop.
+  await waitForMeasuredRow(_fixture.listRef.current!, answer.id, context.signal);
+  await playUntil(_fixture, () => toEnd(_fixture) <= 1);
+  await play(_fixture, 160);
+  // Wake the follow once at rest: with nothing left to do, it must go back to sleep.
+  viewport(_fixture).dispatchEvent(new Event("scroll"));
+  document.dispatchEvent(new Event("selectionchange"));
+  await play(_fixture, 320);
   const motionFrames = vi.fn();
   const requestFrame = window.requestAnimationFrame;
   window.requestAnimationFrame = (callback) => {
@@ -682,6 +694,7 @@ it("rests between changes: no frame loop while the run works and nothing changes
     expect(motionFrames.mock.calls.length).toBeLessThanOrEqual(2);
     // More text arrives: the reveal wakes and shows it, and the follow keeps up.
     const longer = message(11, "assistant", {
+      id: answerId,
       runId: "run-10",
       streaming: true,
       text: `A short streaming answer.\n\n${"More text that arrives later. ".repeat(12)}`,
