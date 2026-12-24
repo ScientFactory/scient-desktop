@@ -1668,8 +1668,8 @@ describe("durable publication admission", () => {
     const world = {
       disk: { source: "one\n\ntwo\n", revision: "r1" },
       full: false,
-      /** Reads of the file don't come back while set. */
-      unread: false,
+      /** What of the file never answers. */
+      hangs: null as "read" | "write" | null,
       values,
       open: () => registry(),
       /** Every window so far is gone, with whatever it had not stored. */
@@ -1691,12 +1691,16 @@ describe("durable publication admission", () => {
             (intent) =>
               alive(async () => {
                 if (world.full) throw new Error("disk full");
+                if (world.hangs === "write") await new Promise(() => {});
                 if (intent.expectedRevision !== world.disk.revision)
                   throw new Error("revision conflict");
                 world.disk = { source: intent.source, revision: `r:${intent.source}` };
                 return { revision: world.disk.revision };
               }),
-            () => alive(() => (world.unread ? new Promise(() => {}) : Promise.resolve(world.disk))),
+            () =>
+              alive(() =>
+                world.hangs === "read" ? new Promise(() => {}) : Promise.resolve(world.disk),
+              ),
           ),
           classifyFailure: () => (world.full ? "transient" : "conflict"),
           describeOutcome: () => "unchanged",
@@ -1906,19 +1910,30 @@ describe("durable publication admission", () => {
       });
       world.disk = { source: "one A\n\ntwo\n", revision: "r1" };
       const lease = await world.open().open(file);
-      world.unread = true;
+      world.hangs = "read";
       void lease.resolveRestoredDraft("keep");
       await vi.advanceTimersByTimeAsync(1_000);
       world.crash();
-      world.unread = false;
+      world.hangs = "write";
       const reopened = await world.open().open(file);
       expect(reopened.getSnapshot()).toMatchObject({
         draftSource: "one B\n\ntwo\n",
         restoredDraft: true,
       });
-      expect(await reopened.resolveRestoredDraft("keep")).toBe(true);
+      void reopened.resolveRestoredDraft("keep");
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(world.disk.source).toBe("one B\n\ntwo\n");
+      reopened.change("one C\n\ntwo\n", reopened.getSnapshot().editVersion);
+      for (let restarts = 0; restarts < 2; restarts++) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        world.crash();
+        const next = await world.open().open(file);
+        expect(next.getSnapshot().draftSource).toBe("one C\n\ntwo\n");
+      }
+      world.crash();
+      world.hangs = null;
+      await world.open().open(file);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe("one C\n\ntwo\n");
       expect(world.values.size).toBe(0);
     },
   );

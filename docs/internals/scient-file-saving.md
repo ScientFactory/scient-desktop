@@ -91,7 +91,7 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
   choice, but there typing on leaves it open. This is not remembered across a restart: a
   waiting draft reopened from its recovery copy is asked about again, but typing on then
   counts as keeping it, like any restored draft. The draft, LaTeX and bibliography included,
-  stays in the recovery copy until it is saved or the file is chosen.
+  stays in the recovery copy, across restarts too, until it is saved or the file is chosen.
   Keeping it counts for the version shown (`keptOver`): any other version found before the
   draft is saved is asked about again. This restored-draft choice is distinct from the
   format-specific recovery and pending-input states below.
