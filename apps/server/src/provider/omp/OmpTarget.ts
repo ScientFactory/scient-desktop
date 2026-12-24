@@ -1,6 +1,7 @@
 import { OMP_MINIMUM_VERSION, OMP_SUPPORTED_MAJOR } from "@scientfactory/provider-runtime";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import type { OmpRpcModel } from "effect-omp-rpc/schema";
 
 /** What a target's identity probe learned from an executable. */
 export interface OmpExecutableIdentity {
@@ -54,11 +55,8 @@ export interface OmpTarget {
   readonly minimumVersion: string;
   /** What the user can do when the product has no model to run. */
   readonly noModelsHint: string;
-  /**
-   * Model providers the product reports whose models cannot hold its opening prompt, so no
-   * conversation on them can start. Scient does not offer their models.
-   */
-  readonly unusableModelProviders?: ReadonlySet<string>;
+  /** Why no conversation can run on a model the product reports, shown to the user. */
+  readonly unavailableModelReason?: (model: OmpRpcModel) => string | undefined;
   /**
    * A release the server refuses because it speaks none of this server's RPC protocols, which a
    * newer Scient does. Without it, every refusal reads `unsupportedDetail`.

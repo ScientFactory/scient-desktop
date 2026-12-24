@@ -90,7 +90,7 @@ Scient Agent starts with no sign-ins. Give it a model in one of these ways:
   connection in Scient's **Custom models** settings. Scient passes the key to the agent privately
   for each process; it is never in the agent's environment or arguments.
 - **Local models.** A model server running on this computer, such as Ollama, is found on its own.
-  Apple's on-device model is not offered: it is too small to hold the agent's opening prompt.
+  Apple's on-device model shows as unavailable: it is too small to hold the agent's instructions.
 - **Keys in your environment.** A provider key the server's environment already has, such as
   `ANTHROPIC_API_KEY`, is used.
 

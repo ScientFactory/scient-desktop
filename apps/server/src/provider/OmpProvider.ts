@@ -256,14 +256,16 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     };
   }
   const models = discovery.value.models.flatMap((model) => {
-    if (target.unusableModelProviders?.has(model.provider)) return [];
     const mapped = ompModelToServerModel(
       model,
       undefined,
       discovery.value.providerLabel?.(model.provider),
     );
-    return mapped ? [mapped] : [];
+    if (!mapped) return [];
+    const unavailableReason = target.unavailableModelReason?.(model);
+    return [unavailableReason === undefined ? mapped : { ...mapped, unavailableReason }];
   });
+  const hasUsableModel = models.some((model) => model.unavailableReason === undefined);
   const provider = buildServerProvider({
     presentation: presentation(target),
     enabled: true,
@@ -279,11 +281,11 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     probe: {
       installed: true,
       version: discovery.value.version,
-      status: models.length > 0 ? "ready" : "warning",
+      status: hasUsableModel ? "ready" : "warning",
       auth: { status: "unknown", required: false },
       // Whether the product exited or answered with an empty list, the next
       // step is the same.
-      ...(models.length > 0
+      ...(hasUsableModel
         ? {}
         : { message: `${target.name} has no models yet. ${target.noModelsHint}` }),
     },
