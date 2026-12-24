@@ -2,75 +2,24 @@ import { render } from "../../../../test/render";
 import "../../../index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { TextSelection } from "prosemirror-state";
+import { NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
 import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 
 import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurface";
-import {
-  MarkdownLedgerCancelledError,
-  MarkdownLedgerRefusedError,
-  sharedMarkdownLedgerParser,
-  type MarkdownLedgerParser,
-} from "../parsing/markdownLedgerWorker";
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
+import {
+  followPreparedUpdates,
+  heldParses,
+  longDocument,
+  type HeldParses,
+} from "./heldParses.testkit";
 import { MarkdownPairedViews } from "./MarkdownPairedViews";
 import type { MarkdownViewSwitch } from "./markdownViewSwitch";
-
-/**
- * The worker's whole parses, held until the test lets them finish; each still runs in the real
- * shared worker once let go.
- */
-function heldParses() {
-  const state = { held: false, refuse: false, waiting: [] as Array<() => void> };
-  const parser: MarkdownLedgerParser = {
-    usesWorker: true,
-    // The shared parser it hands parses to outlives the test.
-    dispose: () => {},
-    parse: (source, signal) =>
-      new Promise((resolve, reject) => {
-        const cancelled = () => reject(new MarkdownLedgerCancelledError());
-        if (signal?.aborted) return cancelled();
-        signal?.addEventListener("abort", cancelled, { once: true });
-        const finish = () => {
-          if (signal?.aborted) return;
-          if (state.refuse) reject(new MarkdownLedgerRefusedError("refused"));
-          else resolve(sharedMarkdownLedgerParser().parse(source, signal));
-        };
-        if (state.held) state.waiting.push(finish);
-        else finish();
-      }),
-  };
-  return {
-    parser,
-    state,
-    hold: () => {
-      state.held = true;
-    },
-    /** Lets every held parse finish, and later ones run at once. */
-    release: () => {
-      state.held = false;
-      const waiting = state.waiting;
-      state.waiting = [];
-      for (const finish of waiting) finish();
-    },
-  };
-}
-
-type HeldParses = ReturnType<typeof heldParses>;
-
-/** Long enough that Rendered parses it in the worker: a heading and 300 paragraphs. */
-function longDocument(title: string, word = "Paragraph"): string {
-  const paragraphs = Array.from(
-    { length: 300 },
-    (_, i) => `${word} ${i} carries enough words to make the document long quickly.`,
-  );
-  return `# ${title}\n\n${paragraphs.join("\n\n")}\n`;
-}
 
 async function renderRendered(
   name: string,
@@ -398,9 +347,70 @@ describe("an outside change a shown paired Rendered view prepares in the worker"
     expect(lease.getSnapshot().recoverySource ?? null).toBeNull();
     expect(screen.mainThreadParses).toEqual([]);
   });
+
+  it("waits for a composition begun in an equation during its parse, losing none of it", async () => {
+    const parses = heldParses();
+    const source = `Line with $x^2$ math.\n\n${longDocument("Kept")}`;
+    await using screen = await renderRendered("composing", source, parses);
+    const { lease, controller } = screen;
+    const view = controller.view!;
+    let math = -1;
+    view.state.doc.descendants((node, position) => {
+      if (node.type.name === "inline_math") math = position;
+    });
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, math)));
+    const field = await vi.waitFor(() => {
+      const found = view.dom.querySelector<HTMLTextAreaElement>(".scient-markdown-math-source");
+      if (found === null || found.hidden) throw new Error("The equation field is not open yet.");
+      return found;
+    });
+    field.focus();
+    const prepared = followPreparedUpdates(controller.session);
+    parses.hold();
+    // The equation's own paragraph changes too, so showing the change rebuilds its field.
+    const outside = source
+      .replace("Line with", "A line with")
+      .replace("Paragraph 299 ", "Paragraph last ");
+    screen.changeOnDisk(outside);
+    await expect.poll(() => parses.state.waiting.length).toBe(1);
+
+    field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    field.setRangeText("y", field.value.length, field.value.length, "end");
+    parses.release();
+    await prepared();
+    // The change is ready, but the field and its text stay.
+    expect(field.isConnected && document.activeElement === field).toBe(true);
+    expect(field.value).toBe("x^2y");
+    expect(lease.getSnapshot().draftSource).toBe(source);
+
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "y" }));
+    // Both changed the paragraph: the writer's text stays, and the file's is kept to restore.
+    await expect.poll(() => lease.getSnapshot().recoverySource).toBe(outside);
+    const composed = source.replace("x^2", "x^2y");
+    expect(lease.getSnapshot()).toMatchObject({ draftSource: composed, conflict: null });
+    expect(controller.session.session.draftSource).toBe(composed);
+    expect(screen.mainThreadParses).toEqual([]);
+  });
 });
 
 describe("a shown paired Rendered view the writer undoes in", () => {
+  it("goes on with an outside change's parse when an undo finds nothing to take", async () => {
+    const parses = heldParses();
+    const source = longDocument("Kept");
+    await using screen = await renderRendered("empty-undo", source, parses);
+    const { controller } = screen;
+    const outside = `Intro.\n\n${source.replace("Paragraph 299 ", "Paragraph last ")}`;
+    parses.hold();
+    const opening = parses.started();
+    screen.changeOnDisk(outside);
+    await expect.poll(() => parses.state.waiting.length).toBe(1);
+    controller.view!.focus();
+    for (let press = 0; press < 3; press += 1)
+      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    parses.release();
+    await expect.poll(() => controller.session.session.draftSource).toBe(outside);
+    expect(parses.started()).toBe(opening + 1);
+  });
   it("lets an undo waiting for its parse, and a redo queued behind it, go before an outside change", async () => {
     const parses = heldParses();
     const before = longDocument("Before");
@@ -449,6 +459,45 @@ describe("a shown paired Rendered view the writer undoes in", () => {
     expect(screen.mainThreadParses).toEqual([]);
   });
 
+  it("takes an undo pressed during an outside change's parse first, then shows that change", async () => {
+    const parses = heldParses();
+    const before = longDocument("Before");
+    await using screen = await renderRendered("undo-during-outside", before, parses);
+    const { lease, controller } = screen;
+    const after = longDocument("After", "Section");
+    expect(
+      lease.applyEdit({
+        basedOnVersion: lease.getSnapshot().editVersion,
+        patches: [{ start: 0, end: before.length, replacement: after }],
+        origin: "source",
+        history: "new",
+      }).accepted,
+    ).toBe(true);
+    await expect.poll(() => heading(controller)).toBe("After");
+    await expect(lease.flushNow()).resolves.toBe(true);
+    parses.hold();
+    const outside = `Intro.\n\n${after}\nOutro.\n`;
+    screen.changeOnDisk(outside);
+    await expect.poll(() => parses.state.waiting.length).toBe(1);
+    const drafts = [lease.getSnapshot().draftSource];
+    const stopRecording = lease.subscribe(() => {
+      const draft = lease.getSnapshot().draftSource;
+      if (drafts.at(-1) !== draft) drafts.push(draft);
+    });
+    controller.view!.focus();
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    // Its own parse starts at once, not after the one for the outside change.
+    expect(parses.state.waiting).toHaveLength(2);
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}z{/Shift}{/ControlOrMeta}");
+    parses.release();
+    // The undo and the redo behind it, then the outside change: none lost, none out of order.
+    await expect.poll(() => controller.session.session.draftSource).toBe(outside);
+    stopRecording();
+    expect(drafts).toEqual([after, before, after, outside]);
+    expect(lease.getSnapshot()).toMatchObject({ draftSource: outside, conflict: null });
+    expect(screen.mainThreadParses).toEqual([]);
+  });
+
   it("refuses an edit made on older text, never replacing the document with the view's", async () => {
     const parses = heldParses();
     const source = "# Title\n\nalpha\n";
@@ -473,6 +522,47 @@ describe("a shown paired Rendered view the writer undoes in", () => {
     // Rendered is brought back to the document.
     await expect.poll(() => controller.session.session.draftSource).toBe(expected);
     expect(lease.getSnapshot().draftSource).toBe(expected);
+    expect(screen.mainThreadParses).toEqual([]);
+  });
+});
+
+describe("a Rendered view the document switches to", () => {
+  it("fails the switch when showing its update throws, and a retry shows the document", async () => {
+    const parses = heldParses();
+    const source = longDocument("Kept");
+    await using screen = await renderRendered("throwing", source, parses);
+    const { lease, controller, viewSwitch } = screen;
+    viewSwitch().request("source");
+    await expect
+      .poll(() => viewSwitch().getState())
+      .toMatchObject({ active: "source", status: { kind: "idle" } });
+    const replaced = longDocument("Replaced", "Section");
+    expect(
+      lease.applyEdit({
+        basedOnVersion: lease.getSnapshot().editVersion,
+        patches: [{ start: 0, end: source.length, replacement: replaced }],
+        origin: "source",
+        history: "new",
+      }).accepted,
+    ).toBe(true);
+    const thrown = new Error("Thrown by the test.");
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    vi.spyOn(controller, "applyPreparedSourceUpdate").mockImplementationOnce(() => {
+      throw thrown;
+    });
+    viewSwitch().request("rendered");
+    expect(viewSwitch().getState().status).toMatchObject({ kind: "preparing" });
+    await expect
+      .poll(() => viewSwitch().getState())
+      .toMatchObject({
+        active: "source",
+        status: { kind: "failed", target: "rendered", error: thrown },
+      });
+    viewSwitch().retry();
+    await expect
+      .poll(() => viewSwitch().getState())
+      .toMatchObject({ active: "rendered", status: { kind: "idle" } });
+    expect(heading(controller)).toBe("Replaced");
     expect(screen.mainThreadParses).toEqual([]);
   });
 });

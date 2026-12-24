@@ -3,7 +3,7 @@ import {
   type MarkdownSourceLedger,
 } from "@scientfactory/scient-markdown";
 import { EnvironmentId } from "@t3tools/contracts";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   MarkdownLedgerCancelledError,
@@ -17,6 +17,7 @@ import {
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { ScientProseMirrorSession, type ScientReadySourceUpdate } from "../prosemirror/session";
 import type { ScientMarkdownEditorView } from "../prosemirror/view";
+import { createRenderedUpdates } from "./renderedUpdates";
 import { registerRichExternalProjection } from "./richExternalProjection";
 import { TextSelection } from "prosemirror-state";
 
@@ -123,6 +124,7 @@ function setup(initial: string) {
   const controller = {
     session,
     isComposing: () => composing,
+    isActive: true,
     onCompositionSettled: (listener: () => void) => {
       settled.add(listener);
       return () => settled.delete(listener);
@@ -134,11 +136,13 @@ function setup(initial: string) {
   };
   const view = controller as unknown as ScientMarkdownEditorView;
   // As the host does: metadata follows the document (no reparse when the source already matches).
+  const updates = createRenderedUpdates(view);
   const unsubscribe = lease.subscribe(() => session.synchronizePersistence(lease.getSnapshot()));
   return {
     lease,
     session,
     controller: view,
+    updates,
     applies: () => controller.applyPreparedSourceUpdate.mock.calls.length,
     applied: () => controller.applyPreparedSourceUpdate.mock.calls,
     gate,
@@ -164,13 +168,14 @@ function setup(initial: string) {
     setDisk: (source: string) => {
       disk = { source, revision: `d${source.length}` };
     },
-    setComposing: (value: boolean) => {
+    setComposing: (value: boolean, notice: "noticed" | "unnoticed" = "noticed") => {
       composing = value;
-      if (!value) for (const listener of settled) listener();
+      if (!value && notice === "noticed") for (const listener of settled) listener();
     },
     settledListeners: () => settled.size,
     [Symbol.dispose]: () => {
       unsubscribe();
+      updates.dispose();
       lease.release();
     },
   };
@@ -182,26 +187,21 @@ type Projection = Parameters<typeof registerRichExternalProjection>;
 function attach(
   h: ReturnType<typeof setup>,
   bindings: {
-    readonly onShown?: Projection[2];
-    readonly onRefused?: Projection[3];
-    readonly historyHoldsChanges?: Projection[4];
+    readonly onShown?: Projection[3];
+    readonly onRefused?: Projection[4];
   } = {},
 ) {
   return registerRichExternalProjection(
     h.controller,
+    h.updates,
     h.lease,
     bindings.onShown ?? (() => {}),
     bindings.onRefused ??
       ((error) => {
         throw error;
       }),
-    bindings.historyHoldsChanges ?? (() => false),
   );
 }
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 describe("outside changes in the Rendered view", () => {
   it("shows a bounded outside change at once, in place", async () => {
@@ -224,38 +224,18 @@ describe("outside changes in the Rendered view", () => {
     detach();
   });
 
-  it("parses once for two registrations on one editor, and changes the view once", async () => {
-    using h = setup(LONG);
-    const shown: number[] = [];
-    const first = attach(h, { onShown: (version) => shown.push(version) });
-    const second = attach(h, { onShown: (version) => shown.push(version) });
-    h.setDisk(WITH_DEFINITION);
-    void h.lease.refresh();
-    await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
-    h.gate.finish();
-    await vi.waitFor(() => expect(h.session.session.draftSource).toBe(WITH_DEFINITION));
-    expect(h.gate.calls).toHaveLength(1);
-    // Both are told; the view changes once, and the second does not fail the document's update.
-    expect(shown).toEqual([1, 1]);
-    expect(h.applies()).toBe(1);
-    expect(h.lease.getSnapshot()).toMatchObject({ editVersion: 1, pending: false });
-    first();
-    second();
-  });
-
   it("starts no parse while the writer's undo or redo waits, and shows the change after", async () => {
     using h = setup(LONG);
-    let historyHolds = true;
-    const detach = attach(h, { historyHoldsChanges: () => historyHolds });
+    const detach = attach(h);
+    h.updates.run("step", { round: () => "wait", show: () => "done", ended: () => {} });
     h.setDisk(WITH_DEFINITION);
     const refreshed = h.lease.refresh();
     await settle();
     // Nothing that would cancel the step's parse: the document waits, as for a composition.
     expect(h.gate.calls).toHaveLength(0);
     expect(h.lease.getSnapshot()).toMatchObject({ draftSource: LONG, pending: true });
-    // The steps end: the history asks the document again.
-    historyHolds = false;
-    h.lease.resumeExternalUpdates();
+    // The steps end: the document is asked again.
+    h.updates.stop("step");
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
     h.gate.finish();
     await vi.waitFor(() => expect(h.session.session.draftSource).toBe(WITH_DEFINITION));
@@ -276,8 +256,39 @@ describe("outside changes in the Rendered view", () => {
     await vi.waitFor(() => expect(h.session.session.draftSource).toBe("One.\n\nTwo!\n"));
     await expect(refreshed).resolves.toBe(true);
     detach();
+    h.updates.dispose();
     expect(h.settledListeners()).toBe(0);
   });
+
+  it.each(["during its parse", "while another editor of the document prepares it"] as const)(
+    "shows nothing under a composition begun %s, and the change once it ends",
+    async (begun) => {
+      using h = setup(LONG);
+      const detach = attach(h);
+      let answer: () => "defer" | (() => void) = () => () => {};
+      const other = h.lease.registerExternalProjection(() => answer());
+      if (begun !== "during its parse") answer = () => "defer";
+      h.setDisk(BOTH_ENDS);
+      const refreshed = h.lease.refresh();
+      await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
+      if (begun === "during its parse") h.setComposing(true);
+      h.gate.finish();
+      await settle();
+      h.setComposing(true);
+      answer = () => () => {};
+      h.lease.resumeExternalUpdates();
+      await settle();
+      expect(h.applies()).toBe(0);
+      expect(h.session.session.draftSource).toBe(LONG);
+      // Its field was removed: it ends without a notice.
+      h.setComposing(false, "unnoticed");
+      await vi.waitFor(() => expect(h.session.session.draftSource).toBe(BOTH_ENDS));
+      await expect(refreshed).resolves.toBe(true);
+      expect(h.gate.calls).toHaveLength(1);
+      other();
+      detach();
+    },
+  );
 
   it("keeps the parse the writer outdated, and shows both edits without parsing again", async () => {
     using h = setup(LONG);
@@ -354,25 +365,6 @@ describe("outside changes in the Rendered view", () => {
     detach();
   });
 
-  it("goes on through the registration still attached when the other one leaves", async () => {
-    using h = setup(LONG);
-    const first = attach(h);
-    const second = attach(h);
-    h.setDisk(BOTH_ENDS);
-    void h.lease.refresh();
-    await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
-    const readsBefore = h.reads();
-    first();
-    // Leaving resumes the document, which waits on the shared parse again.
-    await vi.waitFor(() => expect(h.reads()).toBe(readsBefore + 1));
-    expect(h.gate.calls[0]!.signal?.aborted).toBe(false);
-    h.type();
-    h.gate.finish();
-    await vi.waitFor(() => expect(h.session.session.draftSource).toBe(typedIn(BOTH_ENDS)));
-    await vi.waitFor(() => expect(h.disk()).toBe(typedIn(BOTH_ENDS)));
-    second();
-  });
-
   it("does not parse again when only the selection moves during the parse", async () => {
     using h = setup(LONG);
     const detach = attach(h);
@@ -410,52 +402,6 @@ describe("outside changes in the Rendered view", () => {
       recoveryFromElsewhere: true,
     });
     expect(h.session.session.draftSource).toBe(typedIn(LONG));
-    detach();
-  });
-
-  it("tries a parse other work keeps cancelling again, waiting longer each time, until it shows the change", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    using h = setup(LONG);
-    const shown: number[] = [];
-    const detach = attach(h, { onShown: (version) => shown.push(version) });
-    h.setDisk(BOTH_ENDS);
-    void h.lease.refresh();
-    await settle();
-    const ours = () => h.gate.calls.filter((call) => call.source === BOTH_ENDS).length;
-    expect(ours()).toBe(1);
-    // More cancellations in a row than the view once took before giving up.
-    for (let round = 1; round <= 4; round += 1) {
-      // Another caller's whole parse replaces this view's, with the editor unchanged.
-      const other = h.session.prepareSourceUpdate({
-        previousSource: LONG,
-        source: `Other.\n\n${LONG}Other.\n`,
-        patches: [
-          { start: 0, end: 0, replacement: "Other.\n\n" },
-          { start: LONG.length, end: LONG.length, replacement: "Other.\n" },
-        ],
-        editVersion: 1,
-      } as never);
-      expect(other.kind).toBe("pending");
-      await settle();
-      // The document waits for the view: a cancelled parse is never taken as a refusal.
-      expect(h.lease.getSnapshot()).toMatchObject({ draftSource: LONG, pending: true });
-      // Asked again only once its wait, twice the last one, is over: no busy loop.
-      await vi.advanceTimersByTimeAsync(100 * 2 ** (round - 1) - 1);
-      await settle();
-      expect(ours()).toBe(round);
-      await vi.advanceTimersByTimeAsync(1);
-      await settle();
-      expect(ours()).toBe(round + 1);
-    }
-    vi.useRealTimers();
-    h.gate.finish(h.gate.calls.findLastIndex((call) => call.source === BOTH_ENDS));
-    await vi.waitFor(() => expect(h.lease.getSnapshot().draftSource).toBe(BOTH_ENDS));
-    // Shown by the view, as prepared in the worker.
-    expect(h.session.session.draftSource).toBe(BOTH_ENDS);
-    expect(h.applies()).toBe(1);
-    expect(shown).toEqual([1]);
-    expect(ours()).toBe(5);
-    expect(h.lease.getSnapshot()).toMatchObject({ pending: false, conflict: null });
     detach();
   });
 
@@ -497,6 +443,5 @@ describe("outside changes in the Rendered view", () => {
     await vi.waitFor(() => expect(h.lease.getSnapshot().draftSource).toBe(WITH_DEFINITION));
     expect(h.lease.getSnapshot().pending).toBe(false);
     expect(h.gate.calls).toHaveLength(1);
-    expect(h.settledListeners()).toBe(0);
   });
 });
