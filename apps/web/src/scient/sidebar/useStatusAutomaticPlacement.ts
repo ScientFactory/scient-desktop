@@ -8,7 +8,7 @@ import { useDelegatedUnderParent } from "../../state/entities";
 import { useUiStateStore } from "../../uiStateStore";
 import { frozenPlacementEnvironmentsKeyAtom } from "../sections/loadedEnvironments";
 import { sortByPlacement } from "../sections/automaticPlacement";
-import { placementEligible } from "../sections/placementEligibility";
+import { placementRow } from "../sections/placementRow";
 import { useAutomaticPlacement } from "../sections/useAutomaticPlacement";
 import { automaticPlacementThreads } from "../sections/placementThreads";
 import { statusPlacementKey } from "./statusAutomaticPlacement";
@@ -37,11 +37,7 @@ export function useStatusAutomaticPlacement(input: {
   );
   const rowFor = (thread: EnvironmentThreadShell) => {
     const key = statusPlacementKey(thread);
-    return {
-      key,
-      orderKey: thread.activeOrderKey ?? null,
-      eligible: placementEligible(thread, visits[key], input.now),
-    };
+    return placementRow(thread, key, visits[key], input.now);
   };
   const active = input.visible && !input.workingShelfEnabled;
   const placement = useAutomaticPlacement({

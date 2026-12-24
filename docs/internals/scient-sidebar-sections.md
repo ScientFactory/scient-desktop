@@ -299,11 +299,19 @@ section when un-settled or woken.
   prevent collisions. An arrival appends below existing upper members, then re-forms the
   upper group at the top; transitions that remain eligible keep their place. Departures
   prepend to inactive rows, with simultaneous departures preserving their visible order.
-  Reconciliation commits in a layout effect, so both views render through
+- **Activity:** `placementRow.ts` gives each row its last activity (creation, messages, runs,
+  wakes and un-settling; not `updatedAt`, which metadata also moves). An inactive row with newer
+  activity than its saved row worked and was read while this view was hidden or closed, so it moves
+  to the first inactive position. A group with no saved rows seeds its inactive rows by activity,
+  newest first, with each arranged row under its canonical neighbour above. An arranged row is one
+  not active since its drop. Canonical order (creation time plus drops) still plans drops, shows
+  when the setting is off, and orders mobile; do not derive its keys from activity, or saved drops
+  would mean different places on different clients.
+- **Commit:** reconciliation commits in a layout effect, so both views render through
   `displayedPlacementOrders`: the same reconciliation, run during render, with known rows'
   order keys held for the acknowledgement bridges. Arrivals and transitions show in their
   final places from the first commit. Before placement is ready, and while paused, saved
-  rows hold and an unseen row joins its canonical neighbours.
+  rows hold. An unseen arranged row joins its canonical neighbours; any other joins by activity.
 - **Unsynchronized environments:** placement waits only until the catalog lists every
   environment (`frozenPlacementEnvironmentsKeyAtom`). After that, an enabled environment
   without a live thread list is frozen: its rows keep their saved eligibility and order
@@ -331,21 +339,17 @@ section when un-settled or woken.
 - **Persistence:** positions live under `scient:sidebar:placement-order:sections`, keyed
   by section group ids, so they no longer depend on which environment is primary.
   Status independently uses `scient:sidebar:placement-order:status` with one inbox group.
-  The legacy section migration excludes that current Status key, even before Sections
-  has saved a history, so a restart never consumes Status history as a legacy environment.
   Both use `placementThreads.ts` for complete, capability-aware canonical membership;
   `useStatusAutomaticPlacement.ts` applies that order before row, navigation and selection
   lists are built. `planStatusThreadDrop` retains the displayed drop slot while planning
   keys against canonical neighbours, including rows hidden by a project filter.
-  The one entry saved under the former `placement-order:<primary environment>` key moves
-  there once, its group ids qualified with that environment (`placementMigration.ts`);
-  anything ambiguous reseeds.
-  Storage contains scoped IDs, eligibility, order keys and set-aside rows only; placement
-  saved before set-aside existed loads with none. Read defensively;
+  Storage contains scoped IDs, eligibility, order keys, activity times and set-aside rows only.
+  Placement saved before activity was recorded reseeds, since the moves it missed cannot be
+  told apart. Read defensively;
   unavailable storage still permits in-memory operation. Restart discards deadlines,
   then reconciles current synchronized membership. Turning placement off cancels timers
   and reveals canonical manual order. The settings action also clears saved presentation
-  while the sidebar is unmounted; re-enabling seeds from current manual order.
+  while the sidebar is unmounted; re-enabling seeds afresh.
 - **Preserved:** section catalog, General position, project registration/scoping,
   collapse, renaming, cleanup, pins, shelves, read markers, and server contracts.
   Automatic transitions never issue server reorder commands or change `updatedAt`.
@@ -589,7 +593,7 @@ the displayed slot. Drag, pending-write, rename, sweep and native-menu interacti
   - `actions.test.tsx`: membership on the thread's environment only, even
     when another environment's section shares the id, after marking the
     section occupied;
-  - `placementMigration.test.ts`: saved placement carried over once;
+  - `placementRow.test.ts`: what counts as activity, and when a drop stops holding;
   - `useThreadSectionMenu.test.tsx`: the Section item only where sections are stored;
   - `useSidebarSections.test.tsx`: the toggle without a primary, reordering per
     environment, machine labels, legacy collapse state, and the project a new

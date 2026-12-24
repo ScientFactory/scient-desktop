@@ -15,7 +15,13 @@ let storage: Map<string, string>;
 const group = (eligible: string[]) => [
   {
     id: "general",
-    rows: ["x", "a", "b"].map((key) => ({ key, orderKey: key, eligible: eligible.includes(key) })),
+    rows: ["x", "a", "b"].map((key) => ({
+      key,
+      orderKey: key,
+      eligible: eligible.includes(key),
+      activityAt: 0,
+      arranged: true,
+    })),
   },
 ];
 function Probe({ _fixture }: { _fixture: _Fixture }) {
@@ -83,7 +89,13 @@ it("places a dropped thread from an offline machine by its last known activity",
   _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
   await _setupFixture0(_fixture);
 
-  const row = (key: string, eligible: boolean, orderKey = key) => ({ key, eligible, orderKey });
+  const row = (key: string, eligible: boolean, orderKey = key) => ({
+    key,
+    eligible,
+    orderKey,
+    activityAt: 0,
+    arranged: true,
+  });
   const groups = (r: ReturnType<typeof row>) => [
     { id: "general", rows: [row("local:x", false), r] },
   ];
@@ -195,7 +207,7 @@ it("keeps a newly woken shelf row in its chosen slot until its membership and ke
       ["a", "shelf", "b", "x"],
       "shelf",
       new Map([["shelf", "ab"]]),
-      { key: "shelf", eligible: false, orderKey: null },
+      { key: "shelf", eligible: false, orderKey: null, activityAt: 0, arranged: false },
     ),
   );
   await act(() => _fixture.value.onInteractionChange(false));
@@ -203,7 +215,10 @@ it("keeps a newly woken shelf row in its chosen slot until its membership and ke
   const withShelf = (orderKey: string | null) => [
     {
       id: "general",
-      rows: [...group(["a", "b"])[0]!.rows, { key: "shelf", eligible: false, orderKey }],
+      rows: [
+        ...group(["a", "b"])[0]!.rows,
+        { key: "shelf", eligible: false, orderKey, activityAt: 0, arranged: true },
+      ],
     },
   ];
   _fixture.input = { ..._fixture.input, groups: withShelf(null) };

@@ -4,6 +4,10 @@ export interface PlacementRow {
   readonly key: string;
   readonly eligible: boolean;
   readonly orderKey: string | null;
+  /** Last activity in ms. Newer than the saved one on an inactive row: it worked unobserved. */
+  readonly activityAt: number;
+  /** The user gave it a place, and it has not been active since. */
+  readonly arranged: boolean;
 }
 
 export interface PlacementInput {
@@ -46,6 +50,37 @@ export function manualOrderForPlacement(
         : 0;
   order.splice(slot, 0, moved);
   return order;
+}
+
+/**
+ * First order of a group with no remembered positions: active rows, then inactive ones by last
+ * activity. Canonical order is creation order plus drops, so an arranged row follows the row
+ * above it there; that keeps it where the user put it as its neighbours move.
+ */
+function seedOrder(rows: readonly PlacementRow[]): string[] {
+  const order = rows
+    .filter((row) => !row.eligible && !row.arranged)
+    .toSorted((left, right) => right.activityAt - left.activityAt)
+    .map((row) => row.key);
+  let above: string | null = null;
+  for (const row of rows) {
+    if (row.eligible) continue;
+    if (row.arranged) order.splice(above === null ? 0 : order.indexOf(above) + 1, 0, row.key);
+    above = row.key;
+  }
+  return [...rows.filter((row) => row.eligible).map((row) => row.key), ...order];
+}
+
+/** Place an unseen row above the first inactive row that was active less recently. */
+function byActivity(
+  order: readonly string[],
+  settled: (key: string) => boolean,
+  activityAt: ReadonlyMap<string, number>,
+  key: string,
+): string[] {
+  const own = activityAt.get(key) ?? 0;
+  const slot = order.findIndex((id) => settled(id) && (activityAt.get(id) ?? 0) < own);
+  return order.toSpliced(slot < 0 ? order.length : slot, 0, key);
 }
 
 function atBoundary(order: readonly string[], upper: ReadonlySet<string>, key: string): string[] {
@@ -98,27 +133,30 @@ export function reconcilePlacement(
     const keys = rows.map((row) => row.key);
     const known = new Set(keys);
     if (previous === undefined || previous.rows.length === 0) {
-      const upper = rows.filter((row) => row.eligible).map((row) => row.key);
-      const upperKeys = new Set(upper);
       return {
         id,
         rows,
-        order: [...upper, ...keys.filter((key) => !upperKeys.has(key))],
-        upper,
+        order: seedOrder(rows),
+        upper: rows.filter((row) => row.eligible).map((row) => row.key),
         aside: [],
       };
     }
+    const activityAt = new Map(rows.map((row) => [row.key, row.activityAt]));
     let order = previous.order.filter((key) => known.has(key));
     const ordered = new Set(order);
     const departures = new Set<string>();
     const upper = new Set(previous.upper.filter((key) => known.has(key)));
     const aside = new Set(previous.aside.filter((key) => known.has(key)));
     const arrivals = new Set<string>();
-    // New inactive rows follow their saved placement. Eligible arrivals append below retained members.
+    const missed = new Map<string, number>();
+    // New arranged rows follow their saved placement, other new inactive rows their activity.
+    // Eligible arrivals append below retained members.
     for (const row of rows) {
       const old = oldRows.get(row.key);
       if (!ordered.has(row.key)) {
-        order = manualOrderForPlacement(order, keys, row.key);
+        order = row.arranged
+          ? manualOrderForPlacement(order, keys, row.key)
+          : byActivity(order, (key) => !upper.has(key) && !aside.has(key), activityAt, row.key);
         ordered.add(row.key);
       }
       if (isFrozen(row.key)) {
@@ -145,17 +183,24 @@ export function reconcilePlacement(
             departures.add(row.key);
           }
         }
+      } else if (old !== undefined && row.activityAt > old.activityAt) {
+        // It worked and was read while this view was hidden or closed.
+        missed.set(row.key, row.activityAt);
       }
       // Server-backed manual movement from another view/window is a drop like a local one.
       if (old !== undefined && old.orderKey !== row.orderKey) {
         order = manualOrderForPlacement(order, keys, row.key);
         retainedPending.delete(row.key);
         departures.delete(row.key);
+        if (row.arranged) missed.delete(row.key);
         // Its place is the drop's, so it does not re-form the block as an arrival would.
         arrivals.delete(row.key);
         placeDropped(order, upper, aside, row.key, row.eligible);
       }
     }
+    // The most recent of the missed runs lands first among inactive rows.
+    for (const [key] of [...missed].toSorted((left, right) => left[1] - right[1]))
+      order = atBoundary(order, upper, key);
     // Prepend a simultaneous departure batch without reversing its visible order.
     for (const key of order.filter((key) => departures.has(key)).toReversed())
       order = atBoundary(order, upper, key);
@@ -327,11 +372,20 @@ export function readPlacement(value: unknown): PlacementState {
         row === null ||
         typeof row.key !== "string" ||
         typeof row.eligible !== "boolean" ||
-        !(row.orderKey === null || typeof row.orderKey === "string")
+        !(row.orderKey === null || typeof row.orderKey === "string") ||
+        // Saved before activity was recorded: positions it missed cannot be told apart, so reseed.
+        typeof row.activityAt !== "number" ||
+        typeof row.arranged !== "boolean"
       )
         continue;
       if (++count > 10_000) return EMPTY_PLACEMENT;
-      rows.push({ key: row.key, eligible: row.eligible, orderKey: row.orderKey });
+      rows.push({
+        key: row.key,
+        eligible: row.eligible,
+        orderKey: row.orderKey,
+        activityAt: row.activityAt,
+        arranged: row.arranged,
+      });
     }
     const known = new Set(rows.map((row) => row.key));
     const keys = (list: unknown) => [
