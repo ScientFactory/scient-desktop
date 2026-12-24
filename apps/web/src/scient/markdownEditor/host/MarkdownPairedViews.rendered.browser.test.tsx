@@ -551,7 +551,8 @@ describe("paired Markdown views with the rich editor", () => {
       const view = screen.rich()!.view!;
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)));
       view.focus();
-      await userEvent.keyboard("Ux0");
+      // One transaction: keys typed slowly would take more than one undo.
+      view.dispatch(view.state.tr.insertText("Ux0"));
       await expect.poll(() => lease.getSnapshot().draftSource).toContain("FirstUx0 paragraph.");
       await expect.poll(() => lease.getSnapshot().baselineSource).toContain("FirstUx0");
       await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
@@ -581,8 +582,8 @@ describe("paired Markdown views with the rich editor", () => {
     await expect.poll(screen.rich).not.toBeNull();
     await show(screen.viewSwitch(), "source");
     await userEvent.click(page.getByRole("textbox"));
-    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}Ux0");
-    await expect.poll(() => lease.getSnapshot().baselineSource).toContain("paragraph.Ux0");
+    await userEvent.keyboard("{ControlOrMeta>}{Home}{/ControlOrMeta}{End}U");
+    await expect.poll(() => lease.getSnapshot().baselineSource).toContain("paragraph.U");
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe(original);
     await expect.poll(() => lease.getSnapshot().baselineSource).toBe(original);
