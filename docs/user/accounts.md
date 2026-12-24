@@ -113,8 +113,8 @@ Scient puts ways with the same username at one service together. That is a guess
 it never signs in as someone on the strength of it. When it's wrong, a way's menu has **Same account
 as…** and **Not the same account**. Both move nothing, and the note they show has **Undo**.
 
-**Turn off for agents** beside an account turns off every way listed under it, and **Undo** puts each
-back as it was. Each way also keeps its own setting. A browser profile where you are signed in stays
+**Turn off for agents**, beside an account with several ways in, turns off every way listed under it,
+and **Undo** puts each back as it was. Each way also keeps its own setting. A browser profile where you are signed in stays
 open to agents that may use the profile; the way says so.
 
 ## What agents may use

@@ -82,14 +82,18 @@ const gateOf = (accounts: AccountsServiceShape, broker: PreviewAutomationBroker[
 
 /** One account signed in to in two profiles, and the task running as it from the first. */
 const twoWays = Effect.fn("twoWays")(function* (
-  options: { readonly only?: boolean; readonly second?: Record<string, unknown> } = {},
+  options: {
+    readonly only?: boolean;
+    readonly password?: boolean;
+    readonly second?: Record<string, unknown>;
+  } = {},
 ) {
   const { service } = yield* makeHarness();
-  const saved = Effect.fnUntraced(function* (profileId: string, details = {}) {
-    // A session with nothing saved to type: a look can only find it, never renew it.
+  const saved = Effect.fnUntraced(function* (profileId: string, details = {}, password = false) {
+    // A session with nothing saved to type, unless the second is given its password.
     const { accountId } = yield* service.save({
       ...website(),
-      secrets: {},
+      ...(password ? {} : { secrets: {} }),
       details: {
         ...website().details,
         profileId: BrowserProfileId.make(profileId),
@@ -100,7 +104,7 @@ const twoWays = Effect.fn("twoWays")(function* (
     return accountId;
   });
   const first = yield* saved("first");
-  const second = yield* saved("second", options.second);
+  const second = yield* saved("second", options.second, options.password);
   const row = (accountId: AccountId) =>
     Effect.map(service.snapshot, ({ accounts }) =>
       accounts.find((item) => item.accountId === accountId)!,
@@ -128,17 +132,29 @@ describe("a task's other ways into its account", () => {
   it.effect("runs on another signed-in profile, and on that one alone", () =>
     Effect.gen(function* () {
       const { service, first, second, uses, now } = yield* twoWays();
-      const { service: broker, opened, operations } = browser({ first: null, second: ME });
+      const { service: broker, opened } = browser({ first: null, second: ME });
       const gate = yield* gateOf(service, broker);
       expect(yield* gate.beforeRun(task)).toBeUndefined();
       expect(opened).toEqual(["first", "second"]);
-      // Only looked at: nothing was typed, filled or submitted anywhere.
-      expect(operations.filter((name) => /fill|type|press|click|submit/iu.test(name))).toEqual([]);
       expect(yield* now).toMatchObject({ accountId: first, using: { accountId: second } });
       expect(yield* uses(second, "second")).toBe("yes");
       // Never a mix, nor the one that didn't work.
       expect(yield* uses(first, "first")).toContain("pinned");
       expect(yield* uses(second, "first")).toContain("pinned browser profile");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("only looks at the other one, even with a password to sign it in with", () =>
+    Effect.gen(function* () {
+      const { service, first } = yield* twoWays({ password: true });
+      const { service: broker, opened, operations } = browser({ first: null, second: null });
+      const gate = yield* gateOf(service, broker);
+      expect(yield* gate.beforeRun(task)).toContain("signed out");
+      expect(opened).toEqual(["first", "second"]);
+      expect(operations.filter((name) => /fill|type|press|click|submit/iu.test(name))).toEqual([]);
+      expect((yield* service.snapshot).needsYou?.map(({ accountId }) => accountId)).toEqual([
+        first,
+      ]);
     }).pipe(Effect.scoped),
   );
 
@@ -156,6 +172,20 @@ describe("a task's other ways into its account", () => {
       signedIn["first"] = signedIn["second"] = null;
       expect(yield* gate.beforeRun(task)).toContain("signed out");
       expect(yield* now).toMatchObject({ last: "signed-out", waitingFor: "sign-in" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a later check that fails moves no run that is going to a sign-in nobody checked", () =>
+    Effect.gen(function* () {
+      const { service, first, second, uses, now } = yield* twoWays();
+      const signedIn: SignedIn = { first: null, second: ME };
+      const gate = yield* gateOf(service, browser(signedIn).service);
+      expect(yield* gate.beforeRun(task)).toBeUndefined();
+      signedIn["first"] = signedIn["second"] = "someone-else";
+      expect(yield* gate.beforeRun(task)).toBeTypeOf("string");
+      expect(yield* now).toMatchObject({ using: { accountId: second } });
+      expect(yield* uses(first, "first")).toContain("pinned");
+      expect(yield* uses(second, "second")).toBe("yes");
     }).pipe(Effect.scoped),
   );
 
@@ -208,6 +238,9 @@ describe("a task's other ways into its account", () => {
       yield* refused;
       yield* service.setControls({ target: account, access: "ask" });
       yield* refused;
+      // Approved for the task's project, it is as good as allowed.
+      yield* service.setControls({ target: account, access: "ask", allowedProjects: [projectId] });
+      expect(yield* gate.beforeRun(task)).toBeUndefined();
       yield* service.setControls({ target: account, access: "allowed" });
       yield* service.setControls({ target: profile, access: "off" });
       yield* refused;
@@ -221,6 +254,20 @@ describe("a task's other ways into its account", () => {
             .authorizeUse(scope, { type: "profile", profileId: BrowserProfileId.make(profileId) })
             .pipe(Effect.flip)).message,
         ).toBe(WAY_GONE);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("uses the other way when the chosen one works in a profile closed to agents", () =>
+    Effect.gen(function* () {
+      const { service, second, uses, now } = yield* twoWays();
+      yield* service.setControls({
+        target: { type: "profile", profileId: BrowserProfileId.make("first") },
+        access: "off",
+      });
+      const gate = yield* gateOf(service, browser({ first: ME, second: ME }).service);
+      expect(yield* gate.beforeRun(task)).toBeUndefined();
+      expect(yield* now).toMatchObject({ using: { accountId: second } });
+      expect(yield* uses(second, "second")).toBe("yes");
     }).pipe(Effect.scoped),
   );
 
@@ -263,11 +310,14 @@ describe("a task's other ways into its account", () => {
 
   it.effect("moves with the account when its chosen sign-in is removed", () =>
     Effect.gen(function* () {
-      const { service, first, second, now } = yield* twoWays();
+      const { service, first, second, uses, now } = yield* twoWays();
       yield* service.remove(first);
       expect(yield* now).toMatchObject({ accountId: second, profileId: "second", anyWay: true });
+      // Moved, not checked: a run going on doesn't follow it there.
+      expect(yield* uses(second, "second")).toBe(WAY_GONE);
       const gate = yield* gateOf(service, browser({ second: ME }).service);
       expect(yield* gate.beforeRun(task)).toBeUndefined();
+      expect(yield* uses(second, "second")).toBe("yes");
       // Its last way gone, the task stops rather than running as nobody.
       yield* service.remove(second);
       expect(yield* gate.beforeRun(task)).toBe("Its sign-in was removed.");
@@ -297,15 +347,18 @@ describe("a task's other ways into its account", () => {
         { way: one, as: rowMark(yield* row(first)) },
         { way: two, as: rowMark(yield* row(second)) },
       ];
-      yield* service.sort({ ways: [one, two], sets: [{ ways: as }] });
+      yield* service.sort({ ways: [one, two], sets: [{ ways: as }], was: [] });
       expect(yield* gate.beforeRun(task)).toBeUndefined();
       expect((yield* now)?.using?.accountId).toBe(second);
-      yield* service.sort({ ways: [two], sets: [{ ways: [as[1]!] }] });
+      yield* service.sort({ ways: [two], sets: [{ ways: [as[1]!] }], was: [{ ways: as }] });
+      // An Undo of the first sorting would lose the second: it changes nothing.
+      const late = service.sort({ ways: [one, two], sets: [], was: [{ ways: as }] });
+      expect((yield* late.pipe(Effect.flip)).reason).toBe("conflict");
       expect((yield* service.snapshot).accountSets).toEqual([{ ways: [as[1]] }]);
       opened.length = 0;
       expect(yield* gate.beforeRun(task)).toContain("signed out");
       expect(opened).not.toContain("second");
-      yield* service.sort({ ways: [two], sets: [] });
+      yield* service.sort({ ways: [two], sets: [], was: [{ ways: [as[1]!] }] });
       expect((yield* service.snapshot).accountSets).toBeUndefined();
     }).pipe(Effect.scoped),
   );
@@ -341,12 +394,17 @@ describe("a task's other ways into its account", () => {
       ).toEqual([]);
       // The same person elsewhere, as they said; the task's own site isn't signed in to there.
       expect(offered([chosen, site(other, { sites: ["https://other.example.org"] })])).toEqual([]);
-      const acme = site(chosen, { loginUrl: "https://example.com/acme" });
-      const acmePin = pinFor(TASK, acme, "env-here", projectId)!;
-      expect(stillPinned(acmePin, acme)).toBe(true);
-      expect(stillPinned(acmePin, site(acme, { loginUrl: "https://example.com/other" }))).toBe(
-        false,
+      // Each address is a tenant of its own, none included.
+      const at = [undefined, "/acme", "/?org=acme", "/?org=other"].map((path) =>
+        site(chosen, { loginUrl: path && `https://example.com${path}` }),
       );
+      for (const pinned of at) {
+        const kept = pinFor(TASK, pinned, "env-here", projectId)!;
+        expect(at.filter((now) => stillPinned(kept, now))).toEqual([pinned]);
+      }
+      // A pin made before addresses were kept names none.
+      const { tenant: _tenant, ...older } = pin;
+      expect(at.every((now) => stillPinned(older, now))).toBe(true);
     }).pipe(Effect.scoped),
   );
 });

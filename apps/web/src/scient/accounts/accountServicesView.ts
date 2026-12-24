@@ -136,13 +136,29 @@ export function matchesServiceAccount(
   );
 }
 
-/** The services a search finds, each whole: an account's neighbours say which one it is. */
-export const matchingServices = (services: ReadonlyArray<ServiceView>, query: string) =>
-  query.trim()
-    ? services.filter(({ service, accounts }) =>
-        accounts.some((account) => matchesServiceAccount(service, account, query)),
-      )
+/** Who is at a service, as far as anything says: a way named after its site says no one. */
+export const serviceNames = ({ service, accounts }: ServiceView): string =>
+  [
+    ...new Set(
+      accounts.flatMap((account) => {
+        const name = serviceAccountName(account);
+        return account.username || serviceOf(name) !== service ? [name] : [];
+      }),
+    ),
+  ].join(", ");
+
+/** The services a search finds, each whole, the ones it names first. */
+export function matchingServices(services: ReadonlyArray<ServiceView>, query: string) {
+  const text = query.trim().toLowerCase();
+  const named = ({ service }: ServiceView) => service.toLowerCase().includes(text);
+  return text
+    ? services
+        .filter(({ service, accounts }) =>
+          accounts.some((account) => matchesServiceAccount(service, account, text)),
+        )
+        .sort((a, b) => Number(named(b)) - Number(named(a)))
     : services;
+}
 
 /** The ways agents may be let into or kept out of from Accounts; a key kept for one use has none. */
 export const controllableWays = (ways: ReadonlyArray<ServiceWay>) =>

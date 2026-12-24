@@ -3,6 +3,7 @@ import "~/index.css";
 import {
   ACCOUNTS_PROTOCOL_14,
   AccountId,
+  AccountsError,
   BrowserProfileId,
   ConnectorId,
   WS_METHODS,
@@ -16,7 +17,12 @@ import {
   type AccountTaskPin,
   type ConnectorSummary,
 } from "@t3tools/contracts";
-import { confirmedWays, wayKey } from "@t3tools/shared/scientAccountIdentity";
+import {
+  confirmedWays,
+  sameSets,
+  setsTouched,
+  withSorting,
+} from "@t3tools/shared/scientAccountIdentity";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -110,26 +116,31 @@ function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTa
       kept = { ...kept, ...next };
       return Effect.forEach(watching, (queue) => Queue.offer(queue, now())).pipe(Effect.as({}));
     });
-  const sort = ({ ways, sets }: AccountsSortInput) => {
-    const named = new Set(ways.map(wayKey));
-    const rest = (kept.accountSets ?? []).filter(
-      (set) => !set.ways.some(({ way }) => named.has(wayKey(way))),
-    );
-    return keep({ accountSets: [...rest, ...sets] });
+  const edited = (accountId: AccountId, change: Partial<AccountSummary>) => ({
+    accounts: kept.accounts.map((row) =>
+      row.accountId === accountId ? { ...row, ...change } : row,
+    ),
+  });
+  /** Changed by something else, before the app hears of it. */
+  const editElsewhere = (...change: Parameters<typeof edited>) => {
+    kept = { ...kept, ...edited(...change) };
   };
-  const setControls = ({ target, updatedAt, ...controls }: AccountSetControlsInput) =>
-    keep({
-      accounts: kept.accounts.map((row) => {
-        if (target.type !== "account" || row.accountId !== target.accountId) return row;
-        expect(updatedAt).toBe(row.updatedAt);
-        const changed = new Date(Date.parse(row.updatedAt) + 1).toISOString();
-        return {
-          ...row,
-          controls: { ...row.controls, ...controls } as AccountControls,
-          updatedAt: changed,
-        };
-      }),
-    });
+  const sort = (input: AccountsSortInput) => {
+    expect(sameSets(setsTouched(kept.accountSets ?? [], input), input.was)).toBe(true);
+    return keep({ accountSets: withSorting(kept.accountSets ?? [], input) });
+  };
+  const setControls = ({ target, updatedAt, ...controls }: AccountSetControlsInput) => {
+    const row = kept.accounts.find(
+      ({ accountId }) => target.type === "account" && accountId === target.accountId,
+    )!;
+    if (updatedAt !== row.updatedAt)
+      return Effect.fail(new AccountsError({ reason: "conflict", message: "This copy changed." }));
+    const changed = new Date(Date.parse(row.updatedAt) + 1).toISOString();
+    const next = { ...row.controls, ...controls } as AccountControls;
+    return keep(edited(row.accountId, { controls: next, updatedAt: changed })).pipe(
+      Effect.as({ updatedAt: changed }),
+    );
+  };
   const pinTask = ({ accountId, only }: AccountsPinTaskInput) =>
     keep({ taskPins: accountId === null ? [] : [pin(accountId, !only)] });
   const inventory = {
@@ -161,7 +172,7 @@ function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTa
     ],
   ];
   for (const [method, answer] of answers) server.use(answerRpc(method, answer));
-  return { now, [Symbol.dispose]: () => server.dispose() };
+  return { now, editElsewhere, [Symbol.dispose]: () => server.dispose() };
 }
 
 const group = (name: string) => page.getByRole("group", { name });
@@ -197,6 +208,14 @@ it("sorts, turns off and runs a task as an account, each with a way back", async
   await undo();
   await expect.element(turn("off")).toBeVisible();
   expect(access()).toEqual(["ask", "allowed", "off", "allowed"]);
+
+  // Changed since it was turned off, a way is left as it is, and the person is told.
+  await turn("off").click();
+  await expect.element(turn("on")).toBeVisible();
+  server.editElsewhere(journal.accountId, { updatedAt: "2026-12-25T00:00:00.000Z" });
+  await undo();
+  await expect.element(page.getByText("Changed access for 1 of 2 items").first()).toBeVisible();
+  expect(access()).toEqual(["off", "allowed", "off", "allowed"]);
 
   // The task is held to one sign-in, let go of the account, and given back as it was.
   const held = group("ada").getByText("Runs only with Journal · Main");

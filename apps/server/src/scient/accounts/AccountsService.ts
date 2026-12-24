@@ -178,6 +178,7 @@ import type {
   AccountPendingInput,
   AccountPendingResult,
   AccountSetControlsInput,
+  AccountSetControlsResult,
   AccountsSortInput,
   AccountsExternalIdentitiesResult,
   AccountsSnapshot,
@@ -535,7 +536,9 @@ export interface AccountsServiceShape {
     by: AccountChangeBy,
   ) => Effect.Effect<void, AccountsError>;
   readonly test: (accountId: AccountId) => Effect.Effect<void, AccountsError>;
-  readonly setControls: (input: AccountSetControlsInput) => Effect.Effect<void, AccountsError>;
+  readonly setControls: (
+    input: AccountSetControlsInput,
+  ) => Effect.Effect<AccountSetControlsResult, AccountsError>;
   /**
    * An agent's typed edit of an account (AMENDMENTS 56), at the version it read. An edit that
    * would widen where a value goes is refused. Recorded in `changes` with the agent's chat.

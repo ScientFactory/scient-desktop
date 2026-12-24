@@ -323,17 +323,21 @@ about identity is written on a row, and two relations are never mixed:
   domain and a short alias table) and one username, its domain forms included. A connector sits with
   the row it acts as, and keys of one value together.
 - **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
-  sites and the same address on them; a connector whose only credential is that row; or ways the
-  person put together. A university's row is never confirmed by likeness.
+  sites and the same sign-in address, query included (`signInAddress`: a tenant can be only there); a
+  connector whose only credential is that row; or ways the person put together. A university's row is
+  never confirmed by likeness. Each way is in exactly one confirmed account: a copy that matches two
+  accounts the person separated belongs to neither.
 
 The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
 set is no longer guessed about; a set of one is an account of its own. Each member keeps what it was
 (`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is still shown
-there, but confirmed no longer. Undo is the opposite sorting.
+there, but confirmed no longer. A sorting names the sets it saw (`was`) and is refused when they
+changed since, so an Undo pressed late never overwrites a newer choice.
 
 **Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
 writes each listed way's own control, so there is no second, account-level permission to combine, and
-a way added later follows its own setting. Tasks use only the second relation, and agents see it as
+a way added later follows its own setting. Its Undo puts each way back only while it is still at the
+version this change wrote (`useAgentsAccess`). Tasks use only the second relation, and agents see it as
 `sameAccount` in `scient_accounts_list`. Papers, sign-ins and shares choose rows as before.
 
 ### Browser profiles
@@ -2020,13 +2024,19 @@ this visit, not the row: a university that keeps its last signed-in through a fa
 
 **Another way in.** When the chosen row doesn't work and the pin has `anyWay`, the gate looks at its
 `otherWays`: confirmed the same account, opening every site the chosen row does at the same tenant,
-and Allowed for the task's project, profile included. These looks never type, so they spend no
+and usable by the task's project without asking, profile included. These looks never type, so they spend no
 attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
-written with the verdict. A run therefore has one row and one profile: `pinInUse` gives every check
+written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
 below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
 swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
-saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`). Earlier
-builds ignore these fields and hold the task to its chosen row.
+saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`), and a run
+already going stops, since nothing has looked at that way for it. Earlier builds ignore these fields
+and hold the task to its chosen row. They also drop `accountSets` when they save, so what the person
+sorted has to be sorted again after going back to one.
+
+The editor saves a new or changed task paused, sets its account, and only then turns it on
+(`ScheduledTasksSettings`), so it never runs in between as the wrong account or as none. If setting
+the account fails, the task stays paused and the form open.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than

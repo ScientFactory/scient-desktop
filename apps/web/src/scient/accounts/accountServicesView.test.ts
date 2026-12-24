@@ -15,6 +15,7 @@ import {
   controllableWays,
   matchingServices,
   serviceAccountName,
+  serviceNames,
   serviceViews,
   wayName,
 } from "./accountServicesView";
@@ -101,6 +102,20 @@ describe("services", () => {
     expect(matchingServices([service!], "gitlab")).toEqual([]);
   });
 
+  it("names who is at a service, and finds the service itself before who else has its name", () => {
+    const views = viewOf([
+      site("shop.example.com", undefined, "shop.example.com"),
+      site("Shop", "ada@example.com", "shop.example.com"),
+      site("northfield.edu", undefined, "northfield.edu"),
+      site("Archive", "ada@northfield.edu", "archive.org"),
+    ]);
+    expect(views.map(serviceNames)).toEqual(["ada@northfield.edu", "ada@example.com", ""]);
+    expect(matchingServices(views, "northfield.edu").map(({ service }) => service)).toEqual([
+      "northfield.edu",
+      "archive.org",
+    ]);
+  });
+
   it("leaves out saved secrets, and a key kept for one use has no switch", () => {
     const secret = {
       ...site("Token", undefined, "x"),
@@ -128,7 +143,11 @@ describe("sorting", () => {
     expect(first.change.sets.map(({ ways }) => ways.map(({ way }) => way))).toEqual([
       [refOf(mail), wayOfDrive],
     ]);
-    expect(first.undo).toEqual({ ways: [wayOfDrive, refOf(mail)], sets: [] });
+    expect(first.undo).toEqual({
+      ways: [wayOfDrive, refOf(mail)],
+      sets: [],
+      was: first.change.sets,
+    });
 
     const sets = first.change.sets;
     const second = sameAccount({ ...input, sets }, refOf(main), refOf(mail))!;
@@ -136,6 +155,7 @@ describe("sorting", () => {
     expect(together(refOf(main))).toHaveLength(3);
     // Undone, the set it joined is back, and what joined is no one's again.
     expect(second.undo.sets).toEqual(sets);
+    expect([second.change.was, second.undo.was]).toEqual([sets, second.change.sets]);
     expect(second.undo.ways).toContainEqual(refOf(main));
   });
 

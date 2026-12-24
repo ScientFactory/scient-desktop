@@ -3,7 +3,6 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
   type EnvironmentId,
-  type ScheduledTask,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, KeyRoundIcon } from "lucide-react";
@@ -27,17 +26,22 @@ import { taskAccountChoices, taskPinValue, type TaskAccountChoice } from "./task
 import { useAccountCommand, useAccounts } from "./useAccounts";
 
 const ANY = "none";
-type SavedTask = Pick<ScheduledTask, "id" | "projectId">;
 
 /** The account a scheduled task runs as, while its form is open. Kept by Accounts, not the task. */
-export function useTaskAccount(environmentId: EnvironmentId, taskId: string | null) {
+export function useTaskAccount(
+  environmentId: EnvironmentId,
+  taskId: string | null,
+  /** A webhook task can't wait for a sign-in, so it can only be let go of an account. */
+  webhook: boolean,
+) {
+  const gt = useGT();
   const { data, canWrite } = useAccounts(environmentId);
   const pinTask = useAccountCommand(accountsState.pinTask, environmentId);
   const [chosen, setChosen] = useState<{ on: EnvironmentId; value: string } | null>(null);
   const pin =
     taskId === null ? undefined : data?.taskPins?.find((each) => each.scheduledTaskId === taskId);
   const saved = pin ? taskPinValue(pin) : ANY;
-  const value = chosen?.on === environmentId ? chosen.value : saved;
+  const value = webhook && !pin ? ANY : chosen?.on === environmentId ? chosen.value : saved;
   const choices =
     data && (data.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
       ? taskAccountChoices(data, pin)
@@ -46,28 +50,22 @@ export function useTaskAccount(environmentId: EnvironmentId, taskId: string | nu
     choices,
     value,
     canWrite,
+    webhook,
     pinned: pin !== undefined,
     choose: (next: string) => setChosen({ on: environmentId, value: next }),
-    /** Before the task saves: a task let go of its account may then become webhook-run. */
-    release: async () =>
-      value !== ANY ||
-      saved === ANY ||
-      taskId === null ||
-      (await pinTask({ scheduledTaskId: taskId, accountId: null })).ok,
-    /** After it saved: a pin binds the project the task is in, so a move writes it again. */
-    apply: async (task: SavedTask, before: SavedTask | undefined) => {
-      if (value === ANY || (value === saved && task.projectId === before?.projectId)) return true;
+    /** Whether a save changes it: a pin binds the project its task is in, so a move does too. */
+    changes: (moved: boolean) => value !== saved || (moved && saved !== ANY),
+    /** Sets it on a saved task, or says why it couldn't. */
+    set: async (scheduledTaskId: string): Promise<string | undefined> => {
       const choice = choices.find((each) => each.value === value);
-      return (
-        choice === undefined ||
-        (
-          await pinTask({
-            scheduledTaskId: task.id,
-            accountId: choice.accountId,
-            only: choice.only,
-          })
-        ).ok
+      if (value !== ANY && !choice) return gt`Sign-in unavailable`;
+      const done = await pinTask(
+        choice
+          ? { scheduledTaskId, accountId: choice.accountId, only: choice.only }
+          : { scheduledTaskId, accountId: null },
+        { quiet: true },
       );
+      return done.ok ? undefined : (done.message ?? gt`Account action failed`);
     },
   };
 }
@@ -79,10 +77,7 @@ export function TaskAccountField({
   pinned,
   choose,
   webhook,
-}: ReturnType<typeof useTaskAccount> & {
-  /** A webhook task can't wait for a sign-in, so it can only be let go of an account. */
-  webhook: boolean;
-}) {
+}: ReturnType<typeof useTaskAccount>) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");

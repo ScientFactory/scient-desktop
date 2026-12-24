@@ -126,20 +126,20 @@ export const TaskPin = Schema.Struct({
   waitingFor: Schema.optional(Schema.Literals(["sign-in", "computer", "check", "identity"])),
   /** The sign-in (its `at`) a replay of this wait used, never used twice. */
   replayedFor: Schema.optional(IsoDateTime),
-  /** The sign-in address's, for a row that had one. */
+  /** The address it signs in at (`signInAddress`); absent on a pin made before it was kept. */
   tenant: Schema.optional(Schema.String),
   /**
    * When that sign-in doesn't work, a run may use another confirmed way into the account. Builds
    * that don't know it keep the task to `accountId`.
    */
   anyWay: Schema.optional(Schema.Literal(true)),
-  /** The other way the last check verified (`pinInUse`). */
+  /** The sign-in the last check that worked verified, when it isn't `accountId` (`pinInUse`). */
   using: Schema.optional(
     Schema.Struct({
       accountId: AccountId,
       profileId: BrowserProfileId,
       username: Schema.String,
-      tenant: Schema.optional(Schema.String),
+      tenant: Schema.String,
     }),
   ),
 });

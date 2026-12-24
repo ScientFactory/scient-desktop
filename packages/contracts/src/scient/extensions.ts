@@ -652,6 +652,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   connectorId: ConnectorId,
   displayName: Schema.optional(ConnectorNameInput),
   enabled: Schema.optional(Schema.Boolean),
+  /** Only while it is signed in as it was at this `ConnectorSummary.authRevision`. */
+  ifAuthRevision: Schema.optional(NonNegativeInt),
   availability: Schema.optional(GrantScope),
   /** Only these agents get it; null gives it to every agent again. */
   agents: Schema.optional(Schema.NullOr(ConnectorAgents)),

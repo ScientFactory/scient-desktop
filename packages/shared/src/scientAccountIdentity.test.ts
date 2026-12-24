@@ -117,6 +117,10 @@ describe("confirmedWays", () => {
     const again = { ...drive, authRevision: 2 };
     expect(confirmed(idp, accounts, { connectors: [again], sets })).not.toContain("drive");
     expect(confirmed(again, accounts, { connectors: [again], sets })).toEqual(["drive"]);
+    // So is another organisation at the same address.
+    const org = (name: string) => row("org", { loginUrl: `https://example.com/?org=${name}` });
+    expect(confirmed(idp, [idp, org("acme")], { sets: [set(idp, org("acme"))] })).toHaveLength(2);
+    expect(confirmed(idp, [idp, org("other")], { sets: [set(idp, org("acme"))] })).toEqual(["idp"]);
     const renamed = { ...site, details: { ...site.details, username: "noa@example.com" } };
     expect(confirmed(idp, [renamed, twin, idp], { sets })).toEqual(["idp"]);
   });
@@ -126,6 +130,16 @@ describe("confirmedWays", () => {
     const sets = [set(b)];
     expect(confirmed(a, [a, b, c], { sets })).toEqual(["a", "c"]);
     expect(confirmed(b, [a, b, c], { sets })).toEqual(["b"]);
+    // Kept in two accounts, one sign-in's third copy could be either's, so it is neither's.
+    const [drive, mail] = [connector("drive"), connector("mail")];
+    const two = { connectors: [drive, mail], sets: [set(a, drive), set(b, mail)] };
+    expect(confirmed(a, [a, b, c], two)).toEqual(["a", "drive"]);
+    expect(confirmed(b, [a, b, c], two)).toEqual(["b", "mail"]);
+    expect(confirmed(c, [a, b, c], two)).toEqual(["c"]);
+    // In one only, it is that account's, from either side.
+    const one = { connectors: [drive], sets: [set(a, drive), set(b)] };
+    expect(confirmed(a, [a, b, c], one)).toEqual(["a", "c", "drive"]);
+    expect(confirmed(c, [a, b, c], one)).toEqual(["a", "c", "drive"]);
   });
 
   it("takes a connector for the one row it acts as", () => {

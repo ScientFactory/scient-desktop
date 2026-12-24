@@ -4633,7 +4633,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
           local = yield* localConnectors.setup(record, input.localSetup);
         }
+        let signedInAgain = false;
         yield* updateRecord(input.connectorId, (current, updatedAt) => {
+          signedInAgain =
+            input.ifAuthRevision !== undefined && input.ifAuthRevision !== current.authRevision;
+          if (signedInAgain) return current;
           const nextLocal = local ?? current.local;
           // null gives it to every agent again; a list keeps each agent once.
           const { agents: _previous, ...base } = current;
@@ -4678,6 +4682,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             updatedAt,
           };
         });
+        if (signedInAgain)
+          return yield* extensionsError(
+            "invalid-input",
+            "This service was signed in to again since. It was left as it is.",
+          );
       });
       // New setup is one more change to the connector's folder record: never inside a save.
       yield* input.localSetup === undefined

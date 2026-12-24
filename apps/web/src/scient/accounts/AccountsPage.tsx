@@ -1969,7 +1969,10 @@ function AccountsContent({
   );
   // A connector to a public server is nobody's: only one with a sign-in or key is a way in.
   const accountConnectors = (inventory.data?.connectors ?? []).filter(
-    (connector) => connector.auth.type !== "none" || connector.local?.signIn,
+    ({ auth, local }) =>
+      auth.type !== "none" ||
+      local?.signIn !== undefined ||
+      local?.setup.some(({ field }) => field.sensitive) === true,
   );
   const services =
     (snapshot.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14

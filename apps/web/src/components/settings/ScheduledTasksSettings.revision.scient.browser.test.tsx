@@ -247,42 +247,68 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
   };
   const save = () => page.getByRole("button", { name: "Save task" }).click();
 
-  it("saves the task first, and stays open when its account could not be set", async () => {
-    setupAccount(false);
-    state.pinTask.mockImplementationOnce(async () => {
-      expect(state.upsert).toHaveBeenCalledOnce();
-      return { ok: false };
+  /** What each save asked for, in order, with the account set in between. */
+  const steps = () => {
+    const done: unknown[] = [];
+    state.upsert.mockImplementation((_, { input }) => {
+      done.push([input.enabled, input.expectedRevision]);
+      const revision = `settings-${done.length + 1}`;
+      return Effect.succeed({ task: { ...opened, enabled: input.enabled, revision } });
     });
-    await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    state.pinTask.mockImplementation(async (input) => {
+      done.push(input.accountId);
+      return { ok: true };
+    });
+    return done;
+  };
+
+  it("keeps the task paused until it runs as the account that was chosen", async () => {
+    setupAccount(false);
+    const done = steps();
+    state.pinTask.mockImplementationOnce(async () => {
+      done.push("refused");
+      return { ok: false, message: "Not now." };
+    });
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings taskId={opened.id} />
+      </RegistryContext.Provider>,
+    );
     await page.getByLabelText("Runs as").click();
     await page.getByRole("option", { name: "ada · Journal" }).click();
     await save();
-    await vi.waitFor(() => expect(state.pinTask).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(done).toEqual([[false, "settings-1"], "refused"]));
+    // The form stays open on it, as the person filled it in.
     await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("ada · Journal");
+    await expect.element(page.getByRole("switch", { name: "Enabled" })).toBeChecked();
+    await act(() =>
+      registry.set(
+        taskList,
+        AsyncResult.success({ tasks: [{ ...opened, enabled: false, revision: "settings-2" }] }),
+      ),
+    );
     await save();
-    await vi.waitFor(() => expect(state.pinTask).toHaveBeenCalledTimes(2));
-    expect(state.pinTask).toHaveBeenLastCalledWith({
-      scheduledTaskId: opened.id,
-      accountId,
-      only: false,
-    });
     await expect.element(page.getByRole("button", { name: "Save task" })).not.toBeInTheDocument();
+    expect(done.slice(2)).toEqual([[false, "settings-2"], accountId, [true, "settings-4"]]);
   });
 
-  it("lets go of the account before the task saves, and saves nothing when it can't", async () => {
+  it("changes neither the task nor its account when the save is refused", async () => {
     setupAccount(true);
-    state.pinTask.mockResolvedValueOnce({ ok: false });
+    state.upsert.mockReturnValue(
+      Effect.fail(new ScheduledTaskError({ message: "Refused.", taskId: opened.id })),
+    );
     await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
     await page.getByLabelText("Runs as").click();
     await page.getByRole("option", { name: "Any account" }).click();
     await save();
-    await vi.waitFor(() =>
-      expect(state.pinTask).toHaveBeenCalledWith({ scheduledTaskId: opened.id, accountId: null }),
-    );
-    expect(state.upsert).not.toHaveBeenCalled();
-    await save();
     await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
-    // Let go of, and not given again.
-    expect(state.pinTask).toHaveBeenCalledTimes(2);
+    expect(state.pinTask).not.toHaveBeenCalled();
+    const done = steps();
+    await save();
+    await vi.waitFor(() =>
+      expect(done).toEqual([[false, "settings-1"], null, [true, "settings-2"]]),
+    );
   });
 });

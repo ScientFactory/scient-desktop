@@ -1,5 +1,5 @@
 import { msg, plural, part, useMessages } from "gt-react";
-import type { AccountAccess, AccountSummary, EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { toastManager } from "~/components/ui/toast";
 import { updateConnector } from "~/scient/extensions/extensionsState";
 import { accountsState } from "./accountsState";
@@ -8,88 +8,86 @@ import { useAccountCommand } from "./useAccounts";
 
 const UNDO_NOTICE_MS = 30_000;
 
-/**
- * Agents' use of one account, for every way in at once. Undo puts each way back as it was, and
- * leaves one alone that was changed again since.
- */
+/** Puts one way back as it was; false when it changed since, and is left as it is. */
+type PutBack = () => Promise<boolean>;
+
+/** Agents' use of one account, for every way in at once, with one Undo. */
 export function useAgentsAccess(environmentId: EnvironmentId) {
   const setControls = useAccountCommand(accountsState.setControls, environmentId);
   const setConnector = useAccountCommand(updateConnector, environmentId);
-  const readSnapshot = useAccountCommand(accountsState.readSnapshot, environmentId);
   const m = useMessages();
-  const report = (failed: number, total: number) => {
-    if (failed)
-      toastManager.add({
-        type: "error",
-        title: m(msg`Changed access for ${{ count: total - failed }} of ${{ total }} items`),
-      });
-  };
-  const undo = async (
-    changed: ReadonlyArray<Exclude<ServiceWay, { type: "source-control" }>>,
-    access: AccountAccess,
-  ) => {
-    const now = await readSnapshot({});
-    const rows = new Map<string, AccountSummary>(
-      now.ok ? now.value.accounts.map((row) => [row.accountId, row]) : [],
-    );
-    const results = await Promise.all(
-      changed.flatMap((way) => {
-        if (way.type === "connector")
-          return [
-            setConnector(
-              { connectorId: way.connector.connectorId, enabled: way.connector.enabled },
-              { quiet: true },
-            ),
-          ];
-        const { accountId, controls } = way.account;
-        const row = rows.get(accountId);
-        if (row?.controls.access !== access) return [];
-        return [
-          setControls(
-            {
-              target: { type: "account", accountId },
-              updatedAt: row.updatedAt,
-              access: controls.access,
-              ...(controls.allowedProjects ? { allowedProjects: controls.allowedProjects } : {}),
-            },
+  const partly = (done: number, total: number) =>
+    m(msg`Changed access for ${{ count: done }} of ${{ total }} items`);
+  /** Undefined when the change didn't take. */
+  const change = async (
+    way: ReturnType<typeof controllableWays>[number],
+    on: boolean,
+  ): Promise<PutBack | undefined> => {
+    if (way.type === "connector") {
+      const { connectorId, enabled } = way.connector;
+      const done = await setConnector({ connectorId, enabled: on }, { quiet: true });
+      if (!done.ok) return undefined;
+      const now = done.value.connectors.find((each) => each.connectorId === connectorId);
+      return async () =>
+        now !== undefined &&
+        (
+          await setConnector(
+            { connectorId, enabled, ifAuthRevision: now.authRevision },
             { quiet: true },
-          ),
-        ];
-      }),
-    );
-    report(results.filter(({ ok }) => !ok).length, results.length);
+          )
+        ).ok;
+    }
+    const { accountId, updatedAt, controls } = way.account;
+    const target = { type: "account" as const, accountId };
+    const access = on ? "allowed" : "off";
+    const done = await setControls({ target, updatedAt, access }, { quiet: true });
+    if (!done.ok) return undefined;
+    const now = done.value.updatedAt;
+    return async () =>
+      now !== undefined &&
+      (
+        await setControls(
+          {
+            target,
+            updatedAt: now,
+            access: controls.access,
+            ...(controls.allowedProjects ? { allowedProjects: controls.allowedProjects } : {}),
+          },
+          { quiet: true },
+        )
+      ).ok;
+  };
+  const undo = async (changed: ReadonlyArray<PutBack>) => {
+    const back = (await Promise.all(changed.map((putBack) => putBack()))).filter(Boolean).length;
+    if (back < changed.length)
+      toastManager.add({ type: "error", title: partly(back, changed.length) });
   };
   return async (ways: ReadonlyArray<ServiceWay>, name: string, on: boolean) => {
-    const access = on ? "allowed" : "off";
     const targets = controllableWays(ways).filter((way) => wayIsOff(way) === on);
-    const results = await Promise.all(
-      targets.map((way) =>
-        way.type === "connector"
-          ? setConnector({ connectorId: way.connector.connectorId, enabled: on }, { quiet: true })
-          : setControls(
-              {
-                target: { type: "account", accountId: way.account.accountId },
-                updatedAt: way.account.updatedAt,
-                access,
-              },
-              { quiet: true },
-            ),
-      ),
+    const changed = (await Promise.all(targets.map((way) => change(way, on)))).filter(
+      (putBack) => putBack !== undefined,
     );
-    const changed = targets.filter((_, index) => results[index]?.ok);
-    report(targets.length - changed.length, targets.length);
-    if (changed.length === 0) return;
+    const all = changed.length === targets.length;
     toastManager.add({
-      type: "success",
-      title: on ? m(msg`Agents can use ${{ name }}`) : m(msg`Agents can't use ${{ name }}`),
-      description: m(
-        msg`${plural({ count: changed.length }, { one: part`${{ count: changed.length }} way in`, other: part`${{ count: changed.length }} ways in` })}`,
-      ),
-      timeout: UNDO_NOTICE_MS,
-      actionProps: {
-        children: m(msg("Undo")),
-        onClick: () => void undo(changed, access),
-      },
+      type: all ? "success" : "error",
+      title: !all
+        ? partly(changed.length, targets.length)
+        : on
+          ? m(msg`Agents can use ${{ name }}`)
+          : m(msg`Agents can't use ${{ name }}`),
+      ...(all
+        ? {
+            description: m(
+              msg`${plural({ count: changed.length }, { one: part`${{ count: changed.length }} way in`, other: part`${{ count: changed.length }} ways in` })}`,
+            ),
+          }
+        : {}),
+      ...(changed.length
+        ? {
+            timeout: UNDO_NOTICE_MS,
+            actionProps: { children: m(msg("Undo")), onClick: () => void undo(changed) },
+          }
+        : {}),
     });
   };
 }

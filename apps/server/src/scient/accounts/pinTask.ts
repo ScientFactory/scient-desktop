@@ -25,6 +25,8 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
   readonly account: AccountSummary | undefined;
   readonly environmentId: EnvironmentId;
   readonly only: boolean;
+  /** Only while the task runs as no account. */
+  readonly ifUnpinned?: boolean;
   /** An agent reaches its own project's tasks, and no pin another project made. */
   readonly by?: { readonly projectId: ProjectId | undefined };
 }) {
@@ -49,6 +51,7 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
             : "This scheduled task no longer exists.",
         );
       let foreign = false;
+      let taken = false;
       // Another project's pin is that project's, checked in the same locked write.
       const write = (next: TaskPin | undefined) =>
         accounts
@@ -57,7 +60,8 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
             (current) => {
               foreign =
                 by !== undefined && current !== undefined && !pinBinds(current, by.projectId);
-              return foreign ? current : next;
+              taken = input.ifUnpinned === true && current !== undefined;
+              return foreign || taken ? current : next;
             },
             // The person's own unpin also clears a pin that can't be read.
             { dropUnreadable: by === undefined },
@@ -65,7 +69,11 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
           .pipe(
             Effect.andThen(
               Effect.suspend(() =>
-                foreign ? fail("denied", "That task is pinned from another project.") : Effect.void,
+                foreign
+                  ? fail("denied", "That task is pinned from another project.")
+                  : taken
+                    ? fail("conflict", "This task runs as an account again. It was left as it is.")
+                    : Effect.void,
               ),
             ),
           );

@@ -52,6 +52,7 @@ import {
   matchesServiceAccount,
   matchingServices,
   serviceAccountName,
+  serviceNames,
   wayIsOff,
   wayName,
   type ServiceAccountView,
@@ -139,6 +140,11 @@ export function ServicesDialog({
       if (!next.delete(service)) next.add(service);
       return next;
     });
+  // Two sign-ins of one site that say no username differ only by where they are.
+  const placeOf = ({ ways: [way] }: ServiceAccountView) => {
+    const profileId = way?.type === "account" ? profileOf(way.account) : undefined;
+    return profileId && profileName(profileId);
+  };
   const listClass = "max-h-[60vh] rounded-lg border";
   const none = (
     <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
@@ -202,7 +208,9 @@ export function ServicesDialog({
                       <ServiceTitle
                         service={service}
                         title={serviceAccountName(account)}
-                        detail={service}
+                        detail={[service, account.username ? "" : placeOf(account)]
+                          .filter(Boolean)
+                          .join(" · ")}
                       />
                     }
                   />
@@ -230,7 +238,7 @@ export function ServicesDialog({
                           <ServiceTitle
                             service={service}
                             title={service}
-                            detail={accounts.map(serviceAccountName).join(", ")}
+                            detail={serviceNames({ service, accounts })}
                           />
                         }
                         control={
@@ -319,15 +327,22 @@ function ServiceTitle({
         <span className="max-w-full truncate" dir="auto">
           {title}
         </span>
-        <span className="max-w-full truncate text-xs font-normal text-muted-foreground" dir="auto">
-          {detail}
-        </span>
+        {detail ? (
+          <span
+            className="max-w-full truncate text-xs font-normal text-muted-foreground"
+            dir="auto"
+          >
+            {detail}
+          </span>
+        ) : null}
       </span>
     </span>
   );
 }
 
 type Sorted = Exclude<ServiceWay, { type: "source-control" }>;
+const profileOf = ({ details }: AccountSummary) =>
+  details.kind === "website" ? (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) : undefined;
 type ScheduledTaskRef = { readonly id: string; readonly title: string };
 
 function AccountWays({
@@ -357,9 +372,7 @@ function AccountWays({
   const setConnector = useAccountCommand(updateConnector, environmentId);
   const name = serviceAccountName(account);
   const controllable = controllableWays(account.ways);
-  const allOff = controllable.length > 0 && controllable.every(wayIsOff);
-  const profileOf = ({ details }: AccountSummary) =>
-    details.kind === "website" ? (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) : undefined;
+  const allOff = controllable.every(wayIsOff);
   const detailOf = (row: AccountSummary) => {
     const profileId = profileOf(row);
     const profile = profileId && (profileName(profileId) ?? profileId);
@@ -404,21 +417,24 @@ function AccountWays({
   );
   return (
     <div role="group" aria-label={name} className="border-t bg-muted/20">
-      <div className="flex min-h-9 items-center justify-between gap-2 ps-15 pe-4 pt-1">
-        <span className="min-w-0 truncate text-xs font-medium text-muted-foreground" dir="auto">
-          {name}
-        </span>
-        {controllable.length ? (
-          <Button
-            size="xs"
-            variant="ghost-muted"
-            disabled={!canWrite}
-            onClick={() => void setAgents(account.ways, name, allOff)}
-          >
-            {allOff ? gt`Turn on for agents` : gt`Turn off for agents`}
-          </Button>
-        ) : null}
-      </div>
+      {account.username || account.ways.length > 1 ? (
+        <div className="flex min-h-9 items-center justify-between gap-2 ps-15 pe-4 pt-1">
+          <span className="min-w-0 truncate text-xs font-medium text-muted-foreground" dir="auto">
+            {name}
+          </span>
+          {/* One way has the same choice on its own row. */}
+          {controllable.length > 1 ? (
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              disabled={!canWrite}
+              onClick={() => void setAgents(account.ways, name, allOff)}
+            >
+              {allOff ? gt`Turn on for agents` : gt`Turn off for agents`}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {account.ways.map((way) =>
         way.type === "account" ? (
           <div key={wayKey(way.ref)}>
@@ -631,7 +647,13 @@ function TaskRow({
                 timeout: UNDO_NOTICE_MS,
                 actionProps: {
                   children: m(msg("Undo")),
-                  onClick: () => void set(!pin.anyWay),
+                  onClick: () =>
+                    void pinTask({
+                      scheduledTaskId,
+                      accountId,
+                      only: !pin.anyWay,
+                      ifUnpinned: true,
+                    }),
                 },
               });
             }}

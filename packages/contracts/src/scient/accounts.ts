@@ -946,10 +946,14 @@ export const AccountSet = Schema.Struct({
 });
 export type AccountSet = typeof AccountSet.Type;
 
-/** Takes `ways` out of the sets they are in, then adds `sets`: sorting, and its Undo. */
+/**
+ * Takes `ways` out of the sets they are in, then adds `sets`: sorting, and its Undo. `was`: the
+ * sets this changes as the person saw them; sorted again since, it is a conflict.
+ */
 export const AccountsSortInput = Schema.Struct({
   ways: Schema.Array(AccountWayRef).check(Schema.isMinLength(1), Schema.isMaxLength(500)),
   sets: Schema.Array(AccountSet).check(Schema.isMaxLength(200)),
+  was: Schema.Array(AccountSet).check(Schema.isMaxLength(200)),
 });
 export type AccountsSortInput = typeof AccountsSortInput.Type;
 
@@ -971,6 +975,8 @@ export const AccountsPinTaskInput = Schema.Struct({
   scheduledTaskId: TrimmedNonEmptyString,
   accountId: Schema.NullOr(AccountId),
   only: Schema.optional(Schema.Boolean),
+  /** Undo of an unpin: only while the task runs as no account. */
+  ifUnpinned: Schema.optional(Schema.Boolean),
 });
 export type AccountsPinTaskInput = typeof AccountsPinTaskInput.Type;
 
@@ -2438,6 +2444,9 @@ export const AccountSetControlsInput = Schema.Struct({
   verificationCheckbox: Schema.optional(Schema.Boolean),
 });
 export type AccountSetControlsInput = typeof AccountSetControlsInput.Type;
+/** The saved row's version after the change, for an Undo of exactly it. */
+export const AccountSetControlsResult = Schema.Struct({ updatedAt: Schema.optional(IsoDateTime) });
+export type AccountSetControlsResult = typeof AccountSetControlsResult.Type;
 
 export const AccountsSetAgentAccessInput = Schema.Struct({ enabled: Schema.Boolean });
 

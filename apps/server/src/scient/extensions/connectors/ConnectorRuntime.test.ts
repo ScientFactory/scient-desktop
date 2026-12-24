@@ -1677,6 +1677,15 @@ describe("connector token lifecycle", () => {
         expect(listed.connectors[0]?.status).toBe("needs-auth");
         // The lost grant is a new credential generation.
         expect(listed.connectors[0]?.authRevision).toBe(signedIn + 1);
+        // An Undo from before it would let agents use a sign-in nobody chose for them.
+        const undo = { connectorId, availability: { type: "projects", projectIds: [] } } as const;
+        expect(
+          (yield* Effect.flip(harness.runtime.update({ ...undo, ifAuthRevision: signedIn })))
+            .reason,
+        ).toBe("invalid-input");
+        expect((yield* harness.runtime.list()).connectors[0]?.availability).toEqual(
+          listed.connectors[0]?.availability,
+        );
         const delivery = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
         expect(delivery.eligible).toEqual([]);
         expect(delivery.skipped).toMatchObject([{ connectorId, reason: "needs-auth" }]);

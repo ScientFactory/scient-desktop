@@ -576,7 +576,7 @@ export const makeAccountsRpcHandlers = ({
     [WS_METHODS.accountsUnlinkKey]: (input) =>
       observeEmpty(WS_METHODS.accountsUnlinkKey, accounts.setKeyLink(input)),
     [WS_METHODS.accountsSetControls]: (input) =>
-      observeEmpty(WS_METHODS.accountsSetControls, accounts.setControls(input)),
+      observe(WS_METHODS.accountsSetControls, accounts.setControls(input)),
     [WS_METHODS.accountsMoveVaultToKeychain]: () =>
       observeEmpty(
         WS_METHODS.accountsMoveVaultToKeychain,
@@ -947,7 +947,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
         ),
       ),
     pinTask: Effect.fn("AccountsRpc.pinTask")(
-      function* ({ scheduledTaskId, accountId, only }: AccountsPinTaskInput) {
+      function* ({ scheduledTaskId, accountId, only, ifUnpinned }: AccountsPinTaskInput) {
         const { accounts: rows } = yield* accounts.snapshot;
         const account =
           accountId === null ? undefined : rows.find((row) => row.accountId === accountId);
@@ -961,6 +961,7 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
           account,
           environmentId: yield* environment.getEnvironmentId,
           only: only === true,
+          ifUnpinned: ifUnpinned === true,
         });
       },
       Effect.provideService(AccountsService, accounts),

@@ -48,7 +48,6 @@ import {
   type AccountsSnapshot,
   type AccountSummary,
   type AccountChange,
-  type AccountSet,
   type AccountSetControlsInput,
   isCustomModelAccountOrigin,
   isSpeechAccountOrigin,
@@ -234,7 +233,7 @@ import {
   sameLoginKey,
   type LoginKey,
 } from "@t3tools/shared/scientLoginIdentity";
-import { wayKey } from "@t3tools/shared/scientAccountIdentity";
+import { sameSets, setsTouched, withSorting } from "@t3tools/shared/scientAccountIdentity";
 import type { CustomModelAccountResolver } from "../../customModels.ts";
 
 const missing = () => fail("not-found", "The account no longer exists.");
@@ -2095,7 +2094,6 @@ export const layer = Layer.effect(
           yield* Deferred.succeed(answer, "deny");
       }
     });
-    const namedWays = (set: AccountSet) => set.ways.map(({ way }) => way);
     /** The person's controls write; an agent's goes through `agentControls` first. */
     const applyControls = Effect.fn("AccountsService.applyControls")(function* (
       input: AccountSetControlsInput,
@@ -2148,6 +2146,9 @@ export const layer = Layer.effect(
       // An approval given to one conversation ends with the access it was given under.
       if (input.access !== undefined) conversationGrants.delete(grantKey(input.target));
       yield* denyRevoked;
+      const written =
+        input.target.type === "account" ? findAccount(input.target.accountId) : undefined;
+      return written === undefined ? {} : { updatedAt: written.summary.updatedAt };
     });
     /** An agent's change, with its chat, for the person to see (AMENDMENTS 56). */
     const appendChange = Effect.fn("AccountsService.appendChange")(function* (
@@ -6140,21 +6141,13 @@ export const layer = Layer.effect(
           }),
         ),
       ),
-      sort: Effect.fn("AccountsService.sort")(({ ways, sets }) =>
+      sort: Effect.fn("AccountsService.sort")((input) =>
         locked(
           Effect.suspend(() => {
-            const taken = new Set([...ways, ...sets.flatMap(namedWays)].map(wayKey));
             const { accountSets = [], ...rest } = state;
-            const kept = accountSets.flatMap((set) => {
-              const left = set.ways.filter(({ way }) => !taken.has(wayKey(way)));
-              // One way left of several says nothing about it; one set apart alone does.
-              return left.length === set.ways.length
-                ? [set]
-                : left.length > 1
-                  ? [{ ways: left }]
-                  : [];
-            });
-            const next = [...kept, ...sets];
+            if (!sameSets(setsTouched(accountSets, input), input.was))
+              return fail("conflict", "These were sorted again since. Nothing was changed.");
+            const next = withSorting(accountSets, input);
             return commit(next.length === 0 ? rest : { ...rest, accountSets: next });
           }),
         ),

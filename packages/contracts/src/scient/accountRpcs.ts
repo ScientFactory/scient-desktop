@@ -36,6 +36,7 @@ import {
   AccountSaveInput,
   AccountSaveResult,
   AccountSetControlsInput,
+  AccountSetControlsResult,
   AccountCodeSources,
   AccountGoogleSessions,
   AccountId,
@@ -464,7 +465,7 @@ export const WsAccountsRestoreKeptKeysRpc = Rpc.make(
 
 export const WsAccountsSetControlsRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSetControls, {
   payload: AccountSetControlsInput,
-  success: Empty,
+  success: AccountSetControlsResult,
   error: AccountsRpcError,
 });
 

@@ -2,6 +2,7 @@ import type {
   AccountSet,
   AccountSummary,
   AccountWayRef,
+  AccountsSortInput,
   ConnectorSummary,
 } from "@t3tools/contracts";
 
@@ -53,12 +54,14 @@ export function serviceOf(site: string): string {
   return ALSO.find(([domain]) => siteUnder(site, domain))?.[1] ?? siteOf(siteHost(site));
 }
 
-const queryOf = (url: string | undefined) => (url && URL.canParse(url) ? new URL(url).search : "");
+/** The address a row signs in at: `/login/acme` and `/login?org=acme` are each a tenant of a site. */
+export const signInAddress = (loginUrl: string | undefined): string =>
+  loginTenant(loginUrl) + (loginUrl && URL.canParse(loginUrl) ? new URL(loginUrl).search : "");
 
-/** What a row is right now: who it signs in as, and the tenant. `AccountSet` remembers it. */
+/** What a row is right now: who it signs in as, and where. `AccountSet` remembers it. */
 export function rowMark({ details }: Pick<IdentityRow, "details">): string {
   return details.kind === "website"
-    ? JSON.stringify([loginUserKey(details.username), loginTenant(details.loginUrl)])
+    ? JSON.stringify([loginUserKey(details.username), signInAddress(details.loginUrl)])
     : details.kind;
 }
 
@@ -75,12 +78,7 @@ function signInKey({ details }: Pick<IdentityRow, "details">): string | undefine
   const username = loginUserKey(details.username?.trim());
   const sites = details.sites.map(loginSiteKey);
   if (username === "" || sites.length === 0 || sites.includes(undefined)) return undefined;
-  return JSON.stringify([
-    username,
-    loginTenant(details.loginUrl),
-    queryOf(details.loginUrl),
-    [...new Set(sites)].sort(),
-  ]);
+  return JSON.stringify([username, signInAddress(details.loginUrl), [...new Set(sites)].sort()]);
 }
 
 /** The one saved row a connector acts as: its key, or the sign-in it uses and nothing else. */
@@ -121,56 +119,74 @@ function sorting({ accounts, connectors, sets }: IdentityInput) {
 /**
  * The ways certainly into the same account as one, itself first: the same sign-in kept again, a
  * connector that acts as one of those rows, and what the person put together and hasn't changed
- * since. What the person set apart is never added.
+ * since. Each way is in one account only, so one set apart, or like two kept apart, joins neither.
  */
 export function confirmedWays(input: IdentityInput): (way: AccountWayRef) => AccountWayRef[] {
   const saidOf = sorting(input);
-  const keyOf = new Map<string, string>();
-  const rowsBy = new Map<string, AccountWayRef[]>();
-  for (const row of input.accounts) {
-    const key = signInKey(row);
-    if (key === undefined) continue;
-    const way: AccountWayRef = { type: "account", accountId: row.accountId };
-    keyOf.set(wayKey(way), key);
-    if (!saidOf.has(wayKey(way))) rowsBy.set(key, [...(rowsBy.get(key) ?? []), way]);
-  }
-  const connectorsBy = new Map<string, AccountWayRef[]>();
-  const rowOf = new Map<string, AccountWayRef>();
-  const ids = new Map(input.accounts.map(({ accountId }) => [accountId as string, accountId]));
-  for (const connector of input.connectors ?? []) {
-    const accountId = ids.get(connectorRow(connector) ?? "");
-    const way: AccountWayRef = { type: "connector", connectorId: connector.connectorId };
-    if (accountId === undefined || saidOf.has(wayKey(way))) continue;
-    const row: AccountWayRef = { type: "account", accountId };
-    rowOf.set(wayKey(way), row);
-    connectorsBy.set(wayKey(row), [...(connectorsBy.get(wayKey(row)) ?? []), way]);
-  }
-  return (way) => {
-    const found = new Map<string, AccountWayRef>();
-    const add = (more: ReadonlyArray<AccountWayRef>) => {
-      for (const each of more) found.set(wayKey(each), each);
-    };
-    add([way]);
-    // A connector the person didn't sort is whoever its row is.
-    const start = rowOf.get(wayKey(way)) ?? way;
-    add([start]);
-    const said = saidOf.get(wayKey(start));
-    if (said?.current)
-      add(
-        said.set.ways
-          .map((member) => member.way)
-          .filter((member) => {
-            const own = saidOf.get(wayKey(member));
-            return own?.set === said.set && own.current;
-          }),
-      );
-    // One set apart is only its own.
-    if (said?.set.ways.length !== 1)
-      for (const key of Array.from(found.keys())) add(rowsBy.get(keyOf.get(key) ?? "") ?? []);
-    for (const key of Array.from(found.keys())) add(connectorsBy.get(key) ?? []);
-    return [...found.values()];
+  /** The account the person's own sorting puts a way in. */
+  const saidIn = (key: string): AccountSet | string | undefined => {
+    const said = saidOf.get(key);
+    return said && (said.current && said.set.ways.length > 1 ? said.set : key);
   };
+  const rows = input.accounts.map((row) => {
+    const way: AccountWayRef = { type: "account", accountId: row.accountId };
+    return { way, said: saidIn(wayKey(way)), signIn: signInKey(row) };
+  });
+  const setsOf = new Map<string, Set<AccountSet>>();
+  for (const { said, signIn } of rows)
+    if (typeof said === "object" && signIn !== undefined)
+      setsOf.set(signIn, new Set(setsOf.get(signIn)).add(said));
+  const accountOf = new Map<string, AccountSet | string>();
+  const waysOf = new Map<AccountSet | string, AccountWayRef[]>();
+  const put = (way: AccountWayRef, account: AccountSet | string) => {
+    accountOf.set(wayKey(way), account);
+    waysOf.set(account, [...(waysOf.get(account) ?? []), way]);
+  };
+  for (const { way, said, signIn } of rows) {
+    const [only, another] = setsOf.get(signIn ?? "") ?? [];
+    put(way, said ?? (only && !another ? only : (signIn ?? wayKey(way))));
+  }
+  for (const connector of input.connectors ?? []) {
+    const way: AccountWayRef = { type: "connector", connectorId: connector.connectorId };
+    // One the person didn't sort is whoever its row is.
+    const row = accountOf.get(`account:${connectorRow(connector) ?? ""}`);
+    put(way, saidIn(wayKey(way)) ?? row ?? wayKey(way));
+  }
+  return (way) => [
+    way,
+    ...(waysOf.get(accountOf.get(wayKey(way)) ?? "") ?? []).filter(
+      (other) => wayKey(other) !== wayKey(way),
+    ),
+  ];
 }
+
+type SortedWays = Pick<AccountsSortInput, "ways" | "sets">;
+const sortedKeys = ({ ways, sets }: SortedWays) =>
+  new Set([...ways, ...sets.flatMap((set) => set.ways.map(({ way }) => way))].map(wayKey));
+
+/** The sets a sorting would change. */
+export function setsTouched(said: ReadonlyArray<AccountSet>, sorted: SortedWays): AccountSet[] {
+  const keys = sortedKeys(sorted);
+  return said.filter((set) => set.ways.some(({ way }) => keys.has(wayKey(way))));
+}
+
+/** What the person said once `sorted` is said too: a way is in one set at a time. */
+export function withSorting(said: ReadonlyArray<AccountSet>, sorted: SortedWays): AccountSet[] {
+  const keys = sortedKeys(sorted);
+  const kept = said.flatMap((set) => {
+    const left = set.ways.filter(({ way }) => !keys.has(wayKey(way)));
+    // One way left of several says nothing about it; one set apart alone does.
+    return left.length === set.ways.length ? [set] : left.length > 1 ? [{ ways: left }] : [];
+  });
+  return [...kept, ...sorted.sets];
+}
+
+/** The same sets, saying the same. */
+export const sameSets = (a: ReadonlyArray<AccountSet>, b: ReadonlyArray<AccountSet>) => {
+  const said = (sets: ReadonlyArray<AccountSet>) =>
+    JSON.stringify(sets.map(({ ways }) => ways.map(({ way, as }) => [wayKey(way), as])));
+  return said(a) === said(b);
+};
 
 export interface ServiceAccount {
   /** Stable while its ways are: the first way's key. */

@@ -10,15 +10,16 @@ import {
 import {
   confirmedWays,
   serviceOf,
+  signInAddress,
   type IdentityConnector,
 } from "@t3tools/shared/scientAccountIdentity";
-import { loginSiteKey, loginTenant, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+import { loginSiteKey, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { siteUnder } from "@t3tools/shared/scientSiteMatch";
 
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { inScope } from "./AccountDecisions.ts";
+import { authorizationDecision } from "./AccountDecisions.ts";
 import { TaskPin } from "./AccountPersistence.ts";
 
 export const profileOf = (account: AccountSummary) =>
@@ -28,22 +29,13 @@ export const profileOf = (account: AccountSummary) =>
 export const usernameOf = (account: AccountSummary) =>
   account.details.kind === "website" ? account.details.username : undefined;
 
-/** The address a row signs in at, once it has one: another tenant there is another account. */
-const tenantOf = (account: AccountSummary) =>
-  account.details.kind === "website" && account.details.loginUrl !== undefined
-    ? loginTenant(account.details.loginUrl)
-    : undefined;
-
 /** The one sign-in a pin or its `using` names, as `row` is now. */
-export const pinnedAs = (row: AccountSummary) => {
-  const tenant = tenantOf(row);
-  return {
-    accountId: row.accountId,
-    profileId: profileOf(row),
-    username: usernameOf(row) ?? "",
-    ...(tenant === undefined ? {} : { tenant }),
-  };
-};
+export const pinnedAs = (row: AccountSummary) => ({
+  accountId: row.accountId,
+  profileId: profileOf(row),
+  username: usernameOf(row) ?? "",
+  tenant: signInAddress(row.details.kind === "website" ? row.details.loginUrl : undefined),
+});
 
 /** Whether `row` still is the sign-in `pin` names; a pin made before tenants were kept names none. */
 export const stillPinned = (
@@ -55,7 +47,7 @@ export const stillPinned = (
   row.accountId === pin.accountId &&
   profileOf(row) === pin.profileId &&
   loginUserKey(pin.username) === loginUserKey(usernameOf(row)) &&
-  (pin.tenant === undefined || pin.tenant === loginTenant(row.details.loginUrl));
+  (pin.tenant === undefined || pin.tenant === signInAddress(row.details.loginUrl));
 
 /** A pin only binds the tasks of the project that made it. */
 export const pinBinds = (pin: TaskPin, projectId: ProjectId | undefined) =>
@@ -93,7 +85,7 @@ const opensAll = (chosen: AccountSummary, row: AccountSummary) => {
     (here === undefined ||
       there === undefined ||
       loginSiteKey(here) !== loginSiteKey(there) ||
-      loginTenant(here) === loginTenant(there))
+      signInAddress(here) === signInAddress(there))
   );
 };
 
@@ -122,8 +114,10 @@ export function otherWays(
       !row.details.institution &&
       !row.details.proxyUrl &&
       Boolean(usernameOf(row)) &&
-      row.controls.access === "allowed" &&
-      (pin.projectId === undefined || inScope(row.controls.scope, pin.projectId as ProjectId)) &&
+      authorizationDecision(true, row.controls, {
+        projectId: pin.projectId as ProjectId | undefined,
+        unattended: true,
+      }).decision === "allowed" &&
       opensAll(chosen, row),
   );
 }
@@ -163,16 +157,15 @@ export function connectorIsSomeoneElse(
  */
 export function pinInUse(pin: TaskPin, among: PinnedAmong): TaskPin | undefined {
   const { using, ...chosen } = pin;
-  if (using === undefined) return chosen;
+  if (using === undefined) return pin;
   const row = otherWays(pin, among).find((way) => way.accountId === using.accountId);
-  if (!stillPinned(using, row)) return undefined;
-  const { tenant: _tenant, ...rest } = chosen;
-  return { ...rest, ...using };
+  return stillPinned(using, row) ? { ...chosen, ...using } : undefined;
 }
 
 /**
  * Pins whose chosen sign-in this write removed, moved to another way into the same account when
- * the person allowed any. One with none stays, and its task stops, as a locked one does.
+ * the person allowed any. One with none stays, and its task stops, as a locked one does. A run
+ * going on now stays bound to what was checked for it: only a check lets one use the new sign-in.
  */
 export function withPinsMoved<
   S extends {
@@ -195,8 +188,14 @@ export function withPinsMoved<
     const next = ways.find(({ accountId }) => accountId === pin.using?.accountId) ?? ways[0];
     if (next === undefined) return entry;
     moved = true;
-    const { using: _using, tenant: _tenant, ...rest } = pin;
-    return { ...rest, ...pinnedAs(next) };
+    const { using, ...rest } = pin;
+    const { accountId, profileId, username, tenant = "/" } = pin;
+    const checked = using ?? { accountId, profileId, username, tenant };
+    return {
+      ...rest,
+      ...pinnedAs(next),
+      ...(checked.accountId === next.accountId ? {} : { using: checked }),
+    };
   });
   return moved ? { ...after, taskPins } : after;
 }

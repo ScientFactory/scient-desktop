@@ -5,7 +5,13 @@ import type {
   AccountsSortInput,
   ConnectorSummary,
 } from "@t3tools/contracts";
-import { connectorMark, rowMark, wayKey } from "@t3tools/shared/scientAccountIdentity";
+import {
+  connectorMark,
+  rowMark,
+  setsTouched,
+  wayKey,
+  withSorting,
+} from "@t3tools/shared/scientAccountIdentity";
 
 /** What sorting reads: the ways as they are now, and what the person said before. */
 export interface Sortable {
@@ -35,15 +41,19 @@ function sorting(
   ways: ReadonlyArray<AccountWayRef>,
   set: AccountSet,
 ): Sorting {
-  const keys = new Set(ways.map(wayKey));
-  const before = sets.filter((each) => each.ways.some(({ way }) => keys.has(wayKey(way))));
+  const sorted = { ways, sets: [set] };
+  const before = setsTouched(sets, sorted);
   const touched = new Map(
     [...ways, ...before.flatMap((each) => each.ways.map(({ way }) => way))].map((way) => [
       wayKey(way),
       way,
     ]),
   );
-  return { change: { ways, sets: [set] }, undo: { ways: [...touched.values()], sets: before } };
+  const back = { ways: [...touched.values()], sets: before };
+  return {
+    change: { ...sorted, was: before },
+    undo: { ...back, was: setsTouched(withSorting(sets, sorted), back) },
+  };
 }
 
 /**
