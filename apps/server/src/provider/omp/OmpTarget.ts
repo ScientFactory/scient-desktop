@@ -55,6 +55,11 @@ export interface OmpTarget {
   /** What the user can do when the product has no model to run. */
   readonly noModelsHint: string;
   /**
+   * Model providers the product reports whose models cannot hold its opening prompt, so no
+   * conversation on them can start. Scient does not offer their models.
+   */
+  readonly unusableModelProviders?: ReadonlySet<string>;
+  /**
    * A release the server refuses because it speaks none of this server's RPC protocols, which a
    * newer Scient does. Without it, every refusal reads `unsupportedDetail`.
    */

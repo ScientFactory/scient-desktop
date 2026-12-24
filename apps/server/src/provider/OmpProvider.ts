@@ -256,6 +256,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     };
   }
   const models = discovery.value.models.flatMap((model) => {
+    if (target.unusableModelProviders?.has(model.provider)) return [];
     const mapped = ompModelToServerModel(
       model,
       undefined,
