@@ -62,6 +62,19 @@ function storeChange(tx: IDBTransaction, key: string, update: Update) {
   const prior = update.previous ?? from?.id ?? next?.id;
   const lookup = records.get(key + "/" + prior);
   lookup.onsuccess = () => {
+    try {
+      updateRecord();
+    } catch {
+      // A synchronous request failure must roll back earlier requests too.
+      // The transaction may already have aborted during an earlier put.
+      try {
+        tx.abort();
+      } catch {
+        /* onabort will reject the write */
+      }
+    }
+  };
+  function updateRecord() {
     const old: Stored | Draft | undefined = lookup.result;
     const slot = old && "slot" in old ? old.slot : randomUUID();
     if (old && prior !== next?.id) records.delete(key + "/" + prior);
@@ -79,7 +92,10 @@ function storeChange(tx: IDBTransaction, key: string, update: Update) {
       if (reuse?.parts.get(name) !== data) parts.put(data, slot + "/" + name);
     }
     // The empty part name is reserved for the exact, unconfirmed upload.
-    if (next.pending !== reuse?.pending) {
+    if (
+      next.pending !== reuse?.pending ||
+      (!next.pending && old && "slot" in old && old.hasPending)
+    ) {
       if (next.pending) parts.put(next.pending, slot + "/");
       else parts.delete(slot + "/");
     }
@@ -92,39 +108,72 @@ function storeChange(tx: IDBTransaction, key: string, update: Update) {
       hasPending: !!pending,
     };
     records.put(record, key + "/" + next.id);
-  };
+  }
 }
-function restore(tx: IDBTransaction, key: string, output: Draft[]) {
+function restore(tx: IDBTransaction, key: string, output: Draft[], incomplete: () => void) {
   const request = tx.objectStore("drafts").getAll(range(key));
   const parts = tx.objectStore("parts");
   request.onsuccess = () => {
     for (const record of request.result as (Stored | Draft)[]) {
+      if (
+        !record ||
+        typeof record !== "object" ||
+        typeof record.id !== "string" ||
+        typeof record.revision !== "string" ||
+        !Number.isSafeInteger(record.index)
+      ) {
+        incomplete();
+        continue;
+      }
       if ("parts" in record) {
-        output.push(record);
+        if (
+          record.parts instanceof Map &&
+          record.parts.size &&
+          (!record.pending || record.pending instanceof ArrayBuffer)
+        )
+          output.push(record);
+        else incomplete();
         continue;
       }
       const { slot, names, hasPending, ...metadata } = record;
+      if (
+        typeof slot !== "string" ||
+        !Array.isArray(names) ||
+        !names.length ||
+        !names.every((name) => typeof name === "string" && name.length) ||
+        typeof hasPending !== "boolean"
+      ) {
+        incomplete();
+        continue;
+      }
       const entries = new Map<string, Uint8Array>();
       const draft: Draft = { ...metadata, parts: entries };
-      output.push(draft);
+      // Missing entries belong to this record alone. Leave the damaged slot in
+      // place and offer other intact snapshots from the same read transaction.
+      let remaining = names.length + Number(hasPending);
+      function received() {
+        if (--remaining) return;
+        if (entries.size === names.length && (!hasPending || draft.pending)) output.push(draft);
+        else incomplete();
+      }
       for (const name of names) {
         const entry = parts.get(slot + "/" + name);
         entry.onsuccess = () => {
-          if (!entry.result) tx.abort();
-          else entries.set(name, entry.result);
+          if (entry.result instanceof Uint8Array) entries.set(name, entry.result);
+          received();
         };
       }
       if (hasPending) {
         const pending = parts.get(slot + "/");
         pending.onsuccess = () => {
-          if (!pending.result) tx.abort();
-          else draft.pending = pending.result;
+          if (pending.result instanceof ArrayBuffer) draft.pending = pending.result;
+          received();
         };
       }
     }
   };
 }
-export function drafts(key: string, update?: Update) {
+export function drafts(key: string, update?: Update, incomplete = () => {}) {
   return database.transaction(
     ["drafts", "parts"],
     update ? "readwrite" : "readonly",
@@ -137,9 +186,24 @@ export function drafts(key: string, update?: Update) {
         };
         tx.onabort = () => reject(tx.error ?? new Error("Draft transaction failed"));
         if (update) storeChange(tx, key, update);
-        else restore(tx, key, result);
+        else restore(tx, key, result, incomplete);
       }),
   );
+}
+
+// The live point can advance during a transaction. Delta writes and deletes
+// must always start from the last committed point, even after an abort.
+export function draftWriter(key: string, stored?: Draft) {
+  let tail = Promise.resolve();
+  return (next?: Draft) => {
+    const write = tail.then(async () => {
+      if (!stored && !next) return;
+      await drafts(key, { ...(stored ? { from: stored } : {}), ...(next ? { next } : {}) });
+      stored = next;
+    });
+    tail = write.catch(() => {});
+    return write;
+  };
 }
 
 export function withoutPending(draft: Draft, revision: string): Draft {
@@ -149,12 +213,12 @@ export function withoutPending(draft: Draft, revision: string): Draft {
 
 // A receipt can be lost after publication. A byte-for-byte match is enough
 // to retire that attempt, never enough to retire a subsequent keystroke.
-export async function reconcileDrafts(key: string, revision: string) {
+export async function reconcileDrafts(key: string, revision: string, incomplete = () => {}) {
   const result: Draft[] = [];
-  for (const d of await drafts(key)) {
+  for (const d of await drafts(key, undefined, incomplete)) {
     if (d.pending && (await officeRevision(new Uint8Array(d.pending))) === revision) {
       if ((d.pendingId ?? d.id) === d.id) {
-        await drafts(key, { previous: d.id });
+        await drafts(key, { previous: d.id }).catch(incomplete);
         continue;
       }
       result.push(withoutPending(d, revision));

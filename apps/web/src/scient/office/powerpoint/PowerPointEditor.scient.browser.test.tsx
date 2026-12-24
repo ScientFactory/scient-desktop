@@ -1,3 +1,7 @@
+import { addObject } from "./slides";
+import { OfficeSaveError } from "@t3tools/contracts/scientProject";
+import type { saveOfficeFile } from "../saveOfficeFile";
+import { PowerPointRevision } from "./revision";
 import { initWasm, openPresentation } from "@betteroffice/pptx";
 import { textLayout, paintHebrewLine } from "./textLayout";
 import type { preview } from "./preview";
@@ -234,4 +238,280 @@ it("isolates slide paint failure from verified edits and allows navigation and r
   await button("Done").click();
   await button("Discard").click();
   await vi.waitFor(async () => expect(await drafts(officeReaderPlaceKey(doc))).toEqual([]));
+});
+
+const button = (name: string) => page.getByRole("button", { name, exact: true });
+async function enterTitle(text: string) {
+  await button("Edit Title").click();
+  await page.getByRole("textbox", { name: "Title" }).fill(text);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(button("Edit Title")).toHaveAttribute("aria-description", text);
+}
+const saved = async ({ mutationId, bytes }: Parameters<typeof saveOfficeFile>[0]) => ({
+  mutationId,
+  revision: await officeRevision(new Uint8Array(bytes)),
+});
+function editor(
+  path: string,
+  source: ArrayBuffer,
+  saveProject: typeof saveOfficeFile,
+  onClose = () => {},
+  url: string | null = null,
+) {
+  // Only the file panel is mounted, with a local project writer and no router.
+  return (
+    <PowerPointRevision value={{ hold: () => {}, changed: null, url }}>
+      <div style={{ display: "flex", width: 700, height: 640 }}>
+        <PowerPointEditor
+          file={{ ...file, path }}
+          source={source}
+          renderDeck={renderDeck}
+          writable
+          onClose={onClose}
+          saveProject={saveProject}
+        />
+      </div>
+    </PowerPointRevision>
+  );
+}
+const offline = async () => {
+  throw new Error("Disconnected");
+};
+const saveUnconfirmed = async () => {
+  await button("Save").click();
+  await vi.waitFor(() =>
+    expect(page.getByRole("status").query()?.textContent).toContain("Save unconfirmed"),
+  );
+  await expect.element(button("Done")).toBeEnabled();
+};
+it.each(["before publication", "after publication", "during the second save", "external change"])(
+  "keeps the guarded base and exact retry after losing a reply and a failure %s",
+  async (mode) => {
+    const path = mode + ".pptx",
+      source = await example("base");
+    let disk = source;
+    const calls: Parameters<typeof saveOfficeFile>[0][] = [];
+    const write: typeof saveOfficeFile = async (input) => {
+      calls.push(input);
+      const late = mode === "during the second save";
+      if (calls.length === 1) {
+        if (!late && mode !== "external change") disk = new Uint8Array(input.bytes).buffer;
+        return offline();
+      }
+      if (calls.length === 2) {
+        if (late || mode === "external change") {
+          disk = late ? new Uint8Array(calls[0]!.bytes).buffer : await example("external");
+          throw new OfficeSaveError({
+            failure: "revision_conflict",
+            message: "Changed",
+            mutationId: input.mutationId,
+            currentRevision: await officeRevision(new Uint8Array(disk)),
+          });
+        }
+        if (mode === "after publication") disk = new Uint8Array(input.bytes).buffer;
+        return offline();
+      }
+      disk = new Uint8Array(input.bytes).buffer;
+      return saved(input);
+    };
+    await using screen = await render(editor(path, source, write), { router: false });
+    await enterTitle("A");
+    await saveUnconfirmed();
+    const url = URL.createObjectURL(new Blob([disk]));
+    try {
+      await screen.rerender(editor(path, source, write, undefined, url));
+      await enterTitle("AB");
+      await button("Save").click();
+      await vi.waitFor(() => expect(calls).toHaveLength(2));
+      await expect.element(button("Done")).toBeEnabled();
+      if (mode === "external change") {
+        await expect.element(button("Save")).toBeDisabled();
+        await vi.waitFor(() =>
+          expect(page.getByRole("status").query()?.textContent).toContain("project file changed"),
+        );
+        expect((await drafts(officeReaderPlaceKey({ ...file, path })))[0]?.pending).toBeDefined();
+        return;
+      }
+      await expect.element(button("Save")).toBeEnabled();
+      await button("Save").click();
+      await vi.waitFor(() => expect(calls).toHaveLength(3));
+      await expect.element(button("Done")).toBeEnabled();
+      await expect.element(button("Save")).toBeDisabled();
+      const [first, second, last] = calls;
+      expect(last!.expectedRevision).toBe((await saved(first!)).revision);
+      if (mode === "during the second save") expect(last!.mutationId).not.toBe(second!.mutationId);
+      else expect(last).toEqual(second);
+      expect(shapeText(shape(read(await openParts(disk), part), 2))).toBe("AB");
+      await userEvent.keyboard("{Control>}z{/Control}");
+      await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "A");
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  },
+);
+
+function abortNextPut(matches: (value: unknown) => boolean) {
+  const put = IDBObjectStore.prototype.put;
+  let aborted = false;
+  return vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    const request = put.call(this, value, key);
+    if (!aborted && matches(value)) {
+      aborted = true;
+      request.addEventListener("success", () => this.transaction.abort());
+    }
+    return request;
+  });
+}
+it("recovers the next edit when storage refuses the upload and the save fails", async () => {
+  const path = "Quota.pptx",
+    source = await example("base");
+  {
+    await using _screen = await render(editor(path, source, offline), { router: false });
+    await enterTitle("one");
+    using _failure = abortNextPut((value) => value instanceof ArrayBuffer);
+    await saveUnconfirmed();
+    await vi.waitFor(() =>
+      expect(page.getByRole("status").query()?.textContent).toContain("Local recovery unavailable"),
+    );
+    await enterTitle("one two");
+    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
+  }
+  await using _again = await render(editor(path, source, saved), { router: false });
+  await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "one two");
+  const [restored] = await drafts(officeReaderPlaceKey({ ...file, path }));
+  expect(restored?.pending).toBeInstanceOf(ArrayBuffer);
+  expect(restored?.pendingId).not.toBe(restored?.id);
+});
+
+it("removes the last durable draft after an aborted intermediate edit and a confirmed save", async () => {
+  const path = "Orphan.pptx",
+    key = officeReaderPlaceKey({ ...file, path });
+  await using _screen = await render(editor(path, await example("base"), saved), { router: false });
+  await enterTitle("one");
+  await vi.waitFor(async () => expect(await drafts(key)).toHaveLength(1));
+  using _failure = abortNextPut(() => true);
+  await enterTitle("one two");
+  await vi.waitFor(() =>
+    expect(page.getByRole("status").query()?.textContent).toContain("Local recovery unavailable"),
+  );
+  await enterTitle("three");
+  await button("Save").click();
+  await expect.element(button("Done")).toBeEnabled();
+  await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
+});
+
+it.each([false, true])(
+  "allows closing without claiming to remove a draft when storage fails (stored %s)",
+  async (stored) => {
+    const path = "Discard-" + stored + ".pptx",
+      key = officeReaderPlaceKey({ ...file, path });
+    const close = vi.fn();
+    await using _screen = await render(editor(path, await example("base"), saved, close), {
+      router: false,
+    });
+    await expect.element(button("Edit Title")).toBeEnabled();
+    if (stored) {
+      await enterTitle("first");
+      await vi.waitFor(async () => expect(await drafts(key)).toHaveLength(1));
+    }
+    {
+      using _failure = vi.spyOn(IDBDatabase.prototype, "transaction").mockImplementation(() => {
+        throw new DOMException("No storage", "UnknownError");
+      });
+      await enterTitle("second");
+      await vi.waitFor(() =>
+        expect(page.getByRole("status").query()?.textContent).toContain(
+          "Local recovery unavailable",
+        ),
+      );
+      await button("Done").click();
+      await button("Discard").click();
+      if (stored) {
+        await vi.waitFor(() =>
+          expect(page.getByRole("alert").query()?.textContent).toContain("may reappear"),
+        );
+        expect(close).not.toHaveBeenCalled();
+        await button("Close anyway").click();
+      }
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    }
+    expect(await drafts(key)).toHaveLength(stored ? 1 : 0);
+  },
+);
+
+it("keeps intact drafts usable and flags incomplete recovery records without deleting them", async () => {
+  const path = "Partial.pptx",
+    key = officeReaderPlaceKey({ ...file, path });
+  const source = await example("base");
+  const revision = await officeRevision(new Uint8Array(source));
+  const intact = {
+    id: "intact",
+    parts: await openParts(await example("kept")),
+    revision,
+    index: 0,
+  };
+  await drafts(key, { next: intact });
+  // Reproduce a previously interrupted parts write with an intact metadata record.
+  const damaged = key + "/damaged";
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open("scient-powerpoint-drafts");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("drafts", "readwrite");
+      tx.objectStore("drafts").put(
+        { id: "damaged", revision, index: 0, slot: "missing", names: [part], hasPending: true },
+        damaged,
+      );
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    await using _screen = await render(editor(path, source, saved), { router: false });
+    await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "kept");
+    expect(page.getByRole("status").element().textContent).toContain("could not be fully restored");
+    await button("Save").click();
+    await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
+    const retained = await new Promise((resolve, reject) => {
+      const req = db.transaction("drafts").objectStore("drafts").get(damaged);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    expect(retained).toMatchObject({ id: "damaged" });
+  } finally {
+    db.close();
+  }
+});
+
+it("undoes a picture drag with the keyboard after the slide repaints", async () => {
+  const parts = new Map(await openParts(await example("base")));
+  parts.set(
+    "ppt/slides/_rels/slide1.xml.rels",
+    new TextEncoder().encode(
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>',
+    ),
+  );
+  const picture = { ext: "png" as const, bytes: media, aspect: 1 };
+  const result = addObject(
+    parts,
+    part,
+    { x: 1000000, y: 2000000, width: 1500000, height: 1000000 },
+    picture,
+  );
+  const source = await pack(result.parts);
+  await using _screen = await render(editor("Move.pptx", source, saved), { router: false });
+  const photo = page.getByRole("button", { name: /^Select Picture/ });
+  await expect.element(photo).toBeEnabled();
+  const left = () => (photo.element() as HTMLElement).style.left;
+  const initial = left();
+  await photo.click();
+  await userEvent.dragAndDrop(button("Move object"), button("Edit Title"));
+  await vi.waitFor(() => expect(left()).not.toBe(initial));
+  await userEvent.keyboard("{Control>}z{/Control}");
+  await vi.waitFor(() => expect(left()).toBe(initial));
 });

@@ -46,7 +46,7 @@ import * as Schema from "effect/Schema";
 import { OfficeSaveError } from "@t3tools/contracts/scientProject";
 import { readBoundedDocument } from "~/components/files/readBoundedDocument";
 import { usePowerPointRevision } from "./revision";
-import { drafts, reconcileDrafts, withoutPending, type Draft } from "./recovery";
+import { draftWriter, reconcileDrafts, withoutPending, type Draft } from "./recovery";
 import {
   addObject,
   moveObject,
@@ -73,6 +73,7 @@ type Props = {
   source: ArrayBuffer;
   writable: boolean;
   renderDeck?: typeof preview;
+  saveProject?: typeof saveOfficeFile;
   onClose: (bytes?: ArrayBuffer) => void;
 };
 type View = Awaited<ReturnType<typeof preview>>;
@@ -83,6 +84,7 @@ type Start = {
   original: Parts;
   recovery: Draft[];
   unavailable: boolean;
+  incomplete: boolean;
 };
 export default function PowerPointEditor(props: Props) {
   const key = officeReaderPlaceKey(props.file);
@@ -95,9 +97,19 @@ export default function PowerPointEditor(props: Props) {
     let live = true;
     void Promise.all([openParts(source), officeRevision(new Uint8Array(source))])
       .then(async ([original, revision]) => {
-        const recovery = await reconcileDrafts(key, revision).catch(() => null);
+        let incomplete = false;
+        const recovery = await reconcileDrafts(key, revision, () => {
+          incomplete = true;
+        }).catch(() => null);
         if (live)
-          setStart({ original, revision, key, recovery: recovery ?? [], unavailable: !recovery });
+          setStart({
+            original,
+            revision,
+            key,
+            incomplete,
+            recovery: recovery ?? [],
+            unavailable: !recovery,
+          });
       })
       .catch(() => {
         if (live) setFailed(true);
@@ -122,6 +134,7 @@ export default function PowerPointEditor(props: Props) {
     return (
       <div className="m-auto flex max-h-full flex-col gap-2 overflow-auto p-4 text-sm">
         <T>Choose a draft to recover. Other drafts will stay available.</T>
+        {start.incomplete && <IncompleteDraft />}
         {start.recovery.map((d) => (
           <Button variant="outline" key={d.id} onClick={() => setChosen(d)}>
             {d.revision === start.revision ? <T>Current file</T> : <T>Older version</T>} ·{" "}
@@ -136,6 +149,15 @@ export default function PowerPointEditor(props: Props) {
     );
   return <Editor {...props} start={start} recovered={chosen ?? start.recovery[0]} />;
 }
+function IncompleteDraft() {
+  return (
+    <p>
+      <T>
+        Some local drafts could not be fully restored. Their remaining data is still on this device.
+      </T>
+    </p>
+  );
+}
 function Editor({
   file,
   source,
@@ -144,6 +166,7 @@ function Editor({
   writable,
   onClose,
   renderDeck = preview,
+  saveProject = saveOfficeFile,
 }: Props & { start: Start; recovered: Draft | undefined }) {
   const gt = useGT();
   const boundary = usePowerPointRevision();
@@ -151,9 +174,10 @@ function Editor({
   const [revision, setRevision] = useState(recovered?.revision ?? start.revision);
   const [base, setBase] = useState<Parts>(start.original);
   const [latest, setLatest] = useState(source);
-  const [now, setNow] = useState<Point>(
-    recovered ?? { parts: base, index: officeReaderPlace(start.key)?.page ?? 0 },
-  );
+  const [now, setNow] = useState<Point>({
+    parts: recovered?.parts ?? base,
+    index: recovered?.index ?? officeReaderPlace(start.key)?.page ?? 0,
+  });
   const [past, setPast] = useState<Point[]>([]),
     [future, setFuture] = useState<Point[]>([]);
   const [view, setView] = useState<View>();
@@ -170,6 +194,8 @@ function Editor({
   const [storageFailed, setStorageFailed] = useState(start.unavailable);
   const [failed, setFailed] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [writeDraft] = useState(() => draftWriter(start.key, recovered));
+  const [removeFailed, setRemoveFailed] = useState(false);
   const owner = useRef<Draft | undefined>(recovered);
   const [group, setGroup] = useState<Point>();
   const imageInput = useRef<HTMLInputElement>(null);
@@ -193,7 +219,9 @@ function Editor({
   const conflict = stale || (revision !== start.revision && latest === source);
   const observe = useEffectEvent(async (disk: string, signal: AbortSignal) => {
     if (disk === revision) {
-      setStale(false);
+      // An external restore can put the original bytes back after publication.
+      // A matching base cannot clear a rejected upload's conflict.
+      if (!owner.current?.pending) setStale(false);
       return;
     }
     const d = owner.current;
@@ -285,11 +313,12 @@ function Editor({
   }, [view, slide, page, paintAttempt]);
 
   async function persist(next: Draft | undefined) {
-    const from = owner.current;
     owner.current = next;
+    setRemoveFailed(false);
     setUncertain(!!next?.pending);
     try {
-      await drafts(start.key, { ...(from ? { from } : {}), ...(next ? { next } : {}) });
+      await writeDraft(next);
+      setStorageFailed(false);
     } catch {
       // Storage failure must not suppress a project write or its receipt.
       setStorageFailed(true);
@@ -301,7 +330,7 @@ function Editor({
     void persist(
       point.parts === base && !d?.pending
         ? undefined
-        : { ...point, ...previous, id: randomUUID(), revision },
+        : { parts: point.parts, index: point.index, ...previous, id: randomUUID(), revision },
     );
   }
   function apply(point: Point) {
@@ -310,17 +339,20 @@ function Editor({
     setWarning("");
     setConfirm(false);
   }
+  // Move focus before the active control disappears or becomes disabled.
+  // A keyboard save while typing must keep the caret and selection.
+  function retainFocus(keepCaret = false) {
+    const active = document.activeElement;
+    if (keepCaret && active instanceof HTMLTextAreaElement) return;
+    if (root.current?.contains(active)) root.current.focus({ preventScroll: true });
+  }
   function finish() {
-    // Only reclaim the keyboard if the focused text control is being removed.
-    if (
-      document.activeElement instanceof HTMLTextAreaElement &&
-      root.current?.contains(document.activeElement)
-    )
-      root.current.focus({ preventScroll: true });
+    retainFocus();
     setGroup(undefined);
     setTyping(undefined);
   }
   function change(parts: Parts, index = page, typingChange = false) {
+    if (!typingChange) retainFocus();
     if (!typingChange || !group || splitHistory.current) setPast([...past.slice(-49), now]);
     splitHistory.current = false;
     if (typingChange && !group) setGroup(now);
@@ -472,12 +504,14 @@ function Editor({
   async function save(copy = false) {
     const draft = owner.current;
     if (!draft || saving || !dirty || loadingPicture || failed) return;
+    retainFocus(true);
     splitHistory.current = true;
     setSaving(true);
     setWarning("");
     const controller = new AbortController();
     let upload: ArrayBuffer | undefined;
     let digest: string | undefined;
+    let inFlight: { digest: string; bytes: ArrayBuffer; parts: Parts } | undefined;
     try {
       const checked = await renderDeck(now.parts, controller.signal, true);
       const retry = draft.pending && (draft.pendingId ?? draft.id) === draft.id;
@@ -509,6 +543,12 @@ function Editor({
           setStale(true);
           return;
         }
+        const earlierParts = await openParts(draft.pending);
+        if (disk === earlier) {
+          setBase(earlierParts);
+          setLatest(draft.pending);
+          setRevision(disk);
+        } else inFlight = { digest: earlier, bytes: draft.pending, parts: earlierParts };
         expectedRevision = disk;
       }
       upload = bytes;
@@ -521,7 +561,7 @@ function Editor({
         pending: bytes,
         pendingId: draft.id,
       });
-      const result = await saveOfficeFile({
+      const result = await saveProject({
         environmentId: file.citeThread.environmentId,
         cwd: file.cwd,
         relativePath: file.path,
@@ -536,7 +576,18 @@ function Editor({
       if (isOfficeSaveError(cause)) {
         if (cause.failure === "revision_conflict") {
           if (upload && digest && cause.currentRevision === digest) accept(draft, upload, digest);
-          else setStale(true);
+          else if (inFlight && cause.currentRevision === inFlight.digest) {
+            // The original upload landed after our read but before this guarded
+            // write. The rejected request must not reuse its ID with a new base.
+            setBase(inFlight.parts);
+            setLatest(inFlight.bytes);
+            setRevision(inFlight.digest);
+            setStale(false);
+            const current = owner.current;
+            if (current)
+              await persist({ ...withoutPending(current, inFlight.digest), id: randomUUID() });
+            setWarning(gt`The previous save finished. Save again to include your latest edits.`);
+          } else setStale(true);
           return;
         }
         if (cause.failure === "recovery_required") {
@@ -560,12 +611,16 @@ function Editor({
       setConfirm(true);
       return;
     }
+    const closing = owner.current;
     try {
-      if (owner.current) await drafts(start.key, { previous: owner.current.id });
+      // Drain queued writes first. If no transaction ever succeeded there is
+      // nothing on disk to delete, even when IndexedDB is unavailable.
+      await writeDraft();
     } catch {
-      setWarning(gt`The recovery copy could not be removed. Retry before closing.`);
+      if (owner.current === closing) setRemoveFailed(true);
       return;
     }
+    if (owner.current !== closing) return;
     onClose(latest === source ? undefined : latest);
   }
   const [row, setRow] = useState<HTMLDivElement | null>(null);
@@ -795,7 +850,39 @@ function Editor({
           }}
         />
       </div>
-      {confirm ? (
+      {removeFailed ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 p-2 text-xs">
+          <p className="w-full">
+            <T>Could not delete the local draft. It may reappear when you reopen this file.</T>
+          </p>
+          <Button
+            variant="outline"
+            size="compact"
+            disabled={saving}
+            onClick={() => void close(true)}
+          >
+            <T>Retry</T>
+          </Button>
+          <Button
+            variant="destructive-outline"
+            size="compact"
+            disabled={saving}
+            onClick={() => onClose(latest === source ? undefined : latest)}
+          >
+            <T>Close anyway</T>
+          </Button>
+          <Button
+            variant="ghost"
+            size="compact"
+            onClick={() => {
+              setRemoveFailed(false);
+              setConfirm(false);
+            }}
+          >
+            <T>Cancel</T>
+          </Button>
+        </div>
+      ) : confirm ? (
         <div className="flex items-center justify-between gap-2 p-2 text-xs">
           <T>Discard unsaved edits?</T>
           <Button
@@ -811,7 +898,14 @@ function Editor({
           </Button>
         </div>
       ) : null}
-      {warning || attention || failed || storageFailed || conflict || (recovered && dirty) ? (
+      {!removeFailed &&
+      (warning ||
+        attention ||
+        failed ||
+        storageFailed ||
+        start.incomplete ||
+        conflict ||
+        (recovered && dirty)) ? (
         <div role="status" className="border-b border-border bg-muted px-3 py-2 text-xs">
           {attention
             ? gt`Check File versions before continuing. You can download your edits from More.`
@@ -825,6 +919,7 @@ function Editor({
                   : recovered && dirty
                     ? gt`Recovered unsaved edits.`
                     : null)}
+          {start.incomplete && <IncompleteDraft />}
           {storageFailed && (
             <p>
               <T>
