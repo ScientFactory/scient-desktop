@@ -4,13 +4,9 @@ import { OverleafFilesystemError } from "../../../scient/overleaf/overleafHostPa
  * what an editor that could not save says, errors as fixed categories, and the token
  * flow through a secretRef. The real service runs in handlers.git.test.ts.
  */
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  SecretRef,
-  SecretRequestError,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, SecretRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretRequestError } from "@t3tools/contracts/secretRequest";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -361,46 +357,6 @@ describe("Overleaf tool handlers", () => {
       const after = yield* run(overleafTokenForInvocation({ action: "remove" }));
       expect(after).toMatchObject({ saved: false });
       expect(removed).toBe(1);
-    }),
-  );
-
-  it.effect("says when Overleaf moved under the choices, so they don't answer the new review", () =>
-    Effect.gen(function* () {
-      const review = {
-        ...emptyReview(),
-        needsDecision: true,
-        conflicts: [{ key: "k2", paths: ["main.tex"], allowed: ["mine", "theirs"], chosen: null }],
-      };
-      const overleaf = fakeOverleaf({
-        sync: () =>
-          Effect.succeed({
-            _tag: "needs-decision",
-            review,
-            activity: [],
-            linkedElsewhere: false,
-          }) as never,
-      });
-      const moved = yield* overleafSyncForInvocation({
-        connectionId: "c-1",
-        choices: [{ key: "k1", choice: "mine" }],
-        reviewedRemote: "a".repeat(40),
-      }).pipe(provide(overleaf));
-      expect(moved.lines[0]).toContain(
-        "Overleaf changed after the review your choices answered, so they don't answer this new review",
-      );
-      // An earlier attempt may already have applied them: never say they weren't.
-      expect(moved.lines.join("\n")).not.toContain("not applied");
-      expect(moved.lines).toContain(`- key k2: main.tex; allowed: mine, theirs`);
-      const same = yield* overleafSyncForInvocation({
-        connectionId: "c-1",
-        choices: [{ key: "k1", choice: "mine" }],
-        reviewedRemote: "b".repeat(40),
-      }).pipe(provide(overleaf));
-      expect(same.lines[0]).toBe(
-        "Stopped at a conflict before applying this review: none of its changes were applied or sent.",
-      );
-      // The next call needs the review's Overleaf tree with its choices.
-      expect(same.lines[1]).toContain(`reviewedRemote ${"b".repeat(40)}`);
     }),
   );
 

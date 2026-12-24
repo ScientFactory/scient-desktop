@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, type PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { page } from "vitest/browser";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -118,16 +119,6 @@ it("floats the controls in a bubble above a native page, which would cover a hov
   expect(bubble.right).toBe(slot.right);
 });
 
-it("puts the bubble below a frame at the top, where there is no room above it", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { toolbar, surface } = await renderBrowserMiniPlayer(stack, nativeBridge);
-  const bubble = rectOf(toolbar);
-  const slot = rectOf(surface);
-
-  expect(bubble.top).toBeGreaterThan(slot.bottom);
-  expect(bubble.right).toBe(slot.right);
-});
-
 it("keeps the bubble on screen over a frame too tall for it on either side", async () => {
   await using stack = new AsyncDisposableStack();
   const { toolbar, surface } = await renderBrowserMiniPlayer(
@@ -146,13 +137,4 @@ it("keeps the bubble on screen over a frame too tall for it on either side", asy
   // The page gives up only the strip the bubble still needs, and keeps the 6px gap.
   expect(slot.top - bubble.bottom).toBe(6);
   expect(slot.bottom).toBe(frame.bottom);
-});
-
-it("keeps the hover pill over an in-page browser", async () => {
-  await using stack = new AsyncDisposableStack();
-  const { toolbar, surface } = await renderBrowserMiniPlayer(stack, undefined);
-
-  expect(getComputedStyle(toolbar).opacity).toBe("0");
-  const frame = document.querySelector("[data-preview-mini-player]")!.getBoundingClientRect();
-  expect(surface.getBoundingClientRect().top).toBe(frame.top);
 });

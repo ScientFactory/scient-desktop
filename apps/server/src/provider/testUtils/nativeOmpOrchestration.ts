@@ -1,12 +1,7 @@
-import {
-  CommandId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -14,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../../config.ts";
 import { ompTarget } from "../omp/OmpTarget.ts";
 import { scriptedOmpRpc } from "./scriptedOmpRpc.ts";

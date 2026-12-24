@@ -1,8 +1,8 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
   sourceControlClients,
@@ -13,10 +13,12 @@ import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
-import { COMPUTE_LANGUAGE_CATALOG } from "@t3tools/contracts";
+import { COMPUTE_LANGUAGE_CATALOG } from "@t3tools/contracts/scient/computeLanguages";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
+import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import { SUPPORTED_LOCALES } from "../../i18n/locales";
 
 export type SettingsPath =
   | "/settings/projects"
@@ -78,8 +80,6 @@ export interface SettingsSearchItem {
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
-  /** Shown when Tools is available on a connected environment. */
-  readonly mcpGatewayOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -90,6 +90,7 @@ export interface SettingsSearchItem {
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
+  readonly deleteOldToolCallsOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
@@ -107,12 +108,12 @@ export interface SettingsSearchAvailability {
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
+  readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
-  readonly hasMcpGatewayEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -197,7 +198,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       // Skills live inside Extensions; /settings/skills redirects there.
       "/settings/extensions",
       // SCIENT-FORK:END
-      "/settings/tools",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -232,32 +232,16 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-/**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when an environment has MCP servers to manage or the Labs gateway on.
- */
-export function settingsNavGroups(
-  hasSecretProvidersEnvironment: boolean,
-  hasMcpGatewayEnvironment: boolean,
-) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+/** Built once, so the sidebar gets a stable list. */
+const NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+  ...group,
+  paths: group.paths.filter((path) => path !== "/settings/secrets"),
+}));
+
+/** Sidebar groups. Secrets shows only when some environment's server enables secret providers. */
+export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
+  return hasSecretProvidersEnvironment ? ALL_SETTINGS_NAV_GROUPS : NAV_GROUPS_WITHOUT_SECRETS;
 }
-
-const navGroupsWithout = (hidden: ReadonlySet<string>) =>
-  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-    ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
-  }));
-
-/** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
 
 /** Anchor id of the first row bound to `command` on the Shortcuts page. */
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -565,7 +549,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: msg("Themes"),
     to: "/settings/appearance",
-    searchTerms: [msg("appearance colors palette custom import")],
+    searchTerms: [msg("Colors & themes"), msg("appearance colors palette custom import")],
     targetId: "appearance",
   },
   {
@@ -805,7 +789,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "open-threads-at-last-user-message",
     title: msg("Open threads at your last message"),
     to: "/settings/chat",
-    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+    searchTerms: [
+      msg("Opening threads"),
+      msg("scroll position anchor jump bottom end last message reply start reading"),
+    ],
   },
   {
     id: "tool-call-visibility",
@@ -873,30 +860,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "mcp-gateway-beta",
-    title: msg("MCP gateway"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    // SCIENT-FORK: Scient keeps the gateway off and has no switch for it, so this stays unlisted.
-    mcpGatewayOnly: true,
-    searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
-  },
-  {
-    id: "simlock-hosts",
-    title: msg("Simlock device hosts (alpha)"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [
-      msg("beta alpha simlock callstack simulator emulator ios android pool lease gateway"),
-    ],
-  },
-  {
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
     to: "/settings/labs",
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+  },
+  {
+    id: "delete-old-tool-calls",
+    title: msg("Delete old tool calls"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    deleteOldToolCallsOnly: true,
+    searchTerms: [msg("beta database size disk storage cleanup retention tool output reasoning")],
   },
   {
     id: "podcast-narration-model",
@@ -929,6 +906,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/transcription",
     searchTerms: [
       msg("tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"),
+      msg("Speech provider"),
+      msg("Models"),
+      msg({ context: "text-to-speech model setting" })`Model`,
+      msg("Speed"),
+      msg("Skip code blocks"),
+      msg({ context: "noun, a sample of the voice" })`Preview`,
+      msg("Word timing"),
     ],
   },
   {
@@ -1149,6 +1133,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["unread answers count dock taskbar badge notification"],
   },
   // SCIENT-FORK:END
+  // SCIENT-FORK: T3's telemetry levels are not offered.
   {
     id: "language",
     title: msg("Language"),
@@ -1157,6 +1142,7 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg(
         "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
       ),
+      ...languageSearchTerms(SUPPORTED_LOCALES),
     ],
   },
   {
@@ -1250,6 +1236,12 @@ export const SETTINGS_SEARCH_ITEMS = [
         "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
       ),
     ],
+  },
+  {
+    id: "file-link-open-target",
+    title: msg("Open file links in"),
+    to: "/settings/chat",
+    searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
   },
   {
     id: "provider-update-checks",
@@ -1706,18 +1698,6 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   // SCIENT-FORK:END
   {
-    id: "mcp-servers",
-    title: msg("MCP servers"),
-    to: "/settings/tools",
-    scope: "environment",
-    mcpGatewayOnly: true,
-    // One entry: Found in your agents is hidden from connections that can't add servers.
-    searchTerms: [
-      msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
-      msg("import mcp servers claude codex grok cursor kiro antigravity config"),
-    ],
-  },
-  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -1979,6 +1959,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Repositories"),
     to: "/settings/projects",
     searchTerms: [msg("tracked folders multi repo workspace code-workspace rescan add folder")],
+  },
+  {
+    id: "all-clients",
+    title: msg("Clients on every environment"),
+    to: "/settings/access",
+    searchTerms: [msg("devices browsers sessions access revoke last connected everywhere")],
   },
   {
     id: "environment-icon",
@@ -2325,10 +2311,10 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
+      (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),
   );
 }
 

@@ -2,29 +2,30 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   EnvironmentId,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type AntigravitySettings,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
-// SCIENT-FORK: Cause, Exit and knownProviderFailureMessage served the removed version-refusal and update-phase tests.
+import * as Cause from "effect/Cause";
+// SCIENT-FORK: Exit served the removed update-phase tests.
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -45,6 +46,7 @@ import {
   writeProviderStatusCache,
 } from "../providerStatusCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import * as ModelManifest from "../ModelManifest.ts";
@@ -57,7 +59,8 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 // SCIENT-FORK:START — Scient's driver also reads quotas over HTTP, keeps a legacy PTY runtime,
 // checks provider releases and lists the ACP runtime's release.
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { bundledAntigravityAcpAsset } from "../../scient/providerLifecycle/antigravityAcpCatalog.ts";
 // SCIENT-FORK:END
@@ -236,9 +239,11 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
+    spawnErrorCode: string | undefined;
   } = {
     selected: first,
     failResolution: false,
+    spawnErrorCode: undefined,
   };
   if (options.usageVersion !== undefined) {
     controls.selected = { ...controls.selected, version: options.usageVersion };
@@ -316,6 +321,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     Effect.gen(function* () {
       if (command._tag !== "StandardCommand")
         return yield* Effect.die("Unexpected process pipeline.");
+      if (controls.spawnErrorCode !== undefined) {
+        return yield* PlatformError.systemError({
+          _tag: "Unknown",
+          module: "ChildProcess",
+          method: "spawn",
+          cause: Object.assign(new Error(`spawn node ${controls.spawnErrorCode}`), {
+            code: controls.spawnErrorCode,
+          }),
+        });
+      }
       const handle = yield* spawner.spawn(command);
       const environment = command.options.env ?? {};
       const env = (name: string) => {
@@ -763,6 +778,32 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           T3_ACP_MCP_ENTRYPOINT: "/ambient/entrypoint.mjs",
         });
         yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "says system resources are unavailable when the OS refuses to launch the browser helper",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        h.controls.spawnErrorCode = "EAGAIN";
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const error = yield* h.instance.orchestrationAdapter
+          .openSession({
+            threadId: ThreadId.make("thread-antigravity-no-resources"),
+            providerSessionId: ProviderSessionId.make("provider-session-antigravity-no-resources"),
+            modelSelection,
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: h.profileDirectory,
+            }),
+          })
+          .pipe(Effect.scoped, Effect.flip);
+        expect(knownProviderFailureMessage(error)).toBe(
+          "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.",
+        );
+        expect(Cause.pretty(Cause.fail(error))).toContain("spawn node EAGAIN");
       }),
   );
 

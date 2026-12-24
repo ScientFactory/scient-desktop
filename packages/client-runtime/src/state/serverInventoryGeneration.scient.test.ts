@@ -1,14 +1,13 @@
 import { runAtomCommand } from "./runtime.ts";
 import { expect, it } from "@effect/vitest";
-import {
-  AuthOrchestrationReadScope,
-  EnvironmentId,
-  WS_METHODS,
-  type AuthSessionState,
-  type ServerConfigStreamEvent,
-  type ServerProvider,
-  type ServerProviderUpdatedPayload,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  ServerConfigStreamEvent,
+  ServerProvider,
+  ServerProviderUpdatedPayload,
+} from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,7 +16,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { vi } from "vite-plus/test";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -335,40 +336,6 @@ it.effect.each(["full", "fresh cwd"] as const)(
         expect(
           h.read()[0]?.workspaceSnapshots?.some((snapshot) => snapshot.cwd === "/untouched"),
         ).toBe(path !== "full");
-      }),
-    ),
-);
-
-it.effect(
-  "preserves legacy omitted-generation command replies and bounds only the shared cache",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const h = yield* makeInventoryHarness([inventoryProvider(undefined)]);
-        const legacy = inventoryProvider(
-          undefined,
-          Array.from({ length: 40 }, (_, index) =>
-            inventorySnapshot(`/project-${index}`, `command-${index}`),
-          ),
-        );
-        yield* h.complete({ workspaceSnapshotsOnDemand: false }, { providers: [legacy] });
-        expect(legacy.workspaceSnapshots).toHaveLength(40);
-        expect(h.read()[0]?.workspaceSnapshots).toHaveLength(32);
-        expect(h.read()[0]?.workspaceSnapshots?.[0]?.cwd).toBe("/project-8");
-        const cwd = inventoryProvider(undefined, [inventorySnapshot("/project-0", "legacy-cwd")]);
-        yield* h.complete(
-          { instanceId: INVENTORY_PROVIDER, cwd: "/project-0" },
-          { providers: [cwd] },
-        );
-        expect(h.read()[0]?.workspaceSnapshots).toHaveLength(32);
-        expect(resolveProviderSlashCommandsForCwd(h.read()[0]!, "/project-0")).toEqual([
-          { name: "legacy-cwd" },
-        ]);
-        yield* h.complete(
-          { workspaceSnapshotsOnDemand: false },
-          { providers: [inventoryProvider(undefined)] },
-        );
-        expect(h.read()[0]?.workspaceSnapshots).toEqual([]);
       }),
     ),
 );

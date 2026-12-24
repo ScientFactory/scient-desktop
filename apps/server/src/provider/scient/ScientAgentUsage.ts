@@ -1,11 +1,11 @@
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ScientAgentSettings } from "@t3tools/contracts/settings";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import type {
-  ProviderConnectionAccount,
-  ScientAgentSettings,
-  ServerProviderModel,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
   ServerProviderUsageWindowStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import type {
   ProviderUsageReader,
   TranscriptUsageFormat,

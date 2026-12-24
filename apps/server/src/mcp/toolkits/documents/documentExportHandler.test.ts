@@ -2,13 +2,9 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ScientDocumentPageRenderRequest,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScientDocumentPageRenderRequest } from "@t3tools/contracts/scientDocumentExport";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -216,29 +212,6 @@ describe("scient_document_export", () => {
         NodeFSP.readFile(NodePath.join(root, "out/report.pdf")),
       );
       expect(written).toEqual(Buffer.from(minimalPdf("document-page")));
-    }),
-  );
-
-  it.effect("reports an unavailable desktop without writing anything", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(setup);
-      const { effect, store } = run(
-        { sourcePath: "notes/report.md", outputPath: "out/report.pdf" },
-        { root, behavior: { _tag: "no-host" } },
-      );
-      const error = yield* Effect.flip(effect);
-      expect(error).toMatchObject({
-        code: "renderer-unavailable",
-        message: "A current connected Scient desktop is required to export this PDF.",
-      });
-      expect(store.beginProduction).not.toHaveBeenCalled();
-      const exists = yield* Effect.promise(() =>
-        NodeFSP.stat(NodePath.join(root, "out/report.pdf")).then(
-          () => true,
-          () => false,
-        ),
-      );
-      expect(exists).toBe(false);
     }),
   );
 

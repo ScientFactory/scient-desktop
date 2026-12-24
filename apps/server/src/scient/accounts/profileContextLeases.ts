@@ -1,5 +1,6 @@
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
-import { constVoid } from "effect/Function";
+import * as Function from "effect/Function";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+
 import type { BrowserContext } from "playwright-core";
 
 /** After this long a waiting tab or clear asks the copy to stop. */
@@ -102,7 +103,7 @@ export class ProfileContextLeases {
               const timer = setTimeout(resolve, LEASE_CLOSE_DEADLINE_MS);
               void context
                 .close()
-                .catch(constVoid)
+                .catch(Function.constVoid)
                 .finally(() => {
                   clearTimeout(timer);
                   resolve();

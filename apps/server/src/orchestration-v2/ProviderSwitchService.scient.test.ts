@@ -1,7 +1,7 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -20,12 +20,8 @@ import * as DateTime from "effect/DateTime";
 import * as Ref from "effect/Ref";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -302,36 +298,3 @@ it.effect.each(["current", "target"] as const)(
       ),
     ),
 );
-
-it.effect.each([
-  { name: "a thread with no folder yet", from: null, to: "/project" },
-  { name: "a thread moving between folders", from: "/first", to: "/second" },
-] as const)("reads no workspace paths for $name without a session to keep", ({ from, to }) => {
-  const lookups: Array<string> = [];
-  return Effect.gen(function* () {
-    const service = yield* ProviderSwitch.ProviderSwitchServiceV2;
-    const current = aliasProjection();
-    const result = yield* service.plan({
-      projection: {
-        ...current,
-        thread: { ...current.thread, worktreePath: from },
-        providerSessions: [],
-      },
-      targetThread: { ...current.thread, worktreePath: to },
-      targetModelSelection: current.thread.modelSelection,
-    });
-    assert.deepEqual(result.releaseProviderSessionIds, []);
-    assert.deepEqual(lookups, []);
-  }).pipe(
-    Effect.provide(
-      layerAliasTest(
-        { [currentInstanceId]: { continuationKey: "codex:account:primary" } },
-        undefined,
-        (path) => {
-          lookups.push(path);
-          return Effect.succeed(path);
-        },
-      ),
-    ),
-  );
-});

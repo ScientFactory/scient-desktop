@@ -21,7 +21,7 @@ import {
   signComputerRequest,
   signEnrollmentProof,
 } from "@scientfactory/scient-cloud/computer-jws";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Jwk from "effect/jose/Jwk";
 

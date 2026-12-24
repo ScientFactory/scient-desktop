@@ -1,27 +1,23 @@
 // An in-process environment for app render scenarios: a fetch stub for its HTTP API and a
 // session that answers the shell, thread and config subscriptions from fixtures. Other RPCs
 // stay pending so nothing retries on timers. Everything above the wire is the app's own.
+import { AuthStandardClientScopes } from "@t3tools/contracts/auth";
 import {
-  AuthStandardClientScopes,
   EnvironmentId,
-  EventId, // SCIENT-FORK: emitThreadEvent, kept for Scient's browser tests
-  ExecutionEnvironmentDescriptor,
+  EventId,
   MessageId,
-  OrchestrationV2DispatchCommandError,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  ServerConfig,
-  type ServerConfigStreamEvent, // SCIENT-FORK
   ThreadId,
   TurnItemId,
-  WS_METHODS,
-  WsRpcGroup,
-  type VcsStatusStreamEvent,
-  type ModelSelection,
-  type OrchestrationProjectShell,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ExecutionEnvironmentDescriptor,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import {
+  OrchestrationV2DispatchCommandError,
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Command,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderThread,
@@ -31,9 +27,15 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
-  type TerminalMetadataStreamEvent,
-  type ResolvedKeybindingsConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerConfig, type ServerConfigStreamEvent } from "@t3tools/contracts/server";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
+import type { VcsStatusStreamEvent } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { TerminalMetadataStreamEvent } from "@t3tools/contracts/terminal";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type {
   ConnectionAttemptError,
   ConnectionCatalogEntry,
@@ -50,7 +52,8 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { RpcSchema } from "effect/rpc";
+import * as RpcSchema from "effect/rpc/RpcSchema";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 
 export const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
 export const PROJECT_ID = ProjectId.make("project-render");
@@ -322,9 +325,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdBy: thread.providerSubagentOf ? "agent" : "user",
     creationSource: thread.providerSubagentOf ? "provider" : "web",
     latestRunId: latest?.id ?? null,
-    activeRunId: null,
+    activeRunId: latest?.status === "running" ? latest.id : null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status: latest?.status ?? "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,
@@ -423,6 +426,9 @@ let pendingDispatches: Array<{
   readonly reply: Deferred.Deferred<never, OrchestrationV2DispatchCommandError>;
 }> = [];
 let sequence = 1;
+// SCIENT-FORK: what a resumed thread subscription replays (resumeThreadsFromCursor).
+let threadEvents: Array<ThreadStreamEvent> = [];
+let resumesFromCursor = false;
 const configSnapshot = (): ServerConfigStreamEvent => ({
   version: 1,
   type: "snapshot",
@@ -514,15 +520,24 @@ const handlers: Record<string, (input: never) => unknown> = {
         };
       },
     ),
-  [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
+  [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: {
+    readonly threadId: ThreadId;
+    readonly afterSequence?: number;
+  }) => {
     requestedThreadIds.push(input.threadId); // SCIENT-FORK: record thread loads.
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
+    // SCIENT-FORK:START — a resume replays events and never repeats the snapshot.
+    const { afterSequence } = input;
+    const opening: ReadonlyArray<OrchestrationV2ThreadStreamItem> =
+      resumesFromCursor && afterSequence !== undefined
+        ? threadEvents.filter(
+            (item) => item.event.threadId === thread.id && item.sequence > afterSequence,
+          )
+        : [{ kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) }];
+    // SCIENT-FORK:END
     return subscribe<OrchestrationV2ThreadStreamItem>(
-      [
-        { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
-        { kind: "synchronized" },
-      ],
+      [...opening, { kind: "synchronized" }],
       (queue) => {
         threadSubscribers.set(thread.id, queue);
 
@@ -689,6 +704,14 @@ export function installFakeEnvironment(
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */
+/** Delivers a live event to the open thread's subscription, as the server streams one. */
+export function pushThreadEvent(event: OrchestrationV2DomainEvent): void {
+  const subscriber = threadSubscribers.get(event.threadId);
+  if (subscriber === undefined) throw new Error(`No subscription to thread ${event.threadId}`);
+  sequence += 1;
+  Effect.runSync(Queue.offer(subscriber, { kind: "event", sequence, event }));
+}
+
 export async function rejectPendingCommand(message: string): Promise<void> {
   const pending = pendingDispatches.shift();
   if (!pending) throw new Error("No pending command");
@@ -748,7 +771,14 @@ export function answerRpc(method: string, handler: (input: never) => unknown): D
 }
 
 // SCIENT-FORK:START — Scient's browser tests deliver live run and turn-item updates.
-type ThreadEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>["event"];
+type ThreadStreamEvent = Extract<OrchestrationV2ThreadStreamItem, { readonly kind: "event" }>;
+type ThreadEvent = ThreadStreamEvent["event"];
+
+/** Update the sidebar and future snapshots independently of the open detail stream. */
+export function publishThreadShells(fixtures: ReadonlyArray<FakeThread>) {
+  threads = fixtures;
+  publishSnapshots();
+}
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
 export async function emitThreadEvent(
@@ -757,13 +787,40 @@ export async function emitThreadEvent(
 ): Promise<void> {
   const queue = threadSubscribers.get(threadId);
   if (!queue) throw new Error(`No live subscription for ${threadId}`);
+  await Effect.runPromise(Queue.offer(queue, recordThreadEvent(threadId, event)));
+}
+
+/** Records one domain event the open subscription never delivers; a resume before it replays it. */
+export function missThreadEvent(
+  threadId: ThreadId,
+  event: Pick<ThreadEvent, "type" | "payload">,
+): void {
+  recordThreadEvent(threadId, event);
+}
+
+function recordThreadEvent(
+  threadId: ThreadId,
+  event: Pick<ThreadEvent, "type" | "payload">,
+): ThreadStreamEvent {
   sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(queue, {
-      kind: "event",
-      sequence,
-      event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
-    } as OrchestrationV2ThreadStreamItem),
-  );
+  const item = {
+    kind: "event",
+    sequence,
+    event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
+  } as ThreadStreamEvent;
+  threadEvents.push(item);
+  return item;
+}
+
+/** Until disposed, a subscription with a cursor replays the events after it, as the server does. */
+export function resumeThreadsFromCursor(): Disposable {
+  threadEvents = [];
+  resumesFromCursor = true;
+  return {
+    [Symbol.dispose]: () => {
+      resumesFromCursor = false;
+      threadEvents = [];
+    },
+  };
 }
 // SCIENT-FORK:END

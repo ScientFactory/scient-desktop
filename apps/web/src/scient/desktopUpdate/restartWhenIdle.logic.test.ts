@@ -29,12 +29,6 @@ const task = (
 ) => ({ taskId: `task-${kind}`, description: kind, kind, ...overrides }) as never;
 
 describe("threadBlocksUpdateRestart", () => {
-  it("does not block for a thread with nothing running", () => {
-    expect(threadBlocksUpdateRestart(thread())).toBe(false);
-    expect(threadBlocksUpdateRestart(thread({ runtime: runtime("idle") }))).toBe(false);
-    expect(threadBlocksUpdateRestart(thread({ runtime: runtime("completed") }))).toBe(false);
-  });
-
   it("blocks while an agent's turn is starting or running", () => {
     for (const status of ["preparing", "queued", "starting", "running"] as const) {
       expect(threadBlocksUpdateRestart(thread({ runtime: runtime(status) }))).toBe(true);

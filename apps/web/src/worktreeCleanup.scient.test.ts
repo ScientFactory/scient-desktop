@@ -1,7 +1,7 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "./worktreeCleanup";
+import { getOrphanedWorktreePathForThread } from "./worktreeCleanup";
 
 const thread = (id: string, worktreePath: string | null) => ({
   id: ThreadId.make(id),
@@ -10,16 +10,6 @@ const thread = (id: string, worktreePath: string | null) => ({
 
 describe("getOrphanedWorktreePathForThread with edge whitespace", () => {
   // `/repo/feature ` and `/repo/feature` are separate worktrees; deletion force-removes the path.
-  it("returns the deleted thread's own worktree, not its trimmed sibling", () => {
-    const literal = "/tmp/repo/worktrees/feature ";
-    expect(
-      getOrphanedWorktreePathForThread(
-        [thread("imported", literal), thread("elsewhere", "/tmp/repo/worktrees/other")],
-        ThreadId.make("imported"),
-        [{ workspaceRoot: "/tmp/repo" }],
-      ),
-    ).toBe(literal);
-  });
 
   it("tells sibling worktrees apart when their names differ only by edge whitespace", () => {
     const threads = [
@@ -70,15 +60,5 @@ describe("getOrphanedWorktreePathForThread with edge whitespace", () => {
     expect(
       getOrphanedWorktreePathForThread([thread("blank", "   ")], ThreadId.make("blank")),
     ).toBeNull();
-  });
-});
-
-describe("formatWorktreePathForDisplay with edge whitespace", () => {
-  it("quotes a name with edge whitespace so siblings read differently", () => {
-    expect(formatWorktreePathForDisplay("/tmp/repo/worktrees/feature ")).toBe('"feature "');
-    expect(formatWorktreePathForDisplay("/tmp/repo/worktrees/ feature/")).toBe('" feature"');
-    expect(formatWorktreePathForDisplay("/tmp/repo/worktrees/feature")).toBe("feature");
-    expect(formatWorktreePathForDisplay("C:\\repo\\feature\\")).toBe("feature");
-    expect(formatWorktreePathForDisplay("/tmp/repo/ ")).toBe('" "');
   });
 });

@@ -1,15 +1,10 @@
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type AuthEnvironmentScope,
-  type ScopedThreadRef,
-  type EditorId,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type AuthEnvironmentScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { EditorId } from "@t3tools/contracts/editor";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

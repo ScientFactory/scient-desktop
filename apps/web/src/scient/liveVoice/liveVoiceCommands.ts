@@ -4,13 +4,10 @@ import {
   createEnvironmentRpcCommand,
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  type LiveVoiceCallEvent,
-  type ProviderInstanceId,
-  type ThreadId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LiveVoiceCallEvent } from "@t3tools/contracts/scient/liveVoice";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

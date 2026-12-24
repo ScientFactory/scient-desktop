@@ -35,11 +35,13 @@ import {
   ScientReferenceStatus,
   ScientLibraryRecentChange,
 } from "@scientfactory/scient-sources";
+import { isTrimmedUnadvertised } from "@t3tools/contracts/scientToolSchemas";
 import {
-  isTrimmedUnadvertised,
   ScientCitationStyleSummary,
   ScientManagedBibliographyFileName,
   ScientManagedBibliographyStatus,
+} from "@t3tools/contracts/scientBibliography";
+import {
   ScientSourceDetailResult,
   ScientSourceLibraryMatch,
   ScientSourcesDuplicateReason,
@@ -51,9 +53,10 @@ import {
   ScientSourcesPossibleDuplicateKind,
   ScientProjectPackageReport,
   ScientProjectPackageImports,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { ScientOperation, type OperationDefinition } from "../../ScientOperationTool.ts";
 
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";

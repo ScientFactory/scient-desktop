@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import type { ProviderRuntimeOperation, ServerProvider } from "@t3tools/contracts";
+import type { ProviderRuntimeOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DownloadIcon,
   ExternalLinkIcon,

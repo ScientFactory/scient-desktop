@@ -3,7 +3,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -16,6 +16,8 @@ import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
 import { setServerRelayTelemetry } from "./cloud/publicConfig";
+import { startClientErrorReporting } from "./lib/clientErrorReporting";
+import { startTelemetry } from "./lib/telemetryFleet";
 import {
   dismissChatOverlays,
   retainThreadOverlaysForThread,
@@ -85,6 +87,9 @@ import {
   threadEnvironment,
 } from "./state/threads";
 import { resolveActiveThreadRouteRef, resolveThreadRouteTarget } from "./threadRoutes";
+import { msg } from "gt-react";
+import { ensureClientSettingsHydrated } from "./hooks/useSettings";
+import { isLocalEnvironmentDisabled } from "./localEnvironment";
 
 /** Writes appearance settings onto the document, touching only the groups that changed. */
 function startClientAppearance(): void {
@@ -323,6 +328,17 @@ export function startAppServices(): AppRouter {
   subscribeClientSettings(applyLanguageSetting);
   applyLanguageSetting();
   // SCIENT-FORK:END
+  if (isElectron && !isLocalEnvironmentDisabled()) {
+    const writeConnectionLabel = async () => {
+      await whenLocaleReady();
+      const panel = document.getElementById("boot-shell-progress");
+      if (!panel) return;
+      const m = await getMessages();
+      panel.dataset.connecting = m(msg("Connecting to environment"));
+    };
+    void writeConnectionLabel();
+    void ensureClientSettingsHydrated().then(writeConnectionLabel, () => undefined);
+  }
   void whenLocaleReady().then(() => startDocumentTitle(router));
   startKeybindingsUpdateToasts();
   startThreadNotifications(appAtomRegistry, router);
@@ -330,6 +346,8 @@ export function startAppServices(): AppRouter {
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,
   });
+  startTelemetry();
+  startClientErrorReporting();
   startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);

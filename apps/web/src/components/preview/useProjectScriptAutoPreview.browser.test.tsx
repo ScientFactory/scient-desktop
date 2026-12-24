@@ -1,11 +1,8 @@
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  type DiscoveredLocalServer,
-  type PreviewSessionSnapshot,
-  type ProjectScript,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { DiscoveredLocalServer, PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useLayoutEffect, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

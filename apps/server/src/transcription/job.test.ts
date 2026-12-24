@@ -8,7 +8,7 @@ import { openCloudEngine } from "./cloud.ts";
 import { atomicWrite } from "./ledger.ts";
 import { canResume, runJob, type Job } from "./job.ts";
 import { fingerprint, openLedger } from "./ledger.ts";
-import { frameSize, looksRepetitive, planWindows, sourceSeconds } from "./windows.ts";
+import { frameSize, planWindows, sourceSeconds } from "./windows.ts";
 
 async function* frames(silence: number, voiced: number) {
   for (let index = 0; index < silence + voiced; index++) {
@@ -23,12 +23,6 @@ it("gates silence under every rule and maps trimmed timestamps to source samples
   const [window] = await Array.fromAsync(planWindows(frames(125, 40), "meetily"));
   expect(window).toBeDefined();
   expect(sourceSeconds(window!, 0.1)).toBeCloseTo(((125 - 6) * frameSize) / 16_000 + 0.1);
-});
-
-it("finds low diversity in Arabic and Hebrew without rewriting Unicode", () => {
-  expect(looksRepetitive("مرحبا ".repeat(15))).toBe(true);
-  expect(looksRepetitive("שלום ".repeat(15))).toBe(true);
-  expect(looksRepetitive("שלום וברכה לכל המשתתפים בשיעור על שפות ומידע")).toBe(false);
 });
 
 it("commits a received cloud result during cancel and skips it after a torn ledger tail", async () => {

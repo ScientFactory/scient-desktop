@@ -1,7 +1,7 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { defaultExclude, defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
@@ -119,6 +119,15 @@ export default defineConfig({
       typecheck: {
         command: "effect-tsgo tsrs --noEmit",
         cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
+      },
+      test: {
+        command: "vp test run --passWithNoTests",
+        cache: {
+          // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+          input: [{ auto: true }, "!**/node_modules/.vite/**", "!**/node_modules/.vitest-cache/**"],
+          output: [],
+          untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+        },
       },
     },
   },

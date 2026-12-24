@@ -40,8 +40,8 @@ import type {
   EnvironmentOperationForbiddenError as EnvironmentOperationForbiddenErrorSchema,
   EnvironmentRequestInvalidError as EnvironmentRequestInvalidErrorSchema,
   EnvironmentResourceNotFoundError as EnvironmentResourceNotFoundErrorSchema,
-  EnvironmentScopeRequiredError as EnvironmentScopeRequiredErrorSchema,
 } from "../environmentHttp.ts";
+import type { EnvironmentScopeRequiredError as EnvironmentScopeRequiredErrorSchema } from "../environmentConnectHttp.ts";
 import {
   ScientProjectInspectRequest,
   ScientProjectInspection,

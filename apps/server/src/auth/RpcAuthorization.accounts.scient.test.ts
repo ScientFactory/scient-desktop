@@ -1,21 +1,22 @@
 import { expect, it } from "@effect/vitest";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AccountId,
-  PreviewTabId,
-  ThreadId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
-  WS_METHODS,
-  WsAccountsRpcGroup,
-  RpcScopeAuthorization,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { WS_METHODS, WsAccountsRpcGroup, RpcScopeAuthorization } from "@t3tools/contracts/rpc";
 import { normalizeInheritedEvent } from "@scientfactory/analytics";
-import { Effect, Layer, Stream } from "effect";
-import { RpcTest } from "effect/rpc";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as RpcTest from "effect/rpc/RpcTest";
 import { makeAccountsRpcHandlers, type TabShows } from "../scient/accounts/AccountsRpcHandlers.ts";
 import { makeHarness, syntheticValue, website } from "../scient/accounts/Accounts.testkit.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 it.effect(
   "permits account observation but blocks every account change and autofill before execution",
@@ -280,6 +281,7 @@ it.effect(
         // A snapshot waits on Accounts' lock and checks; a fill's analytics must never ask for one.
         accounts: { ...service, snapshot: Effect.die("a fill read a snapshot") },
         analytics: {
+          ...makeTestAnalytics(),
           record: (event, properties) =>
             Effect.sync(() => {
               sent.push(
@@ -291,7 +293,6 @@ it.effect(
               return true;
             }),
           flush: Effect.void,
-          recordOwners: () => Effect.void,
         },
         caller: { sessionId: "session-desktop", subject: "desktop-bootstrap", client: "desktop" },
         observeRpcEffect: (_method, effect) => effect,

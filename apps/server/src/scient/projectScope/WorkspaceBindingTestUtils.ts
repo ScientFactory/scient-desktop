@@ -4,7 +4,7 @@ import {
   WorkspaceBindingId,
   type WorkspaceScope,
 } from "@scientfactory/operations";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import {

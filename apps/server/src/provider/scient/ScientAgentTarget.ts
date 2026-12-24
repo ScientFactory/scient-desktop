@@ -1,5 +1,8 @@
 import { OMP_MINIMUM_VERSION } from "@scientfactory/provider-runtime";
-import { ProviderDriverKind, type ProviderInstanceEnvironment } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { OMP_RPC_PROTOCOL_V2 } from "effect-omp-rpc/schema";

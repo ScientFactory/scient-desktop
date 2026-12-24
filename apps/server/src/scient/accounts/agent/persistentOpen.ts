@@ -1,9 +1,9 @@
+import type { AccountsError } from "@t3tools/contracts/scient/accounts";
 import {
-  type AccountsError,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-} from "@t3tools/contracts";
-import { Effect } from "effect";
+} from "@t3tools/contracts/browserProfile";
+import * as Effect from "effect/Effect";
 import { AccountsService, fail, type AccountSessionScope } from "../AccountsService.ts";
 import { isChromeProfileId } from "../../browser/ChromeTabs.ts";
 import { UNKNOWN_RUN, UNKNOWN_RUN_REFUSAL } from "../taskPinRules.ts";

@@ -1,5 +1,5 @@
 /** The composer's ChatGPT dictation, run by the Scient Agent or Codex instance the window names. */
-import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts";
+import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 import { dictateWithChatGptInstance } from "../../transcription/chatgpt.ts";
 
 import type * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";

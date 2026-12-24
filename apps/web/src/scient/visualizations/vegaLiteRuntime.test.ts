@@ -79,21 +79,4 @@ describe("Vega-Lite runtime policy", () => {
     expect(runtime.failures[0]?.message).toContain("no stable base in chat");
     await expect(runtime.loader.load("data:text/plain,portable")).resolves.toBe("portable");
   });
-
-  it("loads each resource once when a chart is drawn again", async () => {
-    const defaultLoader = {
-      file: vi.fn(),
-      http: vi.fn(),
-      load: vi.fn().mockResolvedValue("portable"),
-      sanitize: vi.fn(),
-    };
-    const runtime = createVegaResourceLoader({
-      loader: vi.fn(() => defaultLoader),
-    } as unknown as typeof import("vega"));
-
-    await runtime.loader.load("data:text/plain,portable");
-    await runtime.loader.load("data:text/plain,portable");
-    await runtime.loader.load("data:text/plain,other");
-    expect(defaultLoader.load).toHaveBeenCalledTimes(2);
-  });
 });

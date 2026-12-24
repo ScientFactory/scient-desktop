@@ -1,15 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  PROFILE_IMPORT_CAUSE_COPY,
-  ThreadId,
-} from "@t3tools/contracts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PROFILE_IMPORT_CAUSE_COPY } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { libraryKeyFits } from "@t3tools/shared/scientLibraryKeys";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { ScheduledTaskService } from "../../../scheduledTasks/ScheduledTaskService.ts";

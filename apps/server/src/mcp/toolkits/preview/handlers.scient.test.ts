@@ -1,25 +1,34 @@
 import { expect, it } from "@effect/vitest";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  AccountId,
   EnvironmentId,
   ProjectId,
   MessageId,
   RunId,
   ScheduledTaskId,
-  type OrchestrationV2ConversationMessage,
-  type OrchestrationV2Run,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   PreviewAutomationTimeoutError,
   PreviewAutomationControlInterruptedError,
-  ProviderInstanceId,
-  ThreadId,
   type PreviewAutomationOperation,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../../../config.ts";
-import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { AccountsService } from "../../../scient/accounts/AccountsService.ts";
 import { makeHarness, snapshotWhen, website } from "../../../scient/accounts/Accounts.testkit.ts";

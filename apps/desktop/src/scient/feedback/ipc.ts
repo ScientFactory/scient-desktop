@@ -7,7 +7,7 @@ import {
   FeedbackErrorContext,
   FeedbackScreen,
   FeedbackSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/feedback";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

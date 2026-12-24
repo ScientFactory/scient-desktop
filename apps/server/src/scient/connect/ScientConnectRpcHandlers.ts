@@ -2,14 +2,12 @@
  * Scient Connect on the desktop's own computer. Lending a sign-in links this computer, so only the
  * desktop app's own session may; any session allowed to manage Scient Connect may turn it off.
  */
-import {
-  AuthRelayWriteScope,
-  EnvironmentAuthorizationError,
-  type ScientConnectHostSaveError,
-  type ScientConnectHostStatus,
-  WS_METHODS,
-  WsServerManagementRpcGroup,
-} from "@t3tools/contracts";
+import { AuthRelayWriteScope, EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import type {
+  ScientConnectHostSaveError,
+  ScientConnectHostStatus,
+} from "@t3tools/contracts/scient/connectHost";
+import { WS_METHODS, WsServerManagementRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

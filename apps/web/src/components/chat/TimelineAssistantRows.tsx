@@ -14,7 +14,8 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type ScopedThreadRef, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   agentDelegateWorktrees,
   agentWorkingDirectories,
@@ -33,6 +34,7 @@ import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
+import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
@@ -320,11 +322,12 @@ function AssistantMessageMeta({
 
   return (
     <div
+      data-assistant-actions="true"
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         alwaysVisible
           ? "opacity-100"
-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
+          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
         className,
       )}
     >
@@ -525,6 +528,7 @@ export function HtmlRenderTimelineRow({
   row: Extract<TimelineRow, { kind: "html-render" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const active = use(ThreadFindTimelineContext)?.activeFindMatch?.entryId === row.id;
   const { onAppFullscreenChange } = ctx;
   const onFullscreenChange = (fullscreen: boolean) => onAppFullscreenChange(row.id, fullscreen);
 
@@ -532,7 +536,7 @@ export function HtmlRenderTimelineRow({
     return <div className="min-w-0 px-1">{ctx.renderHtmlRender(row)}</div>;
   }
   return (
-    <div className="html-preview-lane min-w-0 px-1">
+    <div className="html-preview-lane relative min-w-0 px-1">
       <HtmlRenderFrame
         key={row.htmlRender.attachmentId}
         environmentId={ctx.activeThreadEnvironmentId}
@@ -542,6 +546,17 @@ export function HtmlRenderTimelineRow({
         // SCIENT-FORK:START — Open in panel (source, Save) beside upstream's full screen.
         onOpen={ctx.onFileOpen}
         // SCIENT-FORK:END
+      />
+      {/* The highlight observer needs a data-thread-find-text node to notice this row mounting. */}
+      <span
+        aria-hidden
+        data-thread-find-text
+        data-thread-find-visual
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-md",
+          active &&
+            "outline-2 outline-(color:--app-theme-search-match-active-background,oklch(0.774202_0.151946_74.331))",
+        )}
       />
     </div>
   );

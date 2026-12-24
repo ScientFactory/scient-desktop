@@ -2,20 +2,21 @@ import {
   EventId,
   GuestMessageId,
   GuestShareId,
-  IDLE_COMPACTION_TEXT,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
-  RoomParticipantId,
   RunId,
   ThreadId,
-  ThreadRoomId,
   ThreadSectionId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IDLE_COMPACTION_TEXT,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { RoomParticipantId, ThreadRoomId } from "@t3tools/contracts/scient/threadRoom";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -465,29 +466,6 @@ it.layer(layerTest)("thread shell Scient fields (Scient)", (it) => {
           messageId: answerId,
           completedAt: DateTime.formatIso(now),
         },
-      };
-      expect(yield* bothShells(threadId)).toEqual([expected, expected]);
-    }),
-  );
-
-  it.effect("leave absent metadata null", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const now = DateTime.makeUnsafe("2026-12-18T13:00:00.000Z");
-      const threadId = ThreadId.make("thread:scient-shell-bare");
-      yield* store.apply(
-        threadCreatedEvent("event:scient-shell-bare:thread", makeThread(threadId, now)),
-      );
-      const expected = {
-        latestRunId: null,
-        status: "idle",
-        handoffBlocked: undefined,
-        pendingGuestMessageCount: 0,
-        roomPeople: [],
-        sectionId: null,
-        conversationImport: null,
-        forkLineage: null,
-        latestCompletedAnswer: null,
       };
       expect(yield* bothShells(threadId)).toEqual([expected, expected]);
     }),

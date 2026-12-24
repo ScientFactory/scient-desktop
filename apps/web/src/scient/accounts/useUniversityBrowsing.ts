@@ -1,11 +1,8 @@
 import { useEffect, useEffectEvent } from "react";
-import {
-  type BrowserProfileRecord,
-  type AccountSummary,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
-import { browsingUniversities } from "@t3tools/shared/scientUniversityGroups";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { articleUniversities } from "@t3tools/shared/scientAccountSignIn";
 import { accountsState } from "./accountsState";
 import { useAccountCommand } from "./useAccounts";
 
@@ -14,8 +11,8 @@ const PAGE_SETTLE_MS = 2_500;
 
 /**
  * Brings a journal article the person opened in through their university, once per journal: the
- * server reloads it on the university's way in when the page is an article. Pages outside
- * journals never leave this computer.
+ * server reloads it on the university's way in when the page is an article, signing back in first
+ * when that session has ended. Pages outside journals never leave this computer.
  */
 export function useUniversityBrowsing(input: {
   environmentId: EnvironmentId;
@@ -23,13 +20,16 @@ export function useUniversityBrowsing(input: {
   tabId: string;
   profileId: string;
   url: string;
-  accounts: ReadonlyArray<AccountSummary>;
-  profiles: ReadonlyArray<BrowserProfileRecord>;
+  snapshot: AccountsSnapshot | null | undefined;
   enabled: boolean;
 }) {
   const browse = useAccountCommand(accountsState.universityBrowse, input.environmentId);
   const ask = useEffectEvent((url: string) => {
-    if (browsingUniversities(input.accounts, input.profiles, input.profileId).length === 0) return;
+    if (
+      !input.snapshot ||
+      articleUniversities(input.snapshot, input.profileId, Date.now()).length === 0
+    )
+      return;
     void browse({
       threadId: input.threadRef.threadId,
       tabId: input.tabId,

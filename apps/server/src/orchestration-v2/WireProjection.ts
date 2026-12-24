@@ -1,9 +1,7 @@
 import { presentProviderCitationText } from "@scientfactory/conversation/provider-citation-markdown";
-import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
+import { isIntermediateCheckpointBaseline } from "@t3tools/contracts/orchestrationV2";
+import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type {
-  CheckpointId,
-  MessageId,
-  NodeId,
   OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2DomainEvent,
@@ -16,7 +14,7 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
@@ -576,14 +574,14 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       return projected;
     }
     case "command_execution": {
-      const { output, ...projected } = item;
+      const { output, savedOutputPath: _savedOutputPath, ...projected } = item;
       // A successful search can print "ENOENT" or "exit code 2", so output text
       // decides only when the provider reported no exit code.
       const failed = commandIndicatesFailure(item);
       return {
         ...projected,
         ...(failed ? { outputIndicatesFailure: true } : {}),
-        ...(output?.trim() ? { outputOmitted: true } : {}),
+        ...(output?.trim() || item.savedOutputPath !== undefined ? { outputOmitted: true } : {}),
       };
     }
     case "file_change": {
@@ -606,7 +604,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         ...projected,
         input: projectHistoricalTaskInput(item) ?? summarizeDynamicValue(item.input),
         ...(output === undefined ? {} : { output }),
-        ...(hasDynamicValue(rawOutput) ? { outputOmitted: true } : {}),
+        ...(hasDynamicValue(rawOutput) || item.outputExpired ? { outputOmitted: true } : {}),
       };
     }
     default:
@@ -730,6 +728,10 @@ function boundMcpAppResult(result: unknown): unknown {
   return { ...rest, content: bounded };
 }
 
+/** A detail request for one of these gets no item, which clients show as no longer available. */
+export const isToolOutputExpired = (item: OrchestrationV2TurnItem): boolean =>
+  item.type === "dynamic_tool" && item.outputExpired === true;
+
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "notification":
@@ -791,7 +793,13 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, historySource: _source, delivery, ...projected } = handoff;
+  const {
+    history: _history,
+    historySource: _source,
+    bodyOmitted: _bodyOmitted,
+    delivery,
+    ...projected
+  } = handoff;
   // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
   return {
     ...projected,

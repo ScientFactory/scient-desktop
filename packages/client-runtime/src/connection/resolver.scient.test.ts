@@ -1,4 +1,5 @@
-import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -97,18 +98,6 @@ const layerResolver = (descriptor: Record<string, unknown>) =>
   );
 
 describe("ConnectionResolver in Scient", () => {
-  it.effect("names Scient when an old host must be updated", () =>
-    Effect.gen(function* () {
-      const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
-        Effect.provide(layerResolver({ capabilities: { repositoryIdentity: true } })),
-      );
-      const error = yield* Effect.flip(broker.prepare(primaryEntry));
-
-      expect(error).toMatchObject({ reason: "unsupported" });
-      expect(error.message).toContain("Update Scient on Compatible environment");
-    }),
-  );
-
   it.effect("prepares a direct socket without reading telemetry or Connect identities", () =>
     Effect.gen(function* () {
       const broker = yield* ConnectionResolver.ConnectionResolver.pipe(

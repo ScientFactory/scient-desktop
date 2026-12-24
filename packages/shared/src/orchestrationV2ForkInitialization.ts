@@ -2,7 +2,7 @@ import type {
   OrchestrationV2ContextTransfer,
   OrchestrationV2ForkInitialization,
   OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 /** Resolve only exact causal facts, never a title, provider equality, or an ancestor query. */
 export function resolveForkInitialization(

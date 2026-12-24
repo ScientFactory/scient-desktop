@@ -4,16 +4,17 @@ import {
   EventId,
   MessageId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2StoredEvent,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -38,6 +39,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const now = DateTime.makeUnsafe("2026-10-04T10:00:00Z");
 const threadId = ThreadId.make("private-thread");
@@ -116,7 +118,7 @@ function analyticsFixture() {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const availability = { available: true };
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });

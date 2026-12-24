@@ -2,7 +2,8 @@
  * Scient's model-merge policy for providers whose catalogs are authoritative:
  * the live inventories of Droid, Pi and Scient Agent.
  */
-import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /** Whether a refresh keeps models it no longer lists, or undefined for the default policy. */
 export const scientRetainMissingProviderModels = (

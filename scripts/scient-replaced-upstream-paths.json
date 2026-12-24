@@ -23,6 +23,14 @@
       "review": ["apps/desktop/src/permissions/macPermissionHelper.html"],
       "scient": "apps/desktop/src/scient/permissions/macGuide.ts",
       "check": "Scient's macOS permission guide replaces T3's helper page. For each commit, record \"Scient's guide already does this\" or \"port: …\"."
+    },
+    {
+      "id": "speech-custom-words",
+      "title": "T3 speech dictionary replacements",
+      "remove": [],
+      "review": ["apps/server/src/speech/customWords.ts"],
+      "scient": "apps/server/src/speech/SpeechService.ts",
+      "check": "Compare each dictionary change with Scient's recognition vocabulary and optional transcript correction."
     }
   ]
 }

@@ -15,6 +15,7 @@
     "packages/contracts/src/scient/nativeSubagentControl.ts",
     "apps/server/src/orchestration-v2/Adapters/OmpAdapterV2.subagent-stop.scient.test.ts",
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/providerSettings.ts",
     "apps/server/src/provider/testUtils/controlledOmpPeer.mjs",
@@ -66,8 +67,8 @@
       "purpose": "Present a wrapped MCP result on ACP conversation and child tool cards."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "export * from \"./scient/nativeSubagentControl.ts\";",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scient/nativeSubagentControl.ts",
       "purpose": "Share native child Stop eligibility between server admission and clients."
     },
     {

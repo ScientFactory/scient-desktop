@@ -2,7 +2,7 @@
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { FeedbackInstallationId } from "@t3tools/contracts";
+import { FeedbackInstallationId } from "@t3tools/contracts/scient/feedback";
 import * as Schema from "effect/Schema";
 
 const isInstallationId = Schema.is(FeedbackInstallationId);

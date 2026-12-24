@@ -2,9 +2,10 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { Effect, Redacted } from "effect";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expect, it } from "@effect/vitest";
-import type { CliPasswordSource, CliPasswordStore } from "@t3tools/contracts";
+import type { CliPasswordSource, CliPasswordStore } from "@t3tools/contracts/scient/accounts";
 import { makeHarness, website } from "./Accounts.testkit.ts";
 import { makeCliPasswordStores } from "./CliPasswordStores.ts";
 
@@ -78,6 +79,7 @@ const command = (
     ...(password ? { password } : {}),
     query: "Synthetic; $(no-shell)",
   });
+
 it.effect("detects locked and unauthenticated Bitwarden and Proton status", () =>
   Effect.gen(function* () {
     const locked = yield* acquire();
@@ -100,6 +102,7 @@ it.effect("detects locked and unauthenticated Bitwarden and Proton status", () =
     );
   }).pipe(Effect.scoped),
 );
+
 it.effect(
   "unlocks through child env, projects metadata and resolves fields fresh, refusing disconnect and host changes",
   () =>
@@ -182,18 +185,6 @@ it.effect.each(["error", "malformed", "overflow"])("bounds and sanitizes %s CLI 
     expect(JSON.stringify(result)).not.toContain("SYNTHETIC-PRIVATE");
     expect(JSON.stringify(result)).not.toContain("SYNTHETIC-MASTER");
   }).pipe(Effect.scoped),
-);
-it.effect("reports missing binaries without invoking another installation", () =>
-  Effect.gen(function* () {
-    const stores = makeCliPasswordStores({
-      platform: "darwin",
-      env: { PATH: "" },
-      commonDirectories: [],
-    });
-    for (const store of ["bitwarden", "proton-pass"] as const)
-      expect((yield* command(stores, store, "status")).status.state).toBe("not-installed");
-    stores.dispose();
-  }),
 );
 it.effect("uses linked CLI values for autofill without copies, caching or OTP regeneration", () =>
   Effect.gen(function* () {

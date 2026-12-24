@@ -89,29 +89,6 @@ describe("kernel language inventory", () => {
       ]);
     }),
   );
-
-  it.effect("keeps a missing chosen Julia visible ahead of the installations found", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* inventory(
-          JULIA_KERNEL_LANGUAGE,
-          "darwin",
-          { HOME: "/Users/ada", PATH: "/usr/bin" },
-          fakeDiscoveryHost({
-            files: ["/Users/ada/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia"],
-          }),
-          "/old/julia",
-        ),
-      ).toEqual([
-        ["/old/julia", "configured", expect.stringContaining("not found")],
-        [
-          "/Users/ada/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia",
-          "conventional",
-          null,
-        ],
-      ]);
-    }),
-  );
 });
 
 describe("trusting a private kernel only while its files are there", () => {

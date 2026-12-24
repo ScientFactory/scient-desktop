@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
-import type { AccountId, PreviewTabId } from "@t3tools/contracts";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import type { SignInSubmission } from "../signIn/decision.ts";
@@ -182,6 +183,10 @@ export class SignInAttempts extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     /** Keys with a lock now: held, or waited for. */
     readonly lockedKeys: () => ReadonlyArray<string>;
+    /** When everything now on `key` is over; nothing while it is free. */
+    readonly settled: (key: string) => Effect.Effect<void> | undefined;
+    /** How many times `key` was taken, to tell whether an attempt came and went meanwhile. */
+    readonly taken: (key: string) => number;
   }
 >()("t3/scient/accounts/agent/signInAttempts") {}
 
@@ -196,6 +201,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     { invocation: Invocation; tabId: PreviewTabId; origin: string }
   >();
   const attemptTimes = new Map<string, Array<number>>();
+  const takenTimes = new Map<string, number>();
   const locks = new Map<
     string,
     {
@@ -232,6 +238,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
           };
           locks.set(key, entry);
           entry.users++;
+          takenTimes.set(key, (takenTimes.get(key) ?? 0) + 1);
           return entry;
         }),
         (entry) =>
@@ -248,6 +255,11 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
       );
     }),
     lockedKeys: () => [...locks.keys()],
+    settled: (key) => {
+      const entry = locks.get(key);
+      return entry && Deferred.await(entry.settled);
+    },
+    taken: (key) => takenTimes.get(key) ?? 0,
   });
 }
 

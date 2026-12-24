@@ -5,11 +5,11 @@ import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import {
   AccountId,
-  BrowserProfileId,
   defaultBrowserProfileRecord,
   type AccountsSnapshot,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";

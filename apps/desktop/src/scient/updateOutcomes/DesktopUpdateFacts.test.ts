@@ -7,7 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { onTestFinished } from "vite-plus/test";
-import type { DesktopUpdateFact } from "@t3tools/contracts";
+import type { DesktopUpdateFact } from "@t3tools/contracts/resourceTelemetry";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -195,5 +195,27 @@ describe("DesktopUpdateFacts", () => {
         ["app.update.summary"],
       );
     }),
+  );
+
+  it.effect(
+    "delivers corrected window buttons without writing them where older releases read",
+    () =>
+      Effect.gen(function* () {
+        const home = temporaryHome();
+        const offered = yield* inLaunch(home, "true", (facts) =>
+          Effect.gen(function* () {
+            yield* facts.record("app.update.outcome", { step: "install", outcome: "failed" });
+            yield* facts.record("app.window.buttons_corrected", {});
+            return yield* nextOffers(facts, facts.sourceReady(PRIMARY_INSTANCE_ID));
+          }),
+        );
+        const names = (facts: ReadonlyArray<{ readonly name: string }>) =>
+          facts.map(({ name }) => name);
+        assert.deepEqual(names(offered), ["app.update.outcome", "app.window.buttons_corrected"]);
+        const journal = JSON.parse(NodeFS.readFileSync(journalFile(home), "utf8")) as {
+          readonly facts: ReadonlyArray<{ readonly name: string }>;
+        };
+        assert.deepEqual(names(journal.facts), ["app.update.outcome"]);
+      }),
   );
 });

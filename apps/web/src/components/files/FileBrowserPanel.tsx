@@ -7,7 +7,8 @@ import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
-import type { ContextMenuSource, EnvironmentId } from "@t3tools/contracts";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -82,10 +83,12 @@ import {
 // SCIENT-FORK:START — new documents are listed through useCreateNewDocument
 import { refreshProjectEntriesQuery, subscribeProjectFilesRefresh } from "./projectFilesQueryState";
 // SCIENT-FORK:END
+import { useFileCopy } from "./useFileCopy";
 import { useFileDownload } from "./useFileDownload";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
+import { dismissChatOverlaysIn } from "~/components/chat/dismissChatOverlaysIn";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
@@ -142,6 +145,7 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const downloadFile = useFileDownload(environmentId);
+  const copyFile = useFileCopy(environmentId);
   // SCIENT-FORK:START — file visibility view and the lazily loaded tree
   const { directoryView, changeDirectoryView } = useScientDirectoryView(environmentId, cwd);
   const {
@@ -164,6 +168,7 @@ export default function FileBrowserPanel({
     messages,
   );
   const hasCurrentSearch = pathSearch.searchedQuery === normalizedSearchValue;
+  const view = useOwnerWindow();
   const fileContextMenu = useFileContextMenu(environmentId);
   const syncingSelectionRef = useRef(false);
   const treeSelectionPathRef = useRef<string | null>(null);
@@ -270,6 +275,9 @@ export default function FileBrowserPanel({
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
               : []),
+            ...(copyFile && item.kind !== "directory"
+              ? [{ id: "copy-file", label: gt`Copy file` }]
+              : []),
             ...manageItems.create,
             ...folderActions.menuItems(item.path),
             ...manageItems.edit,
@@ -311,6 +319,10 @@ export default function FileBrowserPanel({
           downloadFile?.(cwd, projectPanelPath(relativePath));
           return;
         }
+        if (clicked === "copy-file") {
+          copyFile?.(cwd, projectPanelPath(relativePath));
+          return;
+        }
         if (clicked === "copy-path" || clicked === "copy-mention") {
           const copyingPath = clicked === "copy-path";
           try {
@@ -341,7 +353,9 @@ export default function FileBrowserPanel({
               title: gt`Unable to add to chat`,
               description: gt`The chat isn't ready to accept input right now.`,
             });
+            return;
           }
+          dismissChatOverlaysIn(view);
         }
       }).then((result) => {
         if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
@@ -525,7 +539,6 @@ export default function FileBrowserPanel({
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   };
-  const view = useOwnerWindow();
   const onPanelAction = useEffectEvent((action: PreviewAction) => {
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
     if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();

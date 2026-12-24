@@ -4,10 +4,11 @@
  * feature name and closed variants, never a path, id or text.
  */
 import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerRequest } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { extensionHost, pluginFacts } from "./ExtensionAnalytics.ts";

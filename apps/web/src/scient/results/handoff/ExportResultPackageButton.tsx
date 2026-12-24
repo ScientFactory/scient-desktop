@@ -2,10 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import type {
   ComputeResultRevisionId,
   ComputeResultScript,
-  EnvironmentId,
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
   ResultHandoffChoices,
   ResultHandoffExportProgress,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 import { EllipsisIcon } from "lucide-react";
 import { T, useGT, plural, part, n } from "gt-react";
 import { useEffect, useId, useState, type ReactNode } from "react";

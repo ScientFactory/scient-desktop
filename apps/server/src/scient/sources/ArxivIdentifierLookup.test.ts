@@ -4,7 +4,6 @@ import { vi } from "vite-plus/test";
 
 import type { MetadataRequest } from "./metadataHttp.ts";
 import {
-  applyResolvedSourceMetadata,
   resolveSourceIdentifier,
   resolveSourceIdentifierBatch,
   type RequestPace,
@@ -164,49 +163,5 @@ describe("arXiv identifiers", () => {
       status: "unavailable",
       identifier: { scheme: "arxiv", value: "1706.03762" },
     });
-  });
-
-  it("records arXiv as the provenance of the fields it supplied", async () => {
-    const resolution = await resolveSourceIdentifier([{ scheme: "arxiv", value: "1706.03762" }], {
-      request: respond(200, FEED),
-      now,
-      pace,
-    });
-    if (resolution?.status !== "found") throw new Error("expected a found resolution");
-    const applied = applyResolvedSourceMetadata(
-      {
-        sourceKey: "agent_1",
-        type: "other",
-        customType: null,
-        title: null,
-        creators: [],
-        issuedRaw: null,
-        issuedYear: null,
-        identifiers: [{ scheme: "arxiv", value: "1706.03762" }],
-        abstract: null,
-        containerTitle: null,
-        publisher: null,
-        volume: null,
-        issue: null,
-        pages: null,
-        language: null,
-        url: null,
-        tags: [],
-        externalReferences: [],
-        fieldProvenance: [],
-        pdfAvailable: false,
-        pdfFileName: null,
-        pdfAttachmentCount: 0,
-      },
-      resolution,
-    );
-    expect(applied.fieldProvenance.find((entry) => entry.field === "abstract")).toEqual({
-      field: "abstract",
-      origin: "arxiv",
-      sourceField: "summary",
-      sourceIdentifier: { scheme: "arxiv", value: "1706.03762" },
-      retrievedAt: "2026-11-10T12:00:00.000Z",
-    });
-    expect(applied.type).toBe("preprint");
   });
 });

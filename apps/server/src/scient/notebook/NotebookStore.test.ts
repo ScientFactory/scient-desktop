@@ -1,12 +1,8 @@
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ComputeExecutionId,
-  ComputeSessionId,
-  NotebookError,
-  type NotebookEdit,
-} from "@t3tools/contracts";
+import { ComputeExecutionId, ComputeSessionId } from "@t3tools/contracts/scient-compute";
+import { NotebookError, type NotebookEdit } from "@t3tools/contracts/scientNotebook";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

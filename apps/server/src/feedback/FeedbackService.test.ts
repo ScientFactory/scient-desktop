@@ -3,23 +3,24 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
 
 import { expect, it } from "@effect/vitest";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import {
-  type AgentFeedbackMode,
   CommandId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  type ServerProvider,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import type { ServerSettings } from "@t3tools/contracts"; // SCIENT-FORK
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings"; // SCIENT-FORK
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Context from "effect/Context"; // SCIENT-FORK
 import * as DateTime from "effect/DateTime";
@@ -49,6 +50,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Analytics from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
 import { FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput } from "./FeedbackReport.ts";
@@ -382,18 +384,15 @@ const withHarness = <A, E>(
     ).pipe(Layer.provide(Providers.layerEmpty));
     const layerAnalytics = Layer.succeed(
       Analytics.AnalyticsService,
-      Analytics.AnalyticsService.of({
-        record: (event, properties) =>
-          Ref.get(telemetry).pipe(
-            Effect.tap((on) =>
-              on
-                ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
-                : Effect.void,
-            ),
+      makeTestAnalytics((event, properties) =>
+        Ref.get(telemetry).pipe(
+          Effect.tap((on) =>
+            on
+              ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
+              : Effect.void,
           ),
-        flush: Effect.void,
-        recordOwners: () => Effect.void,
-      }),
+        ),
+      ),
     );
     const layerBase = Layer.mergeAll(
       layerCore,

@@ -453,6 +453,16 @@ jobs:
 
   # Each leg starts at once. macOS builds its own native runtimes; Linux and Windows set up
   # while their prerequisites build, then wait only for their own.
+  # Pull requests skip the Intel Mac unless they change Compute's setup, and the nightly run may
+  # not have reached this commit yet. It runs beside the builds; only publication waits for it.
+  intel_compute:
+    name: Compute on Intel Mac
+    needs: preflight
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.rehearsal != 'true' }}
+    uses: ./.github/workflows/scient-compute-python-kernel.yml
+    with:
+      platforms: intel
+
   build_desktop:
     name: Package ${{ matrix.label }}
     needs: preflight
@@ -1482,8 +1492,8 @@ jobs:
 
   publish:
     name: Publish GitHub release
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.assemble.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.preflight.outputs.rehearsal != 'true' }}
-    needs: [preflight, assemble]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.assemble.result == 'success' && needs.intel_compute.result == 'success' && needs.preflight.outputs.publish_release == 'true' && needs.preflight.outputs.rehearsal != 'true' }}
+    needs: [preflight, assemble, intel_compute]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: ${{ needs.preflight.outputs.channel == 'beta' && 'beta' || 'production' }}

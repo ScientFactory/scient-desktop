@@ -6,19 +6,10 @@ import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudge
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
-  type ChatAttachment,
   EventId,
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurnTokenUsage,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -26,13 +17,23 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 // SCIENT-FORK:START — the input-limit case below.
 import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
 // SCIENT-FORK:END
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
@@ -356,6 +357,7 @@ function makeTestAdapter(input: {
                     input.refusalCause ?? new ClaudeBackgroundWorkBlocksQueryReplacementError(),
                 });
               yield* Effect.yieldNow;
+              yield* turnInput.onPromptOffer ?? Effect.void;
               yield* Ref.update(input.capturedTurns, (turns) => [
                 ...turns,
                 {
@@ -3452,7 +3454,7 @@ describe("orchestration v2 provider switching", () => {
 
   // regression: #15993 t3_worktree_handoff releases the Claude session that runs it. Nothing
   // was left to report how the call ended, so it stayed running and the thread stayed Waiting.
-  it.live("interrupts the handoff tool call that releases its own session", () =>
+  it.live("completes the handoff tool call that releases its own session", () =>
     Effect.gen(function* () {
       const key = "handoff-cuts-off-tool-call";
       const worktreePath = yield* checkpointWorkspace(key);
@@ -3471,7 +3473,7 @@ describe("orchestration v2 provider switching", () => {
           holdFirstTurn: started,
           heldRunningToolCall: {
             id: toolCallId,
-            toolName: "mcp__t3-code__t3_worktree_handoff",
+            toolName: "mcp__scient__scient_worktree_handoff",
           },
           backgroundTasksEndWithProcess: true,
         }),
@@ -3548,7 +3550,7 @@ describe("orchestration v2 provider switching", () => {
         const projection = yield* orchestrator.getThreadProjection(scenarioThreadId);
         assert.equal(projection.runs.at(-1)?.status, "completed");
         const toolCall = projection.turnItems.find((item) => item.id === toolCallId);
-        assert.equal(toolCall?.status, "interrupted");
+        assert.equal(toolCall?.status, "completed");
         assert.isNotNull(toolCall?.completedAt);
         assert.deepEqual(
           derivePendingBackgroundWork({

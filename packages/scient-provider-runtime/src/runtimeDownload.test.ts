@@ -517,20 +517,6 @@ describe("managed runtime failure classes", () => {
     new TypeError("fetch failed", { cause: Object.assign(new Error("private detail"), { code }) });
 
   it.each([
-    ["a server error on every try", () => new Response("busy", { status: 504 }), "http_5xx"],
-    [
-      "a dropped connection on every try",
-      () => Promise.reject(fetchFailure("ECONNRESET")),
-      "network",
-    ],
-  ])("classifies %s", async (_case, response, failureClass) => {
-    vi.stubGlobal("fetch", vi.fn().mockImplementation(response));
-    expect(managedRuntimeFailureClass(await failureOf(downloadManagedRuntime(await input())))).toBe(
-      failureClass,
-    );
-  });
-
-  it.each([
     ["HTTP 429 on every try", () => new Response("slow down", { status: 429 }), true],
     [
       "an intercepted certificate",

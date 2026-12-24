@@ -1,5 +1,5 @@
 // SCIENT-OWNED: one desktop owner for automatic updates, including tray-only sessions.
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

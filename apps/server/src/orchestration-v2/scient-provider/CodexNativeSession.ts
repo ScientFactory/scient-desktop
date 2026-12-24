@@ -1,13 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- The pure native-session launch key preserves its persisted identity.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  CodexSettings,
-  type ModelSelection,
-  type OrchestrationV2ProviderTurn,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { CodexSettings } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -19,6 +16,22 @@ import {
   type ProviderAdapterTurnInput,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import { isPreAcceptanceRejectionCode } from "./NativeTurnReceipts.ts";
+
+/** Stop can win during Codex setup. A silent success would leave the run waiting for a receipt. */
+export const checkCodexPromptAdmission = Effect.fnUntraced(function* (
+  input: ProviderAdapterTurnInput,
+) {
+  if (input.shouldStartProviderTurn && !(yield* input.shouldStartProviderTurn())) {
+    return yield* new ProviderAdapterTurnStartError({
+      driver: input.providerThread.driver,
+      threadId: input.threadId,
+      providerThreadId: input.providerThread.id,
+      runId: input.runId,
+      cause: "The Codex turn was stopped before its prompt was sent.",
+      refusedBeforePrompt: true,
+    });
+  }
+});
 
 const encodeRuntime = Schema.encodeUnknownSync(
   Schema.fromJsonString(

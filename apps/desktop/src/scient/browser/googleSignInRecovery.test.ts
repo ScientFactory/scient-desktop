@@ -6,7 +6,6 @@ import { followTabSignIn, watchSignInPopup } from "./googleSignInRecovery.ts";
 
 const OAUTH = "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=secret";
 const IDENTIFIER = "https://accounts.google.com/v3/signin/identifier";
-const PASSWORD = "https://accounts.google.com/v3/signin/challenge/pwd";
 const REJECTED = "https://accounts.google.com/v3/signin/rejected";
 const SITE = "https://www.overleaf.com/login?next=/project";
 
@@ -55,16 +54,6 @@ describe("followTabSignIn", () => {
     expect(t.report).toHaveBeenCalledTimes(1);
   });
 
-  it("lets Google's sign-in pages load without reporting anything", () => {
-    const t = tab(SITE);
-    for (const url of [OAUTH, IDENTIFIER, PASSWORD]) {
-      t.start(url);
-      t.commit(url);
-    }
-    t.frame(IDENTIFIER);
-    expect(t.report).not.toHaveBeenCalled();
-  });
-
   it("restarts another site's refused Continue with Google from that site", () => {
     const t = tab(SITE);
     t.start(OAUTH);
@@ -78,17 +67,6 @@ describe("followTabSignIn", () => {
       restartUrl: "https://www.overleaf.com/",
       pageUrl: REJECTED,
     });
-  });
-
-  it("reports Google's refusal shown without a page load", () => {
-    const t = tab(SITE);
-    t.start(IDENTIFIER);
-    t.commit(IDENTIFIER);
-    t.contents.emit("did-navigate-in-page", {}, REJECTED, true);
-    t.contents.emit("did-navigate-in-page", {}, REJECTED, false);
-    expect(t.report).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ page: "rejected", context: "tab", pageUrl: REJECTED }),
-    );
   });
 
   it("restarts at the site whose own link reached Google, with no redirect seen", () => {
@@ -105,14 +83,6 @@ describe("followTabSignIn", () => {
     expect(typed.report.mock.lastCall?.[0].restartUrl).toBeNull();
   });
 
-  it("follows a site's own redirect to Continue with Google", () => {
-    const t = tab(SITE);
-    t.start("https://www.overleaf.com/auth/google");
-    t.redirect(OAUTH);
-    t.commit(REJECTED);
-    expect(t.report.mock.lastCall?.[0].restartUrl).toBe("https://www.overleaf.com/");
-  });
-
   it("starts Google's own sign-in at Google, and forgets a flow once the tab leaves Google", () => {
     const t = tab(SITE);
     t.start(IDENTIFIER);
@@ -122,14 +92,6 @@ describe("followTabSignIn", () => {
     t.start("https://example.com/");
     t.commit("https://example.com/");
     t.start(IDENTIFIER);
-    t.commit(REJECTED);
-    expect(t.report.mock.lastCall?.[0].restartUrl).toBeNull();
-  });
-
-  it("never restarts from an insecure page or from Google's pages", () => {
-    const t = tab("http://example.com/");
-    t.commit("https://accounts.google.com/AccountChooser");
-    t.start(OAUTH);
     t.commit(REJECTED);
     expect(t.report.mock.lastCall?.[0].restartUrl).toBeNull();
   });

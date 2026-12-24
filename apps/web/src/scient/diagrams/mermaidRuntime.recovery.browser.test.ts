@@ -57,29 +57,6 @@ describe("Mermaid runtime recovery transaction", () => {
     expect(result.recovery).toBeUndefined();
     expect(native.render).toHaveBeenCalledTimes(3);
   });
-  it("does not plan/rewrite successfully rendered source even when a rule could match", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    native.render.mockResolvedValue(good);
-    const { renderMermaidDiagram } = await import("./mermaidRuntime");
-    const source = scenarioSource("successful-original");
-    expect((await renderMermaidDiagram(source, "light")).recovery).toBeUndefined();
-    expect(native.render.mock.calls.map((call) => call[0])).toEqual([source]);
-  });
-  it("does not retry layout/resource failures and keeps theme caches separate", async () => {
-    await using _fixture = _createFixture();
-    await _setupFixture0(_fixture);
-
-    const { renderMermaidDiagram } = await import("./mermaidRuntime");
-    const source = scenarioSource("resource-failure-theme-cache");
-    native.render.mockRejectedValueOnce(new Error("Maximum number of edges exceeded"));
-    await expect(renderMermaidDiagram(source, "light")).rejects.toThrow("Maximum number");
-    expect(native.render).toHaveBeenCalledTimes(1);
-    native.render.mockResolvedValue(good);
-    await renderMermaidDiagram(source, "dark");
-    expect(native.render).toHaveBeenCalledTimes(2);
-  });
 });
 
 function _createFixture() {

@@ -12,19 +12,16 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import {
-  AccountId,
-  EnvironmentId,
-  PreviewTabId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type PreviewAutomationLoadError,
-  type PreviewAutomationOperation,
-  type PreviewAutomationSnapshot,
-  type PreviewAutomationStatus,
-  type PreviewEvent,
-} from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId, type PreviewEvent } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  PreviewAutomationLoadError,
+  PreviewAutomationOperation,
+  PreviewAutomationSnapshot,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -34,7 +31,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { beforeEach, expect, vi } from "vite-plus/test";
 
@@ -676,6 +673,7 @@ const dependencies = Layer.mergeAll(
     installed: Effect.die("mock Chromium does not need an executable"),
   }),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
+    isRecording: () => false,
     get available() {
       return serverProfiles === undefined;
     },

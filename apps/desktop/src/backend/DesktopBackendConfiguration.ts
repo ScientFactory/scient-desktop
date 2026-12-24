@@ -50,6 +50,9 @@ import {
   scientWslBackendEnv,
   WSL_CANDIDATE_ENV_NAMES,
 } from "./scientBackendLaunch.ts";
+import * as Result from "effect/Result";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
 // SCIENT-FORK:END
 
 export class DesktopBackendObservabilitySettingsReadError extends Schema.TaggedError<DesktopBackendObservabilitySettingsReadError>()(
@@ -117,6 +120,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "T3CODE_TELEMETRY_ENABLED",
+  "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
   "T3CODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
@@ -150,6 +154,14 @@ const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 
 const backendChildEnvPatch = (): Record<string, string | undefined> =>
   Object.fromEntries(DESKTOP_BACKEND_ENV_NAMES.map((name) => [name, undefined]));
+
+// Windows can add its Detectors* layers to the app's own process. Inherited by an agent's commands,
+// they make headless Edge relaunch itself under another PID. Other layers are the user's choice.
+const withoutWindowsDetectorLayers = (compatLayer: string | undefined): string | undefined =>
+  compatLayer
+    ?.split(" ")
+    .filter((layer) => !/^Detectors/i.test(layer))
+    .join(" ") || undefined;
 
 const getWslEnvEntryName = (entry: string): string => {
   const slashIndex = entry.indexOf("/");
@@ -431,10 +443,10 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     allowBuild: input.allowBuild,
     nodeEngineRange: serverPackageJson.engines.node,
   };
-  const failedNodePty = (result: FailedNodePtyResult) =>
+  const failedNodePty = (result: FailedNodePtyResult, timeoutPrefix = "") =>
     ({
       _tag: "Failed",
-      reason: `WSL node-pty unavailable: ${result.reason}`,
+      reason: `${timeoutPrefix}WSL node-pty unavailable: ${result.reason}`,
       fatal: result.fatal,
       ...(result.retryLimit === undefined ? {} : { retryLimit: result.retryLimit }),
     }) as const;
@@ -455,14 +467,16 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         fatal: true,
       } as const;
     }
-    const mountedAppRoot = yield* wslEnv.windowsToWslPath(runningDistro, serverTree.root);
-    return Option.isNone(mountedAppRoot)
-      ? ({
-          ok: false,
-          reason: `wslpath conversion failed for ${serverTree.root}`,
-          fatal: false,
-        } as const)
-      : ({ ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.value } as const);
+    const mountedAppRoot = yield* wslEnv
+      .windowsToWslPath(runningDistro, serverTree.root)
+      .pipe(Effect.result);
+    if (Result.isSuccess(mountedAppRoot) && Option.isSome(mountedAppRoot.success)) {
+      return { ok: true, windowsEntryPath, linuxAppRoot: mountedAppRoot.success.value } as const;
+    }
+    const reason = Result.isFailure(mountedAppRoot)
+      ? m(msg("wslpath timed out waiting for WSL to respond."))
+      : `wslpath conversion failed for ${serverTree.root}`;
+    return { ok: false, reason, fatal: false } as const;
   });
 
   // SCIENT-FORK:START — retain the original staged failure without inventing a cache identity.
@@ -514,7 +528,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
         failure: {
           _tag: "Failed",
           reason: `WSL runtime unavailable: ${runtime.reason}`,
-          fatal: true,
+          fatal: !runtime.timedOut,
         },
       };
       // SCIENT-FORK:END
@@ -525,12 +539,14 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     }
   }
 
+  const timeoutPrefix =
+    stagedFailure?.failure.fatal === false ? `${stagedFailure.failure.reason}\n` : "";
   const mounted = yield* resolveMountedAppRoot;
   if (!mounted.ok) {
     // SCIENT-FORK:START — prefer the staged diagnostic only when the fallback is also fatal.
     return stagedFailure && mounted.fatal
       ? stagedFailure.failure
-      : ({ _tag: "Failed", reason: mounted.reason, fatal: mounted.fatal } as const);
+      : ({ _tag: "Failed", reason: timeoutPrefix + mounted.reason, fatal: mounted.fatal } as const);
     // SCIENT-FORK:END
   }
 
@@ -544,7 +560,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     // SCIENT-FORK:START — a transient mounted failure must remain retryable.
     return stagedFailure && nodePtyResult.fatal
       ? stagedFailure.failure
-      : failedNodePty(nodePtyResult);
+      : failedNodePty(nodePtyResult, timeoutPrefix);
     // SCIENT-FORK:END
   }
 
@@ -619,7 +635,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
     const backendExposure = yield* serverExposure.backendConfig;
-    const env = yield* HostProcess.Environment;
+    const hostEnv = yield* HostProcess.Environment;
 
     const bootstrap = {
       mode: "desktop" as const,
@@ -676,7 +692,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
-        ...scientAnalyticsMetadata(environment, env),
+        ...scientAnalyticsMetadata(environment, hostEnv),
+        __COMPAT_LAYER: withoutWindowsDetectorLayers(hostEnv.__COMPAT_LAYER),
         ELECTRON_RUN_AS_NODE: "1",
         // SCIENT-FORK:START — Scient state directory and safety envelope.
         ...scientPrimaryBackendEnv(environment),

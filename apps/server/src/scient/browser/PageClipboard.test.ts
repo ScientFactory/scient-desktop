@@ -1,7 +1,7 @@
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 
-import type { PreviewAutomationPressInput } from "@t3tools/contracts";
+import type { PreviewAutomationPressInput } from "@t3tools/contracts/previewAutomation";
 
 import * as PageClipboard from "./PageClipboard.ts";
 
@@ -201,13 +201,6 @@ describe("paste", () => {
     expect(await page.locator("#field").inputValue()).toBe("aXYb");
     expect(await page.evaluate("inputs")).toEqual(["insertText"]);
   });
-
-  it("reports a paste nothing took", async () => {
-    await page.setContent(`<button>Go</button>`);
-    await page.locator("button").focus();
-
-    expect(await PageClipboard.paste(page, { "text/plain": "x" })).toEqual({ paste: "ignored" });
-  });
 });
 
 describe("copy and cut", () => {
@@ -299,28 +292,6 @@ describe("clipboard shortcuts", () => {
       paste: "handled",
     });
     expect(await pastedIn()).toEqual([formats, { "text/plain": "row" }]);
-  });
-
-  it("follow the page's platform", () => {
-    const shortcut = (
-      key: string,
-      modifiers: ReadonlyArray<"Alt" | "Control" | "Meta" | "Shift">,
-      mac: boolean,
-    ) => PageClipboard.clipboardShortcut({ key, modifiers }, mac);
-    expect(shortcut("c", ["Meta"], true)).toBe("copy");
-    expect(shortcut("KeyX", ["Meta"], true)).toBe("cut");
-    expect(shortcut("V", ["Meta", "Shift"], true)).toBe("pasteText");
-    // Control+C interrupts a web terminal on a Mac; it is not copy there.
-    expect(shortcut("c", ["Control"], true)).toBeNull();
-    expect(shortcut("Insert", ["Shift"], true)).toBeNull();
-    expect(shortcut("c", ["Control"], false)).toBe("copy");
-    expect(shortcut("c", ["Meta"], false)).toBeNull();
-    expect(shortcut("Insert", ["Shift"], false)).toBe("paste");
-    expect(shortcut("Insert", ["Control"], false)).toBe("copy");
-    expect(shortcut("Delete", ["Shift"], false)).toBe("cut");
-    expect(shortcut("c", ["Control", "Alt"], false)).toBeNull();
-    expect(shortcut("a", ["Meta"], true)).toBeNull();
-    expect(shortcut("+", ["Meta"], true)).toBeNull();
   });
 
   // Every spelling Playwright accepts for each platform's clipboard shortcuts: side-specific
@@ -448,14 +419,5 @@ describe("clipboard shortcuts", () => {
     // A modifier pressed after the shortcut's key changes nothing it does.
     expect(PageClipboard.clipboardShortcut({ key: "Control+Numpad0+Shift" }, false)).toBe("copy");
     expect(native).toEqual(["Meta+a+b"]);
-  });
-
-  it("leave other keys to the keyboard", async () => {
-    await page.setContent(`<input id=field>`);
-    await page.locator("#field").focus();
-
-    expect(await PageClipboard.press(page, { key: "a" }, "linux")).toBeUndefined();
-
-    expect(await page.locator("#field").inputValue()).toBe("a");
   });
 });

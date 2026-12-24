@@ -1,7 +1,7 @@
 import * as NodeBuffer from "node:buffer";
-import { AccountId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import { expect, it, vi } from "vite-plus/test";
-import { enrollHuji, finishHujiTrial, hujiClosedAt, type HujiStage } from "./hujiEnrollment.ts";
+import { enrollHuji, finishHujiTrial, type HujiStage } from "./hujiEnrollment.ts";
 
 const fixture = vi.hoisted(() => ({
   focusPage: vi.fn(),
@@ -301,6 +301,7 @@ it.each(["throws", "stalls"])(
     }
   },
 );
+
 it("keeps listening for the owner after a slow trial", async () => {
   vi.useFakeTimers();
   try {
@@ -317,18 +318,6 @@ it("keeps listening for the owner after a slow trial", async () => {
   } finally {
     fixture.current?.destroy();
     vi.useRealTimers();
-  }
-});
-it("distinguishes a stopped test from a rejected code and keeps the setup page open", async () => {
-  const { host, result } = await open("");
-  try {
-    const trialId = (await result)!.trialId!;
-    finishHujiTrial(22, { trialId, success: false, stop: "form" });
-    expect(host.closed).toBe(false);
-    expect(host.messages.at(-1)).toContain("With OTP");
-    expect(host.messages.at(-1)).toContain("No code was sent");
-  } finally {
-    host.destroy();
   }
 });
 
@@ -356,50 +345,6 @@ it("never puts page responses into diagnostics", async () => {
     fixture.check = undefined;
     vi.useRealTimers();
   }
-});
-
-it.each([
-  ["capture-invalid", { setup: "private response" }],
-  ["no-pixels", { setup: { uris: [], images: [] }, pin: "1234" }],
-  [
-    "unreadable",
-    { setup: { uris: [], images: [{ width: 1, height: 1, bits: "0" }] }, pin: "1234" },
-  ],
-] as const)(
-  "identifies %s without exposing the page response or starting a trial",
-  async (reason, response) => {
-    vi.useFakeTimers();
-    try {
-      fixture.check = async () => response;
-      const { host, result, stages } = await open("");
-      fixture.uri = "";
-      await vi.advanceTimersByTimeAsync(450);
-      fixture.now += 9500;
-      await vi.advanceTimersByTimeAsync(900);
-      expect([...stages]).toEqual(["image", reason]);
-      expect(host.messages).toHaveLength(1);
-      expect(host.messages[0]).toContain("Couldn’t read the setup");
-      host.dismiss(false);
-      expect(await result).toBeNull();
-    } finally {
-      fixture.check = undefined;
-      fixture.current?.destroy();
-      vi.useRealTimers();
-    }
-  },
-);
-
-it("groups early exits by the step reached without any page data", () => {
-  expect(hujiClosedAt(undefined)).toBe("starting");
-  expect(hujiClosedAt("details")).toBe("details");
-  expect(hujiClosedAt("verification")).toBe("verification");
-  expect(hujiClosedAt("manual-reveal")).toBe("reveal");
-  expect(hujiClosedAt("unreadable")).toBe("capture");
-  expect(hujiClosedAt("manual-pin")).toBe("manual_pin");
-  expect(hujiClosedAt("page-error")).toBe("page_issue");
-  expect(hujiClosedAt("loading")).toBe("loading");
-  expect(hujiClosedAt("page-changed")).toBe("loading");
-  expect(hujiClosedAt("fill-error")).toBe("internal");
 });
 
 it.each(["darwin", "linux"] as const)(

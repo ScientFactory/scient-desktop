@@ -7,7 +7,7 @@ import * as NodeHttps from "node:https";
 import * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
 import * as NodeZlib from "node:zlib";
-import type { CustomModelProtocol } from "@t3tools/contracts";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

@@ -1,5 +1,5 @@
 import { normalizeInheritedEvent } from "@scientfactory/analytics";
-import { ServerSettings as ServerSettingsSchema } from "@t3tools/contracts";
+import { ServerSettings as ServerSettingsSchema } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 // oxlint-disable effecttsgo/node-builtin-import -- The test verifies real project directory side effects.
 import * as NodeFS from "node:fs";
@@ -10,11 +10,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
   type ServerSettings as Settings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -35,6 +34,7 @@ import * as Jobs from "./TranscriptionJobs.ts";
 import { MediaTools, MediaToolsError, type MediaToolPaths } from "../scient/media/MediaTools.ts";
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { runMediaTool } from "./subtitleMedia.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 vi.mock("./media.ts", async (load) => ({
   ...(await load<typeof import("./media.ts")>()),
@@ -1315,6 +1315,7 @@ const startOutcome = (
     const analytics = Layer.succeed(
       AnalyticsService,
       AnalyticsService.of({
+        ...makeTestAnalytics(),
         record: (name, properties) =>
           Effect.sync(() => {
             sent.push(
@@ -1326,7 +1327,6 @@ const startOutcome = (
             return true;
           }),
         flush: Effect.void,
-        recordOwners: () => Effect.void,
       }),
     );
     const failure = yield* Effect.gen(function* () {

@@ -7,12 +7,8 @@ import {
   act,
 } from "../../../test/render";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  ThreadId,
-  type VoiceTranscript,
-  type VoiceTranscriptCorrectionResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceTranscript, VoiceTranscriptCorrectionResult } from "@t3tools/contracts/voice";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

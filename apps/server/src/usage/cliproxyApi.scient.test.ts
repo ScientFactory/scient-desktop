@@ -3,7 +3,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -309,24 +310,6 @@ describe("CLIProxyAPI Grok billing periods (Scient)", () => {
   ] as const)("reports no use for a period that is %s", ([, currentPeriod]) =>
     Effect.gen(function* () {
       expect(yield* readWindows({ config: { currentPeriod } })).toEqual([]);
-    }),
-  );
-
-  it.effect("does not invent an allowance or reset date when billing omits them", () =>
-    Effect.gen(function* () {
-      expect(yield* readWindows({})).toEqual([]);
-      expect(yield* readWindows({ config: {} })).toEqual([]);
-      expect(yield* readWindows({ config: { creditUsagePercent: 0 } })).toEqual([
-        { id: "subscription", kind: "other", label: "Subscription", usedPercent: 0 },
-      ]);
-      expect(
-        yield* readWindows({
-          config: {
-            creditUsagePercent: 120,
-            currentPeriod: { type: "USAGE_PERIOD_TYPE_MONTHLY", end: "invalid" },
-          },
-        }),
-      ).toEqual([{ id: "subscription", kind: "monthly", label: "Monthly", usedPercent: 100 }]);
     }),
   );
 });

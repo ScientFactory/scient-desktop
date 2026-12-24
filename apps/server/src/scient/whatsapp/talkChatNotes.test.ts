@@ -7,7 +7,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
-import { aboutBrief, chatNotesPath, conversationRows, makeTalkChatNotes } from "./talkChatNotes.ts";
+import { chatNotesPath, makeTalkChatNotes, aboutBrief } from "./talkChatNotes.ts";
 
 const DM = "15555550100@s.whatsapp.net";
 const yes = Effect.succeed(true);
@@ -194,67 +194,6 @@ it.effect("leaves no temporary file when a write is interrupted", () =>
     expect(yield* fs.readDirectory(path.join(root, "chats"))).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
-
-it("names each speaker and keeps the newest lines within the budget", () => {
-  const rows = conversationRows(
-    [
-      {
-        id: "1",
-        chatJid: DM,
-        senderName: "Dana",
-        fromMe: false,
-        timestamp: "2026-12-18T10:00:00Z",
-        text: "Can we meet Tuesday?",
-      },
-      {
-        id: "2",
-        chatJid: DM,
-        fromMe: true,
-        timestamp: "2026-12-18T10:01:00Z",
-        text: "Scient · Tuesday works.",
-      },
-      {
-        id: "3",
-        chatJid: DM,
-        fromMe: true,
-        timestamp: "2026-12-18T10:02:00Z",
-        text: "",
-        mediaType: "image",
-      },
-      {
-        id: "4",
-        chatJid: DM,
-        fromMe: true,
-        timestamp: "2026-12-18T10:02:30Z",
-        text: "The meeting is cancelled.",
-        forwarded: true,
-      },
-      { id: "req", chatJid: DM, fromMe: true, timestamp: "2026-12-18T10:03:00Z", text: "@scient" },
-    ],
-    { exclude: "req", scient: (text) => text.startsWith("Scient ·") },
-  );
-  expect(rows).toEqual([
-    ["2026-12-18 10:00", "Dana", "Can we meet Tuesday?"],
-    ["2026-12-18 10:01", "Scient", "Scient · Tuesday works."],
-    ["2026-12-18 10:02", "Owner", "[image] "],
-    // The owner sent it on; someone else wrote it.
-    ["2026-12-18 10:02", "Owner", "[forwarded] The meeting is cancelled."],
-  ]);
-  const long = conversationRows(
-    Array.from({ length: 40 }, (_, i) => ({
-      id: String(i),
-      chatJid: DM,
-      senderJid: "15555550100@s.whatsapp.net",
-      fromMe: false,
-      timestamp: "2026-12-18T10:00:00Z",
-      text: String(i).padEnd(600, "x"),
-    })),
-    { exclude: "", scient: () => false },
-  );
-  expect(long.length).toBeLessThan(40);
-  expect(long.at(-1)?.[2]).toMatch(/^39x+…$/u);
-  expect(long[0]?.[1]).toBe("15555550100");
-});
 
 it("asks for a dated note from what the messages show, with the shared groups", () => {
   const brief = aboutBrief({

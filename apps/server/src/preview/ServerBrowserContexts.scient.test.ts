@@ -1,6 +1,6 @@
 import * as NodeEvents from "node:events";
 
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import { chromium, type BrowserContext, type BrowserType } from "playwright-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 

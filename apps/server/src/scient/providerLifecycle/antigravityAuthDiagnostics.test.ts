@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as AcpErrors from "effect-acp/errors";
 
-import { ProviderInstanceId, ProviderSetupError } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 
 import {
   antigravityAcpRequestDiagnostic,

@@ -7,17 +7,27 @@ import {
   BrowserProfileId,
   BUILT_IN_BROWSER_PROFILES,
   DEFAULT_BROWSER_PROFILE_ID,
-  DEFAULT_BROWSER_RECORDING_FRAME_RATE,
-  FILL_PREVIEW_VIEWPORT,
   findBrowserProfile,
   INCOGNITO_BROWSER_PROFILE_ID,
   isBuiltInBrowserProfileId,
   resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import {
+  FILL_PREVIEW_VIEWPORT,
   type PreviewReportProfilesInput,
   type PreviewReportStatusInput,
-  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   PreviewViewportSetting as PreviewViewportSettingSchema,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PreviewClearProfileError,
+  type PreviewEvent,
+  type PreviewNavStatus,
+  type PreviewSessionSnapshot,
+  type PreviewViewportSetting,
+  type PreviewAppearancePreference,
+  PREVIEW_TITLE_MAX_LENGTH,
+  truncatePreviewTitle,
+} from "@t3tools/contracts/preview";
+import {
+  PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   type PreviewAutomationActionEvent,
   type PreviewAutomationClickInput,
   type PreviewAutomationDialogInput,
@@ -29,7 +39,6 @@ import {
   type PreviewAutomationNavigateInput,
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationOpenInput,
-  // SCIENT-FORK
   type PreviewAutomationDownload,
   type PreviewAutomationPasteInput,
   type PreviewAutomationPressInput,
@@ -43,14 +52,11 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
-  PreviewClearProfileError,
-  type PreviewEvent,
-  type PreviewNavStatus,
-  type PreviewSessionSnapshot,
-  type PreviewViewportSetting,
-  ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
-  type PreviewAppearancePreference,
+} from "@t3tools/contracts/previewAutomation";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   BrowserPdfExportError,
   BROWSER_PDF_EXPORT_MAX_BYTES,
   BrowserPdfExportSourceSignals,
@@ -58,9 +64,7 @@ import {
   type ServerBrowserDocumentNavigateInput,
   type ServerBrowserPdfExportInput,
   type BrowserPdfExportResult,
-  PREVIEW_TITLE_MAX_LENGTH,
-  truncatePreviewTitle,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserPdfExport";
 import * as Result from "effect/Result";
 import * as Base64Url from "effect/encoding/Base64Url";
 // SCIENT-FORK:START — Scient Accounts: execute account operations over server and desktop CDP sessions.
@@ -114,7 +118,7 @@ import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { constVoid } from "effect/Function";
+
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
@@ -170,6 +174,8 @@ import { type BrowserDownloadOutcome, BrowserTabNotes } from "../telemetry/Brows
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Scient Browser: an action that starts a download returns the file.
 import { ActionDownloads, DOWNLOAD_ANSWER_MARGIN_MS } from "../scient/browser/ActionDownloads.ts";
+import { DEFAULT_BROWSER_RECORDING_FRAME_RATE } from "@t3tools/contracts/preview";
+import * as Function from "effect/Function";
 // SCIENT-FORK:END
 
 const isBrowserPdfExportError = Schema.is(BrowserPdfExportError);
@@ -285,18 +291,6 @@ const DESKTOP_MISSED_WARNING =
 
 const sleepUntil = (deadline: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
-
-const awaitViewer = async (tab: ServerTab, timeoutMs: number) => {
-  const attached = (tab.viewerAttached ??= Promise.withResolvers());
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    attached.promise,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, Math.max(0, timeoutMs));
-    }),
-  ]);
-  clearTimeout(timer);
-};
 
 const EDITABLE_AT_POINT_SCRIPT = rawAsset("preview/editableAtPoint.raw.js");
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
@@ -554,6 +548,7 @@ interface Recording {
   readonly startedAt: string;
   readonly framesInFlight: Set<Promise<void>>;
   screencastParams: Promise<void>;
+  stopping: boolean;
   crashed: boolean;
 }
 
@@ -594,7 +589,7 @@ interface ServerTab {
   readonly createdAt: number;
   usedAt: number;
   readonly viewers: Set<ViewerState>;
-  viewerAttached: PromiseWithResolvers<void> | null;
+  onViewerActive: (() => void) | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
@@ -963,7 +958,7 @@ const make = Effect.gen(function* () {
       );
       dropTab(tab, false, true);
       // A context that is still closing would take the new page down with it.
-      if (tab.isolatedContext) await tab.page.context().close().catch(constVoid);
+      if (tab.isolatedContext) await tab.page.context().close().catch(Function.constVoid);
       const { sessions } = await runPromise(manager.list({ threadId: tab.threadId }));
       const snapshot = sessions.find(
         (session) => session.tabId === tab.tabId && session.runtime === "server",
@@ -978,7 +973,7 @@ const make = Effect.gen(function* () {
     });
     // Reserved before the dead page leaves, so a lookup in between waits for its replacement.
     pendingTabs.set(key, { agentId: tab.control.agentId, promise: reopening });
-    await reopening.catch(constVoid);
+    await reopening.catch(Function.constVoid);
   };
 
   // SCIENT-FORK:START — Scient Accounts: a Clear reopens the profile's tabs in its new data.
@@ -1044,7 +1039,7 @@ const make = Effect.gen(function* () {
         });
       pendingTabs.set(key, { agentId: tab.control.agentId, promise });
       // Observed here, whoever else waits for it: a refused reopen never goes unhandled (6s).
-      promise.catch(constVoid);
+      promise.catch(Function.constVoid);
       // Its session stays: the page is replaced, the tab is not closed.
       dropTab(tab, false, true);
       return promise;
@@ -1146,10 +1141,12 @@ const make = Effect.gen(function* () {
         | { response: "CancelAuth" }
         | { response: "ProvideCredentials"; username: string; password: string },
     ) =>
-      tab.cdp.send("Fetch.continueWithAuth", { requestId, authChallengeResponse }).then(constVoid);
+      tab.cdp
+        .send("Fetch.continueWithAuth", { requestId, authChallengeResponse })
+        .then(Function.constVoid);
     // Only one dialog can be answered at a time.
     if (tab.closing || tab.dialog) {
-      void respond({ response: "CancelAuth" }).catch(constVoid);
+      void respond({ response: "CancelAuth" }).catch(Function.constVoid);
       return;
     }
     tab.dialog = {
@@ -1172,14 +1169,14 @@ const make = Effect.gen(function* () {
 
   /** A sign-in prompt holds its navigation, so waiting for one ends when the prompt shows. */
   const settleOnAuth = (tab: ServerTab, start: () => Promise<unknown>): Promise<void> => {
-    let release = constVoid;
+    let release = Function.constVoid;
     const challenged = new Promise<void>((resolve) => {
       release = resolve;
       tab.authWaiters.add(resolve);
     });
     return Promise.race([
       start()
-        .then(constVoid)
+        .then(Function.constVoid)
         .finally(() => tab.authWaiters.delete(release)),
       challenged,
     ]);
@@ -1492,10 +1489,10 @@ const make = Effect.gen(function* () {
             if (!opening.promise) return;
             const settled = Promise.withResolvers<void>();
             const timeout = setTimeout(settled.resolve, PAGE_CLOSE_GRACE_MS);
-            void opening.promise.finally(settled.resolve).catch(constVoid);
+            void opening.promise.finally(settled.resolve).catch(Function.constVoid);
             return settled.promise.finally(() => clearTimeout(timeout));
           }
-          void tab.control.close().catch(constVoid);
+          void tab.control.close().catch(Function.constVoid);
           if (!tab.desktop || tab.dialog !== null) return;
           const pending = unloadingTabs.get(tab);
           if (pending) return pending;
@@ -1518,14 +1515,14 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:START
     tab.activityLifetime.abort();
     // SCIENT-FORK:END
-    tab.viewerAttached?.resolve();
+    tab.onViewerActive?.();
     clearAbortedNavigation(tab);
     // A desktop page outlives the connection unless its session closed with it.
     const end =
       (tab.desktop || reopening) && !closeSession && sessionOpen(tab) ? "reconnect" : "gone";
     for (const viewer of tab.viewers) viewer.push({ _tag: end });
-    void tab.control.close().catch(constVoid);
-    if (tab.desktop) void tab.desktop.close().catch(constVoid);
+    void tab.control.close().catch(Function.constVoid);
+    if (tab.desktop) void tab.desktop.close().catch(Function.constVoid);
     else {
       const page = tab.page;
       // `runBeforeUnload` returns before the page closes, so closing an isolated context
@@ -1534,19 +1531,23 @@ const make = Effect.gen(function* () {
         ? Promise.resolve()
         : new Promise<void>((resolve) => page.once("close", () => resolve()));
       // A renderer that never finishes unloading would outlive its tab, so force it closed.
-      const forceClose = setTimeout(() => void page.close().catch(constVoid), PAGE_CLOSE_GRACE_MS);
+      const forceClose = setTimeout(
+        () => void page.close().catch(Function.constVoid),
+        PAGE_CLOSE_GRACE_MS,
+      );
       void closed.then(() => clearTimeout(forceClose));
       void page
         // A crashed page never answers `beforeunload`, so that close would not finish.
         .close({ runBeforeUnload: tab.dialog === null && tab.crash === undefined })
         .catch(() => page.close())
-        .catch(constVoid);
-      if (tab.isolatedContext) void closed.then(() => page.context().close()).catch(constVoid);
+        .catch(Function.constVoid);
+      if (tab.isolatedContext)
+        void closed.then(() => page.context().close()).catch(Function.constVoid);
     }
     // SCIENT-FORK:START — Retire this tab's capture and its private sign-in watcher together.
     if (tab.recording) void retireRecording(tab, tab.recording);
     // SCIENT-FORK:END
-    void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(constVoid);
+    void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(Function.constVoid);
     reportLiveTabs();
     // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
     // A window that closes leaves the session open: its next page takes the key's server store.
@@ -1603,7 +1604,7 @@ const make = Effect.gen(function* () {
   }: DesktopBrowserChannel.DesktopPopup) => {
     const openerKey = tabKey(key.threadId, key.tabId);
     const opener =
-      tabs.get(openerKey) ?? (await pendingTabs.get(openerKey)?.promise?.catch(constVoid));
+      tabs.get(openerKey) ?? (await pendingTabs.get(openerKey)?.promise?.catch(Function.constVoid));
     // A window no tab knows stays the person's own window, as before.
     if (!opener || opener.closing || signInElsewhere(opener)) return;
     const bound = tabBindingOf(opener);
@@ -1648,7 +1649,7 @@ const make = Effect.gen(function* () {
         activity,
         // SCIENT-FORK:END
         close: async () => {
-          await connected.browser.close().catch(constVoid);
+          await connected.browser.close().catch(Function.constVoid);
           await runPromise(Scope.close(scope, Exit.void));
         },
       };
@@ -1676,7 +1677,7 @@ const make = Effect.gen(function* () {
         return await setUpTab(snapshot, opened, crashedUrl, epoch, firstUrl);
       } catch (cause) {
         // An unpublished tab is in no list, so nothing else would ever close it.
-        for (const close of opened.reverse()) await close().catch(constVoid);
+        for (const close of opened.reverse()) await close().catch(Function.constVoid);
         // SCIENT-FORK:START — Scient Accounts: a tab set up across a Clear is made again after it.
         if (isRolledOver(cause) && attempt < 3) {
           await rollovers.get(profileKey);
@@ -1794,7 +1795,7 @@ const make = Effect.gen(function* () {
       createdAt: Date.now(),
       usedAt: Date.now(),
       viewers: new Set(),
-      viewerAttached: null,
+      onViewerActive: null,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
@@ -1807,7 +1808,7 @@ const make = Effect.gen(function* () {
       guestHistory: false,
       activityLifetime: new AbortController(),
       temporaryViewer: null,
-      guardInput: constVoid,
+      guardInput: Function.constVoid,
       inputDeadline: undefined,
       // SCIENT-FORK:END
       agentOperating: false,
@@ -1815,7 +1816,7 @@ const make = Effect.gen(function* () {
       onFileChooser: (chooser) => {
         pendingFileChooserOffer = pendingFileChooserOffer
           .then(() => offerFileChooser(tab, chooser))
-          .catch(constVoid);
+          .catch(Function.constVoid);
       },
       isolatedContext,
       desktop: desktop === null ? null : { close: desktop.close },
@@ -1918,9 +1919,9 @@ const make = Effect.gen(function* () {
       const remeasure = () => {
         tab.desktopViewportStale = true;
         tab.desktopViewportChanges += 1;
-        if (tab.viewers.size > 0) return broadcastViewport(tab).catch(constVoid);
+        if (tab.viewers.size > 0) return broadcastViewport(tab).catch(Function.constVoid);
         // Recording frames scale the cursor by this width, so keep it current mid-recording.
-        if (tab.recording) return layoutSize(tab).catch(constVoid);
+        if (tab.recording) return layoutSize(tab).catch(Function.constVoid);
       };
       cdp.on("Page.frameResized", () => {
         const drawn = tab.desktopResize;
@@ -1988,7 +1989,7 @@ const make = Effect.gen(function* () {
       clearAbortedNavigation(tab);
       // A new navigation abandons a pending sign-in; release its paused request.
       if (tab.dialog?.type === "auth") {
-        void tab.dialog.dismiss().catch(constVoid);
+        void tab.dialog.dismiss().catch(Function.constVoid);
         tab.dialog = null;
         broadcastControl(tab);
       }
@@ -2017,7 +2018,7 @@ const make = Effect.gen(function* () {
       // SCIENT-FORK:START — Left, the guest's page is never one Back returns to, for anyone.
       if (!frame.parentId && tab.guestDocument) {
         tab.guestDocument = false;
-        void forgetGuestHistory(tab).catch(constVoid);
+        void forgetGuestHistory(tab).catch(Function.constVoid);
       }
       // SCIENT-FORK:END
       if (!frame.parentId) for (const viewer of tab.viewers) withdrawSelectMenu(viewer);
@@ -2124,13 +2125,22 @@ const make = Effect.gen(function* () {
         timestamp: new Date().toISOString(),
       });
     });
+    // Playwright reports what a page throws and never catches here, not as a console message.
+    page.on("pageerror", (error) => {
+      pushBounded(tab.consoleEntries, {
+        level: "error",
+        text: `Uncaught ${String(error)}`.slice(0, 2_000),
+        timestamp: new Date().toISOString(),
+        source: "exception",
+      });
+    });
     page.on("dialog", (dialog) => {
       // Closing is already decided, so an unsaved-changes guard must not keep the page open.
       if (tab.closing && dialog.type() === "beforeunload") {
-        void dialog.accept().catch(constVoid);
+        void dialog.accept().catch(Function.constVoid);
         return;
       }
-      if (tab.dialog?.type === "auth") void tab.dialog.dismiss().catch(constVoid);
+      if (tab.dialog?.type === "auth") void tab.dialog.dismiss().catch(Function.constVoid);
       tab.dialog = {
         dialogId: NodeCrypto.randomUUID(),
         type: dialog.type(),
@@ -2144,7 +2154,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: A sign-in from another device can never save a download or create another tab.
     page.on("download", (download) =>
       signInElsewhere(tab)
-        ? void download.cancel().catch(constVoid)
+        ? void download.cancel().catch(Function.constVoid)
         : void saveDownload(tab, download),
     );
     updateFileChooserInterception(tab);
@@ -2154,9 +2164,9 @@ const make = Effect.gen(function* () {
     if (closedPendingTabs.delete(key)) {
       if (desktop) {
         tab.closing = true;
-        await unloadDesktopPage(tab).catch(constVoid);
+        await unloadDesktopPage(tab).catch(Function.constVoid);
       }
-      await control.close().catch(constVoid);
+      await control.close().catch(Function.constVoid);
       throw new ServerBrowserTabNotFoundError({ threadId: tab.threadId, tabId: tab.tabId });
     }
     // SCIENT-FORK:START — Scient Accounts: a page made, or a popup adopted, in a profile held
@@ -2164,7 +2174,7 @@ const make = Effect.gen(function* () {
     try {
       refuseHeldContext(page.context());
     } catch (cause) {
-      await control.close().catch(constVoid);
+      await control.close().catch(Function.constVoid);
       throw cause;
     }
     // SCIENT-FORK:END
@@ -2175,7 +2185,7 @@ const make = Effect.gen(function* () {
       !isolatedContext &&
       (rolloverEpochs.get(snapshot.profileId ?? "default") ?? 0) !== epoch
     ) {
-      await control.close().catch(constVoid);
+      await control.close().catch(Function.constVoid);
       throw new RolledOver();
     }
     // SCIENT-FORK:END
@@ -2189,7 +2199,7 @@ const make = Effect.gen(function* () {
     reportLiveTabs();
     // Desktop pages and popups navigate on their own and can finish loading before these listeners attach.
     if (desktop || adopted)
-      void page.waitForLoadState("load").then(() => reportLoaded(tab), constVoid);
+      void page.waitForLoadState("load").then(() => reportLoaded(tab), Function.constVoid);
     // Existing desktop and popup PDFs can start loading before interception attaches.
     // SCIENT-FORK:START — Scient Browser: the server loads an agent's first page itself.
     const firstNavigation =
@@ -2216,7 +2226,7 @@ const make = Effect.gen(function* () {
       );
 
       if (tab.control.agentId !== null) tab.control.track(tab.initialNavigation);
-      else void tab.initialNavigation.catch(constVoid);
+      else void tab.initialNavigation.catch(Function.constVoid);
     }
     return tab;
   };
@@ -2344,7 +2354,7 @@ const make = Effect.gen(function* () {
       ended = "saved";
       // SCIENT-FORK:END
       for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
-        await NodeFSP.rm(evicted.path, { force: true }).catch(constVoid);
+        await NodeFSP.rm(evicted.path, { force: true }).catch(Function.constVoid);
       }
       offered = { id, fileName: saved.fileName };
       const shownInTab =
@@ -2358,7 +2368,7 @@ const make = Effect.gen(function* () {
         sizeBytes: saved.sizeBytes,
       });
     } catch (cause) {
-      await NodeFSP.rm(path, { force: true }).catch(constVoid);
+      await NodeFSP.rm(path, { force: true }).catch(Function.constVoid);
       runFork(Effect.logWarning("server preview download failed", { cause }));
     } finally {
       // SCIENT-FORK:START — Scient analytics: how the download ended.
@@ -2377,7 +2387,7 @@ const make = Effect.gen(function* () {
         settleAbortedNavigation(tab, navigation, download.url(), offered);
       }
       // saveAs copies the artifact; cached profile contexts otherwise retain the original.
-      await download.delete().catch(constVoid);
+      await download.delete().catch(Function.constVoid);
     }
   };
 
@@ -2528,7 +2538,7 @@ const make = Effect.gen(function* () {
       .catch(() => null);
     if (!cdp) return;
     if (tab.frameSessions.has(frame) || frame.isDetached()) {
-      await cdp.detach().catch(constVoid);
+      await cdp.detach().catch(Function.constVoid);
       return;
     }
     tab.frameSessions.set(frame, cdp);
@@ -2538,7 +2548,7 @@ const make = Effect.gen(function* () {
 
       if (!frame.isDetached()) void recordFrameCopies(tab, frame);
     });
-    await recordCopies(cdp).catch(constVoid);
+    await recordCopies(cdp).catch(Function.constVoid);
   };
 
   const takeSessionCopies = async (cdp: CDPSession, since: number, until: number) => {
@@ -2576,7 +2586,7 @@ const make = Effect.gen(function* () {
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
     if (opener.closing || signInElsewhere(opener)) {
-      await popup.close().catch(constVoid);
+      await popup.close().catch(Function.constVoid);
       return;
     }
     const url = popup.url();
@@ -2613,7 +2623,7 @@ const make = Effect.gen(function* () {
         if (opener.control.agentId === null) controller?.push({ _tag: "popup", tabId: tab.tabId });
       },
       async () => {
-        await popup.close().catch(constVoid);
+        await popup.close().catch(Function.constVoid);
       },
     );
   };
@@ -2682,9 +2692,10 @@ const make = Effect.gen(function* () {
       });
   };
 
-  // The desktop draws its tabs in its own webview, so they never get a streamed viewer.
-  const isVisible = (tab: ServerTab) =>
-    tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab));
+  const hasActiveViewer = (tab: ServerTab) => tab.viewers.values().some((viewer) => !viewer.paused);
+
+  const isVisible = (tab: ServerTab, explicitReveal = false) =>
+    hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
 
   const reclaimingTabs = new Set<ServerTab>();
   const idleAgentTabs = () => {
@@ -2695,6 +2706,8 @@ const make = Effect.gen(function* () {
         // SCIENT-FORK: A tab a person used is not an idle slot until they leave it as long.
         (!tab.human.usedByPerson || tab.human.quietFor >= AGENT_TAB_IDLE_MS) &&
         !reclaimingTabs.has(tab) &&
+        // A paused viewer still holds the tab open.
+        tab.viewers.size === 0 &&
         !isVisible(tab) &&
         tab.usedAt < cutoff,
     );
@@ -2836,6 +2849,7 @@ const make = Effect.gen(function* () {
     agent: boolean,
   ): Promise<A> => {
     tab.working += 1;
+    if (agent) tab.usedAt = Date.now();
     syncPainting(tab);
     try {
       // `run` then checks that the request has time left and the tab still the same owner.
@@ -3083,14 +3097,15 @@ const make = Effect.gen(function* () {
   const statusWithTitle = (
     tab: ServerTab | undefined,
     agentSessionId?: string,
+    explicitReveal = false,
   ): Promise<PreviewAutomationStatus> =>
     tab === undefined
-      ? readStatusWithTitle(tab, agentSessionId)
+      ? readStatusWithTitle(tab, agentSessionId, explicitReveal)
       : statusOffPrivateHistory(
           [...tabs.values()]
             .filter((candidate) => candidate.threadId === tab.threadId)
             .map(withGuestPage),
-          () => readStatusWithTitle(tab, agentSessionId),
+          () => readStatusWithTitle(tab, agentSessionId, explicitReveal),
         );
   // A page another device typed into can echo it in its title or a dialog: as private, until left.
   const withGuestPage = (tab: ServerTab) => ({
@@ -3107,6 +3122,7 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK:END
     tab: ServerTab | undefined,
     agentSessionId?: string,
+    explicitReveal = false,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -3133,7 +3149,9 @@ const make = Effect.gen(function* () {
             () => "",
           ).then((title) => title || null),
     ]);
-    const visible = isVisible(tab);
+    tab.control.assertOpen();
+    // Viewers and desktop reports can change during the title and viewport reads.
+    const visible = isVisible(tab, explicitReveal);
     return {
       available: true,
       visible,
@@ -3165,14 +3183,14 @@ const make = Effect.gen(function* () {
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
-        .filter((candidate) => candidate.threadId === tab.threadId)
+        .filter((candidate) => candidate.threadId === tab.threadId && candidate.control.isOpen)
         .map((candidate) => ({
           tabId: candidate.tabId,
           url: statusUrlOf(candidate),
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
           ownedByCaller: candidate.control.agentId === agentSessionId,
-          visible: isVisible(candidate),
+          visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
       ...profileStatus(),
@@ -3209,7 +3227,7 @@ const make = Effect.gen(function* () {
     timeout: number,
     startedAt = performance.now(),
     // SCIENT-FORK:START
-    assertCurrent: () => void = constVoid,
+    assertCurrent: () => void = Function.constVoid,
     // SCIENT-FORK:END
   ) => {
     tab.pendingInitialRequestUrl = null;
@@ -3285,7 +3303,7 @@ const make = Effect.gen(function* () {
       if (tab.closing) throw new Error("The preview tab closed.");
       return operation();
     });
-    tab.captureLock = run.then(constVoid, constVoid);
+    tab.captureLock = run.then(Function.constVoid, Function.constVoid);
     return run;
   };
 
@@ -3330,7 +3348,7 @@ const make = Effect.gen(function* () {
         encoderCrashed = true;
         if (!recording) return;
         recording.crashed = true;
-        void recording.session.send("Page.stopScreencast").catch(constVoid);
+        void recording.session.send("Page.stopScreencast").catch(Function.constVoid);
       });
       try {
         // SCIENT-FORK:START
@@ -3385,14 +3403,15 @@ const make = Effect.gen(function* () {
               .catch(() => !encoderCrashed);
             if (!accepted) {
               pendingFrame = null;
-              await opened.send("Page.stopScreencast").catch(constVoid);
+              await opened.send("Page.stopScreencast").catch(Function.constVoid);
             }
           }
         };
         opened.on("Page.screencastFrame", (frame) => {
           void opened
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
-            .catch(constVoid);
+            .catch(Function.constVoid);
+          if (recording?.stopping) return;
           const delivering = framesInFlight.size > 0;
           pendingFrame = {
             data: frame.data,
@@ -3419,6 +3438,7 @@ const make = Effect.gen(function* () {
           startedAt: new Date().toISOString(),
           framesInFlight,
           screencastParams: Promise.resolve(),
+          stopping: false,
           crashed: false,
         };
         recording = current;
@@ -3432,8 +3452,8 @@ const make = Effect.gen(function* () {
       } catch (cause) {
         // SCIENT-FORK
         view?.close();
-        await encoder.close().catch(constVoid);
-        await session?.detach().catch(constVoid);
+        await encoder.close().catch(Function.constVoid);
+        await session?.detach().catch(Function.constVoid);
         throw encoderCrashed ? recorderCrashed("while the recording started") : cause;
       }
     }).finally(() => {
@@ -3447,14 +3467,18 @@ const make = Effect.gen(function* () {
   // after the snapshot stops waiting for that session.
   const setRecordingScreencast = (tab: ServerTab, recording: Recording, paused: boolean) => {
     recording.screencastParams = recording.screencastParams.then(async () => {
-      if (tab.recording !== recording || recording.crashed || (!paused && tab.capturing > 0))
+      if (
+        tab.recording !== recording ||
+        recording.crashed ||
+        (!paused && (tab.capturing > 0 || recording.stopping))
+      )
         return;
       await recording.session
         .send(
           paused ? "Page.stopScreencast" : "Page.startScreencast",
           paused ? undefined : RECORDING_SCREENCAST,
         )
-        .catch(constVoid);
+        .catch(Function.constVoid);
     });
     return recording.screencastParams;
   };
@@ -3506,20 +3530,25 @@ const make = Effect.gen(function* () {
       const crashedBeforeStop = recording.crashed;
       try {
         if (crashedBeforeStop) throw recorderCrashed("during the recording");
-        if (!(await settleScreencasts([setRecordingScreencast(tab, recording, true)]))) {
-          throw new ServerBrowserPage.ServerBrowserOperationError({
-            tag: "PreviewAutomationExecutionError",
-            message: "The recording's screencast stop timed out; the recording was discarded.",
-          });
+        recording.stopping = true;
+        const screencastStopped = await settleScreencasts([
+          setRecordingScreencast(tab, recording, true),
+        ]);
+        if (!screencastStopped) {
+          runFork(
+            Effect.logWarning("preview recording screencast stop timed out", { tabId: tab.tabId }),
+          );
         }
         // SCIENT-FORK:START — A replaced store still stops capturing but exports nothing.
         const bound = tabBindingOf(tab);
         if (bound && !tab.desktop) await contexts.checkBinding(bound.binding);
         recording.view.signal.throwIfAborted();
         // SCIENT-FORK:END
-        await Promise.all(recording.framesInFlight);
+        await (screencastStopped
+          ? Promise.all(recording.framesInFlight)
+          : settleScreencasts([...recording.framesInFlight]));
         // A screencast can miss the last paint when the page goes idle.
-        if (!tab.closing && !tab.dialog) {
+        if (screencastStopped && !tab.closing && !tab.dialog) {
           const finalFrame = await captureRecordingFrame(tab, () =>
             ServerBrowserPage.captureFinalRecordingFrame(tab.cdp, RECORDING_SCREENCAST.quality),
           );
@@ -3530,12 +3559,13 @@ const make = Effect.gen(function* () {
                   (globalThis as unknown as EncoderWindow).__t3Recorder.frame(data, width),
                 finalFrame,
               )
-              .catch(constVoid);
+              .catch(Function.constVoid);
           }
         }
-        const { mimeType, count, bytes } = await recording.encoder.evaluate(() =>
-          (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
-        );
+        const { mimeType, count, bytes } = (await stopRecordingEncoder(
+          recording,
+          screencastStopped,
+        )) ?? { mimeType: null, count: 0, bytes: 0 };
         // SCIENT-FORK:START — Protection may have begun while the encoder finished.
         recording.view.signal.throwIfAborted();
         // SCIENT-FORK:END
@@ -3549,7 +3579,9 @@ const make = Effect.gen(function* () {
         if (!mimeType || bytes === 0) {
           throw new ServerBrowserPage.ServerBrowserOperationError({
             tag: "PreviewAutomationExecutionError",
-            message: "The recording captured no frames.",
+            message: screencastStopped
+              ? "The recording captured no frames."
+              : "The recording's screencast stop timed out; the recording was discarded.",
             // SCIENT-FORK: a fixed reason analytics keep.
             detail: { failureClass: "recording_no_frames" },
           });
@@ -3575,7 +3607,7 @@ const make = Effect.gen(function* () {
             }
             await NodeFSP.rename(stagedPath, path);
           } finally {
-            await NodeFSP.rm(stagedPath, { force: true }).catch(constVoid);
+            await NodeFSP.rm(stagedPath, { force: true }).catch(Function.constVoid);
           }
         } else {
           const chunks: Array<Buffer> = [];
@@ -3611,6 +3643,26 @@ const make = Effect.gen(function* () {
       }
     });
 
+  const stopRecordingEncoder = async (recording: Recording, screencastStopped: boolean) => {
+    const stopping = recording.encoder.evaluate(() =>
+      (globalThis as unknown as EncoderWindow).__t3Recorder.stop(),
+    );
+    if (screencastStopped) return stopping;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const result = await Promise.race([
+      stopping.catch((cause) => (!timedOut && recording.crashed ? Promise.reject(cause) : null)),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, RECORDING_DOWNLOAD_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    return result;
+  };
+
   // Retire before cleanup so a late queued restart cannot revive this
   // recording. Cleanup acknowledgements must not keep the capture lock.
   const retireRecording = async (tab: ServerTab, recording: Recording) => {
@@ -3621,8 +3673,8 @@ const make = Effect.gen(function* () {
     // SCIENT-FORK: Closing the view calls back here, so the recording is already gone.
     recording.view.close();
     await settleScreencasts([
-      recording.session.detach().catch(constVoid),
-      recording.encoder.close().catch(constVoid),
+      recording.session.detach().catch(Function.constVoid),
+      recording.encoder.close().catch(Function.constVoid),
     ]);
   };
 
@@ -3631,9 +3683,11 @@ const make = Effect.gen(function* () {
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
     async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
-      const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
-
-      if (!hasActiveViewer && !encoder && !tab.desktop) return;
+      const hasViewer = hasActiveViewer(tab);
+      if (!hasViewer && !encoder && !tab.desktop) return;
+      // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
+      const watched =
+        hasViewer || encoder || desktopChannel.isShown(tab) || desktopChannel.isRecording(tab);
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
         for (const viewer of tab.viewers) {
@@ -3652,17 +3706,20 @@ const make = Effect.gen(function* () {
               (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(px, py, click),
             [x, y, next === "click"] as const,
           )
-          .catch(constVoid);
+          .catch(Function.constVoid);
       };
       // A recording dispatches only once its cursor glide lands, so the video and the page agree.
       // The glide starts when the encoder page runs the call, so the wait starts after it has.
       // A closing or stalled encoder never answers, so that wait is capped at one glide.
       const glideMs = encoder ? ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS : AGENT_CURSOR_MOVE_MS;
-      await Promise.race([show("move"), sleepUntil(Date.now() + glideMs)]);
-      await sleepUntil(Date.now() + glideMs);
+      const moved = show("move");
+      if (watched) {
+        await Promise.race([moved, sleepUntil(Date.now() + glideMs)]);
+        await sleepUntil(Date.now() + glideMs);
+      }
       if (phase !== "click") return;
       void show("click");
-      await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
+      if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
     };
 
   const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
@@ -3715,7 +3772,7 @@ const make = Effect.gen(function* () {
       request.tabId === undefined
         ? latestThreadTab(request.threadId, request.agentSessionId)
         : await runPromise(
-            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(constVoid)),
+            findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(Function.constVoid)),
           );
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
@@ -3794,13 +3851,13 @@ const make = Effect.gen(function* () {
     // Closing reads nothing, so a person who has left needs no fresh look; one still at it wins.
     agentAskedToClose(request);
   const writeGuard = (tab: ServerTab, request: PreviewAutomationRequest) => {
-    if (onlyReads(request)) return constVoid;
+    if (onlyReads(request)) return Function.constVoid;
     const own = needsNoLook(tab, request);
     // In the person's own tab Scient acts on what they just did, a click or a password: no pause.
     const theirs = tab.control.agentId === null && personRun(request.agentSessionId);
     if (own && !theirs) tab.human.settle();
     const check = theirs
-      ? constVoid
+      ? Function.constVoid
       : tab.human.assertWritable(own || request.scientSignIn, request.input);
     const assertCurrent = () => {
       check();
@@ -4001,7 +4058,7 @@ const make = Effect.gen(function* () {
                   if (url && tab.dialog?.type !== "auth") {
                     await settleOnAuth(tab, () =>
                       tab.page.waitForLoadState("load", { timeout: navigationTimeout }),
-                    ).catch(constVoid);
+                    ).catch(Function.constVoid);
                   }
                   assertNavigationSucceeded(tab);
                 })
@@ -4027,7 +4084,6 @@ const make = Effect.gen(function* () {
                 });
             }
             const reveal = open.open ?? open.show;
-            let shown: Promise<void> | undefined;
             // SCIENT-FORK:START — explicit hidden opens also publish a fresh presentation intent.
             assertCurrent();
             await runPromise(
@@ -4039,21 +4095,30 @@ const make = Effect.gen(function* () {
               }),
             );
             // SCIENT-FORK:END
-            // Only an explicit show is sure to reach a client; desktop tabs are visible without a viewer.
-            const remainingMs = deadlineMs - performance.now();
-            if (reveal === true && tab.viewers.size === 0 && tab.desktop === null)
-              shown = awaitViewer(tab, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs));
-            // A desktop panel reports the revealed tab shown a few hops after the reveal.
-            else if (reveal === true && !isVisible(tab))
-              shown = runPromise(
-                desktopChannel.awaitShown(
-                  tab,
-                  Math.max(0, Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs)),
-                ),
-              ).then(constVoid);
-            await shown;
+            if (reveal === true && !isVisible(tab, true)) {
+              const remainingMs = Math.max(0, deadlineMs - performance.now());
+              const { promise, resolve } = Promise.withResolvers<void>();
+              tab.onViewerActive = resolve;
+              const viewer = Effect.promise(() => promise);
+              if (tab.desktop === null) {
+                await runPromise(
+                  Effect.timeoutOption(viewer, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs)),
+                );
+              } else {
+                await runPromise(
+                  Effect.raceFirst(
+                    viewer,
+                    desktopChannel.awaitShown(
+                      tab,
+                      Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs),
+                    ),
+                  ),
+                );
+              }
+              tab.onViewerActive = null;
+            }
             // SCIENT-FORK:START — Scient Browser: an open that downloads returns the file.
-            const status = await statusWithTitle(tab, request.agentSessionId);
+            const status = await statusWithTitle(tab, request.agentSessionId, reveal === true);
             return download === undefined ? status : { ...status, download };
             // SCIENT-FORK:END
           },
@@ -4160,7 +4225,7 @@ const make = Effect.gen(function* () {
           tab.control.controller === temporary.id &&
           tab.human.ready
         )
-          void temporary.returnControl().catch(constVoid);
+          void temporary.returnControl().catch(Function.constVoid);
       });
     const assertCurrent = writeGuard(tab, request);
     const resume = request.operation === "snapshot" && asRecord(input)?.resumeAfterGesture === true;
@@ -4278,7 +4343,7 @@ const make = Effect.gen(function* () {
         } finally {
           tab.agentOperating = false;
           // SCIENT-FORK:START
-          tab.guardInput = constVoid;
+          tab.guardInput = Function.constVoid;
           tab.inputDeadline = undefined;
           // SCIENT-FORK:END
           updateFileChooserInterception(tab);
@@ -4335,7 +4400,7 @@ const make = Effect.gen(function* () {
     request: PreviewAutomationRequest,
     deadlineMs: number,
     // SCIENT-FORK:START
-    assertCurrent: () => void = constVoid,
+    assertCurrent: () => void = Function.constVoid,
     // SCIENT-FORK:END
   ) => {
     // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
@@ -4386,7 +4451,11 @@ const make = Effect.gen(function* () {
           ),
         );
         // SCIENT-FORK:START — Scient Browser: a navigation that downloads returns the file.
-        const status = await statusWithTitle(tab, request.agentSessionId);
+        const status = await statusWithTitle(
+          tab,
+          request.agentSessionId,
+          PreviewAutomationBroker.explicitReveal in navigateInput,
+        );
         return download === undefined ? status : { ...status, download };
         // SCIENT-FORK:END
       }
@@ -4427,7 +4496,7 @@ const make = Effect.gen(function* () {
             while (waiting && !tab.closing) {
               await tab.cdp.send("Page.captureScreenshot", DESKTOP_PAINT_CAPTURE);
             }
-          })().catch(constVoid);
+          })().catch(Function.constVoid);
           try {
             undrawn =
               (await within(
@@ -4668,7 +4737,7 @@ const make = Effect.gen(function* () {
       if (event.type === "opened" && event.snapshot.runtime === "server") {
         const key = tabKey(event.snapshot.threadId, event.snapshot.tabId);
         if (event.snapshot.automationOwner === undefined || pendingTabs.has(key) || tabs.has(key))
-          await ensureTab(event.snapshot).catch(constVoid);
+          await ensureTab(event.snapshot).catch(Function.constVoid);
         return;
       }
       const key = tabKey(event.threadId, event.tabId);
@@ -4711,7 +4780,9 @@ const make = Effect.gen(function* () {
 
   const releaseViewerInput = async (viewer: ViewerState, session: CDPSession) => {
     for (const { key, code } of viewer.pressedKeys.values()) {
-      await session.send("Input.dispatchKeyEvent", { type: "keyUp", key, code }).catch(constVoid);
+      await session
+        .send("Input.dispatchKeyEvent", { type: "keyUp", key, code })
+        .catch(Function.constVoid);
     }
     viewer.pressedKeys.clear();
     for (const [button, point] of viewer.pressedButtons) {
@@ -4723,7 +4794,7 @@ const make = Effect.gen(function* () {
           buttons: 0,
           clickCount: 1,
         })
-        .catch(constVoid);
+        .catch(Function.constVoid);
     }
     viewer.pressedButtons.clear();
     const press = viewer.selectPress;
@@ -4734,7 +4805,7 @@ const make = Effect.gen(function* () {
 
   const releaseSelectHandle = (viewer: ViewerState, session: CDPSession, objectId: string) => {
     if (objectId === viewer.selectPress || objectId === viewer.selectMenu?.objectId) return;
-    void session.send("Runtime.releaseObject", { objectId }).catch(constVoid);
+    void session.send("Runtime.releaseObject", { objectId }).catch(Function.constVoid);
   };
 
   const withdrawSelectMenu = (viewer: ViewerState) => {
@@ -4838,7 +4909,7 @@ const make = Effect.gen(function* () {
                 objectId: guarded,
                 functionDeclaration: "function () { this.stop(); }",
               })
-              .catch(constVoid);
+              .catch(Function.constVoid);
           }
         }
         if (button !== "none") {
@@ -5021,7 +5092,7 @@ const make = Effect.gen(function* () {
             arguments: [{ value: message.index }],
             userGesture: true,
           })
-          .catch(constVoid);
+          .catch(Function.constVoid);
         releaseSelectHandle(viewer, session, offer.objectId);
         return;
       }
@@ -5057,16 +5128,16 @@ const make = Effect.gen(function* () {
         Effect.promise(() =>
           session
             .send("Page.stopScreencast")
-            .catch(constVoid)
+            .catch(Function.constVoid)
             .then(() => session.detach())
-            .catch(constVoid),
+            .catch(Function.constVoid),
         ),
     );
     // SCIENT-FORK:START — The desktop relay never holds this person's own input for them.
     if (tab.desktop) {
       // Playwright types only Chromium's own methods; the desktop relay answers this one itself.
       const relayed = session as unknown as { send: (method: string) => Promise<unknown> };
-      yield* Effect.promise(() => relayed.send(PERSON_SESSION_METHOD).catch(constVoid));
+      yield* Effect.promise(() => relayed.send(PERSON_SESSION_METHOD).catch(Function.constVoid));
     }
     // SCIENT-FORK:END
     const quality = Math.min(100, Math.max(1, Math.round(input.quality)));
@@ -5097,7 +5168,7 @@ const make = Effect.gen(function* () {
       screencastScale = scale;
       screencastParams = screencastParams.then(async () => {
         if (tab.capturing > 0 || streamPaused || viewerClosed) return;
-        await session.send("Page.stopScreencast").catch(constVoid);
+        await session.send("Page.stopScreencast").catch(Function.constVoid);
         if (tab.capturing > 0 || streamPaused || viewerClosed) return;
         await session
           .send("Page.startScreencast", {
@@ -5106,7 +5177,7 @@ const make = Effect.gen(function* () {
             maxWidth: Math.max(1, Math.round(maxWidth * screencastScale)),
             maxHeight: Math.max(1, Math.round(maxHeight * screencastScale)),
           })
-          .catch(constVoid);
+          .catch(Function.constVoid);
       });
       return screencastParams;
     };
@@ -5253,7 +5324,7 @@ const make = Effect.gen(function* () {
       },
       pause: () => {
         screencastParams = screencastParams.then(() =>
-          session.send("Page.stopScreencast").then(constVoid, constVoid),
+          session.send("Page.stopScreencast").then(Function.constVoid, Function.constVoid),
         );
         return screencastParams;
       },
@@ -5266,12 +5337,12 @@ const make = Effect.gen(function* () {
       Effect.sync(() => {
         tab.viewers.add(viewer);
         syncPainting(tab);
-        tab.viewerAttached?.resolve();
-        tab.viewerAttached = null;
+        if (!viewer.paused) tab.onViewerActive?.();
         reportLiveTabs();
       }),
       () =>
         Effect.promise(async () => {
+          tab.viewers.delete(viewer);
           // SCIENT-FORK:START — A disconnected stream has left the page.
           if (tab.temporaryViewer === viewer) tab.temporaryViewer = null;
           if (tab.control.controller === viewer.id) tab.human.leave();
@@ -5280,7 +5351,6 @@ const make = Effect.gen(function* () {
             await releaseViewerInput(viewer, session);
             viewer.requestedSize = null;
           });
-          tab.viewers.delete(viewer);
           syncPainting(tab);
           if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
           broadcastControl(tab);
@@ -5308,7 +5378,7 @@ const make = Effect.gen(function* () {
       if (viewerClosed || streamPaused) {
         void session
           .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
-          .catch(constVoid);
+          .catch(Function.constVoid);
         return;
       }
       const hadInFlight = framesInFlight > 0;
@@ -5319,7 +5389,7 @@ const make = Effect.gen(function* () {
           framesInFlight -= 1;
           return session
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
-            .catch(constVoid);
+            .catch(Function.constVoid);
         }),
       );
       liveFrameGeneration += 1;
@@ -5350,7 +5420,7 @@ const make = Effect.gen(function* () {
       if (pushFrame(data, ack) === "dropped") mayHaveDropped = true;
       scheduleSettle();
     });
-    void broadcastViewport(tab).catch(constVoid);
+    void broadcastViewport(tab).catch(Function.constVoid);
     if (!streamPaused) {
       const generationBeforeStart = liveFrameGeneration;
       yield* Effect.promise(() => startScreencast(1));
@@ -5367,6 +5437,7 @@ const make = Effect.gen(function* () {
           streamPaused = paused;
           viewer.paused = paused;
           syncPainting(tab);
+          if (!paused) tab.onViewerActive?.();
           streamGeneration += 1;
           const currentStreamGeneration = streamGeneration;
           if (paused) {
@@ -5384,7 +5455,7 @@ const make = Effect.gen(function* () {
               tab.control.controller === viewer.id
                 ? tab.control
                     .human(viewer.id, () => releaseViewerInput(viewer, session))
-                    .catch(constVoid)
+                    .catch(Function.constVoid)
                 : Promise.resolve();
             // SCIENT-FORK:START — Hiding a page leaves it, once everything sent before has landed.
             // Only a tab with no agent stays the person's.
@@ -5399,7 +5470,7 @@ const make = Effect.gen(function* () {
                 streamPaused &&
                 streamGeneration === currentStreamGeneration
               )
-                await viewer.returnControl().catch(constVoid);
+                await viewer.returnControl().catch(Function.constVoid);
             }
             // SCIENT-FORK:END
             await Promise.all([stopping, releasing]);
@@ -5643,7 +5714,7 @@ const make = Effect.gen(function* () {
         const snapshot = sessions.find(
           (session) => session.tabId === key.tabId && session.runtime === "server",
         );
-        if (snapshot) yield* Effect.promise(() => ensureTab(snapshot).catch(constVoid));
+        if (snapshot) yield* Effect.promise(() => ensureTab(snapshot).catch(Function.constVoid));
       }).pipe(Effect.ignore),
     ),
     Effect.forkScoped,
@@ -5859,7 +5930,7 @@ const make = Effect.gen(function* () {
               );
             } finally {
               if (!tab.page.isClosed())
-                await tab.page.emulateMedia({ media: null }).catch(constVoid);
+                await tab.page.emulateMedia({ media: null }).catch(Function.constVoid);
             }
           }),
         ),
@@ -5955,7 +6026,7 @@ const make = Effect.gen(function* () {
       const proxy = yield* publicProxy;
       const context = yield* Effect.acquireRelease(
         attempt(() => launch(proxy.port)),
-        (ctx) => Effect.promise(() => ctx.close().catch(constVoid)),
+        (ctx) => Effect.promise(() => ctx.close().catch(Function.constVoid)),
       );
       isolatedSignIns.set(threadId, context);
       yield* attempt(() =>

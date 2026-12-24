@@ -2,14 +2,14 @@ import type { PdfMaterial } from "@scientfactory/document-artifacts";
 import {
   isScientRegionAnchor,
   liveScientAnnotations,
-  type EnvironmentId,
   type ScientAnnotationAlternative,
   type ScientAnnotationCommand,
   type ScientAnnotationMutationResult,
   type ScientPdfAnnotation,
   type ScientPdfAnnotationAnchor,
   type ScientUnplacedAnnotation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { getMessages, msg } from "gt-react";
 

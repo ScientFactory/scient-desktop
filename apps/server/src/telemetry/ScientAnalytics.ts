@@ -10,6 +10,7 @@ import {
   type AnalyticsRuntime,
   type RecordedAnalyticsEvent,
 } from "@scientfactory/analytics";
+import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
 import * as NodePath from "node:path";
@@ -20,11 +21,13 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
+import { withoutFullTier } from "./eventProjection.ts";
 
 const AnalyticsEnvConfig = Config.all({
   enabled: Config.Boolean("SCIENT_ANALYTICS_ENABLED").pipe(Config.withDefault(false)),
@@ -120,10 +123,26 @@ function packagedAnalyticsWorkerUrl(): URL {
     : new URL("../../dist/analytics-worker.mjs", moduleUrl);
 }
 
+/**
+ * T3's Off/Minimal/Full tiers do not apply to Scient: analytics runs as "minimal" or not at all,
+ * so nothing T3 reserves for Full is collected, and no client can change it.
+ */
+const fixedTier = (tier: "off" | "minimal") => {
+  const status: ServerTelemetryStatus = { effectiveTier: tier, configuredTier: tier };
+  return {
+    status: Effect.succeed(status),
+    statusChanges: Stream.empty,
+    setTier: () => Effect.succeed(status),
+    recordError: () => Effect.succeed(false),
+  };
+};
+
 /** No-op analytics for tests and callers that intentionally disable analytics. */
 export const disabledAnalyticsService: AnalyticsService["Service"] = {
+  ...fixedTier("off"),
   record: () => Effect.succeed(false),
   recordOwners: () => Effect.void,
+  watchOwners: () => Effect.void,
   flush: Effect.void,
 };
 
@@ -196,18 +215,20 @@ export const make = Effect.gen(function* () {
       NodeProcess.arch === "arm64" || NodeProcess.arch === "x64" ? NodeProcess.arch : "other",
   });
 
-  const record: AnalyticsService["Service"]["record"] = (event, properties) =>
+  const record: AnalyticsService["Service"]["record"] = (event, properties) => {
+    const sent = withoutFullTier(event, properties);
     // Agent feedback reports carry agent-written text; Scient holds them (ScientAgentFeedbackGate).
-    event === "agent.feedback"
+    return sent === undefined || event === "agent.feedback"
       ? Effect.succeed(false)
       : Effect.try({
-          try: () => runtime.record(event, properties),
+          try: () => runtime.record(event, sent),
           catch: () => "analytics-record-failed" as const,
         }).pipe(
           Effect.catch(() =>
             Effect.logWarning("Scient analytics event could not be queued").pipe(Effect.as(false)),
           ),
         );
+  };
 
   const recordedOwners = new Set<string>();
   const recordOwners: AnalyticsService["Service"]["recordOwners"] = (owners, observedBy) =>
@@ -239,7 +260,13 @@ export const make = Effect.gen(function* () {
   };
 
   return {
-    analytics: AnalyticsService.of({ record, recordOwners, flush }),
+    analytics: AnalyticsService.of({
+      ...fixedTier("minimal"),
+      record,
+      recordOwners,
+      watchOwners: recordOwners,
+      flush,
+    }),
     available: true,
     recorded,
   } satisfies ScientAnalytics;

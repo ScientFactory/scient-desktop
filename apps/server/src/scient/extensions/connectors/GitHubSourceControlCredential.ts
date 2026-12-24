@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { SourceControlCredentials } from "@t3tools/source-control-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

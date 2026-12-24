@@ -4,11 +4,11 @@ import {
   fakeTimers as _fixtureFakeTimers,
   act,
 } from "../../../test/render";
-import {
-  EnvironmentId,
-  type ScientLatexManagedInstallState,
-  type ScientLatexToolchainReport,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientLatexManagedInstallState,
+  ScientLatexToolchainReport,
+} from "@t3tools/contracts/scientLatex";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

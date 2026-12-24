@@ -5,7 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
-import { SCIENT_PDF_EDIT_MAX_BYTES, ScientPdfEditError } from "@t3tools/contracts";
+import { SCIENT_PDF_EDIT_MAX_BYTES, ScientPdfEditError } from "@t3tools/contracts/scientPdfEdits";
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
 import { KnownWorkspaces } from "../../workspace/KnownWorkspaces.ts";
 import { GeneratedDocumentStore } from "../documentArtifacts/GeneratedDocumentStore.ts";

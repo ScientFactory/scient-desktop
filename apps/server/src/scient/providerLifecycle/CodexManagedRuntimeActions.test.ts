@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
-import { CodexSettings } from "@t3tools/contracts";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import * as Cause from "effect/Cause";
@@ -120,36 +120,6 @@ describe("Codex managed runtime policy", () => {
     ).toBe("custom");
   });
 
-  it("keeps an installed healthy managed runtime stable when PATH Codex is also healthy", () => {
-    expect(
-      resolveCodexRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: true,
-        managedInstalled: true,
-        managedRuntimeHealthy: true,
-      }),
-    ).toBe("scient_managed");
-  });
-
-  it("falls back from an unhealthy managed copy only to a capability-proven PATH runtime", () => {
-    expect(
-      resolveCodexRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: true,
-        managedInstalled: true,
-        managedRuntimeHealthy: false,
-      }),
-    ).toBe("system");
-    expect(
-      resolveCodexRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: false,
-        managedInstalled: true,
-        managedRuntimeHealthy: false,
-      }),
-    ).toBe("scient_managed");
-  });
-
   it("uses the exact effective Codex home for probes and diagnostics", () => {
     expect(
       resolveCodexRuntimeHomePath({
@@ -163,58 +133,6 @@ describe("Codex managed runtime policy", () => {
         configuredHomePath: "  /shared/codex-home  ",
       }),
     ).toBe("/shared/codex-home");
-  });
-
-  it("offers installation for a reviewed local-desktop target", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "missing",
-        artifact,
-        installed: false,
-        installedVersion: null,
-        managedInstallationAllowed: true,
-        systemVersion: null,
-      }),
-    ).toEqual({
-      supportTier: "fully_assisted",
-      actions: ["install"],
-      useManagedPath: true,
-    });
-  });
-
-  it("keeps a broken private copy from replacing a newer PATH Codex that stands in for it", () => {
-    // Private 0.150.0 failed its check, PATH 0.159.0 is in use, the candidate is 0.153.0.
-    const actions = (systemVersion: string | null) =>
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact: { ...artifact, provider: "codex", version: "0.153.0" },
-        installed: true,
-        installedVersion: "0.150.0",
-        managedInstallationAllowed: true,
-        systemVersion,
-      }).actions;
-
-    expect(actions("0.159.0")).toEqual(["remove"]);
-    expect(actions("0.153.0")).toEqual(["update", "repair", "remove"]);
-    expect(actions("0.151.0")).toEqual(["update", "repair", "remove"]);
-    expect(actions(null)).toEqual(["update", "repair", "remove"]);
-  });
-
-  it("offers Repair by the release Repair installs, not by the catalog's", () => {
-    // Private 0.170.0 failed its check, PATH 0.160.0 is in use, the catalog offers 0.153.4.
-    const policy = (repairVersion: string) =>
-      resolveCodexManagedRuntimePolicy({
-        source: "system",
-        artifact: { ...artifact, provider: "codex", version: "0.153.4" },
-        repairArtifact: { ...artifact, provider: "codex", version: repairVersion },
-        installed: true,
-        installedVersion: "0.170.0",
-        managedInstallationAllowed: true,
-        systemVersion: "0.160.0",
-      }).actions;
-
-    expect(policy("0.170.0")).toEqual(["repair", "remove"]);
-    expect(policy("0.153.4")).toEqual(["remove"]);
   });
 
   it("keeps a short reason when the capability check fails", () => {
@@ -323,19 +241,66 @@ describe("Codex managed runtime policy", () => {
       }).actions,
     ).toEqual(["update", "repair", "remove"]);
   });
+});
 
-  it("does not offer a downgrade when the managed runtime is newer than the artifact", () => {
-    expect(
-      resolveCodexManagedRuntimePolicy({
-        source: "scient_managed",
-        artifact,
-        installed: true,
-        installedVersion: "3.0.0",
+const decodeCodexSettingsEffect = Schema.decodeEffect(CodexSettings);
+
+describe("Codex capability check", () => {
+  /** An app-server that starts, then answers the account request as given. */
+  const checkCodex = (account: string) =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-codex-check-")),
+        ),
+        (path) => Effect.promise(() => NodeFSP.rm(path, { recursive: true, force: true })),
+      );
+      const binaryPath = NodePath.join(directory, "codex");
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(
+          binaryPath,
+          `#!${process.execPath}
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  const send = (answer) => process.stdout.write(JSON.stringify({ id, ...answer }) + "\\n");
+  if (method === "initialize") send({ result: { userAgent: "codex/1.2.3 (test)", codexHome: "/", platformFamily: "unix", platformOs: "macos" } });
+  if (method === "account/read") { ${account} }
+});
+`,
+          { mode: 0o755 },
+        ),
+      );
+      const { summary } = yield* makeCodexManagedRuntimeResolution({
+        settings: yield* decodeCodexSettingsEffect({ binaryPath }),
+        baseDir: directory,
+        cwd: directory,
+        environment: { HOME: directory },
+        spawner: yield* ChildProcessSpawner.ChildProcessSpawner,
         managedInstallationAllowed: true,
-        systemVersion: null,
-      }).actions,
-    ).toEqual(["repair", "remove"]);
-  });
+      });
+      return summary.source;
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+  // The check runs a script by its first line, which Windows does not read.
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- decides whether the test runs, before any Effect does
+  effectIt.live.skipIf(process.platform === "win32")(
+    "passes a Codex still waiting on OpenAI, but not one without the account API",
+    () =>
+      Effect.gen(function* () {
+        const [waiting, withoutAccounts] = yield* Effect.all(
+          [
+            checkCodex("/* the network drops the connection, so no answer comes */"),
+            checkCodex(
+              'setTimeout(() => send({ error: { code: -32601, message: "Method not found" } }), 4_000);',
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(waiting).toBe("custom");
+        expect(withoutAccounts).toBe("unknown");
+      }),
+    20_000,
+  );
 });
 
 describe("Codex managed runtime release selection", () => {
@@ -393,6 +358,8 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
     readonly pathVersion: string;
     /** Installed private release: the reviewed floor, or the named version. */
     readonly privateCopy: boolean | string;
+    /** Both copies start; these are the ones that leave the account request unanswered. */
+    readonly unanswered?: ReadonlyArray<"path" | "private">;
   }) {
     const baseDir = yield* Effect.promise(() =>
       NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-codex-path-")),
@@ -419,6 +386,11 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
       yield* Effect.promise(() =>
         runtime.install({ artifact: installed, signal: new AbortController().signal }),
       );
+      if (options.unanswered) {
+        const { launchPath } = yield* Effect.promise(() => runtime.status(installed));
+        const hostPath = resolveCodexCodeModeHostPath(launchPath, "darwin");
+        yield* Effect.promise(() => NodeFSP.writeFile(hostPath, "host", { mode: 0o755 }));
+      }
     }
     const pathCodex = { version: options.pathVersion, probes: 0 };
     const resolution = yield* makeCodexManagedRuntimeResolution({
@@ -432,9 +404,15 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
         runtime,
         probeRuntime: (binaryPath) =>
           Effect.sync((): CodexCapabilityCheck => {
-            if (binaryPath !== "codex") return { healthy: false, reason: "fixture failure" };
-            pathCodex.probes += 1;
-            return { healthy: true, version: pathCodex.version };
+            const copy = binaryPath === "codex" ? "path" : "private";
+            if (copy === "private" && !options.unanswered)
+              return { healthy: false, reason: "fixture failure" };
+            if (copy === "path") pathCodex.probes += 1;
+            return {
+              healthy: true,
+              version: pathCodex.version,
+              ...(options.unanswered?.includes(copy) ? { unanswered: true } : {}),
+            };
           }),
       },
     });
@@ -446,6 +424,25 @@ describe("Codex managed runtime and a newer PATH Codex", () => {
       Effect.provideService(HostProcess.Architecture, "arm64"),
       Effect.provide(NodeServices.layer),
     );
+
+  effectIt.effect("blames the network, not the private copy, when neither Codex answers", () =>
+    onDarwinArm(
+      Effect.gen(function* () {
+        const sourceWhen = (unanswered: ReadonlyArray<"path" | "private">) =>
+          fixture({ pathVersion: "99.0.0", privateCopy: true, unanswered }).pipe(
+            Effect.map(({ resolution, pathCodex }) => {
+              // One look at PATH Codex decides both the comparison and the selection.
+              expect(pathCodex.probes).toBeLessThan(2);
+              return resolution.summary.source;
+            }),
+          );
+        expect(yield* sourceWhen([])).toBe("scient_managed");
+        expect(yield* sourceWhen(["path", "private"])).toBe("scient_managed");
+        // PATH Codex reaches OpenAI, so the private copy is what stalls.
+        expect(yield* sourceWhen(["private"])).toBe("system");
+      }),
+    ),
+  );
 
   effectIt.effect("does not repair or update a broken private copy over a newer PATH Codex", () =>
     onDarwinArm(

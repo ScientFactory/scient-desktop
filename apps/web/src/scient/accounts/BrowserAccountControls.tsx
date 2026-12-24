@@ -3,18 +3,21 @@ import { useSignInRecording } from "./useSignInRecording";
 import { useUniversityBrowsing } from "./useUniversityBrowsing";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { ACCOUNTS_PROTOCOL_1, ACCOUNTS_PROTOCOL_2, BrowserProfileId } from "@t3tools/contracts";
+import { ACCOUNTS_PROTOCOL_1, ACCOUNTS_PROTOCOL_2 } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import type {
   AccountId,
   AccountSummary,
   AccountWriteStore,
   AccountStoresStatus,
   AccountMatchSignInResult,
+} from "@t3tools/contracts/scient/accounts";
+import type {
   DesktopCapturedSignIn,
   DesktopLoginForm,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { KeyRoundIcon, RectangleEllipsisIcon } from "lucide-react";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { Button } from "~/components/ui/button";
@@ -253,8 +256,7 @@ function DesktopBrowserAccountControls({
     tabId: previewTabId ?? "",
     profileId,
     url,
-    accounts: data?.accounts ?? [],
-    profiles: data?.profiles ?? [],
+    snapshot: data,
     enabled: canWrite && previewTabId !== undefined,
   });
   const [filledAccount, setFilledAccount] = useState<{ accountId: string; url: string } | null>(

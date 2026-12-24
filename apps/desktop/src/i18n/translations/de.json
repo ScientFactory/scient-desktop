@@ -5,11 +5,7 @@
   "2fcf62b16083c240": "Die Frontend-Einstellung konnte nicht gespeichert werden",
   "e65bbe9fcd576a10": "OK",
   "0d4569fb5cff90e0": "Nach einer neueren Version wird gesucht…",
-  "be924a534cb8ecc5": [
-    "Version ",
-    ["version"],
-    " ist verfügbar. Sie enthält möglicherweise eine Korrektur."
-  ],
+  "be924a534cb8ecc5": ["Version ", ["version"], " ist verfügbar. Sie enthält möglicherweise eine Korrektur."],
   "72dea87608e4858d": ["Auf ", ["version"], " aktualisieren"],
   "3805a962e42f625b": ["Installiere ", ["version"], ". Scient startet danach neu."],
   "c53bda742e62e95f": "Releases öffnen",
@@ -18,50 +14,18 @@
   "2a1bb6d6e945a5e9": "Details kopieren",
   "36376190a4b2e0fa": "Beenden",
   "8ac85f6f6b935f15": "Der Server hat keine Ausgabe geschrieben.",
-  "603418af376eb578": [
-    "Version ",
-    ["version"],
-    ". Scient versucht es im Hintergrund erneut. Logs: ",
-    ["logDir"]
-  ],
+  "7ac6c5e098aabe51": "WSL hat nicht rechtzeitig auf die Anfrage von wslpath geantwortet.",
+  "603418af376eb578": ["Version ", ["version"], ". Scient versucht es im Hintergrund erneut. Logs: ", ["logDir"]],
   "4f12f349194f1c68": "Das WSL-Backend ist weiterhin nicht verfügbar",
   "ec187695c778947b": "Scient verwendet für diesen Start das Windows-Backend und versucht WSL beim nächsten Start der App erneut.",
   "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
   "c1cf38eaf10f0e3f": "Es wird auf das Windows-Backend ausgewichen, damit Scient sich öffnen kann. Aktiviere das WSL-Backend unter Einstellungen > Freigabe & Zugriff wieder, sobald die WSL-Distribution repariert ist.",
   "9ad046f2c6499fb0": "Dieses Scient-Datenverzeichnis ist nicht verfügbar",
   "26186014f98685e7": "Ein anderer Scient-Server verwendet dieses Datenverzeichnis. Beende diesen Server und öffne Scient erneut.",
-  "975d9f433e7d08e4": [
-    "Der Scient-Hintergrunddienst verwendet dieses Datenverzeichnis (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    ", Version ",
-    ["version"],
-    "). Beende diesen Server und öffne Scient erneut."
-  ],
-  "c629c4f99b425366": [
-    "Der Scient-Hintergrunddienst verwendet dieses Datenverzeichnis (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    "). Beende diesen Server und öffne Scient erneut."
-  ],
-  "5e780d27b5443aef": [
-    "Ein anderer Scient-Server (zum Beispiel einer, der über SSH gestartet wurde) verwendet dieses Datenverzeichnis (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    ", Version ",
-    ["version"],
-    "). Beende diesen Server und öffne Scient erneut."
-  ],
-  "4e670ae15e8c2fdc": [
-    "Ein anderer Scient-Server (zum Beispiel einer, der über SSH gestartet wurde) verwendet dieses Datenverzeichnis (PID ",
-    ["pid"],
-    ", Port ",
-    ["port"],
-    "). Beende diesen Server und öffne Scient erneut."
-  ],
+  "975d9f433e7d08e4": ["Der Scient-Hintergrunddienst verwendet dieses Datenverzeichnis (PID ", ["pid"], ", Port ", ["port"], ", Version ", ["version"], "). Beende diesen Server und öffne Scient erneut."],
+  "c629c4f99b425366": ["Der Scient-Hintergrunddienst verwendet dieses Datenverzeichnis (PID ", ["pid"], ", Port ", ["port"], "). Beende diesen Server und öffne Scient erneut."],
+  "5e780d27b5443aef": ["Ein anderer Scient-Server (zum Beispiel einer, der über SSH gestartet wurde) verwendet dieses Datenverzeichnis (PID ", ["pid"], ", Port ", ["port"], ", Version ", ["version"], "). Beende diesen Server und öffne Scient erneut."],
+  "4e670ae15e8c2fdc": ["Ein anderer Scient-Server (zum Beispiel einer, der über SSH gestartet wurde) verwendet dieses Datenverzeichnis (PID ", ["pid"], ", Port ", ["port"], "). Beende diesen Server und öffne Scient erneut."],
   "90ccaf218f2b1927": "Bildschirmaufnahme einrichten",
   "bec9cd92b8557fb9": "Bedienungshilfen einrichten",
   "b4083a48aa3b4572": "Festplattenvollzugriff einrichten",
@@ -150,17 +114,7 @@
   "2a756fa33474e953": "Neu starten",
   "ff98238d55935e08": "Suche nach Updates fehlgeschlagen",
   "fd5639b545281ae6": "Es konnte nicht nach Updates gesucht werden.",
-  "e370358afa225f8f": [
-    "Dieser ",
-    ["build"],
-    "-Build kann sich über den Kanal ",
-    ["saved"],
-    " nicht selbst aktualisieren. Stelle den Update-Kanal wieder auf ",
-    ["build"],
-    " um oder nutze Review neben Update-Kanal, um den Wechsel zu ",
-    ["saved"],
-    " erneut zu versuchen."
-  ],
+  "e370358afa225f8f": ["Dieser ", ["build"], "-Build kann sich über den Kanal ", ["saved"], " nicht selbst aktualisieren. Stelle den Update-Kanal wieder auf ", ["build"], " um oder nutze Review neben Update-Kanal, um den Wechsel zu ", ["saved"], " erneut zu versuchen."],
   "1f5f812f6dfbddce": "Ein unbekannter Fehler ist aufgetreten. Bitte versuche es später erneut.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "f50c240922fc42a6": "Automatische Updates sind derzeit nicht verfügbar.",
@@ -250,21 +204,11 @@
   "91e43e48467582a4": "Diese Seite verlassen?",
   "024cc23f99870bbd": "Deine Änderungen werden möglicherweise nicht gespeichert.",
   "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
-  "0ce4afa127b42905": [
-    "Beim Wechsel wird ",
-    ["runningApp"],
-    " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."
-  ],
+  "0ce4afa127b42905": ["Beim Wechsel wird ", ["runningApp"], " geschlossen. Befehle in lokalen Terminals werden beendet, und laufende Agenten können unterbrochen werden."],
   "ca6445ddae9080f7": ["Zu ", ["requestedApp"], " wechseln"],
   "a1f25b9eb19f653d": ["Wechsel zu ", ["requestedApp"], " nicht möglich"],
   "e596d72661bcd5cc": "Prüfe, ob die App noch installiert ist und du sie öffnen darfst.",
-  "bc6141a0927f0417": [
-    "Nach dieser Meldung wird ",
-    ["runningApp"],
-    " geschlossen. Öffne ",
-    ["requestedApp"],
-    " selbst, um fortzufahren."
-  ],
+  "bc6141a0927f0417": ["Nach dieser Meldung wird ", ["runningApp"], " geschlossen. Öffne ", ["requestedApp"], " selbst, um fortzufahren."],
   "542df728e6d87def": "Auf der Releases-Seite findest du Updates.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
   "6c3f08d4b41e1e24": "Diese Version von Scient unterstützt den Migrationsverlauf der Datenbank nicht. Verwende den Build, der zuletzt in die Datenbank geschrieben hat, oder installiere ein kompatibles Update.",

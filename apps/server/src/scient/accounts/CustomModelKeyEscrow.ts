@@ -1,9 +1,9 @@
-import {
-  AccountsError,
-  CustomModelsSettings,
-  type CustomModelConnection,
-} from "@t3tools/contracts";
-import { Effect, Option, Redacted, Schema } from "effect";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
+import { CustomModelsSettings, type CustomModelConnection } from "@t3tools/contracts/customModels";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import type { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
 import { customModelSecretName } from "../../customModels.ts";
 import {

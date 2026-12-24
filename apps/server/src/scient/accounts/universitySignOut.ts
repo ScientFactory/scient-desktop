@@ -1,20 +1,20 @@
 import {
   ACCOUNT_CONNECTION_THREAD,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountSummary,
   type BrowserProfileRecord,
-  type EnvironmentId,
-  type PreviewAutomationStatus,
   type UniversitySignOutInput,
   type UniversitySignOutTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import { inSignOutTarget } from "@t3tools/shared/scientSiteMatch";
 import { parseUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { PAPERS_THREAD } from "../papers/paperAttempt.ts";
 import { previewInvoker } from "./agent/broker.ts";
-import { CHECK_THREAD, userRunInvocation } from "./checkAccounts.ts";
+import { CHECK_THREAD, RENEWAL_THREAD, userRunInvocation } from "./checkAccounts.ts";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import { signOutTargets, universityMembership } from "@t3tools/shared/scientUniversityGroups";
 import * as Effect from "effect/Effect";
@@ -23,7 +23,7 @@ import { retirePendingAttempts } from "./agent/guardedSignIn.ts";
 import { AccountsService, fail } from "./AccountsService.ts";
 
 /** Sign-out also clears a matching connection that was left open outside a conversation. */
-const SCIENT_THREADS = [PAPERS_THREAD, CHECK_THREAD, ACCOUNT_CONNECTION_THREAD];
+const SCIENT_THREADS = [PAPERS_THREAD, CHECK_THREAD, RENEWAL_THREAD, ACCOUNT_CONNECTION_THREAD];
 
 /** Closes every tab Scient runs in a target's profile that is on that target's site or host. */
 const closeScientTabs = Effect.fn("Accounts.universitySignOut.closeTabs")(function* (

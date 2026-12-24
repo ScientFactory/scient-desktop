@@ -7,22 +7,23 @@ import {
   ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_1,
   ACCOUNTS_PROTOCOL_2,
-  AuthOrchestrationReadScope,
-  DEFAULT_BROWSER_PROFILE_ID,
   GOOGLE_SITE,
   AccountId,
-  PROVIDER_DISPLAY_NAMES,
-  resolveBrowserProfiles,
   type AccountCodeSources,
   type AccountConnectedCodeSource,
   type AccountPlainKey,
   type AccountSummary,
   type AccountsSnapshot,
-  type ConnectorId,
-  type ConnectorSummary,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ConnectorId, ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,
@@ -255,6 +256,12 @@ function AccountRow({
   const nowMs = useNowPast(university ? holdEnds(snapshot) : []);
   const continuing = university ? universityHandoff(account.accountId, snapshot) : inProgress;
   const working = university && inProgress && !continuing;
+  // Scient signs it in when something needs it: signing in now is only in the row's menu.
+  const ready =
+    snapshot !== undefined &&
+    snapshot !== null &&
+    university !== undefined &&
+    readyToSignIn(account, snapshot, nowMs);
   const statusLabel = working
     ? messages(UNIVERSITY_STATUS_LABELS["signing-in"])
     : accountStatusLabel(
@@ -262,7 +269,7 @@ function AccountRow({
         (iso) => formatRelativeTimeLabel(iso, messages),
         messages,
         interrupted,
-        snapshot ? readyToSignIn(account, snapshot, nowMs) : false,
+        ready,
       );
   const showSignedIn = university && !working && account.signIn?.state === "signed-in";
   const lastSeen =
@@ -445,7 +452,7 @@ function AccountRow({
       }
       control={
         <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
-          {(university && !working && (continuing || !signedIntoUniversity(account))) ||
+          {(university && !working && (continuing || (!signedIntoUniversity(account) && !ready))) ||
           (!university &&
             (held || waiting !== undefined) &&
             signInAnyRow &&

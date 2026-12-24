@@ -4,7 +4,7 @@
  * installs carry a receipt, and removal validates every proof before it
  * deletes any bytes.
  */
-import type { ProviderRegistryInstallation } from "@t3tools/contracts";
+import type { ProviderRegistryInstallation } from "@t3tools/contracts/providerLifecycle";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

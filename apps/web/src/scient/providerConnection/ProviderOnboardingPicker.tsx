@@ -1,16 +1,13 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useNavigate } from "@tanstack/react-router";
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ProviderConnectionAccount,
-  ProviderOptionSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createModelSelection, resolveSelectableModel } from "@t3tools/shared/model";
-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { BlocksIcon, ChevronRightIcon, SearchIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";

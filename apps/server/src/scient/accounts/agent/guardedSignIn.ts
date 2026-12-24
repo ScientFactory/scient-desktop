@@ -3,23 +3,25 @@ import * as NodeCrypto from "node:crypto";
 import {
   ACCOUNT_CONNECTION_THREAD,
   AccountsError,
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
   type HujiTrialStop,
   type AccountHandoff,
   type AccountId,
   type AccountKeepTypedInput,
   type AccountSignInAttempt,
-  INCOGNITO_BROWSER_PROFILE_ID,
   type AccountSignInEnd,
   type AccountSignInOutcome,
+  type AccountsSnapshot,
   type AccountSummary,
   type AutomaticSignInBlock,
-  type PreviewAutomationStatus,
-  type PreviewEvent,
-  type PreviewTabId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  BrowserProfileId,
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import type { PreviewEvent, PreviewTabId } from "@t3tools/contracts/preview";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   attemptKeys,
   automaticSignInBlocks,
@@ -40,7 +42,7 @@ import {
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import {
   manualUniversityLogin,
-  signOutHosts,
+  signOutHostsIn,
   universityMembership,
 } from "@t3tools/shared/scientUniversityGroups";
 import {
@@ -136,8 +138,11 @@ export type SignInCaller =
     }
   /** A local connector the user linked this sign-in to: signed in again, unattended, when it ends. */
   | { readonly kind: "connector"; readonly projectId?: ProjectId | undefined }
-  /** Scient's upkeep; `task`: the look before that pinned scheduled task's run. */
-  | { readonly kind: "renewal"; readonly task?: string }
+  /**
+   * Scient's upkeep; `task`: the look before that pinned scheduled task's run. `held`: the login
+   * its look already holds (`exclusive`), which must still be this row's.
+   */
+  | { readonly kind: "renewal"; readonly task?: string; readonly held?: string }
   /** The user's own press, in the invocation's thread: they see the tab and finish what's left. */
   | {
       readonly kind: "person";
@@ -214,37 +219,45 @@ const automatic = (caller: SignInCaller) =>
 const userPress = (caller: SignInCaller) => caller.kind === "check" || caller.kind === "person";
 
 /**
- * Where a late session's cookies are: each saved site once (an origin as saved, port included), a
- * university's as its membership's Sign out names them in the attempt tab's profile (`profile`,
- * else the row's), so Google, other shared providers and another membership's OpenAthens stay.
+ * Where a late session's cookies are: each saved site once (an origin as saved, port included), or
+ * for a university, on any host its membership's Sign out clears in the attempt tab's profile
+ * (`profile`, else the row's), so Google, other shared providers and another membership's
+ * OpenAthens stay.
  */
-const lateSessionUrls = (
+export const lateSession = (
   account: AccountSummary,
-  all: ReadonlyArray<AccountSummary>,
+  { accounts: all, profiles }: Pick<AccountsSnapshot, "accounts" | "profiles">,
   tabProfile: string | undefined,
 ) => {
+  const profile =
+    tabProfile ??
+    ("profileId" in account.details ? account.details.profileId : undefined) ??
+    DEFAULT_BROWSER_PROFILE_ID;
   const membership = universityDetails(account.details)
     ? (universityMembership(all, account.accountId)?.rows ?? [account])
     : undefined;
-  const profileOf = (row: AccountSummary) =>
-    ("profileId" in row.details ? row.details.profileId : undefined) ?? DEFAULT_BROWSER_PROFILE_ID;
-  const profile = tabProfile ?? profileOf(account);
-  const sites = membership
-    ? signOutHosts(
-        membership,
-        all.filter(
-          (row) =>
-            profileOf(row) === profile &&
-            !membership.some((own) => own.accountId === row.accountId),
-        ),
-      )
-    : account.details.kind === "website"
-      ? account.details.sites
-      : [];
-  return sites
-    .slice(0, 16)
-    .map((site) => (site.startsWith("https://") ? `${new URL(site).origin}/` : `https://${site}/`));
+  const targets = membership && signOutHostsIn(membership, all, profiles ?? [], profile);
+  const sites =
+    targets ?? (account.details.kind === "website" ? account.details.sites : ([] as string[]));
+  return { profileId: profile, sites, anyHost: targets !== undefined };
 };
+
+/** Ends what a late session left on its sites, but those someone signed back in to since. */
+export const clearLateSession = Effect.fn("AccountsAgent.clearLateSession")(function* <E>(
+  { profileId, sites, anyHost }: ReturnType<typeof lateSession>,
+  began: number,
+  clear: (input: object) => Effect.Effect<unknown, E>,
+) {
+  const accounts = yield* AccountsService;
+  const left = (yield* accounts.notSignedInSince(began, profileId, sites)).slice(0, 16);
+  if (left.length === 0) return;
+  yield* clear({
+    urls: left.map((site) =>
+      site.startsWith("https://") ? `${new URL(site).origin}/` : `https://${site}/`,
+    ),
+    ...(anyHost ? { sites: left } : {}),
+  });
+});
 
 /** How long a late session's tab waits for the person before Scient tries to close it again. */
 const SIGNED_OUT_WAIT_MS = 180_000;
@@ -641,16 +654,20 @@ const run = Effect.fn("AccountsAgent.guardedSignIn")(function* (
   } else account = request.signIn;
   const { accounts: rows } = yield* accounts.snapshot;
   const onBusy = request.caller.kind === "paper" ? request.caller.onBusy : undefined;
-  const ended = yield* (yield* accounts.signInAttempts).exclusive(
-    attemptKeys(rows)(account),
-    attempt(request, account.accountId),
-    onBusy
-      ? (settled) => {
-          onBusy(settled);
-          return { outcome: "needs-user", message: "Sign-in already in progress." } as const;
-        }
-      : undefined,
-  );
+  const signingIn = attempt(request, account.accountId);
+  const ended =
+    request.caller.kind === "renewal" && request.caller.held !== undefined
+      ? yield* signingIn
+      : yield* (yield* accounts.signInAttempts).exclusive(
+          attemptKeys(rows)(account),
+          signingIn,
+          onBusy
+            ? (settled) => {
+                onBusy(settled);
+                return { outcome: "needs-user", message: "Sign-in already in progress." } as const;
+              }
+            : undefined,
+        );
   // Every attempt's end is traced, those that stop before a tab opens included. Never a value.
   yield* Effect.annotateCurrentSpan(
     "signIn.outcome",
@@ -788,6 +805,12 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       yield* closeTab(leftOpen.invocation, leftOpen.tabId);
   }
   const key = attemptKeys(rows)(account);
+  // From the same read as everything below: edited into another login, that one isn't held.
+  if (caller.kind === "renewal" && caller.held !== undefined && caller.held !== key)
+    return {
+      outcome: "failed",
+      message: "This account changed during the check.",
+    } satisfies SignInAttempt;
   const username = account.details.kind === "website" ? account.details.username : undefined;
   const { newest, oneSession } = loginSignIn(rows, account);
   // The setup may have changed while Check was looking at the site.
@@ -1653,7 +1676,14 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
         yield* closeTab(invocation, ran.tabId);
       }
     }
-    const seen = yield* withEvidence(account, ran, invocation, tabProfile, persistentKey);
+    const seen = yield* withEvidence(
+      account,
+      ran,
+      invocation,
+      tabProfile,
+      signOutMark,
+      persistentKey,
+    );
     if (seen.outcome === "signed-in" && personal && !personal.active())
       return yield* new AccountsError({
         reason: "denied",
@@ -1675,13 +1705,19 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
       if (account.details.kind === "website") {
         const browser = yield* browserOf(invocation, persistentKey);
         // The tab's jar is the one cleared, so its profile says which sessions are another's.
-        const urls = lateSessionUrls(account, (yield* accounts.snapshot).accounts, tabProfile);
+        const late = lateSession(account, yield* accounts.snapshot, tabProfile);
         const done = <A, E>(effect: Effect.Effect<A, E>) =>
           effect.pipe(
             Effect.as(true),
             Effect.orElseSucceed(() => false),
           );
-        const clear = done(browser("accountClearCookies", { urls }, ran.tabId));
+        // Read before every clear: once someone signed in there since, the session is theirs. A
+        // sign-out only undone still takes along the one this attempt made.
+        const clear = done(
+          clearLateSession(late, signOutMark, (input) =>
+            browser("accountClearCookies", input, ran.tabId),
+          ).pipe(Effect.provideService(AccountsService, accounts)),
+        );
         const close = done(browser("close", {}, ran.tabId));
         // Cleared, then again once answers still on the way have landed, then closed. Any step that
         // fails keeps the tab private and the person's, and is tried again.
@@ -2056,6 +2092,8 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
   ran: A,
   invocation: Invocation,
   openedIn: string | undefined,
+  /** `signOutSequence` when the sign-in began: its look records nothing over a sign-out since. */
+  began: number,
   persistentKey?: string,
 ) {
   const university = universityDetails(account.details);
@@ -2071,7 +2109,7 @@ const withEvidence = Effect.fn("AccountsAgent.withEvidence")(function* <
     },
   };
   // Its own answer, not the row: a look that couldn't tell leaves an older sign-in there.
-  const seen = yield* checkAccountNow(checked, invocation.environmentId, persistentKey).pipe(
+  const seen = yield* checkAccountNow(checked, invocation.environmentId, began, persistentKey).pipe(
     Effect.orElseSucceed(() => "unknown" as const),
   );
   const confirmed =

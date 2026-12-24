@@ -178,8 +178,20 @@ describe("Library citations in the Markdown editor", () => {
     const { controller, view } = editor;
     await act(() => {
       view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc)));
-      view.dispatch(view.state.tr.insertText(" [@tur"));
+      view.dispatch(view.state.tr.insertText(" [@"));
     });
+    await act(() => expect(keyDown(view, "ArrowDown")).toBe(true));
+    expect(controller.getSnapshot()).toMatchObject({
+      citationActiveIndex: 1,
+      citationItems: [{ sourceId: "a" }, { sourceId: "b" }],
+    });
+    // Typing on starts again at the best match.
+    await act(() => view.dispatch(view.state.tr.insertText("t")));
+    expect(controller.getSnapshot()).toMatchObject({
+      citationActiveIndex: 0,
+      citationItems: [expect.anything(), expect.anything()],
+    });
+    await act(() => view.dispatch(view.state.tr.insertText("ur")));
     expect(controller.getSnapshot().citationItems.map((item) => item.citationKey)).toEqual([
       "turing1950computing",
     ]);

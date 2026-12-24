@@ -2,23 +2,22 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { skillReleaseKey } from "@scientfactory/scient-skills";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
   EnvironmentId,
   MessageId,
   NodeId,
-  type OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderTurnAnalytics } from "../telemetry/ProviderUsageAnalytics.ts";
-import { skillDiscoveryProperties, type SkillDeliveries } from "../telemetry/SkillDiscovery.ts";
+import { type SkillDeliveries } from "../telemetry/SkillDiscovery.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as DateTime from "effect/DateTime";
@@ -26,7 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "../config.ts";
@@ -386,20 +385,4 @@ it.effect("publishes a delegated steer's skill scope when its cohort stays open"
       [release.name],
     );
   }).pipe(provideFixture),
-);
-
-it.effect(
-  "counts loads on the live credential after a declined steer without crediting its selection",
-  () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeSteerFixture({ decline: true });
-      const error = yield* fixture.steer.pipe(Effect.flip);
-      assert.isTrue("steerDeclined" in error && error.steerDeclined === true);
-      const active = yield* fixture.publishedScope;
-      active!.discovery!.load(release);
-      const props = skillDiscoveryProperties(fixture.discoveries);
-      assert.include(props, { skillLoads: 1, skillUnconfirmedLoads: 1, skillInputs: 0 });
-      assert.notProperty(props, "skillReminder");
-      assert.notProperty(props, "skillSelectedLoaded");
-    }).pipe(provideFixture),
 );

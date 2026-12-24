@@ -1,11 +1,7 @@
-import {
-  ACCOUNTS_PROTOCOL_2,
-  AccountId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  PreviewTabId,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { ACCOUNTS_PROTOCOL_2, AccountId } from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { signInChoiceLabels, signInsForTab } from "@t3tools/shared/scientAccountSignIn";
 import { useGT } from "gt-react-native";
 

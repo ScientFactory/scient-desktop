@@ -10,7 +10,8 @@ Packaged Scient releases check their selected update track shortly after
 startup, every hour while the app is open, and shortly after the computer wakes
 from sleep. When a release is available, Scient
 downloads it in the background; the update control stays quiet meanwhile, and
-its tooltip shows the download.
+its tooltip shows the download. When Windows or Linux NetworkManager marks the
+connection as metered, Scient waits for you to choose the update instead.
 
 **Automatically install updates** is on by default in **Settings → About**.
 When an update is ready and work can be saved, quitting Scient installs it
@@ -116,6 +117,16 @@ Automatic update checks require an official packaged build and a configured
 release feed. On Linux they additionally require running the AppImage. If the
 updater is unavailable, download the current installer from the
 [official Scient download page](https://scientfactory.com/download/).
+
+## On your phone
+
+Open **Settings → Environments** to update a connected computer or its
+providers. In **Settings → Providers**, open an account and choose the
+computer to update just that installation.
+
+On iPhone or iPad, **Settings → About** can offer a newer App Store
+release. You can also rate Scient there. For Android, download the latest
+APK from [Scient for mobile](https://scientfactory.com/mobile/).
 
 ## Update other machines and providers
 

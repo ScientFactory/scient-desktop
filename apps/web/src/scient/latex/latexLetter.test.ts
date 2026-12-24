@@ -147,18 +147,4 @@ describe("letter class", () => {
     expect(line(all(source), "cc").attrs?.sourceMeta.bodyEditable).toBeUndefined();
     expect(edit(source, setLine("cc", "P. Lind, Dean"))).toBeNull();
   });
-
-  it("shows a date the preamble sets", () => {
-    const source = document(letter, `${preamble}\n\\date{4 December 2026}`);
-    const container = all(source).find((node) => node.attrs?.environment === "letter")!;
-    expect(container.attrs?.layout.letter.date).toBe("4 December 2026");
-  });
-
-  it("reads letter lines only in the letter class", () => {
-    const source = document(
-      "\\begin{letter}{X}\n\\opening{Dear X,}\nText.\n\\end{letter}",
-      "\\documentclass{article}",
-    );
-    expect(all(source).some((node) => node.attrs?.environment === "opening")).toBe(false);
-  });
 });

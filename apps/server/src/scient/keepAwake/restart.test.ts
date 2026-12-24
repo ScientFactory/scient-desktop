@@ -1,6 +1,6 @@
 // SCIENT-OWNED: automatic restart is stricter than a sleep hold.
 import { describe, expect, it } from "@effect/vitest";
-import { AuthSessionId } from "@t3tools/contracts";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { canRestart as check } from "./restart.ts";
 const local = AuthSessionId.make("local");
 const remote = AuthSessionId.make("remote");

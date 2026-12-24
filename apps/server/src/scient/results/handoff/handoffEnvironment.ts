@@ -2,11 +2,11 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import type { ComputeResultRevision } from "@t3tools/contracts/scientComputeResults";
 import type {
-  ComputeResultRevision,
   ResultHandoffChoices,
   ResultHandoffManifest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 
 import {
   hashBytes,

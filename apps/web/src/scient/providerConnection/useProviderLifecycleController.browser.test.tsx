@@ -1,14 +1,13 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
 import { useLayoutEffect, type ReactNode } from "react";
 
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  EnvironmentId,
-  ProviderDriverKind,
   ProviderConnectionError,
-  ProviderInstanceId,
   type ProviderRuntimePlan,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { useProviderLifecycleController } from "./useProviderLifecycleController";

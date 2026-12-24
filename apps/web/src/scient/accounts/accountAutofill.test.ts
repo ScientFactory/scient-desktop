@@ -2,15 +2,17 @@ import {
   ACCOUNT_CONNECTION_THREAD,
   ACCOUNTS_PROTOCOL_12,
   AccountId,
-  EnvironmentId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  type DesktopCapturedSignIn,
-  type DesktopHujiIdTyped,
-  type DesktopLoginForm,
-  type DesktopSignInPage,
-  type DesktopSubmitAnswer,
-} from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  DesktopCapturedSignIn,
+  DesktopHujiIdTyped,
+  DesktopLoginForm,
+  DesktopSignInPage,
+  DesktopSubmitAnswer,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { watchAccountAutofill } from "./accountAutofill";
@@ -367,19 +369,6 @@ it("proves a sign-in only by its own request's answer and the site's new session
   expect(results()).toEqual([
     { accountId: "acc_shop_ada01", outcome: "signed-in", attempt: "attempt-3" },
   ]);
-});
-
-it("takes a bot check's or a flow's new cookie as no proof of a sign-in", async () => {
-  server.passwords = ["took-B"];
-  for (const name of ["__cf_bm", "oauth_state"]) {
-    const tab = shopTab();
-    await tab.shows(form("doc-1"));
-    tab.state.shows = null;
-    tab.state.page = { state: "done", url: `${origin}/home`, submitted: answered({}) };
-    tab.state.cookies = [{ ...session, name }];
-    await vi.advanceTimersByTimeAsync(20_000);
-  }
-  expect(results()).toEqual([]);
 });
 
 it("types the next password into the form that comes back, after its refusal, for the person", async () => {

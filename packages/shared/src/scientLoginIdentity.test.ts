@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AccountId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 
 import {
   isLogin,

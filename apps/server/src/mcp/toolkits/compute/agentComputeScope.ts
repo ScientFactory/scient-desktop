@@ -7,7 +7,7 @@ import {
   TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeSessionOwner,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 

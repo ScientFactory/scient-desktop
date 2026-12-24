@@ -3,7 +3,7 @@ import * as NodeZlib from "node:zlib";
 import { describe, expect, it } from "@effect/vitest";
 import { CloudConversation, type MovedThreadsResponse } from "@scientfactory/scient-cloud/api";
 import { DEFAULT_CLOUD_LIMITS } from "@scientfactory/scient-cloud/limits";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";

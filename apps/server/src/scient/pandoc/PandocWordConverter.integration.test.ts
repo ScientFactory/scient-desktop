@@ -113,6 +113,29 @@ const largeBundle = () =>
   });
 
 describe.skipIf(binary === null)("Word export with the real Pandoc (local integration)", () => {
+  const expectDetailsSiblings = (xml: string) => {
+    expect(xml).toContain("Overview");
+    expect(xml).toContain("First body");
+    expect(xml).toContain("Findings");
+    expect(xml).toContain("Second body");
+  };
+
+  it.live("keeps both contiguous raw HTML details siblings in the Word file", () =>
+    withConverter(({ converter, directory }) =>
+      Effect.gen(function* () {
+        const { docx } = yield* convertTo(converter, directory, "details-siblings", {
+          bundle: makeBundle({
+            markdown:
+              "<details><summary>Overview</summary><p>First body</p></details>\n<details><summary>Findings</summary><p>Second body</p></details>",
+          }),
+        });
+        const xml = docx.text("word/document.xml");
+        expectDetailsSiblings(xml);
+        expect(xml).not.toContain("&lt;details");
+      }),
+    ),
+  );
+
   it.live("embeds the captured image of CRLF and tab-indented Mermaid fences", () =>
     withConverter(({ converter, directory }) =>
       Effect.gen(function* () {
@@ -205,29 +228,6 @@ describe.skipIf(binary === null)("Word export with the real Pandoc (local integr
         const xml = docx.text("word/document.xml");
         expect(xml).toContain("Result");
         expect(xml).toContain("Important finding");
-      }),
-    ),
-  );
-
-  const expectDetailsSiblings = (xml: string) => {
-    expect(xml).toContain("Overview");
-    expect(xml).toContain("First body");
-    expect(xml).toContain("Findings");
-    expect(xml).toContain("Second body");
-  };
-
-  it.live("keeps both contiguous raw HTML details siblings in the Word file", () =>
-    withConverter(({ converter, directory }) =>
-      Effect.gen(function* () {
-        const { docx } = yield* convertTo(converter, directory, "details-siblings", {
-          bundle: makeBundle({
-            markdown:
-              "<details><summary>Overview</summary><p>First body</p></details>\n<details><summary>Findings</summary><p>Second body</p></details>",
-          }),
-        });
-        const xml = docx.text("word/document.xml");
-        expectDetailsSiblings(xml);
-        expect(xml).not.toContain("&lt;details");
       }),
     ),
   );

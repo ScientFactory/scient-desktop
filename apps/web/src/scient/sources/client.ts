@@ -23,11 +23,13 @@ import {
   readEnvironmentScientCitationStyles,
 } from "@t3tools/client-runtime/state/scient-sources";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientCitationStyleSetRequest,
   ScientCitationStylesRequest,
   ScientManagedBibliographyFileName,
+} from "@t3tools/contracts/scientBibliography";
+import type {
   ScientSourceMetadataRefreshRequest,
   ScientSourceMetadataUpdateRequest,
   ScientSourceNoteUpdateRequest,
@@ -60,7 +62,7 @@ import type {
   ZoteroConnection,
   ZoteroImportScope,
   ZoteroScopedImportRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 
 import { runtime } from "../../lib/runtime";
 import { readPrimaryEnvironmentId } from "../../state/environments";

@@ -68,6 +68,7 @@ import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
 import * as DesktopClockFormat from "./app/DesktopClockFormat.ts";
+import * as DesktopNetworkCost from "./app/DesktopNetworkCost.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
 import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
@@ -239,6 +240,8 @@ const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
 );
 
 const layerDesktopWindow = DesktopWindow.layer.pipe(
+  // SCIENT-FORK: the window reports corrected macOS window buttons through this journal.
+  Layer.provide(DesktopUpdateFacts.layer),
   // SCIENT-FORK: the same journal layer as the updater's, so both share one journal.
   Layer.provideMerge(
     DesktopTelemetryPublisher.layer.pipe(
@@ -326,6 +329,7 @@ const layerDesktopApplication = Layer.mergeAll(
       Layer.provide(DesktopUpdatePolicy.layer),
       // SCIENT-FORK: the same journal layer as the telemetry publisher's.
       Layer.provide(DesktopUpdateFacts.layer),
+      Layer.provide(DesktopNetworkCost.layer),
       // The same layer as the foundation's, so the policy is still read once.
       Layer.provide(DesktopManagedPolicy.layer),
     ),

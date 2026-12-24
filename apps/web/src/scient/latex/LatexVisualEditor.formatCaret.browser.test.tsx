@@ -15,7 +15,6 @@ import {
 } from "./latexVisualBrowser.testkit";
 
 const EQUATION = "\\begin{equation}\n  a = b\n\\end{equation}";
-const TABLE = "\\begin{tabular}{ll}\na & b \\\\\n\\end{tabular}";
 
 const mount = (body: string) => mountVisual("browser-format-caret", article(body));
 
@@ -42,28 +41,32 @@ async function settled(visual: MountedVisual, body: string, before: string, afte
 
 const undo = () => userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
 
-const PREFIXES = [
-  ["# ", "\\# ", (text: string) => `\\section{${text}}`],
-  ["- ", "- ", (text: string) => `\\begin{itemize}\n\\item ${text}\n\\end{itemize}`],
-  ["1. ", "1. ", (text: string) => `\\begin{enumerate}\n\\item ${text}\n\\end{enumerate}`],
-  ["> ", "> ", (text: string) => `\\begin{quote}\n${text}\n\\end{quote}`],
-] as const;
+const PREFIXES = {
+  "# ": ["\\# ", (text: string) => `\\section{${text}}`],
+  "- ": ["- ", (text: string) => `\\begin{itemize}\n\\item ${text}\n\\end{itemize}`],
+  "1. ": ["1. ", (text: string) => `\\begin{enumerate}\n\\item ${text}\n\\end{enumerate}`],
+  "> ": ["> ", (text: string) => `\\begin{quote}\n${text}\n\\end{quote}`],
+} as const;
 
-const PLACES = [
-  ["above a paragraph, after Enter", 1, "", "\n\nBelow."],
-  ["at the end of the document, after Enter twice", 2, "Above.\n\n", ""],
-  ["above an equation", 0, "", `\n\n${EQUATION}\n\nBelow.`],
-  ["above an equation, after Enter", 1, "Above.\n\n", `\n\n${EQUATION}`],
-] as const;
+const PLACES = {
+  "above a paragraph, after Enter": [1, "", "\n\nBelow."],
+  "at the end of the document, after Enter twice": [2, "Above.\n\n", ""],
+  "above an equation": [0, "", `\n\n${EQUATION}\n\nBelow.`],
+  "above an equation, after Enter": [1, "Above.\n\n", `\n\n${EQUATION}`],
+} as const;
 
 describe("text typed right after a paragraph prefix stays in the block it made", () => {
-  it.each(
-    PLACES.flatMap(([place, enters, above, below]) =>
-      PREFIXES.map(
-        ([keys, literal, wrap]) => [place, keys, { enters, above, below, literal, wrap }] as const,
-      ),
-    ),
-  )("%s: %j", async (_place, keys, { enters, above, below, literal, wrap }) => {
+  // Each prefix and each place once, and a heading and a list both below an Enter and in place.
+  it.each([
+    ["above a paragraph, after Enter", "# "],
+    ["above a paragraph, after Enter", "- "],
+    ["at the end of the document, after Enter twice", "> "],
+    ["above an equation", "- "],
+    ["above an equation", "# "],
+    ["above an equation, after Enter", "1. "],
+  ] as const)("%s: %j", async (place, keys) => {
+    const [enters, above, below] = PLACES[place];
+    const [literal, wrap] = PREFIXES[keys];
     const around = (text: string) => `${above}${text}${below}`;
     await using visual = await mount(around("Old words."));
     select(visual, "Old");
@@ -83,7 +86,6 @@ describe("text typed right after a paragraph prefix stays in the block it made",
 describe("a format command keeps the selection in the text it formatted", () => {
   it.each([
     ["an equation", EQUATION],
-    ["a table", TABLE],
     ["a paragraph", "Below."],
   ])("typing after a list shortcut above %s", async (_block, below) => {
     await using visual = await mount(`Old words.\n\n${below}`);

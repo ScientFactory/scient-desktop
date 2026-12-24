@@ -4,16 +4,18 @@ import {
 } from "./ModelRefreshRequests.ts";
 import {
   defaultInstanceIdForDriver,
-  type ProviderSetupError,
-  isProviderWorkspaceSnapshotCurrent,
-  isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import {
+  isProviderWorkspaceSnapshotCurrent,
+  isProviderWorkspaceSnapshotPending,
   type ProviderRuntimeModeLimit,
-  type SecretReference,
   type ServerProvider,
   type ServerProviderUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -91,11 +93,11 @@ import {
 import { nextInventoryReadSequence } from "./ProviderNativeInventory.ts";
 // SCIENT-FORK:END
 
-import {
-  ProviderInstanceId as ProviderInstanceIdSchema,
-  type ProviderConnectionOperation,
-  type ProviderRuntimeSummary,
-} from "@t3tools/contracts";
+import { ProviderInstanceId as ProviderInstanceIdSchema } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderConnectionOperation,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
 
 import * as Schema from "effect/Schema";
 

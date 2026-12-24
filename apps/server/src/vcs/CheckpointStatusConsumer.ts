@@ -3,7 +3,7 @@
  * Paths stay raw bytes: `-z` output is unquoted, and a filename that is not
  * valid UTF-8 (allowed on Linux) must still reach lstat unchanged.
  */
-import { VcsCheckpointUnavailableError } from "@t3tools/contracts";
+import { VcsCheckpointUnavailableError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 
 const CHECKPOINT_ENUMERATION_LIMITS = {

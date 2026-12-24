@@ -7,10 +7,9 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   PREFERRED_DEFAULT_CODEX_MODELS,
   type ModelCapabilities,
-  type ProviderDriverKind,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 
 import { codexModelFamily, type SelectableModelOption } from "./model.ts";
 import { isAgentModelDriver, resolveHiddenModels } from "./scientModelVisibility.ts";

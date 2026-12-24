@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { msg, T, useGT } from "gt-react";
 import { ArrowLeftIcon, CheckIcon, LanguagesIcon } from "lucide-react";
 import { type ComponentType, type ReactNode, useContext, useId, useState } from "react";

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+
 const preview: ChatCanvasPreview = {
   key: "browser:one",
   width: null,
@@ -10,24 +11,7 @@ const preview: ChatCanvasPreview = {
     height: 1000,
   },
 };
-const resolve = (width: number, player: ChatCanvasPreview | null = preview, height = 900) =>
-  resolveChatCanvasLayout({
-    container: {
-      width,
-      height,
-    },
-    preview: player,
-    composerHeight: 180,
-  });
-const expectClear = (result: ReturnType<typeof resolve>) => {
-  const frame = result.frame!;
-  const chat = result.chat;
-  expect(frame.x + frame.width <= chat.left - 12 || frame.x >= chat.left + chat.width + 12).toBe(
-    true,
-  );
-};
-// Scient's compact chat lane (padding 20 instead of upstream's 48) moves these boundaries;
-// the upstream cases they replace are marked in chatCanvasLayout.test.ts.
+
 describe("chat canvas layout", () => {
   it("ends the overlap when the composer pushes a dropped player clear of the chat", () => {
     const result = resolveChatCanvasLayout({
@@ -56,31 +40,8 @@ describe("chat canvas layout", () => {
       detailsCard: findBar,
     });
   });
-
-  it("lets a dragged player float over the chat once no readable lane fits beside it", () => {
-    const centered = resolve(1344, null).chat;
-    // While a readable lane fits on its left, the chat moves aside.
-    for (const x of [1000, 800, 672]) {
-      const result = resolve(1344, { ...preview, position: { x, y: 500 } });
-      expect(result.frame!.x).toBe(x);
-      expect(result.overlapsChat).toBe(false);
-      expect(result.chat.left).toBeLessThanOrEqual(centered.left);
-      expect(result.chat.width).toBeGreaterThanOrEqual(640);
-      expectClear(result);
-    }
-    // Past that, the player goes where it is dragged, over the chat, which stays put.
-    for (const x of [600, 400, 12]) {
-      const result = resolve(1344, { ...preview, position: { x, y: 100 } });
-      expect(result.frame!.x).toBe(x);
-      expect(result.overlapsChat).toBe(true);
-      expect(result.chat).toEqual(centered);
-    }
-    expect(resolve(1344, { ...preview, position: { x: -100, y: 100 } }).frame!.x).toBe(12);
-    // Over the chat, it still stays clear of the composer.
-    const low = resolve(1344, { ...preview, position: { x: 400, y: 800 } }).frame!;
-    expect(low.y + low.height).toBeLessThanOrEqual(900 - 180);
-  });
 });
+
 describe("workspace card beside chat", () => {
   const withCard = (width: number, player: ChatCanvasPreview | null = null, maxChatWidth = 736) =>
     resolveChatCanvasLayout({

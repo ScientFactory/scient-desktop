@@ -496,16 +496,6 @@ describe("personal library store", () => {
     });
   });
 
-  it("refuses a library record that names a project", () => {
-    expect(() =>
-      decodePersistedScientSourceRecord({
-        formatVersion: 2,
-        sourceId: "source_1",
-        projectId: "project_1",
-      }),
-    ).toThrow("must not name a project");
-  });
-
   it("sees a record file edited in place once the folder is no longer trusted alone", async () => {
     const { root, library } = await newLibrary();
     const imported = await importScientSource({

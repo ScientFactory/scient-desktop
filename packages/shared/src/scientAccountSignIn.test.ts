@@ -1,4 +1,4 @@
-import { AccountId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 

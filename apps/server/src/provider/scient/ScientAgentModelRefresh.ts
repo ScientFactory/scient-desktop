@@ -1,8 +1,5 @@
-import {
-  ProviderDriverKind,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import * as Deferred from "effect/Deferred";

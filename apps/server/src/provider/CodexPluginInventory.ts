@@ -8,12 +8,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import {
-  isCodexRemoteCatalogPlugin,
-  type ServerProviderMcpServer,
-  type ServerProviderMcpServerStatus,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+import { isCodexRemoteCatalogPlugin } from "@t3tools/contracts/scient/extensions";
+import type {
+  ServerProviderMcpServer,
+  ServerProviderMcpServerStatus,
+  ServerProviderPlugin,
+} from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -42,7 +42,7 @@ import type {
 } from "./ScientProviderInstanceSeams.ts";
 
 type CodexAppServerClient = CodexClient.CodexAppServerClient["Service"];
-type CodexMcpServerStatus = CodexSchema.V2ListMcpServerStatusResponse__McpServerStatus;
+type CodexMcpServerStatus = CodexSchema.V2McpServerStatus;
 
 /** Inventory enrichment runs off the probe's and the workspace scan's path. */
 const CODEX_INVENTORY_ENRICHMENT_TIMEOUT = Duration.seconds(20);
@@ -59,10 +59,7 @@ const CODEX_MCP_SIGN_IN_TIMEOUT_SECONDS = 300;
 const CODEX_MCP_SIGN_IN_WAIT = Duration.seconds(CODEX_MCP_SIGN_IN_TIMEOUT_SECONDS + 30);
 
 const CODEX_PLUGIN_SOURCE: Readonly<
-  Record<
-    CodexSchema.V2PluginInstalledResponse__PluginSource["type"],
-    ServerProviderPlugin["source"]
-  >
+  Record<CodexSchema.V2PluginSummary["source"]["type"], ServerProviderPlugin["source"]>
 > = {
   local: "local",
   remote: "remote",
@@ -77,10 +74,7 @@ const CODEX_UNINSTALLABLE_PLUGIN_SOURCES: Readonly<Record<string, true>> = {
 };
 
 const CODEX_MCP_RUNTIME_STATUS: Readonly<
-  Record<
-    CodexSchema.V2ListMcpServerStatusResponse__McpServerConnectionStatus,
-    ServerProviderMcpServerStatus
-  >
+  Record<NonNullable<CodexMcpServerStatus["runtimeStatus"]>, ServerProviderMcpServerStatus>
 > = {
   notStarted: "pending",
   starting: "pending",
@@ -196,10 +190,8 @@ const requestCodexInstalled = Effect.fn("requestCodexInstalled")(function* (
   return response;
 });
 
-export const requestCodexInstalledPlugins = (
-  client: CodexAppServerClient,
-  cwds?: ReadonlyArray<string>,
-) => requestCodexInstalled(client, cwds).pipe(Effect.map(parseCodexInstalledPlugins));
+const requestCodexInstalledPlugins = (client: CodexAppServerClient, cwds?: ReadonlyArray<string>) =>
+  requestCodexInstalled(client, cwds).pipe(Effect.map(parseCodexInstalledPlugins));
 
 /** A single path segment: never a separator, `.` or `..`, so a cache path cannot leave its slot. */
 const pathSegment = (value: string) =>

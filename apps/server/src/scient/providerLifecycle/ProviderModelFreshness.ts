@@ -3,7 +3,7 @@
  * check never re-reads them. Opening the model picker asks for new models; reload a list older
  * than {@link MODEL_LIST_MAX_AGE_MS} then, in the background, while the picker shows the old one.
  */
-import { publishedProviderConnectionOperation } from "@t3tools/contracts";
+import { publishedProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

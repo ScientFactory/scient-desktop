@@ -1,9 +1,9 @@
-import {
-  GOOGLE_SITE,
-  type BrowserProfileId,
-  type PreviewAutomationOpenInput,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+import { GOOGLE_SITE } from "@t3tools/contracts/scient/accounts";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type {
+  PreviewAutomationOpenInput,
+  PreviewAutomationStatus,
+} from "@t3tools/contracts/previewAutomation";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

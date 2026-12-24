@@ -1,4 +1,5 @@
-import type { ClientSettings, PodcastLanguage } from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { PodcastLanguage } from "@t3tools/contracts/scient/chatGptDictation";
 
 import type { PodcastVoice } from "@t3tools/shared/podcastDocument";
 export {

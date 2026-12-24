@@ -4,7 +4,8 @@ import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 
 const INLINE_LINK = /!?\[[^\]]*\]\((<[^>]+>|[^\s)]+)(?:\s+["'][^)]*["'])?\)/g;
-const REFERENCE_LINK = /^\s{0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)/gm;
+// A [^label]: definition contains prose. INLINE_LINK still checks links in that prose.
+const REFERENCE_LINK = /^[ \t]{0,3}\[(?!\^[^\s\]]+\])[^\]]+\]:\s*(<[^>]+>|\S+)/gm;
 const EXTERNAL_OR_ANCHOR = /^(?:[a-z][a-z\d+.-]*:|#|\/\/)/i;
 const IGNORE_NEXT_LINE = "<!-- markdown-link-check: ignore-next-line -->";
 

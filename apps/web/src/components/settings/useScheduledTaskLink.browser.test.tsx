@@ -1,7 +1,7 @@
 import { render } from "../../../test/render";
 
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts";
+import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { useScheduledTaskLink } from "./useScheduledTaskLink";
 
 // regression: a382619321 fix(settings): follow deep links without resetting page state

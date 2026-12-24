@@ -1,5 +1,5 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EditorSelection } from "@pierre/diffs/edit";
 import type { GetHoveredLineResult, SelectedLineRange } from "@pierre/diffs";
 import type { Editor } from "@pierre/diffs/edit";
@@ -26,6 +26,17 @@ import { installLatexFileCompletion } from "~/scient/latex/latexFileCompletion";
 import { bibliographyPaths } from "~/scient/latex/latexAuthoringModel";
 import { useLatexCitationSuggestions } from "~/scient/latex/useLatexCitationSuggestions";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
+import {
+  normalizedEditsFromSourcePatches,
+  sourceStringChange,
+  SourceText,
+  type DocumentSourcePatch,
+} from "@scientfactory/scient-document";
+import {
+  pierreForm,
+  pierreLineEnding,
+  pierreText,
+} from "~/scient/markdownEditor/host/sourceLineEndings";
 
 import {
   FILE_ACTIVE_RANGE_ATTRIBUTE,
@@ -53,6 +64,10 @@ export function useScientFileEditorBindings<Annotation>({
   onEditorSelectionChange,
   onRunShortcut,
   outsideSource,
+  viewActive = true,
+  projectedSource,
+  shownSource,
+  onCompositionSettled,
 }: {
   editor: Editor<"file", Annotation, undefined> | null;
   environmentId: EnvironmentId;
@@ -72,6 +87,16 @@ export function useScientFileEditorBindings<Annotation>({
   onRunShortcut: ((selection: EditorSelection | null) => void) | undefined;
   /** A new version of the file, while the editor still shows the one before it. */
   outsideSource: string | null;
+  /**
+   * False while this editor is the dormant view of a paired document: it then takes no outside
+   * update (it catches up when it becomes active) and so never refuses one for the document.
+   */
+  viewActive?: boolean;
+  /** Set during an in-place projection to the exact source it moves the editor to. */
+  projectedSource?: MutableRefObject<string | null>;
+  /** The exact source the editor shows, when it can differ from Pierre's one-ending text. */
+  shownSource?: () => string;
+  onCompositionSettled?: () => void;
 }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- brings a new version of the file into the open editor, which holds its own text.
   useLayoutEffect(() => {
@@ -82,34 +107,36 @@ export function useScientFileEditorBindings<Annotation>({
   const reportExternalVersion = useStableCallback((version: number) =>
     externalBindings.current.onExternalVersionApplied?.(version),
   );
+  const readShownSource = useStableCallback(() => shownSource?.() ?? editor?.getText() ?? "");
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an external-projection applier with the editor persistence layer until unmount
   useLayoutEffect(
     () =>
-      externalPersistence?.registerExternalProjection((update) => {
-        if (!editor || !editor.getFile() || editor.isComposing) return "defer";
-        const prepared = editor.prepareExternalEdits(
-          update.previousSource,
-          update.patches.map((patch) => ({
-            start: patch.start,
-            end: patch.end,
-            text: patch.replacement,
-          })),
-        );
-        if (!prepared) return null;
-        return () => {
-          applyingExternal.current = true;
-          applyExternalProjection(
-            () => {
-              prepared();
-              reportExternalVersion(update.editVersion);
-            },
-            () => {
-              applyingExternal.current = false;
-            },
-          );
-        };
-      }),
-    [applyingExternal, editor, externalPersistence, reportExternalVersion],
+      viewActive
+        ? externalPersistence?.registerExternalProjection((update) => {
+            if (!editor || !editor.getFile() || editor.isComposing) return "defer";
+            const prepared = prepareShownSourceEdits(
+              editor,
+              readShownSource(),
+              update.previousSource,
+              update.patches,
+            );
+            if (!prepared) return null;
+            return () =>
+              applyShownSource({ applyingExternal, projectedSource }, update.source, () => {
+                prepared();
+                reportExternalVersion(update.editVersion);
+              });
+          })
+        : undefined,
+    [
+      applyingExternal,
+      editor,
+      externalPersistence,
+      reportExternalVersion,
+      viewActive,
+      projectedSource,
+      readShownSource,
+    ],
   );
 
   const reportEditorSelection = () => {
@@ -192,7 +219,10 @@ export function useScientFileEditorBindings<Annotation>({
   return {
     mathInput,
     onCompositionEnd: () =>
-      queueMicrotask(() => externalBindings.current.externalPersistence?.resumeExternalUpdates()),
+      queueMicrotask(() => {
+        externalBindings.current.externalPersistence?.resumeExternalUpdates();
+        onCompositionSettled?.();
+      }),
     onKeyDownCapture: (event: KeyboardEvent<HTMLDivElement>) => {
       if (
         onRunShortcut === undefined ||
@@ -211,38 +241,52 @@ export function useScientFileEditorBindings<Annotation>({
   };
 }
 
+/**
+ * Prepares exact source patches against an editor that shows `shown` (the exact source) in its
+ * own single line ending. Offsets go through the source's line table, and inserted line breaks
+ * are written in the editor's ending. Null when the editor does not show `previousSource`.
+ */
+export function prepareShownSourceEdits<Annotation>(
+  editor: Editor<"file", Annotation, undefined>,
+  shown: string,
+  previousSource: string,
+  patches: ReadonlyArray<DocumentSourcePatch>,
+) {
+  if (shown !== previousSource) return null;
+  const displayed = editor.getText();
+  if (displayed === previousSource)
+    return editor.prepareExternalEdits(
+      previousSource,
+      patches.map((patch) => ({ start: patch.start, end: patch.end, text: patch.replacement })),
+    );
+  // Pierre shows a mixed-ending source in one ending, the first one: map through the normalized
+  // text. Pierre takes the first ending of what it is given, so when the edits change that one,
+  // every shown line changes with it.
+  const ending = pierreLineEnding(displayed);
+  const previous = SourceText.from(previousSource);
+  const exact = patches.map((patch) => ({
+    ...patch,
+    removed: previousSource.slice(patch.start, patch.end),
+  }));
+  const next = previous.apply(exact).toString();
+  if (/[\r\n]/u.test(next) && pierreLineEnding(next) !== ending)
+    return editor.prepareExternalEdits(displayed, [minimalSourceEdit(displayed, pierreForm(next))]);
+  const normalized = normalizedEditsFromSourcePatches(previous, exact);
+  const display = SourceText.from(displayed);
+  return editor.prepareExternalEdits(
+    displayed,
+    normalized.map((edit) => ({
+      start: display.sourceOffset(edit.start),
+      end: display.sourceOffset(edit.end),
+      text: pierreText(edit.text, ending),
+    })),
+  );
+}
+
 /** The smallest edit from one source to another, so a caret elsewhere stays where it is. */
 export function minimalSourceEdit(previous: string, current: string) {
-  const splitsBoundary = (source: string, offset: number) => {
-    if (offset === 0 || offset === source.length) return false;
-    const before = source.charCodeAt(offset - 1);
-    const after = source.charCodeAt(offset);
-    return (
-      (before === 13 && after === 10) ||
-      (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff)
-    );
-  };
-  let start = 0;
-  while (start < previous.length && start < current.length && previous[start] === current[start])
-    start += 1;
-  while (splitsBoundary(previous, start) || splitsBoundary(current, start)) start -= 1;
-  let suffix = 0;
-  while (
-    suffix < previous.length - start &&
-    suffix < current.length - start &&
-    previous[previous.length - suffix - 1] === current[current.length - suffix - 1]
-  )
-    suffix += 1;
-  while (
-    splitsBoundary(previous, previous.length - suffix) ||
-    splitsBoundary(current, current.length - suffix)
-  )
-    suffix -= 1;
-  return {
-    start,
-    end: previous.length - suffix,
-    text: current.slice(start, current.length - suffix),
-  };
+  const { start, end, afterEnd } = sourceStringChange(previous, current);
+  return { start, end, text: current.slice(start, afterEnd) };
 }
 
 /**
@@ -258,20 +302,37 @@ export function moveEditorToSource<Annotation>(
   if (previous === source || editor.isComposing) return;
   const { start, end, text } = minimalSourceEdit(previous, source);
   const prepared = editor.prepareExternalEdits(previous, [{ start, end, text }]);
-  applyingExternal.current = true;
-  applyExternalProjection(
-    () => {
-      if (prepared !== null) {
-        prepared();
-        return;
-      }
-      const range = { start: sourcePosition(previous, start), end: sourcePosition(previous, end) };
-      editor.applyEdits([{ range, newText: text }]);
-    },
-    () => {
-      applyingExternal.current = false;
-    },
-  );
+  applyShownSource({ applyingExternal }, source, () => {
+    if (prepared !== null) {
+      prepared();
+      return;
+    }
+    const range = { start: sourcePosition(previous, start), end: sourcePosition(previous, end) };
+    editor.applyEdits([{ range, newText: text }]);
+  });
+}
+
+/**
+ * Runs an edit that moves the editor to the document's `source` (not the writer's typing): the
+ * change Pierre reports for it is not taken as an edit, and while it runs the editor is known to
+ * show `source` exactly, every line ending included.
+ */
+export function applyShownSource(
+  guards: {
+    readonly applyingExternal: MutableRefObject<boolean>;
+    readonly projectedSource?: MutableRefObject<string | null> | undefined;
+  },
+  source: string,
+  apply: () => void,
+): void {
+  guards.applyingExternal.current = true;
+  if (guards.projectedSource) guards.projectedSource.current = source;
+  try {
+    apply();
+  } finally {
+    guards.applyingExternal.current = false;
+    if (guards.projectedSource) guards.projectedSource.current = null;
+  }
 }
 
 type RenderedFile = Pick<Parameters<FilePostRender>[1], "setSelectedLines">;
@@ -399,12 +460,4 @@ function AddCommentGutterButton(props: { readonly onClick: () => void }) {
       <MessageSquarePlus className="size-3" />
     </button>
   );
-}
-
-function applyExternalProjection(apply: () => void, finish: () => void) {
-  try {
-    apply();
-  } finally {
-    finish();
-  }
 }

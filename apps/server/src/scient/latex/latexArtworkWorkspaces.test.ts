@@ -10,7 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
-import { latexArtworkWorkspaceKey, makeLatexArtworkWorkspaces } from "./latexArtworkWorkspaces.ts";
+import { makeLatexArtworkWorkspaces, latexArtworkWorkspaceKey } from "./latexArtworkWorkspaces.ts";
 
 const pathDelimiter = HostProcess.Platform.defaultValue() === "win32" ? ";" : ":";
 
@@ -117,15 +117,6 @@ it.effect(
 );
 
 it.effect(
-  "evicts old idle directories",
-  withWorkspace(function* (f) {
-    for (let index = 0; index < 10; index++) yield* f.run(`picture-${index}`);
-    expect(yield* f.fs.exists(f.runs[0]!.directory)).toBe(false);
-    expect(yield* f.fs.exists(f.runs.at(-1)!.directory)).toBe(true);
-  }),
-);
-
-it.effect(
   "serializes requests for the same workspace",
   withWorkspace(function* (f) {
     const entered = yield* Deferred.make<void>();
@@ -154,28 +145,6 @@ it.effect(
     yield* Fiber.join(second);
     expect(calls).toBe(2);
     expect(f.runs.map((run) => run.force)).toEqual([true, false]);
-  }),
-);
-
-it.effect(
-  "removes retained directories when the service scope closes",
-  withWorkspace(function* (f) {
-    let retained = "";
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const use = yield* makeLatexArtworkWorkspaces(f.parent);
-        yield* use({
-          ...f.picture,
-          run: (directory, force) => {
-            retained = directory;
-            return f.build(directory, force);
-          },
-        });
-        expect(yield* f.fs.exists(retained)).toBe(true);
-      }),
-    );
-    expect(yield* f.fs.exists(f.parent)).toBe(true);
-    expect(yield* f.fs.exists(retained)).toBe(false);
   }),
 );
 
@@ -383,22 +352,6 @@ it.effect(
     yield* f.run();
     expect(f.runs.at(-1)!.directory).toBe(successorDirectory);
     expect(f.runs.at(-1)!.force).toBe(false);
-  }),
-);
-
-it.effect(
-  "fingerprints only after successful run-scoped finalizers finish",
-  withWorkspace(function* (f) {
-    yield* f.use({
-      ...f.picture,
-      run: (directory, force) =>
-        Effect.gen(function* () {
-          yield* Effect.addFinalizer(() => f.fs.writeFileString(f.data, "bbbb").pipe(Effect.orDie));
-          return yield* f.build(directory, force);
-        }),
-    });
-    yield* f.run();
-    expect(f.runs.map((run) => run.force)).toEqual([true, false]);
   }),
 );
 

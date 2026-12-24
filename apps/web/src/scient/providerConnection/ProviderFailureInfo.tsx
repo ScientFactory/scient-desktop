@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
-import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { InfoIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";

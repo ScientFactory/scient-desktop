@@ -1,4 +1,4 @@
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { useGT } from "gt-react";
 import { Fragment, type ReactElement } from "react";
 

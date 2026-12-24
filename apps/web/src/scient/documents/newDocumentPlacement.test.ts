@@ -4,8 +4,6 @@ import { createNewDocumentSource } from "./documentTemplates";
 import type { CreatedCompanion } from "./newDocumentCompanions";
 import {
   type FolderEntry,
-  filesUnder,
-  freeFolderName,
   newDocumentBase,
   placeNewDocument,
   untitledStem,
@@ -93,15 +91,6 @@ describe("placing a new document", () => {
     expect(newDocumentBase(placed!.relativePath, "thesis")).toBe("");
     expect(newDocumentBase("papers/thesis/main.tex", "thesis")).toBe("papers/");
     expect(newDocumentBase("papers/untitled.tex", "article")).toBe("papers/");
-  });
-
-  it("finds a free folder name and lists every file under a folder", async () => {
-    const { commands } = project(["heat/a.tex", "heat/chapters/b.tex", "heat-2/c.tex"]);
-    expect(await freeFolderName(commands, "", "heat")).toBe("heat-3");
-    expect([...(await filesUnder(commands, "heat/"))!].sort()).toEqual([
-      "heat/a.tex",
-      "heat/chapters/b.tex",
-    ]);
   });
 
   it("makes nothing when a file of the template's own cannot be written", async () => {

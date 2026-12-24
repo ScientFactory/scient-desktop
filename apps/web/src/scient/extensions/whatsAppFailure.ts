@@ -3,7 +3,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentAuthorizationError, WhatsAppError } from "@t3tools/contracts";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { WhatsAppError } from "@t3tools/contracts/scient/whatsapp";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 

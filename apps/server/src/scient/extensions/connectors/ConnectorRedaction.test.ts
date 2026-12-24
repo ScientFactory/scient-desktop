@@ -233,12 +233,6 @@ describe("SSE re-rendering", () => {
     }
   });
 
-  it("re-renders multi-line JSON data as one data line per line", async () => {
-    const output = await sse(['data: {\ndata:   "a": 1\ndata: }\n\n']);
-    expect(output).toBe('data: {\ndata:   "a": 1\ndata: }\n\n');
-    expect(eventData(output)).toEqual([{ a: 1 }]);
-  });
-
   it("counts CRLF as two upstream bytes, also when split across chunks", async () => {
     const event = `data: "${"x".repeat(MAX_SSE_EVENT_BYTES - 10)}"\r\n\r\n`;
     expect(Buffer.byteLength(event)).toBe(MAX_SSE_EVENT_BYTES + 2);

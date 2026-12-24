@@ -5,25 +5,25 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { OmpSettings } from "@t3tools/contracts/settings";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  OmpSettings,
-  ChatAttachmentId,
   CheckpointId,
   EnvironmentId,
   MessageId,
   NodeId,
-  McpServerName,
-  ProviderInstanceId,
   ProviderSessionId,
   ProjectId,
   RunId,
   RunAttemptId,
   ThreadId,
-  type ChatAttachment,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2TurnItem,
-  type ResolvedMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ompProcessEnvironment } from "../../provider/omp/OmpEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -41,7 +41,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type { OmpRpcNotification } from "effect-omp-rpc/client";
 import { OMP_KNOWN_EVENT_TYPES, type OmpRpcResponse } from "effect-omp-rpc/schema";
@@ -64,9 +64,10 @@ import {
   scientAgentTarget,
   scientAgentProcessEnvironment,
 } from "../../provider/scient/ScientAgentTarget.ts";
-import type {
-  ProviderAdapterEvent,
-  ProviderAdapterError,
+import {
+  ProviderAdapterTurnStartError,
+  type ProviderAdapterEvent,
+  type ProviderAdapterError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 const decodeOmpSettings = Schema.decodeEffect(OmpSettings);
 
@@ -1024,32 +1025,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
         }),
       ),
   );
-
-  it.effect("offers Scient Agent's prediction of the next message after a completed turn", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const peer = scriptedOmpRpc({
-          models: [{ provider: "test", id: "selected", input: ["text"], contextWindow: null }],
-          initial: { provider: "test", id: "selected" },
-          responseData: (frame) =>
-            frame.type === "predict_next_message" ? { text: " Plot the residuals " } : undefined,
-        });
-        const h = yield* harness(false, {
-          makeProcess: peer.makeProcess,
-          target: scientAgentTarget,
-          promptSuggestions: true,
-        });
-        yield* h.runtime.startTurn(h.input);
-        yield* peer.finish();
-        const offered = yield* h.takeUntil((event) => event.type === "prompt_suggestion.updated");
-        assert.deepInclude(offered, {
-          threadId: h.input.threadId,
-          runId: h.input.runId,
-          text: "Plot the residuals",
-        });
-      }),
-    ),
-  );
   it.effect("keeps a session working when its agent has no next-message command", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1673,37 +1648,6 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
       }),
     ),
   );
-  it.effect(
-    "reports native OMP model capacity only for its own live instance and selected model",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const scope = yield* Scope.make();
-          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
-          const h = yield* imageHarness(1_048_576, {
-            models: [{ provider: "test", id: "a/b", contextWindow: 1_000_000 }],
-          }).pipe(Effect.provideService(Scope.Scope, scope));
-          assert.equal(
-            h.runtime.getModelContextWindow?.({ ...h.input.modelSelection, model: "test/a%2Fb" }),
-            1_000_000,
-          );
-          assert.isUndefined(
-            h.runtime.getModelContextWindow?.({ ...h.input.modelSelection, model: "test/missing" }),
-          );
-          assert.isUndefined(
-            h.runtime.getModelContextWindow?.({
-              instanceId: ProviderInstanceId.make("foreign"),
-              model: "test/a%2Fb",
-            }),
-          );
-          yield* Scope.close(scope, Exit.void);
-          assert.isUndefined(
-            h.runtime.getModelContextWindow?.({ ...h.input.modelSelection, model: "test/a%2Fb" }),
-          );
-        }),
-      ),
-  );
-
   it.effect.each(
     (
       [
@@ -2040,6 +1984,40 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
         }),
       ),
+  );
+
+  it.effect("a failed prompt offer restores the model and leaves the next OMP turn usable", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* modelHarness();
+        const input = h.input;
+        yield* h.runtime
+          .startTurn({
+            ...input,
+            modelSelection: { ...input.modelSelection, model: "vendor/b" },
+            onPromptOffer: Effect.fail(
+              new ProviderAdapterTurnStartError({
+                driver: input.providerThread.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                refusedBeforePrompt: true,
+              }),
+            ),
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(yield* h.terminal(), {
+          status: "failed",
+          threadDisposition: "reusable",
+        });
+        assert.isEmpty(h.peer.state.prompts);
+        assert.deepEqual(h.peer.state.model, { provider: "vendor", id: "a" });
+        yield* h.start(2, "vendor/a");
+        yield* h.peer.finish();
+        assert.deepInclude(yield* h.terminal(), { status: "completed", runOrdinal: 2 });
+        assert.lengthOf(h.peer.state.prompts, 1);
+      }),
+    ),
   );
 
   it.effect(

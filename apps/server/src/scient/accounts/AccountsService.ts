@@ -147,7 +147,6 @@ import type {
   ProfileStoreDoneInput,
   SessionCookie,
   AccountKeyUse,
-  TextGeneratorConfig,
   AccountPrivateUse,
   ApiKeyAuth,
   AccountSignIn,
@@ -172,7 +171,6 @@ import type {
   AccountApprovalDecision,
   AccountFillValues,
   AccountFilledTab,
-  CustomModelProtocol,
   AccountSaveInput,
   AccountSaveResult,
   AccountPendingInput,
@@ -185,27 +183,26 @@ import type {
   AccountSummary,
   AccountTarget,
   BrowserProfileRecord,
-  EnvironmentId,
   ProfileReceived,
   ProfileSendLog,
   ProfileSharedWith,
   SentProfileControls,
   AccountUseAction,
-  BrowserProfileId,
   BrowserProfileRecordUpdateInput,
   KeychainCandidatesResult,
   OnePasswordConnectInput,
   PasswordImportInput,
   PasswordImportResult,
-  ProjectId,
-  RunId,
-  ThreadId,
-  VaultSecretRef,
-  ConnectorId,
   DesktopWriteCheckInput,
   DesktopWriteCheckResult,
-} from "@t3tools/contracts";
-import { AccountId, AccountsError } from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { TextGeneratorConfig } from "@t3tools/contracts/settings";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
+import type { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
 // oxlint-disable effecttsgo/node-builtin-import -- Stable ids and digests for kept keys.
 import * as NodeCrypto from "node:crypto";
 import type { AccountAuthorization } from "@t3tools/shared/scientAccountAuthorization";
@@ -440,10 +437,20 @@ export interface AccountsServiceShape {
   /** The sign-outs `rememberSignOut` keeps, on this computer. */
   readonly signedOut: Effect.Effect<ReadonlyArray<SignOut>>;
   /**
-   * Advances with every sign-out recorded here. A sign-in Scient makes by itself notes it first and
+   * Advances with every sign-out recorded here, and every sign-in state an action leaves. A sign-in Scient makes by itself notes it first and
    * asks `signOutsSince` before each submit and when it settles: one made meanwhile ends it.
    */
   readonly signOutSequence: Effect.Effect<number>;
+  /**
+   * Of these sites, those nobody signed back in to in this profile since `sequence`: a sign-in on
+   * any row counts, one in the person's own tab being kept apart from a university's, unless a
+   * sign-out covering it came later. Where someone did, the session is theirs, not Scient's to end.
+   */
+  readonly notSignedInSince: (
+    sequence: number,
+    profileId: string,
+    sites: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>>;
   readonly signOutsSince: (sequence: number) => Effect.Effect<ReadonlyArray<SignOut>>;
   /**
    * Runs `publish` under the accounts lock only if the row's site has no sign-out standing or made
@@ -1080,10 +1087,13 @@ export interface AccountsServiceShape {
   /**
    * Keeps what Scient last saw of a sign-in, through `withSignIn` as a look, dated by the server
    * clock. `username`, from the page, names a passwordless row that had none, when signed in.
+   * `began`: the `signOutSequence` when the look started. What happened since wins: a sign-in or
+   * sign-out acted on meanwhile stays, and a site signed out of meanwhile isn't signed in.
    */
   readonly recordCheck: (
     accountId: AccountId,
     check: Omit<AccountSignIn, "at" | "by"> & { readonly username?: string | undefined },
+    began?: number,
   ) => Effect.Effect<void, AccountsError>;
   /**
    * Records the outcome of a use that `authorize` allowed; non-blocking unless `wait`, which a

@@ -10,8 +10,8 @@ import {
   AccountId,
   AccountsError,
   type ConnectorToolFailureClass,
-  type ExtensionsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { ExtensionsError } from "@t3tools/contracts/scient/extensions";
 import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";

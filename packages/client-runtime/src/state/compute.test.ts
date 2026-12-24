@@ -9,7 +9,7 @@ import {
   type ComputeExecutionRecord,
   type ComputeSessionRecord,
   type ComputeSessionStreamEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 import { applyComputeSessionStreamEvent, EMPTY_COMPUTE_SUBSCRIPTION_STATE } from "./compute.ts";
 

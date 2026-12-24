@@ -1,7 +1,8 @@
 import { render } from "../../../test/render";
 import "../../index.css";
 
-import type { EnvironmentId, ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

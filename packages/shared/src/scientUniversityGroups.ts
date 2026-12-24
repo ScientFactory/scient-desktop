@@ -2,9 +2,8 @@ import {
   BrowserProfileId,
   DEFAULT_BROWSER_PROFILE_ID,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type BrowserProfileRecord,
-  type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import type { BrowserProfileRecord, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
   libraryLink,
   openAthensUniversity,
@@ -141,32 +140,39 @@ export function membershipKeys(accounts: ReadonlyArray<AccountSummary>) {
 
 /** Journal routing may use another profile's institution, never its browser session.
  * A local membership (including a signed-out one) takes precedence over a shared one.
+ * `restores`: a session that ended and may be opened again counts too, but only at a university
+ * with no open session, so it never makes the choice between memberships ambiguous.
  */
 export function browsingUniversities(
   accounts: ReadonlyArray<AccountSummary>,
   profiles: ReadonlyArray<BrowserProfileRecord>,
   profileId: string,
+  restores?: (row: AccountSummary) => boolean,
 ): ReadonlyArray<AccountSummary> {
-  return universitiesInProfile(universityGroups(accounts), profiles, profileId, "browse");
+  const open = (row: AccountSummary) => row.signIn?.state === "signed-in";
+  return universityGroups(accounts).flatMap((group) => {
+    const inProfile = (eligible: (row: AccountSummary) => boolean) =>
+      membershipsInProfile(group, profiles, profileId, eligible);
+    const signedIn = inProfile(open);
+    const found = signedIn.length || !restores ? signedIn : inProfile(restores);
+    return found.length === 1 ? found[0]! : [];
+  });
 }
 
-// Sign out also covers a session whose primary connection has expired or is on hold.
-function universitiesInProfile(
-  groups: ReadonlyArray<UniversityGroup>,
+/** The group's eligible rows this profile may use: its own as one entry, else one per membership. */
+function membershipsInProfile(
+  group: UniversityGroup,
   profiles: ReadonlyArray<BrowserProfileRecord>,
   profileId: string,
-  purpose: "browse" | "sign-out",
-): ReadonlyArray<AccountSummary> {
+  eligible: (row: AccountSummary) => boolean,
+): ReadonlyArray<ReadonlyArray<AccountSummary>> {
   if (profileId === INCOGNITO_BROWSER_PROFILE_ID) return [];
   const profile = profiles.find((row) => row.profileId === profileId);
   if (profile?.retired || profile?.removed) return [];
-  const eligible = (row: AccountSummary) =>
-    purpose === "sign-out" || row.signIn?.state === "signed-in";
-  return groups.flatMap((group) => {
-    const here = group.rows.filter((row) => profileOf(row) === profileId);
-    if (here.length) return here.filter(eligible);
-    const allowed = group.memberships
-      .map(({ rows }) =>
+  const here = group.rows.filter((row) => profileOf(row) === profileId);
+  const candidates = here.length
+    ? [here.filter(eligible)]
+    : group.memberships.map(({ rows }) =>
         rows.filter((row) => {
           const details = universityDetails(row.details);
           if (!details || !eligible(row) || details.oneSession) return false;
@@ -185,10 +191,8 @@ function universitiesInProfile(
               other.source?.email?.toLowerCase() === email,
           );
         }),
-      )
-      .filter((rows) => rows.length > 0);
-    return allowed.length === 1 ? allowed[0]! : [];
-  });
+      );
+  return candidates.filter((rows) => rows.length > 0);
 }
 
 /** The group that holds a row. */
@@ -243,6 +247,32 @@ const profileOf = (row: AccountSummary) =>
     ("profileId" in row.details ? row.details.profileId : undefined) ?? DEFAULT_BROWSER_PROFILE_ID,
   );
 
+/** The university rows a profile uses, its own or another's shared with it, whatever their state. */
+const usedInProfile = (
+  groups: ReadonlyArray<UniversityGroup>,
+  profiles: ReadonlyArray<BrowserProfileRecord>,
+  profileId: string,
+) =>
+  groups.flatMap((group) => {
+    // Sign out also covers a session whose primary connection has expired or is on hold.
+    const found = membershipsInProfile(group, profiles, profileId, () => true);
+    return found.length === 1 ? found[0]! : [];
+  });
+
+/** What signing a membership out clears in one profile, other memberships used there kept. */
+export const signOutHostsIn = (
+  rows: ReadonlyArray<AccountSummary>,
+  all: ReadonlyArray<AccountSummary>,
+  profiles: ReadonlyArray<BrowserProfileRecord>,
+  profileId: string,
+) =>
+  signOutHosts(
+    rows,
+    usedInProfile(universityGroups(all), profiles, profileId).filter(
+      (other) => !rows.some((row) => row.accountId === other.accountId),
+    ),
+  );
+
 /** Clear the membership in every enabled profile, preserving other memberships' shared hosts. */
 export function signOutTargets(
   rows: ReadonlyArray<AccountSummary>,
@@ -261,7 +291,7 @@ export function signOutTargets(
     }),
   ]);
   return [...profileIds].flatMap((profileId) => {
-    const inProfile = universitiesInProfile(groups, profiles, profileId, "sign-out");
+    const inProfile = usedInProfile(groups, profiles, profileId);
     const clearing = inProfile.filter((row) => own.has(row.accountId));
     if (!clearing.length) return [];
     const others = inProfile.filter((row) => !own.has(row.accountId));

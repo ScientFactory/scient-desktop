@@ -2,7 +2,11 @@ import "~/index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { RoomParticipantId, ThreadRoomId, type ThreadRoom } from "@t3tools/contracts";
+import {
+  RoomParticipantId,
+  ThreadRoomId,
+  type ThreadRoom,
+} from "@t3tools/contracts/scient/threadRoom";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";

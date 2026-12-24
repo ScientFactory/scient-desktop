@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 
 const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
 

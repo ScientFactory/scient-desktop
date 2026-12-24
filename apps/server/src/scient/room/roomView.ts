@@ -1,8 +1,5 @@
-import type {
-  OrchestrationV2AppThread,
-  RoomGuestView,
-  RoomParticipantId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { RoomGuestView, RoomParticipantId } from "@t3tools/contracts/scient/threadRoom";
 import type * as DateTime from "effect/DateTime";
 
 import { activeParticipant, isExpired } from "./threadRoomDecider.ts";

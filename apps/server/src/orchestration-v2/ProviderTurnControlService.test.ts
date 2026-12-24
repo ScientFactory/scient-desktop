@@ -1,23 +1,24 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ServerConfig from "../config.ts";
 import { assert, it } from "@effect/vitest";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
   MessageId,
   NodeId,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -137,6 +138,7 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
       applyStoredEvents: () => Effect.void,
+      endDeletedThreadProviderWork: Effect.die("unused endDeletedThreadProviderWork"),
       getPendingHandoffSnapshot: () => Effect.die("unexpected handoff"),
       getNodeErrorItems: () => Effect.succeed([]),
       findWelcomeThreadId: () => Effect.die("unexpected bootstrap"),
@@ -150,6 +152,7 @@ function layerProjectionStore(
       countThreads: () => Effect.die("unused countThreads"),
       listActiveShellIndex: () => Effect.die("unused listActiveShellIndex"),
       listActiveThreads: () => Effect.die("unused listActiveThreads"),
+      listActiveThreadPage: () => Effect.die("unused listActiveThreadPage"),
       listOlderSettledThreads: () => Effect.die("unused listOlderSettledThreads"),
       readShellSnapshot: () => Effect.die("unused readShellSnapshot"),
       getPullRequestThreadContext: () => Effect.die("unused getPullRequestThreadContext"),
@@ -176,6 +179,7 @@ function layerProjectionStore(
       getConversationFork: () => Effect.succeed(null),
       getReleasableFiles: () => Effect.succeed([]),
       getHandoffItems: () => Effect.die("unused"),
+      getBoundedHandoffItems: () => Effect.die("unused"),
       sumTurnStartHistory: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),
       getNativeHistoryEstimates: () => Effect.die("unused native estimate"),

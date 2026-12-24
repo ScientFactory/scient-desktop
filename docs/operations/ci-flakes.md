@@ -159,6 +159,33 @@ the main tree, `.agents/skills/launch-video/SKILL.md`. Its name alone does not e
 
 ## Fixed
 
+### December 24, 2026
+
+- Test Web 5 › Test › `responseFollow.browser.test.tsx` › stops at a substantial message mid-run, and follows the work after it once the reader reads down to the end.
+  The last wait for the end failed with `expected false to be true` in PR runs
+  [51480682187](https://github.com/ScientFactory/scient-desktop/actions/runs/51480682187/job/159092388454) and
+  [51482226929](https://github.com/ScientFactory/scient-desktop/actions/runs/51482226929/job/159100943290).
+  An earlier test left `message-11` streaming, so the report here, which has the same id, resumed that reveal and was still short when the reader scrolled.
+  The streaming test now uses its own message id.
+  It also showed an app bug that is still open: a reader held within the end's allowance (three lines) who scrolls the rest of the way does not rejoin the follow,
+  so the message they just read keeps holding the view while the run works.
+- Test Web 5 › Test › `responseFollow.browser.test.tsx` › rests between changes: no frame loop while the run works and nothing changes.
+  It failed with `expected 6 to be less than or equal to 2` in
+  [PR run 51475758726](https://github.com/ScientFactory/scient-desktop/actions/runs/51475758726/job/159076031465). The fault was in the test:
+  the browser measured the revealed row only after the count began, and the follow's glide over the last line was counted as a loop.
+  The test now waits for that measurement, then wakes the follow once at rest before counting. Holding the measurement until the count
+  made the old test fail 11 of 12 runs and the new one none of 12. An idle loop added to the follow or to the reveal still fails it.
+
+### December 23, 2026
+
+- Test › Test › `apps/mobile-nitro/src/state/composerDrafts.test.ts` › keeps a queued message's existing mention when the run starts during the edit.
+  It hit its 5 s timeout four times, each time while still loading modules inside the test:
+  [queue run 51108812755](https://github.com/ScientFactory/scient-desktop/actions/runs/51108812755/job/157823717015) on 12-22, then on 12-23 PR runs
+  [51262284841](https://github.com/ScientFactory/scient-desktop/actions/runs/51262284841/job/158347153281) and [51268276600](https://github.com/ScientFactory/scient-desktop/actions/runs/51268276600/job/158366745100) (#1590),
+  and [queue run 51273676804](https://github.com/ScientFactory/scient-desktop/actions/runs/51273676804/job/158384655075), which removed #1589.
+  The file now loads its modules before any test starts, taken unchanged from T3's pingdotgg/t3code#63238.
+  With a 50 ms test limit the old file failed 3 of 3 runs and the new one passed 3 of 3.
+
 ### December 21, 2026
 
 - Test Server 9 › Test › `ChromeTabs.test.ts` › a Chrome write waits while the person types, masks their edit, and goes on once they pause.

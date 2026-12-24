@@ -11,7 +11,7 @@ import type {
   AccountSignInOutcome,
   AccountsSnapshot,
   AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { signedOutOnPurpose } from "@t3tools/shared/scientAccountSignIn";
 import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import * as Clock from "effect/Clock";

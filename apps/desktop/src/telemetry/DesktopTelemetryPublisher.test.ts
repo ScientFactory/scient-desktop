@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { HostPowerSnapshot } from "@t3tools/contracts";
+import type { HostPowerSnapshot } from "@t3tools/contracts/background";
 import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Option from "effect/Option";
@@ -29,6 +29,7 @@ const layerHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory
   register: () => Effect.void,
   recordMetrics: () => Effect.void,
   shutdown: Effect.void,
+  mainRendererGone: Stream.empty,
 });
 
 function layerElectronApp(
@@ -37,9 +38,6 @@ function layerElectronApp(
 ) {
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    // SCIENT-FORK:START scient-branding
-    name: Effect.succeed("Scient"),
-    // SCIENT-FORK:END scient-branding
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
@@ -55,8 +53,6 @@ function layerElectronApp(
       onMetricsRead();
       return metrics;
     }),
-    setAsDefaultProtocolClient: () => Effect.succeed(true),
-    setDesktopName: () => Effect.void,
     setDockIcon: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
     removeCommandLineSwitch: () => Effect.void,

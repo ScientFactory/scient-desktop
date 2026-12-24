@@ -2,7 +2,7 @@
  * Bind every flush RPC to the session authenticating its connection; another session cannot
  * register or answer for the window.
  */
-import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts";
+import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 import * as Stream from "effect/Stream";
 
 import type { ScientRpcHandlerSubset, ScientRpcObservers } from "../ScientRpcObservers.ts";

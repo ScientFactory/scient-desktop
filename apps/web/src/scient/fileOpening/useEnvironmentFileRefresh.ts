@@ -3,10 +3,10 @@ import {
   EnvironmentFilePath,
   type EnvironmentFileChangeEvent,
   type EnvironmentFilePrepareResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileOpening";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

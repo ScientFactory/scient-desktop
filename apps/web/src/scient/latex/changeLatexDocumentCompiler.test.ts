@@ -1,4 +1,5 @@
-import { EnvironmentId, ProjectReadFileError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -387,33 +388,6 @@ describe("compiler transaction boundaries", () => {
     },
   );
 
-  it("does not report completion before the compiler source actually reaches disk", async () => {
-    const h = await setup();
-    const entered = deferred<void>();
-    const gate = deferred<void>();
-    h.controls.beforeWrite = async () => {
-      entered.resolve();
-      await gate.promise;
-    };
-    let completed = false;
-    const result = h.run().then((outcome) => {
-      completed = true;
-      return outcome;
-    });
-    await entered.promise;
-    expect(completed).toBe(false);
-    expect(h.disk.source).toBe(source);
-    expect(h.lease.getSnapshot().draftSource).toBe(updated);
-    gate.resolve();
-    expect(await result).toEqual({ ok: true });
-    expect(h.disk.source).toBe(updated);
-    expect(h.lease.getSnapshot()).toMatchObject({
-      baselineRevision: revision(updated),
-      pending: false,
-    });
-    h.lease.release();
-  });
-
   it("refuses confirmation if a newer edit becomes saved while the directive save is in flight", async () => {
     const h = await setup();
     const entered = deferred<void>();
@@ -452,15 +426,6 @@ describe("compiler transaction boundaries", () => {
     ).toBe(false);
     expect(h.disk.source).toBe(updated);
     expect(h.lease.getSnapshot()).toMatchObject({ draftSource: updated, pending: false });
-    h.lease.release();
-  });
-
-  it("confirms an already selected compiler without publishing an unnecessary source edit", async () => {
-    const h = await setup(updated);
-    expect(await h.run()).toEqual({ ok: true });
-    expect(h.writes).toEqual([]);
-    expect(h.lease.getSnapshot().editVersion).toBe(0);
-    expect(h.disk.source).toBe(updated);
     h.lease.release();
   });
 

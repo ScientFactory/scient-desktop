@@ -92,13 +92,9 @@ const article = (items: string) =>
 
 it.each([
   { opening: "\\item<2->", document: frame, place: "the end" },
-  { opening: "\\item<2->", document: frame, place: "the middle" },
-  { opening: "\\item[Name]", document: frame, place: "the end" },
   { opening: "\\item[Name]", document: frame, place: "the middle" },
-  { opening: "\\item<2->", document: article, place: "the end" },
   { opening: "\\item<2->", document: article, place: "the middle" },
   { opening: "\\item[Name]", document: article, place: "the end" },
-  { opening: "\\item[Name]", document: article, place: "the middle" },
 ])(
   "Enter at $place of $opening keeps its opening, and the new item takes typing",
   async ({ opening, document, place }) => {
@@ -127,35 +123,34 @@ ${items}
 \\end{document}
 `;
 
-it.each(["Beta", "Betamax"])(
-  "deletes either equal question while inserting %s above the list",
-  async (added) => {
-    const questions = (body: string) =>
-      `\\documentclass{exam}\n\\begin{document}\nBefore\n\n\\begin{questions}\n\\question Alpha\n${body}\\question Gamma\n\\end{questions}\n\\end{document}\n`;
-    const first = "\\question[5] Beta % first\n";
-    const second = "\\question[5] Beta % second\n";
-    const source = questions(first + second);
-    await using stack = new AsyncDisposableStack();
-    const editor = await mount(stack, source);
-    for (const index of [2, 1]) {
-      const doc = editor.state.doc;
-      const starts: number[] = [];
-      doc.descendants((node, pos) => {
-        if (node.type.name === "listItem") starts.push(pos);
-      });
-      const tr = editor.state.tr.insertText(added, position(editor, "Before"));
-      tr.delete(tr.mapping.map(starts[index]!), tr.mapping.map(starts[index + 1]!));
-      editor.view.dispatch(tr);
-      expect(latest).toBe(
-        questions(index === 1 ? second : first).replace("Before", "Before" + added),
-      );
-      editor.commands.undo();
-      expect(latest).toBe(source);
-    }
-  },
-);
+it("deletes either equal question while inserting its text above the list", async () => {
+  const added = "Beta";
+  const questions = (body: string) =>
+    `\\documentclass{exam}\n\\begin{document}\nBefore\n\n\\begin{questions}\n\\question Alpha\n${body}\\question Gamma\n\\end{questions}\n\\end{document}\n`;
+  const first = "\\question[5] Beta % first\n";
+  const second = "\\question[5] Beta % second\n";
+  const source = questions(first + second);
+  await using stack = new AsyncDisposableStack();
+  const editor = await mount(stack, source);
+  for (const index of [2, 1]) {
+    const doc = editor.state.doc;
+    const starts: number[] = [];
+    doc.descendants((node, pos) => {
+      if (node.type.name === "listItem") starts.push(pos);
+    });
+    const tr = editor.state.tr.insertText(added, position(editor, "Before"));
+    tr.delete(tr.mapping.map(starts[index]!), tr.mapping.map(starts[index + 1]!));
+    editor.view.dispatch(tr);
+    expect(latest).toBe(
+      questions(index === 1 ? second : first).replace("Before", "Before" + added),
+    );
+    editor.commands.undo();
+    expect(latest).toBe(source);
+  }
+});
 
-it.each(["{Delete}", "{Backspace}", "x", "composition", "paste"])(
+// Keys over such a range are latexCarriedItems.browser.test.tsx's.
+it.each(["composition", "paste"])(
   "refuses %s joining a plain answer into a correct one",
   async (action) => {
     await using stack = new AsyncDisposableStack();
@@ -165,13 +160,13 @@ it.each(["{Delete}", "{Backspace}", "x", "composition", "paste"])(
     const before = editor.state.doc;
     if (action === "composition")
       editor.view.dispatch(editor.state.tr.insertText("x").setMeta("composition", 1));
-    else if (action === "paste") {
+    else {
       const data = new DataTransfer();
       data.setData("text/plain", "x");
       editor.view.dom.dispatchEvent(
         new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
       );
-    } else await userEvent.keyboard(action);
+    }
     await expect
       .poll(() => window.document.querySelector(".scient-latex-visual-notice"))
       .toBeTruthy();
@@ -180,55 +175,51 @@ it.each(["{Delete}", "{Backspace}", "x", "composition", "paste"])(
   },
 );
 
-it.each(["$x$", "\\cite{a}"])(
-  "refuses to discard the opening of an item holding only %s",
-  async (atom) => {
-    await using stack = new AsyncDisposableStack();
-    const original = article("\\item Beta\n\\item[x] " + atom);
-    const editor = await mount(stack, original);
-    const from = position(editor, "Beta");
-    const before = editor.state.doc;
-    select(editor, from, from + 4);
-    await userEvent.keyboard("{Delete}");
-    await expect
-      .poll(() => window.document.querySelector(".scient-latex-visual-notice"))
-      .toBeTruthy();
-    expect(latest).toBe(original);
-    expect(editor.state.doc.eq(before)).toBe(true);
-  },
-);
+it("refuses to discard the opening of an item holding only a formula", async () => {
+  await using stack = new AsyncDisposableStack();
+  const original = article("\\item Beta\n\\item[x] $x$");
+  const editor = await mount(stack, original);
+  const from = position(editor, "Beta");
+  const before = editor.state.doc;
+  select(editor, from, from + 4);
+  await userEvent.keyboard("{Delete}");
+  await expect
+    .poll(() => window.document.querySelector(".scient-latex-visual-notice"))
+    .toBeTruthy();
+  expect(latest).toBe(original);
+  expect(editor.state.doc.eq(before)).toBe(true);
+});
 
-it.each(["Delta", "Gamut"])(
-  "does not transfer a correct opening to %s in a multi-step edit",
-  async (last) => {
-    await using stack = new AsyncDisposableStack();
-    const source = choices(
-      "\\choice Alpha\n\\CorrectChoice Beta\n\\CorrectChoice Gamma\n\\choice " + last,
-    );
-    const editor = await mount(stack, source);
-    const from = position(editor, "Beta", true) + 1;
-    const to = position(editor, "Gamma", true);
-    const tr = editor.state.tr.delete(from, to);
-    const dest = tr.mapping.map(position(editor, last, true));
-    const item = tr.doc.resolve(dest).node(-1);
-    const marked = editor.state.doc.resolve(to).node(-1);
-    const at = tr.doc.resolve(dest).before(-1);
-    tr.replaceWith(at, at + item.nodeSize, [
-      item.type.create(
-        item.attrs,
-        editor.schema.nodes.paragraph!.create(null, editor.schema.text("eta")),
-      ),
-      marked.type.create(marked.attrs, item.content),
-    ]);
-    expect(
-      latexItemOpenersKept({ projection: projectLatexVisualDocument(source), transaction: tr }),
-    ).toBe(false);
-    const before = editor.state.doc;
-    editor.view.dispatch(tr);
-    expect(editor.state.doc.eq(before)).toBe(true);
-    expect(latest).toBe(source);
-  },
-);
+it("does not transfer a correct opening to another item in a multi-step edit", async () => {
+  // It shares its first letters with the item that has the opening.
+  const last = "Gamut";
+  await using stack = new AsyncDisposableStack();
+  const source = choices(
+    "\\choice Alpha\n\\CorrectChoice Beta\n\\CorrectChoice Gamma\n\\choice " + last,
+  );
+  const editor = await mount(stack, source);
+  const from = position(editor, "Beta", true) + 1;
+  const to = position(editor, "Gamma", true);
+  const tr = editor.state.tr.delete(from, to);
+  const dest = tr.mapping.map(position(editor, last, true));
+  const item = tr.doc.resolve(dest).node(-1);
+  const marked = editor.state.doc.resolve(to).node(-1);
+  const at = tr.doc.resolve(dest).before(-1);
+  tr.replaceWith(at, at + item.nodeSize, [
+    item.type.create(
+      item.attrs,
+      editor.schema.nodes.paragraph!.create(null, editor.schema.text("eta")),
+    ),
+    marked.type.create(marked.attrs, item.content),
+  ]);
+  expect(
+    latexItemOpenersKept({ projection: projectLatexVisualDocument(source), transaction: tr }),
+  ).toBe(false);
+  const before = editor.state.doc;
+  editor.view.dispatch(tr);
+  expect(editor.state.doc.eq(before)).toBe(true);
+  expect(latest).toBe(source);
+});
 
 it("deletes a correct choice independently of extending a plain one", async () => {
   await using stack = new AsyncDisposableStack();

@@ -3,15 +3,15 @@
  * thread and transfer, and Scient's frozen facts replace the live source link. Side chats keep
  * T3's own path.
  */
-import {
-  OrchestrationDispatchCommandError,
-  type OrchestrationV2ContextTransfer,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadProjection,
-  type ScientConversationFork,
-} from "@t3tools/contracts";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type {
+  OrchestrationV2ContextTransfer,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderTurn,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ScientConversationFork } from "@t3tools/contracts/scientConversationFork";
 import {
   ProviderTextSnapshotError,
   type CapturedProviderText,

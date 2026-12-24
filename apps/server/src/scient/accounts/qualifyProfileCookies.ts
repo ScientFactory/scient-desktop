@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/crypto-random-uuid -- Plain async browser work.
-import type { DesktopQualifyCase } from "@t3tools/contracts";
+import type { DesktopQualifyCase } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import {
   COPY_CASES,
   domainCookie,

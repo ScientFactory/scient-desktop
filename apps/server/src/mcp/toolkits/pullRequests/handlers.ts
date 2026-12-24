@@ -1,27 +1,32 @@
 import {
   CommandId,
-  GitCommandError,
-  GitManagerError,
   NonNegativeInt,
   PositiveInt,
-  type ProviderApprovalPushHooks,
+  TrimmedNonEmptyString,
+  type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError, GitManagerError } from "@t3tools/contracts/git";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderApprovalPushHooks } from "@t3tools/contracts/providerPolicy";
+import {
   type PullRequestActivity,
   type PullRequestDetail,
-  PullRequestListCursors,
   type PullRequestRef,
   type PullRequestReviewCommentDraft,
   type PullRequestCheck,
   type PullRequestReviewThread,
-  type OrchestrationProjectShell,
   type PullRequestState,
-  type PullRequestWatchUntil,
-  type OrchestrationV2ThreadShell,
+  PullRequestListCursors,
+} from "@t3tools/contracts/pullRequest";
+import {
   type SourceControlFailureReason,
   SourceControlProviderError,
-  type ThreadId,
-  type ThreadPullRequestLink,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import type {
+  PullRequestWatchUntil,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -37,6 +42,7 @@ import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import { parseRunUrl } from "../../../orchestration-v2/githubRunUrl.ts"; // SCIENT-FORK
 import * as PullRequestWatchService from "../../../pullRequest/PullRequestWatchService.ts";
 import {
   PullRequestTargetIncompleteError,
@@ -50,6 +56,7 @@ import {
   ownPullRequestRepositories,
   pullRequestSyncKey,
 } from "../../../pullRequest/pullRequestSyncKey.ts";
+import { endedNote } from "../../../sourceControl/mergedListPage.ts";
 import { sourceControlDefinitions } from "../../../sourceControl/sourceControlDefinitions.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -490,7 +497,10 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = requested ?? scope.thread?.threadId;
     if (threadId === undefined) {
-      return yield* new PullRequestThreadRequiredError({ acceptsThreadId });
+      return yield* new PullRequestThreadRequiredError({
+        acceptsThreadId,
+        linked: scope.client?.linked,
+      });
     }
     const thread = yield* engine.getThreadShell(threadId).pipe(
       Effect.map(Option.fromNullishOr),
@@ -577,6 +587,39 @@ const make = Effect.gen(function* () {
         : Effect.fail(new Failure({ cause }));
 
   // The domain service owns the registration span.
+  // SCIENT-FORK:START — a run can be dispatched outside a PR.
+  const setRunWatch = Effect.fnUntraced(function* (
+    input: { threadId?: ThreadId | undefined; url: string },
+    watching: boolean,
+  ) {
+    const thread = yield* requireThread(PullRequestForgeError, input.threadId);
+    const target = parseRunUrl(input.url);
+    if (!target)
+      return yield* new PullRequestForgeError({
+        detail:
+          "Pass a GitHub Actions run URL like https://github.com/owner/repo/actions/runs/123.",
+      });
+    yield* engine
+      .dispatch({
+        type: "thread.github-run.watch",
+        commandId: yield* commandId("github-run-watch", thread.id),
+        threadId: thread.id,
+        action: watching ? "start" : "stop",
+        url: target.url,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PullRequestForgeError({
+              cause,
+              detail: "Could not change the workflow watch. Use an active parent thread.",
+            }),
+        ),
+      );
+    return { url: target.url, watching };
+  });
+  // SCIENT-FORK:END
+
   const setWatching = Effect.fnUntraced(function* (
     input: PullRequestTargetInput & { readonly until?: PullRequestWatchUntil | undefined },
     watching: boolean,
@@ -584,7 +627,10 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const threadId = input.threadId ?? scope.thread?.threadId;
     if (threadId === undefined) {
-      return yield* new PullRequestThreadRequiredError({ acceptsThreadId: true });
+      return yield* new PullRequestThreadRequiredError({
+        acceptsThreadId: true,
+        linked: scope.client?.linked,
+      });
     }
     return yield* watches
       .setWatching({ threadId, target: input, watching, until: input.until })
@@ -1079,6 +1125,11 @@ const make = Effect.gen(function* () {
                 : {}),
               ...(wantsComments
                 ? {
+                    ...(activity.currentApprovers === undefined
+                      ? {}
+                      : {
+                          currentApprovers: activity.currentApprovers.map((actor) => actor.login),
+                        }),
                     comments: page.value.comments.map((comment) => ({
                       id: comment.id,
                       kind: comment.kind,
@@ -1088,6 +1139,9 @@ const make = Effect.gen(function* () {
                       ...(comment.editedAt ? { editedAt: comment.editedAt } : {}),
                       path: comment.path,
                       reviewState: comment.reviewState,
+                      ...(comment.approvalConfirmed === undefined
+                        ? {}
+                        : { approvalConfirmed: comment.approvalConfirmed }),
                     })),
                   }
                 : {}),
@@ -1305,6 +1359,8 @@ const make = Effect.gen(function* () {
         Effect.map((thread) => listThreadPullRequests(thread, input.cursor, input.states)),
       ),
     ),
+    watch_workflow_run: writesThread((input) => setRunWatch(input, true)), // SCIENT-FORK
+    unwatch_workflow_run: writesThread((input) => setRunWatch(input, false)), // SCIENT-FORK
     watch_pull_request: writesThread((input) => setWatching(input, true)),
     unwatch_pull_request: writesThread((input) => setWatching(input, false)),
     write_pull_request_guides: McpToolAccess.writesWithCapability((input) =>
@@ -1439,7 +1495,7 @@ const make = Effect.gen(function* () {
             cursor === undefined ? input.artifact : undefined,
           )),
         };
-      }),
+      }).pipe(pullRequests.withSharedProjectReads),
     ),
     pull_request_list: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -1450,6 +1506,7 @@ const make = Effect.gen(function* () {
             state: input.state ?? "open",
             involvement: input.involvement ?? "all",
             limit: input.limit ?? 30,
+            cutToLimit: true,
             ...(input.query === undefined ? {} : { query: input.query }),
             ...(input.cursor === undefined
               ? {}
@@ -1463,6 +1520,31 @@ const make = Effect.gen(function* () {
             ...(failure.reason === undefined ? {} : { reason: failure.reason }),
           });
         }
+        const unsearchedHosts = listed.providers.flatMap((provider) =>
+          provider.searchesOnHost ? [] : [provider.host],
+        );
+        const nextCursor =
+          Object.keys(listed.nextCursors).length === 0
+            ? null
+            : listCursors.encode(listed.nextCursors);
+        const notes = [
+          ...(input.query === undefined || unsearchedHosts.length === 0
+            ? []
+            : [
+                `query was not applied on ${unsearchedHosts.join(", ")}, which cannot search PRs. PRs from there may not match: check each one${nextCursor === null ? "" : ", and follow nextCursor for more"}.`,
+              ]),
+          ...(listed.ended ?? []).map(({ host, repository }) =>
+            endedNote({
+              name: repository,
+              rows: "PRs",
+              cursorField: nextCursor === null ? null : "nextCursor",
+              searches: !unsearchedHosts.includes(host),
+              query: input.query,
+              state: input.state,
+              limit: input.limit,
+            }),
+          ),
+        ];
         return {
           pullRequests: listed.entries.map((entry) => ({
             number: entry.number,
@@ -1478,10 +1560,8 @@ const make = Effect.gen(function* () {
             updatedAt: entry.updatedAt,
           })),
           truncated: listed.truncated,
-          nextCursor:
-            Object.keys(listed.nextCursors).length === 0
-              ? null
-              : listCursors.encode(listed.nextCursors),
+          nextCursor,
+          ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
         };
       }),
     ),
@@ -1769,8 +1849,9 @@ const make = Effect.gen(function* () {
           input.stack === true && !(yield* pullRequests.mergeLandsStack(ref))
             ? yield* stackMergeScope(ref, input)
             : {};
-        yield* pullRequests
+        const summary = yield* pullRequests
           .runAction({
+            replyWithSummary: true,
             ...ref,
             action: input.auto === true ? "enable-auto-merge" : "merge",
             expectedHeadSha: input.expectedHeadSha,
@@ -1778,6 +1859,7 @@ const make = Effect.gen(function* () {
             ...stack,
           })
           .pipe(Effect.mapError(forgeFailure));
+        if (summary?.state === "merged") return { ...identityOf(target), state: summary.state };
         // The host has acted by now, so a failed read is not a failed merge: an error here
         // would invite a second merge.
         return yield* pullRequests.summary({ ...ref, allowStale: false }).pipe(

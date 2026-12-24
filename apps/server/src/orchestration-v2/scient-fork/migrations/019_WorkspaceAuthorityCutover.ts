@@ -4,7 +4,8 @@
  * in the log: an appended event may not have reached its projection yet.
  * The explicit baseline records exactly the projected state at cutover.
  */
-import { EventId, OrchestrationV2AppThreadJson } from "@t3tools/contracts";
+import { EventId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2AppThreadJson } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";

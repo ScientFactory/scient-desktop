@@ -2,12 +2,10 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  MAX_PODCAST_SCRIPT_CHARACTERS,
-  type ModelSelection,
-  type PodcastLanguage,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { MAX_PODCAST_SCRIPT_CHARACTERS } from "@t3tools/contracts/project";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PodcastLanguage } from "@t3tools/contracts/scient/chatGptDictation";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { DESKTOP_PODCAST_VOICES } from "@t3tools/shared/desktopPodcastVoices";
 import { PODCAST_VOICES, podcastStemForTitle } from "@t3tools/shared/podcastDocument";

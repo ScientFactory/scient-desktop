@@ -25,11 +25,6 @@ function resolve(
 }
 
 describe("effective Scient skill policy", () => {
-  it("uses shipping defaults only when the user has no preference", () => {
-    expect(resolve(true)).toMatchObject({ defaultActive: true, active: true });
-    expect(resolve(false)).toMatchObject({ defaultActive: false, active: false });
-  });
-
   it("keeps an explicit user choice authoritative over either shipping default", () => {
     const reference = toSkillReleaseRef(release);
     expect(

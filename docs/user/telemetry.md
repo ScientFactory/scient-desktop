@@ -81,6 +81,10 @@ it.
   status, and how many connectors and tools there were. Never the connector's
   name, folder, site, address, search words or what its tools return, apart
   from the public name and site its sign-in events carry.
+- Whether Scient ran into one of a few known problems: macOS stopped finding
+  internet addresses (and for how long), Scient kept your processor busy while no
+  agent was working (how busy and for how long), or it had to move misplaced
+  window buttons. Never which addresses or programs were involved.
 - How many threads and projects you have. Only the numbers, never their names.
 - Your app version, operating system, device type and how you connected.
 - A random identifier for this installation. When available, it also links [feedback](./feedback.md)

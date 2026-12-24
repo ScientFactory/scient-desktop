@@ -1,5 +1,5 @@
-import { AsyncResult } from "effect/reactivity";
-import { EnvironmentId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const fakes = vi.hoisted(() => ({

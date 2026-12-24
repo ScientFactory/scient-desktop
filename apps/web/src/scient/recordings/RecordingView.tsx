@@ -11,7 +11,7 @@ import {
   MenuTrigger,
 } from "../../components/ui/menu";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT, useLocale } from "gt-react";
 import {
   ArrowDownIcon,

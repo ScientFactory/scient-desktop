@@ -5,7 +5,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { it as effectIt } from "@effect/vitest";
-import { ComputeExecutionId, ComputeProjectId, ComputeSessionId } from "@t3tools/contracts";
+import {
+  ComputeExecutionId,
+  ComputeProjectId,
+  ComputeSessionId,
+} from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 import { makeNotebookReader } from "../notebook/notebookReader.ts";
 import { compareResultRevisions } from "./resultComparison.ts";
@@ -20,7 +24,6 @@ import {
   makeResultsReader,
   prepareResultRun,
   publishScriptRun,
-  suggestedResultInputs,
   type SettledScriptRun,
 } from "./resultRevisions.ts";
 
@@ -506,20 +509,6 @@ describe("linked result revisions", () => {
     expect(
       (await makeResultsReader(place.layout, "p", place.root).list())[0]?.latest.causes,
     ).toEqual([{ kind: "input-changed", path: "data" }]);
-  });
-
-  it("suggests existing literal inputs for languages with no read recorder", async () => {
-    const { root } = await project();
-    await NodeFSP.writeFile(NodePath.join(root, "ignored.csv"), "id\n1\n");
-    const programs = [
-      ["analysis.R", '# "ignored.csv"\nread.csv("data/cohort.csv"); read.csv("missing.csv")'],
-      ["analysis.jl", '#= "ignored.csv" =#\nCSV.read("data/cohort.csv", DataFrame)'],
-      ["analysis.sql", "/* 'ignored.csv' */ SELECT * FROM 'data/cohort.csv'"],
-      ["analysis.m", "% 'ignored.csv'\nreadtable('data/cohort.csv'); readtable('../outside.csv')"],
-    ] as const;
-    for (const [path, code] of programs)
-      expect(await suggestedResultInputs(root, path, code)).toEqual(["data/cohort.csv"]);
-    expect(await suggestedResultInputs(root, "analysis.py", 'open("data/cohort.csv")')).toEqual([]);
   });
 
   it("retains run-start lockfile hashes and reports changes and removals", async () => {

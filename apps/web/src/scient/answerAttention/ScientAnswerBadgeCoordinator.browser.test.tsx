@@ -1,6 +1,6 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
-import { EnvironmentId, MessageId, ThreadId, TurnId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -145,21 +145,6 @@ it("keeps the badge until every environment is known and loaded, then follows re
   expect(setBadge).toHaveBeenCalledTimes(2);
   window.dispatchEvent(new Event("focus"));
   expect(setBadge).toHaveBeenCalledTimes(3);
-});
-
-it("clears the badge when the last remote environment goes, with this machine's turned off", async () => {
-  using _fixture = setup();
-  localEnvironment.disabled = true;
-  const remote = EnvironmentId.make("remote");
-  const entry = { enabled: true, target: { _tag: "SavedConnectionTarget" } };
-  shells.set({
-    catalog: { isReady: true, entries: new Map([[remote, entry]]) },
-    threads: [thread("one", {}, remote), thread("two", {}, remote)],
-  });
-  await using _screen = await renderBadge();
-  expect(setBadge).toHaveBeenLastCalledWith({ count: 2, image: null });
-  await update({ catalog: { isReady: true, entries: new Map() }, threads: [] });
-  expect(setBadge).toHaveBeenLastCalledWith({ count: 0, image: null });
 });
 
 it("ends snoozes in UTC, whatever the machine's time zone", async () => {

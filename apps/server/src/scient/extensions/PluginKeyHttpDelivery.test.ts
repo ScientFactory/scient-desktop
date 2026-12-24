@@ -3,15 +3,12 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import { expect, it } from "@effect/vitest";
-import { Effect, Context, Layer } from "effect";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";

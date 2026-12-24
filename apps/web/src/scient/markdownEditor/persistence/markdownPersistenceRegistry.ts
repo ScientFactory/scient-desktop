@@ -1,11 +1,19 @@
 import {
+  diffSourceLines,
   DocumentPersistenceCoordinator,
+  type DocumentChangeOptions,
+  type DocumentHistoryOutcome,
+  type DocumentHistoryPlan,
+  type DocumentHistoryStepOptions,
   type DocumentPatchReconciliation,
-  type DocumentPersistenceCurrentReview,
   type DocumentPersistenceOptions,
+  type DocumentReconciliation,
+  type DocumentSourceChange,
+  type DocumentSourceChangeSpan,
   type DocumentSourceEdit,
   type DocumentSourceEditOutcome,
   type ReconcileDocument,
+  type SourceText,
 } from "@scientfactory/scient-document";
 import {
   reconcileMarkdown,
@@ -14,7 +22,7 @@ import {
   type PrepareMarkdownExternalUpdate,
 } from "@scientfactory/scient-markdown";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId, ProjectReadFileResult } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
 import { randomUUID } from "~/lib/utils";
@@ -27,9 +35,12 @@ import {
 } from "./markdownPersistenceTransport";
 
 import {
+  asRecoveryCopyFailure,
   checkpointHoldsNothing,
   indexedDbMarkdownDrafts,
   MarkdownDraftCheckpointWriter,
+  type RecoveryCopyFailure,
+  type RecoveryCopyFailureKind,
   type MarkdownDraftCheckpoint,
   type MarkdownDraftCheckpointStore,
   type DocumentRenameIntent,
@@ -50,6 +61,22 @@ export type DocumentReconcileStrategy = ReconcileDocument<DocumentPatchReconcili
  */
 export const keepBothVersions: DocumentReconcileStrategy = () => null;
 
+/**
+ * Markdown's merge. A clean draft has nothing to merge: it takes the file, reached by exact line
+ * patches so separated changes stay separate (and undo steps on unchanged text survive).
+ */
+export const reconcileMarkdownDocument: DocumentReconcileStrategy = (base, local, disk, context) =>
+  base === local
+    ? {
+        source: disk,
+        patches: diffSourceLines(local, disk).map(({ start, end, replacement }) => ({
+          start,
+          end,
+          replacement,
+        })),
+      }
+    : reconcileMarkdown(base, local, disk, context);
+
 /** Markdown retains its existing reconciliation; native documents keep both versions. */
 export function documentReconcileStrategy(
   target: MarkdownPersistenceTarget,
@@ -64,6 +91,14 @@ export function documentReconcileStrategy(
  * journal only after the coordinator has a known acknowledgement.
  */
 export function documentKeepsCheckpoint(target: MarkdownPersistenceTarget): boolean {
+  return isScientMarkdownDocumentPath(target.relativePath);
+}
+
+/**
+ * Whether the session keeps the shared change log and undo history. Native
+ * editors (LaTeX, bibliography) keep their own, so they pay for neither.
+ */
+export function documentTracksSourceChanges(target: MarkdownPersistenceTarget): boolean {
   return isScientMarkdownDocumentPath(target.relativePath);
 }
 
@@ -95,9 +130,35 @@ export interface MarkdownPersistenceLease {
     input: DocumentPendingInput | null,
     editorOwner?: object,
   ) => boolean;
-  readonly change: (source: string, basedOnVersion: number) => boolean;
+  readonly change: (
+    source: string,
+    basedOnVersion: number,
+    options?: DocumentChangeOptions,
+  ) => boolean;
   /** A planned edit; refused with a reason, and the draft untouched, when it no longer fits. */
   readonly applyEdit: (edit: DocumentSourceEdit) => DocumentSourceEditOutcome;
+  /**
+   * The document's one undo history, shared by every view. The view that asks
+   * applies `change.patches` to itself (outside its own history) and restores
+   * `selection`. Refused while pending input holds the document; with
+   * `basedOnVersion`, refused as `stale` once the document has moved on.
+   */
+  readonly undo: (options?: DocumentHistoryStepOptions) => DocumentHistoryOutcome;
+  readonly redo: (options?: DocumentHistoryStepOptions) => DocumentHistoryOutcome;
+  /**
+   * The step `undo`/`redo` would take now, without taking it; null exactly when they would be
+   * refused. Take it with `{ basedOnVersion }` to get this step or `stale`, nothing else.
+   */
+  readonly planUndo: () => DocumentHistoryPlan | null;
+  readonly planRedo: () => DocumentHistoryPlan | null;
+  /** A view switch: the next edit starts a new undo step. Never an edit or a save. */
+  readonly closeHistoryGroup: () => void;
+  /** Exact composed change since `version`, or null when the log no longer reaches it. */
+  readonly getChangesSince: (version: number) => DocumentSourceChangeSpan | null;
+  /** Every accepted change, synchronously, before snapshot subscribers run. */
+  readonly subscribeChanges: (listener: (change: DocumentSourceChange) => void) => () => void;
+  /** The current draft as indexed pieces (line table, CRLF-aware offsets). */
+  readonly getDraftText: () => SourceText;
   readonly noteFreshnessHint: (reason?: string) => void;
   readonly flushNow: (options?: { readonly stopOnConflict?: boolean }) => Promise<boolean>;
   readonly recreateMissingCurrent: () => Promise<boolean>;
@@ -109,17 +170,16 @@ export interface MarkdownPersistenceLease {
     recoveryId: string,
     currentRevision: string | null,
   ) => Promise<boolean>;
-  readonly reviewRetainedCurrent: (
-    recoveryId: string,
-  ) => Promise<DocumentPersistenceCurrentReview | null>;
-  readonly reviewUnchangedRefusal: (currentRevision: string | null) => Promise<boolean>;
   readonly resolveWithLocal: (revision: string) => Promise<boolean>;
   readonly resolveWithDisk: () => Promise<boolean>;
   readonly resolveRestoredDraft: (choice: "keep" | "file") => Promise<boolean>;
   readonly restoreRecovery: () => boolean;
   readonly holdForRename: () => (() => void) | null;
-  /** Removes only a clean ordinary recovery copy; never a pending namespace intent. */
-  readonly settleRecoveryCopy?: () => Promise<boolean>;
+  /**
+   * Why this file's recovery copies are not being kept, or null while they
+   * are. Changes once per episode and notifies `subscribe` listeners.
+   */
+  readonly getRecoveryCopyStatus?: () => RecoveryCopyFailureKind | null;
   /**
    * Starts an in-place rename to `destination`, or null when this document
    * cannot move in place (the caller then renames the ordinary way).
@@ -130,6 +190,35 @@ export interface MarkdownPersistenceLease {
   readonly registerExternalProjection: (prepare: PrepareMarkdownExternalUpdate) => () => void;
   readonly resumeExternalUpdates: () => void;
   readonly release: () => void;
+}
+
+/**
+ * The lease's history and change members, bound straight to one coordinator.
+ * For test fixtures and hosts that build a lease around their own coordinator.
+ */
+export function coordinatorHistoryLeaseMembers<R extends DocumentReconciliation>(
+  coordinator: DocumentPersistenceCoordinator<R>,
+): Pick<
+  MarkdownPersistenceLease,
+  | "undo"
+  | "redo"
+  | "planUndo"
+  | "planRedo"
+  | "closeHistoryGroup"
+  | "getChangesSince"
+  | "subscribeChanges"
+  | "getDraftText"
+> {
+  return {
+    undo: (options) => coordinator.undo(options),
+    redo: (options) => coordinator.redo(options),
+    planUndo: () => coordinator.planUndo(),
+    planRedo: () => coordinator.planRedo(),
+    closeHistoryGroup: () => coordinator.closeHistoryGroup(),
+    getChangesSince: (version) => coordinator.getChangesSince(version),
+    subscribeChanges: coordinator.subscribeChanges,
+    getDraftText: () => coordinator.getDraftText(),
+  };
 }
 
 interface RegistryEntry {
@@ -216,7 +305,7 @@ export function canMoveInPlace(lease: MarkdownPersistenceLease): boolean {
  * Raised whenever a registry built from older code could not serve this code:
  * a new lease method, a new rule for which strategy or checkpoint a file gets.
  */
-const REGISTRY_GENERATION = 15;
+const REGISTRY_GENERATION = 17;
 
 class CheckpointAdmissionError extends Schema.TaggedError<CheckpointAdmissionError>()(
   "CheckpointAdmissionError",
@@ -224,6 +313,43 @@ class CheckpointAdmissionError extends Schema.TaggedError<CheckpointAdmissionErr
 ) {}
 
 const isCheckpointAdmissionError = Schema.is(CheckpointAdmissionError);
+
+/** Waits before rereading recovery storage that could not be reached at open. */
+const OPEN_READ_RETRY_MS = [100, 400] as const;
+
+/**
+ * The stored copy a file opens with. One holding nothing is removed (or, if
+ * that fails, passed on so this file's copies take over its token). One that
+ * cannot be read is never taken for absent: it comes back as `unreadable`,
+ * untouched, after a few rereads when storage itself was out of reach.
+ */
+async function readRecoveryCopy(
+  store: MarkdownDraftCheckpointStore,
+  key: string,
+): Promise<{
+  readonly checkpoint: MarkdownDraftCheckpoint | undefined;
+  readonly unreadable: RecoveryCopyFailure | undefined;
+}> {
+  for (let attempt = 0; ; attempt++) {
+    let checkpoint: MarkdownDraftCheckpoint | undefined;
+    try {
+      checkpoint = await store.read(key);
+    } catch (error) {
+      const unreadable = asRecoveryCopyFailure(error);
+      const wait = OPEN_READ_RETRY_MS[attempt];
+      if (unreadable.kind === "unavailable" && wait !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        continue;
+      }
+      console.error("Markdown recovery checkpoint could not be loaded:", error);
+      return { checkpoint: undefined, unreadable };
+    }
+    if (checkpoint === undefined || !checkpointHoldsNothing(checkpoint))
+      return { checkpoint, unreadable: undefined };
+    const removed = await store.replace(key, checkpoint.token, undefined).catch(() => false);
+    return { checkpoint: removed ? undefined : checkpoint, unreadable: undefined };
+  }
+}
 
 /** An acknowledged rename that already landed at the path `key`. */
 function landedAt(intent: DocumentRenameIntent, key: string): boolean {
@@ -241,6 +367,7 @@ export class MarkdownPersistenceRegistry {
       initial: ProjectReadFileResult;
       transport: MarkdownPersistenceTransport;
       checkpoint: MarkdownDraftCheckpoint | undefined;
+      unreadable: RecoveryCopyFailure | undefined;
       currentMissing: boolean;
     }>
   >();
@@ -269,6 +396,8 @@ export class MarkdownPersistenceRegistry {
       readonly checkpointStore?: MarkdownDraftCheckpointStore;
       /** Files whose ordinary drafts use this store; exact publication intents always do. */
       readonly keepsCheckpoint?: (target: MarkdownPersistenceTarget) => boolean;
+      /** Files whose sessions keep the shared change log and undo history; all by default. */
+      readonly tracksSourceChanges?: (target: MarkdownPersistenceTarget) => boolean;
       /** Tests of what happens before a conflict is settled turn this off. */
       readonly keepLocalOverConflicts?: boolean;
       /** The merge strategy for a file; Markdown's block merge where it names none. */
@@ -324,7 +453,6 @@ export class MarkdownPersistenceRegistry {
     | "read"
     | "readForReview"
     | "classifyFailure"
-    | "describeAttention"
     | "describeOutcome"
     | "resolve"
     | "persistAuthorizedCurrentReview"
@@ -380,7 +508,6 @@ export class MarkdownPersistenceRegistry {
       read: transport.read,
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
-      ...(transport.describeAttention ? { describeAttention: transport.describeAttention } : {}),
       ...(transport.describeOutcome ? { describeOutcome: transport.describeOutcome } : {}),
     };
   }
@@ -403,7 +530,7 @@ export class MarkdownPersistenceRegistry {
   }
 
   private strategyFor(target: MarkdownPersistenceTarget): DocumentReconcileStrategy {
-    return this.options.reconcile?.(target) ?? reconcileMarkdown;
+    return this.options.reconcile?.(target) ?? reconcileMarkdownDocument;
   }
 
   has(target: MarkdownPersistenceTarget): boolean {
@@ -439,23 +566,12 @@ export class MarkdownPersistenceRegistry {
         const store = this.options.checkpointStore;
         opening = Promise.all([
           transport.readForReview?.() ?? transport.read(),
-          (this.retiring.get(key) ?? Promise.resolve())
-            .then(() => store?.read(key))
-            .then(async (checkpoint) => {
-              if (store === undefined || checkpoint === undefined) return checkpoint;
-              if (!checkpointHoldsNothing(checkpoint)) return checkpoint;
-              // Nothing to recover: remove it rather than admit it. If removal fails it
-              // is passed on only so this file's own copies can take over its token.
-              const removed = await store
-                .replace(key, checkpoint.token, undefined)
-                .catch(() => false);
-              return removed ? undefined : checkpoint;
-            })
-            .catch((error: unknown) => {
-              console.error("Markdown recovery checkpoint could not be loaded:", error);
-              return undefined;
-            }),
-        ]).then(([disk, checkpoint]) => {
+          (this.retiring.get(key) ?? Promise.resolve()).then(() =>
+            store === undefined
+              ? { checkpoint: undefined, unreadable: undefined }
+              : readRecoveryCopy(store, key),
+          ),
+        ]).then(([disk, { checkpoint, unreadable }]) => {
           if (disk.missing) {
             if (!checkpoint)
               throw new Error(
@@ -474,6 +590,7 @@ export class MarkdownPersistenceRegistry {
               },
               transport,
               checkpoint,
+              unreadable,
               currentMissing: true,
             };
           }
@@ -497,13 +614,14 @@ export class MarkdownPersistenceRegistry {
             },
             transport,
             checkpoint,
+            unreadable,
             currentMissing: false,
           };
         });
         this.initializing.set(key, opening);
       }
       try {
-        const { initial, transport, checkpoint, currentMissing } = await opening;
+        const { initial, transport, checkpoint, unreadable, currentMissing } = await opening;
         // Creating the entry and acquiring its first lease are synchronous.
         // No clean-limit sweep can observe an unleased bootstrap entry.
         if (!this.entries.has(key)) {
@@ -571,6 +689,7 @@ export class MarkdownPersistenceRegistry {
             checkpoint,
             conflict,
             currentMissing,
+            unreadable,
           );
         }
         return this.acquire(target, null, undefined, owner)!;
@@ -592,6 +711,7 @@ export class MarkdownPersistenceRegistry {
     checkpoint?: MarkdownDraftCheckpoint,
     initialConflict?: MarkdownExternalConflict,
     initialCurrentMissing = false,
+    unreadableCheckpoint?: RecoveryCopyFailure,
   ): RegistryEntry {
     const projections = new Map<object, PrepareMarkdownExternalUpdate>();
     const reconcile = this.strategyFor(target);
@@ -613,6 +733,7 @@ export class MarkdownPersistenceRegistry {
         ? { initialPublication: checkpoint.publicationIntent }
         : {}),
       reconcile,
+      trackSourceChanges: this.options.tracksSourceChanges?.(target) ?? true,
       keepLocalOverConflicts: this.options.keepLocalOverConflicts ?? true,
       source: initial.contents,
       revision: initial.revision,
@@ -643,10 +764,12 @@ export class MarkdownPersistenceRegistry {
       projections,
       unsubscribe: coordinator.subscribe(() => this.changed(entry)),
       checkpoint: checkpointStore
-        ? new MarkdownDraftCheckpointWriter(
+        ? this.checkpointWriter(
+            () => entry,
             projectFileOperationKey(target),
             checkpointStore,
             checkpoint,
+            unreadableCheckpoint,
           )
         : undefined,
       renameIntent: checkpoint?.renameIntent ?? null,
@@ -663,6 +786,36 @@ export class MarkdownPersistenceRegistry {
     };
     this.entries.set(projectFileOperationKey(target), entry);
     return entry;
+  }
+
+  /** A writer whose status changes reach the entry's lease subscribers while it is the entry's. */
+  private checkpointWriter(
+    getEntry: () => RegistryEntry,
+    key: string,
+    store: MarkdownDraftCheckpointStore,
+    checkpoint?: MarkdownDraftCheckpoint,
+    unreadable?: RecoveryCopyFailure,
+  ): MarkdownDraftCheckpointWriter {
+    const writer: MarkdownDraftCheckpointWriter = new MarkdownDraftCheckpointWriter(
+      key,
+      store,
+      checkpoint,
+      {
+        unreadable,
+        onStatus: () => {
+          const entry = getEntry();
+          if (entry.checkpoint !== writer) return;
+          for (const listener of entry.inputListeners) {
+            try {
+              listener();
+            } catch (error) {
+              console.error("Document recovery status observer failed:", error);
+            }
+          }
+        },
+      },
+    );
+    return writer;
   }
 
   /** Acquire after a view commits, never during React render. */
@@ -683,6 +836,8 @@ export class MarkdownPersistenceRegistry {
     // One view may hold several projections on a lease (a source pane and a
     // rendered pane). Each registration is its own participant.
     const registrations = new Set<object>();
+    // A released lease stops hearing changes even if its view forgets to unsubscribe.
+    const changeSubscriptions = new Set<() => void>();
     let active = true;
     ownedEntry.leases.set(token, owner);
     ownedEntry.lastUsed = Date.now();
@@ -695,6 +850,9 @@ export class MarkdownPersistenceRegistry {
     // Refused while unconverted editor input holds the document.
     const whenNoInput = (action: () => Promise<boolean>) =>
       guarded(() => (ownedEntry.pendingInput === null ? action() : Promise.resolve(false)));
+    // The one history moves only through an active lease, and not while input holds the document.
+    const historyOpen = () => isActive() && ownedEntry.pendingInput === null;
+    const historyClosed: DocumentHistoryOutcome = { applied: false, reason: "unavailable" };
     const notifyInput = () => {
       this.changed(ownedEntry);
       for (const listener of ownedEntry.inputListeners) {
@@ -712,6 +870,7 @@ export class MarkdownPersistenceRegistry {
       documentId: ownedEntry.id,
       owner,
       getSnapshot: entry.coordinator.getSnapshot,
+      getRecoveryCopyStatus: () => ownedEntry.checkpoint?.getStatus() ?? null,
       subscribe: (listener) => {
         const unsubscribe = ownedEntry.coordinator.subscribe(listener);
         ownedEntry.inputListeners.add(listener);
@@ -801,18 +960,38 @@ export class MarkdownPersistenceRegistry {
         }
         for (const registration of registrations) ownedEntry.projections.delete(registration);
         registrations.clear();
+        for (const unsubscribe of changeSubscriptions) unsubscribe();
+        changeSubscriptions.clear();
         ownedEntry.coordinator.resumeExternalUpdates();
         ownedEntry.lastUsed = Date.now();
         this.changed(ownedEntry);
       },
-      change: (source, basedOnVersion) =>
+      change: (source, basedOnVersion, options) =>
         isActive() &&
         ownedEntry.pendingInput === null &&
-        ownedEntry.coordinator.change(source, basedOnVersion),
+        ownedEntry.coordinator.change(source, basedOnVersion, options),
       applyEdit: (edit) =>
         isActive() && ownedEntry.pendingInput === null
           ? ownedEntry.coordinator.applyEdit(edit)
           : { accepted: false, reason: "unavailable" },
+      undo: (options) => (historyOpen() ? ownedEntry.coordinator.undo(options) : historyClosed),
+      redo: (options) => (historyOpen() ? ownedEntry.coordinator.redo(options) : historyClosed),
+      planUndo: () => (historyOpen() ? ownedEntry.coordinator.planUndo() : null),
+      planRedo: () => (historyOpen() ? ownedEntry.coordinator.planRedo() : null),
+      closeHistoryGroup: () => {
+        if (isActive()) ownedEntry.coordinator.closeHistoryGroup();
+      },
+      getChangesSince: (version) => ownedEntry.coordinator.getChangesSince(version),
+      subscribeChanges: (listener) => {
+        if (!isActive()) return () => {};
+        const unsubscribe = ownedEntry.coordinator.subscribeChanges(listener);
+        changeSubscriptions.add(unsubscribe);
+        return () => {
+          changeSubscriptions.delete(unsubscribe);
+          unsubscribe();
+        };
+      },
+      getDraftText: () => ownedEntry.coordinator.getDraftText(),
       noteFreshnessHint: (reason) => {
         if (isActive()) ownedEntry.coordinator.noteFreshnessHint(reason);
       },
@@ -824,18 +1003,6 @@ export class MarkdownPersistenceRegistry {
       },
       recreateMissingCurrent: () =>
         whenNoInput(() => ownedEntry.coordinator.recreateMissingCurrent()),
-      reviewUnchangedRefusal: (currentRevision) =>
-        guarded(async () =>
-          this.finishRenameReview(
-            ownedEntry,
-            ownedEntry.pendingInput === null &&
-              (await ownedEntry.coordinator.reviewUnchangedRefusal(currentRevision)),
-          ),
-        ),
-      reviewRetainedCurrent: (recoveryId) =>
-        isActive() && ownedEntry.pendingInput === null
-          ? ownedEntry.coordinator.reviewRetainedCurrent(recoveryId)
-          : Promise.resolve(null),
       resolveRetainedAttention: (recoveryId, currentRevision) =>
         guarded(async () =>
           this.finishRenameReview(
@@ -855,8 +1022,6 @@ export class MarkdownPersistenceRegistry {
         isActive() && ownedEntry.pendingInput === null
           ? ownedEntry.coordinator.holdForRename()
           : null,
-      settleRecoveryCopy: () =>
-        guarded(() => ownedEntry.checkpoint?.settle() ?? Promise.resolve(true)),
       beginMove: (destination) =>
         isActive() ? this.beginMove(ownedEntry, owner, destination, isActive) : null,
       registerExternalProjection: (prepare) => {
@@ -875,18 +1040,6 @@ export class MarkdownPersistenceRegistry {
         if (isActive()) ownedEntry.coordinator.resumeExternalUpdates();
       },
     };
-  }
-
-  async flushWorkspace(environmentId: EnvironmentId, cwd: string): Promise<boolean> {
-    const entries = [...this.entries.values()].filter(
-      (entry) => entry.target.environmentId === environmentId && entry.target.cwd === cwd,
-    );
-    const outcomes = await Promise.all(
-      entries.map((entry) =>
-        entry.pendingInput === null ? entry.coordinator.flushNow() : Promise.resolve(false),
-      ),
-    );
-    return outcomes.every(Boolean);
   }
 
   flushTarget(target: MarkdownPersistenceTarget): Promise<boolean> {
@@ -919,6 +1072,8 @@ export class MarkdownPersistenceRegistry {
       // Same kind of document: same merge rule at both paths.
       this.strategyFor(destination) !== entry.reconcile ||
       this.options.keepsCheckpoint?.(destination) !== this.options.keepsCheckpoint?.(from) ||
+      this.options.tracksSourceChanges?.(destination) !==
+        this.options.tracksSourceChanges?.(from) ||
       this.entries.has(toKey) ||
       this.initializing.has(toKey) ||
       this.reserved.has(fromKey) ||
@@ -1027,7 +1182,8 @@ export class MarkdownPersistenceRegistry {
           console.error("The renamed document could not be moved in place:", error);
           return false;
         }
-        const destinationWriter = new MarkdownDraftCheckpointWriter(
+        const destinationWriter = this.checkpointWriter(
+          () => entry,
           toKey,
           store,
           destinationCheckpoint,
@@ -1339,6 +1495,7 @@ const adopted = adoptRendererRegistry(
     new MarkdownPersistenceRegistry({
       reconcile: documentReconcileStrategy,
       keepsCheckpoint: documentKeepsCheckpoint,
+      tracksSourceChanges: documentTracksSourceChanges,
       checkpointStore: indexedDbMarkdownDrafts,
     }),
 );
@@ -1349,7 +1506,8 @@ if (!adopted.current)
 /** HMR and view remounts keep the same owner and the same scheduled transport lane. */
 export const markdownPersistenceRegistry = adopted.registry;
 /**
- * False only after a hot reload that left an older registry in charge. Formats
- * that registry would merge as Markdown stay read-only until the window reloads.
+ * False only after a hot reload that left an older registry in charge. Until the
+ * window reloads, formats that registry would merge as Markdown stay read-only
+ * and Markdown shows its source.
  */
 export const documentSessionIsCurrent = adopted.current;

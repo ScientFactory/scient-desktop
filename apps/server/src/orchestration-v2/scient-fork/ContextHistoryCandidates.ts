@@ -5,15 +5,18 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2TurnItem,
-  type OrchestrationV2Run,
   ContextHandoffId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { hasHistoricalContext } from "./context/historicalItems.ts";
+import type { HandoffHistoryItem } from "../ProjectionStore.ts";
 
 export interface ContextHistoryCandidate {
   readonly sourceOnly: true;
@@ -27,9 +30,11 @@ export interface ContextHistoryCandidate {
   readonly partialSnapshot: boolean;
   readonly forkPosition?: number;
 }
-export type ContextHandoffItem = OrchestrationV2TurnItem | ContextHistoryCandidate;
-export const isContextHistoryItem = (item: ContextHandoffItem) =>
-  "sourceOnly" in item || hasHistoricalContext(item);
+export type ContextHandoffItem = HandoffHistoryItem | ContextHistoryCandidate;
+export const isContextHistoryItem = (
+  item: ContextHandoffItem,
+): item is OrchestrationV2TurnItem | ContextHistoryCandidate =>
+  "sourceOnly" in item || (!("unread" in item) && hasHistoricalContext(item));
 
 export const makeContextHistorySource = (
   id: ContextHandoffId,

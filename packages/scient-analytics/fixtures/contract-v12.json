@@ -5715,6 +5715,56 @@
       }
     },
     {
+      "case": "app.name_lookup.stuck:passthrough",
+      "name": "app.name_lookup.stuck",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "agentsSwitched": true,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.name_lookup.recovered:passthrough",
+      "name": "app.name_lookup.recovered",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "agentsSwitched": true,
+        "durationMs": 1260000,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.cpu.high:passthrough",
+      "name": "app.cpu.high",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "cpuPercent": 112,
+        "mainThreadPercent": 100,
+        "busyMinutes": 5,
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
+      "case": "app.window.buttons_corrected:passthrough",
+      "name": "app.window.buttons_corrected",
+      "privacyLevel": "product",
+      "consentLevel": "product",
+      "properties": {
+        "appVersion": "0.6.8",
+        "buildChannel": "stable",
+        "contractRevision": "12"
+      }
+    },
+    {
       "case": "client.turn.requested:passthrough",
       "name": "client.turn.requested",
       "privacyLevel": "product",

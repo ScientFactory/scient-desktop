@@ -1,4 +1,4 @@
-import type { KeybindingShortcut } from "@t3tools/contracts";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import type { ScientMarkdownCommand } from "./prosemirror/commands";
 import type { ShortcutPresentation } from "../keyboard/presentation";
 
@@ -41,44 +41,6 @@ export type ScientMarkdownShortcutId =
   | "taskList"
   | "underline"
   | "undo";
-
-/** Shortcuts owned while focus is within the Markdown editing surface. */
-export const SCIENT_MARKDOWN_FOCUS_SHORTCUT_IDS = [
-  "selectAll",
-  "undo",
-  "redo",
-  "copy",
-  "cut",
-  "paste",
-  "pastePlainText",
-  "find",
-  "bold",
-  "italic",
-  "underline",
-  "subscript",
-  "superscript",
-  "smallCaps",
-  "inlineCode",
-  "strike",
-  "link",
-  "paragraph",
-  "heading1",
-  "heading2",
-  "heading3",
-  "heading4",
-  "heading5",
-  "heading6",
-  "orderedList",
-  "bulletList",
-  "taskList",
-  "clearFormatting",
-  "fontSizeLarger",
-  "fontSizeSmaller",
-  "hardBreak",
-  "moveBlockUp",
-  "moveBlockDown",
-  "duplicateBlock",
-] as const satisfies ReadonlyArray<ScientMarkdownShortcutId>;
 
 /** Shared routing for commands available from both the document and editor chrome. */
 export const SCIENT_MARKDOWN_COMMAND_SHORTCUTS = [

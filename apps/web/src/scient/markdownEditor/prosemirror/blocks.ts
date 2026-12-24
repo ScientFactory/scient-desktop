@@ -18,7 +18,7 @@ export interface ScientMarkdownBlockContext {
   readonly toIndex: number;
 }
 
-function isLeadingFrontMatter(node: ProseMirrorNode | null | undefined): boolean {
+export function isLeadingFrontMatter(node: ProseMirrorNode | null | undefined): boolean {
   return (
     node?.type.name === "raw_block" &&
     (node.attrs.sourceKind === "yaml" || node.attrs.sourceKind === "toml")

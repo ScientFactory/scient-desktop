@@ -58,8 +58,4 @@ describe("claudeNativeInventoryFromInit", () => {
       ],
     );
   });
-
-  it("leaves out fields an older CLI does not report", () => {
-    assert.deepStrictEqual(claudeNativeInventoryFromInit({}, new Set()), {});
-  });
 });

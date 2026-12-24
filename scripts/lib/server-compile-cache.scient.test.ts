@@ -28,7 +28,7 @@ it.each([
         NodePath.join(dist, "binCli-fixture.mjs"),
         chunks.map((chunk) => `import "./${chunk}";`).join("\n"),
       );
-      NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+      NodeFS.writeFileSync(NodePath.join(dist, "server.mjs"), "export const answer = 43;");
 
       const result = NodeChildProcess.spawnSync(
         process.execPath,
@@ -63,7 +63,7 @@ it.each([
         NodeFS.readFileSync(NodePath.join(prepared, "manifest.json"), "utf8"),
       );
       expect(manifest.entries.map((entry) => entry.module).sort()).toEqual(
-        ["binCli-fixture.mjs", ...chunks.slice(0, keptChunks), "server-fixture.mjs"].map(
+        ["binCli-fixture.mjs", ...chunks.slice(0, keptChunks), "server.mjs"].map(
           (file) => `server.asar/apps/server/dist/${file}`,
         ),
       );

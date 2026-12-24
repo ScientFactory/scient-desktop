@@ -1,4 +1,4 @@
-import type { ScientLatexToolchainReport } from "@t3tools/contracts";
+import type { ScientLatexToolchainReport } from "@t3tools/contracts/scientLatex";
 import { Cog } from "lucide-react";
 import {
   DropdownMenuGroup,

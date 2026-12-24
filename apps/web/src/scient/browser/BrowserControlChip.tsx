@@ -1,7 +1,7 @@
 import type { PreviewStreamControl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 

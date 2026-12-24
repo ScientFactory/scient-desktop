@@ -2,13 +2,13 @@ import { it } from "@effect/vitest";
 import {
   AccountId,
   AccountsError,
-  EnvironmentId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
   type AccountsSnapshot,
   type UniversitySignOut,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -202,27 +202,6 @@ it.effect("stops a paper's page load through the university before it records an
     yield* run(rows[0]!.accountId);
     expect(yield* Fiber.join(loading)).toEqual(Option.none());
     expect(order.slice(0, 2)).toEqual(["signed out:acc_huji_load001", "load stopped"]);
-  }),
-);
-
-it.effect("ends a sign-in paused at a code, closing its tab, so Sign out stays the person's", () =>
-  Effect.gen(function* () {
-    const rows = [
-      row("acc_huji_code001", { proxyUrl: "https://ezproxy.huji.ac.il/login?url={url}" }),
-    ];
-    const { run, fake } = world(rows);
-    const attempts = yield* fake.service.signInAttempts;
-    attempts.pending.set("key", {
-      attemptId: "attempt-paused",
-      accountId: rows[0]!.accountId,
-      invocation: {} as never,
-      tabId: "tab-code" as never,
-      submissions: [],
-    });
-    closed.length = 0;
-    yield* run(rows[0]!.accountId);
-    expect(attempts.pending.size).toBe(0);
-    expect(closed).toEqual(["tab-code"]);
   }),
 );
 

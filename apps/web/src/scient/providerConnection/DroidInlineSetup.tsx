@@ -1,5 +1,6 @@
 import { T, useGT, useMessages } from "gt-react";
-import type { ProviderRuntimeSummary, ServerProvider } from "@t3tools/contracts";
+import type { ProviderRuntimeSummary } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   CheckCircle2Icon,
   DownloadIcon,

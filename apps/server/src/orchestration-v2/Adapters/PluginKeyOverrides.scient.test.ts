@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { claudeConnectors } from "../../scient/extensions/ClaudeConnectorRegistration.ts";
 import { claudeMcpQueryOverrides } from "./ClaudeAdapter.ts";
 import { codexThreadRuntimeParams } from "./CodexAdapter.ts";

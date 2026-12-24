@@ -2,13 +2,13 @@
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 // SCIENT-FORK:END
 // SCIENT-FORK: chunked file uploads (new contract file).
-import { SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY } from "@t3tools/contracts";
+import { SCIENT_CHUNKED_FILE_UPLOADS_CAPABILITY } from "@t3tools/contracts/scient/chunkedAttachmentUpload";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
@@ -259,12 +259,14 @@ export const make = Effect.gen(function* () {
       threadAutoSettlement: true,
       storageCleanup: true,
       storageCleanupRun: true,
+      // SCIENT-FORK: `deleteOldToolCalls` is not offered; Scient's conversations keep their steps.
       databaseStorage: true,
       // SCIENT-FORK:START
       otlpEndpointCheck: !SCIENT_DESKTOP_IDENTITY.safetyEnvelopeEnabled,
       // SCIENT-FORK:END
       textGeneratorUpdates: true,
       agentMcpServerUpdates: true,
+      projectMcpServerEdits: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
@@ -352,6 +354,7 @@ export const make = Effect.gen(function* () {
       htmlPreviewTheme: true,
       // SCIENT-FORK: agent feedback stays off in Scient; see ScientAgentFeedbackGate.
       agentFeedback: false,
+      cloudMintKeyManifests: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

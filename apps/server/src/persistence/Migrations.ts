@@ -566,6 +566,23 @@ export const migrationEntries = [
     () => import("./Migrations/182_PullRequestWatchCandidateIndex.ts"),
   ],
   [183, "RemoteResultIndex", () => import("./Migrations/183_RemoteResultIndex.ts")],
+  [184, "DeletedThreadIndex", () => import("./Migrations/184_DeletedThreadIndex.ts")],
+  [185, "RunProviderInstanceIndex", () => import("./Migrations/185_RunProviderInstanceIndex.ts")],
+  [186, "WorkflowStepThreadIndexes", () => import("./Migrations/186_WorkflowStepThreadIndexes.ts")],
+  [
+    187,
+    "ProviderAutoUpdateReleases",
+    () => import("./Migrations/187_ProviderAutoUpdateReleases.ts"),
+  ],
+  [188, "ScheduledTaskCreatedFrom", () => import("./Migrations/188_ScheduledTaskCreatedFrom.ts")],
+  // T3's 179, renumbered after Scient's own steps.
+  [189, "ContextHandoffWindowIndex", () => import("./Migrations/189_ContextHandoffWindowIndex.ts")],
+  [
+    190,
+    "ScopedMessageSearchThreadTriggers",
+    () => import("./Migrations/190_ScopedMessageSearchThreadTriggers.ts"),
+  ],
+  [191, "RefreshEscapeSearchText", () => import("./Migrations/191_RefreshEscapeSearchText.ts")],
   // SCIENT-FORK:END
 ] as const;
 
@@ -575,7 +592,7 @@ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name]
 // SCIENT-FORK:START — T3's long migrations at their ids in Scient's immutable ledger.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   64, 66, 68, 70, 72, 73, 76, 77, 85, 86, 89, 90, 92, 96, 98, 99, 103, 135, 138, 139, 145, 158, 162,
-  170, 171, 173, 175, 178,
+  170, 171, 173, 175, 178, 191,
 ]);
 // SCIENT-FORK:END
 

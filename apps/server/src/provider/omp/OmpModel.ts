@@ -1,4 +1,4 @@
-import type { ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { preferredReasoningLevel } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";
 

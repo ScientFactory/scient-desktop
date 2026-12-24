@@ -11,21 +11,20 @@ import * as Path from "effect/Path";
 import * as RcMap from "effect/RcMap";
 import * as Schema from "effect/Schema";
 
-import {
-  type FilesystemBrowseInput,
-  type FilesystemBrowseResult,
-  type ProjectEntry,
-  type ProjectListDirectoryInput,
-  type ProjectListDirectoryResult,
-  type ProjectListEntriesInput,
-  type ProjectListEntriesResult,
-  type ProjectSearchContentsInput,
-  type ProjectSearchContentsResult,
-  type ProjectSearchEntriesInput,
-  type ProjectSearchEntriesResult,
-  type ProjectListIgnoredFilesInput,
-  type ProjectListIgnoredFilesResult,
-} from "@t3tools/contracts";
+import type { FilesystemBrowseInput, FilesystemBrowseResult } from "@t3tools/contracts/filesystem";
+import type {
+  ProjectEntry,
+  ProjectListDirectoryInput,
+  ProjectListDirectoryResult,
+  ProjectListEntriesInput,
+  ProjectListEntriesResult,
+  ProjectSearchContentsInput,
+  ProjectSearchContentsResult,
+  ProjectSearchEntriesInput,
+  ProjectSearchEntriesResult,
+  ProjectListIgnoredFilesInput,
+  ProjectListIgnoredFilesResult,
+} from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";

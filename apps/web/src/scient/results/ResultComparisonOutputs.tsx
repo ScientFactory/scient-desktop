@@ -1,12 +1,14 @@
 import {
   dataTableCellText,
-  EnvironmentFilePath,
-  type ComputeResultsCompareResult,
-  type ComputeResultsPreviewResult,
   type DataTableQuery,
   type DataTableColumn,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientData";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import type {
+  ComputeResultsCompareResult,
+  ComputeResultsPreviewResult,
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
 

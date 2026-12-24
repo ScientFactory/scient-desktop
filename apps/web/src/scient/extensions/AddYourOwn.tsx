@@ -9,7 +9,6 @@ import {
 import { useState } from "react";
 
 import { useMcpServerDialog } from "../../components/settings/McpServerDialog";
-import { useEnvironment } from "../../state/environments";
 import { useCanAddSettingsServer } from "./extensionActions";
 import { Button } from "../../components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../components/ui/menu";
@@ -41,10 +40,8 @@ export function AddYourOwn({
   const startChat = useConnectorAgentChat(environmentId);
   const mayConfigure = useCanAddSettingsServer();
   const configure = mayConfigure && variant === "button" && kind !== "skills";
-  const settings = useEnvironment(environmentId)?.serverConfig?.settings.mcpServers;
   const serverDialog = useMcpServerDialog({
     environmentId,
-    names: new Set(Object.keys(settings ?? {})),
     refusesStaleChanges: true,
   });
   const create =

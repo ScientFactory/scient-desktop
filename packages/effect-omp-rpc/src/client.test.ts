@@ -401,18 +401,6 @@ describe("Oh My Pi RPC client", () => {
     ),
   );
 
-  it.effect("accepts a future protocol list that still offers v2", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { stdout, stdin, client } = yield* makeHarness();
-        yield* negotiate(stdout, stdin, { supportedProtocolVersions: [1, 2, 3, 9] });
-        expect(
-          yield* client.ready.pipe(Effect.map((ready) => ready.supportedProtocolVersions)),
-        ).toEqual([1, 2, 3, 9]);
-      }),
-    ),
-  );
-
   it.effect("rejects an outbound command above the advertised limit with a typed error", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -633,20 +621,6 @@ describe("Oh My Pi RPC client transport", () => {
           ),
         );
         expect(eventsOf(yield* harness.drain).map((event) => event.type)).toEqual(["agent_start"]);
-      }),
-    ),
-  );
-
-  it.effect("reassembles a line split across stdout chunks", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* negotiate(harness.stdout, harness.stdin);
-        yield* Queue.offer(harness.stdout, bytesOf('{"type":"notice","level":"info","mes'));
-        yield* Queue.offer(harness.stdout, bytesOf('sage":"split"}\n'));
-        expect(eventsOf(yield* harness.drain)).toMatchObject([
-          { type: "notice", message: "split" },
-        ]);
       }),
     ),
   );

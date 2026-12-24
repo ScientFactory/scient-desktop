@@ -1,10 +1,11 @@
+import { PositiveInt, TrimmedNonEmptyString, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandFailureReason, GitManagerFailureReason } from "@t3tools/contracts/git";
 import {
-  GitCommandFailureReason,
-  GitManagerFailureReason,
-  McpCapabilityUnavailableError,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
-  PositiveInt,
+} from "@t3tools/contracts/orchestratorMcp";
+import { McpCapabilityUnavailableError } from "@t3tools/contracts/previewAutomation";
+import {
   PullRequestCheck,
   PullRequestCommentKind,
   PullRequestChecksState,
@@ -14,17 +15,19 @@ import {
   PullRequestMergeMethod,
   PullRequestReviewVerdict,
   PullRequestReviewDecision,
-  PullRequestReviewGuide,
-  PullRequestReviewGuideRun,
   PullRequestState,
   PullRequestUnavailableError,
   PullRequestVisibility,
+} from "@t3tools/contracts/pullRequest";
+import {
+  PullRequestReviewGuide,
+  PullRequestReviewGuideRun,
+} from "@t3tools/contracts/pullRequestReviewGuide";
+import { SourceControlFailureReason } from "@t3tools/contracts/sourceControl";
+import {
   PullRequestWatchUntil,
-  SourceControlFailureReason,
   ThreadPullRequestLinkSource,
-  TrimmedNonEmptyString,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadPullRequest";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
@@ -67,19 +70,19 @@ export const PullRequestTargetInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: Schema.optional(
     ThreadId.annotate({
-      description: "Thread. Default: this thread.",
+      description: "Default: here.",
     }),
   ),
   url: Schema.optional(
     TrimmedNonEmptyString.annotate({
-      description: "Custom HTTP(S) URLs also need repository and number.",
+      description: "Custom URLs need repository and number.",
     }),
   ),
   repository: Schema.optional(TrimmedNonEmptyString),
   number: Schema.optional(PositiveInt),
   host: Schema.optional(
     TrimmedNonEmptyString.annotate({
-      description: "Default: this project's host.",
+      description: "Default: project host.",
     }),
   ),
 });
@@ -89,9 +92,15 @@ export class PullRequestThreadRequiredError extends Schema.TaggedError<PullReque
   "PullRequestThreadRequiredError",
   {
     acceptsThreadId: Schema.optional(Schema.Boolean),
+    linked: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
+    if (this.linked === true) {
+      return this.acceptsThreadId === false
+        ? "This tool acts on the calling thread, so it cannot run in a linked environment."
+        : "Pass threadId explicitly for calls to a linked environment.";
+    }
     // SCIENT-FORK:START — Scient-facing copy.
     return this.acceptsThreadId === false
       ? "This tool requires a Scient thread: this MCP client is not running inside one."
@@ -404,8 +413,7 @@ export const ListThreadPullRequestsResult = Schema.Struct({
 export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.Type;
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
-  description:
-    "Link a PR to this thread. T3 shows its status. For several PRs, use `link_pull_requests`.",
+  description: "Link a PR here. Batch with link_pull_requests.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -418,11 +426,10 @@ const LinkPullRequestTool = Tool.make("link_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const LinkPullRequestsTool = Tool.make("link_pull_requests", {
-  description:
-    "Link several PRs to a thread. Use it instead of one `link_pull_request` per PR. URLs that are not PRs come back in `invalidUrls`.",
+  description: "Link PRs together in one call. Non-PR URLs return in invalidUrls.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
+    threadId: Schema.optional(ThreadId.annotate({ description: "Default: here." })),
     urls: Schema.Array(TrimmedNonEmptyString).check(Schema.isMinLength(1)),
   }),
   success: LinkPullRequestsResult,
@@ -436,8 +443,7 @@ const LinkPullRequestsTool = Tool.make("link_pull_requests", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
-  description:
-    "Remove a PR link from this thread. Succeeds with `wasLinked=false` when it was not linked.",
+  description: "Unlink a PR. Returns wasLinked=false if absent.",
   parameters: PullRequestTargetInput,
   success: UnlinkPullRequestResult,
   failure: PullRequestToolError,
@@ -450,11 +456,10 @@ const UnlinkPullRequestTool = Tool.make("unlink_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const UnlinkPullRequestsTool = Tool.make("unlink_pull_requests", {
-  description:
-    "Unlink a thread's PRs whose last known state is in `states`. Use it instead of one `unlink_pull_request` per PR. PRs with no known state stay linked.",
+  description: "Batch unlink by last known state. Unknown states stay linked.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
+    threadId: Schema.optional(ThreadId.annotate({ description: "Default: here." })),
     states: Schema.Array(PullRequestState).check(Schema.isMinLength(1)),
   }),
   success: UnlinkPullRequestsResult,
@@ -472,7 +477,7 @@ const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
     "List a thread's PRs, with last known state and stack order (bottom to top). Not an end-of-work check.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
-    threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
+    threadId: Schema.optional(ThreadId.annotate({ description: "Default: here." })),
     states: Schema.optional(Schema.Array(PullRequestState)),
     cursor: Schema.optional(Schema.String),
   }),
@@ -491,14 +496,43 @@ const WatchPullRequestInput = Schema.Struct({
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
       description:
-        'How long this thread stays working. Omit to keep the current value; a new watch starts at "checks". "checks": until checks finish, for a PR you hand to the user. "merged": until it merges, closes or is unwatched, when you act on it yourself, such as merging after approval.',
+        '"checks" for handoff after CI. "merged" if acting through merge or close. Omit to keep the setting (initially "checks").',
     }),
   ),
 });
 
+// SCIENT-FORK:START — standalone Actions runs are independent of PRs.
+const workflowRunTool = <Name extends "watch_workflow_run" | "unwatch_workflow_run">(
+  name: Name,
+) => {
+  const start = name === "watch_workflow_run";
+  return Tool.make(name, {
+    description: start
+      ? "Wake on GitHub Actions approval waits and completion. Pass each run URL, then end your turn."
+      : "Unwatch this GitHub Actions run without cancelling it.",
+    parameters: Schema.Struct({
+      environmentId: OrchestratorMcpEnvironmentTarget,
+      threadId: PullRequestTargetInput.fields.threadId,
+      url: TrimmedNonEmptyString.annotate({
+        description: "https://github.com/owner/repo/actions/runs/123",
+      }),
+    }),
+    success: Schema.Struct({ url: Schema.String, watching: Schema.Boolean }),
+    failure: PullRequestToolError,
+    dependencies,
+  })
+    .annotate(Tool.Title, start ? "Watch GitHub Actions run" : "Stop watching GitHub Actions run")
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, true)
+    .annotate(Tool.OpenWorld, false)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
+};
+// SCIENT-FORK:END
+
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch an open PR for this thread, linking it if needed. T3 wakes you on failed checks, passed required checks, new comments or reviews, conflicts, and once on merge or close unless you did it via CLI. Handle old comments first; only new ones wake you. After this call, end your turn. The watch stays on: do not call this again on a wake. A wake is not a merge decision. Check readiness yourself.",
+    "Link and watch an open PR. Handle old comments first. Failed checks, required checks passing, new comments or reviews, conflicts and merge or close (except via CLI) wake you. End your turn. On wake, check readiness without rewatching.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -667,6 +701,10 @@ export const ReadPullRequestResult = Schema.Struct({
   ),
   conversation: Schema.optional(
     Schema.Struct({
+      currentApprovers: Schema.optional(Schema.Array(Schema.String)).annotate({
+        description:
+          "Current approver logins confirmed independently of incomplete comment history.",
+      }),
       reviewThreads: Schema.optional(
         Schema.Array(
           Schema.Struct({
@@ -688,6 +726,12 @@ export const ReadPullRequestResult = Schema.Struct({
             kind: PullRequestCommentKind,
             path: Schema.NullOr(Schema.String),
             reviewState: Schema.NullOr(Schema.String),
+            approvalConfirmed: Schema.optional(
+              Schema.Boolean.annotate({
+                description:
+                  "Whether this approval is confirmed as current. When false, treat APPROVED as history only.",
+              }),
+            ),
           }),
         ),
       ),
@@ -723,6 +767,7 @@ export const ListPullRequestsResult = Schema.Struct({
   ),
   truncated: Schema.Boolean,
   nextCursor: Schema.NullOr(Schema.String),
+  note: Schema.optional(Schema.String),
 });
 export type ListPullRequestsResult = typeof ListPullRequestsResult.Type;
 
@@ -940,7 +985,7 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
     method: Schema.optional(PullRequestMergeMethod),
     auto: Schema.optional(
       Schema.Boolean.annotate({
-        description: "Merge when required checks pass, including later pushes.",
+        description: "Merge when required checks pass. GitLab: a push cancels.",
       }),
     ),
     stack: Schema.optional(
@@ -1030,6 +1075,8 @@ export const PullRequestsToolkit = Toolkit.make(
   UnlinkPullRequestTool,
   UnlinkPullRequestsTool,
   ListThreadPullRequestsTool,
+  workflowRunTool("watch_workflow_run"), // SCIENT-FORK
+  workflowRunTool("unwatch_workflow_run"), // SCIENT-FORK
   WatchPullRequestTool,
   UnwatchPullRequestTool,
   WritePullRequestGuidesTool,

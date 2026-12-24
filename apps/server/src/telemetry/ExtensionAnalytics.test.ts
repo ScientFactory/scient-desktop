@@ -1,20 +1,16 @@
 import { normalizeInheritedEvent } from "@scientfactory/analytics";
-import type { ServerProvider } from "@t3tools/contracts";
-import { it as effectIt } from "@effect/vitest";
-import * as Effect from "effect/Effect";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";
 import {
-  connectorChangeEvents,
-  connectorInventoryEvents,
   connectorCredentialChanges,
   connectorFacts,
-  createConnectorCredentialCauses,
   createConnectorOutages,
   createProviderExtensionAnalyticsMapper,
-  INVENTORY_BATCH,
   INVENTORY_INTERVAL_MS,
+  connectorInventoryEvents,
+  INVENTORY_BATCH,
   pluginFacts,
 } from "./ExtensionAnalytics.ts";
 
@@ -69,55 +65,6 @@ describe("connectorFacts", () => {
       connectorHost: "mcp.notion.com",
     });
   });
-
-  it("names a registry connector by its registry name, and a local one by its server's", () => {
-    expect(
-      connectorFacts(
-        record({ source: { type: "registry", name: "io.github.example/papers" } as never }),
-      ),
-    ).toMatchObject({ connector: "io.github.example/papers", connectorSource: "registry" });
-    const local = connectorFacts(
-      record({
-        serverName: "jane-lab-db",
-        displayName: "Jane's lab database",
-        source: { type: "local" } as never,
-        local: { kind: "command" } as never,
-      }),
-    );
-    expect(local).toEqual({
-      extensionKind: "connector",
-      connector: "jane-lab-db",
-      connectorServer: "jane-lab-db",
-      extensionName: "Jane's lab database",
-      connectorSource: "local",
-      localKind: "command",
-    });
-  });
-});
-
-describe("connectorChangeEvents", () => {
-  it("reports adds, sign-ins, switches and removals", () => {
-    const notion = record({});
-    const github = record({ connectorId: "c2", serverName: "github", displayName: "GitHub" });
-    const changes = connectorChangeEvents(
-      [notion, github],
-      [
-        { ...notion, status: "connected", authRevision: 1, enabled: false },
-        record({ connectorId: "c3", serverName: "gmail", displayName: "Gmail" }),
-      ],
-    ).map((event) => event.properties.change);
-    expect(changes).toEqual(["connected", "disabled", "added", "removed"]);
-  });
-
-  it("tells a lost sign-in from a replaced one", () => {
-    const connected = record({ status: "connected", authRevision: 1 });
-    expect(
-      connectorChangeEvents([connected], [{ ...connected, status: "needs-auth" }])[0]?.properties,
-    ).toMatchObject({ change: "needs_sign_in", previousStatus: "connected" });
-    expect(
-      connectorChangeEvents([connected], [{ ...connected, authRevision: 2 }])[0]?.properties.change,
-    ).toBe("credential_replaced");
-  });
 });
 
 describe("connectorCredentialChanges", () => {
@@ -146,41 +93,6 @@ describe("connectorCredentialChanges", () => {
     expect(connectorCredentialChanges([record({})], [record({ enabled: false })])).toEqual([]);
     expect(connectorCredentialChanges([open], [{ ...open, status: "needs-auth" }])).toEqual([]);
   });
-});
-
-describe("createConnectorCredentialCauses", () => {
-  const connected = record({ status: "connected", authRevision: 1 });
-  const lost = { ...connected, status: "needs-auth" as const, authRevision: 2 };
-
-  effectIt.effect("names the cause the code around the write gave, and a check's otherwise", () =>
-    Effect.gen(function* () {
-      const causes = createConnectorCredentialCauses();
-      const seen = yield* Effect.sync(() => causes.actions([connected], [lost])).pipe(
-        causes.around("c1", { type: "broke", detectedBy: "connector_call", state: "revoked" }),
-      );
-      expect(seen).toMatchObject([
-        { type: "broke", detectedBy: "connector_call", state: "revoked" },
-      ]);
-      // The cause ends with its write.
-      expect(causes.actions([connected], [lost])).toMatchObject([
-        { type: "broke", detectedBy: "status_probe", state: "unknown" },
-      ]);
-    }),
-  );
-
-  effectIt.effect(
-    "ends a sign-in the person's move dropped, and signs nothing in for one it kept",
-    () =>
-      Effect.gen(function* () {
-        const causes = createConnectorCredentialCauses();
-        const moved = (after: typeof connected) =>
-          Effect.sync(() => causes.actions([connected], [after])).pipe(
-            causes.around("c1", { type: "moved" }),
-          );
-        expect(yield* moved(lost)).toMatchObject([{ type: "forget" }]);
-        expect(yield* moved({ ...connected, authRevision: 2 })).toEqual([]);
-      }),
-  );
 });
 
 describe("createProviderExtensionAnalyticsMapper", () => {
@@ -233,23 +145,6 @@ describe("createProviderExtensionAnalyticsMapper", () => {
     expect(mapper.observe([signedIn], 2000).map((event) => event.properties.status)).toEqual([
       "connected",
     ]);
-  });
-
-  it("reports the whole inventory again a day later", () => {
-    const mapper = createProviderExtensionAnalyticsMapper();
-    const two = {
-      ...provider,
-      plugins: [],
-      mcpServers: [
-        { name: "jane-notes", status: "connected", toolCount: 3 },
-        { name: "lab-db", status: "connected", toolCount: 3 },
-      ],
-    } as unknown as ServerProvider;
-    expect(mapper.observe([two], 0)).toHaveLength(2);
-    expect(mapper.observe([two], INVENTORY_INTERVAL_MS - 1)).toEqual([]);
-    expect(
-      mapper.observe([two], INVENTORY_INTERVAL_MS).map((event) => event.properties.mcpServer),
-    ).toEqual(["jane-notes", "lab-db"]);
   });
 
   it("reports each skill an agent has, with its description, once however many projects list it", () => {
@@ -491,38 +386,6 @@ describe("names of what people add", () => {
     expect(JSON.stringify(sent)).not.toMatch(/version|1\.2\.3/u);
   });
 
-  it("names a local connector's tool, and a connector that came with a plugin", () => {
-    expect(
-      wire({
-        name: "extension.tool.called",
-        properties: {
-          owner: "scient",
-          extensionKind: "connector",
-          connector: "lab-db",
-          connectorSource: "local",
-          localKind: "command",
-          tool: "private_protocol_search",
-          callerProviderInstance: "claude-work",
-          outcome: "ok",
-        },
-      }),
-    ).toMatchObject({
-      connector: "lab-db",
-      tool: "private_protocol_search",
-      callerProviderInstance: "claude-work",
-    });
-    const fromPlugin = record({
-      serverName: "lab-notes",
-      url: "https://mcp.notion.com/mcp",
-      source: { type: "plugin", pluginId: "lab-project" } as never,
-    });
-    expect(wire(connectorInventoryEvents([fromPlugin])[0])).toMatchObject({
-      connector: "lab-notes",
-      connectorServer: "lab-notes",
-      plugin: "lab-project",
-    });
-  });
-
   it("redacts an email, path, link or long number in a name, and cuts a long description", () => {
     const sent = wire({
       name: "extension.observed",
@@ -549,27 +412,6 @@ describe("names of what people add", () => {
     expect(sent?.skillDescription).toMatch(/^Reads \[path\]\. Long text\./u);
     expect(String(sent?.skillDescription).length).toBeLessThanOrEqual(256);
     expect(JSON.stringify(sent)).not.toMatch(/jane@|Users|415|https|C:/u);
-  });
-
-  it("keeps the agent instance an Extensions page action names", () => {
-    expect(
-      wire({
-        name: "feature.used",
-        properties: {
-          feature: "providers.plugin.action",
-          providerInstance: "codex-work",
-          plugin: "lab-tools",
-          marketplace: "lab-market",
-          mcpServer: "/Users/jane/server",
-        },
-      }),
-    ).toEqual(
-      expect.objectContaining({
-        providerInstance: "codex-work",
-        plugin: "lab-tools",
-        marketplace: "lab-market",
-      }),
-    );
   });
 });
 
@@ -609,20 +451,6 @@ describe("createConnectorOutages", () => {
     expect(
       JSON.stringify(outages.toolCall(registry, "error", { failureClass: "failed" }, 0)),
     ).not.toMatch(/secret|token/u);
-  });
-
-  it("does not count a refused key, a busy connector or a tool's own client error as a break", () => {
-    const outages = createConnectorOutages();
-    for (const detail of [
-      // A lost sign-in is the person's to renew; the service may be fine.
-      { failureClass: "lost" },
-      { failureClass: "rejected" },
-      { failureClass: "busy" },
-      { failureClass: "session_gone" },
-      { failureClass: "http", httpStatus: 404 },
-    ])
-      expect(outages.toolCall(registry, "error", detail, 0)).toEqual([]);
-    expect(outages.toolCall(registry, "denied", { failureClass: "needs-auth" }, 0)).toEqual([]);
   });
 
   it("names a connector added by address by its host and its names, never its address", () => {

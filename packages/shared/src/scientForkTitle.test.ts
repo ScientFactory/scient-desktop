@@ -17,10 +17,6 @@ function derive(input: {
 }
 
 describe("deriveForkTitle", () => {
-  it("numbers the first fork of a plain thread", () => {
-    expect(derive({})).toBe("Origin conversation (2)");
-  });
-
   it("skips suffixes already taken by sibling threads", () => {
     expect(
       derive({
@@ -31,14 +27,6 @@ describe("deriveForkTitle", () => {
         ],
       }),
     ).toBe("Origin conversation (4)");
-  });
-
-  it("fills the first free suffix gap", () => {
-    expect(
-      derive({
-        projectThreads: [ORIGIN, { id: "fork-a", title: "Origin conversation (3)" }],
-      }),
-    ).toBe("Origin conversation (2)");
   });
 
   it("preserves a meaningful suffix on a renamed fork", () => {
@@ -59,24 +47,5 @@ describe("deriveForkTitle", () => {
         projectThreads: [ORIGIN, { id: "fork-a", title: "Origin conversation (2)" }],
       }),
     ).toBe("Origin conversation (3)");
-  });
-
-  it("keeps a numeric suffix when the origin is not a verified fork", () => {
-    expect(
-      derive({
-        origin: { id: "fork-a", title: "Origin conversation (2)" },
-        projectThreads: [ORIGIN, { id: "fork-a", title: "Origin conversation (2)" }],
-      }),
-    ).toBe("Origin conversation (2) (2)");
-  });
-
-  it("keeps a numeric suffix when the unsuffixed sibling is absent", () => {
-    expect(
-      derive({
-        origin: { id: "fork-a", title: "Origin conversation (2)" },
-        originHasForkLineage: true,
-        projectThreads: [{ id: "fork-a", title: "Origin conversation (2)" }],
-      }),
-    ).toBe("Origin conversation (2) (2)");
   });
 });

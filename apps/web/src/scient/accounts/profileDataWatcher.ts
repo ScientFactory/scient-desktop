@@ -1,11 +1,12 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountsSnapshot,
-  type EnvironmentId,
-  type ProfileOperation,
-  type ProfileStoreOutcome,
-} from "@t3tools/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  AccountsSnapshot,
+  ProfileOperation,
+  ProfileStoreOutcome,
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { persistClientSettingsUpdate } from "~/hooks/useSettings";
 import { accountsState } from "./accountsState";
 import { runQuietly } from "./quietCommands";

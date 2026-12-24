@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import { processOutput as output, recordingRunner } from "./latexProcess.testkit.ts";
@@ -24,7 +24,6 @@ import {
   make as makeLatexTexDirectory,
   privateFolderLockArguments,
   resolveLatexTexDirectory,
-  windowsUserSid,
 } from "./latexTexDirectory.ts";
 
 const accessDenied = Effect.succeed(
@@ -100,14 +99,6 @@ const harness = (
     };
   });
 
-describe("isTexSafePath", () => {
-  it("accepts printable ASCII, spaces included, and nothing else", () => {
-    expect(isTexSafePath("C:\\Users\\Jane Doe\\.scient-next\\userdata\\latex")).toBe(true);
-    expect(isTexSafePath("C:\\Users\\José\\.scient-next")).toBe(false);
-    expect(isTexSafePath("C:\\Users\\יעקב\\.scient-next")).toBe(false);
-  });
-});
-
 describe("isPrivateTexFolder", () => {
   it.effect("accepts only a folder of its own name directly under ProgramData", () =>
     Effect.gen(function* () {
@@ -122,13 +113,6 @@ describe("isPrivateTexFolder", () => {
       expect(check("/c/Users/scient-latex-0123456789abcdef")).toBe(false);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
-});
-
-describe("windowsUserSid", () => {
-  it("reads the SID from whoami's CSV line, whatever the account is called", () => {
-    expect(windowsUserSid(`"desktop-1\\יעקב","${SID}"\r\n`)).toBe(SID);
-    expect(windowsUserSid("ERROR: Access is denied.")).toBeNull();
-  });
 });
 
 describe("privateFolderLockArguments", () => {

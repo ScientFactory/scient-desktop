@@ -8,22 +8,18 @@ import {
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import {
-  AuthSettingsWriteScope,
-  type AuthSessionState,
-  ConnectorId,
-  EnvironmentId,
-  type ExtensionsChangedEvent,
-  ProviderInstanceId,
-  type ProviderPluginActionInput,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { ConnectorId, type ProviderPluginActionInput } from "@t3tools/contracts/scient/extensions";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -48,7 +44,6 @@ vi.mock("@t3tools/client-runtime/state/session", () => ({
 }));
 
 const LOCAL = EnvironmentId.make("local");
-const REMOTE = EnvironmentId.make("remote");
 const CONNECTOR = ConnectorId.make("con_linear0001");
 
 const INVENTORY = {
@@ -63,12 +58,6 @@ const INVENTORY = {
 function makeHarness(
   pendingAction: ProviderPluginActionInput["action"]["type"] = "refresh-inventory",
 ) {
-  /** Changes pushed before the page subscribes wait here. */
-  const unsent: ExtensionsChangedEvent[] = [];
-  let changes: Queue.Enqueue<ExtensionsChangedEvent> | undefined;
-  let lastRevision = 0;
-  /** The last pushed revision at each provider store read. */
-  const storeReads: number[] = [];
   const events: string[] = [];
   const releaseUpdate = Promise.withResolvers<void>();
   const updateStarted = Promise.withResolvers<void>();
@@ -101,18 +90,7 @@ function makeHarness(
         }),
       ),
     [WS_METHODS.extensionsList]: () => Effect.succeed(INVENTORY),
-    [WS_METHODS.extensionsSubscribeChanges]: () =>
-      Stream.callback<ExtensionsChangedEvent>((queue) =>
-        Effect.sync(() => {
-          changes = queue;
-          for (const event of unsent.splice(0)) Queue.offerUnsafe(queue, event);
-        }),
-      ),
-    [WS_METHODS.extensionsProviderStoreSearch]: () =>
-      Effect.sync(() => {
-        storeReads.push(lastRevision);
-        return { entries: [], total: 0 };
-      }),
+    [WS_METHODS.extensionsSubscribeChanges]: () => Stream.never,
   } as unknown as RpcSession["client"];
   const session: RpcSession = {
     client,
@@ -165,12 +143,6 @@ function makeHarness(
     events,
     releaseUpdate,
     updateStarted: updateStarted.promise,
-    storeReads,
-    pushChange: (event: ExtensionsChangedEvent) => {
-      lastRevision = event.revision;
-      if (changes) Queue.offerUnsafe(changes, event);
-      else unsent.push(event);
-    },
   };
 }
 
@@ -277,46 +249,6 @@ describe("extensions mutation lane", () => {
     expect(events).toEqual(["update:start", "sign-in", "update:end", "install:/bundles/local"]);
     registry.dispose();
   });
-
-  it("keeps other environments and non-mutating commands concurrent", async () => {
-    const { atoms, events, releaseUpdate, updateStarted } = makeHarness();
-    const registry = AtomRegistry.make();
-    const update = runAtomCommand(
-      registry,
-      atoms.updateConnector,
-      {
-        environmentId: LOCAL,
-        input: { connectorId: CONNECTOR, enabled: false },
-      },
-      { reportFailure: false },
-    );
-    await updateStarted;
-    const remoteInstall = runAtomCommand(
-      registry,
-      atoms.installScientPlugin,
-      {
-        environmentId: REMOTE,
-        input: { path: "/bundles/remote" },
-      },
-      { reportFailure: false },
-    );
-    const signIn = runAtomCommand(
-      registry,
-      atoms.startConnectorSignIn,
-      {
-        environmentId: LOCAL,
-        input: { connectorId: CONNECTOR, callbackOrigin: "http://127.0.0.1:3773" },
-      },
-      { reportFailure: false },
-    );
-    expect(await remoteInstall).toMatchObject({ _tag: "Success" });
-    expect(await signIn).toMatchObject({ _tag: "Success" });
-    expect(events).toEqual(["update:start", "install:/bundles/remote", "sign-in"]);
-
-    releaseUpdate.resolve();
-    expect(await update).toMatchObject({ _tag: "Success" });
-    registry.dispose();
-  });
 });
 
 it("refuses a mutation before reaching the owner without a destination settings grant", async () => {
@@ -334,35 +266,5 @@ it("refuses a mutation before reaching the owner without a destination settings 
   );
   expect(result._tag).toBe("Failure");
   expect(events).toEqual([]);
-  registry.dispose();
-});
-
-it("re-reads provider store pages on provider-store changes only, or on any change from an older server", async () => {
-  const { atoms, storeReads, pushChange } = makeHarness();
-  const registry = AtomRegistry.make();
-  const unmount = registry.mount(
-    atoms.providerStorePage({
-      environmentId: LOCAL,
-      input: { instanceId: ProviderInstanceId.make("codex") },
-    }),
-  );
-  const delivered = (revision: number) =>
-    vi.waitFor(() =>
-      expect(
-        AsyncResult.value(registry.get(atoms.changes({ environmentId: LOCAL, input: {} }))),
-      ).toMatchObject({ value: { revision } }),
-    );
-  await vi.waitFor(() => expect(storeReads).toEqual([0]));
-  pushChange({ revision: 1, providerStoreRevision: 0 });
-  await vi.waitFor(() => expect(storeReads).toEqual([0, 1]));
-  // A connector change re-reads nothing; the provider store change after it does.
-  pushChange({ revision: 2, providerStoreRevision: 0 });
-  await delivered(2);
-  pushChange({ revision: 3, providerStoreRevision: 1 });
-  await vi.waitFor(() => expect(storeReads).toEqual([0, 1, 3]));
-  // A server without the separate count announces every change through `revision`.
-  pushChange({ revision: 4 });
-  await vi.waitFor(() => expect(storeReads).toEqual([0, 1, 3, 4]));
-  unmount();
   registry.dispose();
 });

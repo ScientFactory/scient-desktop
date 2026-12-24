@@ -1,11 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
 import { useContext, useEffect, useState } from "react";
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountBrowserSessions,
-  type AccountsSnapshot,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { AccountBrowserSessions, AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useEnvironmentQuery } from "~/state/query";
 import { randomUUID } from "~/lib/utils";

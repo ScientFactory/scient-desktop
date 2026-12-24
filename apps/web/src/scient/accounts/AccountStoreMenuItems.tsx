@@ -1,5 +1,5 @@
 import { msg, T, useMessages } from "gt-react";
-import type { AccountSummary } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { MenuItem } from "~/components/ui/menu";
 import { readLocalApi } from "~/localApi";
 import { isMacPlatform } from "~/lib/utils";

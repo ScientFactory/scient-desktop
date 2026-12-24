@@ -24,6 +24,17 @@ or **Android**, then scan the QR code with your phone or tablet. You can also op
 If you see **Use Scient on your phone** on the Welcome page, choose **Set up**
 for the download code and instructions for connecting to this computer.
 
+Open **Settings → Providers** on your phone to see each account once across
+the connected computers. Tap an account and choose a computer to change its
+settings, turn it off or remove it there. To add a provider, choose one or
+more computers. Installation and sign-in happen on those computers.
+
+You can install a missing command-line tool during setup, reuse a saved
+ChatGPT account or sign in to another one. For an ACP agent, search the
+registry or enter the command yourself. Open the provider on a computer to
+install a recommended version, copy the update command or remove a managed
+runtime.
+
 After setup, [choose which notifications you receive](mobile-notifications.md).
 
 ## First launch

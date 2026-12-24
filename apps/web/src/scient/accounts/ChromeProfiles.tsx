@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { BrowserProfileRecord } from "@t3tools/contracts/scient/accounts";
 import type {
-  BrowserProfileRecord,
   DesktopAccountsBridge,
   DesktopChromeSetup,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { SettingsRow } from "~/components/settings/settingsLayout";

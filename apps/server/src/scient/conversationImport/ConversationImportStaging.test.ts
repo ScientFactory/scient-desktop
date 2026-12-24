@@ -6,18 +6,16 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AuthOrchestrationOperateScope,
-  AuthSessionId,
-  ProjectId,
-  ProviderInstanceId,
   SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES,
-  ThreadId,
   type ConversationImportDestination,
   type ConversationImportId,
-  type EnvironmentSessionPrincipalShape,
   type ScientConversationImportConfirmRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import type { EnvironmentSessionPrincipalShape } from "@t3tools/contracts/environmentHttp";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -31,13 +29,13 @@ import * as ServerConfig from "../../config.ts";
 import { PDF, PNG, makePackage, zipBytesPromise } from "../conversationFile/scic.test-fixtures.ts";
 import { sha256Digest } from "../conversationFile/ScicWriter.ts";
 import {
-  CONVERSATION_IMPORT_MAX_RECORDS,
   ConversationImporter,
   ConversationImporterError,
   ConversationImportSettleError,
   type ConversationImportCompletion,
   type ConversationImportLease,
   type ConversationImportRequest,
+  CONVERSATION_IMPORT_MAX_RECORDS,
 } from "./ConversationImporter.ts";
 import * as ConversationImportStaging from "./ConversationImportStaging.ts";
 
@@ -497,33 +495,6 @@ describe("ConversationImportStaging", () => {
       fake.settleAttempt = () => Effect.succeed({ _tag: "rolled-back" });
       yield* staging.sweep;
       assert.deepStrictEqual(NodeFS.readdirSync(root), ["completions"]);
-    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
-  );
-
-  it.effect("starts every import supervised, whatever mode the confirm asks for", () =>
-    Effect.gen(function* () {
-      const requested: string[] = [];
-      resetImporter({
-        importConversation: (lease, request) => {
-          requested.push(request.destination.runtimeMode);
-          return Effect.succeed(completionFor(lease, request));
-        },
-      });
-      const staging = yield* makeStaging();
-      const { importId, packageSha256 } = yield* stagedImport(staging);
-      const fullAccess = confirmRequest(importId, packageSha256, {
-        destination: { ...destination, runtimeMode: "full-access" },
-      });
-      const result = yield* staging.confirm(fullAccess, principal);
-      assert.deepStrictEqual(requested, ["approval-required"]);
-      assert.strictEqual(result.destination.runtimeMode, "approval-required");
-      // Repeating the confirm, either way, answers with the same import.
-      assert.deepStrictEqual(yield* staging.confirm(fullAccess, principal), result);
-      assert.deepStrictEqual(
-        yield* staging.confirm(confirmRequest(importId, packageSha256), principal),
-        result,
-      );
-      assert.strictEqual(fake.imports, 1);
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 

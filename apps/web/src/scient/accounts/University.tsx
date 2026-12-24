@@ -1,16 +1,15 @@
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   ACCOUNTS_PROTOCOL_13,
-  DEFAULT_BROWSER_PROFILE_ID,
   type AccountDetails,
   type BrowserProfileRecord,
   type AccountId,
   type AccountSummary,
-  type EnvironmentId,
   type Institution,
-  type ThreadId,
   type UniversitySignOutTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { libraryLink, universitiesOf } from "@t3tools/shared/scientPaperLinks";
 import {
   manualUniversityLogin,
@@ -46,7 +45,7 @@ import {
   holdEnds,
   lastEndOf,
   openSignOut,
-  readySession,
+  readyDetail,
   recentEnd,
   signingIn,
   universityHandoff,
@@ -642,9 +641,7 @@ export function UniversityCrest({
                     {ended && ended !== "signed-in"
                       ? ` · ${messages(UNIVERSITY_STATUS_LABELS[ended])}`
                       : null}
-                    {status === "ready"
-                      ? ` · ${messages(UNIVERSITY_STATUS_LABELS[readySession(group, data)])}`
-                      : null}
+                    {status === "ready" ? ` · ${messages(readyDetail(group, data))}` : null}
                     {busy ? <Spinner size="xs" tone="muted" /> : null}
                   </div>
                   {manual && status !== "signed-in" ? (
@@ -671,7 +668,7 @@ export function UniversityCrest({
                   <>
                     {status === "signed-in" ? null : (
                       <MenuItem disabled={!canWrite} onClick={() => signIn(group, preferred)}>
-                        {actionLabel(preferred)}
+                        {status === "ready" ? gt`Sign in now` : actionLabel(preferred)}
                       </MenuItem>
                     )}
                     {(status === "unclear" || status === "needs-you") &&

@@ -4,9 +4,9 @@ import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   ComputeLanguageId,
-  EnvironmentId,
   type ComputeManagedRuntimeStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 const mocks = vi.hoisted(() => ({
   query: null as ComputeManagedRuntimeStatus | null,

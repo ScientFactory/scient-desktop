@@ -4,14 +4,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import {
   AccountId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountSignInAttempt,
-  PreviewTabId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { render } from "../../../test/render";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { UniversityPicker, UniversityCrest } from "./University";
@@ -27,6 +26,8 @@ const state = vi.hoisted(() => ({
   /** Whether the server still has this sign-out open when the client asks. */
   open: true,
   holdCheck: false,
+  /** Rows Scient has seen sign in with nothing more asked. */
+  factors: {} as Record<string, "none">,
 }));
 vi.mock("~/state/environments", async (original) => ({
   ...(await original<typeof import("~/state/environments")>()),
@@ -52,6 +53,7 @@ vi.mock("./useAccounts", () => ({
       attempts: state.attempts,
       handoffs: state.handoffs,
       signInEnds: [],
+      signInFactors: state.factors,
       accountsProtocol: state.protocol,
     },
     canWrite: true,
@@ -288,6 +290,40 @@ it("keeps the cached status visible during a passive check and skips deliberate 
     expect(state.calls).toEqual([]);
   } finally {
     state.holdCheck = false;
+  }
+});
+
+it("shows a university Scient can sign back in to as Ready, with nothing to mend", async () => {
+  const row = university("acc_huji_directory", {
+    institution: {
+      name: "Hebrew University",
+      entityId: "https://idp.huji.ac.il/openathens",
+      domain: "huji.ac.il",
+    },
+  });
+  state.accounts = [
+    {
+      ...row,
+      secrets: { password: { source: { type: "scient" } } },
+      signIn: { state: "signed-out", at: row.updatedAt },
+    },
+  ];
+  state.factors = { [row.accountId]: "none" };
+  state.start.mockClear();
+  try {
+    await using _screen = await render(
+      <UniversityCrest
+        environmentId={EnvironmentId.make("ready")}
+        threadId={ThreadId.make("synthetic-thread")}
+      />,
+    );
+    await page.getByRole("button", { name: "University: Hebrew University" }).click();
+    // regression: "Ready · Signed out" beside Sign in read as a broken connection.
+    await expect.element(page.getByText("Ready · Signs in when needed")).toBeVisible();
+    await page.getByRole("menuitem", { name: "Sign in now" }).click();
+    expect(state.start).toHaveBeenCalledWith(row.accountId, expect.anything());
+  } finally {
+    state.factors = {};
   }
 });
 

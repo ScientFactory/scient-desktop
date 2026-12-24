@@ -1,4 +1,5 @@
-import type { ProviderSetupError, ServerProvider } from "@t3tools/contracts";
+import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";

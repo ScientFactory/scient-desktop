@@ -6,7 +6,7 @@ import type {
   ComputeProjectId,
   ComputeSessionGeneration,
   ComputeSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import { computeDisplayedStaticImage } from "./computeRichRepresentation";
 import {
   projectComputeFigureOutputs,

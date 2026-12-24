@@ -1,4 +1,4 @@
-import type { ComputeResultCounts } from "@t3tools/contracts";
+import type { ComputeResultCounts } from "@t3tools/contracts/scientComputeResults";
 import { useGT, useLocale, plural, part, n } from "gt-react";
 
 export function PublishedResultText({

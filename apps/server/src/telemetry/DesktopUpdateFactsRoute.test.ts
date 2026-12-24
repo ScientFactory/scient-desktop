@@ -5,7 +5,10 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { DESKTOP_UPDATE_FACTS_HTTP_PATH, type DesktopUpdateFact } from "@t3tools/contracts";
+import {
+  DESKTOP_UPDATE_FACTS_HTTP_PATH,
+  type DesktopUpdateFact,
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Etag from "effect/http/Etag";

@@ -1,5 +1,5 @@
 // SCIENT-FORK:START — Scient Accounts: say why cookies were left behind.
-import type { BrowserImportSkippedByReason } from "@t3tools/contracts";
+import type { BrowserImportSkippedByReason } from "@t3tools/contracts/browserImport";
 // SCIENT-FORK:END
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
