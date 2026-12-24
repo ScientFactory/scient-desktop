@@ -72,6 +72,7 @@ it("classifies a drop made on another device like a local one", () => {
             key,
             eligible: eligible.includes(key),
             orderKey: orderKey(key),
+            arranged: orderKey(key) !== key,
           })),
         },
       ],
@@ -98,6 +99,7 @@ it("does not re-form the block for a thread that both arrives and is dropped els
         key,
         eligible: eligible.includes(key),
         orderKey: key === "b" ? bKey : key,
+        arranged: key === "b" && bKey !== "b",
       })),
     },
   ];
@@ -496,6 +498,32 @@ it("keeps an older save's set-aside rows until their machine lists them", () => 
   const loaded = readPlacement(JSON.parse(JSON.stringify(partly)));
   const live = threads({ key: "a", at: 10 }, { key: "x", at: 90, working: true });
   expect(order(settle(loaded, live))).toEqual(["a", "x"]);
+  // Dragging another thread meanwhile does not forget it.
+  const two = (working: string[]) =>
+    threads(
+      { key: "a", at: 20 },
+      { key: "b", at: 10 },
+      ...working.map((key) => ({ key, at: 90, working: true })),
+    );
+  const waiting = reconcilePlacement(saved, two([]), null, 0, (key) => key === "x");
+  const dragged = manuallyPlaceThread(waiting, "general", ["b", "a"], "b", two([]));
+  expect(order(settle(dragged, two(["x"])))).toEqual(["b", "x", "a"]);
   // Gone for good once its machine is live without it.
   expect(settle(loaded, threads({ key: "a", at: 10 })).groups[0]!.aside).toEqual([]);
+});
+
+it("raises a thread that was dragged down elsewhere and has started working since", () => {
+  const before = settle(EMPTY_PLACEMENT, threads({ key: "a", at: 30 }, { key: "x", at: 10 }));
+  const now = (arranged: boolean) => [
+    {
+      id: "general",
+      rows: [
+        { key: "a", eligible: false, orderKey: null, activityAt: 30, arranged: false },
+        { key: "x", eligible: true, orderKey: "z", activityAt: 90, arranged },
+      ],
+    },
+  ];
+  expect(order(settle(before, now(false)))).toEqual(["x", "a"]);
+  // Already working when it was dragged down: it stays there.
+  expect(settle(before, now(true)).groups[0]).toMatchObject({ order: ["a", "x"], aside: ["x"] });
 });

@@ -348,10 +348,13 @@ section when un-settled or woken.
   lists are built. `planStatusThreadDrop` retains the displayed drop slot while planning
   keys against canonical neighbours, including rows hidden by a project filter. A listed thread
   group bounds a drop by saved neighbours too, since the shown ones can hold reversed keys.
-  When a group's first member leaves, the next one is saved where the group shows. When a drop
-  makes a thread its group's oldest, the members above it are saved too, since members without
-  a key follow the oldest. `statusAutomaticPlacement.test.ts` checks that every drop shows the same
-  in another window and after a reseed.
+  When a group's first member leaves, the next one is saved where the group shows. Members without
+  a key take their place from the others, so one write can shift several rows: the planner reads
+  the shared sort again after each write (`savedStatusOrders`) and saves the members above the drop
+  when it would otherwise shift them. `statusAutomaticPlacement.test.ts` checks that every drop
+  shows the same in another window and after a reseed. Two limits remain. A reseed puts an arranged
+  row under its saved neighbour, which differs once the row it was dropped under is dragged away.
+  And another window can misplace a group while a drop's writes reach it one at a time.
   Storage contains scoped IDs, eligibility, order keys, activity times and set-aside rows only.
   Placement saved before activity was recorded reseeds, since the moves it missed cannot be
   told apart, but keeps its set-aside rows. Read defensively;

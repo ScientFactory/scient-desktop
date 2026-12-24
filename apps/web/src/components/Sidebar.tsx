@@ -327,6 +327,7 @@ import { useWhatsAppSidebar, WhatsAppSidebarView } from "../scient/extensions/Wh
 import {
   planStatusGroupMove,
   planStatusThreadDrop,
+  savedStatusOrders,
   statusDropPlacements,
   statusDropOrderReleased,
 } from "../scient/sidebar/statusAutomaticPlacement";
@@ -2985,21 +2986,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     statusPlacement.canonicalActiveThreads === undefined
       ? undefined
       : {
-          canonicalActiveOrder: statusPlacement.canonicalActiveThreads.map(threadShellKey),
           placementOrder: statusPlacement.placementOrder ?? [],
           groupOf: (key: string) => threadGroupByKey.get(key) ?? null,
-          leadsGroup: (key: string, group: string) => {
-            const createdAt = threadByKey.get(key)?.createdAt;
-            return (
-              createdAt !== undefined &&
-              unscopedThreads.every(
-                (thread) =>
-                  thread.group?.id !== group ||
-                  threadShellKey(thread) === key ||
-                  Date.parse(thread.createdAt) > Date.parse(createdAt),
-              )
-            );
-          },
+          savedAfter: savedStatusOrders(statusPlacement.canonicalActiveThreads, unscopedThreads),
         };
   // SCIENT-FORK:END
   const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
@@ -3048,6 +3037,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         thread,
         source: outline.section,
         group: undefined,
+        savedGroup: outline.group.id,
         plan: pinned
           ? ({ kind: "reorder-pinned", order, assignments } as const)
           : ({
@@ -3065,13 +3055,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
+    const from = thread.group?.id ?? null;
+    const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
+    // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
+    const group =
+      to === undefined ||
+      target.group === from ||
+      (listed !== "pinned" && listed !== "active") ||
+      !reorderableKeys.has(activeKey) ||
+      !readEnvironmentThreadGroupsEnabled(thread.environmentId)
+        ? undefined
+        : { from, to };
     const plan = planStatusThreadDrop({
       activeKey,
       activeSection: source,
       activePinned: thread.pinnedAt != null,
       activeSettled: thread.settledOverride === "settled",
       supportsSettlement: serverConfigs.has(thread.environmentId),
-      target,
+      // SCIENT-FORK: the group the saved thread is in, which a shelved thread keeps.
+      target: { ...target, group: group === undefined ? from : target.group },
       pinnedOrder: pinnedKeys,
       pinnedKeysById,
       reorderableKeys,
@@ -3089,17 +3091,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       plan.orderKey === undefined
     )
       return null;
-    const from = thread.group?.id ?? null;
-    const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
-    // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
-    const group =
-      to === undefined ||
-      target.group === from ||
-      (listed !== "pinned" && listed !== "active") ||
-      !reorderableKeys.has(activeKey) ||
-      !readEnvironmentThreadGroupsEnabled(thread.environmentId)
-        ? undefined
-        : { from, to };
     if (plan.kind === "none") {
       // No plan also means the order could not be written. Only a drop that keeps the order and
       // leaves the group's first place alone can change the group with no key write.
@@ -3114,7 +3105,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return null;
     }
-    return { target, thread, source, group, plan };
+    return {
+      target,
+      thread,
+      source,
+      group,
+      plan,
+      savedGroup: group === undefined ? from : target.group,
+    };
   };
   const dndCollisionDetection =
     draggedKey === undefined
@@ -3280,7 +3278,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             keys: groupOutlines.get(String(event.active.id))?.members.map(threadShellKey) ?? [
               activeKey,
             ],
-            target,
+            target: { ...target, group: planned.savedGroup },
             heir: planned.source === "active" ? target.heir : undefined,
             placementOrder: placementContext?.placementOrder ?? [],
             groupOf: placementContext?.groupOf ?? (() => null),

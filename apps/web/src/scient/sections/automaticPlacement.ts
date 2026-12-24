@@ -231,6 +231,7 @@ export function reconcilePlacement(
         old !== undefined &&
         (old.orderKey !== row.orderKey || (row.arranged && !old.arranged)) &&
         // Active since the drop: placed by that activity above.
+        (row.arranged || !row.eligible) &&
         incoming.at(-1) !== row
       ) {
         moved.add(row.key);
@@ -395,12 +396,16 @@ export function manuallyPlaceThread(
       key,
       rows.find((row) => row.key === key)?.eligible === true,
     );
+    const known = new Set(rows.map((row) => row.key));
     return {
       ...group,
       rows,
       order,
       upper: order.filter((id) => upper.has(id)),
-      aside: order.filter((id) => aside.has(id)),
+      aside: [
+        ...order.filter((id) => aside.has(id)),
+        ...group.aside.filter((id) => !known.has(id)),
+      ],
     };
   });
   return { groups, pending: state.pending.filter((entry) => entry.key !== key) };
