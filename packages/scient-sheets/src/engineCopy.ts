@@ -250,7 +250,10 @@ export function engineResults(
 
 /** Gives every row and cell its place, and writes dates as the numbers Excel counts them with. */
 function withPlaces(source: string, date1904: boolean): string {
-  if (!/<(?:\w+:)?(?:row|c)(?![^<>]*\sr=)[\s/>]/.test(source) && !/\st=["']d["']/.test(source))
+  if (
+    !/<(?:\w+:)?(?:row|c)(?![^<>]*\sr=)[\s/>]/.test(source) &&
+    !/\st\s*=\s*["']d["']/.test(source)
+  )
     return source;
   const { rows } = placedRows(source);
   const changes: { start: number; end: number; text: string }[] = [];
@@ -271,7 +274,7 @@ function withPlaces(source: string, date1904: boolean): string {
             ? isoSerial(source.slice(part.contentStart, part.contentEnd), date1904)
             : undefined;
         if (serial === undefined) continue;
-        const type = /\st=["']d["']/.exec(source.slice(cell.start, cell.contentStart));
+        const type = /\st\s*=\s*["']d["']/.exec(source.slice(cell.start, cell.contentStart));
         if (type) {
           const start = cell.start + type.index;
           changes.push({ start, end: start + type[0].length, text: "" });

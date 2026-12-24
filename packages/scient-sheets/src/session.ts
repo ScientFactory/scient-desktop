@@ -23,6 +23,7 @@ import { plain } from "./numbers.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
 import { excelWouldConvert, readTyped } from "./reading.ts";
 import {
+  boxCells,
   boxName,
   type CellBox,
   cellName,
@@ -38,7 +39,7 @@ import { Dependents, type FormulaNode, nodeKey, type SheetBox } from "./dependen
 import { engineResults, type EngineCopy, openEngineCopy, type OpenWorkbook } from "./engineCopy.ts";
 import { workbookNames } from "./names.ts";
 import { child, children, rootElement } from "./xml.ts";
-import { sameResult } from "./results.ts";
+import { equalResult } from "./results.ts";
 import { checkSaved, type SaveProblem } from "./saveCheck.ts";
 import { type SheetChanges, writeCells } from "./writeCells.ts";
 import { formulaProblem, spelledFormulas } from "./syntax.ts";
@@ -393,7 +394,7 @@ export class SheetSession {
         const next = now.get(key);
         if (this.waiting.has(formula.key)) waiting.add(cell);
         else if (formula.kept || (timed.has(formula) && !follows.has(formula))) continue;
-        else if (value && next && !sameResult(value, next)) results.set(cell, next);
+        else if (value && next && !equalResult(value, next)) results.set(cell, next);
       }
       const typed = [...cells].flatMap(([cell, { value, styleOnly }]) =>
         value.kind === "formula" && !styleOnly ? [{ cell, formula: value.formula }] : [],
@@ -1189,7 +1190,10 @@ export class SheetSession {
     const known = this.locks.get(sheet);
     const part = this.source.sheets[sheet]?.part;
     if (known || part === undefined) return known;
-    const locks = readLocks(this.source, part);
+    const arrays = [...this.engine.formulas.values()].flatMap((one) =>
+      one.sheet === sheet && boxCells(one.box) > 1 ? [one.box] : [],
+    );
+    const locks = readLocks(this.source, part, arrays);
     this.locks.set(sheet, locks);
     return locks;
   }

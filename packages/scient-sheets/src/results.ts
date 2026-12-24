@@ -144,7 +144,7 @@ export function isoSerial(value: string, date1904: boolean): string | undefined 
   return String(days + time / 86_400);
 }
 
-/** The same result, however many of its digits were kept. */
+/** The same result, however many of its digits the file kept. */
 export function sameResult(a: CellValue, b: CellValue): boolean {
   if (a.kind === "number" && b.kind === "number")
     return (
@@ -155,6 +155,11 @@ export function sameResult(a: CellValue, b: CellValue): boolean {
     one.kind === "empty" || (one.kind === "text" && one.value === "");
   if (empty(a) || empty(b)) return empty(a) && empty(b);
   return a.kind === b.kind && "value" in a && "value" in b && a.value === b.value;
+}
+
+/** Exactly the same result. Between two the engine worked out, the last digit is a difference too. */
+export function equalResult(a: CellValue, b: CellValue): boolean {
+  return a.kind === "number" && b.kind === "number" ? a.value === b.value : sameResult(a, b);
 }
 
 /** The workbook's shared strings as plain text. */

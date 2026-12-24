@@ -12,11 +12,15 @@ export interface SheetLocks {
   readonly headings: readonly CellBox[];
 }
 
-export function readLocks(source: WorkbookPackage, part: string): SheetLocks {
+/** `arrays` are the cells of each formula that fills several. One that fills its own can be replaced like any other. */
+export function readLocks(
+  source: WorkbookPackage,
+  part: string,
+  arrays: readonly CellBox[],
+): SheetLocks {
   const sheet = source.text(part);
   const root = rootElement(sheet);
   const merges: CellBox[] = [];
-  const arrays: CellBox[] = [];
   let guarded = false;
   const add = (to: CellBox[], reference: string | undefined) => {
     const box = reference === undefined ? undefined : parseBox(reference);
@@ -28,11 +32,6 @@ export function readLocks(source: WorkbookPackage, part: string): SheetLocks {
     else if (element.name === "mergeCells")
       for (const merge of children(sheet, element.contentStart, element.contentEnd))
         add(merges, merge.attributes.get("ref"));
-    else if (element.name === "sheetData")
-      for (const [, formula = ""] of sheet
-        .slice(element.contentStart, element.contentEnd)
-        .matchAll(/<(?:\w+:)?f\s([^>]*\bt="(?:array|dataTable)"[^>]*)>/g))
-        add(arrays, /\bref="([^"]+)"/.exec(formula)?.[1]);
   return {
     worksheet: root.name === "worksheet",
     guarded,
@@ -62,11 +61,8 @@ export function lockReason(
     (box) => inBox(at, box) && (at.row !== box.top || at.col !== box.left),
   );
   if (follows) return "Part of a merged cell";
-  // A formula that fills only its own cell can be replaced like any other.
-  const filled = locks.arrays.some(
-    (box) => inBox(at, box) && (box.top !== box.bottom || box.left !== box.right),
-  );
-  if (filled) return "Part of a formula that fills several cells";
+  if (locks.arrays.some((box) => inBox(at, box)))
+    return "Part of a formula that fills several cells";
   // Excel calls a file damaged when a heading and its table disagree, and the engine does not rename the table's.
   if (locks.headings.some((box) => inBox(at, box))) return "Table headings cannot be changed yet";
   return undefined;

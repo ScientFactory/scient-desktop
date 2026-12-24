@@ -499,6 +499,19 @@ describe("saving", () => {
     expect(outcome.ok ? [] : outcome.problems).toEqual([]);
   });
 
+  it("writes every result an edit changed, however small the change", () => {
+    const made = makeWorkbook({
+      S: `<sheetData><row r="1">${numberCell("A1", 1_000_000_000_000)}<c r="B1"><f>A1</f><v>1000000000000</v></c><c r="C1"><f>D1/3</f><v>0.33333333333333</v></c>${numberCell("D1", 1)}</row></sheetData>`,
+    });
+    const book = open(made);
+    book.type("A1", "1000000000001");
+    expect(book.saved("B1").xml).toContain("<v>1000000000001</v>");
+    // Nothing about this one changed, so it keeps the digits the file has.
+    expect(book.saved("C1").xml).toContain("<v>0.33333333333333</v>");
+    book.session.run({ kind: "undo" });
+    expect(book.saved("B1").xml).toContain("<v>1000000000000</v>");
+  });
+
   it("checks undone cells against the original again", () => {
     const book = open();
     book.type("D2", "31");
@@ -506,5 +519,26 @@ describe("saving", () => {
     book.session.run({ kind: "undo" });
     expect(book.session.save().ok).toBe(true);
     expect(book.value("D2")).toBe(30);
+  });
+});
+
+describe("cells a formula fills", () => {
+  const filled = (attributes: string) =>
+    makeWorkbook({
+      S: `<sheetData><row r="1">${numberCell("A1", 1)}<c r="B1"><f ${attributes}>{1,2}</f><v>1</v></c><c r="C1"><v>2</v></c></row></sheetData>`,
+    });
+
+  it("take no input, in whichever way the file writes that down", () => {
+    for (const attributes of [
+      `t="array" ref="B1:C1"`,
+      `t='array' ref='B1:C1'`,
+      `ref = "B1:C1"  t = 'array'`,
+    ]) {
+      const book = open(filled(attributes));
+      expect(reasons(book.type("C1", "5"))[0], attributes).toContain("fills several cells");
+      expect(book.type("D1", "5").ok).toBe(true);
+      expect(book.saved("B1").xml).toContain("{1,2}</f>");
+      expect(book.saved("C1").xml).toContain("<v>2</v>");
+    }
   });
 });
