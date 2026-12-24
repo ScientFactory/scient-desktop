@@ -54,6 +54,7 @@ import {
   type ComputeOutputResourceRef,
   type ComputeProjectId,
   type ComputeQueueState,
+  type ComputeRequester,
   type ComputeSessionCommandInput,
   type ComputeStopSessionInput,
   type ComputeSessionGeneration,
