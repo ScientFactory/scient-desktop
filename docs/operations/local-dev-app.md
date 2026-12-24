@@ -383,7 +383,8 @@ cd ~/scient-desktop-identity && pnpm install && pnpm dev:app:start
 - Not copied: Scient account sign-in (dev builds carry no Clerk key), the
   Scient-managed Codex sign-in (it refreshes in place; Cursor's fixed key is
   copied), signing keys, cloud links, databases, threads, projects and the
-  environment id. A dev app keeps its own accounts key, saved secret-request
+  environment id. An MCP server, device host, cloud voice or usage-limit entry
+  that needs a saved token stays out of candidates too, since its token does. A dev app keeps its own accounts key, saved secret-request
   answers, Accounts senders, per-thread profile choices, profile sharing and the
   browser profiles only it has. An account whose changed password still waits
   to be copied to a password store stays the dev app's, password included,

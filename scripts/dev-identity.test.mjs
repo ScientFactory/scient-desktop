@@ -16,7 +16,6 @@ import {
   claimHomeStart,
   cookieDatabasePath,
   captureIdentity,
-  connectorSignature,
   DEV_IDENTITY_ENV,
   homeIsLocked,
   keepLocalAccounts,
@@ -400,7 +399,13 @@ describe("importDevIdentity", () => {
     await start();
     assert.ok(NodeFS.existsSync(to("big", ...packages, "tool-1.1.dist-info", "RECORD")));
     assert.equal(NodeFS.existsSync(to("mine")), false);
-    assert.equal(connectorSignature(from("big")), connectorSignature(from("big")));
+
+    // Leftovers of a copy that died are neither copied as connectors nor kept.
+    write(from("big.dev-identity-staged", "server.py"), "partial");
+    write(to("lost.dev-identity-staged", "server.py"), "partial");
+    await start();
+    assert.deepEqual(NodeFS.readdirSync(to()), ["big"]);
+    assert.equal(NodeFS.readFileSync(to("big", "server.py"), "utf8"), "1");
   });
 
   it("places website sign-ins in the profiles a new dev app will open, once", async () => {
@@ -1028,11 +1033,80 @@ describe("seedDevIdentityHome", () => {
     assert.equal((await start()).refreshNotice, undefined);
     const value = "accounts-value-33333333-3333-4333-8333-333333333333.bin";
     NodeFS.utimesSync(file("secrets", value), later, later);
-    assert.match((await start()).refreshNotice, /1 saved passwords or keys changed/u);
+    const first = await start();
+    assert.match(first.refreshNotice, /1 saved password or key changed/u);
+    assert.equal(first.newNotice, true);
+    assert.equal((await start()).newNotice, false);
+    // The same key again reads the same, and is still news.
+    const again = new Date("2099-02-01T00:00:00Z");
+    NodeFS.utimesSync(file("secrets", value), again, again);
+    assert.equal((await start()).newNotice, true);
+  });
+
+  it("notices a connector set up differently, not one that merely ran", async () => {
+    const connector = (extra) => ({
+      connectorId: "con_1",
+      url: "https://one.example/mcp",
+      status: "connected",
+      auth: { type: "none" },
+      ...extra,
+    });
+    const save = (file, extra) =>
+      write(
+        file("scient-extensions.json"),
+        JSON.stringify({ formatVersion: 3, connectors: [connector(extra)] }),
+      );
+    const local = (directory) => ({ local: { owned: true, directory } });
+    const { file, start } = await seededCandidate(({ file }) =>
+      save(file, local(file("connectors", "one"))),
+    );
+    assert.equal((await start()).refreshNotice, undefined);
+    save(file, { ...local(file("connectors", "one")), status: "error", updatedAt: "later" });
+    assert.equal((await start()).refreshNotice, undefined);
+    save(file, { ...local(file("connectors", "one")), url: "https://two.example/mcp" });
+    assert.match((await start()).refreshNotice, /1 connector added or changed/u);
+  });
+
+  it("leaves out entries whose stored token never travels, and an unusable fallback", async () => {
+    const lost = { id: "lost", name: "Lost", credentialId: "66666666-6666-4666-8666-666666666666" };
+    const token = { name: "TOKEN", value: "", valueRedacted: true };
+    const { target, start } = await seededCandidate(({ file }) =>
+      write(
+        file("settings.json"),
+        JSON.stringify({
+          customModels: { revision: 1, connections: [lost] },
+          mcpServers: { open: { url: "https://a.example" }, sealed: { env: [token] } },
+          easDeviceHosts: [{ id: "a" }, { id: "b", token: "••••••" }],
+        }),
+      ),
+    );
+    const result = await start();
+    const settings = readJson(NodePath.join(target, "settings.json"));
+    assert.deepEqual(settings.customModels.connections, []);
+    assert.deepEqual(Object.keys(settings.mcpServers), ["open"]);
+    assert.deepEqual(settings.easDeviceHosts, [{ id: "a" }]);
+    assert.match(result.refreshNotice, /Lost waiting for a key/u);
+  });
+
+  it("keeps following one settings file while the other cannot be read", async () => {
+    const { file, target, start } = await seededCandidate(({ file }) =>
+      write(file("settings.json"), JSON.stringify({ favorites: ["a"], defaultTheme: "dark" })),
+    );
+    await start();
+    write(file("settings.json"), JSON.stringify({ favorites: ["b"], defaultTheme: "light" }));
+    write(file("client-settings.json"), "{ half a fi");
+    await start();
+    const client = NodePath.join(target, "client-settings.json");
+    assert.deepEqual(readJson(NodePath.join(target, "settings.json")).favorites, ["b"]);
+    assert.equal(readJson(client).language, "en");
+    // Readable again, it is followed again: the gap was not taken for a local edit.
+    write(file("client-settings.json"), JSON.stringify({ language: "fr" }));
+    await start();
+    assert.equal(readJson(client).language, "fr");
   });
 
   it("follows themes and skills, keeping the ones changed here", async () => {
-    const { installed, file, target, start } = await seededCandidate(({ file }) => {
+    const { file, target, start } = await seededCandidate(({ file }) => {
       write(file("themes", "same.json"), "1");
       write(file("themes", "edited.json"), "1");
       write(file("themes", "deleted.json"), "1");
@@ -1061,7 +1135,48 @@ describe("seedDevIdentityHome", () => {
     assert.equal(NodeFS.lstatSync(skill).isSymbolicLink(), false);
     write(NodePath.join(skill, "SKILL.md"), "changed here");
     assert.equal(NodeFS.readFileSync(file("shared", "SKILL.md"), "utf8"), "shared");
-    assert.ok(installed.stateDir);
+  });
+
+  it("replaces a link an older copy left into the installed app, even with equal contents", async () => {
+    const { file, target, start } = await seededCandidate(({ file }) => {
+      write(file("themes", "linked.json"), "1");
+      write(file("keybindings.json"), "[]");
+    });
+    await start();
+    const keybindings = NodePath.join(target, "keybindings.json");
+    const theme = NodePath.join(target, "themes", "linked.json");
+    for (const [path, source] of [
+      [keybindings, file("keybindings.json")],
+      [theme, file("themes", "linked.json")],
+    ]) {
+      NodeFS.rmSync(path);
+      NodeFS.symlinkSync(source, path);
+    }
+    await start();
+    for (const path of [keybindings, theme]) {
+      assert.equal(NodeFS.lstatSync(path).isSymbolicLink(), false);
+      write(path, "changed here");
+    }
+    assert.equal(NodeFS.readFileSync(file("keybindings.json"), "utf8"), "[]");
+    assert.equal(NodeFS.readFileSync(file("themes", "linked.json"), "utf8"), "1");
+  });
+
+  it("keeps a theme edited here when the installed app only changed its name's case", async () => {
+    const { file, target, start } = await seededCandidate(({ file }) => {
+      write(file("themes", "Sky.json"), "1");
+      write(file("themes", "Sea.json"), "1");
+    });
+    await start();
+    write(NodePath.join(target, "themes", "Sky.json"), "mine");
+    NodeFS.renameSync(file("themes", "Sky.json"), file("themes", "sky.json"));
+    NodeFS.renameSync(file("themes", "Sea.json"), file("themes", "sea.json"));
+    await start();
+    const contents = NodeFS.readdirSync(NodePath.join(target, "themes")).map((name) => [
+      name.toLowerCase(),
+      NodeFS.readFileSync(NodePath.join(target, "themes", name), "utf8"),
+    ]);
+    assert.ok(contents.some(([name, text]) => name === "sky.json" && text === "mine"));
+    assert.ok(contents.some(([name]) => name === "sea.json"));
   });
 
   it("refuses while the home app runs, and a second seed without --force", async () => {
