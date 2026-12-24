@@ -1820,9 +1820,8 @@ agent skill discovery.
 
 ## Open decisions
 
-- **Agent Plugins in Scient's layer**: `sse` servers, servers with fixed
-  headers and loopback `http` servers are not carried as connectors. Plugin
-  UI is not supported. Local registry packages and MCP Bundles run as
+- **Agent Plugins in Scient's layer**: `sse` servers are not carried as
+  connectors. Plugin UI is not supported. Local registry packages and MCP Bundles run as
   [local connectors](#local-connectors). Not yet: OCI and remote `.mcpb` registry
   packages, `.mcpb` signature checks, opening a `.mcpb` from the file manager, and
   Accounts bindings for local keys.
