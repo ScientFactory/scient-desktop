@@ -1,8 +1,13 @@
 import {
+  makeModelRefreshRequests,
+  makeInstanceModelRefreshReservations,
+} from "./ModelRefreshRequests.ts";
+import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
+import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import {
   isProviderWorkspaceSnapshotCurrent,
@@ -119,6 +124,18 @@ export class ProviderRegistryRefreshError extends Schema.TaggedError<ProviderReg
   },
 ) {}
 
+// SCIENT-FORK:START — an explicit model refresh is also the native health probe.
+/** Set while a caller prepares an explicit refresh, so its preliminary probes leave these alone. */
+export const NativeModelRefreshOwnsProbe = Context.Reference<boolean>(
+  "scient/NativeModelRefreshOwnsProbe",
+  { defaultValue: () => false },
+);
+
+/** `refreshModels` on these instances runs and publishes the whole health probe. */
+export const refreshesModelsWithProbe = (instance: ProviderInstance) =>
+  instance.driverKind === "scient" && instance.enabled && instance.refreshModels !== undefined;
+// SCIENT-FORK:END
+
 export interface ProviderRegistryShape {
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
   readonly preloadAdapter: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
@@ -200,6 +217,18 @@ export interface ProviderRegistryShape {
    * minutes. When it changed, recheck latest CLI versions and probe providers.
    */
   readonly refreshModelCatalog: Effect.Effect<void>;
+  readonly reserveInstanceModelRefresh: (
+    instance: ProviderInstance,
+  ) => Effect.Effect<Effect.Effect<void, ProviderDriverError>, never, Scope.Scope>;
+  readonly runModelRefreshRequest: (
+    key: string,
+    run: Effect.Effect<ReadonlyArray<ServerProvider>, ProviderSetupError>,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>, ProviderSetupError>;
+
+  /** Publish an already-refreshed current instance through the canonical registry merge. */
+  readonly synchronizeInstanceSnapshot: (
+    instance: ProviderInstance,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
   /**
    * Refresh usage limits without login-shell PATH, maintenance, or full health probes.
@@ -819,6 +848,8 @@ export const layer = Layer.effect(
       Effect.orElseSucceed(() => false),
     );
     const serviceScope = yield* Effect.scope;
+    const runModelRefreshRequest = yield* makeModelRefreshRequests();
+    const reserveInstanceModelRefresh = yield* makeInstanceModelRefreshReservations();
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -1006,6 +1037,7 @@ export const layer = Layer.effect(
         readonly publish?: boolean;
         readonly persist?: boolean;
         readonly replace?: boolean;
+        readonly reportedBy?: ProviderInstance;
       },
     ) {
       const manifest = yield* manifestService.current;
@@ -1016,6 +1048,8 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
+      if (options?.reportedBy && !(yield* isCurrentInstance(options.reportedBy)))
+        return yield* Ref.get(providersRef);
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -1085,6 +1119,7 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       options?: {
         readonly publish?: boolean;
+        readonly reportedBy?: ProviderInstance;
       },
     ) {
       // Latest-version status cannot resolve a failed recommended-version install.
@@ -1238,7 +1273,23 @@ export const layer = Layer.effect(
         .getInstance(instance.instanceId)
         .pipe(Effect.map((current) => current === instance));
 
+    const synchronizeInstanceSnapshot = Effect.fn("synchronizeInstanceSnapshot")(function* (
+      instance: ProviderInstance,
+    ) {
+      if (!(yield* isCurrentInstance(instance))) return yield* Ref.get(providersRef);
+      const source = buildSnapshotSource(instance);
+      const snapshot = yield* source.getSnapshot;
+      if (!(yield* isCurrentInstance(instance))) return yield* Ref.get(providersRef);
+      const correlated = yield* correlateSnapshotWithSource(source, snapshot);
+      return yield* syncProvider(correlated, { reportedBy: instance });
+    });
+
     const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+      // SCIENT-FORK:START — a late preliminary probe must not replace the explicit result.
+      if (refreshesModelsWithProbe(instance) && (yield* NativeModelRefreshOwnsProbe)) {
+        return yield* Ref.get(providersRef);
+      }
+      // SCIENT-FORK:END
       const providerSource = buildSnapshotSource(instance);
       // Enrichment can publish a newer snapshot before refresh returns its pre-enrichment probe.
       const probe = yield* providerSource.refresh.pipe(
@@ -1332,7 +1383,11 @@ export const layer = Layer.effect(
     );
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
-      Option.Option<{ readonly completion: RefreshAllCompletion; readonly generation: number }>
+      Option.Option<{
+        readonly completion: RefreshAllCompletion;
+        readonly generation: number;
+        readonly skipsNativeProbe: boolean;
+      }>
     >(Option.none());
 
     // What the last full pass could see; a later manifest fetch does not reach providers by itself.
@@ -1341,6 +1396,7 @@ export const layer = Layer.effect(
     const refreshAll = Effect.fn("refreshAll")(function* () {
       yield* refreshHostPath;
       const targetGeneration = yield* Ref.get(cacheGenerationRef);
+      const skipsNativeProbe = yield* NativeModelRefreshOwnsProbe;
       while (true) {
         const currentGeneration = yield* Ref.get(cacheGenerationRef);
         const claimed = yield* Ref.modify(
@@ -1355,12 +1411,18 @@ export const layer = Layer.effect(
             Option.Option<{
               readonly completion: RefreshAllCompletion;
               readonly generation: number;
+              readonly skipsNativeProbe: boolean;
             }>,
           ] => {
             if (Option.isSome(inFlight)) {
               return [
                 {
-                  kind: inFlight.value.generation >= targetGeneration ? "join" : "wait-stale",
+                  // An ordinary refresh cannot settle for a pass that skipped the native probe.
+                  kind:
+                    inFlight.value.generation >= targetGeneration &&
+                    (skipsNativeProbe || !inFlight.value.skipsNativeProbe)
+                      ? "join"
+                      : "wait-stale",
                   completion: inFlight.value.completion,
                 },
                 inFlight,
@@ -1369,7 +1431,7 @@ export const layer = Layer.effect(
             const completion = Deferred.makeUnsafe<ReadonlyArray<ServerProvider>>();
             return [
               { kind: "owner", completion },
-              Option.some({ completion, generation: currentGeneration }),
+              Option.some({ completion, generation: currentGeneration, skipsNativeProbe }),
             ];
           },
         );
@@ -2345,6 +2407,9 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
+      synchronizeInstanceSnapshot,
+      runModelRefreshRequest,
+      reserveInstanceModelRefresh,
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
@@ -2405,6 +2470,15 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
   ProviderRegistry,
   ProviderRegistry.of({
     getProviders: Effect.succeed([]),
+    reserveInstanceModelRefresh: Effect.fn("ProviderRegistry.reserveInstanceModelRefresh")(
+      (instance) => Effect.succeed(instance.refreshModels?.() ?? Effect.void),
+    ),
+    runModelRefreshRequest: Effect.fn("ProviderRegistry.runModelRefreshRequest")(
+      (_key, run) => run,
+    ),
+    synchronizeInstanceSnapshot: Effect.fn("ProviderRegistry.synchronizeInstanceSnapshot")(() =>
+      Effect.succeed([]),
+    ),
     preloadAdapter: Effect.fn("ProviderRegistry.preloadAdapter")(() => Effect.void),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),

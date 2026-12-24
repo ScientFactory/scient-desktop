@@ -1,4 +1,6 @@
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import { OmpRpcAvailableModels } from "effect-omp-rpc/schema";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -75,6 +77,13 @@ const isCommandError = Schema.is(OmpRpcCommandError);
 const isFrameTooLarge = Schema.is(OmpRpcFrameTooLargeError);
 const isProcessExited = Schema.is(OmpRpcProcessExitedError);
 const isExecutableBusy = Schema.is(OmpExecutableBusyError);
+
+export const ForceNativeModelRefresh = Context.Reference<boolean>(
+  "scient/ForceNativeModelRefresh",
+  { defaultValue: () => false },
+);
+
+const decodeAvailableModels = Schema.decodeUnknownEffect(OmpRpcAvailableModels);
 
 const checkedAt = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -183,7 +192,34 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         extraArgs: OMP_ISOLATED_ARGS,
         ...(cwd === undefined ? {} : { cwd }),
       });
-      const modelList = client.getModels().pipe(
+      const force = yield* ForceNativeModelRefresh;
+      let preflight: OmpRpcAvailableModels | undefined;
+      const readModels = client.getModels().pipe(
+        Effect.tap((models) =>
+          Effect.sync(() => {
+            preflight = models;
+          }),
+        ),
+      );
+      const modelList = (
+        target.driverKind === "scient" && client.modelDiscoveryRefresh
+          ? readModels.pipe(
+              Effect.flatMap((cached) =>
+                client.command({ type: "refresh_models", force }).pipe(
+                  Effect.flatMap((response) => decodeAvailableModels(response.data)),
+                  Effect.orElseSucceed(() => ({
+                    ...cached,
+                    freshness: {
+                      lastSuccessAt: cached.freshness?.lastSuccessAt ?? null,
+                      pending: false,
+                      error: "Could not refresh models.",
+                    },
+                  })),
+                ),
+              ),
+            )
+          : readModels
+      ).pipe(
         Effect.tapError((error) =>
           Effect.logWarning(`${target.name} provider model discovery failed.`, {
             errorType: error._tag,
@@ -193,12 +229,26 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         ),
       );
       const accountList = readAccounts ? readAccounts(client) : Effect.undefined;
-      return yield* Effect.all([modelList, client.getCommands(), accountList], {
+      // A failed auxiliary command listing must not discard a model list already read
+      // from this same Scient Agent process (including a retained preflight on exit).
+      const commands =
+        target.driverKind === "scient" && client.modelDiscoveryRefresh
+          ? client
+              .getCommands()
+              .pipe(
+                Effect.catch((error) =>
+                  preflight === undefined ? Effect.fail(error) : Effect.succeed({ commands: [] }),
+                ),
+              )
+          : client.getCommands();
+      return yield* Effect.all([modelList, commands, accountList], {
         concurrency: "unbounded",
       }).pipe(
         Effect.map(([models, commands, accounts]) => ({
           version: client.version,
           models: models.models,
+          freshness: models.freshness,
+          supportsRefresh: client.modelDiscoveryRefresh === true,
           commands: commands.commands,
           accounts,
           modelConnections: client.assessModelConnections?.(models.models),
@@ -214,6 +264,8 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
                 ? Effect.succeed({
                     version: client.version,
                     models: [],
+                    freshness: undefined,
+                    supportsRefresh: client.modelDiscoveryRefresh === true,
                     commands: [],
                     accounts: undefined,
                     modelConnections: undefined,
@@ -287,5 +339,22 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
         : { message: `${target.name} has no models yet. ${target.noModelsHint}` }),
     },
   });
-  return discovery.value.accounts ? { ...provider, accounts: discovery.value.accounts } : provider;
+  return {
+    ...provider,
+    ...(target.driverKind === "scient"
+      ? {
+          modelFreshness: {
+            ...(discovery.value.freshness ?? {
+              lastSuccessAt: null,
+              pending: false,
+              error: discovery.value.supportsRefresh
+                ? "Scient Agent did not report model freshness."
+                : null,
+            }),
+            supported: discovery.value.supportsRefresh,
+          },
+        }
+      : {}),
+    ...(discovery.value.accounts ? { accounts: discovery.value.accounts } : {}),
+  };
 });

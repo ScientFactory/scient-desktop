@@ -84,7 +84,14 @@ export const OmpRpcModel = Schema.Struct({
 });
 export type OmpRpcModel = typeof OmpRpcModel.Type;
 
+export const OmpModelFreshness = Schema.Struct({
+  lastSuccessAt: Schema.NullOr(Schema.String),
+  pending: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+
 export const OmpRpcAvailableModels = Schema.Struct({
+  freshness: Schema.optionalKey(OmpModelFreshness),
   models: Schema.Array(OmpRpcModel),
 });
 export type OmpRpcAvailableModels = typeof OmpRpcAvailableModels.Type;

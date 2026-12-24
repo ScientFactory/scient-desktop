@@ -23,6 +23,9 @@ const SCIENT_AGENT_PRODUCT = "scient-agent";
 
 /** What `scient-agent --runtime-info` prints: one JSON object. */
 const ScientAgentRuntimeInfo = Schema.Struct({
+  capabilities: Schema.optionalKey(
+    Schema.Struct({ modelDiscoveryRefresh: Schema.optionalKey(Schema.Boolean) }),
+  ),
   product: Schema.String,
   version: Schema.String,
   upstream: Schema.Struct({ name: Schema.String, version: Schema.String }),
@@ -128,7 +131,13 @@ export const scientAgentTarget: OmpTarget = {
       upstream.name === SCIENT_AGENT_UPSTREAM &&
       isSupportedUpstreamVersion(upstream.version) &&
       rpcProtocolVersions.includes(OMP_RPC_PROTOCOL_V2)
-      ? { version, runtimeVersion: upstream.version }
+      ? {
+          version,
+          runtimeVersion: upstream.version,
+          ...(info.value.capabilities?.modelDiscoveryRefresh === true
+            ? { modelDiscoveryRefresh: true }
+            : {}),
+        }
       : undefined;
   },
   unsupportedDetail: `This is not a Scient Agent release this version of Scient supports (${SCIENT_AGENT_MINIMUM_VERSION} or newer). Check the configured executable.`,
