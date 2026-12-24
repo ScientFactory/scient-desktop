@@ -1,18 +1,5 @@
 import { vi } from "vite-plus/test";
 
-// Windows reload their stores independently. Reuse the real, immutable contract
-// schemas across module resets, loading each only when a store needs it.
-const schemas = vi.hoisted(() => ({
-  orchestration: undefined as
-    | Promise<typeof import("@t3tools/contracts/orchestrationV2")>
-    | undefined,
-  settings: undefined as Promise<typeof import("@t3tools/contracts/settings")> | undefined,
-  preview: undefined as Promise<typeof import("@t3tools/contracts/preview")> | undefined,
-}));
-vi.mock(import("@t3tools/contracts/orchestrationV2"), (load) => (schemas.orchestration ??= load()));
-vi.mock(import("@t3tools/contracts/settings"), (load) => (schemas.settings ??= load()));
-vi.mock(import("@t3tools/contracts/preview"), (load) => (schemas.preview ??= load()));
-
 /** Replaces globals until disposed, then restores exactly what was there. */
 export function stubGlobals(values: Readonly<Record<string, unknown>>): Disposable {
   const stack = new DisposableStack();

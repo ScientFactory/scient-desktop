@@ -20,6 +20,17 @@ import {
 } from "../../composerDraftStore";
 import { parseStoredState } from "./crossWindowMerge";
 
+// Windows reload their stores independently. Reuse the real, immutable contract
+// schemas across module resets, loading each only when a store needs it.
+const schemas = vi.hoisted(() => ({
+  orchestration: undefined as
+    | Promise<typeof import("@t3tools/contracts/orchestrationV2")>
+    | undefined,
+  settings: undefined as Promise<typeof import("@t3tools/contracts/settings")> | undefined,
+}));
+vi.mock(import("@t3tools/contracts/orchestrationV2"), (load) => (schemas.orchestration ??= load()));
+vi.mock(import("@t3tools/contracts/settings"), (load) => (schemas.settings ??= load()));
+
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 
 async function openDraftWindow(storage: SharedLocalStorage) {
