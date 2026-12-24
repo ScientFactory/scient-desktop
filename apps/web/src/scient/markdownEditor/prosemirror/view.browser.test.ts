@@ -442,12 +442,15 @@ describe("context menus in the editor", () => {
       let answer = Promise.withResolvers<ScientMarkdownLinkContextMenuAction | null>();
       const showLinkContextMenu = vi.fn(() => answer.promise);
       const onCopyLink = vi.fn();
-      const onOpen = vi.fn();
+      const onOpenLink = vi.fn();
+      const onOpenWikiLink = vi.fn();
+      const [onOpen, onOpenOther] =
+        kind === "link" ? [onOpenLink, onOpenWikiLink] : [onOpenWikiLink, onOpenLink];
       await using editor = openEditor(source, {
         showLinkContextMenu,
         onCopyLink,
-        onOpenLink: onOpen,
-        onOpenWikiLink: onOpen,
+        onOpenLink,
+        onOpenWikiLink,
         resolveLinkFullPath: (_kind, name) => `/project/${name}`,
       });
       const choose = async (action: ScientMarkdownLinkContextMenuAction, before = () => {}) => {
@@ -471,6 +474,7 @@ describe("context menus in the editor", () => {
         position: { x: 24, y: 31 },
       });
       expect(onOpen).toHaveBeenCalledExactlyOnceWith(target, expect.any(HTMLElement));
+      expect(onOpenOther).not.toHaveBeenCalled();
       await choose("copy-full-path");
       expect(onCopyLink).toHaveBeenLastCalledWith(
         { format: "full-path", value: `/project/${target}` },
@@ -569,13 +573,14 @@ describe("linked results in the editor", () => {
     const from = editor.find("MANY");
     await editor.select(from, from + 4);
     const at = editor.controller.insertionPoint();
+    await editor.select(1);
     const value = { kind: "value", href: VALUE, text: "1204" } as const;
     await act(() => expect(editor.controller.insertResult(value, at)).toBe(true));
     expect(editor.draft()).toBe(`We enrolled [1204](${VALUE}) people.\n`);
     await act(() => expect(editor.controller.execute("undo")).toBe(true));
 
     await act(() => editor.view.dispatch(editor.view.state.tr.insertText("Today ", 1)));
-    await editor.select(editor.find(" people"));
+    await editor.select(editor.find("MANY"), editor.find(" people"));
     await act(() => expect(editor.controller.insertResult(value, at)).toBe(true));
     expect(editor.draft()).toBe(`Today We enrolled MANY[1204](${VALUE}) people.\n`);
   });
@@ -793,6 +798,7 @@ describe("the editor around its fields and host", () => {
     expect(controller.getSnapshot().slashQuery).toBe("head");
     await act(() => expect(controller.executeSlashCommand("heading-2")).toBe(true));
     expect(view.state.doc.child(0).type.name).toBe("heading");
+    expect(view.state.doc.child(0).attrs.level).toBe(2);
     expect(view.state.doc.child(0).textContent).toBe("");
 
     await act(() =>
