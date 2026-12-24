@@ -673,6 +673,16 @@ before they move or remove an HTTP server. Scient doesn't mount that gateway
 (`UPSTREAM.md`, Decision A), so the sign-out only refuses a stale edit and
 otherwise succeeds.
 
+**Moving a settings server** (`SettingsServerMove`, `extensions.settingsServers.move`, on a
+person's request only). The connector is added first with the entry's exact name
+(`mcp__<name>__<tool>` names and saved approvals depend on it), then the entry is turned off
+through `mcpServersExpected`; if that fails the connector is removed again. The entry and its
+keys are never deleted. A server that was off becomes a connector that is off. Refused, with the
+entry left working: a `${NAME}` value, a pinned issuer or token endpoint, a project's own entry
+for the name, and a name in `disabledAgentMcpServers` (once the entry is off, that list would
+hide the connector too). `ExtensionsInventory.movesSettingsServers` tells a client the server
+can do it. It needs both the settings and the providers scope.
+
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names
 are `[a-z0-9_-]{1,48}`, unique, and suffixed `_2`, `_3` on collision. Planning
 skips a connector whose name the provider instance last reported as one of its

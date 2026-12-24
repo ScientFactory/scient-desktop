@@ -14,6 +14,14 @@ the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userda
 yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
 next start.
 
+To use a server from this list as a connector, choose **⋯ → Move to connectors…**. Scient keeps
+its keys, and every agent that supports connectors gets it under the same name. If the service asks
+for a sign-in, you sign in once more in Scient. The server stays in settings, turned off, so you can
+go back: remove the connector, then choose **⋯ → Turn on**. Scient moves nothing by itself. A server
+stays where it is, and keeps working, when it takes a value from a `${NAME}` variable, names its own
+sign-in server, has its own setting in a project, or shares its name with an agent's own server that
+you turned off.
+
 If **Found in your agents** appears in **Settings → Extensions → Installed**, open it to see the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** adds one as a
 connector, so every agent that supports connectors can use it. Keys, and values an agent's config
