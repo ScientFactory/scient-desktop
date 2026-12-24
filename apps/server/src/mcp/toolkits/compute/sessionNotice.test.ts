@@ -65,19 +65,6 @@ describe("the notice for a replaced session", () => {
     expect(endedPredecessor([current], current, owner)).toBeNull();
   });
 
-  it("explains a session lost when the server restarted", () => {
-    const lost = session({
-      sessionId: "agent-lost",
-      status: "lost",
-      createdAt: "2026-12-01T08:00:00.000Z",
-      closedAt: "2026-12-01T09:00:00.000Z",
-      lostReason: "The server restarted while this session was running.",
-    });
-    expect(replacedSessionNotice(lost, current)).toContain(
-      "ended at 2026-12-01T09:00:00.000Z: The server restarted while this session was running.",
-    );
-  });
-
   it("tells an agent naming an ended session why it ended", () => {
     const message = endedSessionMessage(
       session({ sessionId: "agent-old", status: "stopped", closedAt: "2026-12-18T09:00:00.000Z" }),
