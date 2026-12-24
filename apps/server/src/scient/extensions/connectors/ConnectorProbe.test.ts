@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import type { ConnectorFetch } from "./ConnectorOutbound.ts";
-import { connectorRetryDelay, probeConnector } from "./ConnectorProbe.ts";
+import { hasValidHeaderParams, modernParamHeaders } from "./ConnectorModern.ts";
+import { connectorRetryDelay, makeDualEraFetch, probeConnector } from "./ConnectorProbe.ts";
 
 const REPLY = JSON.stringify({
   jsonrpc: "2.0",
@@ -134,4 +135,110 @@ it("retries only temporary handshake failures within the retry budget", () => {
   expect(connectorRetryDelay(429, "0", 2, 0, 5000)).toBeUndefined();
   expect(connectorRetryDelay(503, null, 0, 0, 5000)).toBe(500);
   expect(connectorRetryDelay(500, "1", 0, 0, 5000)).toBeUndefined();
+});
+
+describe("a server that speaks only MCP 2026-07-28", () => {
+  const url = "https://mcp.example.com/mcp";
+  const json = (value: object, status = 200) =>
+    new Response(JSON.stringify({ jsonrpc: "2.0", ...value }), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  const methodOf = (init: RequestInit | undefined) =>
+    (JSON.parse(String(init?.body)) as { method: string }).method;
+
+  it("may ask for a sign-in only when asked in its version", async () => {
+    const fetch: ConnectorFetch = async (_url, init) =>
+      methodOf(init) === "initialize"
+        ? new Response(null, { status: 404 })
+        : new Response(null, {
+            status: 401,
+            headers: {
+              "www-authenticate":
+                'Bearer resource_metadata="https://mcp.example.com/prm", scope="read"',
+            },
+          });
+    expect(await probeConnector({ url, fetch })).toEqual({
+      type: "auth-required",
+      resourceMetadataUrl: new URL("https://mcp.example.com/prm"),
+      scope: "read",
+    });
+  });
+
+  it("is found by Test too when it refuses the handshake in a successful answer", async () => {
+    const seen: boolean[] = [];
+    const { fetch, usable } = makeDualEraFetch(
+      async (_url, init) =>
+        methodOf(init) === "initialize"
+          ? json({ id: 0, error: { code: -32601, message: "Method not found" } })
+          : json({ id: 1, result: { supportedVersions: ["2026-07-28"], capabilities: {} } }),
+      { modern: false, onVerdict: (modern) => void seen.push(modern) },
+    );
+    const answer = await fetch(url, {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "initialize" }),
+    });
+    expect(await answer.json()).toMatchObject({ id: 0, result: { capabilities: {} } });
+    expect(seen).toEqual([true]);
+    // A tool that asks for a header the specification forbids is neither listed nor called.
+    const size = { type: "number", "x-mcp-header": "Size" };
+    const wrong = { name: "wrong", inputSchema: { type: "object" as const, properties: { size } } };
+    expect(usable([wrong])).toEqual([]);
+    const called = await fetch(url, {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "wrong" },
+      }),
+    });
+    expect(await called.json()).toMatchObject({ id: 2, error: { code: -32602 } });
+  });
+
+  it("is told apart from an older one by what each answers, on a stream left open too", async () => {
+    const seen: boolean[] = [];
+    const spoken = (modern: boolean, answer: (method: string) => Response) =>
+      makeDualEraFetch(async (_url, init) => answer(methodOf(init)), {
+        modern,
+        onVerdict: (verdict) => void seen.push(verdict),
+      }).fetch(url, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+      });
+    const open = await spoken(false, () => {
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new TextEncoder().encode(`data: ${REPLY}\n\n`)),
+      });
+      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+    });
+    expect(new TextDecoder().decode((await open.body!.getReader().read()).value)).toContain(
+      "synthetic",
+    );
+    // Briefly down, then no handshake either: nothing was learned.
+    await spoken(true, (method) =>
+      method === "initialize"
+        ? json({ id: 1, error: { code: -32601, message: "Method not found" } })
+        : new Response(null, { status: 503 }),
+    );
+    expect(seen).toEqual([]);
+  });
+
+  it("gets arguments as headers only where the specification allows it", () => {
+    const tool = (properties: object, more: object = {}) => ({
+      inputSchema: { type: "object" as const, properties: properties as never, ...more },
+    });
+    const region = { type: "string", "x-mcp-header": "Region" };
+    const nested = tool({ place: { type: "object", properties: { region } } });
+    expect(modernParamHeaders(nested, { place: { region: "Côte" } })).toEqual({
+      "mcp-param-region": `=?base64?${Buffer.from("Côte").toString("base64")}?=`,
+    });
+    for (const invalid of [
+      tool({ size: { type: "number", "x-mcp-header": "Size" } }),
+      tool({ a: region, b: { type: "string", "x-mcp-header": "region" } }),
+      tool({ list: { type: "array", items: region } }),
+      tool({}, { anyOf: [{ properties: { region } }] }),
+    ])
+      expect(hasValidHeaderParams(invalid)).toBe(false);
+  });
 });

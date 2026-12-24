@@ -306,11 +306,11 @@ ConnectorRecord {
     | { type: "header"; headerName: string; secretRef: SecretRef; scheme?: "Bearer" };
   status: "connected" | "needs-auth";
   enabled: boolean;               // user-level on/off
-  authRevision: number;           // credential generation; absent in older records = 0
+  authRevision: number;           // credential or local discovery generation, originally 0
   availability: GrantScope;       // which projects receive it (shared with Secrets)
   createdAt; updatedAt;
-  local?: { kind: "bundle" | "command" | "package"; runtime: "scient-node" | "system";
-            command; args; environment; secretsRef?; ownedDirectory?; version?; author? };
+  local?: { kind: LocalConnectorKind; directory; owned; settings; keys; signIn?;
+            startWithEveryChat?: boolean };
 }
 GrantScope = { type: "all-projects" } | { type: "projects"; projectIds: ProjectId[] }
 ```
@@ -340,7 +340,9 @@ needs-credential, for example a refresh failure, revocation or an unusable
 stored credential). If OAuth storage was unavailable during agent discovery,
 the next eligible delivery that can read it advances the revision once so the
 agent discards its empty tool list. Recovery from a false missing-sign-in
-report also advances the revision. Otherwise token refresh of the same grant,
+report also advances the revision. Local connectors reuse this revision for
+tool changes and explicit restarts, including setup changes, never for a saved
+list that is only out of date. Otherwise token refresh of the same grant,
 enable/disable, renames, availability changes and Test leave it unchanged. Clients key anything derived
 from the credential, such as a Test tool list, on `connectorId + authRevision`
 and drop results captured under an older revision. Adding the field did not
@@ -358,6 +360,8 @@ backed by the credential port, following MCP authorization 2025-11-25:
 1. Unauthenticated `initialize` probe. 2xx with a valid result → `auth: none`.
    401 → parse `WWW-Authenticate` (`resource_metadata`, `scope`). An SSE answer
    is read with the proxy's own SSE parser (same line endings and event bound).
+   A server that refuses `initialize` is asked `server/discover`, so one that speaks
+   only MCP 2026-07-28 can be added.
    Only a response envelope answers the probe (its id, no `method`, and a
    `result` or `error`); a server request that reuses the id is skipped.
    If an open hosted connector later answers 401, Scient offers this same
@@ -371,7 +375,8 @@ backed by the credential port, following MCP authorization 2025-11-25:
    deployed (`scientfactory.com`); until then it is not advertised.
 4. PKCE S256 and RFC 8707 `resource` on authorization and token requests.
 5. Pending authorization keyed by a 32-byte `state`, single-claim, 10-minute TTL,
-   at most 16 pending.
+   at most 16 pending. RFC 9207: a callback's `iss` must name the server the sign-in was
+   sent to, and must be there if that server's metadata promises it.
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Once the refresh holds
@@ -459,8 +464,23 @@ uses one policy:
 `POST|GET|DELETE /mcp/connectors/:connectorId`, mounted beside `/mcp` and outside
 environment auth (the MCP session token is the authority, as for `/mcp`).
 
-- Forwards `content-type`, `accept`, `mcp-protocol-version`, `last-event-id`;
-  drops everything else including `authorization`, `cookie`.
+- Forwards `content-type`, `accept`, `mcp-protocol-version`, `mcp-method`, `mcp-name`,
+  `mcp-param-*`, `last-event-id`; drops everything else including `authorization`, `cookie`.
+- MCP 2026-07-28 (`ConnectorModern.ts`) has no handshake or session. A request speaks it when its
+  `_meta` names a protocol version, and only such a request is treated so: a session id is
+  ignored, `subscriptions/listen` gets a stream's 30 minutes, and Scient's own answers take that
+  version's shape. The proxy does not translate between versions, so an older agent finds a server
+  that speaks only this one empty, with the reason. Only Scient's own Test and tool reads
+  translate (`makeDualEraFetch`), because their SDK client knows only the older versions.
+- Agents learn from `server/discover` which version to use and remember it by address. Such a
+  request therefore gets the service's own 400, 404, 405, 415 or 422 back, with its JSON-RPC error
+  if it sent one, credentials hidden. Scient keeps the latest verdict for the connector's current
+  address (the record's `modern`; a move forgets it) and uses it in every delivery and every answer it
+  writes itself:
+  a service not seen to speak the new version answers `server/discover` with method not found, and
+  the agent starts a handshake. A modern connector's proxy address ends in `?mcp=2026-07-28`, so an
+  agent never applies to it what it remembered of the older one. A chat whose service goes back to
+  an older version is re-issued; one whose service becomes modern keeps running.
 - `mcp-session-id` is proxy-owned: the agent receives an opaque id bound to the
   connector and to the Scient provider session that opened it, and only that
   session can use or terminate it. Vendor session ids never reach the agent.
@@ -497,12 +517,12 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
   verifiable JSON is replaced by a Scient JSON-RPC error (ending the stream).
   Response headers are rebuilt by Scient: content type, a protocol version only
   when it is a known MCP version (2024-11-05, 2025-03-26, 2025-06-18,
-  2025-11-25), and the proxy session id; nothing else is forwarded.
+  2025-11-25, 2026-07-28), and the proxy session id; nothing else is forwarded.
 - Scient holds and applies credentials of any nonempty length (entered keys,
   the Basic password half, bound keys, issued access and refresh tokens, DCR
   and user client secrets, borrowed tokens, local keys and cookies) and hides
   each one as above. An empty entered value or Basic password half is refused.
-- Only MCP results pass through. 202/204, `GET` 405 and session 404 keep their
+- Only MCP results pass through, and the errors named above. 202/204, a 405 to `GET` or `DELETE`, and session 404 keep their
   status with server-owned bodies; every other upstream status or content type
   becomes a server-owned error, so vendor error text never reaches the agent.
 - On upstream 401 with OAuth: one forced refresh, then the buffered request is
@@ -715,10 +735,37 @@ unchanged; only the upstream differs. `forward` hands a local record's exchange 
 `LocalConnectorProcesses` instead of `fetch`, which serves the program as
 Streamable HTTP:
 
-- Each agent gets a private session. The first `initialize` starts a program
-  immediately. The proxy binds its id to the provider session as it does for
-  hosted connectors. The host keeps the original handshake in memory for as
-  long as the session exists, up to the proxy's limit of 4,096 bindings.
+- Each agent gets a private session. The proxy binds its id to the provider
+  session as it does for hosted connectors. The host keeps the original
+  handshake in memory for the life of the session, up to 4,096 bindings.
+- On a miss, `initialize` starts the program. Once initialized, Scient requests
+  the tool list even if the agent only probes capabilities and disconnects.
+  Only the real handshake and a successful, complete, nonempty, unpaged list
+  can be reused. Setup and sign-in placeholders, Test and authoring checks
+  never supply a list. Programs with capabilities beyond tools (including
+  logging and resources) or observed requests to the client run eagerly.
+- On a hit the host answers the handshake, ping and first-page tool discovery
+  from the saved results. The first call or other request starts the program,
+  replays the handshake and refreshes discovery. Calls go to the program even
+  if the name is absent. A changed list prompts listening agents to list again
+  and advances the delivery revision for the next provider setup. An agent that
+  never lists again hears of it in its next tool result.
+- `LocalConnectorCatalogs` keeps owner-only files under
+  `<stateDir>/connector-catalogs/<connectorId>/`, separate from connector state.
+  Agents share entries for the same working folder, protocol and client
+  capabilities. A keyed fingerprint covers the platform, executable, arguments,
+  manifest and file stamp, source, settings, account, keys and session values.
+  The host rejects results that credential redaction would change. Writes
+  replace files atomically under the host's lock. A revision check fences
+  delayed replies after invalidation. Entries expire after four hours or a
+  shorter server TTL. A changed launch, list change notice, startup failure,
+  Restart, setup edit, Turn off or Remove invalidates discovery. When the
+  saved list is unusable, the program starts and its real list is compared with
+  the old one: only a different list counts as a tool change.
+- **Start with every chat** in Edit setup sets `local.startWithEveryChat`.
+  When absent it defaults to the manifest's
+  `_meta["com.scientfactory.scient"].startWithEveryChat`, otherwise false.
+  Older builds can read the record and already start every program eagerly.
 - A request's response goes to the POST that carried it, as SSE. Other server
   messages go to the oldest open POST stream, else the GET stream, else a backlog of
   100 replayed to the next GET. Non-JSON stdout lines are dropped; a line over 32 MiB
@@ -731,9 +778,9 @@ Streamable HTTP:
   and an empty list. It holds the agent's other messages until the program
   accepts the handshake and sends `list_changed` once it answers. A late tool
   list is kept for the agent's next `tools/list`. The program can negotiate an
-  older supported MCP version on stdio. Every other agent, including Test, waits for the real handshake.
+  older supported MCP version on stdio. On a miss every other agent, including Test, waits for the real handshake.
 - Restart, setup changes, a crash or 30 minutes without requests (swept every
-  minute) stop the process tree. Up to 8 processes per connector and 32 total
+  minute) stop the process tree. Copies set to start with every chat skip the idle sweep. Up to 8 processes per connector and 32 total
   can run. The host stops the least recently used idle process to make room.
   After any of these, the first tool result includes a warning that the
   previous program's in-memory state was lost. Clients that ignore server
@@ -761,7 +808,7 @@ Streamable HTTP:
 **Every local connector is a folder with an MCP Bundle `manifest.json`**
 (`LocalConnectors`). Scient reads the manifest each time it starts the program
 (cached by modification time), so editing the folder and choosing Restart applies
-the change. The record keeps only the folder, whether Scient made it (`owned`,
+the change. The record keeps the startup choice, folder, whether Scient made it (`owned`,
 removed with the connector), plain answers (`settings`) and linked keys (`keys`):
 
 - `local-bundle`: a `.mcpb`, `.dxt` or `.zip` file is unpacked into

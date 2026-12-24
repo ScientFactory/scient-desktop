@@ -93,6 +93,7 @@ const manifestText = (manifest: BundleManifest) =>
 /** Scient's own manifest key (`_meta` takes reverse-DNS keys). */
 const SCIENT_MANIFEST_META = "com.scientfactory.scient";
 const ScientMeta = Schema.Struct({
+  startWithEveryChat: Schema.optional(Schema.Boolean),
   /** `project`: the chat's project folder; an absolute path: that folder. Default: the bundle's. */
   workingDirectory: Schema.optional(Schema.String),
   /** The website the program needs the user signed in to; Scient hands it the session. */
@@ -142,7 +143,7 @@ const scientMetaOf = (manifest: BundleManifest) => {
   const meta = decodeScientMeta(raw);
   if (Exit.isSuccess(meta)) return { meta: meta.value };
   return {
-    problem: `Its manifest's _meta["${SCIENT_MANIFEST_META}"] is not valid: workingDirectory must be a text and signIn must look like {"site": "https://…"}.`,
+    problem: `Its manifest's _meta["${SCIENT_MANIFEST_META}"] is not valid: startWithEveryChat must be true or false, workingDirectory must be text and signIn must look like {"site": "https://…"}.`,
   };
 };
 
@@ -152,6 +153,11 @@ export const manifestScientProblem = (manifest: BundleManifest): string | undefi
   if ("problem" in read) return read.problem;
   const signIn = manifestSignIn(manifest);
   return signIn !== undefined && "problem" in signIn ? signIn.problem : undefined;
+};
+
+export const manifestStartsWithChat = (manifest: BundleManifest) => {
+  const read = scientMetaOf(manifest);
+  return read.meta?.startWithEveryChat === true;
 };
 
 /** Where the program runs, from the manifest's Scient settings. */

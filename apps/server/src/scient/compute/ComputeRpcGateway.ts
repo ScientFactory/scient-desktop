@@ -31,6 +31,7 @@ import {
   type ComputeSubmitProjectExecutionInput,
   type ComputeRuntimeInventoryInput,
   type ComputeRunHistoryInput,
+  type ComputeSessionOwner,
   type ComputeSessionRecord,
   type ComputeRunHistoryResult,
   type ComputeVerifyRuntimeInput,
@@ -58,6 +59,9 @@ import {
   type ComputeWorkspaceReceipt,
 } from "./ComputeWorkspaceAdmission.ts";
 import { notebookPathAllowed } from "../notebook/NotebookStore.ts";
+
+const sameSessionOwner = (left: ComputeSessionOwner | undefined, right: ComputeSessionOwner) =>
+  left !== undefined && JSON.stringify(left) === JSON.stringify(right);
 
 interface BoundComputeProject {
   readonly projectId: ComputeProjectId;
@@ -427,7 +431,9 @@ export function makeComputeRpcGateway(input: {
 
   const startSession = Effect.fn("ComputeRpcGateway.startSession")(function* (
     request: ComputeStartProjectSessionInput &
-      Pick<ComputeStartSessionInput, "notebookRun"> & { readonly publishResults?: false },
+      Pick<ComputeStartSessionInput, "notebookRun" | "requester"> & {
+        readonly publishResults?: false;
+      },
   ) {
     const project = yield* projectFor("start", request.cwd);
     const { descriptor, preference: hostPreference } = yield* requireLanguage(
@@ -465,6 +471,7 @@ export function makeComputeRpcGateway(input: {
       languageId: request.languageId,
       label: descriptor.displayName,
       ...(request.owner === undefined ? {} : { owner: request.owner }),
+      ...(request.requester === undefined ? {} : { requester: request.requester }),
       workingDirectory: project.root,
       configuredExecutable: preference.executable.length === 0 ? null : preference.executable,
       ...(projectChoice === undefined ? {} : { chosenForProject: true }),
@@ -496,6 +503,15 @@ export function makeComputeRpcGateway(input: {
           !TERMINAL_COMPUTE_SESSION_STATUSES.has(session.status) || recent.has(session.sessionId),
       )
       .toReversed();
+  });
+
+  /** Every session this owner has had in the project, oldest first, however many came after. */
+  const ownedSessions = Effect.fn("ComputeRpcGateway.ownedSessions")(function* (
+    request: ComputeProjectInput & { readonly owner: ComputeSessionOwner },
+  ) {
+    const project = yield* projectFor("list", request.cwd);
+    const sessions = yield* input.compute.listSessions({ projectId: project.projectId });
+    return sessions.filter((session) => sameSessionOwner(session.owner, request.owner));
   });
 
   const getSession = Effect.fn("ComputeRpcGateway.getSession")(function* (
@@ -995,6 +1011,7 @@ export function makeComputeRpcGateway(input: {
     listAllExecutions: inWorkspace("list", listAllExecutions),
     getExecution: inWorkspace("list", getExecution),
     findRun: inWorkspace("list", findRun),
+    ownedSessions: inWorkspace("list", ownedSessions),
     runHistory: (
       request: ComputeRunHistoryInput,
       listFileRuns?: AnalysisService["Service"]["listRuns"],

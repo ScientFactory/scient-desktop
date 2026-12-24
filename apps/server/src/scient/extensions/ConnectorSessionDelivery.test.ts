@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 
 import { settingsServerIdentity } from "./ConnectorIdentity.ts";
+import { connectorProxyUrl } from "../../mcp/McpSessionRegistry.ts";
 import * as ConnectorSessionDelivery from "./ConnectorSessionDelivery.ts";
 import * as ExtensionDeliveryReceipts from "./ExtensionDeliveryReceipts.ts";
 import {
@@ -107,6 +108,16 @@ describe("sameDeliveredConnectors", () => {
         linear,
         { ...notion, serverName: "notion_2" },
       ]),
+    );
+    // A service that went back to an older MCP version gets its other address; one that newly
+    // speaks the new version keeps the running session.
+    const [first, second] = issued;
+    const modern = [first!, { ...second!, url: connectorProxyUrl("http://x", "con_n", true) }];
+    const plan = [linear, { ...notion, modern: true }];
+    assert.isTrue(ConnectorSessionDelivery.sameDeliveredConnectors(modern, scope, plan));
+    assert.isTrue(ConnectorSessionDelivery.sameDeliveredConnectors(issued, scope, plan));
+    assert.isFalse(
+      ConnectorSessionDelivery.sameDeliveredConnectors(modern, scope, [linear, notion]),
     );
     // The provider-facing copy and the authorization scope must agree.
     assert.isFalse(

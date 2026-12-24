@@ -151,8 +151,16 @@ what it still needs, or the program's own error.
 
 ### How it runs
 
-- Each chat that uses it gets its own copy of the program, started on the first
-  request and stopped after 30 minutes without use.
+- Each chat gets its own copy of the program. The first time, Scient starts it
+  to learn its tools. Later chats can show those tools at once and start the
+  program when the agent first uses it. Some programs need to run from the start.
+- For a program that watches files, listens for events or waits for another app
+  to connect to it (such as a browser extension), choose **Edit setup**
+  and turn on **Start with every chat**. This also keeps it running during long
+  pauses. Otherwise Scient can stop an idle copy after 30 minutes.
+- If the tools change outside Scient, choose **Restart** to refresh the list.
+  If a running copy stops, the agent gets a warning about lost state on its
+  next tool result.
 - It runs in its own folder. Scient keeps that folder in its data folder (a folder
   you chose is used where it is); **Show in folder** on its page opens it. Changes
   to the folder apply after **Restart**.
