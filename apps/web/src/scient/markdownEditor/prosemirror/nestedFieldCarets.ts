@@ -71,6 +71,13 @@ export function rebaseFieldText(field: TextField, base: string, current: string)
   field.setSelectionRange(caret, caret);
 }
 
+/** A field being worked in: its text and selection, and the same selection in the source. */
+interface WorkingField {
+  readonly source: SourceSelection;
+  readonly text: string;
+  readonly selection: ScientNestedFieldSelection;
+}
+
 /** Where a node's field text is written, and the source selections that map into it. */
 interface FieldSource {
   readonly text: string;
@@ -175,29 +182,37 @@ export class ScientNestedFieldCarets {
     return false;
   }
 
-  /** `capture`, while the field has focus. */
-  captureFocused(view: EditorView): SourceSelection | null {
-    const focused = nestedFieldContaining(view.root.activeElement, view.dom);
-    return focused !== null && focused === this.last ? this.capture(view) : null;
+  /** The field the writer is working in, while it has focus. */
+  captureFocused(view: EditorView): WorkingField | null {
+    const field = nestedFieldContaining(view.root.activeElement, view.dom);
+    const source = field !== null && field === this.last ? this.capture(view) : null;
+    const text = field?.text();
+    const selection = field?.selection();
+    return source && text != null && selection ? { source, text, selection } : null;
   }
 
   /**
-   * After an outside change of `text`, the writer goes on in the field now holding their
-   * selection, mapped through the change, or in the editor there. Focus alone does not tell: a
-   * field kept in place stays focused when its block's new content dropped the selection, when
-   * the change hid it, or when the field, knowing only its two texts, placed it otherwise.
+   * After an outside change of `text`, the writer goes on in the field now holding their caret, or
+   * in the editor there; a field kept in place can stay focused though its node is deselected or
+   * it is hidden. The patches, often a guess from comparing two versions, only find the field: its
+   * own texts say what typing there may replace.
    */
   keepWorking(
     view: EditorView,
     text: string,
-    before: SourceSelection,
+    before: WorkingField,
     patches: ReadonlyArray<SourcePatch>,
   ): void {
-    const source = mapSourceSelection(text, before, patches);
-    const kept = this.captureFocused(view);
-    if (kept?.anchor === source.anchor && kept.head === source.head) return;
-    this.handoff = null;
-    if ((this.place(view, source) && this.focusHandoff(view)) || kept) return;
+    if (this.captureFocused(view)) return;
+    const end = Math.max(before.source.anchor, before.source.head);
+    const source = mapSourceSelection(text, { anchor: end, head: end }, patches);
+    this.forgetHandoff();
+    if (this.place(view, source)) {
+      const after = this.handoff?.text();
+      if (after != null)
+        this.handoff?.place(mapFieldSelection(before.text, after, before.selection), () => {});
+      if (this.focusHandoff(view)) return;
+    }
     const mapped = this.map.documentSelectionForSourceSelection(source.anchor, source.head);
     if (mapped) {
       const doc = view.state.doc;
