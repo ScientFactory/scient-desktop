@@ -898,7 +898,8 @@ export class SheetDocument {
 
   /** Tries once more to store what is left, and holds it in this window if that fails. */
   private async putAway(): Promise<void> {
-    if (!this.unsaved && !this.attempt) {
+    // With a save still unanswered, the file may have what was undone since.
+    if (!this.unsaved && !this.attempt && !this.draft.sent) {
       this.kept = false;
       return this.drop();
     }

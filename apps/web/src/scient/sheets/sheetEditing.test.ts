@@ -1627,6 +1627,29 @@ describe("keeping edits when the file changed", () => {
       expect(cell("C3")).toContain("<v>99</v>");
     });
 
+    it.each([
+      ["arrived", true],
+      ["did not arrive", false],
+    ])("knows an undo after a save without a clear answer that %s", async (_, arrived) => {
+      fresh();
+      const document = await open("ask", async (input) => {
+        if (arrived) await store(input);
+        const { mutationId } = input;
+        throw new OfficeSaveError({ message: "?", mutationId, failure: "recovery_required" });
+      });
+      await run(document, enter("C3", "99"));
+      await document.save();
+      expect(document.snapshot().message?.kind).toBe("recovery");
+      await run(document, undo);
+      await document["keeping"];
+      await document.close();
+      const later = await restarted();
+      expect(later.snapshot()).toMatchObject({ dirty: arrived, changed: false });
+      await later.save();
+      await later.close();
+      await quiet("10");
+    });
+
     it("still has edits made after such a save", async () => {
       const { document, works } = await behind();
       await document.save();
