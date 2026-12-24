@@ -188,7 +188,8 @@ it.each([
   ["./|updated|.md", "./up/updated.md", "./up/Q.md"],
   ["|bcde| f", "bcXYde f", "QXYde f"],
   ["a\r\nb |cd|\r\ne", "aa\r\nb cd\r\nee", "aa\r\nb Q\r\nee"],
-  ["a\n\n\nb\na\nb|b|\n\n", "aa\nb\n\n", "aa\nQ\n\n"],
+  ["total = left.cost + right.|cost|", "total = left.cost", "total = left.costQ"],
+  ["a+y+b+|y|", "a+y", "a+yQ"],
 ])("replaces only selected text when typing in %j after it became %j", (marked, after, typed) => {
   const [left, selected, right] = marked.split("|") as [string, string, string];
   const [low, high] = [left.length, left.length + selected.length];
