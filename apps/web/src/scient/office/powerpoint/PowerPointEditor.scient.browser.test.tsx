@@ -515,3 +515,122 @@ it("undoes a picture drag with the keyboard after the slide repaints", async () 
   await userEvent.keyboard("{Control>}z{/Control}");
   await vi.waitFor(() => expect(left()).toBe(initial));
 });
+
+it.each(["restored original", "outside edit", "marker write aborted", "unconfirmed"])(
+  "protects the project across recovery and further typing after a lost reply (%s)",
+  async (scenario) => {
+    const source = await example("base"),
+      path = scenario + ".pptx";
+    const key = officeReaderPlaceKey({ ...file, path });
+    let disk = source;
+    const calls: Parameters<typeof saveOfficeFile>[0][] = [];
+    const write: typeof saveOfficeFile = async (input) => {
+      calls.push(input);
+      if (calls.length === 1) {
+        disk = new Uint8Array(input.bytes).buffer;
+        return offline();
+      }
+      const currentRevision = await officeRevision(new Uint8Array(disk));
+      if (input.expectedRevision !== currentRevision || input.mutationId === calls[0]!.mutationId)
+        throw new OfficeSaveError({
+          failure: "revision_conflict",
+          message: "Changed",
+          mutationId: input.mutationId,
+          currentRevision,
+        });
+      disk = new Uint8Array(input.bytes).buffer;
+      return saved(input);
+    };
+    const blocked = scenario !== "unconfirmed";
+    {
+      await using _first = await render(editor(path, source, write), { router: false });
+      await enterTitle("first");
+      await saveUnconfirmed();
+      disk = scenario === "outside edit" ? await example("outside") : source;
+      if (blocked) {
+        using _failure =
+          scenario === "marker write aborted"
+            ? abortNextPut(
+                (value) =>
+                  typeof value === "object" &&
+                  value !== null &&
+                  "conflicted" in value &&
+                  value.conflicted === true,
+              )
+            : undefined;
+        await button("Save").click();
+        await vi.waitFor(() =>
+          expect(page.getByRole("status").query()?.textContent).toContain("project file changed"),
+        );
+        await expect.element(button("Done")).toBeEnabled();
+        await expect.element(button("Save")).toBeDisabled();
+        if (scenario === "marker write aborted")
+          expect(page.getByRole("status").element().textContent).toContain(
+            "Local recovery unavailable",
+          );
+      }
+    }
+    const restored = disk;
+    const url = URL.createObjectURL(new Blob([disk]));
+    try {
+      {
+        await using _second = await render(editor(path, disk, write, undefined, url), {
+          router: false,
+        });
+        await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "first");
+        const disabledOnReopen = button("Save").element().hasAttribute("disabled");
+        await enterTitle("second");
+        await userEvent.keyboard("{Control>}s{/Control}");
+        await expect.element(button("Done")).toBeEnabled();
+        if (!blocked) {
+          await vi.waitFor(() => expect(calls).toHaveLength(2));
+          expect(shapeText(shape(read(await openParts(disk), part), 2))).toBe("second");
+          await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
+          return;
+        }
+        expect(disk).toBe(restored);
+        expect(calls).toHaveLength(2);
+        expect(disabledOnReopen).toBe(true);
+        await expect.element(button("Save")).toBeDisabled();
+        await vi.waitFor(async () => expect((await drafts(key))[0]?.conflicted).toBe(true));
+      }
+      // Even a later restoration of the original base cannot resolve this draft.
+      const close = vi.fn();
+      await using _third = await render(editor(path, source, write, close, url), { router: false });
+      await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "second");
+      await expect.element(button("Save")).toBeDisabled();
+      await expect.element(button("Download edited copy")).toBeEnabled();
+      await button("Done").click();
+      await button("Discard").click();
+      await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+      expect(await drafts(key)).toEqual([]);
+      expect(calls).toHaveLength(2);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  },
+);
+
+it("remembers an outside change discovered on recovery even without new typing", async () => {
+  const source = await example("before"),
+    path = "closed.pptx",
+    key = officeReaderPlaceKey({ ...file, path });
+  await drafts(key, {
+    next: {
+      id: "local",
+      parts: await openParts(await example("local")),
+      index: 0,
+      revision: await officeRevision(new Uint8Array(source)),
+    },
+  });
+  {
+    await using _first = await render(editor(path, await example("outside"), saved), {
+      router: false,
+    });
+    await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "local");
+    await expect.element(button("Save")).toBeDisabled();
+  }
+  await using _second = await render(editor(path, source, saved), { router: false });
+  await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "local");
+  await expect.element(button("Save")).toBeDisabled();
+});

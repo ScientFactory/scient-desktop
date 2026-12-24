@@ -183,6 +183,11 @@ it("reconciles only the acknowledged save and offers all newer or conflicting dr
   await drafts(key, { next: old });
   expect(await reconcileDrafts(key, "unrelated")).toMatchObject([{ id: "prior", revision: "old" }]);
   expect(await reconcileDrafts(key, saved)).toEqual([]);
+  // Seeing the attempted bytes again is only an acknowledgement for an
+  // ambiguous save. A confirmed conflict still needs an explicit decision.
+  await drafts(key, { next: { ...old, conflicted: true } });
+  expect(await reconcileDrafts(key, saved)).toMatchObject([{ id: old.id, conflicted: true }]);
+  await drafts(key, { previous: old.id });
   const fresh = {
     ...old,
     id: "fresh",

@@ -12,6 +12,7 @@ export type Draft = {
   updated?: number;
   pending?: ArrayBuffer;
   pendingId?: string;
+  conflicted?: boolean;
 };
 type Stored = Omit<Draft, "parts" | "pending"> & {
   slot: string;
@@ -191,17 +192,33 @@ export function drafts(key: string, update?: Update, incomplete = () => {}) {
   );
 }
 
+// Reopening a tab can race its last queued write. Wait for that file alone.
+// If IndexedDB refuses a conflict marker, protect the last durable point in
+// this renderer until a successful write replaces or removes it.
+const writes = new Map<string, Promise<void>>();
+const unstoredConflicts = new Set<string>();
+
 // The live point can advance during a transaction. Delta writes and deletes
 // must always start from the last committed point, even after an abort.
 export function draftWriter(key: string, stored?: Draft) {
-  let tail = Promise.resolve();
   return (next?: Draft) => {
-    const write = tail.then(async () => {
+    const write = (writes.get(key) ?? Promise.resolve()).then(async () => {
       if (!stored && !next) return;
-      await drafts(key, { ...(stored ? { from: stored } : {}), ...(next ? { next } : {}) });
+      const previous = stored && key + "/" + stored.id;
+      try {
+        await drafts(key, { ...(stored ? { from: stored } : {}), ...(next ? { next } : {}) });
+      } catch (cause) {
+        if (previous && next?.conflicted) unstoredConflicts.add(previous);
+        throw cause;
+      }
+      if (previous) unstoredConflicts.delete(previous);
       stored = next;
     });
-    tail = write.catch(() => {});
+    const tail = write.catch(() => {});
+    writes.set(key, tail);
+    void tail.then(() => {
+      if (writes.get(key) === tail) writes.delete(key);
+    });
     return write;
   };
 }
@@ -214,8 +231,15 @@ export function withoutPending(draft: Draft, revision: string): Draft {
 // A receipt can be lost after publication. A byte-for-byte match is enough
 // to retire that attempt, never enough to retire a subsequent keystroke.
 export async function reconcileDrafts(key: string, revision: string, incomplete = () => {}) {
+  await writes.get(key);
   const result: Draft[] = [];
   for (const d of await drafts(key, undefined, incomplete)) {
+    // A rejected upload is no longer an ambiguous receipt. Neither the base
+    // nor the attempted bytes reappearing on disk resolves the user's draft.
+    if (d.conflicted || unstoredConflicts.has(key + "/" + d.id)) {
+      result.push({ ...d, conflicted: true });
+      continue;
+    }
     if (d.pending && (await officeRevision(new Uint8Array(d.pending))) === revision) {
       if ((d.pendingId ?? d.id) === d.id) {
         await drafts(key, { previous: d.id }).catch(incomplete);

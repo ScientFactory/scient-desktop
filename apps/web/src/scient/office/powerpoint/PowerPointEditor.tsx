@@ -137,8 +137,14 @@ export default function PowerPointEditor(props: Props) {
         {start.incomplete && <IncompleteDraft />}
         {start.recovery.map((d) => (
           <Button variant="outline" key={d.id} onClick={() => setChosen(d)}>
-            {d.revision === start.revision ? <T>Current file</T> : <T>Older version</T>} ·{" "}
-            {d.updated ? new Date(d.updated).toLocaleString() : d.id.slice(0, 8)} · <T>Slide</T>{" "}
+            {d.conflicted ? (
+              <T>Save conflict</T>
+            ) : d.revision === start.revision ? (
+              <T>Current file</T>
+            ) : (
+              <T>Older version</T>
+            )}{" "}
+            · {d.updated ? new Date(d.updated).toLocaleString() : d.id.slice(0, 8)} · <T>Slide</T>{" "}
             {d.index + 1}
           </Button>
         ))}
@@ -212,18 +218,33 @@ function Editor({
   const page = Math.min(now.index, (view?.opened.slides.length ?? 1) - 1);
   const slide = view?.opened.slides[page];
   const part = slide?.part;
-  const [uncertain, setUncertain] = useState(!!recovered?.pending);
-  const dirty = now.parts !== base || uncertain;
+  const [retained, setRetained] = useState(!!(recovered?.pending || recovered?.conflicted));
+  const dirty = now.parts !== base || retained;
   const [attention, setAttention] = useState(false);
-  const [stale, setStale] = useState(false);
-  const conflict = stale || (revision !== start.revision && latest === source);
-  const observe = useEffectEvent(async (disk: string, signal: AbortSignal) => {
-    if (disk === revision) {
-      // An external restore can put the original bytes back after publication.
-      // A matching base cannot clear a rejected upload's conflict.
-      if (!owner.current?.pending) setStale(false);
+  const [conflict, setConflict] = useState(
+    !!recovered && (recovered.conflicted === true || recovered.revision !== start.revision),
+  );
+  function markConflict() {
+    setConflict(true);
+    const current = owner.current;
+    if (current && !current.conflicted) return persist({ ...current, conflicted: true });
+  }
+  // A file may have changed while the tab was closed. Once that draft is
+  // selected, retain the conflict even if the user closes without typing.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronize the selected recovery record with IndexedDB.
+  useEffect(() => {
+    if (
+      !recovered ||
+      recovered.conflicted ||
+      recovered.revision === start.revision ||
+      owner.current !== recovered
+    )
       return;
-    }
+    owner.current = { ...recovered, conflicted: true };
+    void writeDraft(owner.current).catch(() => setStorageFailed(true));
+  }, [recovered, start.revision, writeDraft]);
+  const observe = useEffectEvent(async (disk: string, signal: AbortSignal) => {
+    if (conflict || owner.current?.conflicted || disk === revision) return;
     const d = owner.current;
     if (d?.pending && (await officeRevision(new Uint8Array(d.pending))) === disk) {
       if (signal.aborted) return;
@@ -234,13 +255,12 @@ function Editor({
         setBase(readBack);
         setLatest(d.pending);
         setRevision(disk);
-        setStale(false);
         setWarning("");
         if (owner.current) void persist(withoutPending(owner.current, disk));
       }
       return;
     }
-    if (!signal.aborted) setStale(true);
+    if (!signal.aborted) await markConflict();
   });
   const changed = boundary?.changed;
   const url = boundary?.url;
@@ -315,7 +335,7 @@ function Editor({
   async function persist(next: Draft | undefined) {
     owner.current = next;
     setRemoveFailed(false);
-    setUncertain(!!next?.pending);
+    setRetained(!!(next?.pending || next?.conflicted));
     try {
       await writeDraft(next);
       setStorageFailed(false);
@@ -326,11 +346,19 @@ function Editor({
   }
   function checkpoint(point: Point) {
     const d = owner.current;
+    const conflicted = conflict || d?.conflicted === true;
     const previous = d?.pending ? { pending: d.pending, pendingId: d.pendingId ?? d.id } : {};
     void persist(
-      point.parts === base && !d?.pending
+      point.parts === base && !d?.pending && !conflicted
         ? undefined
-        : { parts: point.parts, index: point.index, ...previous, id: randomUUID(), revision },
+        : {
+            parts: point.parts,
+            index: point.index,
+            ...previous,
+            conflicted,
+            id: randomUUID(),
+            revision,
+          },
     );
   }
   function apply(point: Point) {
@@ -495,7 +523,6 @@ function Editor({
     setRevision(digest);
     setLatest(bytes);
     setBase(saved.parts);
-    setStale(false);
     setWarning("");
     const current = owner.current;
     if (current)
@@ -531,7 +558,7 @@ function Editor({
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
         return;
       }
-      if (attention || conflict || !writable) return;
+      if (attention || conflict || draft.conflicted || !writable) return;
       let expectedRevision = revision;
       if (draft.pending && !retry) {
         // Never replay older content on behalf of a new edit. Rebase only if
@@ -540,7 +567,7 @@ function Editor({
         const disk = await readRevision(boundary.url, controller.signal);
         const earlier = await officeRevision(new Uint8Array(draft.pending));
         if (disk !== revision && disk !== earlier) {
-          setStale(true);
+          await markConflict();
           return;
         }
         const earlierParts = await openParts(draft.pending);
@@ -582,12 +609,11 @@ function Editor({
             setBase(inFlight.parts);
             setLatest(inFlight.bytes);
             setRevision(inFlight.digest);
-            setStale(false);
             const current = owner.current;
             if (current)
               await persist({ ...withoutPending(current, inFlight.digest), id: randomUUID() });
             setWarning(gt`The previous save finished. Save again to include your latest edits.`);
-          } else setStale(true);
+          } else await markConflict();
           return;
         }
         if (cause.failure === "recovery_required") {
@@ -914,11 +940,24 @@ function Editor({
                 ? gt`Cannot draw this version. Undo the last change.`
                 : conflict
                   ? dirty
-                    ? gt`The project file changed. Download your edits from More before reloading.`
+                    ? gt`The project file changed. Saving is blocked. Choose Done to discard your edits.`
                     : gt`The project file changed. Choose Done to see the new version.`
                   : recovered && dirty
                     ? gt`Recovered unsaved edits.`
                     : null)}
+          {conflict && dirty && !confirm && (
+            <div className="mt-1">
+              <Button
+                variant="outline"
+                size="compact"
+                onClick={() => void save(true)}
+                disabled={saving || loadingPicture || failed}
+              >
+                <Download />
+                <T>Download edited copy</T>
+              </Button>
+            </div>
+          )}
           {start.incomplete && <IncompleteDraft />}
           {storageFailed && (
             <p>
