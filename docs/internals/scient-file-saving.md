@@ -83,7 +83,8 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
   write, nothing is written until an edit or an ordinary save. `retry` also goes on after a
   failed write, but does nothing while a conflict is open. A timer, a
   reconnect or a read of the file, whatever it finds, cannot resume it. A failed write
-  retains its intent and stays shown, with **Retry** in the shared notice (`savePaused`).
+  retains its intent and stays shown, with **Retry** in the shared notice (`savePaused`),
+  until a read finds a conflict the person must choose about: then the choice is shown.
 - A draft restored from an earlier session that conflicts with the file writes
   nothing. A small line offers **Keep my draft** and **Use the file**, and typing on
   counts as keeping it. Text that had to wait for another window (below) gets the same

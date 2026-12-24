@@ -1923,6 +1923,34 @@ describe("durable publication admission", () => {
     },
   );
 
+  it.each(["paper.tex", "refs.bib", "notes.md"])(
+    "asks about a conflict in %s instead of showing the older failure that stopped saving",
+    async (relativePath) => {
+      const world = windows();
+      const a = await world.open().open({ ...target, relativePath });
+      const b = await world.open().open({ ...target, relativePath });
+      world.full = true;
+      a.change("one A\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(600);
+      b.change("one B\n\ntwo\n", 0);
+      expect(await b.flushNow({ stopOnConflict: true })).toBe(false);
+      expect(b.getSnapshot()).toMatchObject({ savePaused: true, error: expect.anything() });
+      world.full = false;
+      expect(await a.flushNow()).toBe(true);
+      await b.refresh();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(b.getSnapshot()).toMatchObject({
+        restoredDraft: true,
+        savePaused: true,
+        error: null,
+      });
+      expect(world.disk.source).toBe("one A\n\ntwo\n");
+      expect(await b.resolveRestoredDraft("keep")).toBe(true);
+      expect(world.disk.source).toBe("one B\n\ntwo\n");
+      expect(b.getSnapshot()).toMatchObject({ pending: false, savePaused: false, error: null });
+    },
+  );
+
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {
     const { store, values } = durableStore();
     const firstWrite = vi.fn(() => new Promise<{ revision: string }>(() => {}));

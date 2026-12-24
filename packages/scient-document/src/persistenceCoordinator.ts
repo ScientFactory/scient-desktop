@@ -986,7 +986,8 @@ export class DocumentPersistenceCoordinator<
       (this.restored?.source === this.snapshot.draftSource &&
         this.mayHaveLanded === this.options.initialPublication)
     ) {
-      this.update({ restoredDraft: true });
+      // The read that found the conflict worked, so any error left is from the save that stopped.
+      this.update({ restoredDraft: true, error: null });
       return;
     }
     if (this.conflictStops > 0 || this.stopped !== null || this.keepLocalRetry !== null) return;
@@ -1323,8 +1324,10 @@ export class DocumentPersistenceCoordinator<
           ? this.disconnectedError
           : !needsPublication && this.snapshot.error === this.disconnectedError
             ? null
-            : // A read says nothing about the save that stopped.
-              (this.snapshot.error ?? this.stopped?.error ?? null),
+            : // A read says nothing about the save that stopped, unless it leads to a question.
+              (this.snapshot.error ??
+              (this.snapshot.restoredDraft ? null : this.stopped?.error) ??
+              null),
     };
     this.announceChanges();
     for (const listener of this.listeners) {
