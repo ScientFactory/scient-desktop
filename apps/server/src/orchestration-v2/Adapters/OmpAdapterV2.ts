@@ -151,9 +151,10 @@ import {
   retainedComputerPresentation,
 } from "../../provider/omp/OmpComputerPresentation.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { OMP_EVIDENCE_FAILURE_CODES } from "../../provider/omp/OmpTurnOutcome.ts";
 // SCIENT-FORK: Scient's wording for an account the agent signed out.
 import {
-  scientAgentFailureDetail,
+  scientAgentMissingSignIn,
   scientAgentSignedOutNotice,
 } from "../../provider/scient/ScientAgentSignedOut.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
@@ -1078,7 +1079,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     type: "error",
                     failure: makeProviderFailure({
                       message: client.redaction.text(
-                        event.errorMessage ??
+                        (target.driverKind === "scient" && event.finalError !== undefined
+                          ? scientAgentMissingSignIn(event.finalError)
+                          : undefined) ??
+                          event.errorMessage ??
                           event.finalError ??
                           (event.success
                             ? `${target.name} model request recovered.`
@@ -1304,6 +1308,15 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               )
                 ? activeModel?.provider
                 : undefined;
+              // SCIENT-FORK: a missing sign-in reads as one, unless the failure has another cause.
+              const missingSignIn =
+                target.driverKind === "scient" &&
+                update.detail !== undefined &&
+                (signedOutAccount !== undefined ||
+                  (update.failureCode !== undefined &&
+                    OMP_EVIDENCE_FAILURE_CODES.has(update.failureCode)))
+                  ? scientAgentMissingSignIn(update.detail)
+                  : undefined;
               const publish = Effect.forEach(
                 [...ordinaryTools.values()].filter((tool) => tool.status === "running"),
                 (tool) => {
@@ -1339,12 +1352,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                           }
                         : {}
                       : {
-                          // SCIENT-FORK: a missing sign-in reads as one, not as an API key.
-                          detail: client.redaction.text(
-                            target.driverKind === "scient"
-                              ? scientAgentFailureDetail(update.detail)
-                              : update.detail,
-                          ),
+                          detail: client.redaction.text(missingSignIn ?? update.detail),
                         }),
                     ...(update.outcome === "unknown" ? { failureClass: "unknown" as const } : {}),
                     ...(update.failureClass === undefined
@@ -1361,7 +1369,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 ),
                 Effect.andThen(
                   signedOutAccount === undefined
-                    ? Effect.void
+                    ? // SCIENT-FORK: only the account list says whether the sign-in is really gone.
+                      missingSignIn === undefined
+                      ? Effect.void
+                      : (options.onAccountSignedOut ?? Effect.void)
                     : onUpdate({
                         type: "account-signed-out",
                         account: signedOutAccount,

@@ -39,6 +39,7 @@ import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -1492,41 +1493,79 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
     ),
   );
 
-  it.effect("offers Reconnect when the agent refuses a prompt for a missing sign-in", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
-        const h = yield* harness(false, {
-          makeProcess: peer.makeProcess,
-          target: scientAgentTarget,
-        });
-        yield* h.runtime.startTurn(h.input);
-        yield* peer.promptDelivered();
-        yield* peer.emit([
-          {
-            type: "response",
-            id: peer.state.frames.find((frame) => frame.type === "prompt")?.id,
-            command: "prompt",
-            success: false,
-            error:
-              "No API key found for test.\n\nUse /login, set an API key environment variable, or create /tmp/agent.db",
-          },
-        ]);
-        const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
-        if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
-        assert.equal(terminal.failure?.code, "auth-failed");
-        assert.equal(
-          terminal.failure?.message,
-          "This model's account is signed out, or its sign-in expired. Sign in again with Reconnect in the composer, or in Settings › Providers.",
-        );
-        const invalidated = yield* h.takeUntil(
-          (event) => event.type === "authentication.invalidated",
-        );
-        if (invalidated.type !== "authentication.invalidated")
-          return yield* Effect.die("Missing invalidated sign-in");
-        assert.equal(invalidated.account, "test");
-      }),
-    ),
+  const missingSignInWording =
+    "Scient Agent couldn't use this model's sign-in. It may have expired. Try again, or sign in again in Settings › Providers.";
+  const refusedPrompt =
+    "No API key found for test.\n\nUse /login, set an API key environment variable, or create /tmp/agent.db";
+  const failedRun = (errorMessage: string, error: Record<string, unknown>) => (id: unknown) => {
+    const message = { role: "assistant", content: [], stopReason: "error", errorMessage };
+    return [
+      { type: "agent_start" },
+      { type: "message_end", messageId: "refused", message },
+      { type: "agent_end", messages: [message], isTerminal: true, yielded: true },
+      {
+        type: "prompt_result",
+        id,
+        agentInvoked: true,
+        status: "error",
+        sessionSettled: true,
+        error: { message: errorMessage, retryable: false, ...error },
+      },
+    ];
+  };
+  it.effect.each([
+    {
+      caseTitle: "a refused prompt",
+      frames: (id: unknown) => [
+        { type: "response", id, command: "prompt", success: false, error: refusedPrompt },
+      ],
+      expected: { code: "prompt_command_failed", message: missingSignInWording, reads: 1 },
+    },
+    {
+      caseTitle: "a run whose failure has no kind",
+      frames: failedRun("No API key for provider: test", {}),
+      expected: { code: "prompt_result_error", message: missingSignInWording, reads: 1 },
+    },
+    {
+      caseTitle: "but not a failure with another cause",
+      frames: failedRun("No API key for provider: test", { httpStatus: 429 }),
+      expected: { code: "http_429", message: "No API key for provider: test", reads: 0 },
+    },
+  ])(
+    // The agent says the same when a sign-in could not be renewed for a moment.
+    "reads the accounts again, without signing one out, when the agent finds no key: $caseTitle",
+    ({ frames, expected }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const peer = scriptedOmpRpc({
+            models: [],
+            initial: { provider: "test", id: "selected" },
+          });
+          const reads = yield* Ref.make(0);
+          const h = yield* harness(false, {
+            makeProcess: peer.makeProcess,
+            target: scientAgentTarget,
+            onAccountSignedOut: Ref.update(reads, (count) => count + 1),
+          });
+          yield* h.runtime.startTurn(h.input);
+          yield* peer.promptDelivered();
+          yield* peer.emit(frames(peer.state.frames.find((frame) => frame.type === "prompt")?.id));
+          const terminal = yield* h.takeUntil((event) => event.type === "turn.terminal");
+          if (terminal.type !== "turn.terminal") return yield* Effect.die("Missing terminal");
+          assert.equal(terminal.failure?.code, expected.code);
+          assert.equal(terminal.failure?.message, expected.message);
+          // A later model change passes through the same inbox after all turn-end account events.
+          peer.state.model = { provider: "test", id: "after-failure" };
+          yield* peer.emit([{ type: "model_changed" }]);
+          yield* h.takeUntil(
+            (event) =>
+              event.type === "provider_session.updated" &&
+              event.providerSession.model === "test/after-failure",
+          );
+          assert.isFalse(h.recorded.some((event) => event.type === "authentication.invalidated"));
+          assert.equal(yield* Ref.get(reads), expected.reads);
+        }),
+      ),
   );
 
   it.effect("reports a model account's sign-in as working after a turn on it succeeds", () =>
