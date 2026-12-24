@@ -225,6 +225,10 @@ const lastStepAfter =
     };
   };
 
+// SCIENT-FORK:START — the headless `agy` backend reads the same texts.
+export { resetAtFrom as antigravityResetAt, statusError as antigravityStatusError };
+// SCIENT-FORK:END
+
 function resetAtFrom(text: string, now: DateTime.Utc | undefined): string | undefined {
   // makeProviderFailure drops a timestamp that does not parse, so fall back to the delay.
   const timestamp = RESET_TIMESTAMP.exec(text)?.[1];
