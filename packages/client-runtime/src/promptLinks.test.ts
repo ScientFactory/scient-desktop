@@ -357,6 +357,11 @@ describe("resolvePromptLinkModelSelection", () => {
     });
     const none = provider("work", "claudeAgent", "ready", [gone]);
     expect(resolvePromptLinkModelSelection([none], link)).toBeNull();
+    const second = provider("home", "claudeAgent");
+    expect(resolvePromptLinkModelSelection([none, second], link)?.selection).toEqual({
+      instanceId: "home",
+      model: "big",
+    });
   });
   // SCIENT-FORK:END
 

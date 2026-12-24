@@ -125,9 +125,31 @@ describe("a model that cannot run", () => {
       ]);
     }
     expect(slugs(buildModelOptions(config, gone, undefined, null))).toEqual([
-      ["ollama/qwen", false],
       ["ollama/llama", true],
+      ["ollama/qwen", false],
     ]);
+  });
+
+  it("keeps its limits on the thread that uses it, also when the person hid it", () => {
+    const [provider] = config.providers;
+    const hidden = {
+      ...config,
+      providers: [{ ...provider, supportedRuntimeModes: ["full-access"] }],
+      settings: {
+        ...config.settings,
+        providerModelPreferences: {
+          [instanceId]: { hiddenModels: ["ollama/llama"], modelOrder: [] },
+        },
+      },
+    } as unknown as ServerConfig;
+    const row = buildModelOptions(hidden, gone, undefined, null, true).find(
+      (option) => option.slug === "ollama/llama",
+    );
+    expect(row).toMatchObject({
+      isUnavailable: true,
+      isHidden: true,
+      supportedRuntimeModes: ["full-access"],
+    });
   });
 
   it("is not carried into a new task", () => {

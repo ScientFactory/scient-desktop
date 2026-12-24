@@ -206,7 +206,7 @@ const PROVIDER_ALIASES: Record<string, string> = { claude: "claudeagent" };
 
 /**
  * Ready instances are searched before warning ones for the requested model. `exact` is
- * false when none offers it, so the first instance's default model stands in. Null when no
+ * false when none offers it, so the first usable instance's default model stands in. Null when no
  * usable instance of that provider exists; the user's default applies then.
  */
 export function resolvePromptLinkModelSelection(
@@ -230,8 +230,6 @@ export function resolvePromptLinkModelSelection(
     ...usable.filter((provider) => provider.status === "ready"),
     ...usable.filter((provider) => provider.status === "warning"),
   ];
-  const fallback = candidates[0];
-  if (fallback === undefined) return null;
   if (request.model !== null) {
     for (const candidate of candidates) {
       const requested = resolveSelectableModel(candidate.driver, request.model, candidate.models);
@@ -243,11 +241,16 @@ export function resolvePromptLinkModelSelection(
       }
     }
   }
-  const offered = fallback.models.filter((candidate) => !candidate.unavailableReason); // SCIENT-FORK
-  const model = (offered.find((candidate) => candidate.isDefault) ?? offered[0])?.slug;
-  if (model === undefined) return null;
-  return {
-    selection: { instanceId: fallback.instanceId, model },
-    exact: request.model === null,
-  };
+  // SCIENT-FORK:START — the first instance with a model that can run stands in.
+  for (const candidate of candidates) {
+    const offered = candidate.models.filter((model) => !model.unavailableReason);
+    const model = (offered.find((entry) => entry.isDefault) ?? offered[0])?.slug;
+    if (model === undefined) continue;
+    return {
+      selection: { instanceId: candidate.instanceId, model },
+      exact: request.model === null,
+    };
+  }
+  return null;
+  // SCIENT-FORK:END
 }

@@ -455,7 +455,10 @@ function modelItems(
       .map((provider) => provider.instanceId),
   );
   return rankComposerModelMentions(
-    options.filter((option) => ready.has(option.selection.instanceId) && !option.isLegacy),
+    options.filter(
+      (option) =>
+        ready.has(option.selection.instanceId) && !option.isLegacy && !option.isUnavailable, // SCIENT-FORK
+    ),
     query,
     (option) => ({
       name: option.label,

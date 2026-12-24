@@ -505,10 +505,16 @@ function computeModelOptions(
     const hiddenModels = new Set(
       resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
     );
+    // SCIENT-FORK
+    const selectedModel =
+      fallbackModelSelection?.instanceId === provider.instanceId
+        ? findSelectedModel(provider, fallbackModelSelection.model)
+        : undefined;
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
       (model) =>
-        !model.unavailableReason && // SCIENT-FORK
+        // SCIENT-FORK: one that cannot run is listed only while it is the selection.
+        (!model.unavailableReason || model === selectedModel) &&
         (includeHidden || model.isCustom || !hiddenModels.has(model.slug)),
     );
     if (order.size > 0)
@@ -534,6 +540,7 @@ function computeModelOptions(
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
+        ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -590,6 +597,12 @@ function computeModelOptions(
         label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
         subtitle: model?.subProvider ?? "",
+        // SCIENT-FORK:START — a kept row has the limits its listed row would have.
+        ...(model?.supportsAudioInput ? { supportsAudioInput: true } : {}),
+        ...(provider?.supportedRuntimeModes === undefined
+          ? {}
+          : { supportedRuntimeModes: provider.supportedRuntimeModes }),
+        // SCIENT-FORK:END
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,
         providerDriver,

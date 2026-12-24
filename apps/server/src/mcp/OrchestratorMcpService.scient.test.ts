@@ -183,12 +183,18 @@ describe("OrchestratorMcpService delegate target recovery", () => {
       refusal: "Signed out. Closest: anthropic/claude-opus-5-5.",
     },
     {
-      name: "a retry replays its accepted model though it is unavailable now",
-      slugs: ["openai-codex/gpt-6-luna", "anthropic/claude-opus-5-5"],
-      unavailable: ["openai-codex/gpt-6-luna"],
-      requested: "openai-codex/gpt-6-luna",
+      name: "a name only unavailable models share is refused with the reason, not a choice of them",
+      slugs: ["openai-codex/gpt-6-luna", "openai-work/gpt-6-luna", "ollama/llama"],
+      unavailable: ["openai-codex/gpt-6-luna", "openai-work/gpt-6-luna"],
+      refusal: "Signed out. Closest: ollama/llama.",
+    },
+    {
+      // Accepted while one account could run it; the replay ignores the resent model.
+      name: "a retry is replayed though the name it used matches no usable model now",
+      slugs: ["openai-codex/gpt-6-luna", "openai-work/gpt-6-luna"],
+      unavailable: ["openai-codex/gpt-6-luna", "openai-work/gpt-6-luna"],
       retry: true,
-      dispatched: "openai-codex/gpt-6-luna",
+      dispatched: "GPT-6-luna",
     },
     {
       name: "without a model the child gets the first one that can run",
@@ -295,6 +301,35 @@ describe("OrchestratorMcpService delegate target recovery", () => {
         all.providers[0]?.models.map((model) => model.id),
         ["ollama/llama"],
       );
+      assert.equal(all.providers[0]?.canRunChildTask, true);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("says a provider whose models are all unavailable cannot run a task", () =>
+    Effect.gen(function* () {
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const { providers } = yield* service.capabilities(scope, {});
+      assert.deepEqual(
+        providers.map((entry) => [entry.providerInstanceId, entry.canRunChildTask]),
+        // An empty list accepts any model.
+        [
+          [scientInstanceId, false],
+          [codexInstanceId, true],
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        serviceLayer({
+          providers: [
+            provider(scientInstanceId, "scient", ["apple/on-device"], ["apple/on-device"]),
+            provider(codexInstanceId, "codex", []),
+          ],
+          threads: {
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            getThreadRecords: () => Effect.succeed(parentProjection([])),
+          },
+        }),
+      ),
+    ),
+  );
 });

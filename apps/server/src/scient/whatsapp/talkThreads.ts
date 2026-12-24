@@ -189,7 +189,9 @@ export const makeTalkThreadsWith = Effect.fn("WhatsApp.makeTalkThreadsWith")(fun
               defaultAgent: p.defaultModelSelection.instanceId,
               ...(providers
                 .find((provider) => provider.instanceId === p.defaultModelSelection?.instanceId)
-                ?.models.some((m) => m.slug === p.defaultModelSelection?.model)
+                ?.models.some(
+                  (m) => m.slug === p.defaultModelSelection?.model && !m.unavailableReason,
+                )
                 ? { defaultModel: p.defaultModelSelection.model }
                 : {}),
             }

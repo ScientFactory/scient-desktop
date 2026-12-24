@@ -14,6 +14,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { replaceUnavailableDefault } from "@t3tools/shared/model"; // SCIENT-FORK
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Digest from "effect/crypto/Digest";
 import * as Clock from "effect/Clock";
@@ -216,12 +217,18 @@ const make = Effect.gen(function* () {
       }
       const projectId = yield* projectIdOf(input.project);
       const defaults = yield* projectDefaults(projectId);
+      const listed = yield* providers.getProviders;
       const modelSelection: ModelSelection | undefined =
         input.model === undefined
           ? (resolveNewThreadModelSelection({
-              defaultSelection: defaults.defaultModelSelection,
+              // SCIENT-FORK: a step skips a default known not to run.
+              defaultSelection: replaceUnavailableDefault(
+                defaults.defaultModelSelection,
+                listed,
+                defaults,
+              ),
               fallbackSelection: defaults.fallbackModelSelection,
-              providers: yield* providers.getProviders,
+              providers: listed,
               settings: defaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),

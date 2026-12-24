@@ -13,8 +13,8 @@ export type DelegateModelMatch =
 /**
  * After exact slugs and aliases miss: the same model written in another case, or without its
  * account prefix (`gpt-6-luna` for `openai-codex/gpt-6-luna`). It never picks a different model,
- * and a name two models share is refused with both. Unavailable models match only when no other
- * does, so the refusal can say why.
+ * and a name two models share is refused with both. An unavailable model matches only when no other
+ * does, so the refusal can say why it cannot run.
  */
 export function matchDelegateModel(
   models: ReadonlyArray<ServerProviderModel>,
@@ -24,7 +24,11 @@ export function matchDelegateModel(
     models.filter((model) => !model.unavailableReason),
     requested,
   );
-  return usable.kind === "missing" ? matchModel(models, requested) : usable;
+  if (usable.kind !== "missing") return usable;
+  const unavailable = matchModel(models, requested);
+  return unavailable.kind === "ambiguous"
+    ? { kind: "found", model: unavailable.candidates[0]! }
+    : unavailable;
 }
 
 function matchModel(

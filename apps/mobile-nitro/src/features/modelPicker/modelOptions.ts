@@ -25,6 +25,8 @@ export type ModelOption = {
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
+  /** SCIENT-FORK: the thread's own model, kept listed though it is known not to run. */
+  readonly isUnavailable?: boolean;
   readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -81,7 +83,7 @@ export function buildModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
-  if (config === null) return computeModelOptions(config, current, projectId);
+  if (config === null) return [];
   let byArguments = modelOptionsCache.get(config);
   if (!byArguments) {
     byArguments = new Map();
@@ -101,67 +103,93 @@ export function buildModelOptions(
 // providers.
 const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
 
-/** The selection changes the list only when it keeps a hidden or unavailable model listed. */
-function unofferedSelection(config: ServerConfig, current: ModelSelection | null) {
-  if (!current) return null;
-  const hidden = config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels;
-  const provider = config.providers.find(
-    (candidate) => candidate.instanceId === current.instanceId,
-  );
-  const model = findSelectedModel(provider, current.model);
-  return model && (model.unavailableReason || (!model.isCustom && hidden?.includes(model.slug))) // SCIENT-FORK
-    ? [current.instanceId, model.slug]
-    : null;
+// SCIENT-FORK:START — one answer to "is this model offered", for the list and for its cache key.
+const offeredModelsCache = new WeakMap<ServerConfig, Map<string, ReadonlySet<string>>>();
+
+/** The models the picker offers: usable, and not hidden by the person or a curated default. */
+function offeredModels(config: ServerConfig, provider: Provider): ReadonlySet<string> {
+  let byInstance = offeredModelsCache.get(config);
+  if (!byInstance) {
+    byInstance = new Map();
+    offeredModelsCache.set(config, byInstance);
+  }
+  let offered = byInstance.get(provider.instanceId);
+  if (!offered) {
+    const hidden = new Set(
+      resolveHiddenModels(
+        provider.driver,
+        provider.models,
+        config.settings?.providerModelPreferences?.[provider.instanceId],
+        favoriteSlugs(config, provider),
+      ),
+    );
+    offered = new Set(
+      provider.models
+        .filter((model) => !model.unavailableReason && (model.isCustom || !hidden.has(model.slug)))
+        .map((model) => model.slug),
+    );
+    byInstance.set(provider.instanceId, offered);
+  }
+  return offered;
 }
 
+const favoriteSlugs = (config: ServerConfig, provider: Provider) =>
+  (config.settings?.favorites ?? []).flatMap((favorite) =>
+    favorite.provider === provider.instanceId ? [favorite.model] : [],
+  );
+
+/** The selection changes the list only when it keeps a model listed that is not offered. */
+function unofferedSelection(config: ServerConfig, current: ModelSelection | null) {
+  const provider = current
+    ? config.providers.find((candidate) => candidate.instanceId === current.instanceId)
+    : undefined;
+  const model = current ? findSelectedModel(provider, current.model) : undefined;
+  return provider && model && !offeredModels(config, provider).has(model.slug)
+    ? [provider.instanceId, model.slug]
+    : null;
+}
+// SCIENT-FORK:END
+
 function computeModelOptions(
-  config: ServerConfig | null,
+  config: ServerConfig,
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
   const options = new Map<string, ModelOption>();
   const usable = (provider: Provider) =>
     (!isProviderDriverKind(provider.driver) ||
-      isManagedDriverAllowed(config?.managedPolicy, provider.driver)) &&
-    (config?.settings
+      isManagedDriverAllowed(config.managedPolicy, provider.driver)) &&
+    (config.settings
       ? resolveReportedProviderEnabled(config.settings, projectId, provider)
       : provider.enabled) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated" &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
-  for (const provider of config?.providers ?? []) {
+  for (const provider of config.providers) {
     if (!usable(provider)) continue;
     const providerLabel = resolveProviderInstanceDisplayName({
       instanceId: provider.instanceId,
       driver: provider.driver,
       displayName: provider.displayName,
     });
-    const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
+    const preferences = config.settings?.providerModelPreferences?.[provider.instanceId];
     // SCIENT-FORK:START — the default among the models the person shows, in their order.
-    const favoriteSlugs = (config?.settings?.favorites ?? []).flatMap((favorite) =>
-      favorite.provider === provider.instanceId ? [favorite.model] : [],
-    );
     const automaticModel = resolveInstanceAutomaticModel({
       driver: provider.driver,
       models: provider.models,
       preferences,
-      favoriteSlugs,
+      favoriteSlugs: favoriteSlugs(config, provider),
     });
+    const offered = offeredModels(config, provider);
     // SCIENT-FORK:END
-    // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
-    const hidden = new Set(
-      resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
-    );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const selectedSlug =
       current?.instanceId === provider.instanceId
         ? findSelectedModel(provider, current.model)?.slug
         : undefined;
     const models = provider.models.filter(
-      (model) =>
-        model.slug === selectedSlug ||
-        (!model.unavailableReason && (model.isCustom || !hidden.has(model.slug))), // SCIENT-FORK
+      (model) => offered.has(model.slug) || model.slug === selectedSlug, // SCIENT-FORK
     );
     if (order.size > 0) {
       models.sort((a, b) => (order.get(a.slug) ?? Infinity) - (order.get(b.slug) ?? Infinity));
@@ -182,6 +210,7 @@ function computeModelOptions(
         driver: provider.driver,
         isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
+        ...(model.unavailableReason ? { isUnavailable: true } : {}), // SCIENT-FORK
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
@@ -189,7 +218,7 @@ function computeModelOptions(
       });
     }
   }
-  return preferReadyDefaults([...options.values()], config?.providers ?? []); // SCIENT-FORK
+  return preferReadyDefaults([...options.values()], config.providers); // SCIENT-FORK
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {
