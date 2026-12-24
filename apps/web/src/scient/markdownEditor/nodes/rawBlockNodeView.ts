@@ -5,6 +5,7 @@ import { msg } from "gt-react";
 
 import { getClientSettings } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { mountCodeBlockActions } from "./codeBlockActions";
 
 import { rebaseFieldText, replaceFieldText } from "../prosemirror/nestedFieldCarets";
@@ -103,7 +104,7 @@ class ScientRawBlockNodeView implements NodeView {
 
   stopEvent(event: Event): boolean {
     return (
-      (event.target instanceof Element && event.target.closest("button") !== null) ||
+      (isElementOfAnyWindow(event.target) && event.target.closest("button") !== null) ||
       event.target === this.sourceEditor ||
       (event.target instanceof globalThis.Node && this.codeEditorHost?.contains(event.target)) ===
         true
@@ -156,7 +157,7 @@ class ScientRawBlockNodeView implements NodeView {
       !sourceEditor ||
       sourceEditor.readOnly ||
       !this.view.editable ||
-      (event instanceof InputEvent && event.isComposing)
+      (event as InputEvent).isComposing
     ) {
       return;
     }
@@ -171,8 +172,8 @@ class ScientRawBlockNodeView implements NodeView {
     if (this.fieldBase !== current) this.replaceSource(withLineEndsOf(this.fieldBase, source));
   };
 
-  private readonly handleKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent) || event.key !== "Escape") return;
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
     event.preventDefault();
     leaveAtomEditor(this.view, this.getPos, this.node);
   };

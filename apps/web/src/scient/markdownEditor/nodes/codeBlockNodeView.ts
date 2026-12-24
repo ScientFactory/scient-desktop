@@ -4,6 +4,7 @@ import type { EditorView, NodeView } from "prosemirror-view";
 import { createElement } from "react";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 
 import type {
   ScientRichFenceAuthoringActions,
@@ -268,7 +269,7 @@ class ScientCodeBlockNodeView implements NodeView {
     if (this.editorHost.contains(event.target as globalThis.Node)) return true;
     if (this.isRichFenceRenderedTarget(event.target)) return true;
     return (
-      event.target instanceof Element &&
+      isElementOfAnyWindow(event.target) &&
       event.target.closest("button, a, input, select, textarea, [role='button']") !== null
     );
   }
@@ -299,17 +300,14 @@ class ScientCodeBlockNodeView implements NodeView {
   /** Focus leaving a deselected block ends the writer's work with it, as deselection does. */
   private readonly handleFocusOut = (event: FocusEvent) => {
     if (this.selected || !this.viewport) return;
-    if (event.relatedTarget instanceof globalThis.Node && this.dom.contains(event.relatedTarget))
-      return;
+    if (isElementOfAnyWindow(event.relatedTarget) && this.dom.contains(event.relatedTarget)) return;
     queueMicrotask(() => {
       if (!this.destroyed && !this.selected) this.viewport?.unpinned(this.dom);
     });
   };
 
   private isRichFenceRenderedTarget(target: EventTarget | null): boolean {
-    return (
-      this.isRichFence() && target instanceof globalThis.Node && this.rendered.contains(target)
-    );
+    return this.isRichFence() && isElementOfAnyWindow(target) && this.rendered.contains(target);
   }
 
   private isRichFence(): boolean {
@@ -317,7 +315,7 @@ class ScientCodeBlockNodeView implements NodeView {
   }
 
   private readonly handleMouseDown = (event: MouseEvent) => {
-    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.button !== 0 || !isElementOfAnyWindow(event.target)) return;
     if (this.editorHost.contains(event.target)) {
       if (!this.view.editable) return;
       if (this.inlineSourceHost) {

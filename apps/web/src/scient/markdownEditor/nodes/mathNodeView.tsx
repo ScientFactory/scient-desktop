@@ -5,6 +5,7 @@ import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
 import { closeHistory } from "prosemirror-history";
 import type { MessageResolver } from "~/i18n/messages";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { MathInputController } from "~/scient/math/input/controller";
 import { MathInputTools } from "~/scient/math/input/MathInputTools";
 import { isPlausibleScientSingleDollarTex } from "~/scient/math/scientSingleDollarMath";
@@ -45,7 +46,7 @@ import {
 class ScientMathNodeView implements NodeView {
   readonly dom: HTMLElement;
   private readonly renderHost: HTMLSpanElement;
-  private readonly sourceEditor: HTMLInputElement | HTMLTextAreaElement;
+  private readonly sourceEditor: HTMLTextAreaElement;
   private readonly retainedNotice: HTMLSpanElement;
   /** The typeset preview; built only near the visible area (see `LazyViewport`). */
   private reactRoot: EditorWidgetRoot | null = null;
@@ -98,7 +99,7 @@ class ScientMathNodeView implements NodeView {
     this.sourceEditor.dir = "ltr";
     this.sourceEditor.dataset.scientMarkdownAtomEditor = "true";
     this.sourceEditor.hidden = true;
-    if (this.sourceEditor instanceof HTMLTextAreaElement) this.sourceEditor.rows = 1;
+    this.sourceEditor.rows = 1;
     this.sourceEditor.setAttribute(
       "aria-label",
       display ? m(msg("Display math source")) : m(msg("Inline math source")),
@@ -257,7 +258,7 @@ class ScientMathNodeView implements NodeView {
   stopEvent(event: Event): boolean {
     return (
       event.target === this.sourceEditor ||
-      (event.target instanceof Node && this.toolsHost.contains(event.target))
+      (isElementOfAnyWindow(event.target) && this.toolsHost.contains(event.target))
     );
   }
 
@@ -289,7 +290,7 @@ class ScientMathNodeView implements NodeView {
   private readonly handleInput = (event: Event) => {
     if (event.type === "compositionend") this.composing = false;
     if (!this.view.editable) return;
-    if (event instanceof InputEvent && event.isComposing) return;
+    if ((event as InputEvent).isComposing) return;
     const position = this.getPos();
     if (position === undefined) return;
     const currentNode = this.view.state.doc.nodeAt(position);
@@ -327,8 +328,8 @@ class ScientMathNodeView implements NodeView {
     this.view.dispatch(separateHistory ? closeHistory(tr) : tr);
   }
 
-  private readonly handleRenderClick = (event: Event) => {
-    if (!(event instanceof MouseEvent) || event.button !== 0 || !this.view.editable) return;
+  private readonly handleRenderClick = (event: MouseEvent) => {
+    if (event.button !== 0 || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
     const selection = this.view.state.selection;
@@ -345,8 +346,7 @@ class ScientMathNodeView implements NodeView {
     this.sourceEditor.setSelectionRange(caret, caret);
   };
 
-  private readonly handleKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
     if (event.isComposing || event.defaultPrevented || !this.view.editable) return;
     const isUndo = matchesScientMarkdownShortcut(event, "undo");
     const isRedo = matchesScientMarkdownShortcut(event, "redo");

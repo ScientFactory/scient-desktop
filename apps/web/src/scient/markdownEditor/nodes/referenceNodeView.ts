@@ -121,11 +121,12 @@ class ScientReferenceNodeView implements NodeView {
         "aria-label",
         definition ? messages()(msg("Footnote text")) : messages()(msg("Citation source")),
       );
-      this.sourceEditor.addEventListener("mousedown", this.handleEditorMouseDown);
-      this.sourceEditor.addEventListener("input", this.handleInput);
-      this.sourceEditor.addEventListener("compositionstart", this.handleCompositionStart);
-      this.sourceEditor.addEventListener("compositionend", this.handleInput);
-      this.sourceEditor.addEventListener("keydown", this.handleKeyDown);
+      const field: HTMLElement = this.sourceEditor;
+      field.addEventListener("mousedown", this.handleEditorMouseDown);
+      field.addEventListener("input", this.handleInput);
+      field.addEventListener("compositionstart", this.handleCompositionStart);
+      field.addEventListener("compositionend", this.handleInput);
+      field.addEventListener("keydown", this.handleKeyDown);
       this.dom.append(this.sourceEditor);
     }
 
@@ -171,11 +172,12 @@ class ScientReferenceNodeView implements NodeView {
   destroy(): void {
     this.marker?.removeEventListener("mousedown", this.handleMarkerMouseDown);
     this.marker?.removeEventListener("click", this.handleMarkerClick);
-    this.sourceEditor?.removeEventListener("mousedown", this.handleEditorMouseDown);
-    this.sourceEditor?.removeEventListener("input", this.handleInput);
-    this.sourceEditor?.removeEventListener("compositionstart", this.handleCompositionStart);
-    this.sourceEditor?.removeEventListener("compositionend", this.handleInput);
-    this.sourceEditor?.removeEventListener("keydown", this.handleKeyDown);
+    const field: HTMLElement | null = this.sourceEditor;
+    field?.removeEventListener("mousedown", this.handleEditorMouseDown);
+    field?.removeEventListener("input", this.handleInput);
+    field?.removeEventListener("compositionstart", this.handleCompositionStart);
+    field?.removeEventListener("compositionend", this.handleInput);
+    field?.removeEventListener("keydown", this.handleKeyDown);
     this.unregisterFootnote?.();
   }
 
@@ -199,8 +201,8 @@ class ScientReferenceNodeView implements NodeView {
     this.navigateToDefinition(entry.definitionPosition);
   };
 
-  private readonly handleEditorMouseDown = (event: Event) => {
-    if (!(event instanceof MouseEvent) || event.button !== 0 || !this.view.editable) return;
+  private readonly handleEditorMouseDown = (event: MouseEvent) => {
+    if (event.button !== 0 || !this.view.editable) return;
     const position = this.getPos();
     if (position === undefined) return;
     // As with links, Command or Control-click follows a citation while writing.
@@ -229,11 +231,7 @@ class ScientReferenceNodeView implements NodeView {
 
   private readonly handleInput = (event: Event) => {
     if (event.type === "compositionend") this.composing = false;
-    if (
-      !this.sourceEditor ||
-      !this.view.editable ||
-      (event instanceof InputEvent && event.isComposing)
-    ) {
+    if (!this.sourceEditor || !this.view.editable || (event as InputEvent).isComposing) {
       return;
     }
     const position = this.getPos();
@@ -256,8 +254,7 @@ class ScientReferenceNodeView implements NodeView {
     this.view.dispatch(this.view.state.tr.setNodeMarkup(position, undefined, attrs));
   };
 
-  private readonly handleKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
+  private readonly handleKeyDown = (event: KeyboardEvent) => {
     if (this.node.type.name === "citation" && this.sourceEditor instanceof HTMLInputElement) {
       const surroundingDirection = computedTextDirection(this.dom, "ltr");
       if (
