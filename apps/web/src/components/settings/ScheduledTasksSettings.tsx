@@ -1739,6 +1739,9 @@ function ScheduledTaskEditorForm({
     const rebased = rebaseScheduledTaskEdit(opened, draft, latest);
     setOpened(rebased.opened);
     setDraft(rebased.draft);
+    noteChangedElsewhere();
+  };
+  const noteChangedElsewhere = () => {
     toastManager.add(
       stackedThreadToast({
         type: "warning",
@@ -1853,6 +1856,10 @@ function ScheduledTaskEditorForm({
       reviewChangedTask(changedTask);
       return;
     }
+    if (!taskAccount.reviewed()) {
+      noteChangedElsewhere();
+      return;
+    }
     // SCIENT-FORK:END
     const selection = activeSelection;
     if (
@@ -1951,13 +1958,19 @@ function ScheduledTaskEditorForm({
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
     };
-    // Lock before React renders, and keep successful creates locked until the form closes.
-    submissionPending.current = true;
-    setSaving(true);
     // SCIENT-FORK:START — its account, when that changes, is saved with it or not at all.
     const account = taskAccount.toSave(
       opened !== null && opened.task.projectId !== input.projectId,
     );
+    if (account === "gone") {
+      reportFailure(gt`Could not save scheduled task`, gt`Sign-in unavailable`);
+      return;
+    }
+    // SCIENT-FORK:END
+    // Lock before React renders, and keep successful creates locked until the form closes.
+    submissionPending.current = true;
+    setSaving(true);
+    // SCIENT-FORK:START
     const result = account
       ? await saveTaskAs({ environmentId, input: { task: input, ...account } })
       : await upsertTask({ environmentId, input });

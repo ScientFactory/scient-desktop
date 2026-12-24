@@ -403,10 +403,11 @@ export interface AccountsServiceShape {
    * Pins, updates or (answering `undefined`) unpins one scheduled task, from its pin as it is at
    * the write, so two writers never lose each other's change. A stored pin that can't be read is
    * `undefined` here and stays unless replaced, or `dropUnreadable` (its task is known gone).
+   * `held` leaves one that says no account: whatever happens next, its task waits to be pinned.
    */
   readonly updateTaskPin: (
     scheduledTaskId: string,
-    update: (current: TaskPin | undefined) => TaskPin | undefined,
+    update: (current: TaskPin | undefined) => TaskPin | "held" | undefined,
     options?: { readonly dropUnreadable?: boolean },
   ) => Effect.Effect<void, AccountsError>;
   /**

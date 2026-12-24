@@ -335,7 +335,7 @@ there, but confirmed no longer. A sorting names the sets it saw (`was`) and is r
 changed since, so an Undo pressed late never overwrites a newer choice.
 
 **Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
-writes each listed way's own control, so there is no second, account-level permission to combine, and
+writes each listed way's own control (Source Control's login is only listed: it is managed there), so there is no second, account-level permission to combine, and
 a way added later follows its own setting. Its Undo puts each way back only while it is still at the
 version this change wrote (`useAgentsAccess`). Tasks use only the second relation, and agents see it as
 `sameAccount` in `scient_accounts_list`. Papers, sign-ins and shares choose rows as before.
@@ -2008,6 +2008,9 @@ once.
 - it is now someone else (`loginUserKey`), or signs in at another address or to other sites;
 - it or its profile is Off, or out of the task's project.
 
+A row or profile set to Ask, and not approved for the project or thread, is `not-allowed` too, before
+any visit: nobody is there to answer.
+
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
 uses Google's per-address session report for Google session rows. For other rows it visits the
 pinned profile before every run (`lookBeforeRun`). If signed out, it can sign in once, then
@@ -2030,7 +2033,8 @@ this visit, not the row: a university that keeps its last signed-in through a fa
 pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
 chosen row does at the same sign-in address, and usable by the task's project without asking, profile
 included. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
-instead. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
+instead. Another way that shows someone else is only passed over: it is never used, and which way is
+looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
 written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
 below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
 swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
@@ -2040,10 +2044,18 @@ and hold the task to its chosen row. They also drop `accountSets` when they save
 sorted has to be sorted again after going back to one.
 
 **Saving a task with its account** (`accounts.saveTask`, `saveTaskAs`) is one server operation in the
-task's edit lane (`withTaskEdit`), which its gate waits for: no run starts in between. The pin is
-written before the task and put back if the scheduler refuses the task, such as for settings that
-changed meanwhile, so both change or neither does. Services' Undo of an unpin names who the task ran
-as (`undo`, a `rowMark`) and is refused once the task has an account or the row is someone else.
+task's edit lane (`withTaskEdit`), which its gate waits for: no run starts in between. The pin and the
+task live in two stores, so while both are written the pin is `held`: an entry that says no account,
+which reads as one that can't be read and blocks the task. A refused save puts the old pin back; a stop
+half way, or a pin that can't be written, leaves the task waiting to be pinned, never running as the
+wrong account. A save that lets go of the account writes the task first (`LettingGo` lets it become
+webhook-run) and drops the pin after.
+
+Every change from the person's own screens names the pin it replaces (`was`, an `AccountTaskPin.mark`)
+and is refused once it is another, as a save over a newer task revision is. Undo of an unpin also names
+the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's. A task edited
+or paused while its gate looked never starts with what was read before: the row's `updated_at` is
+compared as the run is marked started, and the task is read and looked at again.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than

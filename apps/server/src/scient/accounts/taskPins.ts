@@ -185,6 +185,12 @@ export class ScheduledRunGate extends Context.Service<
 export const CHECK_FAILED =
   "Scient couldn't check this task's sign-in, so it didn't run. It runs once Scient can check it.";
 
+/** The task whose save lets go of its account: its pin goes once that save is in. */
+export const LettingGo = Context.Reference<string | undefined>(
+  "t3/scient/accounts/taskPins/LettingGo",
+  { defaultValue: () => undefined },
+);
+
 /** Why a pinned task can't be made webhook-run: a delivery it blocked could never be replayed. */
 export const PINNED_WEBHOOK =
   "This task uses a pinned sign-in, and a webhook task can't. Unpin it first.";
@@ -238,6 +244,24 @@ export const scheduledRunGateLayer = Layer.effect(
     const broker = yield* PreviewAutomationBroker;
     /** The wait each task's run in its gate settled; a run holds its task's slot until it ends. */
     const settled = new Map<string, { readonly before: TaskPin; readonly after: TaskPin }>();
+    /** Whether a run of `task` may use `row` and its profile with nobody there to ask. */
+    const usable = (task: Pick<ScheduledTask, "projectId" | "threadId">, row: AccountSummary) => {
+      const scope = {
+        projectId: task.projectId,
+        unattended: true,
+        ...(task.threadId === null ? {} : { threadId: task.threadId }),
+      };
+      return Effect.all([
+        accounts.authorizeUse(scope, { type: "account", accountId: row.accountId }),
+        accounts.authorizeUse(scope, { type: "profile", profileId: profileOf(row) }),
+      ]).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => !awaitsPerson(error),
+          () => Effect.succeed(false),
+        ),
+      );
+    };
     /** What one sign-in says of a run; `quiet`: only a look, which never signs in. */
     const decideOn = Effect.fn("ScheduledRunGate.decideOn")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId">,
@@ -263,6 +287,12 @@ export const scheduledRunGateLayer = Layer.effect(
       );
       const verdict = yield* currentVerdict;
       if (verdict.class !== "look") return verdict;
+      // Nobody is there to answer an approval, so only what is allowed already is looked at.
+      const unasked = {
+        class: "not-allowed" as const,
+        reason: `${verdict.account.name} or its browser profile asks before agents use it, and nobody is there to answer a scheduled run. Allow it in Accounts & secrets.`,
+      };
+      if (!(yield* usable(task, verdict.account))) return unasked;
       const look = yield* lookBeforeRun(verdict.account, environmentId, task.id, quiet).pipe(
         Effect.provideService(AccountsService, accounts),
         Effect.provideService(PreviewAutomationBroker, broker),
@@ -281,7 +311,8 @@ export const scheduledRunGateLayer = Layer.effect(
         };
       if (found === "worked") {
         const current = yield* currentVerdict;
-        return current.class === "look" ? { class: "worked" as const } : current;
+        if (current.class !== "look") return current;
+        return (yield* usable(task, current.account)) ? { class: "worked" as const } : unasked;
       }
       return {
         class: found,
@@ -305,32 +336,18 @@ export const scheduledRunGateLayer = Layer.effect(
       pin: TaskPin,
       check: PinCheck,
     ) {
-      const scope = {
-        projectId: task.projectId,
-        unattended: true,
-        ...(task.threadId === null ? {} : { threadId: task.threadId }),
-      };
-      const usable = (row: AccountSummary) =>
-        Effect.all([
-          accounts.authorizeUse(scope, { type: "account", accountId: row.accountId }),
-          accounts.authorizeUse(scope, { type: "profile", profileId: profileOf(row) }),
-        ]).pipe(Effect.isSuccess);
       const chosen = yield* decideOn(task, pin, check);
       const account = check.account;
       if (!pin.anyWay || pin.environmentId !== (yield* environment.getEnvironmentId)) return chosen;
-      if ("stops" in chosen && chosen.stops) return chosen;
-      if (chosen.class === "worked" && account !== undefined && (yield* usable(account)))
-        return chosen;
+      if (chosen.class === "worked" || ("stops" in chosen && chosen.stops)) return chosen;
       for (const way of otherWays(pin, yield* accounts.snapshot)) {
         const state = way.signIn?.state;
         if (state !== undefined && state !== "signed-in" && state !== "unknown") continue;
-        if (!(yield* usable(way))) continue;
         const using = pinnedAs(way);
         const found = yield* decideOn(task, { ...pin, ...using }, check, true);
-        const still =
-          pinInUse({ ...pin, using }, yield* accounts.snapshot) !== undefined &&
-          (yield* usable(way));
-        if (found.class === "worked" && still) return { ...found, using };
+        if (found.class !== "worked") continue;
+        if (pinInUse({ ...pin, using }, yield* accounts.snapshot) === undefined) continue;
+        return { ...found, using };
       }
       check.account = account;
       return chosen;
@@ -571,13 +588,14 @@ export const scheduledRunGateLayer = Layer.effect(
       notStarted,
       withTaskEdit: accounts.withTaskEdit,
       // Unreadable Accounts counts as pinned: the change can wait, a lost replay can't.
-      pinned: Effect.fn("ScheduledRunGate.pinned")((taskId) =>
-        accounts.taskPinOf(taskId).pipe(
+      pinned: Effect.fn("ScheduledRunGate.pinned")(function* (taskId) {
+        if ((yield* LettingGo) === taskId) return false;
+        return yield* accounts.taskPinOf(taskId).pipe(
           Effect.map((pin): boolean | typeof AWAITS_PERSON => pin !== undefined),
           Effect.catchIf(awaitsPerson, () => Effect.succeed(AWAITS_PERSON)),
           Effect.orElseSucceed(() => true),
-        ),
-      ),
+        );
+      }),
     });
   }),
 );

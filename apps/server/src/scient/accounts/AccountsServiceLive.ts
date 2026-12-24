@@ -1332,7 +1332,14 @@ export const layer = Layer.effect(
         ),
         ...(state.profileChoices ? { profileChoices: state.profileChoices } : {}),
         ...(state.accountSets?.length ? { accountSets: state.accountSets } : {}),
-        ...(state.taskPins?.length ? { taskPins: shownTaskPins(state.taskPins) } : {}),
+        ...(state.taskPins?.length
+          ? {
+              taskPins: shownTaskPins(
+                state.taskPins,
+                state.accounts.map(({ summary }) => summary),
+              ),
+            }
+          : {}),
         codeSources: state.codeSources ?? { messages: true },
         renewAutomatically: state.renewAutomatically ?? true,
         signInFactors: factorsNow(),
@@ -7553,7 +7560,13 @@ export const layer = Layer.effect(
                 ),
             );
             yield* commit(
-              { ...state, taskPins: next === undefined ? others : [...others, next] },
+              {
+                ...state,
+                taskPins:
+                  next === undefined
+                    ? others
+                    : [...others, next === "held" ? { scheduledTaskId } : next],
+              },
               true,
             );
           }),

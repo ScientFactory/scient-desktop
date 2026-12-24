@@ -258,7 +258,7 @@ describe("a task's other ways into its account", () => {
 
   it.effect("uses the other way when the chosen one works in a profile closed to agents", () =>
     Effect.gen(function* () {
-      const { service, second, uses, now } = yield* twoWays();
+      const { service, first, second, uses, now } = yield* twoWays();
       yield* service.setControls({
         target: { type: "profile", profileId: BrowserProfileId.make("first") },
         access: "off",
@@ -274,6 +274,14 @@ describe("a task's other ways into its account", () => {
       expect(yield* gate.beforeRun(task)).toContain("a browser profile this task can't use");
       yield* service.updateTaskPin(TASK, (pin) => ({ ...pin!, anyWay: undefined }));
       expect(yield* gate.beforeRun(task)).toContain("a browser profile this task can't use");
+      // Nor where agents ask first: nobody is there to answer.
+      const target = { type: "account" as const, accountId: first };
+      yield* service.setControls({
+        target: { type: "profile", profileId: BrowserProfileId.make("first") },
+        access: "allowed",
+      });
+      yield* service.setControls({ target, access: "ask" });
+      expect(yield* gate.beforeRun(task)).toContain("asks before agents use it");
       expect(opened).not.toContain("first");
     }).pipe(Effect.scoped),
   );

@@ -293,18 +293,40 @@ export const UNREADABLE_PIN = "This scheduled task's pin couldn't be read. Pin i
 export const WAY_GONE =
   "The sign-in this scheduled task was using is no longer available to it. Its next run checks again.";
 
+/** Who a pin runs its task as, and how: what an edit or an Undo says it saw. */
+export const pinMark = (pin: TaskPin) =>
+  JSON.stringify([
+    pin.accountId,
+    pin.profileId,
+    loginUserKey(pin.username),
+    pin.address ?? "",
+    pin.sites ?? [],
+    pin.environmentId,
+    pin.projectId ?? "",
+    pin.anyWay === true,
+  ]);
+
 /** The pins as the person's clients show them. */
-export function shownTaskPins(stored: ReadonlyArray<unknown>): ReadonlyArray<AccountTaskPin> {
+export function shownTaskPins(
+  stored: ReadonlyArray<unknown>,
+  accounts: ReadonlyArray<AccountSummary>,
+): ReadonlyArray<AccountTaskPin> {
+  // One an earlier build made reads as it would be made now, while it still is that sign-in.
+  const markOf = (pin: TaskPin) => {
+    const row = accounts.find((each) => each.accountId === pin.accountId);
+    return pinMark(stillPinned(pin, row) ? { ...pin, ...pinnedAs(row) } : pin);
+  };
   const { pins, unreadable } = readTaskPins(stored);
   return [
     ...pins.map((pin) => ({
       scheduledTaskId: pin.scheduledTaskId,
       accountId: pin.accountId,
       anyWay: pin.anyWay === true,
+      mark: markOf(pin),
       environmentId: pin.environmentId,
       ...(pin.waiting === undefined ? {} : { waiting: pin.waiting }),
     })),
-    ...unreadable.map(({ scheduledTaskId }) => ({ scheduledTaskId, anyWay: false })),
+    ...unreadable.map(({ scheduledTaskId }) => ({ scheduledTaskId, anyWay: false, mark: "" })),
   ];
 }
 

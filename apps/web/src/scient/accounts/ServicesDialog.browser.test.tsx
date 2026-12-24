@@ -19,7 +19,6 @@ import {
 } from "@t3tools/contracts";
 import {
   confirmedWays,
-  rowMark,
   sameSets,
   setsTouched,
   withSorting,
@@ -89,6 +88,7 @@ const pin = (accountId: AccountId, anyWay: boolean): AccountTaskPin => ({
   scheduledTaskId: "digest",
   accountId,
   anyWay,
+  mark: `${accountId} ${anyWay}`,
 });
 
 /** A server that keeps what Services sends it, with `accounts`, one connector and one task. */
@@ -142,11 +142,12 @@ function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTa
       Effect.as({ updatedAt: changed }),
     );
   };
-  const pinTask = ({ accountId, only, undo }: AccountsPinTaskInput) => {
-    // Undo names who the task ran as, so it never goes to someone else.
-    const row = kept.accounts.find((each) => each.accountId === accountId);
-    if (kept.taskPins?.length === 0) expect(undo).toBe(rowMark(row!));
-    return keep({ taskPins: accountId === null ? [] : [pin(accountId, !only)] });
+  const pinTask = ({ accountId, only, was, undo }: AccountsPinTaskInput) => {
+    const next = accountId === null ? [] : [pin(accountId, !only)];
+    // Each change names the pin it replaces, and Undo the one it gives back.
+    expect(was).toBe(kept.taskPins?.[0]?.mark ?? null);
+    if (was === null) expect(undo).toBe(next[0]!.mark);
+    return keep({ taskPins: next });
   };
   const inventory = {
     revision: 1,

@@ -244,7 +244,9 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
           details: { kind: "website", sites: ["https://journal.example.com"], username: "ada" },
         },
       ],
-      taskPins: pinned ? [{ scheduledTaskId: opened.id, accountId, anyWay: true }] : [],
+      taskPins: pinned
+        ? [{ scheduledTaskId: opened.id, accountId, anyWay: true, mark: "ada" }]
+        : [],
     } as unknown as AccountsSnapshot;
   };
   const save = () => page.getByRole("button", { name: "Save task" }).click();
@@ -269,6 +271,7 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
       task: { id: opened.id, enabled: true, expectedRevision: opened.revision },
       accountId,
       only: false,
+      was: null,
     });
     expect(state.upsert).not.toHaveBeenCalled();
   });
@@ -285,7 +288,46 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
     await page.getByRole("option", { name: "Any account" }).click();
     await save();
     await vi.waitFor(() => expect(state.saveAs).toHaveBeenCalledOnce());
-    expect(state.saveAs.mock.lastCall?.[1]?.input).toMatchObject({ accountId: null });
+    expect(state.saveAs.mock.lastCall?.[1]?.input).toMatchObject({ accountId: null, was: "ada" });
     expect(state.upsert).toHaveBeenCalledOnce();
+  });
+
+  it("saves nothing over an account chosen elsewhere, or with one that is gone", async () => {
+    setupAccount(false);
+    const toasts = vi.spyOn(toastManager, "add");
+    await using screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    const change = async (next: Partial<AccountsSnapshot>) => {
+      state.accounts = { ...state.accounts!, ...next };
+      await screen.rerender(<ScheduledTasksSettings taskId={opened.id} />);
+    };
+    const choose = async () => {
+      await page.getByLabelText("Runs as").click();
+      await page.getByRole("option", { name: "ada · Journal" }).click();
+    };
+    const { accounts } = state.accounts!;
+    await choose();
+    await change({ accounts: [] });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues daily");
+    await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("Sign-in unavailable");
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Could not save scheduled task" }),
+    );
+
+    await change({
+      accounts,
+      taskPins: [{ scheduledTaskId: opened.id, accountId, anyWay: false, mark: "noa" }],
+    });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues weekly");
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "This task changed elsewhere" }),
+    );
+    await expect
+      .element(page.getByLabelText("Runs as"))
+      .toHaveTextContent("ada · Only Journal · Main");
+    toasts.mockRestore();
+    expect(state.saveAs).not.toHaveBeenCalled();
+    expect(state.upsert).not.toHaveBeenCalled();
   });
 });

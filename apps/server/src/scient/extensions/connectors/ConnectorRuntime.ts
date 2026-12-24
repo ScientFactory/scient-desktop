@@ -1151,7 +1151,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     projectId: ProjectId,
     chosen: boolean,
   ) {
-    const updatedAt = yield* isoNow;
+    const now = yield* isoNow;
     const changed = yield* store.update((current) => {
       const index = current.connectors.findIndex((record) => record.connectorId === connectorId);
       if (index === -1 || !isLive(connectorId)) {
@@ -1174,7 +1174,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                     type: "projects" as const,
                     projectIds: [...entry.availability.projectIds, projectId],
                   },
-                  updatedAt,
+                  updatedAt: laterThan(entry.updatedAt, now),
                 }
               : entry,
           )
@@ -3105,7 +3105,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         removed.delete(connectorId);
         const committed = yield* Effect.gen(function* () {
           const status = yield* restoredStatus(record);
-          const updatedAt = yield* isoNow;
+          const updatedAt = laterThan(record.updatedAt, yield* isoNow);
           // A newer connection to the same service and account stays; this one is not brought
           // back over it. Another account's connection to the address does not stop it.
           yield* store.update((state) =>
@@ -4519,6 +4519,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         yield* chooseForProject(input.connectorId, projectId, chosen);
         return undefined;
       }
+      // An Undo puts back only On or Off: anything else here is written before its version is read.
+      if (
+        input.ifUpdatedAt !== undefined &&
+        Object.keys(input).some((key) => !["connectorId", "enabled", "ifUpdatedAt"].includes(key))
+      )
+        return yield* extensionsError("invalid-input", "Undo only turns this service on or off.");
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
         const record = yield* requireRecord(input.connectorId);

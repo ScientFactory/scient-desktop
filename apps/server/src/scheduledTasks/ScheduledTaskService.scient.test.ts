@@ -14,7 +14,6 @@ import {
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
-import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -63,6 +62,7 @@ const scheduler = (
   gate: Layer.Layer<ScheduledRunGate>,
   sent: Ref.Ref<number>,
   onSend: Effect.Effect<void> = Effect.void,
+  prompts: string[] = [],
 ) =>
   ScheduledTaskService.layer.pipe(
     Layer.provide(
@@ -70,8 +70,9 @@ const scheduler = (
         ManagedPolicy.layerTest(),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          sendToThread: () =>
+          sendToThread: ({ text }) =>
             Ref.update(sent, (count) => count + 1).pipe(
+              Effect.andThen(Effect.sync(() => prompts.push(text))),
               Effect.andThen(onSend),
               Effect.as({} as never),
             ),
@@ -1417,11 +1418,25 @@ it.effect("a task and the account it runs as are saved together or not at all", 
     const [one, two] = [yield* saved("one"), yield* saved("two")];
     yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const save = (
+      const markOf = (taskId: string) =>
+        Effect.map(
+          accounts.snapshot,
+          ({ taskPins }) =>
+            taskPins?.find(({ scheduledTaskId }) => scheduledTaskId === taskId)?.mark ?? null,
+        );
+      const save = Effect.fnUntraced(function* (
         account: typeof one | undefined,
         task: Parameters<typeof service.upsert>[0] = hourly,
-      ) =>
-        saveTaskAs({ task, account, environmentId: EnvironmentId.make("env-here"), only: false });
+        was?: string | null,
+      ) {
+        return yield* saveTaskAs({
+          task,
+          account,
+          environmentId: EnvironmentId.make("env-here"),
+          only: false,
+          was: was === undefined ? yield* markOf(task.id ?? "") : was,
+        });
+      });
       const now = Effect.gen(function* () {
         const task = (yield* service.list()).tasks.find(({ id }) => id === hourly.id)!;
         return { task, pin: (yield* accounts.taskPins)[0] };
@@ -1438,8 +1453,14 @@ it.effect("a task and the account it runs as are saved together or not at all", 
       const other = ProjectId.make("project:other");
       yield* service.upsert({ ...hourly, prompt: "Changed elsewhere" });
       const stale = { ...hourly, projectId: other, expectedRevision: first.task.revision! };
-      for (const account of [two, undefined])
-        expect(yield* save(account, stale).pipe(Effect.flip)).toMatchObject({
+      for (const refused of [
+        save(two, stale),
+        save(undefined, stale),
+        save(undefined, { ...stale, schedule: { type: "webhook" } }),
+        // Nor over an account chosen meanwhile.
+        save(two, { ...hourly, prompt: "Changed elsewhere" }, null),
+      ])
+        expect(yield* refused.pipe(Effect.flip)).toMatchObject({
           reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
         });
       expect(yield* now).toMatchObject({
@@ -1468,24 +1489,91 @@ it.effect("a task and the account it runs as are saved together or not at all", 
       expect((yield* accounts.taskPins)[0]?.scheduledTaskId).toBe(next.id);
 
       // Undo of an unpin gives it back to who it was, not to who the sign-in is by then.
-      const undo = (mark: string) =>
+      const mark = (yield* markOf(next.id))!;
+      const undo = (undo: string) =>
         pinTask({
           scheduledTaskId: next.id,
           account: one,
           environmentId: EnvironmentId.make("env-here"),
           only: false,
-          undo: mark,
+          was: null,
+          undo,
         });
-      expect((yield* undo(rowMark(one)).pipe(Effect.flip)).message).toContain("changed since");
+      expect((yield* undo(mark).pipe(Effect.flip)).message).toContain("changed since");
+      const pinned = (yield* accounts.taskPins)[0]!;
+      yield* accounts.updateTaskPin(next.id, () => ({ ...pinned, username: "noa" }));
+      const someoneElse = (yield* markOf(next.id))!;
       yield* accounts.updateTaskPin(next.id, () => undefined);
-      expect((yield* undo("someone else").pipe(Effect.flip)).message).toContain("changed since");
+      expect((yield* undo(someoneElse).pipe(Effect.flip)).message).toContain("changed since");
       expect(yield* accounts.taskPins).toEqual([]);
-      yield* undo(rowMark(one));
+      yield* undo(mark);
       expect(yield* accounts.taskPins).toHaveLength(1);
     }).pipe(
       Effect.provideService(AccountsService, accounts),
       Effect.provide(scheduler(realGate(accounts), sent)),
     );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a save of a task's account that stops half way leaves the task waiting for one", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make(0);
+    const { service: accounts } = yield* makeHarness();
+    const { accountId } = yield* accounts.save(website());
+    const account = (yield* accounts.snapshot).accounts.find((row) => row.accountId === accountId)!;
+    // Whatever would put an account on the task, the new one or the one it had, can't be written.
+    const stopped = AccountsService.of({
+      ...accounts,
+      updateTaskPin: (id, update, options) =>
+        update(undefined) === "held"
+          ? accounts.updateTaskPin(id, update, options)
+          : new AccountsError({ reason: "unavailable", message: "Stopped." }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(hourly);
+      for (const expectedRevision of [undefined, "older"]) {
+        const environmentId = EnvironmentId.make("env-here");
+        const task = { ...hourly, ...(expectedRevision ? { expectedRevision } : {}) };
+        yield* accounts.updateTaskPin(hourly.id, () => undefined, { dropUnreadable: true });
+        yield* saveTaskAs({ task, account, environmentId, only: false, was: null }).pipe(
+          Effect.provideService(AccountsService, stopped),
+          Effect.flip,
+        );
+        expect(yield* accounts.taskPinOf(hourly.id)).toBe("unreadable");
+        yield* service.runNow({ id: hourly.id });
+        expect(yield* Ref.get(sent)).toBe(0);
+      }
+    }).pipe(Effect.provide(scheduler(realGate(accounts), sent)));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a run never uses the settings it read with an account saved since", () =>
+  Effect.gen(function* () {
+    const sent = yield* Ref.make(0);
+    const prompts: string[] = [];
+    const checked: string[] = [];
+    let edit: Effect.Effect<void> = Effect.void;
+    const gate = Layer.succeed(ScheduledRunGate, {
+      beforeRun: ({ title }) =>
+        Effect.suspend(() => {
+          checked.push(title);
+          const now = edit;
+          edit = Effect.void;
+          return now.pipe(Effect.as(undefined));
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(hourly);
+      yield* TestClock.adjust("1 second");
+      edit = service
+        .upsert({ ...hourly, title: "Noa's hours", prompt: "Read Noa's hours" })
+        .pipe(Effect.orDie, Effect.asVoid);
+      yield* service.runNow({ id: hourly.id });
+      expect(checked).toEqual(["Hours", "Noa's hours"]);
+      expect(prompts).toEqual(["Read Noa's hours"]);
+    }).pipe(Effect.provide(scheduler(gate, sent, Effect.void, prompts)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

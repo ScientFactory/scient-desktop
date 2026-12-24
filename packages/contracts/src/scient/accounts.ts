@@ -964,18 +964,24 @@ export const AccountTaskPin = Schema.Struct({
   accountId: Schema.optional(AccountId),
   /** It may use any confirmed way into the account; otherwise only this row. */
   anyWay: Schema.Boolean,
+  /** Who it runs as, and how, as this server reads it: names the pin an edit or an Undo saw. */
+  mark: Schema.String,
   /** Another computer's sign-in: the task can't run here. */
   environmentId: Schema.optional(TrimmedNonEmptyString),
   waiting: Schema.optional(IsoDateTime),
 });
 export type AccountTaskPin = typeof AccountTaskPin.Type;
 
-/** `accountId: null` unpins. `only`: that row alone, not any confirmed way into its account. */
+/**
+ * `accountId: null` unpins. `only`: that row alone, not any confirmed way into its account. `was`:
+ * the `mark` of the pin this replaces, null for none; refused once it is another.
+ */
 export const AccountsPinTaskInput = Schema.Struct({
   scheduledTaskId: TrimmedNonEmptyString,
   accountId: Schema.NullOr(AccountId),
   only: Schema.optional(Schema.Boolean),
-  /** Undo of an unpin: who the account was (`rowMark`), only while the task still runs as none. */
+  was: Schema.NullOr(Schema.String),
+  /** Undo of an unpin: the `mark` it had, refused when the sign-in is by now someone else's. */
   undo: Schema.optional(Schema.String),
 });
 export type AccountsPinTaskInput = typeof AccountsPinTaskInput.Type;

@@ -35,10 +35,16 @@ export function useTaskAccount(
   webhook: boolean,
 ) {
   const { data, canWrite } = useAccounts(environmentId);
-  const [chosen, setChosen] = useState<{ on: EnvironmentId; value: string } | null>(null);
+  // `was`: the account it ran as when the person chose.
+  const [chosen, setChosen] = useState<{
+    on: EnvironmentId;
+    value: string;
+    was: string | null;
+  } | null>(null);
   const pin =
     taskId === null ? undefined : data?.taskPins?.find((each) => each.scheduledTaskId === taskId);
   const saved = pin ? taskPinValue(pin) : ANY;
+  const mark = pin?.mark ?? null;
   const picked = chosen?.on === environmentId ? chosen.value : undefined;
   const value = webhook && !pin ? ANY : (picked ?? saved);
   const choices =
@@ -51,13 +57,23 @@ export function useTaskAccount(
     canWrite,
     webhook,
     pinned: pin !== undefined,
-    choose: (next: string) => setChosen({ on: environmentId, value: next }),
-    /** What a save says of it: nothing, unless the person chose or it goes to another project. */
-    toSave: (moved: boolean): Omit<AccountsSaveTaskInput, "task"> | undefined => {
+    choose: (next: string) => setChosen({ on: environmentId, value: next, was: mark }),
+    /** Another window chose since the person did here: shows that one, for them to choose again. */
+    reviewed: () => {
+      if (picked === undefined || chosen?.was === mark) return true;
+      setChosen(null);
+      return false;
+    },
+    /**
+     * What a save says of it: nothing, unless the person chose or it goes to another project.
+     * "gone" when what they chose is no longer there.
+     */
+    toSave: (moved: boolean): Omit<AccountsSaveTaskInput, "task"> | "gone" | undefined => {
       if (!canWrite || (picked === undefined && !moved)) return undefined;
       const choice = choices.find((each) => each.value === value);
-      if (choice) return { accountId: choice.accountId, only: choice.only };
-      return value === ANY && pin ? { accountId: null } : undefined;
+      if (choice) return { accountId: choice.accountId, only: choice.only, was: mark };
+      if (value === ANY) return pin && { accountId: null, was: mark };
+      return picked === undefined ? undefined : "gone";
     },
   };
 }
@@ -76,7 +92,7 @@ export function TaskAccountField({
   const profiles = resolveBrowserProfiles(
     useClientSettings((settings) => settings.browserProfiles),
   );
-  if (webhook ? !pinned : !pinned && choices.length === 0) return null;
+  if (!pinned && (webhook || (choices.length === 0 && value === ANY))) return null;
   const placeOf = ({ row, place }: TaskAccountChoice) => {
     const profileId =
       (row.details.kind === "website" ? row.details.profileId : undefined) ??

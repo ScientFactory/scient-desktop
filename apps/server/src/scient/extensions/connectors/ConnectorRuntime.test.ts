@@ -1319,7 +1319,12 @@ describe("connector proxy", () => {
       for (const enabled of [true, false]) yield* harness.runtime.update({ connectorId, enabled });
       const undo = { connectorId, enabled: true, ifUpdatedAt: ifUpdatedAt! };
       expect((yield* Effect.flip(harness.runtime.update(undo))).reason).toBe("invalid-input");
-      expect((yield* harness.runtime.list()).connectors[0]?.enabled).toBe(false);
+      const more = { ...undo, url: `${vendor.base}/elsewhere/mcp` };
+      expect((yield* Effect.flip(harness.runtime.update(more))).reason).toBe("invalid-input");
+      expect((yield* harness.runtime.list()).connectors[0]).toMatchObject({
+        enabled: false,
+        url: `${vendor.base}/open/mcp`,
+      });
       yield* harness.runtime.update({ connectorId, enabled: true });
       const settled = yield* harness.runtime.list();
 

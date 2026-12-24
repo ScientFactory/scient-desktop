@@ -12,7 +12,7 @@ import {
   type ConnectorSummary,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { rowMark, wayKey } from "@t3tools/shared/scientAccountIdentity";
+import { wayKey } from "@t3tools/shared/scientAccountIdentity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   CalendarClockIcon,
@@ -537,7 +537,6 @@ function AccountWays({
             title={task.title}
             canWrite={canWrite}
             place={[row?.name, profileId && profileName(profileId)].filter(Boolean).join(" · ")}
-            was={row ? rowMark(row) : ""}
           />
         ) : null;
       })}
@@ -586,7 +585,6 @@ function TaskRow({
   accountId,
   title,
   place,
-  was,
   canWrite,
 }: {
   environmentId: EnvironmentId;
@@ -595,15 +593,13 @@ function TaskRow({
   title: string;
   /** The sign-in it was given. */
   place: string;
-  /** Who that sign-in is now, for Undo. */
-  was: string;
   canWrite: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const pinTask = useAccountCommand(accountsState.pinTask, environmentId);
   const { scheduledTaskId } = pin;
-  const set = (only: boolean) => pinTask({ scheduledTaskId, accountId, only });
+  const set = (only: boolean) => pinTask({ scheduledTaskId, accountId, only, was: pin.mark });
   return (
     <SettingsRow
       className="accounts-inline"
@@ -640,7 +636,7 @@ function TaskRow({
           </MenuCheckboxItem>
           <MenuItem
             onClick={async () => {
-              if (!(await pinTask({ scheduledTaskId, accountId: null })).ok) return;
+              if (!(await pinTask({ scheduledTaskId, accountId: null, was: pin.mark })).ok) return;
               toastManager.add({
                 type: "success",
                 title: m(msg`${{ title }} no longer runs as this account`),
@@ -652,7 +648,8 @@ function TaskRow({
                       scheduledTaskId,
                       accountId,
                       only: !pin.anyWay,
-                      undo: was,
+                      was: null,
+                      undo: pin.mark,
                     }),
                 },
               });

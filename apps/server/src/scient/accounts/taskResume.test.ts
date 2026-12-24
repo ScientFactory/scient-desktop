@@ -63,7 +63,7 @@ const resumeOnce = Effect.fn("resumeOnce")(function* (
           scheduler.dropped?.push(id);
         }
         const next = update(pins.get(id));
-        if (next === undefined) pins.delete(id);
+        if (next === undefined || next === "held") pins.delete(id);
         else pins.set(id, next);
       }),
   });
@@ -123,7 +123,7 @@ const watchTask = Effect.fn("watchTask")(function* (initial: "paused" | "busy") 
     updateTaskPin: (id, update) =>
       Effect.sync(() => {
         const next = update(pins.get(id));
-        if (next === undefined) pins.delete(id);
+        if (next === undefined || next === "held") pins.delete(id);
         else pins.set(id, next);
       }),
   });
@@ -346,7 +346,7 @@ describe("taskResumeLayer", () => {
           updateTaskPin: (id, update) =>
             Effect.sync(() => {
               const next = update(pins.get(id));
-              if (next === undefined) pins.delete(id);
+              if (next === undefined || next === "held") pins.delete(id);
               else pins.set(id, next);
             }),
         });

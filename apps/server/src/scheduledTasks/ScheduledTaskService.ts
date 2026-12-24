@@ -990,12 +990,14 @@ export const layer = Layer.effect(
           ),
         );
 
-    // SCIENT-FORK: `onlyEnabled` starts the run only while the task is on: false when it isn't.
+    // SCIENT-FORK: false when the run may not start: `onlyEnabled` and the task is off, or changed
+    // since it was read at `readAt`.
     const markRunning = (
       id: ScheduledTaskId,
       startedAtIso: string,
       webhookDeliveryId?: string,
       onlyEnabled = false,
+      readAt?: string,
     ) =>
       sql<{ task_id: string }>`
         UPDATE scheduled_tasks
@@ -1007,14 +1009,16 @@ export const layer = Layer.effect(
             last_run_queued = 0,
             pending_outcome_thread_id = NULL,
             pending_outcome_message_id = NULL
-        WHERE task_id = ${id}${onlyEnabled ? sql` AND enabled = 1` : sql``}
+        WHERE task_id = ${id}${onlyEnabled ? sql` AND enabled = 1` : sql``}${
+          readAt === undefined ? sql`` : sql` AND updated_at = ${readAt}`
+        }
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>
           taskError("Could not mark schedule task as running.", { taskId: id, cause }),
         ),
         Effect.flatMap((rows) =>
-          rows.length > 0 || onlyEnabled
+          rows.length > 0 || onlyEnabled || readAt !== undefined
             ? Effect.succeed(rows.length > 0)
             : taskError("Schedule task not found.", { taskId: id }),
         ),
@@ -1596,7 +1600,8 @@ export const layer = Layer.effect(
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
       let persistedWebhook = false;
-      const run = Effect.gen(function* () {
+      // SCIENT-FORK: undefined when the task changed while its pinned sign-in was checked.
+      const attempt = Effect.gen(function* () {
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
         const found = yield* findTaskWithOutcome(task.id);
         if (found === null) {
@@ -1775,12 +1780,16 @@ export const layer = Layer.effect(
         }
         // SCIENT-FORK:END
         if (webhook === undefined) {
-          // SCIENT-FORK:START — paused while its gate looked, only Run now still starts. The gate
-          // puts back the wait it settled before the slot frees.
-          if (!(yield* markRunning(active.id, startedAtIso, undefined, trigger !== "manual"))) {
+          // SCIENT-FORK:START — edited or paused while its gate looked: never the settings read
+          // before with the account saved since. The gate puts back the wait it settled, and the
+          // task as it is now is looked at from the start, before the slot frees.
+          const onlyEnabled = trigger !== "manual";
+          if (
+            !(yield* markRunning(active.id, startedAtIso, undefined, onlyEnabled, active.updatedAt))
+          ) {
             if (Option.isSome(runGate) && runGate.value.notStarted !== undefined)
               yield* runGate.value.notStarted(active.id);
-            return yield* paused;
+            return undefined;
           }
           // SCIENT-FORK:END
         } else {
@@ -2039,6 +2048,15 @@ export const layer = Layer.effect(
               ),
         ),
       );
+
+      // SCIENT-FORK:START
+      const run = Effect.gen(function* () {
+        for (;;) {
+          const done = yield* attempt;
+          if (done !== undefined) return done;
+        }
+      });
+      // SCIENT-FORK:END
 
       // Reserve and release as one bracket so an interrupt cannot leave the task marked busy.
       return yield* Effect.acquireUseRelease(

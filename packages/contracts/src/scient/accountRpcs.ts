@@ -507,6 +507,7 @@ export const AccountsSaveTaskInput = Schema.Struct({
   task: ScheduledTaskUpsertInput,
   accountId: Schema.NullOr(AccountId),
   only: Schema.optional(Schema.Boolean),
+  was: Schema.NullOr(Schema.String),
 });
 export type AccountsSaveTaskInput = typeof AccountsSaveTaskInput.Type;
 

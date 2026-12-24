@@ -63,14 +63,17 @@ export function useAgentsAccess(environmentId: EnvironmentId) {
       (putBack) => putBack !== undefined,
     );
     const all = changed.length === targets.length;
+    // Source Control's login is listed here and managed there, so it keeps its own access.
+    const apart = ways.filter(({ type }) => type === "source-control").length;
     toastManager.add({
       type: all ? "success" : "error",
-      title: !all
-        ? partly(changed.length, targets.length)
-        : on
-          ? m(msg`Agents can use ${{ name }}`)
-          : m(msg`Agents can't use ${{ name }}`),
-      ...(all
+      title:
+        !all || apart
+          ? partly(changed.length, targets.length + apart)
+          : on
+            ? m(msg`Agents can use ${{ name }}`)
+            : m(msg`Agents can't use ${{ name }}`),
+      ...(all && !apart
         ? {
             description: m(
               msg`${plural({ count: changed.length }, { one: part`${{ count: changed.length }} way in`, other: part`${{ count: changed.length }} ways in` })}`,
