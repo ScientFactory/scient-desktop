@@ -126,6 +126,11 @@ const InstalledPluginRecord = Schema.Struct({
   /** Links its folder had that the installed copy, which has none, leaves out. */
   leftOutLinks: Schema.optional(Schema.Array(AgentPluginLinkNote)),
   /**
+   * Lowercase names of its skills that another skill had when it brought them, and since when. Each
+   * is used while no other skill has the name.
+   */
+  yieldedSkills: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /**
    * Beneath `<stateDir>/scient-plugins`: `<name>@<digest12>` for Agent Plugins,
    * `<id>@<version>-<digest12>` for old bundles, then `-<8 hex>` when that folder was taken.
    * `PLUGIN_ROOT` changes with an update; `PLUGIN_DATA` does not.
@@ -212,7 +217,6 @@ interface RegistryState {
   readonly preserved: ReadonlyArray<unknown>;
   /** The state file itself is unreadable: it is never overwritten and changes are refused. */
   readonly unreadable: boolean;
-  readonly skillRejections: ReadonlyArray<ExtensionsDiagnostic>;
   /** Connector or storage cleanup that the latest reconciliation could not finish. */
   readonly cleanupProblems: ReadonlyArray<ExtensionsDiagnostic>;
 }
@@ -649,7 +653,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     ),
     preserved,
     unreadable: persisted.status === "unreadable",
-    skillRejections: [],
     cleanupProblems: [],
   });
 
@@ -672,12 +675,15 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             active.flatMap((plugin) => plugin.record.connectors.map((entry) => entry.connectorId)),
           ),
     );
-    const rejections = yield* skillRegistry.replaceAddonReleases(
+    yield* skillRegistry.replaceAddonReleases(
       active.map((plugin) => ({
         addonId: plugin.record.pluginId,
         addonVersion: plugin.bundle.skillAddonVersion,
         releases: plugin.bundle.releases,
         activeByDefault: plugin.bundle.format === "agent-plugins",
+        ...(plugin.record.yieldedSkills === undefined
+          ? {}
+          : { yields: plugin.record.yieldedSkills }),
       })),
     );
     if (routing._tag === "Some") {
@@ -706,14 +712,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         }),
       );
     }
-    yield* Ref.update(state, (previous) => ({
-      ...previous,
-      skillRejections: rejections.map((rejection): ExtensionsDiagnostic => ({
-        code: "plugin-invalid",
-        subject: rejection.addonId,
-        message: rejection.message,
-      })),
-    }));
   });
 
   const writeState = (contents: string) =>
@@ -1197,8 +1195,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               `Scient already has a different plugin named '${pluginId}'. Remove it to add this one.`,
             );
           }
-          // A package cannot shadow a Scient skill or another plugin's skill,
-          // whether that plugin is currently enabled or not.
+          const installedAt = DateTime.formatIso(yield* DateTime.now);
+          // A plugin cannot shadow a Scient skill, one the person added, or another plugin's skill,
+          // whether that plugin is currently enabled or not. A package's skill waits for the name.
           const registered = [
             ...(yield* skillRegistry.current).catalog.releases.filter(
               (release) => !release.origin.startsWith("addon:"),
@@ -1207,20 +1206,30 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               .filter((plugin) => plugin.record.pluginId !== pluginId)
               .flatMap((plugin) => plugin.bundle?.releases ?? []),
           ];
+          const yieldedSkills: Record<string, string> = {};
           for (const release of loaded.releases) {
             const clash = registered.find(
               (other) =>
                 other.id === release.id || other.name.toLowerCase() === release.name.toLowerCase(),
             );
-            if (clash !== undefined) {
+            if (clash === undefined) continue;
+            if (legacy)
               return yield* invalidInput(
                 `Skill '${release.name}' conflicts with the already registered skill '${clash.name}' (${clash.origin}).`,
               );
-            }
+            const name = release.name.toLowerCase();
+            const since = previous?.record.yieldedSkills?.[name];
+            // An update does not take away a name this plugin already had.
+            const had =
+              previous?.record.skillFiles?.includes(
+                `skills/${release.name}/${SKILL_DOCUMENT_FILE}`,
+              ) === true ||
+              previous?.bundle?.releases.some((other) => other.name.toLowerCase() === name) ===
+                true;
+            if (since !== undefined || !had) yieldedSkills[name] = since ?? installedAt;
           }
 
           const enabled = previous?.record.enabled ?? true;
-          const installedAt = DateTime.formatIso(yield* DateTime.now);
           const others = current.plugins.filter((plugin) => plugin.record.pluginId !== pluginId);
           const candidateState = (
             directory: string,
@@ -1242,6 +1251,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                         manifestDigest,
                         skillFiles: loaded.skillFiles ?? [],
                         leftOutLinks: loaded.leftOutLinks ?? [],
+                        yieldedSkills,
                       }),
                   directory,
                   displayName: loaded.displayName,
@@ -1436,6 +1446,34 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       }),
     ).pipe(Effect.withSpan("ScientPluginRegistry.setEnabled"));
 
+  /** A plugin's skills in use, and those waiting for a name another skill has. */
+  const skillsOf = Effect.fn("ScientPluginRegistry.skillsOf")(function* (
+    plugin: InstalledPlugin,
+    plugins: ReadonlyArray<InstalledPlugin>,
+  ) {
+    const waiting = (yield* skillRegistry.addonRejections).filter(
+      (rejection) => rejection.addonId === plugin.record.pluginId && rejection.nameTaken,
+    );
+    return {
+      releases: (plugin.bundle?.releases ?? []).filter(
+        (release) => !waiting.some((rejection) => rejection.skillId === release.id),
+      ),
+      notes: waiting.map(({ nameTaken }): AgentPluginNote => {
+        const { name, origin } = nameTaken!;
+        const holder = plugins.find((other) =>
+          origin.startsWith(`addon:${other.record.pluginId}@`),
+        );
+        return {
+          kind: "skill-name-taken",
+          skill: name.slice(0, 200),
+          ...(holder === undefined
+            ? { holder: origin === "personal" ? "personal" : "scient" }
+            : { holder: "plugin", plugin: holder.record.displayName.slice(0, 200) }),
+        };
+      }),
+    };
+  });
+
   const list: ScientPluginRegistryShape["list"] = Effect.fn("ScientPluginRegistry.list")(
     function* () {
       const current = yield* Ref.get(state);
@@ -1464,10 +1502,23 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           });
         }
       }
-      diagnostics.push(...current.skillRejections, ...current.cleanupProblems);
-      const bundles = current.plugins.map((plugin): ScientPluginSummary => {
+      for (const rejection of yield* skillRegistry.addonRejections) {
+        const plugin = current.plugins.find((item) => item.record.pluginId === rejection.addonId);
+        // A package's page says it in a note.
+        if (rejection.nameTaken !== undefined && plugin?.record.format === "agent-plugins")
+          continue;
+        diagnostics.push({
+          code: "plugin-invalid",
+          subject: rejection.addonId,
+          message: rejection.message,
+        });
+      }
+      diagnostics.push(...current.cleanupProblems);
+      const bundles: ScientPluginSummary[] = [];
+      for (const plugin of current.plugins) {
+        const skills = yield* skillsOf(plugin, current.plugins);
         const components: ExtensionComponent[] = [
-          ...(plugin.bundle?.releases ?? []).map((release): ExtensionComponent => ({
+          ...skills.releases.map((release): ExtensionComponent => ({
             type: "skill",
             name: release.name,
             detail: release.description,
@@ -1479,7 +1530,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           })),
         ];
         const agentPlugin = plugin.bundle?.agentPlugin;
-        return {
+        bundles.push({
           pluginId: plugin.record.pluginId,
           version: plugin.record.version ?? "unversioned",
           displayName: plugin.record.displayName,
@@ -1505,11 +1556,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                   hasSkills: agentPlugin.hasSkills,
                   hasServers: agentPlugin.hasServers,
                   hookEvents: [...agentPlugin.hookEvents],
-                  notes: [...agentPlugin.notes],
+                  notes: [...agentPlugin.notes, ...skills.notes],
                 },
               }),
-        };
-      });
+        });
+      }
       return { plugins: [...BUILT_IN_SCIENT_PLUGINS, ...bundles], diagnostics };
     },
   );
@@ -1517,12 +1568,19 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   return ScientPluginRegistry.of({
     contents: Effect.fn("ScientPluginRegistry.contents")((pluginId: string) =>
       Ref.get(state).pipe(
-        Effect.map((current) => {
+        Effect.flatMap((current) => {
           const plugin = current.plugins.find((item) => item.record.pluginId === pluginId);
+          const skills =
+            plugin === undefined
+              ? Effect.succeed([])
+              : Effect.map(skillsOf(plugin, current.plugins), ({ releases }) => releases);
+          return Effect.map(skills, (releases) => ({ plugin, releases }));
+        }),
+        Effect.map(({ plugin, releases }) => {
           return {
             apps: [],
             mcpServers: [],
-            skills: (plugin?.bundle?.releases ?? []).slice(0, 200).map((release) => ({
+            skills: releases.slice(0, 200).map((release) => ({
               id: skillReleaseKey(release),
               releaseKey: skillReleaseKey(release),
               name: release.name,

@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../../config.ts";
 import * as ScientSkillManagement from "../../skills/ScientSkillManagement.ts";
@@ -781,23 +782,76 @@ describe("Scient plugin registry", () => {
     }),
   );
 
-  it.effect("refuses skills that shadow a Scient skill, and reserved names", () =>
-    Effect.gen(function* () {
-      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
-      const runtime = makeConnectorRuntime();
-      const shadow = yield* writeBundle(bundleFiles({ skill: "pdf-authoring" }));
-      const reserved = yield* writeBundle(bundleFiles({ id: "scient.sources" }));
-      yield* Effect.gen(function* () {
-        const registry = yield* ScientPluginRegistry;
-        expect((yield* expectRejected(registry.install({ path: shadow }))).message).toContain(
-          "conflicts",
-        );
-        expect((yield* expectRejected(registry.install({ path: reserved }))).message).toContain(
-          "reserved",
-        );
-        expect(runtime.connectors()).toEqual([]);
-      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
-    }),
+  it.effect(
+    "installs a package whose skill name is taken, and uses the skill once it is free",
+    () =>
+      Effect.gen(function* () {
+        const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+        const runtime = makeConnectorRuntime();
+        const shadow = yield* writeBundle(bundleFiles({ skill: "pdf-authoring" }));
+        const reserved = yield* writeBundle(bundleFiles({ id: "scient.sources" }));
+        const plain = (id: string) => writeBundle(bundleFiles({ id, connectors: [] }));
+        const [first, second, third] = [
+          yield* plain("a.first"),
+          yield* plain("z.second"),
+          yield* plain("b.third"),
+        ];
+        const skillsAndNotes = (pluginId: string) =>
+          Effect.gen(function* () {
+            const { plugins, diagnostics } = yield* (yield* ScientPluginRegistry).list();
+            expect(diagnostics).toEqual([]);
+            const plugin = bundlePlugin(plugins, pluginId)!;
+            return [
+              plugin.components.flatMap((part) => (part.type === "skill" ? [part.name] : [])),
+              plugin.agentPlugin!.notes,
+            ];
+          });
+        const waitsFor = (holder: Record<string, string>) => [
+          [],
+          [{ kind: "skill-name-taken", skill: "lab-notes", ...holder }],
+        ];
+        const waits = waitsFor({ holder: "plugin", plugin: "Acme Lab" });
+        const used = [["lab-notes"], []];
+        yield* Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          expect((yield* expectRejected(registry.install({ path: reserved }))).message).toContain(
+            "reserved",
+          );
+          yield* registry.install({ path: shadow });
+          expect(runtime.connectors()).toHaveLength(1);
+          expect(yield* skillsAndNotes("acme.lab")).toEqual([
+            [],
+            [{ kind: "skill-name-taken", skill: "pdf-authoring", holder: "scient" }],
+          ]);
+          // The order of installation decides, not the order of names, also after an update.
+          for (const path of [first, second, third, first, third]) {
+            yield* registry.install({ path });
+            yield* TestClock.adjust("1 second");
+          }
+          expect(yield* skillsAndNotes("a.first")).toEqual(used);
+          expect(yield* skillsAndNotes("z.second")).toEqual(waits);
+          expect(yield* skillsAndNotes("b.third")).toEqual(waits);
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+        yield* Effect.gen(function* () {
+          const registry = yield* ScientPluginRegistry;
+          const skills = yield* ScientSkillRegistry.ScientSkillRegistry;
+          expect(yield* skillsAndNotes("z.second")).toEqual(waits);
+          yield* registry.setEnabled({ pluginId: "a.first", enabled: false });
+          expect(yield* skillsAndNotes("z.second")).toEqual(used);
+          yield* registry.setEnabled({ pluginId: "a.first", enabled: true });
+          expect(yield* skillsAndNotes("z.second")).toEqual(waits);
+          yield* registry.remove({ pluginId: "a.first" });
+          expect(yield* skillsAndNotes("z.second")).toEqual(used);
+          expect(yield* skillsAndNotes("b.third")).toEqual(waits);
+          // A skill the person added keeps its name too, until they remove it.
+          const { catalog } = yield* skills.current;
+          const mine = catalog.releases.find((release) => release.name === "lab-notes")!;
+          yield* skills.replacePersonalReleases([{ ...mine, id: "mine", origin: "personal" }]);
+          expect(yield* skillsAndNotes("z.second")).toEqual(waitsFor({ holder: "personal" }));
+          yield* skills.replacePersonalReleases([]);
+          expect(yield* skillsAndNotes("z.second")).toEqual(used);
+        }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      }),
   );
 
   it.effect("leaves out an invalid skill with a note and installs the rest", () =>

@@ -86,6 +86,15 @@ export const AgentPluginNote = Schema.Union([
     skill: NoteSubject,
     reason: Schema.Literals(["duplicate", "invalid"]),
   }),
+  /** Another skill has its name. It is used as soon as that one is gone. */
+  Schema.Struct({
+    kind: Schema.Literal("skill-name-taken"),
+    skill: NoteSubject,
+    /** Whose skill has the name: Scient's, one the person added, or another plugin's. */
+    holder: Schema.Literals(["scient", "personal", "plugin"]),
+    /** For `plugin`: that plugin's name. */
+    plugin: Schema.optional(NoteSubject),
+  }),
   AgentPluginLinkNote,
   /** Valid in the package, but Scient's connectors do not carry it. */
   Schema.Struct({
