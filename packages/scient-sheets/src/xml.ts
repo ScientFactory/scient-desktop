@@ -93,7 +93,7 @@ export function canonical(
   return `<${element.name} ${attributes}>${content}</>`;
 }
 
-export function decodeXml(value: string): string {
+function decodeXml(value: string): string {
   if (!value.includes("&")) return value;
   return value.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, entity: string) => {
     if (entity.startsWith("#x")) return String.fromCodePoint(Number.parseInt(entity.slice(2), 16));

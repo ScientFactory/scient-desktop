@@ -42,7 +42,7 @@ export function readTyped(input: string, context: ReadingContext): Reading {
   return { ...first, others: found.doubt ? [...rest, text(input)] : rest };
 }
 
-export function text(value: string): ReadingChoice {
+function text(value: string): ReadingChoice {
   return {
     as: "text",
     value: { kind: "text", value },

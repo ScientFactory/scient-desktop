@@ -95,7 +95,7 @@ function formulaIn(source: string, cell: XmlElement): XmlElement | undefined {
 }
 
 /** What a cell of the file holds, whether a formula put it there or not; nothing for an empty cell. */
-export function fileValue(
+function fileValue(
   source: string,
   cell: XmlElement,
   strings: readonly string[],

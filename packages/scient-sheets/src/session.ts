@@ -1532,7 +1532,7 @@ export function sameContent(a: CellValue, b: CellValue): boolean {
   return contentKey(a) === contentKey(b);
 }
 
-export function contentKey(value: CellValue): string {
+function contentKey(value: CellValue): string {
   if (value.kind === "formula") return `=${value.formula}`;
   return "value" in value ? `${value.kind} ${value.value}` : "";
 }
