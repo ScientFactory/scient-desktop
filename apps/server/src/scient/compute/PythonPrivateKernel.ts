@@ -13,6 +13,8 @@ import {
 } from "@scientfactory/provider-runtime";
 import * as Effect from "effect/Effect";
 
+import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
+import { isInstallerNetworkFailure } from "../../telemetry/PackageInstallAnalytics.ts";
 import { privateKernelDirectory } from "./KernelSpecs.ts";
 import {
   managedPythonProvisioningEnvironment,
@@ -154,13 +156,18 @@ export function makePythonPrivateKernels(input: {
         await pending;
         return directory;
       },
-      catch: (cause) =>
-        kernelError(
-          `Scient could not add a kernel for this Python: ${
-            cause instanceof Error ? cause.message : String(cause)
-          }`,
-          cause,
-        ),
+      catch: (cause) => {
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        // Adding the kernel is Scient's own step, whoever's Python it is for.
+        return markComputeFailure(
+          kernelError(`Scient could not add a kernel for this Python: ${detail}`, cause),
+          {
+            attribution: isInstallerNetworkFailure(detail)
+              ? { failureOwner: "external", failureCategory: "network" }
+              : { failureOwner: "scient", failureCategory: "installer-unavailable" },
+          },
+        );
+      },
     });
   };
 

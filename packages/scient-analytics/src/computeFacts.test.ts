@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   analyticsPackageName,
+  analyticsRequirementName,
   analyticsRuntimeOrigin,
   analyticsRuntimeVersion,
   missingPythonModule,
@@ -43,6 +44,13 @@ describe("compute facts", () => {
     expect(analyticsPackageName("mpl_toolkits.mplot3d")).toBeUndefined();
     expect(analyticsPackageName("mylab_patient_utils")).toBeUndefined();
     expect(analyticsPackageName("git+https://example.invalid/private.git")).toBeUndefined();
+    // An import name is another package on the index, so an install request is not mapped.
+    expect(analyticsPackageName("docx")).toBe("python-docx");
+    expect(analyticsRequirementName("docx")).toBeUndefined();
+    expect(analyticsRequirementName("python-docx")).toBe("python-docx");
+    // Names every object inherits are not on any list.
+    expect(analyticsPackageName("constructor")).toBeUndefined();
+    expect(analyticsRuntimeOrigin("constructor")).toBe("other");
     expect(missingPythonModule("No module named 'sklearn'")).toBe("sklearn");
     expect(missingPythonModule("No module named 'torch.nn'")).toBe("torch.nn");
     expect(analyticsPackageName(missingPythonModule("No module named 'torch.nn'"))).toBe("torch");
@@ -74,6 +82,25 @@ describe("compute facts", () => {
     expect(event?.properties).not.toHaveProperty("runtimeOrigin");
     expect(event?.properties).not.toHaveProperty("sessionKind");
     expect(JSON.stringify(event)).not.toMatch(/patient|PRIVATE/u);
+  });
+
+  it("buckets idle time and names only known languages and steps", () => {
+    const properties = (input: Readonly<Record<string, unknown>>) =>
+      normalizeInheritedEvent("compute.session.ended", { endReason: "reclaimed", ...input }, context)
+        ?.properties;
+    expect(
+      [599_999, 600_000, 3_600_000, 21_600_000, 86_400_000].map(
+        (idleMs) => properties({ idleMs })?.idleBucket,
+      ),
+    ).toEqual(["under-10m", "10m-1h", "1h-6h", "6h-24h", "over-24h"]);
+    expect(properties({ idleMs: "PRIVATE", language: "patient-study-kernel" })).toMatchObject({
+      endReason: "reclaimed",
+      language: "other",
+    });
+    expect(properties({ idleMs: 1 })).not.toHaveProperty("idleMs");
+    expect(properties({ failureStep: "handshake" })).toHaveProperty("failureStep", "handshake");
+    expect(properties({ failureStep: "/private" })).not.toHaveProperty("failureStep");
+    expect(properties({ endReason: "idle-timeout" })).toHaveProperty("endReason", "unknown");
   });
 
   it("closes every field of a session end", () => {

@@ -5,16 +5,17 @@ import * as Schema from "effect/Schema";
 
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { makeComputeSessionAnalytics } from "./ComputeSessionAnalytics.ts";
-import { computeToolFailureClass } from "./ComputeToolFailures.ts";
+import { computeStartFailure, computeToolFailure, markComputeFailure } from "./ComputeFailures.ts";
 import {
-  computeSessionStartAttribution,
+  markSetupScriptFailed,
   notebookRunAttribution,
   packageInstallAttribution,
   workspacePreparationAttribution,
 } from "./FailureAttribution.ts";
 import {
   failedNotebookRun,
-  markNotebookRunError,
+  markNotebookRunFailure,
+  failedNotebookRunFrom,
   observeNotebookRun,
 } from "./NotebookRunAnalytics.ts";
 import { makeOperationAnalytics, type OperationObservation } from "./OperationAnalytics.ts";
@@ -137,10 +138,16 @@ describe("compute session analytics", () => {
           ...session,
           status: "failed",
           observedAt: 1_500,
-          startFailure: "runtime-missing",
+          startFailure: {
+            failureOwner: "environment",
+            failureCategory: "runtime-missing",
+            failureStep: "discovery",
+          },
         });
         yield* analytics.refused({
-          reason: "capacity-reached",
+          key: "project|agent",
+          failure: { failureOwner: "scient", failureCategory: "capacity-reached" },
+          waiting: false,
           language: "python",
           kind: "agent",
           actor: "agent",
@@ -193,7 +200,7 @@ describe("compute session analytics", () => {
             observedAt: 60_000,
             runtime,
             endReason: "server-restart" as const,
-            recovered: true,
+            recoveredFrom: "ready" as const,
           };
           yield* analytics.observe(recovered);
           yield* analytics.observe(recovered);
@@ -210,22 +217,77 @@ describe("compute session analytics", () => {
   );
 });
 
+describe("sessions beyond the map's bound", () => {
+  it.effect("keeps an open session's end when many finished ones came after it", () => {
+    const f = recorder();
+    return f.provide(
+      Effect.gen(function* () {
+        const analytics = yield* makeComputeSessionAnalytics;
+        const open = {
+          key: "open",
+          language: "python",
+          kind: "console" as const,
+          actor: "user" as const,
+          lifetime: "session" as const,
+          createdAt: 0,
+          observedAt: 1,
+        };
+        for (const status of ["starting", "ready"] as const)
+          yield* analytics.observe({ ...open, status });
+        for (let index = 0; index < 1_100; index += 1)
+          for (const status of ["starting", "ready", "stopped"] as const)
+            yield* analytics.observe({ ...open, key: `run-${String(index)}`, status });
+        f.events.length = 0;
+        yield* analytics.observe({ ...open, status: "stopped" });
+        expect(f.events.map((event) => event.name)).toEqual(["compute.session.ended"]);
+      }),
+    );
+  });
+});
+
 describe("compute failure attribution", () => {
   it.each([
-    ["runtime-missing", false, "environment", "runtime-missing"],
-    ["runtime-unusable", true, "scient", "runtime-unusable"],
-    ["runtime-unusable", false, "environment", "runtime-unusable"],
-    ["capability-missing", false, "environment", "missing-capability"],
-    ["capacity-reached", false, "scient", "capacity-reached"],
-    ["workspace-changed", false, "input", "workspace-changed"],
-    ["operation-failed", false, "unknown", "unknown"],
+    ["runtime-missing", undefined, "environment", "runtime-missing"],
+    ["runtime-unusable", { step: "verification", managed: true }, "scient", "runtime-unusable"],
+    [
+      "runtime-unusable",
+      { step: "verification", managed: false },
+      "environment",
+      "runtime-unusable",
+    ],
+    ["runtime-unusable", { step: "launch", managed: false }, "unknown", "runtime-unusable"],
+    ["capability-missing", { step: "handshake", managed: false }, "environment", "missing-capability"],
+    ["transport-failed", { step: "connection", managed: true }, "scient", "runtime-start"],
+    ["transport-failed", { step: "connection", managed: false }, "unknown", "runtime-start"],
+    ["capacity-reached", undefined, "scient", "capacity-reached"],
+    ["workspace-changed", undefined, "input", "workspace-changed"],
+    ["operation-failed", undefined, "unknown", "unknown"],
   ] as const)(
-    "a session start that failed for %s (managed %s)",
-    (reason, managed, owner, category) => {
-      expect(computeSessionStartAttribution(reason, managed)).toEqual({
-        failureOwner: owner,
-        failureCategory: category,
-      });
+    "a session start that failed for %s (%o) is the same everywhere",
+    (reason, mark, owner, category) => {
+      const failed = markComputeFailure(
+        { _tag: "ComputeOperationError", operation: "start", reason },
+        mark ?? {},
+      );
+      const attribution = { failureOwner: owner, failureCategory: category };
+      expect(computeStartFailure(failed)).toMatchObject(attribution);
+      // The gateway wraps the error an agent's tool and a notebook run see.
+      const wrapped = { _tag: "ComputeGatewayError", operation: "start", reason, cause: failed };
+      expect(computeToolFailure(wrapped)?.failureOwner).toBe(owner);
+      const outcome = failedNotebookRunFrom({ message: "private", ...wrapped });
+      expect(outcome).toEqual({ _tag: "failed", message: "private" });
+      return Effect.runPromise(
+        Effect.gen(function* () {
+          const observed: OperationObservation[] = [];
+          yield* observeNotebookRun(
+            (input) => Effect.sync(() => void observed.push(input)),
+            { trigger: "agent", mode: "sweep", parameterised: true },
+            Effect.succeed(outcome),
+            () => 1,
+          );
+          expect(observed[1]?.attribution).toEqual(attribution);
+        }),
+      );
     },
   );
 
@@ -235,12 +297,34 @@ describe("compute failure attribution", () => {
       failureCategory: "network",
     });
     expect(packageInstallAttribution("package-conflict").failureOwner).toBe("environment");
+    expect(packageInstallAttribution("destination-refused").failureOwner).toBe("input");
+    expect(packageInstallAttribution("runtime-changed", false).failureOwner).toBe("environment");
+    expect(packageInstallAttribution("runtime-changed", true).failureOwner).toBe("scient");
     expect(packageInstallAttribution(undefined)).toEqual({
       failureOwner: "unknown",
       failureCategory: "unknown",
     });
     expect(notebookRunAttribution("output-copy-failed").failureOwner).toBe("scient");
     expect(notebookRunAttribution("parameters-too-large").failureOwner).toBe("input");
+  });
+
+  it("owns a link Windows refused every way, and its fallbacks, as the environment", () => {
+    expect(
+      workspacePreparationAttribution({
+        _tag: "ThreadLaunchError",
+        operation: "provision-worktree",
+        cause: {
+          _tag: "TaskFolderError",
+          cause: { _tag: "ProjectFolderLinkError", entry: "private", detail: "private" },
+        },
+      }),
+    ).toEqual({
+      failureOwner: "environment",
+      failureCategory: "permission",
+      failureStep: "provision-worktree",
+      platformMethod: "symlink",
+      platformReason: "PermissionDenied",
+    });
   });
 
   it("reads a worktree's refused symlink from its typed cause, never its message", () => {
@@ -256,7 +340,7 @@ describe("compute failure attribution", () => {
       cause: { _tag: "TaskFolderError", operation: "create", cause: platform },
     };
     expect(workspacePreparationAttribution(error)).toEqual({
-      failureOwner: "scient",
+      failureOwner: "environment",
       failureCategory: "permission",
       failureStep: "provision-worktree",
       platformMethod: "symlink",
@@ -273,9 +357,10 @@ describe("compute failure attribution", () => {
       failureCategory: "git-failed",
       failureStep: "provision-worktree",
     });
-    expect(
-      workspacePreparationAttribution({ _tag: "ThreadLaunchError", operation: "run-setup-script" }),
-    ).toEqual({
+    const setup = { _tag: "ThreadLaunchError", operation: "run-setup-script" };
+    // Scient could not run it; whose doing that was is not known.
+    expect(workspacePreparationAttribution(setup).failureOwner).toBe("unknown");
+    expect(workspacePreparationAttribution(markSetupScriptFailed(setup))).toEqual({
       failureOwner: "code",
       failureCategory: "setup-script",
       failureStep: "run-setup-script",
@@ -303,15 +388,27 @@ describe("compute failure attribution", () => {
 describe("compute tool failures", () => {
   it("keeps a compute error's typed reason as an owned failure class", () => {
     expect(
-      computeToolFailureClass({ _tag: "ComputeOperationError", reason: "capacity-reached" }),
-    ).toBe("compute_capacity_reached");
+      computeToolFailure({ _tag: "ComputeOperationError", reason: "capacity-reached" }),
+    ).toEqual({ failureClass: "compute_capacity_reached", failureOwner: "scient" });
     expect(
-      computeToolFailureClass({ _tag: "ComputeGatewayError", reason: "runtime-not-found" }),
-    ).toBe("compute_runtime_not_found");
-    expect(computeToolFailureClass({ _tag: "Other", reason: "capacity-reached" })).toBeUndefined();
-    expect(computeToolFailureClass({ _tag: "ComputeOperationError", reason: "private text" })).toBe(
-      undefined,
-    );
+      computeToolFailure({ _tag: "ComputeGatewayError", reason: "runtime-not-found" }),
+    ).toEqual({ failureClass: "compute_runtime_not_found", failureOwner: "environment" });
+    expect(computeToolFailure({ _tag: "Other", reason: "capacity-reached" })).toBeUndefined();
+    expect(
+      computeToolFailure({ _tag: "ComputeOperationError", reason: "private text" }),
+    ).toBeUndefined();
+  });
+
+  it("owns a failed package add as its own event does", () => {
+    const cause = markPackageInstallFailure(new Error("private"), "network", "download");
+    expect(
+      computeToolFailure({
+        _tag: "ComputeOperationError",
+        operation: "manage",
+        reason: "operation-failed",
+        cause,
+      }),
+    ).toEqual({ failureClass: "compute_operation_failed", failureOwner: "external" });
   });
 
   it.effect("reports a compute tool failure with its class and owner", () =>
@@ -320,6 +417,7 @@ describe("compute tool failures", () => {
       const error = withFailureClass(
         { _tag: "ScientComputeToolError", code: "compute-failed", message: "private" },
         "compute_capacity_reached",
+        "scient",
       );
       yield* noteToolFailure(error).pipe(Effect.provideService(ToolFailureNote, facts));
       expect(
@@ -361,7 +459,7 @@ describe("notebook run analytics", () => {
       yield* observeNotebookRun(
         observe,
         dimensions,
-        Effect.fail(markNotebookRunError(new NotebookSetupError(), "setup-failed")),
+        Effect.fail(markNotebookRunFailure(new NotebookSetupError(), "setup-failed")),
         () => undefined,
       ).pipe(Effect.ignore);
       yield* observeNotebookRun(
@@ -380,6 +478,18 @@ describe("notebook run analytics", () => {
         Effect.succeed(failedNotebookRun("stopped", "The notebook run was stopped.")),
         () => undefined,
       );
+      // Its cells finished, but what they made was not saved.
+      yield* observeNotebookRun(
+        observe,
+        dimensions,
+        Effect.succeed(
+          markNotebookRunFailure(
+            { _tag: "completed" as const, notebookSaved: true, message: "private" },
+            "publication-failed",
+          ),
+        ),
+        () => undefined,
+      );
       expect(observed.map((entry) => entry.status)).toEqual([
         "active",
         "completed",
@@ -391,7 +501,13 @@ describe("notebook run analytics", () => {
         "failed",
         "active",
         "cancelled",
+        "active",
+        "failed",
       ]);
+      expect(observed[11]?.attribution).toEqual({
+        failureOwner: "scient",
+        failureCategory: "publication-failed",
+      });
       expect(observed[3]).toMatchObject({
         operationKind: "notebook-run",
         trigger: "agent",
@@ -439,7 +555,7 @@ describe("worktree provisioning analytics", () => {
         expect(f.events[1]?.properties).toMatchObject({
           operationKind: "worktree-provision",
           trigger: "agent",
-          failureOwner: "scient",
+          failureOwner: "environment",
           failureCategory: "permission",
           failureStep: "provision-worktree",
           platformMethod: "symlink",
