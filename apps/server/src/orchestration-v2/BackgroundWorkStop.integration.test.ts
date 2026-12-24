@@ -43,6 +43,7 @@ const stopEarlierBackgroundWork = ({
   wakeAfterStop = false,
   failedStart = false,
   stopWithQueue,
+  pendingReceipt = false,
   olderStart = false,
   backgroundWorkAfterStop,
   stalledRun,
@@ -56,6 +57,7 @@ const stopEarlierBackgroundWork = ({
   readonly failedStart?: boolean;
   readonly backgroundWorkAfterStop?: "running" | "unknown";
   readonly stopWithQueue?: "thread.stop" | "run.interrupt";
+  readonly pendingReceipt?: boolean;
   readonly olderStart?: boolean;
   readonly workflowMember?: boolean;
   readonly stalledRun?:
@@ -1834,6 +1836,27 @@ const stopEarlierBackgroundWork = ({
         runningItem: { id: reviewerId, kind: "subagent" },
       });
       const latestRun = settledRun({ ordinal: 4, providerThreadId: otherProviderThreadId });
+      // SCIENT-FORK:START — the new provider has accepted the run but has no turn receipt yet.
+      const receipt = latestRun.events.find((event) => event.type === "provider-turn.updated");
+      const runningState = { status: "running", completedAt: null } as const;
+      if (pendingReceipt) {
+        const unconfirmed = { ...runningState, providerTurnId: null };
+        latestRun.events = latestRun.events.flatMap((event): Array<OrchestrationV2DomainEvent> => {
+          switch (event.type) {
+            case "provider-turn.updated":
+              return [];
+            case "run.created":
+              return [{ ...event, payload: { ...event.payload, ...runningState } }];
+            case "node.updated":
+              return [{ ...event, payload: { ...event.payload, ...unconfirmed } }];
+            case "run-attempt.created":
+              return [{ ...event, payload: { ...event.payload, ...unconfirmed } }];
+            default:
+              return [event];
+          }
+        });
+      }
+      // SCIENT-FORK:END
       yield* sink.write({
         events: [
           ...watcherRun.events,
@@ -2010,6 +2033,27 @@ const stopEarlierBackgroundWork = ({
       );
       yield* worker.drain();
 
+      // SCIENT-FORK:START — waiting for the new provider must not block earlier background work.
+      if (pendingReceipt) {
+        const reached = () =>
+          interrupts.map((interrupt) => [interrupt.providerThread.id, interrupt.providerTurnId]);
+        const background =
+          stopWithQueue === undefined ? [] : [[codexProviderThread.id, reviewerRun.providerTurnId]];
+        assert.deepEqual(reached(), background);
+        yield* Queue.clear(interruptCalls);
+        assert.ok(receipt);
+        yield* sink.write({
+          events: [{ ...receipt, payload: { ...receipt.payload, ...runningState } }],
+        });
+        yield* TestClock.adjust("1 second");
+        yield* drainUnconfirmedStop;
+        assert.deepEqual(reached(), [
+          ...background,
+          [otherProviderThreadId, latestRun.providerTurnId],
+        ]);
+        if (stopWithQueue === undefined) return;
+      }
+      // SCIENT-FORK:END
       assert.sameDeepMembers(
         interrupts.map((interrupt) => [interrupt.providerThread.id, interrupt.providerTurnId]),
         [
@@ -2111,6 +2155,18 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
   "%s stops background work when a later message is queued",
   (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType }),
 );
+
+// SCIENT-FORK:START — use the two-provider fixture to interrupt a start before its receipt.
+it.effect.each(["thread.stop", "run.interrupt"] as const)(
+  "%s stops earlier background work before the new provider's first receipt",
+  (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType, pendingReceipt: true }),
+);
+
+it.effect(
+  "plain run.interrupt targets only the new provider while awaiting its first receipt",
+  () => stopEarlierBackgroundWork({ pendingReceipt: true }),
+);
+// SCIENT-FORK:END
 
 it.effect.each(["returned-interrupt"] as const)(
   "Stop recovers a stalled run after %s without changing a newer attempt",
