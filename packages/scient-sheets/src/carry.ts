@@ -7,13 +7,17 @@ import {
   type CellState,
   type Look,
   type PutCell,
+  type Refusal,
   sameContent,
   type SheetCommand,
   type SheetContents,
   type SheetSession,
 } from "./session.ts";
 
-export type Carried =
+export type Carried = {
+  /** Typed when the workbook was left, and never taken by it. These are not edits, so they hold nothing up. */
+  readonly refused: readonly Refusal[];
+} & (
   | {
       readonly ok: true;
       /** What was carried out in the changed file. */
@@ -22,7 +26,8 @@ export type Carried =
       readonly clashes: readonly string[];
     }
   /** Nothing was written: these cells have no sure place in the changed file, or it does not take them. */
-  | { readonly ok: false; readonly cells: readonly string[] };
+  | { readonly ok: false; readonly cells: readonly string[] }
+);
 
 interface Edit {
   readonly at: CellPoint;
@@ -52,13 +57,11 @@ export function carry(
   },
 ): Carried {
   const { before, after, now } = books;
-  const [first] = [
-    ...replay(before, commands.slice(0, saved)).refused,
-    ...replay(after, commands).refused,
-  ];
-  if (first) return { ok: false, cells: [first.cell] };
+  replay(before, commands.slice(0, saved));
+  const { refused } = replay(after, commands);
   // The same day is another number in a workbook that counts its days from 1904.
-  if (before.date1904 !== now.date1904) return { ok: false, cells: [before.sheets[0]?.name ?? ""] };
+  if (before.date1904 !== now.date1904)
+    return { ok: false, refused, cells: [before.sheets[0]?.name ?? ""] };
 
   const compare = new Comparison(before, now);
   const marks = columnsMarked(commands, saved);
@@ -101,7 +104,7 @@ export function carry(
       planned.push({ from, command: { kind: "markText", sheet: to, col } });
     if (cells.length > 0) planned.push({ from, command: { kind: "put", sheet: to, cells } });
   }
-  if (lost.length > 0) return { ok: false, cells: [...new Set(lost)] };
+  if (lost.length > 0) return { ok: false, refused, cells: [...new Set(lost)] };
 
   const ran: SheetCommand[] = [];
   for (const { from, command } of planned) {
@@ -109,11 +112,11 @@ export function carry(
     if (!result.ok) {
       for (const _ of ran) now.run({ kind: "undo" });
       const title = before.sheets[from]?.name ?? "";
-      return { ok: false, cells: result.refused.map((one) => `${title}!${one.cell}`) };
+      return { ok: false, refused, cells: result.refused.map((one) => `${title}!${one.cell}`) };
     }
     if (result.box) ran.push(command);
   }
-  return { ok: true, commands: ran, clashes };
+  return { ok: true, refused, commands: ran, clashes };
 }
 
 /** The columns marked as text since the save, by sheet. */

@@ -603,6 +603,32 @@ describe("keeping edits when the file changed", () => {
     await unplaced(["Data"], [["A2", "<v>46085</v>"]]);
   });
 
+  it("is not held up by an entry the workbook never took", async () => {
+    const limited = (first: number) =>
+      makeWorkbook({
+        Data: sheetOf(
+          [
+            [textCell("A1", "ID"), textCell("B1", "n")],
+            [textCell("A2", "S1"), numberCell("B2", first)],
+          ],
+          `<dataValidations count="1"><dataValidation type="whole" allowBlank="1" showErrorMessage="1" sqref="B2:B100"><formula1>0</formula1><formula2>120</formula2></dataValidation></dataValidations>`,
+        ),
+      });
+    disk = new Uint8Array(limited(5));
+    const document = await open();
+    await run(document, enter("B3", "60"));
+    // Still being typed when the file is left, so nobody was told that it is too much.
+    const closing = document.close();
+    void document.enterLeft({ kind: "enter", sheet: 0, at: at("B4"), text: "500" });
+    await closing;
+    disk = new Uint8Array(limited(6));
+    const state = await keep();
+    expect(state.message).toMatchObject({ kind: "refused", cell: "B4" });
+    expect(cell("B3")).toContain("<v>60</v>");
+    expect(cell("B2")).toContain("<v>6</v>");
+    expect(cell("B4")).toBe("");
+  });
+
   it("refuses as a whole what the file no longer allows", async () => {
     const limited = (most: number) =>
       makeWorkbook({

@@ -4,6 +4,7 @@ import {
   boxCells,
   type CellBox,
   type CellPoint,
+  type Refusal,
   type SaveProblem,
   type SheetCommand,
   type SheetNote,
@@ -42,9 +43,17 @@ export type SheetMessage =
   /** No answer came, so the file may or may not hold the edits. Saving again settles it. */
   | { readonly kind: "unconfirmed"; readonly text: string }
   /** Cells changed both here and in the file. What was entered here is what is shown. */
-  | { readonly kind: "clashes"; readonly cells: readonly string[] }
+  | {
+      readonly kind: "clashes";
+      readonly cells: readonly string[];
+      readonly refused?: Refusal | undefined;
+    }
   /** These edits have no sure place in the changed file, so none was brought there. */
-  | { readonly kind: "unplaced"; readonly cells: readonly string[] }
+  | {
+      readonly kind: "unplaced";
+      readonly cells: readonly string[];
+      readonly refused?: Refusal | undefined;
+    }
   | {
       readonly kind: "refused";
       readonly cell: string;
@@ -211,8 +220,10 @@ export class SheetDocument {
     if (this.undecided && this.resolve === "keep") {
       const kept = this.undecided;
       const { carried, layout, ...can } = await engine.call("carry", kept, { signal });
+      const [refused] = carried.refused;
       if (!carried.ok) {
-        this.update({ mode: "editing", message: { kind: "unplaced", cells: carried.cells } });
+        const { cells } = carried;
+        this.update({ mode: "editing", message: { kind: "unplaced", cells, refused } });
         return value;
       }
       this.undecided = undefined;
@@ -225,7 +236,12 @@ export class SheetDocument {
         mode: "editing",
         changed: false,
         dirty: this.unsaved,
-        message: clashes.length > 0 ? { kind: "clashes", cells: clashes } : this.state.message,
+        message:
+          clashes.length > 0
+            ? { kind: "clashes", cells: clashes, refused }
+            : refused
+              ? { kind: "refused", ...refused, more: carried.refused.length - 1 }
+              : this.state.message,
       });
       return { ...value, layout: { ...layout, info: value.layout.info } };
     }

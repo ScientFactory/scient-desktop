@@ -101,6 +101,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
               ? sheetMessage(unplaced, m).label
               : gt`The file changed. Your edits are not in it.`
           }
+          detail={unplaced && sheetMessage(unplaced, m).detail}
         >
           {unplaced ? (
             <Button size="compact-sm" variant="outline" onClick={() => void download()}>

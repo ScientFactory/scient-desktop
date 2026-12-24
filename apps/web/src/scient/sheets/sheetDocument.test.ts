@@ -69,7 +69,11 @@ async function open(resolve: Resolve = "ask") {
       const list = method === "carry" ? input.commands.slice(input.saved) : input.commands;
       for (const command of list) enter(command.text);
       if (method === "carry")
-        return { carried: { ok: true, commands: list, clashes: [] }, layout: {}, ...can };
+        return {
+          carried: { ok: true, refused: [], commands: list, clashes: [] },
+          layout: {},
+          ...can,
+        };
       return { ran: list, refused: [], layout: {}, ...can };
     },
   } as unknown as Engine;

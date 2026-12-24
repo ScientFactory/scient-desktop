@@ -1,3 +1,4 @@
+import type { Refusal } from "@scientfactory/scient-sheets";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -35,6 +36,7 @@ export function sheetMessage(
     case "clashes": {
       const { cells, more } = few(message.cells);
       return {
+        ...notEntered(message.refused, m),
         label:
           more > 0
             ? m(msg`Also changed in the file: ${{ cells }} and ${{ more }} more`)
@@ -44,6 +46,7 @@ export function sheetMessage(
     case "unplaced": {
       const { cells, more } = few(message.cells);
       return {
+        ...notEntered(message.refused, m),
         label:
           more > 0
             ? m(msg`Your edits no longer fit the file: ${{ cells }} and ${{ more }} more`)
@@ -64,3 +67,8 @@ const few = (cells: readonly string[]) => ({
   cells: cells.slice(0, 5).join(", "),
   more: cells.length - 5,
 });
+
+const notEntered = (refused: Refusal | undefined, m: MessageResolver) =>
+  refused
+    ? { detail: `${m(msg`Not entered: ${{ cell: refused.cell }}`)} (${refused.reason})` }
+    : undefined;
