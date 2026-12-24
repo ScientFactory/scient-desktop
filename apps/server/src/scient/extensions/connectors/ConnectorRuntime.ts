@@ -126,11 +126,7 @@ import {
   startExchangeDeadline,
   systemExchangeTimers,
 } from "./ConnectorExchangeDeadline.ts";
-import {
-  MODERN_ERROR_CODES,
-  MODERN_PROTOCOL_VERSION,
-  WRONG_ERA_STATUSES,
-} from "./ConnectorModern.ts";
+import { discoverVerdict, MODERN_PROTOCOL_VERSION, WRONG_ERA_STATUSES } from "./ConnectorModern.ts";
 import { type ConnectorProbeResult, makeDualEraFetch, probeConnector } from "./ConnectorProbe.ts";
 import { bundleFetch } from "./LocalBundleDownload.ts";
 import {
@@ -439,6 +435,7 @@ const eligibleOf = (record: ConnectorRecord): EligibleConnector => ({
   displayName: record.displayName,
   ...(record.accountLabel === undefined ? {} : { accountLabel: record.accountLabel }),
   authRevision: record.authRevision,
+  ...(record.modern === true ? { modern: true } : {}),
 });
 
 const secretFingerprint = (secrets: ReadonlyArray<string | undefined>): string =>
@@ -759,24 +756,24 @@ const refusal = (
 const credentialRefusal = (
   request: Pick<ConnectorForwardRequest, "method" | "body">,
   message: string,
-  record: Pick<ConnectorRecord, "modern">,
+  modern: boolean,
 ): ConnectorForwardResponse =>
   refusal(request, message, {
     status: 403,
     error: "connector_unavailable",
-    modern: record.modern,
+    modern,
     asToolResult: true,
   });
 
 export const connectorUnavailableResponse = (
   request: Pick<ConnectorForwardRequest, "method" | "body">,
   message: string,
-  record?: Pick<ConnectorRecord, "modern">,
+  modern = false,
 ): ConnectorForwardResponse =>
   refusal(request, message, {
     status: 403,
     error: "connector_unavailable",
-    modern: record?.modern,
+    modern,
   });
 
 const sessionNotFound: ConnectorForwardResponse = {
@@ -907,12 +904,10 @@ const rpcErrorIn = (response: Response, signal: AbortSignal, credentials: Creden
     const message = fieldOf(error, "message");
     if (typeof code !== "number" || !Number.isInteger(code) || typeof message !== "string")
       return undefined;
-    const data = redactJsonValue(fieldOf(error, "data"), credentials);
-    return {
-      code,
-      message: redactText(message, credentials),
-      ...(data === undefined ? {} : { data }),
-    };
+    // A number that is a credential can't be hidden in place, so it refuses the whole error.
+    return redactJsonValue({ code, message, data: fieldOf(error, "data") }, credentials) as
+      | { readonly code: number; readonly message: string; readonly data?: unknown }
+      | undefined;
   });
 
 /**
@@ -1058,7 +1053,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               current.auth !== record.auth &&
               current.authRevision !== record.authRevision) ||
             // Other headers can name another tenant.
-            current.headers?.ref !== record.headers?.ref
+            current.headers?.ref !== record.headers?.ref ||
+            // What it answered belongs to its old address.
+            current.url !== record.url
           )
             access.abort();
         };
@@ -3828,7 +3825,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             Effect.map((session) => session !== undefined && !sessionServes(session, url)),
             Effect.orElseSucceed(() => true),
           ));
-        yield* updateRecord(connectorId, (latest, updatedAt) => ({
+        // Which MCP version it speaks was learned at the old address.
+        yield* updateRecord(connectorId, ({ modern: _previous, ...latest }, updatedAt) => ({
           ...latest,
           url,
           authRevision: latest.authRevision + 1,
@@ -4041,7 +4039,6 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       record.local === undefined
         ? credentialSet(applied)
         : localConnectors.credentialsFor(record.connectorId);
-    let sawModern = false;
     const listing = Effect.tryPromise({
       try: async (signal) => {
         // Cut off (a code read's time limit), the request in flight stops too.
@@ -4051,7 +4048,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               ...init,
               signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
             }),
-          { modern: record.modern === true, onModern: () => (sawModern = true) },
+          {
+            modern: speaksModern(record),
+            onVerdict: (verdict) => void seeEra(record, verdict),
+          },
         );
         const transport = new StreamableHTTPClientTransport(new URL(record.url), {
           fetch: spoken.fetch,
@@ -4060,8 +4060,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         try {
           // exactOptionalPropertyTypes rejects the SDK's own transport class against its interface.
           await client.connect(transport as unknown as Transport);
-          const tools = await client.listTools();
-          spoken.listed(tools.tools);
+          const listed = await client.listTools();
+          const tools = { tools: spoken.usable(listed.tools) };
           return {
             serverName: client.getServerVersion()?.name,
             serverVersion: client.getServerVersion()?.version,
@@ -4100,7 +4100,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         )
       : listing;
     if (callAccess?.aborted) return result("error", CALL_ACCESS_CHANGED);
-    if (sawModern && record.modern !== true) yield* setModern(record, true);
+    yield* saveEra(record);
     if (Exit.isFailure(listed)) {
       const error = Option.getOrUndefined(Exit.findErrorOption(listed))?.cause;
       if (isConnectorUnavailableError(error)) {
@@ -4305,17 +4305,32 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         } satisfies ConnectorForwardResponse);
   });
 
-  /** Services whose `server/discover` answer passed through; saved with their next request. */
-  const modernServices = new Set<string>();
-  const setModern = (record: Pick<ConnectorRecord, "connectorId">, modern: boolean) =>
+  /** What a service's own answers said about MCP 2026-07-28, saved with its next request. */
+  const eraSeen = new Map<string, { readonly url: string; readonly modern: boolean }>();
+  const seeEra = (record: Pick<ConnectorRecord, "connectorId" | "url">, modern: boolean) =>
+    eraSeen.set(record.connectorId, { url: record.url, modern });
+  const speaksModern = (record: Pick<ConnectorRecord, "connectorId" | "url" | "modern">) => {
+    const seen = eraSeen.get(record.connectorId);
+    return seen?.url === record.url ? seen.modern : record.modern === true;
+  };
+  const saveEra = (record: ConnectorRecord) =>
     Effect.suspend(() => {
-      if (!modern) modernServices.delete(record.connectorId);
+      const modern = speaksModern(record);
+      if ((record.modern === true) === modern) return Effect.void;
       return updateRecord(record.connectorId, (current, updatedAt) => {
-        if ((current.modern === true) === modern) return current;
+        if (current.url !== record.url || (current.modern === true) === modern) return current;
         const { modern: _previous, ...rest } = current;
         return { ...rest, ...(modern ? { modern } : {}), updatedAt };
-      });
-    }).pipe(Effect.ignore);
+      }).pipe(Effect.ignore);
+    });
+
+  const unavailable: ConnectorRuntimeShape["unavailable"] = (request, message) =>
+    store.read.pipe(
+      Effect.map(({ connectors }) => {
+        const record = connectors.find((entry) => entry.connectorId === request.connectorId);
+        return connectorUnavailableResponse(request, message, record && speaksModern(record));
+      }),
+    );
 
   const forward: ConnectorRuntimeShape["forward"] = Effect.fn("ConnectorRuntime.forward")(
     function* (request) {
@@ -4394,22 +4409,25 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         // A sign-in the service refused stays the person's to fix: discovery keeps failing.
         const refused = usable ? standingRefusal(record) : undefined;
         if (refused !== undefined && record !== undefined)
-          return credentialRefusal(request, refused, record);
+          return credentialRefusal(request, refused, speaksModern(record));
         return connectorUnavailableResponse(
           request,
           record === undefined
             ? "This connected service was removed in Scient."
             : lostGrantMessage(record),
-          record,
+          record !== undefined && speaksModern(record),
         );
       }
       const providerSessionId = request.scope.thread?.providerSessionId;
       if (providerSessionId === undefined) {
-        return connectorUnavailableResponse(request, lostGrantMessage(record), record);
+        return connectorUnavailableResponse(
+          request,
+          lostGrantMessage(record),
+          speaksModern(record),
+        );
       }
 
-      if (record.modern !== true && modernServices.has(record.connectorId))
-        yield* setModern(record, true);
+      yield* saveEra(record);
 
       // The agent only ever holds proxy-owned session ids bound to its own session.
       const { "mcp-session-id": sentSessionId, ...forwarded } = request.headers;
@@ -4452,7 +4470,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         return refusal(
           request,
           `${record.displayName} has too many requests in progress. Retry shortly.`,
-          { status: 503, error: "connector_busy", modern: record.modern },
+          { status: 503, error: "connector_busy", modern: speaksModern(record) },
         );
       }
       // Hosted exchanges run on their own clocks; a local program keeps its own lifetime.
@@ -4481,7 +4499,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const accessMessage = rpc.method === "tools/call" ? CALL_ACCESS_CHANGED : ACCESS_CHANGED;
       if (access?.aborted) {
         yield* release;
-        return connectorUnavailableResponse(request, ACCESS_CHANGED, record);
+        return connectorUnavailableResponse(request, ACCESS_CHANGED, speaksModern(record));
       }
       const outcome: SendOutcome =
         record.local === undefined
@@ -4514,7 +4532,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         yield* release;
         yield* recordToolUse("allowed", "error");
         yield* recordToolCall("error", { failureClass: "access_changed" });
-        return connectorUnavailableResponse(request, accessMessage, record);
+        return connectorUnavailableResponse(request, accessMessage, speaksModern(record));
       }
       if (outcome.type !== "response") {
         yield* release;
@@ -4543,15 +4561,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         // session hears it fail; a connector that is gone or a failed transport meets the empty
         // server.
         return outcome.type === "rejected"
-          ? credentialRefusal(request, outcome.message, record)
-          : connectorUnavailableResponse(request, outcome.message, record);
+          ? credentialRefusal(request, outcome.message, speaksModern(record))
+          : connectorUnavailableResponse(request, outcome.message, speaksModern(record));
       }
       const response = outcome.response;
       yield* recordToolUse("allowed", response.ok ? "ok" : "error");
       if (access?.aborted) {
         yield* release;
         yield* recordToolCall("error", { failureClass: "access_changed" });
-        return connectorUnavailableResponse(request, accessMessage, record);
+        return connectorUnavailableResponse(request, accessMessage, speaksModern(record));
       }
       // A 200 that is not an MCP answer reaches the agent as an error (below), so it is one here.
       const answerType = response.headers.get("content-type")?.toLowerCase() ?? "";
@@ -4601,7 +4619,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         const wrongEra = !response.ok && WRONG_ERA_STATUSES.has(response.status);
         const message = response.ok
           ? `${record.displayName} did not answer like an MCP server.`
-          : wrongEra && rpc.method === "initialize" && record.modern === true
+          : wrongEra && rpc.method === "initialize" && speaksModern(record)
             ? `${record.displayName} needs an agent that speaks MCP ${MODERN_PROTOCOL_VERSION}.`
             : `${record.displayName} answered with HTTP ${response.status}.`;
         // Insufficient scope reports permissions and keeps the grant; any other 403 is the
@@ -4616,7 +4634,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ) {
             yield* markStatus(record, record.status, scopeMessage);
           }
-          return yield* settle(credentialRefusal(request, scopeMessage, record));
+          return yield* settle(credentialRefusal(request, scopeMessage, speaksModern(record)));
         }
         // From the status and the error an agent tells which MCP version the service speaks.
         if (modern && wrongEra && asked.idToken !== undefined) {
@@ -4625,8 +4643,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             exchange.signal,
             outcome.live?.() ?? credentialSet(outcome.secrets),
           );
-          if (rpc.method === "server/discover" && !MODERN_ERROR_CODES.has(error?.code))
-            yield* setModern(record, false);
+          if (rpc.method === "server/discover") {
+            const verdict = error === undefined ? false : discoverVerdict({ error });
+            if (verdict !== undefined) seeEra(record, verdict);
+          }
           return yield* settle({
             status: response.status,
             headers: { "content-type": "application/json" },
@@ -4643,7 +4663,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           refusal(request, message, {
             status: 502,
             error: "connector_error",
-            modern: record.modern,
+            modern: speaksModern(record),
           }),
         );
       }
@@ -4712,8 +4732,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         },
         finish: discoveryFinisher(asked, {
           displayName: record.displayName,
-          modernService: () => record.modern === true || modernServices.has(record.connectorId),
-          onModern: () => void modernServices.add(record.connectorId),
+          modernService: () => speaksModern(record),
+          onVerdict: (verdict) => void seeEra(record, verdict),
           host: record.local === undefined ? connectorHostOf(record.url) : undefined,
         }),
         onMessage: (document) => {
@@ -4982,6 +5002,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }),
     startSignIn,
     completeSignIn,
+    unavailable,
     signInEnded,
     update: Effect.fn("ConnectorRuntime.update")(function* (input) {
       if (input.projectChoice !== undefined) {

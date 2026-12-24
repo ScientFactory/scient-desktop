@@ -70,25 +70,80 @@ export const modernRequest = (
   };
 };
 
-/** The arguments a tool's schema asks for as `mcp-param-*` headers (`x-mcp-header`). */
+/**
+ * What a `server/discover` answer says about the service: whether it speaks the modern version, or
+ * undefined when it does not say (a passing failure, or a request to correct).
+ */
+export const discoverVerdict = (answer: unknown): boolean | undefined => {
+  if (!isObject(answer)) return undefined;
+  if ("result" in answer) return offersModern(answer.result);
+  const error = isObject(answer.error) ? answer.error : {};
+  if (error.code === -32022) {
+    const supported = isObject(error.data) ? error.data.supported : undefined;
+    return Array.isArray(supported) && supported.length > 0
+      ? supported.includes(MODERN_PROTOCOL_VERSION)
+      : undefined;
+  }
+  // Not found, not a request, bad parameters, and what older servers use for "no session".
+  return [-32601, -32600, -32602, -32000].includes(error.code as number) ? false : undefined;
+};
+
+const HEADER_TYPES: Readonly<Record<string, (value: unknown) => boolean>> = {
+  string: (value) => typeof value === "string",
+  boolean: (value) => typeof value === "boolean",
+  integer: Number.isSafeInteger,
+};
+
+/**
+ * Where a tool's schema asks for arguments as `mcp-param-*` headers (`x-mcp-header`), or undefined
+ * when it does so in a way the specification calls invalid: such a tool is not offered.
+ */
+const headerParams = (schema: unknown) => {
+  const found: Array<{ readonly path: ReadonlyArray<string>; readonly name: string }> = [];
+  /** `path` is undefined below anything but plain `properties`, where no annotation may be. */
+  const visit = (node: unknown, path: ReadonlyArray<string> | undefined): boolean => {
+    if (Array.isArray(node)) return node.every((each) => visit(each, undefined));
+    if (!isObject(node)) return true;
+    const name = node["x-mcp-header"];
+    if (name !== undefined) {
+      if (
+        path === undefined ||
+        path.length === 0 ||
+        typeof name !== "string" ||
+        !/^[\w!#$%&'*+.^`|~-]+$/u.test(name) ||
+        !Object.hasOwn(HEADER_TYPES, String(node.type)) ||
+        found.some((other) => other.name === name.toLowerCase())
+      )
+        return false;
+      found.push({ path, name: name.toLowerCase() });
+    }
+    return Object.entries(node).every(([key, value]) =>
+      key === "properties" && isObject(value)
+        ? Object.entries(value).every(([property, child]) =>
+            visit(child, path === undefined ? undefined : [...path, property]),
+          )
+        : ["default", "const", "enum", "examples", "x-mcp-header"].includes(key) ||
+          visit(value, undefined),
+    );
+  };
+  return visit(schema, []) ? found : undefined;
+};
+
+export const hasValidHeaderParams = (tool: Pick<Tool, "inputSchema">) =>
+  headerParams(tool.inputSchema) !== undefined;
+
+/** A call's arguments as the headers its tool's schema asks for. */
 export const modernParamHeaders = (
   tool: Pick<Tool, "inputSchema"> | undefined,
   args: unknown,
-): Record<string, string> => {
-  const headers: Record<string, string> = {};
-  const visit = (schema: unknown, value: unknown) => {
-    if (!isObject(schema) || value === undefined || value === null) return;
-    const name = schema["x-mcp-header"];
-    if (
-      typeof name === "string" &&
-      /^[\w!#$%&'*+.^`|~-]+$/u.test(name) &&
-      ["string", "number", "boolean"].includes(typeof value)
-    )
-      headers[`mcp-param-${name.toLowerCase()}`] = headerValue(String(value));
-    if (!isObject(schema.properties) || !isObject(value)) return;
-    for (const [key, property] of Object.entries(schema.properties))
-      if (Object.hasOwn(value, key)) visit(property, value[key]);
-  };
-  visit(tool?.inputSchema, args);
-  return headers;
-};
+): Record<string, string> =>
+  Object.fromEntries(
+    (headerParams(tool?.inputSchema) ?? []).flatMap(({ path, name }) => {
+      let value = args;
+      for (const key of path)
+        value = isObject(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+      return Object.values(HEADER_TYPES).some((fits) => fits(value))
+        ? [[`mcp-param-${name}`, headerValue(String(value))]]
+        : [];
+    }),
+  );

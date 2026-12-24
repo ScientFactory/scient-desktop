@@ -4,10 +4,10 @@
  * one server fails to initialize); a hosted connector's tools name their host.
  */
 import {
+  discoverVerdict,
   isModernParams,
   MODERN_ERROR_CODES,
   MODERN_PROTOCOL_VERSION,
-  offersModern,
   SERVER_INFO_META,
 } from "./ConnectorModern.ts";
 import { requestIdToken } from "./ConnectorRedaction.ts";
@@ -190,8 +190,8 @@ export const discoveryFinisher = (
     readonly host?: string | undefined;
     /** Whether the service is known to speak MCP 2026-07-28. */
     readonly modernService: () => boolean;
-    /** The service said it does. */
-    readonly onModern: () => void;
+    /** The service's own answer to `server/discover` said whether it does. */
+    readonly onVerdict: (modern: boolean) => void;
   },
 ): ((document: string) => string) | undefined => {
   if (request?.idToken === undefined) return undefined;
@@ -208,7 +208,8 @@ export const discoveryFinisher = (
     }
     if (typeof parsed !== "object" || parsed === null || !("id" in parsed)) return document;
     if (discover) {
-      if ("result" in parsed && offersModern(parsed.result)) options.onModern();
+      const verdict = discoverVerdict(parsed);
+      if (verdict !== undefined) options.onVerdict(verdict);
       return document;
     }
     if ("error" in parsed && !("result" in parsed)) {

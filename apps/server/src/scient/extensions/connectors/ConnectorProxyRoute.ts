@@ -20,7 +20,6 @@ import {
   MCP_PARAM_HEADER,
 } from "../ExtensionsServices.ts";
 import { CONNECTOR_MAX_REQUEST_BYTES } from "./ConnectorOutbound.ts";
-import { connectorUnavailableResponse } from "./ConnectorRuntime.ts";
 import { deriveAccountSessionScope } from "../../accounts/agent/scope.ts";
 import { UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
 
@@ -131,8 +130,8 @@ const handler = Effect.gen(function* () {
   if (!granted || thread === null) {
     // Same shape as a lost upstream grant: a JSON-RPC error for POST, never 401.
     return toServerResponse(
-      connectorUnavailableResponse(
-        { method, body },
+      yield* runtime.unavailable(
+        { connectorId, method, body },
         "This connected service is no longer available to this project. Ask the user to enable it in Scient Settings → Extensions, then retry.",
       ),
     );

@@ -10,6 +10,7 @@ import { LATEST_PROTOCOL_VERSION, type Tool } from "@modelcontextprotocol/sdk/ty
 
 import {
   type ClientMessage,
+  hasValidHeaderParams,
   modernParamHeaders,
   modernRequest,
   offersModern,
@@ -76,23 +77,24 @@ const parseObject = (data: string): object | undefined => {
 };
 
 /**
- * The response to `PROBE_REQUEST_ID`: a server request may reuse that id, so
+ * The response to request `id`: a server request may reuse that id, so
  * only a message without `method` that carries `result` or `error` answers it.
  */
-const isProbeResponse = (message: object): message is JsonRpcInitializeResponse =>
+const isResponseTo = (id: unknown, message: object): message is JsonRpcInitializeResponse =>
   "id" in message &&
-  message.id === PROBE_REQUEST_ID &&
+  message.id === id &&
   !("method" in message) &&
   ("result" in message || "error" in message);
 
 /**
- * The first SSE event whose data is the reply to `PROBE_REQUEST_ID`, parsed by
+ * The first SSE event whose data is the reply to request `id`, parsed by
  * the same parser (line endings, event size bound) as the proxy. Data that is
  * not JSON, an oversized event or the end of the stream yields `undefined`.
  */
 const readEventStreamReply = async (
   body: ReadableStream<Uint8Array>,
   signal: AbortSignal,
+  id: unknown,
 ): Promise<JsonRpcInitializeResponse | undefined> => {
   const reader = body.getReader();
   const parser = makeSseParser(MAX_SSE_EVENT_BYTES);
@@ -104,7 +106,7 @@ const readEventStreamReply = async (
       const message = parseObject(data);
       if (message === undefined) return false;
       // Server requests and notifications (even with our id) are skipped.
-      if (!isProbeResponse(message)) return true;
+      if (!isResponseTo(id, message)) return true;
       reply = message;
       return false;
     },
@@ -150,21 +152,31 @@ const untilAborted = <A>(signal: AbortSignal, work: Promise<A>): Promise<A> =>
 const readReply = async (
   response: Response,
   signal: AbortSignal,
+  id: unknown = PROBE_REQUEST_ID,
 ): Promise<JsonRpcInitializeResponse | undefined> => {
   const body = response.body;
   if (body === null) return undefined;
   if ((response.headers.get("content-type") ?? "").includes("text/event-stream"))
-    return await readEventStreamReply(body, signal);
+    return await readEventStreamReply(body, signal, id);
   const message = parseObject(
     await untilAborted(signal, response.text()).catch(async (error: unknown) => {
       await body.cancel().catch(() => undefined);
       throw error;
     }),
   );
-  return message !== undefined && isProbeResponse(message) ? message : undefined;
+  return message !== undefined && isResponseTo(id, message) ? message : undefined;
 };
 
-/** The answer of a server that speaks MCP 2026-07-28; undefined for any other. */
+const authRequired = async (response: Response) => {
+  await response.body?.cancel().catch(() => undefined);
+  const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
+  return { type: "auth-required", resourceMetadataUrl, scope } as const;
+};
+
+/**
+ * What a server that speaks MCP 2026-07-28 says of itself, or that it wants a sign-in first;
+ * undefined for any other.
+ */
 const discoverModern = async (
   fetch: ConnectorFetch,
   url: string | URL,
@@ -178,12 +190,13 @@ const discoverModern = async (
     headers: { ...headers, ...request.headers },
     body: request.body,
   });
+  if (response.status === 401) return await authRequired(response);
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     return undefined;
   }
   const result: unknown = (await readReply(response, signal))?.result;
-  return offersModern(result) ? result : undefined;
+  return offersModern(result) ? ({ type: "modern", result } as const) : undefined;
 };
 
 const modernServerInfo = (result: Readonly<Record<string, unknown>>) =>
@@ -200,7 +213,11 @@ const modernServerInfo = (result: Readonly<Record<string, unknown>>) =>
  */
 export const makeDualEraFetch = (
   send: ConnectorFetch,
-  options: { readonly modern: boolean; readonly onModern: () => void },
+  options: {
+    readonly modern: boolean;
+    /** The handshake showed whether it does. */
+    readonly onVerdict: (modern: boolean) => void;
+  },
 ) => {
   let modern = false;
   let tools: ReadonlyArray<Tool> = [];
@@ -212,14 +229,24 @@ export const makeDualEraFetch = (
         ? (JSON.parse(init.body) as ClientMessage)
         : undefined;
     if (message?.method === "initialize") {
-      const first = options.modern ? undefined : await send(url, init);
-      if (first !== undefined && !WRONG_ERA_STATUSES.has(first.status)) return first;
       const signal = init?.signal ?? new AbortController().signal;
-      const discovered = await discoverModern(send, url, signal);
-      if (discovered === undefined) return first ?? (await send(url, init));
+      const first = options.modern ? undefined : await send(url, init);
+      if (first?.ok === true) {
+        // An MCP error may mean it does not know `initialize`.
+        const reply = await readReply(first.clone(), signal, message.id).catch(() => undefined);
+        if (reply?.error === undefined) return first;
+      } else if (first !== undefined && !WRONG_ERA_STATUSES.has(first.status)) return first;
+      const found = await discoverModern(send, url, signal);
+      if (found?.type !== "modern") {
+        if (first !== undefined) return first;
+        const older = await send(url, init);
+        if (older.ok) options.onVerdict(false);
+        return older;
+      }
+      const discovered = found.result;
       await first?.body?.cancel().catch(() => undefined);
       modern = true;
-      options.onModern();
+      options.onVerdict(true);
       const info = modernServerInfo(discovered);
       return json({
         jsonrpc: "2.0",
@@ -245,10 +272,9 @@ export const makeDualEraFetch = (
   };
   return {
     fetch,
-    /** The listed tools, whose schemas say which arguments go in headers too. */
-    listed: (next: ReadonlyArray<Tool>) => {
-      tools = next;
-    },
+    /** The listed tools an agent may call: their schemas say which arguments go in headers too. */
+    usable: (listed: ReadonlyArray<Tool>) =>
+      (tools = modern ? listed.filter(hasValidHeaderParams) : listed),
   };
 };
 
@@ -318,19 +344,15 @@ export const probeConnector = async (input: {
     );
     if (!waited) return notAnsweredIn(timeoutMs);
   }
-  if (response.status === 401) {
-    await response.body?.cancel().catch(() => undefined);
-    const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
-    return { type: "auth-required", resourceMetadataUrl, scope };
-  }
+  if (response.status === 401) return await authRequired(response);
   /** Asked only of a server that answered `initialize` but not as a handshake. */
   const modernProbe = async (): Promise<ConnectorProbeResult | undefined> => {
     const found = await discoverModern(input.fetch, input.url, signal, input.headers).catch(
       () => undefined,
     );
-    return found === undefined
-      ? undefined
-      : { type: "open", ...modernServerInfo(found), modern: true };
+    return found?.type === "modern"
+      ? { type: "open", ...modernServerInfo(found.result), modern: true }
+      : found;
   };
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);

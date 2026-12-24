@@ -46,6 +46,7 @@ export interface McpCredentialConnector {
   readonly serverName: string;
   readonly displayName: string;
   readonly authRevision?: number;
+  readonly modern?: boolean;
 }
 // SCIENT-FORK:END
 
@@ -136,9 +137,15 @@ const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
     : NetAddress.formatUrlHostString(NetAddress.formatIp(address));
 
 // SCIENT-FORK:START Scient Extensions connectors
-/** The connector proxy endpoint beside the Scient MCP endpoint, same origin and bearer. */
-export const connectorProxyUrl = (endpoint: string, connectorId: string): string =>
-  new URL(`/mcp/connectors/${encodeURIComponent(connectorId)}`, endpoint).toString();
+/**
+ * The connector proxy endpoint beside the Scient MCP endpoint, same origin and bearer. Agents
+ * remember by address which MCP version a server speaks, so a modern one has its own address.
+ */
+export const connectorProxyUrl = (endpoint: string, connectorId: string, modern = false): string =>
+  new URL(
+    `/mcp/connectors/${encodeURIComponent(connectorId)}${modern ? "?mcp=2026-07-28" : ""}`,
+    endpoint,
+  ).toString();
 // SCIENT-FORK:END
 
 // SCIENT-FORK:START — Scient skills: credentials carry the turn's exact skill scope.
@@ -223,7 +230,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           connectorId: connector.connectorId,
           serverName: connector.serverName,
           displayName: connector.displayName,
-          url: connectorProxyUrl(endpoint, connector.connectorId),
+          url: connectorProxyUrl(endpoint, connector.connectorId, connector.modern),
           ...(connector.authRevision === undefined ? {} : { authRevision: connector.authRevision }),
         }),
       );

@@ -74,6 +74,8 @@ export interface EligibleConnector {
   readonly accountLabel?: string;
   /** Credential generation: reconnect bumps it so providers refresh stale empty tool catalogs. */
   readonly authRevision?: number;
+  /** Its service speaks MCP 2026-07-28. */
+  readonly modern?: boolean;
   /** Proves which endpoint and account it reaches (see `ConnectorIdentity.ts`); absent when unproven. */
   readonly serviceIdentity?: string;
 }
@@ -254,6 +256,11 @@ export interface ConnectorRuntimeShape {
    * Live grant re-check for each proxied request: on, eligible, for this project and agent.
    * Whether it is signed in is `forward`'s to answer (a refused sign-in keeps failing discovery).
    */
+  /** The answer to a request for a connector the caller may not use now. */
+  readonly unavailable: (
+    request: Pick<ConnectorForwardRequest, "connectorId" | "method" | "body">,
+    message: string,
+  ) => Effect.Effect<ConnectorForwardResponse, ExtensionsError>;
   readonly isGranted: (input: {
     readonly connectorId: ConnectorId;
     readonly projectId: ProjectId | undefined;
