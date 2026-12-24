@@ -278,14 +278,18 @@ its page under **From Claude** or another agent and choose **Add to Scient**.
 Scient makes each supported skill and connector available to your agents.
 Standard package skills start on. Change them under **Extensions → Discover →
 Skills**. Choose which agents and projects can use each connector under
-**Connected services**. Online services may need you to sign in. Local servers
+**Connected services**. Online services work at once; one that needs a sign-in
+then shows **Sign in**. Local servers
 run programs from the installed package. A server whose program is missing stays
-listed as **Program not installed** until you install it. The plugin page lists
-unsupported items, such as servers that use SSE.
+listed as **Program not installed** until you install it. **Notes** on the plugin
+page lists what is left out and why: servers that use SSE, links that lead out of the
+folder, or a skill whose name another skill already has. That skill starts working when
+the other one is removed or turned off.
 
 An agent can also have its own copy. Scient checks for matching skills and
 servers individually. Turning off the Scient copy leaves separate installations
-under the agent’s control.
+under the agent’s control. If an agent gets a newer version of a plugin you also
+have in Scient, its page offers **Update in Scient**.
 
 Hooks run programs when an agent handles events such as a submitted message.
 **Hook support** lists compatible Scient Agent installations. Older versions

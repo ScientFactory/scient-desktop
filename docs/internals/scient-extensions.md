@@ -1413,14 +1413,19 @@ are https (http only on loopback) without userinfo or fragment, and header names
 must not repeat case-insensitively. A skill that is not a valid Agent Skill, or
 carries a reserved `scient.skill.json`, is left out with a note. A skill whose
 name is in use waits for that name to become available. The plugin page says
-who has the name. Updates and repairs preserve the original priority. Legacy
-bundles still reject new conflicts.
+who has the name. Scient's own skills come first, then plugins that
+brought the name first, then the person's skills, then waiting ones by install time
+(`yieldedSkills` in the record). Updates and repairs preserve the original priority.
+Legacy bundles still reject new conflicts.
 
 ### Storage, PLUGIN_ROOT and PLUGIN_DATA
 
 The folder is read once into memory with the snapshot rules below, under
 package limits (25,000 entries, 20,000 files, 32 levels, 100 MiB per file,
-200 MiB in all, like local connector folders), digested, and staged into its own
+200 MiB in all, like local connector folders). There is no limit on the number of
+packages. A link inside the folder is copied as what it leads to; one that leads outside,
+to nothing or back to a folder above it is left out with a note, and only an unreadable
+`plugin.json` refuses the package. The copy is digested, and staged into its own
 version folder, `<stateDir>/scient-plugins/<name>@<digest12>/`. A version folder is
 never moved or replaced: servers and hooks run from it, Windows refuses to rename a
 folder in use, and elsewhere the program would lose its files. An install whose
@@ -1439,10 +1444,17 @@ changes with an update.
   digest and reads only the components, with the skill files the install listed,
   so files a program writes into its own folder (`__pycache__`, `.venv`, `uv.lock`)
   change nothing. Everything is compared again only when a package is installed or
-  repaired; an edit elsewhere in the installed copy is not detected before that.
+  repaired.
+- **Edits to the installed copy.** An edited `mcp.json`, `hooks.json` or skill file
+  takes effect at the next start; a file added to an installed skill is not read. An
+  edited stdio server keeps its connector. A server taken out of `mcp.json` is no longer
+  delivered: its connector is turned off, the page says so, and it comes back with the
+  file. A server added there, or a hosted one with a new address, needs the package
+  added again. A changed `plugin.json` withholds the whole copy until it is repaired.
 - **Same name.** A package from another repository, or of another author when a
   repository is missing, is another plugin (`isSameAgentPlugin`). It cannot replace
-  an installed one, or take over its data and sign-ins, until that one is removed.
+  an installed one, or take over its data and sign-ins. Repositories compare without
+  scheme, `git+`, `.git`, a trailing slash or case. Remove the installed one first.
 
 Files keep their execute bit (written `0700`, other files `0600`). `PLUGIN_DATA` is
 `<stateDir>/scient-plugin-data/<name>/`, created at install and again before a server
@@ -1461,7 +1473,8 @@ a private address work, with the address class pinned at install. Fixed headers 
 stored with the connector and sent with every request, except those that belong to the
 connection or that Scient or a sign-in sets. The spec calls them visible package data,
 so they are not kept as secrets. A hosted server starts connected. Scient checks in the
-background and offers sign-in if the server asks for it. Two servers with one
+background, and at the first 401 in a session, and offers sign-in if the server asks
+for it. The install neither waits for that check nor fails on it. Two servers with one
 address become one connector. If a server disappears from the installed
 `mcp.json`, the next startup withholds that connector and explains why on the
 plugin page.
@@ -1507,14 +1520,16 @@ hosted HTTPS connectors. Their records omit `format` and refer to
   `hooks.json`. Only the second kind counts for Scient Agent. `agent-plugins` in the
   agent's `disabledProviders` turns them off there.
 - **Hook support** reports capabilities. The composer warns about a possible
-  change in hooks when the selected agent changes. Neither is a run log.
+  change in hooks when the selected agent changes. Neither is a run log. The plugin page
+  says that a server or background task can keep an old session, and its hooks, running.
 
 ### Add to Scient
 
 A provider plugin with a local Agent Plugins package offers **Add to Scient**.
 The install RPC resolves `{ instanceId, pluginId, cwd? }` through the provider's
-listing and uses the same installer. **Scient copy** describes the installed
-copy's switch. An online entry without a folder cannot be copied.
+listing and uses the same installer. When Scient has the package already, the button is
+**Update in Scient**, shown only if the agent's copy has a newer version. **Scient copy**
+describes the installed copy's switch. An online entry without a folder cannot be copied.
 
 ### Helper sessions run without plugin hooks
 
@@ -1601,7 +1616,7 @@ text generation keeps refusing to run while global hooks or MCP config exist
   `PLUGIN_DATA`; the package's folder goes at the next start.
 - **Grant-time eligibility.** After every commit the registry publishes to
   `PluginConnectorEligibility` the exact connector ids owned by enabled,
-  verified plugins. The connector runtime consults it for every plugin-sourced
+  verified plugins whose installed copy still has the server. The connector runtime consults it for every plugin-sourced
   connector in `resolveDelivery` (skipped as "disabled"), `isGranted`,
   `forward`, and `update` (enabling an ineligible one fails with `unsupported`).
   Until the registry has published, and while `scient-plugins.json` is
