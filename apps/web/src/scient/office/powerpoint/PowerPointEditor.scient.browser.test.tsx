@@ -54,53 +54,53 @@ function example(text: string, center = false) {
     ]),
   );
 }
+// Vitest instruments module workers with a window-only import hook.
+// Use the real engine in this realm and omit bitmap painting.
+const renderDeck: typeof preview = async (parts, signal, save) => {
+  await initWasm();
+  const bytes = await pack(parts, save);
+  signal.throwIfAborted();
+  const deck = openPresentation(new Uint8Array(bytes));
+  const snapshot = deck.snapshot();
+  const boxes = textLayout(deck.layoutSlide(0));
+  deck.dispose();
+  const slides = snapshot.slides.map((slide) => ({
+    part: slide.sourcePartPath,
+    width: snapshot.widthEmu / 9525,
+    height: snapshot.heightEmu / 9525,
+    hidden: false,
+    notes: undefined,
+    objects: slide.shapes.map(({ sourceId, name, x, y, width, height }) => ({
+      id: sourceId,
+      name,
+      x,
+      y,
+      width,
+      height,
+    })),
+  }));
+  return {
+    parts,
+    bytes,
+    opened: {
+      slides,
+      editLayout: async () => boxes,
+      paint: async () => {},
+      reader: { thumbnail: async () => {} },
+    },
+    close: () => {},
+  };
+};
+const file = {
+  citeThread: {
+    environmentId: EnvironmentId.make("offline-editor"),
+    threadId: ThreadId.make("thread"),
+  },
+  cwd: "/project",
+  path: "Narrow.pptx",
+};
 it("keeps a narrow editor in one row and recovers a disconnected save after undo and redo", async () => {
   const source = await example("שלום");
-  // Vitest instruments module workers with a window-only import hook.
-  // Use the real engine in this realm and omit bitmap painting.
-  await initWasm();
-  const renderDeck: typeof preview = async (parts, signal, save) => {
-    const bytes = await pack(parts, save);
-    signal.throwIfAborted();
-    const deck = openPresentation(new Uint8Array(bytes));
-    const snapshot = deck.snapshot();
-    const boxes = textLayout(deck.layoutSlide(0));
-    deck.dispose();
-    const slides = snapshot.slides.map((slide) => ({
-      part: slide.sourcePartPath,
-      width: snapshot.widthEmu / 9525,
-      height: snapshot.heightEmu / 9525,
-      hidden: false,
-      notes: undefined,
-      objects: slide.shapes.map(({ sourceId, name, x, y, width, height }) => ({
-        id: sourceId,
-        name,
-        x,
-        y,
-        width,
-        height,
-      })),
-    }));
-    return {
-      parts,
-      bytes,
-      opened: {
-        slides,
-        editLayout: async () => boxes,
-        paint: async () => {},
-        reader: { thumbnail: async () => {} },
-      },
-      close: () => {},
-    };
-  };
-  const file = {
-    citeThread: {
-      environmentId: EnvironmentId.make("offline-editor"),
-      threadId: ThreadId.make("thread"),
-    },
-    cwd: "/project",
-    path: "Narrow.pptx",
-  };
   await using _screen = await render(
     <div style={{ display: "flex", width: 327, height: 600 }}>
       <PowerPointEditor
@@ -182,4 +182,56 @@ it("paints parentheses with the Hebrew line without changing the stored text or 
   ).toMatchObject({
     lines: [{ runs: expect.arrayContaining([expect.objectContaining({ bold: false })]) }],
   });
+});
+
+it("isolates slide paint failure from verified edits and allows navigation and retry", async () => {
+  const source = await example("First");
+  let attempts = 0;
+  const failingSlide: typeof preview = async (...args) => {
+    const view = await renderDeck(...args);
+    const slide = view.opened.slides[0]!;
+    return {
+      ...view,
+      opened: {
+        ...view.opened,
+        slides: [slide, { ...slide }],
+        paint: async (index) => {
+          if (index === 1 && ++attempts <= 2) throw new Error("No bitmap");
+        },
+      },
+    };
+  };
+  const doc = { ...file, path: "Paint.pptx" };
+  await using _screen = await render(
+    <div style={{ display: "flex", width: 520, height: 640 }}>
+      <PowerPointEditor
+        file={doc}
+        source={source}
+        renderDeck={failingSlide}
+        writable
+        onClose={() => {}}
+      />
+    </div>,
+    { router: false },
+  );
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Edit Title").click();
+  await page.getByRole("textbox", { name: "Title" }).fill("Keep this");
+  await userEvent.keyboard("{Escape}");
+  await button("Next slide").click();
+  await expect.element(button("Retry slide")).toBeVisible();
+  expect(document.querySelector("[data-office-editor] canvas:not([hidden])")).toBeNull();
+  expect(document.querySelector('[aria-label="Edit Title"]')).toBeNull();
+  await expect.element(button("Save")).toBeEnabled();
+  await button("More editing actions").click();
+  await expect.element(page.getByRole("menuitem", { name: "Download edited copy" })).toBeEnabled();
+  await userEvent.keyboard("{Escape}");
+  await button("Previous slide").click();
+  await expect.element(button("Edit Title")).toHaveAttribute("aria-description", "Keep this");
+  await button("Next slide").click();
+  await button("Retry slide").click();
+  await expect.element(button("Edit Title")).toBeEnabled();
+  await button("Done").click();
+  await button("Discard").click();
+  await vi.waitFor(async () => expect(await drafts(officeReaderPlaceKey(doc))).toEqual([]));
 });

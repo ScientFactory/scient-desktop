@@ -175,6 +175,11 @@ function Editor({
   const imageInput = useRef<HTMLInputElement>(null);
   const [loadingPicture, setLoadingPicture] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const [failedSlide, setFailedSlide] = useState<{
+    slide: View["opened"]["slides"][number];
+    attempt: number;
+  }>();
+  const [paintAttempt, retryPaint] = useState(0);
   const [painted, setPainted] = useState<View["opened"]["slides"][number]>();
   const canvas = useRef<HTMLCanvasElement>(null);
   const activeView = useRef<View | undefined>(undefined);
@@ -265,13 +270,19 @@ function Editor({
     void view.opened
       .paint(page, target, 1, controller.signal)
       .then(() => {
-        if (!controller.signal.aborted) setPainted(slide);
+        if (!controller.signal.aborted) {
+          setPainted(slide);
+          setFailedSlide(undefined);
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
+        if (!controller.signal.aborted) {
+          setPainted(undefined);
+          setFailedSlide({ slide, attempt: paintAttempt });
+        }
       });
     return () => controller.abort();
-  }, [view, slide, page]);
+  }, [view, slide, page, paintAttempt]);
 
   async function persist(next: Draft | undefined) {
     const from = owner.current;
@@ -327,12 +338,15 @@ function Editor({
     apply(next);
   }
   function go(index: number) {
-    if (loadingPicture || blocked) return;
+    if (navigationBlocked || index === page) return;
+    setPainted(undefined);
+    setFailedSlide(undefined);
     finish();
     setSelected(undefined);
     setNow({ ...now, index });
   }
-  const blocked = failed || view?.parts !== rendered || saving || loadingPicture;
+  const navigationBlocked = failed || view?.parts !== rendered || saving || loadingPicture;
+  const blocked = navigationBlocked || painted !== slide || !slide;
   const width = (slide?.width ?? 0) * 9525,
     height = (slide?.height ?? 0) * 9525;
   function structural(action: SlideAction) {
@@ -642,7 +656,7 @@ function Editor({
           <ReaderButton
             className="scient-pdf-action-page-step"
             label={gt`Previous slide`}
-            disabled={blocked || page <= 0}
+            disabled={navigationBlocked || page <= 0}
             onClick={() => go(page - 1)}
           >
             <ChevronLeft />
@@ -653,7 +667,7 @@ function Editor({
           <ReaderButton
             className="scient-pdf-action-page-step"
             label={gt`Next slide`}
-            disabled={blocked || page + 1 >= (view?.opened.slides.length ?? 0)}
+            disabled={navigationBlocked || page + 1 >= (view?.opened.slides.length ?? 0)}
             onClick={() => go(page + 1)}
           >
             <ChevronRight />
@@ -828,7 +842,7 @@ function Editor({
             label={gt`Slide`}
             active={page}
             onSelect={go}
-            onError={() => setFailed(true)}
+            onError={() => setWarning(gt`A slide thumbnail could not be drawn.`)}
           />
         ) : null}
         <div
@@ -850,6 +864,23 @@ function Editor({
                 maxWidth: slide.width,
               }}
             >
+              {failedSlide?.slide === slide && failedSlide.attempt === paintAttempt && !failed ? (
+                <div
+                  role="alert"
+                  className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted text-xs text-foreground"
+                >
+                  <T>This slide could not be drawn.</T>
+                  <Button
+                    variant="outline"
+                    size="compact"
+                    onClick={() => {
+                      retryPaint((n) => n + 1);
+                    }}
+                  >
+                    <T>Retry slide</T>
+                  </Button>
+                </div>
+              ) : null}
               <canvas
                 key={page}
                 ref={canvas}
