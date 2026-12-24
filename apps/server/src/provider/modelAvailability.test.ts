@@ -3,9 +3,11 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import {
   buildServerProvider,
-  retainUnavailableAgentModels,
+  retainUnavailableAgentModels as retainWithAccounts,
 } from "@t3tools/provider-core/server/snapshotProbe";
 
+const retainUnavailableAgentModels = (previous: ServerProvider, next: ServerProvider) =>
+  retainWithAccounts(previous, next, previous.connection?.accounts);
 const model = (slug: string): ServerProviderModel => ({
   slug,
   name: slug,
@@ -26,6 +28,15 @@ const snapshot = (
   instanceId: ProviderInstanceId.make("omp"),
   driver: ProviderDriverKind.make("omp"),
   ...overrides,
+});
+
+const account = (id: string, emails: ReadonlyArray<string> | undefined) => ({
+  id,
+  name: id,
+  kind: "account" as const,
+  connected: emails !== undefined,
+  canDisconnect: emails !== undefined,
+  ...(emails === undefined ? {} : { emails }),
 });
 
 describe("native agent catalog refresh", () => {
@@ -74,5 +85,51 @@ describe("native agent catalog refresh", () => {
       const next = snapshot([], overrides);
       expect(retainUnavailableAgentModels(previous, next)).toBe(next);
     }
+  });
+  it.each([
+    {
+      change: "another account",
+      before: ["old@example.org"],
+      now: ["new@example.org"],
+      kept: false,
+    },
+    {
+      change: "a sign-out, then a sign-in",
+      before: undefined,
+      now: ["new@example.org"],
+      kept: false,
+    },
+    { change: "an added account", before: ["a@x.org"], now: ["a@x.org", "b@x.org"], kept: false },
+    {
+      change: "the same accounts",
+      before: ["a@x.org", "b@x.org"],
+      now: ["B@x.org", "a@x.org"],
+      kept: true,
+    },
+    { change: "a sign-out", before: ["old@example.org"], now: undefined, kept: true },
+  ])("after $change, keeps a removed model of that account: $kept", ({ before, now, kept }) => {
+    const signedIn = (
+      emails: ReadonlyArray<string> | undefined,
+      models: ReadonlyArray<ServerProviderModel>,
+    ) =>
+      snapshot(models, {
+        driver: ProviderDriverKind.make("scient"),
+        connection: {
+          methods: [],
+          canDisconnect: false,
+          operation: null,
+          accounts: [account("openai-codex", emails), account("anthropic", ["same@example.org"])],
+        },
+      });
+    const refreshed = retainUnavailableAgentModels(
+      signedIn(before, [model("openai-codex/old-plan"), model("anthropic/retired")]),
+      signedIn(now, [model("openai-codex/current")]),
+    );
+    expect(refreshed.models.map((entry) => entry.slug)).toEqual([
+      "openai-codex/current",
+      ...(kept ? ["openai-codex/old-plan"] : []),
+      // Another account's removed model is still explained.
+      "anthropic/retired",
+    ]);
   });
 });
