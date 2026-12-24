@@ -65,6 +65,7 @@ import {
 } from "./dataHandlers.ts";
 import { SAVED_SESSION_REPEATS_WRITES } from "../../../scient/compute/ComputeConsoleNotebook.ts";
 import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts";
+import { withFailureClass } from "../../../telemetry/ScientMcpAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
 import { endedSessionMessage, OWN_SESSION } from "./sessionNotice.ts";
@@ -738,13 +739,17 @@ const noRoomForCleanRun = Effect.fn("ScientComputeToolkit.noRoomForCleanRun")(fu
       ),
       Effect.orElseSucceed(() => undefined),
     );
-  return toolError(
-    "compute-failed",
-    `'${relativePath}' could not start in a fresh session. ${message} Wait for a run to finish and try again.${
-      own === undefined || !canReuseSession
-        ? ""
-        : ` To run it with this chat's variables instead, pass session '${own.sessionId}'.`
-    }`,
+  return withFailureClass(
+    toolError(
+      "compute-failed",
+      `'${relativePath}' could not start in a fresh session. ${message} Wait for a run to finish and try again.${
+        own === undefined || !canReuseSession
+          ? ""
+          : ` To run it with this chat's variables instead, pass session '${own.sessionId}'.`
+      }`,
+    ),
+    "compute_capacity_reached",
+    "scient",
   );
 });
 
@@ -934,14 +939,15 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
             waitSeconds,
             true,
           ).pipe(Effect.forkScoped);
-          const session = yield* gateway
-            .startSession({
+          const start = (waitsForRoom: boolean) =>
+            gateway.startSession({
               cwd: scope.cwd,
               sessionId,
               languageId: ComputeLanguageId.make(language),
               executable: null,
               owner: { _tag: "agent", threadId: scope.threadId },
               requester: "agent",
+              ...(waitsForRoom ? { waitsForRoom } : {}),
               ...(publish ? {} : { publishResults: false as const }),
               runOnce: {
                 executionId,
@@ -951,29 +957,33 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
                 ...(publish ? { parameters: {}, inputs: [] } : {}),
                 ...setup,
               },
-            })
-            .pipe(
-              Effect.retry({
-                while: (error) => error.reason === "capacity-reached",
-                schedule: Schedule.spaced(CLEAN_RUN_ROOM_CHECK).pipe(
-                  Schedule.upTo({ duration: Duration.seconds(waitSeconds) }),
-                ),
-              }),
-              Effect.catch((error) =>
-                error.reason === "capacity-reached"
-                  ? Effect.flatMap(
-                      noRoomForCleanRun(
-                        scope,
-                        language,
-                        relativePath,
-                        error.message,
-                        !hasSetup && !publish,
-                      ),
-                      Effect.fail,
-                    )
-                  : Effect.fail(computeFailed(error)),
+            });
+          const noRoom = (error: { readonly reason: string }) =>
+            error.reason === "capacity-reached";
+          const session = yield* start(true).pipe(
+            Effect.retry({
+              while: noRoom,
+              schedule: Schedule.spaced(CLEAN_RUN_ROOM_CHECK).pipe(
+                Schedule.upTo({ duration: Duration.seconds(waitSeconds) }),
               ),
-            );
+            }),
+            // The last attempt no longer waits, so its refusal is the run's outcome.
+            Effect.catchIf(noRoom, () => start(false)),
+            Effect.catch((error) =>
+              noRoom(error)
+                ? Effect.flatMap(
+                    noRoomForCleanRun(
+                      scope,
+                      language,
+                      relativePath,
+                      error.message,
+                      !hasSetup && !publish,
+                    ),
+                    Effect.fail,
+                  )
+                : Effect.fail(computeFailed(error)),
+            ),
+          );
           const done = yield* Fiber.join(finished);
           const current = yield* refreshed(scope, session);
           const execution = Option.isSome(done)

@@ -66,6 +66,8 @@ export function closedErrorCode(value: string): string {
 export interface ToolFailureFacts {
   tag?: string;
   failureClass?: string;
+  /** Set when the failure itself says whose it was, beyond what its class alone can. */
+  failureOwner?: FailureOwner;
   /** Why the call ended with no result, when the caller explains it rather than Scient. */
   unresulted?: "invalid_params" | "cancelled" | undefined;
   /** A browser call's site, action and unfinished stage: closed values reported with its failure. */
@@ -179,13 +181,21 @@ const CLASS_OWNERS: Readonly<Record<string, FailureOwner>> = {
 };
 
 const notedClasses = new WeakMap<object, string>();
+const notedOwners = new WeakMap<object, FailureOwner>();
 
 /**
  * Marks a broad failure built from a more specific cause with that cause's closed class, for the
- * failure note to read. `failureClass` must be a fixed label, never text from the cause.
+ * failure note to read. `failureClass` must be a fixed label, never text from the cause. The same
+ * class can have different owners (a runtime may be Scient's or the person's), so a cause that
+ * knows its owner passes it too.
  */
-export function withFailureClass<E extends object>(error: E, failureClass: string): E {
+export function withFailureClass<E extends object>(
+  error: E,
+  failureClass: string,
+  failureOwner?: FailureOwner,
+): E {
   notedClasses.set(error, closedErrorCode(failureClass));
+  if (failureOwner !== undefined) notedOwners.set(error, failureOwner);
   return error;
 }
 
@@ -250,6 +260,9 @@ export const noteToolFailure = Effect.fn("ScientMcpAnalytics.noteToolFailure")(f
     accountsFailureClass(error);
   if (tag !== undefined) note.tag = tag;
   if (failureClass !== undefined) note.failureClass = failureClass;
+  const failureOwner =
+    typeof error === "object" && error !== null ? notedOwners.get(error) : undefined;
+  if (failureOwner !== undefined) note.failureOwner = failureOwner;
   const pendingStage = browserPendingStage(error);
   if (pendingStage !== undefined) note.browser = { ...note.browser, pendingStage };
 });
@@ -313,7 +326,7 @@ export function scientToolOutcome(
     outcome: "error",
     errorCode,
     ...(facts.failureClass === undefined ? {} : { failureClass: facts.failureClass }),
-    failureOwner: toolFailureOwner(errorCode, facts.failureClass),
+    failureOwner: facts.failureOwner ?? toolFailureOwner(errorCode, facts.failureClass),
     ...facts.browser,
   };
 }

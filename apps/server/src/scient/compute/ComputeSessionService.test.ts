@@ -6,6 +6,7 @@ import {
   ComputeRuntimeError,
   ComputeProjectId,
   ComputeSessionId,
+  ComputeTransportError,
   ComputeTransportKind,
   INITIAL_COMPUTE_SESSION_GENERATION,
   computeOutputByteLength,
@@ -30,6 +31,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -44,6 +46,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import { AnalyticsService } from "../../telemetry/AnalyticsService.ts";
+import { markComputeFailure } from "../../telemetry/ComputeFailures.ts";
+import { markPackageInstallFailure } from "../../telemetry/PackageInstallAnalytics.ts";
 import { ScientAnalyticsAvailability } from "../../telemetry/ScientAnalytics.ts";
 import {
   ComputeSessionService,
@@ -222,6 +226,25 @@ const script = (code: string): SimulatedComputeExecution => {
       };
     case "die":
       return { _tag: "loses-runtime", reason: "The kernel exited." };
+    case "import-private":
+    case "import-sklearn":
+      return {
+        _tag: "completes",
+        outputs: [],
+        outcome: "failed",
+        runtimeError: {
+          sequence: 1,
+          observedAt: OBSERVED_AT,
+          report: {
+            name: "ModuleNotFoundError",
+            value:
+              code === "import-sklearn"
+                ? "No module named 'sklearn'"
+                : "No module named 'private_patient_study'",
+            traceback: ["Traceback (most recent call last):", "ModuleNotFoundError"],
+          },
+        },
+      };
     default:
       return { _tag: "completes", outputs: [streamOutput(0, "1\n")], outcome: "succeeded" };
   }
@@ -265,6 +288,11 @@ interface HarnessOptions {
   readonly capacity?: number;
   readonly onClosed?: (sessionId: ComputeSessionId) => Effect.Effect<void>;
   readonly transformChannel?: (channel: ComputeChannel) => ComputeChannel;
+  /** Fails every open once this completes, as a runtime that never answers does. */
+  readonly openFails?: Effect.Effect<unknown>;
+  readonly transformStore?: (
+    store: LocalComputeStore.LocalComputeStore["Service"],
+  ) => LocalComputeStore.LocalComputeStore["Service"];
   readonly adapter?: Partial<ComputeLanguageAdapter>;
   readonly analytics?: AnalyticsService["Service"];
   readonly runtimeProfiles?: ReadonlyArray<ComputeRuntimeProfile>;
@@ -320,11 +348,20 @@ const harness = (options: HarnessOptions = {}) =>
               closed.push(request.sessionId);
             }).pipe(Effect.andThen(options.onClosed?.(request.sessionId) ?? Effect.void)),
           );
+          if (options.openFails !== undefined) {
+            yield* options.openFails;
+            return yield* new ComputeTransportError({
+              operation: "handshake",
+              message: "The kernel at /private/python did not answer.",
+            });
+          }
           const channel = yield* simulated.open(request);
           return options.transformChannel?.(channel) ?? channel;
         });
       },
     };
+    // Both it.live and it.effect use this harness. Only the latter installs a TestClock.
+    const withDiskClock = Effect.provideService(Clock.Clock, Clock.Clock.defaultValue());
     const serviceLayer = layerWithRuntimeBindings(
       Effect.succeed([
         {
@@ -347,14 +384,20 @@ const harness = (options: HarnessOptions = {}) =>
       // awaits the write. Only disk writes use real time, so session age stays controlled.
       Layer.updateService(LocalComputeStore.LocalComputeStore, (store) => ({
         ...store,
-        writeSession: (record) => TestClock.withLive(store.writeSession(record)),
-        writeExecutionRequest: (...args) =>
-          TestClock.withLive(store.writeExecutionRequest(...args)),
-        writeExecutionResult: (...args) => TestClock.withLive(store.writeExecutionResult(...args)),
+        writeSession: (record) => withDiskClock(store.writeSession(record)),
+        writeExecutionRequest: (...args) => withDiskClock(store.writeExecutionRequest(...args)),
+        writeExecutionResult: (...args) => withDiskClock(store.writeExecutionResult(...args)),
       })),
       // Merged rather than provided, so a test can read the disk the
       // coordinator wrote to and check that the two agree.
-      Layer.provideMerge(LocalComputeStore.layer),
+      Layer.provideMerge(
+        options.transformStore === undefined
+          ? LocalComputeStore.layer
+          : Layer.effect(
+              LocalComputeStore.LocalComputeStore,
+              Effect.map(LocalComputeStore.LocalComputeStore, options.transformStore),
+            ).pipe(Layer.provide(LocalComputeStore.layer)),
+      ),
       Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
       Layer.provideMerge(NodeServices.layer),
       Layer.provide(
@@ -857,6 +900,30 @@ describe("compute runtime inspection", () => {
   );
 });
 
+/** A session a previous server left open. */
+const leftoverSession: ComputeSessionRecord = {
+  sessionId: SESSION_ID,
+  projectId: OTHER_PROJECT_ID,
+  label: "Analysis",
+  owner: { _tag: "agent", threadId: "a" as never },
+  languageId: PYTHON,
+  transportKind: BRIDGE,
+  workingDirectory: process.cwd(),
+  runtime: PROFILE,
+  identity: IDENTITY,
+  environmentFingerprint: null,
+  generation: INITIAL_COMPUTE_SESSION_GENERATION,
+  status: "ready",
+  activity: "idle",
+  activeExecutionId: null,
+  pendingCount: 0,
+  storage: { status: "retained", outputBytes: 0, imageBytes: 0, totalBytes: 0, removedAt: null },
+  createdAt: OBSERVED_AT,
+  lastActivityAt: OBSERVED_AT,
+  closedAt: null,
+  lostReason: null,
+};
+
 const analyticsFixture = () => {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const service = AnalyticsService.of({
@@ -928,6 +995,592 @@ describe("interactive capture analytics", () => {
         /private-|project-1|session-1|sha256:|display-1|print\(1\)/u,
       );
       expect(test.submitted()).toEqual([code]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+});
+
+describe("compute session analytics", () => {
+  const named = (events: ReturnType<typeof analyticsFixture>["events"], kind: string) =>
+    events.filter(
+      (event) =>
+        event.properties?.operationKind === kind ||
+        (kind === "ended" && event.name === "compute.session.ended"),
+    );
+
+  it.effect("reports a session's start, its runtime, its runs and why it ended", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const session = yield* start;
+          yield* submit("import-sklearn", "missing-public");
+          yield* waitForExecution(ComputeExecutionId.make("missing-public"), "failed");
+          yield* submit("import-private", "missing-private");
+          yield* waitForExecution(ComputeExecutionId.make("missing-private"), "failed");
+          yield* service.stopSession({
+            projectId: PROJECT_ID,
+            sessionId: SESSION_ID,
+            expectedGeneration: session.generation,
+          });
+        }),
+      );
+      const sessions = named(f.events, "compute-session");
+      expect(sessions.map((event) => event.name)).toEqual([
+        "scient.operation.started",
+        "scient.operation.completed",
+      ]);
+      expect(sessions[1]?.properties).toMatchObject({
+        trigger: "user",
+        actor: "user",
+        language: "python",
+        sessionKind: "console",
+        lifetime: "session",
+        runtimeSource: "path",
+        runtimeVersion: "3.12.0",
+        runtimeOrigin: "none",
+        runtimeArchitecture: "arm64",
+      });
+      const runs = named(f.events, "compute-run").filter(
+        (event) => event.name === "scient.operation.failed",
+      );
+      expect(runs.map((event) => event.properties)).toEqual([
+        expect.objectContaining({
+          lifetime: "session",
+          runtimeVersion: "3.12.0",
+          failureOwner: "environment",
+          failureCategory: "missing-dependency",
+          missingPackage: "scikit-learn",
+        }),
+        expect.objectContaining({ missingPackage: "unlisted" }),
+      ]);
+      expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+        expect.objectContaining({ endReason: "stopped", sessionKind: "console" }),
+      ]);
+      expect(yield* encodeUnknownJson(f.events)).not.toMatch(
+        /private_patient|\/usr\/bin|Analysis|project-1|session-1/u,
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.live("settles a notebook after a refused dispatch and runs the queued console command", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const sending = yield* Deferred.make<void>();
+      const refuse = yield* Deferred.make<void>();
+      const test = yield* harness({
+        analytics: f.service,
+        transformChannel: (channel) => ({
+          ...channel,
+          execute: (request) =>
+            request.code === "x = 1"
+              ? Deferred.succeed(sending, undefined).pipe(
+                  Effect.andThen(Deferred.await(refuse)),
+                  Effect.andThen(
+                    Effect.fail(
+                      new ComputeTransportError({ operation: "execute", message: "Refused" }),
+                    ),
+                  ),
+                )
+              : channel.execute(request),
+        }),
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const session = yield* start;
+          const address = { projectId: PROJECT_ID, sessionId: SESSION_ID };
+          const id = ComputeExecutionId.make("first");
+          const batch = yield* service
+            .submitExecutions({
+              ...address,
+              submissions: ["x = 1", "print(x)"].map((code, index) => ({
+                ...address,
+                expectedGeneration: session.generation,
+                executionId: index === 0 ? id : ComputeExecutionId.make("last"),
+                code,
+                source: {
+                  _tag: "document",
+                  origin: "cell",
+                  path: "study.ipynb",
+                  cell: String(index),
+                  bufferState: "saved",
+                  revision: null,
+                  range: null,
+                  notebookBatch: { id, mode: "all", index, count: 2 },
+                },
+              })),
+            })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(sending);
+          yield* submit("print(1)", "console");
+          yield* Deferred.succeed(refuse, undefined);
+          yield* Fiber.join(batch);
+          expect((yield* service.getSession(address))?.lastNotebookBatch).toMatchObject({
+            status: "failed",
+            failedCell: 1,
+            notRun: 1,
+          });
+          yield* waitForExecution(ComputeExecutionId.make("console"), "succeeded");
+        }),
+      );
+      expect(test.submitted()).toEqual(["print(1)"]);
+      expect(
+        named(f.events, "compute-run").filter((event) => event.name !== "scient.operation.started"),
+      ).toMatchObject([
+        {
+          name: "scient.operation.failed",
+          properties: { failureOwner: "scient", failureCategory: "dispatch" },
+        },
+        { name: "scient.operation.cancelled" },
+        { name: "scient.operation.completed" },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("reports a reclaimed session and a start refused by a full host", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service, capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(
+            startInput({
+              sessionId: ComputeSessionId.make("script"),
+              owner: { _tag: "file", path: "private/a.py" },
+            }),
+          );
+          yield* TestClock.adjust("1 minute");
+          // The idle script tab makes room for the Console.
+          yield* service.startSession(startInput({ sessionId: ComputeSessionId.make("console") }));
+          // Nothing idle is left to reclaim for an agent's session.
+          const refused = yield* service
+            .startSession(
+              startInput({
+                sessionId: ComputeSessionId.make("agent"),
+                owner: { _tag: "agent", threadId: "thread-private" as never },
+                requester: "agent",
+              }),
+            )
+            .pipe(Effect.flip);
+          expect(refused.reason).toBe("capacity-reached");
+        }),
+      );
+      // The Console is still running when the service closes, as when Scient quits.
+      expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+        expect.objectContaining({ endReason: "reclaimed", sessionKind: "file", idleMs: 60_000 }),
+        expect.objectContaining({ endReason: "app-quit", sessionKind: "console" }),
+      ]);
+      const failed = named(f.events, "compute-session").filter(
+        (event) => event.name === "scient.operation.failed",
+      );
+      expect(failed.map((event) => event.properties)).toEqual([
+        expect.objectContaining({
+          trigger: "agent",
+          sessionKind: "agent",
+          failureOwner: "scient",
+          failureCategory: "capacity-reached",
+          failureStep: "admission",
+        }),
+      ]);
+      expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private|thread-/u);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  const chat = (threadId: string, sessionId: string) =>
+    startInput({
+      sessionId: ComputeSessionId.make(sessionId),
+      owner: { _tag: "agent", threadId: threadId as never },
+      requester: "agent",
+    });
+  const completedStarts = (events: ReturnType<typeof analyticsFixture>["events"]) =>
+    named(events, "compute-session")
+      .filter((event) => event.name === "scient.operation.completed")
+      .map((event) => event.properties);
+
+  it.effect(
+    "counts an agent session closed for room, and the chat's next one that replaces it",
+    () =>
+      Effect.gen(function* () {
+        const f = analyticsFixture();
+        const test = yield* harness({ analytics: f.service, capacity: 1 });
+        yield* test.use(
+          Effect.gen(function* () {
+            const service = yield* ComputeSessionService;
+            yield* service.startSession(chat("private-a", "first"));
+            yield* TestClock.adjust("2 hours");
+            yield* service.startSession(chat("private-b", "other"));
+            yield* TestClock.adjust("20 minutes");
+            yield* service.startSession(chat("private-a", "second"));
+            yield* TestClock.adjust("20 minutes");
+            const third = yield* service.startSession(chat("private-c", "third"));
+            yield* service.stopSession({
+              projectId: PROJECT_ID,
+              sessionId: third.sessionId,
+              expectedGeneration: third.generation,
+            });
+          }),
+        );
+        expect(completedStarts(f.events)).toEqual([
+          expect.not.objectContaining({ replacesReclaimed: true }),
+          expect.not.objectContaining({ replacesReclaimed: true }),
+          expect.objectContaining({ replacesReclaimed: true, idleMs: 7_200_000 }),
+          expect.not.objectContaining({ replacesReclaimed: true }),
+        ]);
+        expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+          expect.objectContaining({
+            endReason: "reclaimed",
+            sessionKind: "agent",
+            idleMs: 7_200_000,
+          }),
+          expect.objectContaining({ endReason: "reclaimed", idleMs: 1_200_000 }),
+          expect.objectContaining({ endReason: "reclaimed", idleMs: 1_200_000 }),
+          expect.objectContaining({ endReason: "stopped", sessionKind: "agent" }),
+        ]);
+        expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private|"(?:first|second)"/u);
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("still counts the replacement when Scient restarted in between", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service, capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service.startSession(chat("private-a", "first"));
+          yield* TestClock.adjust("2 hours");
+          yield* service.startSession(startInput({ sessionId: ComputeSessionId.make("console") }));
+        }),
+      );
+      f.events.length = 0;
+      yield* test.use(
+        Effect.gen(function* () {
+          yield* (yield* ComputeSessionService).startSession(chat("private-a", "second"));
+        }),
+      );
+      const [replacement] = completedStarts(f.events);
+      expect(replacement).toMatchObject({ replacesReclaimed: true });
+      expect(replacement).not.toHaveProperty("idleMs");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  // regression: the record names its runtime only once it opens, so Scient's own Python failing to
+  // open was reported as the person's environment, with no runtime at all.
+  it.effect.each([
+    { source: "managed" as const, owner: "scient" },
+    { source: "path" as const, owner: "unknown" },
+  ])("owns a $source runtime that will not open as $owner, for the session and its run", (entry) =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const submitted = yield* Deferred.make<void>();
+      const test = yield* harness({
+        analytics: f.service,
+        openFails: Deferred.await(submitted),
+        runtimeProfiles: [{ ...PROFILE, source: entry.source }],
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const starting = yield* service
+            .startSession(startInput({ requester: "agent" }))
+            .pipe(Effect.flip, Effect.forkScoped);
+          yield* waitForSession("starting");
+          yield* submit("print(1)", "waiting");
+          yield* Deferred.succeed(submitted, undefined);
+          yield* Fiber.join(starting);
+          yield* waitForExecution(ComputeExecutionId.make("waiting"), "cancelled");
+        }),
+      );
+      const failure = {
+        runtimeSource: entry.source,
+        runtimeVersion: "3.12.0",
+        failureOwner: entry.owner,
+        failureCategory: "runtime-start",
+        failureStep: "connection",
+      };
+      const sessions = named(f.events, "compute-session");
+      expect(sessions.map((event) => event.name)).toEqual([
+        "scient.operation.started",
+        "scient.operation.failed",
+      ]);
+      expect(sessions[1]?.properties).toMatchObject({ ...failure, actor: "agent" });
+      expect(named(f.events, "compute-run").at(-1)).toMatchObject({
+        name: "scient.operation.failed",
+        properties: failure,
+      });
+      expect(named(f.events, "ended")).toEqual([]);
+      expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private/u);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("names the step a start failed at when a person's Python cannot be launched", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({
+        analytics: f.service,
+        adapter: {
+          prepareLaunch: () =>
+            Effect.fail(
+              markComputeFailure(
+                new ComputeRuntimeError({ operation: "prepare", message: "dns error" }),
+                { attribution: { failureOwner: "external", failureCategory: "network" } },
+              ),
+            ),
+        },
+      });
+      yield* test.use(Effect.flip(start));
+      expect(named(f.events, "compute-session").at(-1)).toMatchObject({
+        name: "scient.operation.failed",
+        properties: {
+          runtimeSource: "path",
+          failureStep: "launch",
+          failureOwner: "external",
+          failureCategory: "network",
+        },
+      });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  // The real store may wait before retrying a locked file on Windows.
+  it.live(
+    "reports an agent's notebook session as the agent's, and a finished run as completed",
+    () =>
+      Effect.gen(function* () {
+        const f = analyticsFixture();
+        const test = yield* harness({ analytics: f.service });
+        const notebook = ComputeSessionId.make("notebook");
+        yield* test.use(
+          Effect.gen(function* () {
+            const service = yield* ComputeSessionService;
+            yield* service.startSession(
+              startInput({
+                runOnce: {
+                  executionId: ComputeExecutionId.make("only"),
+                  code: "print(1)",
+                  source: { _tag: "console" },
+                },
+              }),
+            );
+            yield* waitForSession("stopped");
+            const session = yield* service.startSession(
+              startInput({
+                sessionId: notebook,
+                owner: { _tag: "file", path: "private/study.ipynb" },
+                requester: "agent",
+              }),
+            );
+            yield* service.stopSession({
+              projectId: PROJECT_ID,
+              sessionId: notebook,
+              expectedGeneration: session.generation,
+            });
+          }),
+        );
+        expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+          expect.objectContaining({
+            endReason: "completed",
+            sessionKind: "run-once",
+            actor: "user",
+          }),
+          expect.objectContaining({
+            endReason: "stopped",
+            sessionKind: "notebook",
+            actor: "agent",
+          }),
+        ]);
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("reports one start for a run that waits for room, however often it was refused", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service, capacity: 1 });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          const held = yield* start;
+          const waiting = startInput({ sessionId: ComputeSessionId.make("next") });
+          const refusals = [true, true, false].map((waitsForRoom) =>
+            Effect.flip(service.startSession({ ...waiting, waitsForRoom })),
+          );
+          // Two refusals while it waits, then room.
+          yield* refusals[0]!;
+          yield* refusals[1]!;
+          expect(named(f.events, "compute-session")).toHaveLength(2);
+          yield* service.stopSession({
+            projectId: PROJECT_ID,
+            sessionId: SESSION_ID,
+            expectedGeneration: held.generation,
+          });
+          yield* service.startSession({ ...waiting, waitsForRoom: true });
+          // One that gives up is refused once.
+          const late = { ...waiting, sessionId: ComputeSessionId.make("late") };
+          yield* Effect.flip(service.startSession({ ...late, waitsForRoom: true }));
+          yield* Effect.flip(service.startSession(late));
+        }),
+      );
+      expect(
+        named(f.events, "compute-session")
+          .slice(2)
+          .map((event) => [event.name, event.properties?.waitedForRoom]),
+      ).toEqual([
+        ["scient.operation.started", true],
+        ["scient.operation.completed", undefined],
+        ["scient.operation.started", true],
+        ["scient.operation.failed", true],
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("sends a start's outcome even when it cannot be saved", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({
+        analytics: f.service,
+        openFails: Effect.void,
+        transformStore: (store) => ({
+          ...store,
+          writeSession: (record) =>
+            record.status === "starting"
+              ? store.writeSession(record)
+              : store.writeSession({ ...record, sessionId: "\u0000" as never }),
+        }),
+      });
+      yield* test.use(Effect.flip(start));
+      expect(named(f.events, "compute-session").map((event) => event.name)).toEqual([
+        "scient.operation.started",
+        "scient.operation.failed",
+      ]);
+      expect(named(f.events, "compute-session")[1]?.properties).toMatchObject({
+        failureCategory: "runtime-start",
+        failureStep: "connection",
+      });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("settles a crash while starting as a failed start, without the days in between", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service });
+      yield* TestClock.setTime(Date.parse(OBSERVED_AT) + 3 * 86_400_000);
+      yield* test.use(
+        Effect.gen(function* () {
+          const store = yield* LocalComputeStore.LocalComputeStore;
+          for (const status of ["starting", "ready"] as const)
+            yield* store.writeSession({
+              ...leftoverSession,
+              sessionId: ComputeSessionId.make(status),
+              status,
+              lastActivityAt: "2026-08-20T09:00:30.000Z",
+            });
+          yield* (yield* ComputeSessionService).listSessions({ projectId: OTHER_PROJECT_ID });
+        }),
+      );
+      expect(
+        f.events
+          .filter((event) => event.properties?.failureCategory === "app-restart")
+          .map((event) => [event.name, event.properties?.durationMs, event.properties?.recovered])
+          .toSorted(),
+      ).toEqual([
+        ["compute.session.ended", 30_000, true],
+        ["scient.operation.failed", 30_000, undefined],
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("reports where a package went, and a failed add with its step and owner", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({
+        analytics: f.service,
+        adapter: packagesAdapter,
+        runtimeProfiles: [{ ...PROFILE, source: "managed" }],
+        libraries: {
+          folder: () => Effect.succeed("/compute/added"),
+          add: (target: Parameters<PythonLibraries["add"]>[0]) =>
+            target.distribution === "docx"
+              ? Effect.fail(
+                  markPackageInstallFailure(
+                    new ComputeRuntimeError({ operation: "prepare", message: "private" }),
+                    "runtime-changed",
+                    "identify",
+                  ),
+                )
+              : Effect.succeed({ into: "environment" as const }),
+        } as unknown as PythonLibraries,
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* start;
+          const add = (distribution: string) =>
+            service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution,
+            });
+          yield* add("scikit-learn");
+          yield* Effect.flip(add("docx"));
+        }),
+      );
+      const installs = named(f.events, "compute-package-install");
+      expect(installs[1]).toMatchObject({
+        name: "scient.operation.completed",
+        properties: { packageName: "scikit-learn", packageDestination: "project" },
+      });
+      expect(installs[3]).toMatchObject({
+        name: "scient.operation.failed",
+        properties: {
+          // `docx` on the index is not the package that provides the module `docx`.
+          packageName: "unlisted",
+          installer: "uv",
+          installStep: "identify",
+          failureCategory: "runtime-changed",
+          failureOwner: "scient",
+        },
+      });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("reports a package added to a session that is not running as the caller's", () =>
+    Effect.gen(function* () {
+      const f = analyticsFixture();
+      const test = yield* harness({ analytics: f.service });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* service
+            .addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: ComputeSessionId.make("missing"),
+              distribution: "private-lab-utils",
+            })
+            .pipe(Effect.flip);
+          yield* service
+            .addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: ComputeSessionId.make("missing"),
+              distribution: "pandas",
+            })
+            .pipe(Effect.flip);
+        }),
+      );
+      expect(
+        named(f.events, "compute-package-install").map((event) => [
+          event.name,
+          event.properties?.packageName,
+          event.properties?.failureCategory,
+        ]),
+      ).toEqual([
+        ["scient.operation.started", "unlisted", undefined],
+        ["scient.operation.failed", "unlisted", "session-not-running"],
+        ["scient.operation.started", "pandas", undefined],
+        ["scient.operation.failed", "pandas", "session-not-running"],
+      ]);
+      expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private-lab/u);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 });
@@ -1691,7 +2344,7 @@ describe("compute session execution", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("stops a notebook's queued cells when one of its cells does not succeed", () =>
+  it.live("stops a notebook's queued cells when one of its cells does not succeed", () =>
     Effect.gen(function* () {
       const test = yield* harness();
       const cell = (path: string, id: string): ComputeExecutionSource => ({
@@ -1908,37 +2561,9 @@ describe("compute session recovery", () => {
   it.effect("settles every project's leftover sessions at startup, opened or not", () =>
     Effect.gen(function* () {
       const test = yield* harness();
-      const stale: ComputeSessionRecord = {
-        sessionId: SESSION_ID,
-        projectId: OTHER_PROJECT_ID,
-        label: "Analysis",
-        owner: { _tag: "agent", threadId: "a" as never },
-        languageId: PYTHON,
-        transportKind: BRIDGE,
-        workingDirectory: process.cwd(),
-        runtime: PROFILE,
-        identity: IDENTITY,
-        environmentFingerprint: null,
-        generation: INITIAL_COMPUTE_SESSION_GENERATION,
-        status: "ready",
-        activity: "idle",
-        activeExecutionId: null,
-        pendingCount: 0,
-        storage: {
-          status: "retained",
-          outputBytes: 0,
-          imageBytes: 0,
-          totalBytes: 0,
-          removedAt: null,
-        },
-        createdAt: OBSERVED_AT,
-        lastActivityAt: OBSERVED_AT,
-        closedAt: null,
-        lostReason: null,
-      };
       yield* test.use(
         Effect.gen(function* () {
-          yield* (yield* LocalComputeStore.LocalComputeStore).writeSession(stale);
+          yield* (yield* LocalComputeStore.LocalComputeStore).writeSession(leftoverSession);
         }),
       );
       yield* test.use(

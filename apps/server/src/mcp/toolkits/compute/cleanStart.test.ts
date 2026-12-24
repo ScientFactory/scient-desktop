@@ -18,10 +18,17 @@ import * as Stream from "effect/Stream";
 import { computeWorkspaceResolverForTest } from "../../../scient/compute/ComputeWorkspaceTestUtils.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
+import {
+  noteToolFailure,
+  scientToolOutcome,
+  ToolFailureNote,
+  type ToolFailureFacts,
+} from "../../../telemetry/ScientMcpAnalytics.ts";
 import { isUnlistedScientTool } from "../../ScientMcpProtocol.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import {
   readScientComputeOutput,
+  runScientCompute,
   runScientComputeFile,
   saveScientComputeSession,
 } from "./handlers.ts";
@@ -105,6 +112,7 @@ const fakeGateway = (live: ComputeSessionRecord | null = null) => {
       ),
     startSession: (input: {
       readonly sessionId: string;
+      readonly waitsForRoom?: boolean;
       readonly runOnce: { readonly executionId: string };
     }) =>
       Effect.sync(() => {
@@ -310,16 +318,53 @@ const noRoom = {
 it.live("waits for room instead of failing while another clean run ends", () =>
   Effect.gen(function* () {
     const { gateway, calls } = fakeGateway();
-    let refusals = 0;
+    const waits: Array<boolean | undefined> = [];
     const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 5 }), {
       ...gateway,
       startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
         Effect.suspend(() =>
-          refusals++ === 0 ? Effect.fail(noRoom) : gateway.startSession(input),
+          waits.push(input.waitsForRoom) === 1 ? Effect.fail(noRoom) : gateway.startSession(input),
         ),
     });
     expect(result._tag).toBe("Success");
     expect(calls.started).toHaveLength(1);
+    // Refusals while it waits are not the run's outcome, so telemetry must be told it waits.
+    expect(waits).toEqual([true, true]);
+  }),
+);
+
+// regression: a second wrapping dropped the class, so a full host was reported as `unknown`.
+it.live("keeps why a full host refused, through the real handlers", () =>
+  Effect.gen(function* () {
+    const { gateway } = fakeGateway();
+    const waits: Array<boolean | undefined> = [];
+    const full = {
+      ...gateway,
+      startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+        Effect.suspend(() => {
+          waits.push(input.waitsForRoom);
+          return Effect.fail(noRoom);
+        }),
+      ownedSessions: () => Effect.succeed([]),
+    };
+    for (const result of [
+      yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), full),
+      yield* inProject(runScientCompute({ code: "print(1)", waitSeconds: 0 }), full),
+    ]) {
+      const facts: ToolFailureFacts = {};
+      if (result._tag === "Failure")
+        yield* noteToolFailure(result.failure).pipe(Effect.provideService(ToolFailureNote, facts));
+      expect(
+        scientToolOutcome({ content: [{ type: "text", text: "private" }], isError: true }, facts),
+      ).toMatchObject({
+        outcome: "error",
+        errorCode: "compute_failed",
+        failureClass: "compute_capacity_reached",
+        failureOwner: "scient",
+      });
+    }
+    // The clean run's last attempt says it no longer waits, so its refusal is counted once.
+    expect(waits.slice(-2)).toEqual([undefined, undefined]);
   }),
 );
 

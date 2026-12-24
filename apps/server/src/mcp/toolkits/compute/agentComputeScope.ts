@@ -16,6 +16,8 @@ import * as Stream from "effect/Stream";
 
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
+import { computeToolFailure } from "../../../telemetry/ComputeFailures.ts";
+import { withFailureClass } from "../../../telemetry/ScientMcpAnalytics.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import {
   endedPredecessor,
@@ -30,9 +32,19 @@ type ToolErrorCode = ConstructorParameters<typeof ScientComputeToolError>[0]["co
 export const toolError = (code: ToolErrorCode, message: string) =>
   new ScientComputeToolError({ code, message });
 const isToolError = Schema.is(ScientComputeToolError);
-/** Any failure as this toolkit's own; one that already is keeps its code. */
-export const computeFailed = (error: { readonly message: string }): ScientComputeToolError =>
-  isToolError(error) ? error : toolError("compute-failed", error.message);
+/**
+ * Any failure as this toolkit's own; one that already is keeps its code and class. A compute
+ * failure keeps its typed reason as a closed class with its owner, so the tool's outcome says why
+ * without reading its message.
+ */
+export const computeFailed = (error: { readonly message: string }): ScientComputeToolError => {
+  if (isToolError(error)) return error;
+  const failure = toolError("compute-failed", error.message);
+  const known = computeToolFailure(error);
+  return known === undefined
+    ? failure
+    : withFailureClass(failure, known.failureClass, known.failureOwner);
+};
 
 /** The thread's project and identity; every compute tool acts in the caller's own project. */
 export const agentScope = Effect.fn("ScientComputeToolkit.scope")(function* () {

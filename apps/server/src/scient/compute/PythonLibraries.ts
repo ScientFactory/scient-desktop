@@ -13,6 +13,10 @@ import * as Semaphore from "effect/Semaphore";
 
 import type { ExecutionProcessPort } from "@scientfactory/execution";
 import { runtimeFilesystem } from "@scientfactory/provider-runtime";
+import {
+  installerStepFailure,
+  markPackageInstallFailure as marked,
+} from "../../telemetry/PackageInstallAnalytics.ts";
 import { privateKernelDirectory } from "./KernelSpecs.ts";
 import {
   managedPythonProvisioningEnvironment,
@@ -296,6 +300,11 @@ export interface PythonPackageAddition {
   readonly note: string;
 }
 
+/** An installer step's failure as an error, marked with the step for telemetry. */
+type StepFailure = (
+  step: "inspect" | "resolve" | "download",
+) => (cause: { readonly message: string }) => ComputeRuntimeError;
+
 /**
  * Adds packages for a Python. A project's own virtual environment gets them through uv, recorded
  * in its manifest, so the code runs the same outside Scient. Any other Python stays untouched:
@@ -371,7 +380,12 @@ export function makePythonLibraries(input: {
 
   const ensureUv = Effect.tryPromise({
     try: (signal) => input.uv(signal),
-    catch: (cause) => librariesError("Scient's package installer is unavailable.", cause),
+    catch: (cause) =>
+      marked(
+        librariesError("Scient's package installer is unavailable.", cause),
+        "installer-unavailable",
+        "resolve",
+      ),
   });
 
   /** A scratch folder for one add, removed when it ends. */
@@ -383,7 +397,12 @@ export function makePythonLibraries(input: {
           await NodeFSP.mkdir(work, { recursive: true, mode: 0o700 });
           return work;
         },
-        catch: (cause) => librariesError("Scient could not prepare a working folder.", cause),
+        catch: (cause) =>
+          marked(
+            librariesError("Scient could not prepare a working folder.", cause),
+            "filesystem",
+            "inspect",
+          ),
       }),
       use,
       (work) =>
@@ -392,12 +411,23 @@ export function makePythonLibraries(input: {
         ),
     );
 
+  const readResolution = (path: string) =>
+    Effect.tryPromise({
+      try: () => NodeFSP.readFile(path, "utf8"),
+      catch: (cause) =>
+        marked(
+          librariesError("Scient could not read the resolved packages.", cause),
+          "filesystem",
+          "resolve",
+        ),
+    });
+
   /** Lists what the Python can import, with the `paths` after its own: a constraints file and text. */
   const listInstalled = Effect.fn("PythonLibraries.listInstalled")(function* (
     executable: string,
     work: string,
     paths: ReadonlyArray<string>,
-    failed: (cause: { readonly message: string }) => ComputeRuntimeError,
+    failed: StepFailure,
   ) {
     const id = NodeCrypto.randomUUID();
     const constraints = NodePath.join(work, `constraints-${id}.txt`);
@@ -408,10 +438,15 @@ export function makePythonLibraries(input: {
       ["-c", INSTALLED_SCRIPT, constraints, present, ...paths],
       input.computeDir,
       input.environment,
-    ).pipe(Effect.mapError(failed));
+    ).pipe(Effect.mapError(failed("inspect")));
     const presentText = yield* Effect.tryPromise({
       try: () => NodeFSP.readFile(present, "utf8"),
-      catch: (cause) => librariesError("Scient could not read the installed packages.", cause),
+      catch: (cause) =>
+        marked(
+          librariesError("Scient could not read the installed packages.", cause),
+          "filesystem",
+          "inspect",
+        ),
     });
     return { constraints, present: presentText };
   });
@@ -442,11 +477,16 @@ export function makePythonLibraries(input: {
     readonly distribution: string;
   }
   const environmentFailure =
-    ({ distribution }: EnvironmentTarget) =>
-    (cause: { readonly message: string }) =>
-      librariesError(
-        `${distribution} could not be added: ${explainInstallFailure(distribution, cause.message, "environment")}`,
-        cause,
+    ({ distribution }: EnvironmentTarget): StepFailure =>
+    (step) =>
+    (cause) =>
+      marked(
+        librariesError(
+          `${distribution} could not be added: ${explainInstallFailure(distribution, cause.message, "environment")}`,
+          cause,
+        ),
+        installerStepFailure(step, cause.message),
+        step,
       );
   const projectOptions = (executable: string) => [
     "--python",
@@ -473,9 +513,13 @@ export function makePythonLibraries(input: {
           ? yield* Effect.tryPromise({
               try: () => readProjectRequirements(root, file),
               catch: (cause) =>
-                librariesError(
-                  `Scient could not check all the package pins. Use up to ${MAXIMUM_REQUIREMENT_FILES} readable files inside the project, including requirements.txt.`,
-                  cause,
+                marked(
+                  librariesError(
+                    `Scient could not check all the package pins. Use up to ${MAXIMUM_REQUIREMENT_FILES} readable files inside the project, including requirements.txt.`,
+                    cause,
+                  ),
+                  "filesystem",
+                  "validate",
                 ),
             })
           : { texts: [], constraintTexts: [], keep: null };
@@ -493,7 +537,12 @@ export function makePythonLibraries(input: {
         const write = (path: string, lines: ReadonlyArray<string>) =>
           Effect.tryPromise({
             try: () => NodeFSP.writeFile(path, `${lines.join("\n")}\n`),
-            catch: (cause) => librariesError("Scient could not prepare the install.", cause),
+            catch: (cause) =>
+              marked(
+                librariesError("Scient could not prepare the install.", cause),
+                "filesystem",
+                "resolve",
+              ),
           });
         yield* write(files.request, [...options, ...(listed.length > 0 ? listed : [distribution])]);
         yield* write(files.pins, constraints);
@@ -519,22 +568,27 @@ export function makePythonLibraries(input: {
           ],
           root,
           projectEnvironment(),
-        ).pipe(Effect.mapError(failed));
-        const resolvedText = yield* Effect.tryPromise({
-          try: () => NodeFSP.readFile(files.resolved, "utf8"),
-          catch: (cause) => librariesError("Scient could not read the resolved packages.", cause),
-        });
+        ).pipe(Effect.mapError(failed("resolve")));
+        const resolvedText = yield* readResolution(files.resolved);
         const { missing, conflicts } = planInstall(installed.present, resolvedText);
         if (conflicts.length > 0)
-          return yield* librariesError(
-            `${distribution} was not added, and nothing was changed: it needs ${conflicts.join("; ")}. ${conflictHint(distribution, "environment")}`,
+          return yield* marked(
+            librariesError(
+              `${distribution} was not added, and nothing was changed: it needs ${conflicts.join("; ")}. ${conflictHint(distribution, "environment")}`,
+            ),
+            "package-conflict",
+            "resolve",
           );
         const wanted = normalizedName(distribution);
         const pin = missing.find((line) => normalizedName(line.split(/==| @ /u)[0]!) === wanted);
         const present = presentVersions(installed.present).get(wanted);
         if (pin === undefined && present === undefined)
-          return yield* librariesError(
-            `The resolver did not select ${distribution} for this Python. Check the environment markers in the project requirements.`,
+          return yield* marked(
+            librariesError(
+              `The resolver did not select ${distribution} for this Python. Check the environment markers in the project requirements.`,
+            ),
+            "package-conflict",
+            "resolve",
           );
         if (missing.length > 0) {
           yield* write(files.install, [...options, ...missing]);
@@ -544,7 +598,7 @@ export function makePythonLibraries(input: {
             ["pip", "install", "--no-deps", "-r", files.install, ...projectOptions(executable)],
             root,
             projectEnvironment(),
-          ).pipe(Effect.mapError(failed));
+          ).pipe(Effect.mapError(failed("download")));
         }
         const version = pin?.split("==")[1] ?? present ?? null;
         const record = Effect.tryPromise({
@@ -605,11 +659,15 @@ export function makePythonLibraries(input: {
         { ...projectEnvironment(), UV_PROJECT_ENVIRONMENT: target.prefix },
         true,
       ).pipe(
-        Effect.mapError(failed),
+        Effect.mapError(failed("resolve")),
         Effect.flatMap((json) =>
           decodeUvSyncPlan(json).pipe(
             Effect.mapError((cause) =>
-              librariesError("uv gave an unexpected answer, so nothing was changed.", cause),
+              marked(
+                librariesError("uv gave an unexpected answer, so nothing was changed.", cause),
+                undefined,
+                "resolve",
+              ),
             ),
           ),
         ),
@@ -617,8 +675,12 @@ export function makePythonLibraries(input: {
       );
     const before = yield* wouldChange(root);
     if (before.replaced.length > 0)
-      return yield* librariesError(
-        `${distribution} was not added, and nothing was changed: this environment differs from the project's uv.lock, and uv would sync it (${before.replaced.join("; ")}). Run uv sync, or record those versions with uv add, then add it again.`,
+      return yield* marked(
+        librariesError(
+          `${distribution} was not added, and nothing was changed: this environment differs from the project's uv.lock, and uv would sync it (${before.replaced.join("; ")}). Run uv sync, or record those versions with uv add, then add it again.`,
+        ),
+        "package-conflict",
+        "resolve",
       );
     return yield* scratch((work) =>
       Effect.gen(function* () {
@@ -640,9 +702,13 @@ export function makePythonLibraries(input: {
             return snapshots;
           },
           catch: (cause) =>
-            librariesError(
-              "Scient could not copy pyproject.toml and uv.lock to check the addition.",
-              cause,
+            marked(
+              librariesError(
+                "Scient could not copy pyproject.toml and uv.lock to check the addition.",
+                cause,
+              ),
+              "filesystem",
+              "resolve",
             ),
         });
         yield* run(
@@ -651,17 +717,25 @@ export function makePythonLibraries(input: {
           ["add", "--no-sync", ...options, distribution],
           work,
           projectEnvironment(),
-        ).pipe(Effect.mapError(failed));
+        ).pipe(Effect.mapError(failed("resolve")));
         const plan = yield* wouldChange(work);
         if (plan.replaced.length > 0)
-          return yield* librariesError(
-            `${distribution} was not added, and nothing was changed: ${plan.replaced.join("; ")}. ${conflictHint(distribution, "environment")}`,
+          return yield* marked(
+            librariesError(
+              `${distribution} was not added, and nothing was changed: ${plan.replaced.join("; ")}. ${conflictHint(distribution, "environment")}`,
+            ),
+            "package-conflict",
+            "resolve",
           );
         const files = yield* Effect.forEach(manifests, (file) =>
           Effect.tryPromise({
             try: async () => ({ ...file, proposed: await NodeFSP.readFile(file.staged) }),
             catch: (cause) =>
-              librariesError("Scient could not read the proposed uv project.", cause),
+              marked(
+                librariesError("Scient could not read the proposed uv project.", cause),
+                "filesystem",
+                "resolve",
+              ),
           }),
         );
         type Manifest = (typeof files)[number];
@@ -694,9 +768,13 @@ export function makePythonLibraries(input: {
             }
           },
           catch: (cause) =>
-            librariesError(
-              "The project's pyproject.toml or uv.lock changed or could not be updated. Check both files and try again.",
-              cause,
+            marked(
+              librariesError(
+                "The project's pyproject.toml or uv.lock changed or could not be updated. Check both files and try again.",
+                cause,
+              ),
+              "filesystem",
+              "resolve",
             ),
         });
         const restore = Effect.tryPromise({
@@ -712,9 +790,13 @@ export function makePythonLibraries(input: {
             if (incomplete) throw new Error("Could not restore both manifests.");
           },
           catch: (cause) =>
-            librariesError(
-              "The install failed and Scient could not restore all project files. Check pyproject.toml and uv.lock before running uv again.",
-              cause,
+            marked(
+              librariesError(
+                "The install failed and Scient could not restore all project files. Check pyproject.toml and uv.lock before running uv again.",
+                cause,
+              ),
+              "filesystem",
+              "resolve",
             ),
         }).pipe(Effect.uninterruptible);
         yield* publish.pipe(
@@ -726,7 +808,7 @@ export function makePythonLibraries(input: {
               ["sync", "--inexact", "--frozen", ...options],
               root,
               projectEnvironment(),
-            ).pipe(Effect.mapError(failed)),
+            ).pipe(Effect.mapError(failed("download"))),
           ),
           Effect.tapError(() => restore),
           Effect.onInterrupt(() =>
@@ -814,13 +896,21 @@ export function makePythonLibraries(input: {
       "--color",
       "never",
     ];
-    const failed = (cause: { readonly message: string }) =>
-      librariesError(
-        `${distribution} could not be added: ${explainInstallFailure(distribution, cause.message)}`,
-        cause,
+    const failed: StepFailure = (step) => (cause) =>
+      marked(
+        librariesError(
+          `${distribution} could not be added: ${explainInstallFailure(distribution, cause.message)}`,
+          cause,
+        ),
+        installerStepFailure(step, cause.message),
+        step,
       );
     const fileError = (cause: unknown) =>
-      librariesError(`Scient could not write ${distribution} to its library folder.`, cause);
+      marked(
+        librariesError(`Scient could not write ${distribution} to its library folder.`, cause),
+        "filesystem",
+        "publish",
+      );
     const added = Effect.gen(function* () {
       const additions = yield* Effect.tryPromise({
         try: async () => {
@@ -857,15 +947,16 @@ export function makePythonLibraries(input: {
         ],
         work,
         environment,
-      ).pipe(Effect.mapError(failed));
-      const resolvedText = yield* Effect.tryPromise({
-        try: () => NodeFSP.readFile(files.resolved, "utf8"),
-        catch: (cause) => librariesError("Scient could not read the resolved packages.", cause),
-      });
+      ).pipe(Effect.mapError(failed("resolve")));
+      const resolvedText = yield* readResolution(files.resolved);
       const { missing, conflicts } = planInstall(installed.present, resolvedText);
       if (conflicts.length > 0)
-        return yield* librariesError(
-          `${distribution} needs ${conflicts.join("; ")}. Scient keeps the versions this Python has; a project environment, or Scient-managed Python, can hold it.`,
+        return yield* marked(
+          librariesError(
+            `${distribution} needs ${conflicts.join("; ")}. Scient keeps the versions this Python has; a project environment, or Scient-managed Python, can hold it.`,
+          ),
+          "package-conflict",
+          "resolve",
         );
       if (missing.length === 0) return missing;
       yield* run(
@@ -874,7 +965,7 @@ export function makePythonLibraries(input: {
         ["pip", "install", "--target", files.staged, "--no-deps", ...uvOptions, ...missing],
         work,
         environment,
-      ).pipe(Effect.mapError(failed));
+      ).pipe(Effect.mapError(failed("download")));
       // One rename publishes the whole addition; a kernel appends it before its next cell.
       const name = `${yield* Clock.currentTimeMillis}-${NodeCrypto.randomUUID().slice(0, 8)}`;
       yield* Effect.tryPromise({
@@ -921,12 +1012,22 @@ export function makePythonLibraries(input: {
   }) {
     const { executable, distribution } = target;
     if (!isDistributionName(distribution))
-      return yield* librariesError(`"${distribution}" is not a package name.`);
-    const python = yield* identify(executable);
+      return yield* marked(
+        librariesError(`"${distribution}" is not a package name.`),
+        "invalid-package-name",
+        "validate",
+      );
+    const python = yield* identify(executable).pipe(
+      Effect.mapError((error) => marked(error, "runtime-changed", "identify")),
+    );
     const directory = folderFor(python.prefix, python.version);
     if (target.launched !== undefined && target.launched.folder !== directory)
-      return yield* librariesError(
-        "This Python changed since the session started. Restart the session, then add the package again.",
+      return yield* marked(
+        librariesError(
+          "This Python changed since the session started. Restart the session, then add the package again.",
+        ),
+        "runtime-changed",
+        "identify",
       );
     const facts = yield* Effect.promise(async () => {
       const root = await resolved(target.projectRoot);
@@ -951,7 +1052,7 @@ export function makePythonLibraries(input: {
     const plan = planPackageDestination(facts.python, facts.project, target.into);
     const result =
       "refused" in plan
-        ? yield* librariesError(plan.refused)
+        ? yield* marked(librariesError(plan.refused), "destination-refused", "validate")
         : plan.into === "environment"
           ? yield* installLock(directory).withPermits(1)(
               addToEnvironment({
