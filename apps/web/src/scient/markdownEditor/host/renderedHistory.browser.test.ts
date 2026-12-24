@@ -235,6 +235,11 @@ function mount(fixture: Fixture, initial: string, options: MountOptions = {}) {
       editorUpdates.run("outside", { round: () => null, show: () => "done", ended });
       return ended;
     },
+    /** The view waits to show a newer document, as `richCatchUp` does; call the result to end it. */
+    waitForDocument: () => {
+      editorUpdates.run("document", { round: () => "wait", show: () => "done", ended: () => {} });
+      return () => editorUpdates.stop("document");
+    },
     controller: editor,
     view,
     handOff,
@@ -561,6 +566,28 @@ describe("Rendered undo and redo through the document's history", () => {
       expect(fixture.errors).toEqual([]);
     },
   );
+
+  it("takes no step for a press made before the view shows the newest document", async () => {
+    await using fixture = createFixture();
+    const t = mount(fixture, "One.\n", { sourceSteps: [{ start: 3, end: 3, replacement: "!" }] });
+    const caughtUp = t.waitForDocument();
+    t.lease.applyEdit({
+      basedOnVersion: t.lease.getSnapshot().editVersion,
+      patches: [{ start: 0, end: 0, replacement: "New. " }],
+      origin: "source",
+      history: "new",
+    });
+    expect(t.history.undo()).toBe(false);
+    t.catchUp();
+    caughtUp();
+    // Less urgent than a step, it has its turn only once no step waits.
+    const outside = t.outsideChange();
+    await expect.poll(() => outside.mock.calls.length).toBe(1);
+    expect(t.lease.getSnapshot().draftSource).toBe("New. One!.\n");
+    expect(t.history.undo()).toBe(true);
+    expect(t.shown()).toBe("One!.\n");
+    expect(fixture.errors).toEqual([]);
+  });
 
   it("takes nothing after it is disposed while a step waits", async () => {
     await using fixture = createFixture();

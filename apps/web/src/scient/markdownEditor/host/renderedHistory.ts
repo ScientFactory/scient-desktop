@@ -254,6 +254,8 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
     // nothing else moves until it is resolved.
     if (controller.session.pendingWriteback !== null)
       return direction === "undo" && controller.revertRefusedEdit();
+    // Not caught up with the document yet, the view cannot show which step the press is for.
+    if (updates.has("document")) return false;
     hadFocus ||= view.dom.contains(view.dom.ownerDocument.activeElement);
     if (updates.has("step")) {
       if (presses.length <= MAX_QUEUED_STEPS) presses.push(direction);
