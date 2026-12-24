@@ -1,9 +1,9 @@
 import { Schema } from "effect";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useEffectEvent } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -13,11 +13,6 @@ import {
 
 import type { MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
-import { registerRenameParticipant } from "~/scient/markdownEditor/persistence/renameOpenDocument";
-import { editorCompositions } from "../editorFlush/editorComposition";
-import { Button } from "~/components/ui/button";
-import { namedClipboardTarget, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { attachShortcutHost } from "../keyboard/host";
 import type { FileCitation, LocalApi } from "@t3tools/contracts";
 import { MarkdownCitationActions } from "./MarkdownCitationActions";
 import type { MarkdownCitationSource, MarkdownCiteHandler } from "./markdownCitation";
@@ -32,7 +27,6 @@ import {
 } from "./linkContextMenu";
 import type { ScientMarkdownLinkOpenHandler } from "./linkOpen";
 import type { ScientMarkdownImageSourceResolver } from "./nodes";
-import type { ScientMarkdownBlockAction } from "./prosemirror/blocks";
 import {
   MarkdownLedgerCancelledError,
   type MarkdownLedgerParser,
@@ -52,14 +46,12 @@ import {
   type ScientMarkdownEditorViewOptions,
 } from "./prosemirror/view";
 import { showScientRichFenceContextMenu } from "./richFenceContextMenu";
-import {
-  SCIENT_MARKDOWN_COMMAND_SHORTCUTS,
-  matchesScientMarkdownShortcut,
-  type ScientMarkdownShortcutId,
-} from "./shortcuts";
 import { showScientMarkdownTableContextMenu } from "./tableContextMenu";
 import { ScientMarkdownControls } from "./ui/ScientMarkdownControls";
+import { PendingInputNotice } from "./ui/PendingInputNotice";
 import { ScientMarkdownFooter } from "./ui/ScientMarkdownFooter";
+import { useDocumentShortcuts } from "./useDocumentShortcuts";
+import { useEditorPresentation } from "./useEditorPresentation";
 import { useFinalUnmount } from "./useFinalUnmount";
 import {
   documentIdentity,
@@ -79,19 +71,14 @@ import {
 } from "./host/renderedHistory";
 import { createRichCatchUp, type RichCatchUp } from "./host/richCatchUp";
 import { registerRichExternalProjection } from "./host/richExternalProjection";
-import {
-  registerRenderedEditor,
-  uploadedImagePlacement,
-  type UploadedImagePlacement,
-} from "./host/uploadedImagePlacement";
+import { uploadedImagePlacement, type UploadedImagePlacement } from "./host/uploadedImagePlacement";
+import { useOpenEditorRegistration } from "./host/useOpenEditorRegistration";
 import { richViewParticipant } from "./host/richViewParticipant";
 import { useDocumentQuoteTarget } from "../annotations/documentQuoteTargets";
 import { markdownQuote } from "../annotations/quoteFormat";
 import type { LibraryCitationCandidate } from "../sources/libraryCitations";
 import type { ScientMarkdownCitationOpenRequest } from "./prosemirror/citationOpenRequest";
 import { useFormattingRowVisible } from "../writing/formattingRowPreference";
-
-const EMPTY_LIBRARY_CITATIONS: ReadonlyArray<LibraryCitationCandidate> = [];
 
 /** Opens one of the editor's menus as a native menu; null without the desktop bridge. */
 async function showNativeMenu<A, R>(
@@ -102,22 +89,6 @@ async function showNativeMenu<A, R>(
   const api = readLocalApi();
   if (!api) return null;
   return show(arg, (items, position) => api.contextMenu.show(items, position), m);
-}
-
-const CHROME_BLOCK_SHORTCUTS = [
-  ["moveBlockUp", "move-up"],
-  ["moveBlockDown", "move-down"],
-  ["duplicateBlock", "duplicate"],
-] as const satisfies ReadonlyArray<readonly [ScientMarkdownShortcutId, ScientMarkdownBlockAction]>;
-
-// A task checkbox sits inside the editable document but edits no text, like a button.
-function targetOwnsTextEditing(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    !target.matches("input[type='checkbox']") &&
-    target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !==
-      null
-  );
 }
 
 export interface ScientMarkdownWorkspaceSurfaceProps {
@@ -259,8 +230,6 @@ function ScientMarkdownWorkspaceSurfaceOwner(
   useLayoutEffect(() => {
     bindingsRef.current = props;
   });
-  const previousThemeRef = useRef(props.resolvedTheme);
-  const previousWorkspaceResourceIndexKeyRef = useRef(props.workspaceResourceIndexKey);
 
   const [chromeExpanded, setChromeExpanded] = useFormattingRowVisible();
   const [pendingEditorOwner] = useState(() => ({}));
@@ -277,7 +246,6 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     null,
   );
   const controllerRef = useRef<ScientMarkdownEditorView | null>(null);
-  const shortcutHost = useRef<HTMLDivElement>(null);
   const activeViewRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the mounted view in activeViewRef for persistence callbacks
   useLayoutEffect(() => {
@@ -533,10 +501,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
         }
       : null,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the loaded Library to the imperative editor controller
-  useLayoutEffect(() => {
-    controller.setLibraryCitations(props.libraryCitations ?? EMPTY_LIBRARY_CITATIONS);
-  }, [controller, props.libraryCitations]);
+  useEditorPresentation(controller, props);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers an external-projection handler on the persistence lease until unmount
   useLayoutEffect(
@@ -579,52 +544,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       unsubscribe();
     };
   }, [controller, props.viewBinding, editable, readShownVersion, recordShownVersion]);
-
-  // A lost upload of this document, even one from a closed view, can go in here.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lists this editor under its document until unmount
-  useEffect(
-    () => registerRenderedEditor(documentIdentity(props.persistence), controller),
-    [controller, props.persistence],
-  );
-
-  // An in-place rename waits while an input method is composing here.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this document as a rename participant until unmount
-  useEffect(
-    () =>
-      registerRenameParticipant(documentIdentity(props.persistence), {
-        readyToMove: () => !controller.isComposing(),
-      }),
-    [controller, props.persistence],
-  );
-  // A folder flush names this file while an input method is composing here.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this editor's composition state with the editorCompositions registry until unmount
-  useEffect(
-    () =>
-      editorCompositions.register(
-        () => props.persistence.target,
-        () => controller.isComposing(),
-      ),
-    [controller, props.persistence],
-  );
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes the aria label onto the editor controller's DOM surface
-  useEffect(() => controller.setAriaLabel(props.ariaLabel), [controller, props.ariaLabel]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the editor controller's appearance presentation when the resolved theme changes
-  useEffect(() => {
-    if (previousThemeRef.current !== props.resolvedTheme) {
-      previousThemeRef.current = props.resolvedTheme;
-      controller.refreshExternalPresentation("appearance");
-    }
-  }, [controller, props.resolvedTheme]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the editor controller's external presentation when the workspace resource index changes
-  useEffect(() => {
-    if (previousWorkspaceResourceIndexKeyRef.current !== props.workspaceResourceIndexKey) {
-      previousWorkspaceResourceIndexKeyRef.current = props.workspaceResourceIndexKey;
-      controller.refreshExternalPresentation("workspace");
-    }
-  }, [controller, props.workspaceResourceIndexKey]);
+  useOpenEditorRegistration(controller, props.persistence);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the persistence lease and releases the pending-input claim on cleanup
   useLayoutEffect(() => {
@@ -689,35 +609,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
     readBindings().viewBinding.reportUploads([], () => {});
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this surface with the DOM shortcut host and detaches on unmount
-  useEffect(() => {
-    const host = shortcutHost.current;
-    return host
-      ? attachShortcutHost(host, "markdown", {
-          native: (event, command) =>
-            targetOwnsTextEditing(event.target) &&
-            command !== "markdown.find" &&
-            command !== "markdown.link",
-          execute: (command, event) => {
-            if (command === "markdown.find") {
-              controller.requestFind(
-                event.target instanceof HTMLElement && targetOwnsTextEditing(event.target)
-                  ? event.target
-                  : null,
-              );
-              return true;
-            }
-            if (targetOwnsTextEditing(event.target)) return true;
-            return controller.executeKeyboardCommand(command);
-          },
-          accepts: (event) =>
-            !(
-              event.target instanceof Element &&
-              event.target.closest("[data-keybinding-capture]:not([data-document-shortcut-host])")
-            ),
-        })
-      : undefined;
-  }, [controller]);
+  const { shortcutHost, onShortcutKeyDown } = useDocumentShortcuts(controller);
   if (handedOff !== null) throw handedOff.error;
   return (
     <div
@@ -725,55 +617,7 @@ function ScientMarkdownWorkspaceSurfaceOwner(
       data-document-shortcut-host=""
       className="scient-markdown-workspace"
       data-keybinding-capture=""
-      onKeyDown={(event) => {
-        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-        if (matchesScientMarkdownShortcut(event, "find")) {
-          // Find spans the rendered document even when a nested math/code
-          // source field or a portaled control currently owns text focus.
-          event.preventDefault();
-          event.stopPropagation();
-          const returnFocus =
-            event.target instanceof HTMLElement &&
-            event.target !== controller.view?.dom &&
-            targetOwnsTextEditing(event.target)
-              ? event.target
-              : null;
-          controller.requestFind(returnFocus);
-          return;
-        }
-        if (matchesScientMarkdownShortcut(event, "link")) {
-          event.preventDefault();
-          event.stopPropagation();
-          // Nested source fields own text editing and must not mutate the
-          // outer document, but the app palette must not claim their Mod-K.
-          if (!targetOwnsTextEditing(event.target)) controller.requestLinkEdit();
-          return;
-        }
-        // ProseMirror and nested source/input editors own their direct text
-        // commands. This fallback is only for non-text Markdown chrome whose
-        // focus would otherwise strand document shortcuts on a button/menu.
-        if (targetOwnsTextEditing(event.target)) return;
-        if (matchesScientMarkdownShortcut(event, "selectAll")) {
-          event.preventDefault();
-          event.stopPropagation();
-          controller.selectAll();
-          return;
-        }
-        for (const [shortcutId, command] of SCIENT_MARKDOWN_COMMAND_SHORTCUTS) {
-          if (!matchesScientMarkdownShortcut(event, shortcutId)) continue;
-          event.preventDefault();
-          event.stopPropagation();
-          controller.execute(command);
-          return;
-        }
-        for (const [shortcutId, action] of CHROME_BLOCK_SHORTCUTS) {
-          if (!matchesScientMarkdownShortcut(event, shortcutId)) continue;
-          event.preventDefault();
-          event.stopPropagation();
-          controller.executeBlock(action);
-          return;
-        }
-      }}
+      onKeyDown={onShortcutKeyDown}
     >
       {props.uploadImage ? (
         <input
@@ -818,43 +662,11 @@ function ScientMarkdownWorkspaceSurfaceOwner(
           }
           controller={controller}
         />
-        {retainedInput && !canEditPendingInput ? (
-          <div role="status" className="px-3 py-2 text-sm">
-            <T>
-              This document has unfinished input in another open editor. Return there to correct or
-              undo it before editing here.
-            </T>
-          </div>
-        ) : null}
-        {pendingWriteback && canEditPendingInput ? (
-          <div role="status" className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
-            <span>
-              <T>
-                <Var>{pendingWriteback.message}</Var> Your input remains open here. Correct it or
-                undo the change. It is not saved or protected against an app restart.
-              </T>
-            </span>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => controller.executeKeyboardCommand("markdown.undo")}
-            >
-              <T context="button, undoes the last change">Undo</T>
-            </Button>
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() =>
-                void writeTextToClipboard(
-                  JSON.stringify(pendingWriteback.document.toJSON(), null, 2),
-                  namedClipboardTarget("pending document input"),
-                )
-              }
-            >
-              <T>Copy recovery data</T>
-            </Button>
-          </div>
-        ) : null}
+        <PendingInputNotice
+          pending={canEditPendingInput ? pendingWriteback : null}
+          heldElsewhere={retainedInput !== null && !canEditPendingInput}
+          onUndo={() => controller.executeKeyboardCommand("markdown.undo")}
+        />
         <ScientMarkdownFooter controller={controller} updating={updating} />
         {props.citationSource ? (
           <MarkdownCitationActions
