@@ -24,7 +24,10 @@ describe("planInstall", () => {
   const present = ["numpy\t2.3.4", "python-dateutil\t4.0.0", "torch\t2.9.0+cu121"].join("\r\n");
 
   it("installs only what the kernel lacks, a local build standing for its public version", () => {
+    const lab = "lab-tools @ https://example.org/lab_tools-1.0-py3-none-any.whl";
     const resolved = [
+      lab,
+      "torch @ https://example.org/torch.whl",
       "numpy==2.3.4",
       "pandas==3.1.1",
       "Python_DateUtil==4.0.0",
@@ -33,15 +36,9 @@ describe("planInstall", () => {
       "tzdata==2026.6",
     ].join("\n");
     expect(planInstall(present, resolved)).toEqual({
-      missing: ["pandas==3.1.1", "tzdata==2026.6"],
+      missing: [lab, "pandas==3.1.1", "tzdata==2026.6"],
       conflicts: [],
     });
-  });
-
-  it("installs what the project takes from a URL, which has no version to compare", () => {
-    const lab = "lab-tools @ https://example.org/lab_tools-1.0-py3-none-any.whl";
-    expect(planInstall(present, lab).missing).toEqual([lab]);
-    expect(planInstall("lab-tools\t1.0", lab)).toEqual({ missing: [], conflicts: [] });
   });
 
   it("refuses a resolution that needs another version of something installed", () => {
@@ -88,16 +85,11 @@ describe("planPackageDestination", () => {
       into: "scient",
       because: "it is a virtual environment that is not directly in this project's folder",
     });
-    expect(plan({ prefix: "/work/study-other/.venv", basePrefix: "/usr" })).toMatchObject({
-      into: "scient",
-    });
-  });
-
-  it("treats a venv further down, or one Scient built, as not the project's", () => {
-    // A project can be a whole home folder, with other projects' environments under it.
-    expect(
-      plan({ prefix: "/work/study/other/.venv", basePrefix: "/usr" }, { requirements: true }),
-    ).toMatchObject({ into: "scient" });
+    for (const prefix of ["/work/study-other/.venv", "/work/study/other/.venv"]) {
+      expect(plan({ prefix, basePrefix: "/usr" }, { requirements: true })).toMatchObject({
+        into: "scient",
+      });
+    }
     expect(plan({ prefix: "/work/study/python", basePrefix: "/usr", scientOwned: true })).toEqual({
       into: "scient",
       because: "it is Scient's own managed Python",
@@ -106,11 +98,20 @@ describe("planPackageDestination", () => {
 
   it("installs into the project's own venv, recorded where the project declares dependencies", () => {
     const venv = { prefix: "/work/study/.venv", basePrefix: "/usr" };
-    expect(plan(venv, { pyproject: true, uvLock: true })).toEqual({
-      into: "environment",
-      manager: "uv-add",
-      records: "pyproject.toml and uv.lock",
-    });
+    for (const [path, root, prefix] of [
+      [NodePath.posix, project.root, venv.prefix],
+      [NodePath.win32, "c:\\work\\study", "C:\\Work\\Study\\.venv"],
+    ] as const) {
+      expect(
+        planPackageDestination(
+          { ...venv, prefix, conda: false, scientOwned: false },
+          { ...project, root, pyproject: true, uvLock: true },
+          "auto",
+          path,
+          path === NodePath.win32,
+        ),
+      ).toEqual({ into: "environment", manager: "uv-add", records: "pyproject.toml and uv.lock" });
+    }
     expect(plan(venv, { requirements: true })).toEqual({
       into: "environment",
       manager: "uv-pip",
@@ -138,23 +139,6 @@ describe("planPackageDestination", () => {
       "refused",
       expect.stringContaining("this Python is the Python installation itself"),
     );
-  });
-
-  it("compares Windows paths without regard to case", () => {
-    expect(
-      planPackageDestination(
-        {
-          prefix: "C:\\Work\\Study\\.venv",
-          basePrefix: "C:\\Python313",
-          conda: false,
-          scientOwned: false,
-        },
-        { root: "c:\\work\\study", pyproject: true, uvLock: true, requirements: false },
-        "auto",
-        NodePath.win32,
-        true,
-      ),
-    ).toMatchObject({ into: "environment", manager: "uv-add" });
   });
 });
 
@@ -265,6 +249,7 @@ describe.runIf(python !== undefined)("the installed-package listing", () => {
 const fakeProject = (options: {
   readonly present?: string;
   readonly resolved?: string;
+  readonly duringAdd?: (root: string) => void;
   readonly sync?: ReadonlyArray<ReadonlyArray<{ name: string; version: string; action: string }>>;
   readonly filesystem?: Parameters<typeof makePythonLibraries>[0]["filesystem"];
 }) => {
@@ -277,7 +262,7 @@ const fakeProject = (options: {
   for (const folder of [venv, computeDir]) NodeFS.mkdirSync(folder, { recursive: true });
   const ran: Array<string> = [];
   const plans = [...(options.sync ?? [])];
-  const answer = (args: ReadonlyArray<string>) => {
+  const answer = (args: ReadonlyArray<string>, cwd: string) => {
     const after = (flag: string) => args[args.indexOf(flag) + 1]!;
     if (args[0] === "-I")
       return JSON.stringify({
@@ -298,15 +283,17 @@ const fakeProject = (options: {
     );
     if (args[1] === "compile") NodeFS.writeFileSync(after("--output-file"), options.resolved ?? "");
     if (args.includes("--target")) NodeFS.mkdirSync(after("--target"), { recursive: true });
-    if (args[0] === "add")
+    if (args[0] === "add") {
       for (const name of ["pyproject.toml", "uv.lock"])
-        NodeFS.appendFileSync(NodePath.join(study, name), "# uv\n");
+        NodeFS.appendFileSync(NodePath.join(cwd, name), "# uv\n");
+      options.duringAdd?.(study);
+    }
     return args.includes("--dry-run") ? JSON.stringify({ sync: { changes: plans.shift() } }) : "";
   };
   const processes: ExecutionProcessPort = {
-    start: ({ args }) =>
+    start: ({ args, cwd }) =>
       Effect.sync(() => ({
-        output: Stream.make({ stream: "stdout" as const, text: answer(args) }),
+        output: Stream.make({ stream: "stdout" as const, text: answer(args, cwd) }),
         exitCode: Effect.succeed(0),
         cancel: Effect.void,
       })),
@@ -359,18 +346,48 @@ describe("adding to a uv project", () => {
     },
   );
 
-  it.effect(
-    "puts both files back when the package needs another version of an installed one",
-    () => {
-      const project = uvProject({ sync: [[], replacement] });
-      return Effect.gen(function* () {
-        const refused = yield* Effect.flip(project.add());
-        expect(refused.message).toContain("nothing was changed: numpy 2.3.4 would become 2.1.0");
-        expect(project.ran).toEqual(["sync --dry-run", "add", "sync --dry-run"]);
-        expect(manifests(project)).toEqual(["pyproject.toml\n", "uv.lock\n"]);
-      }).pipe(Effect.ensuring(project.remove));
-    },
-  );
+  it.effect("keeps both files untouched when a proposed lock replaces an installed version", () => {
+    const project = uvProject({ sync: [[], replacement] });
+    return Effect.gen(function* () {
+      const refused = yield* Effect.flip(project.add());
+      expect(refused.message).toContain("nothing was changed: numpy 2.3.4 would become 2.1.0");
+      expect(project.ran).toEqual(["sync --dry-run", "add", "sync --dry-run"]);
+      expect(manifests(project)).toEqual(["pyproject.toml\n", "uv.lock\n"]);
+    }).pipe(Effect.ensuring(project.remove));
+  });
+
+  it.effect("keeps a concurrent edit when resolving the new lock", () => {
+    const project = uvProject({
+      sync: [[], []],
+      duringAdd: (root) =>
+        NodeFS.writeFileSync(NodePath.join(root, "pyproject.toml"), "# new edit\n"),
+    });
+    return Effect.gen(function* () {
+      const refused = yield* Effect.flip(project.add());
+      expect(refused.message).toContain("changed");
+      expect(manifests(project)).toEqual(["# new edit\n", "uv.lock\n"]);
+      expect(project.ran).not.toContain("sync");
+    }).pipe(Effect.ensuring(project.remove));
+  });
+
+  it.effect("reports a partial write if restoring the first file also fails", () => {
+    let writes = 0;
+    const project = uvProject({
+      sync: [[], []],
+      filesystem: {
+        rename: async (from, to) => {
+          if (++writes > 1) throw new Error("read-only");
+          NodeFS.renameSync(from, to);
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      const refused = yield* Effect.flip(project.add());
+      expect(refused.message).toContain("could not restore");
+      expect(manifests(project)).toEqual(["pyproject.toml\n# uv\n", "uv.lock\n"]);
+      expect(project.ran).not.toContain("sync");
+    }).pipe(Effect.ensuring(project.remove));
+  });
 
   it.effect("syncs when uv only adds, and names both files", () => {
     const project = uvProject({
@@ -402,14 +419,42 @@ describe("adding to a project venv", () => {
     }).pipe(Effect.ensuring(project.remove));
   });
 
+  it.effect("does not claim a package excluded by its environment marker was installed", () => {
+    const project = fakeProject({ resolved: "" });
+    return Effect.gen(function* () {
+      NodeFS.writeFileSync(project.file("requirements.txt"), "pandas ; python_version < '2'\n");
+      const refused = yield* Effect.flip(project.add());
+      expect(refused.message).toContain("did not select pandas");
+      expect(project.ran).toEqual(["pip compile"]);
+    }).pipe(Effect.ensuring(project.remove));
+  });
+
   it.effect("records it only in a file it can append to safely", () => {
-    const project = fakeProject({ resolved: "pandas==3.1.2\n" });
+    const project = fakeProject({ resolved: "pandas==3.1.2+cu121\n" });
     return Effect.gen(function* () {
       const file = project.file("requirements.txt");
-      NodeFS.writeFileSync(file, "numpy\r\n");
-      expect(yield* project.add()).toMatchObject({ recorded: "requirements.txt" });
-      expect(NodeFS.readFileSync(file, "utf8")).toBe("numpy\r\npandas>=3.1.2\r\n");
+      for (const [text, expected] of [
+        ["\uFEFFnumpy\r\n", "\uFEFFnumpy\r\npandas>=3.1.2\r\n"],
+        ["numpy", "numpy\npandas>=3.1.2\n"],
+        ["", "pandas>=3.1.2\n"],
+      ] as const) {
+        NodeFS.writeFileSync(file, text);
+        expect(yield* project.add()).toMatchObject({ recorded: "requirements.txt" });
+        expect(NodeFS.readFileSync(file, "utf8")).toBe(expected);
+      }
 
+      NodeFS.writeFileSync(project.file("pinned.txt"), "pandas==3.1.2\n");
+      NodeFS.writeFileSync(file, "-c pinned.txt\n");
+      const constrained = yield* project.add();
+      expect(constrained.recorded).toBe("requirements.txt");
+      expect(NodeFS.readFileSync(file, "utf8")).toBe("-c pinned.txt\npandas>=3.1.2\n");
+
+      NodeFS.writeFileSync(project.file("pinned.txt"), "six==1.17 --hash=sha256:abc\n");
+      for (const protectedFile of ["--require-hashes\n", "-r pinned.txt\n"]) {
+        NodeFS.writeFileSync(file, protectedFile);
+        expect((yield* project.add()).recorded).toBeNull();
+        expect(NodeFS.readFileSync(file, "utf8")).toBe(protectedFile);
+      }
       const utf16 = Buffer.from("\uFEFFnumpy\r\n", "utf16le");
       NodeFS.writeFileSync(file, utf16);
       const kept = yield* project.add();

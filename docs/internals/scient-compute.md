@@ -55,8 +55,10 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
     the app's **Add** and `into: scient` keep Scient's folder.
     - A uv project whose `.venv` this is gets `uv add`. uv would sync the whole environment to the
       lock, so a `uv sync --dry-run` comes first and an environment that already differs is refused.
-      `uv add --no-sync` then writes the manifests; a second dry run must only add, or both files
-      are put back and the add is refused.
+      Scient runs `uv add --no-sync` on temporary copies and checks the proposed lock against the
+      real environment. A replacement or a concurrent manifest edit stops the update. On sync
+      failure Scient restores only files that still match its own changes and reports any it could
+      not restore.
     - Any other venv gets a resolution constrained by what is installed and by what
       `requirements.txt` (and the files it includes in the project) names, then only the missing
       pins with `--no-deps`. A listed package installs as listed. An unlisted one is appended as
