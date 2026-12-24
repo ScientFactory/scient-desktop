@@ -521,4 +521,57 @@ describe("typing on in a field after an outside change to its block", () => {
       expect(t.source()).toBe(typed);
     },
   );
+
+  // regression: the selection went into the field after the deleted one, and typing replaced it.
+  it.each(
+    (["forward", "backward"] as const).flatMap((direction) =>
+      [
+        {
+          name: "an equation above code",
+          deleted: "$$\n10\n$$\n\n",
+          kept: "```js\nconst rate = 10\n```\n",
+        },
+        {
+          name: "an equation above an equation",
+          deleted: "$$\nb = 10\n$$\n\n",
+          kept: "$$\na = 10\n$$\n",
+        },
+        {
+          name: "an equation in a sentence",
+          deleted: "$10$ and ",
+          kept: "$x + 10$ are equal.\n",
+        },
+        {
+          name: "a captioned image above code",
+          deleted: '![A](a.png "10")\n\n',
+          kept: "```js\nrate = 10\n```\n",
+        },
+        {
+          name: "code above code",
+          deleted: "```js\n10\n```\n\n",
+          kept: "```js\nrate = 10\n```\n",
+        },
+        {
+          name: "an equation and the code above it",
+          deleted: "```js\nx\n```\n\n$$\n10\n$$\n\n",
+          kept: "```js\nrate = 10\n```\n",
+        },
+      ].map((row) => ({ ...row, direction })),
+    ),
+  )(
+    "leaves a caret when $name with a $direction selection is deleted",
+    async ({ deleted, kept, direction }) => {
+      await using fixture = createFixture();
+      const t = mount(fixture, `Intro\n\n${deleted}${kept}`);
+      const start = t.source().indexOf("10");
+      const range = [start, start + 2] as const;
+      await (direction === "forward" ? t.apply(...range) : t.apply(range[1], range[0]));
+      await act(() => t.controller.focus());
+      expect(document.activeElement).not.toBe(t.view.dom);
+      await t.outside(deleted, "");
+      await userEvent.keyboard("Q");
+      expect(t.source()).toContain("Q");
+      expect(t.source().replace("Q", "")).toBe(`Intro\n\n${kept}`);
+    },
+  );
 });

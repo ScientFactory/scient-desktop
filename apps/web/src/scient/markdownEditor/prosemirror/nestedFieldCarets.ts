@@ -194,8 +194,8 @@ export class ScientNestedFieldCarets {
   /**
    * After an outside change of `text`, the writer goes on in the field now holding their caret, or
    * in the editor there; a field kept in place can stay focused though its node is deselected or
-   * it is hidden. The patches, often a guess from comparing two versions, only find the field: its
-   * own texts say what typing there may replace.
+   * it is hidden. The patches may be a guess and lead to another field, so text stays selected only
+   * where they and the field's own texts agree.
    */
   keepWorking(
     view: EditorView,
@@ -203,28 +203,27 @@ export class ScientNestedFieldCarets {
     before: WorkingField,
     patches: ReadonlyArray<SourcePatch>,
   ): void {
-    if (this.captureFocused(view)) return;
-    const end = Math.max(before.source.anchor, before.source.head);
-    const source = mapSourceSelection(text, { anchor: end, head: end }, patches);
+    const source = mapSourceSelection(text, before.source, patches);
     this.forgetHandoff();
     if (this.place(view, source)) {
-      const after = this.handoff?.text();
-      if (after != null)
-        this.handoff?.place(mapFieldSelection(before.text, after, before.selection), () => {});
+      const field = this.handoff;
+      const after = field?.text();
+      const placed = field?.selection();
+      if (field && after != null && placed) {
+        const own = mapFieldSelection(before.text, after, before.selection);
+        const agreed = own.anchor === placed.anchor && own.head === placed.head;
+        const caret = own.anchor === own.head ? own.head : placed.head;
+        if (!agreed) field.place({ anchor: caret, head: caret }, () => {});
+      }
       if (this.focusHandoff(view)) return;
     }
-    const mapped = this.map.documentSelectionForSourceSelection(source.anchor, source.head);
+    const mapped = this.map.documentSelectionForSourceSelection(source.head, source.head);
     if (mapped) {
-      const doc = view.state.doc;
-      const clamp = (position: number) => Math.max(0, Math.min(position, doc.content.size));
+      const { doc } = view.state;
+      const $caret = doc.resolve(Math.max(0, Math.min(mapped.head, doc.content.size)));
       view.dispatch(
         view.state.tr
-          .setSelection(
-            TextSelection.between(
-              doc.resolve(clamp(mapped.anchor)),
-              doc.resolve(clamp(mapped.head)),
-            ),
-          )
+          .setSelection(TextSelection.between($caret, $caret))
           .setMeta(scientMarkdownTransactionOriginKey, "system")
           .setMeta("addToHistory", false),
       );
