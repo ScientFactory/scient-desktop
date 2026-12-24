@@ -3838,9 +3838,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             : { lastError: undefined }),
           updatedAt,
         })).pipe(credentialCauses.around(connectorId, { type: "moved" }));
+        moves.set(connectorId, (moves.get(connectorId) ?? 0) + 1);
+        eraSeen.delete(connectorId);
       }),
     );
-    eraSeen.delete(connectorId);
     sessions.dropConnector(connectorId);
     rejectedCredentialFingerprints.delete(connectorId);
   });
@@ -4051,7 +4052,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             }),
           {
             modern: speaksModern(record),
-            onVerdict: (verdict) => void seeEra(record, verdict),
+            onVerdict: eraReport(record),
           },
         );
         const transport = new StreamableHTTPClientTransport(new URL(record.url), {
@@ -4315,17 +4316,25 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const seen = eraSeen.get(record.connectorId);
     return seen?.url === record.url ? seen.modern : record.modern === true;
   };
-  const seeEra = (record: ConnectorRecord, modern: boolean) => {
-    eraSeen.set(record.connectorId, { url: record.url, modern });
-    if ((record.modern === true) === modern || pluginHttp.has(record.connectorId)) return;
-    runFork(
-      updateRecord(record.connectorId, (current, updatedAt) => {
-        const latest = speaksModern(current);
-        if ((current.modern === true) === latest) return current;
-        const { modern: _previous, ...rest } = current;
-        return { ...rest, ...(latest ? { modern: latest } : {}), updatedAt };
-      }).pipe(Effect.ignore),
-    );
+  /** Moves of each connector: an answer from before one says nothing about its address now. */
+  const moves = new Map<string, number>();
+  /** Takes the verdict of one exchange with the service, started now. */
+  const eraReport = (record: ConnectorRecord) => {
+    const { connectorId, url } = record;
+    const started = moves.get(connectorId);
+    return (modern: boolean) => {
+      if (moves.get(connectorId) !== started || pluginHttp.has(connectorId)) return;
+      eraSeen.set(connectorId, { url, modern });
+      // Compared with the record as saved then: another answer may have changed it since.
+      runFork(
+        updateRecord(connectorId, (current, updatedAt) => {
+          const latest = speaksModern(current);
+          if ((current.modern === true) === latest) return current;
+          const { modern: _previous, ...rest } = current;
+          return { ...rest, ...(latest ? { modern: latest } : {}), updatedAt };
+        }).pipe(Effect.ignore),
+      );
+    };
   };
   const deliveredOf = (record: ConnectorRecord) =>
     eligibleOf({ ...record, modern: speaksModern(record) });
@@ -4424,6 +4433,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           record !== undefined && speaksModern(record),
         );
       }
+      const reportEra = eraReport(record);
       const providerSessionId = request.scope.thread?.providerSessionId;
       if (providerSessionId === undefined) {
         return connectorUnavailableResponse(
@@ -4649,7 +4659,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
           if (rpc.method === "server/discover") {
             const verdict = error === undefined ? false : discoverVerdict({ error });
-            if (verdict !== undefined) seeEra(record, verdict);
+            if (verdict !== undefined) reportEra(verdict);
           }
           return yield* settle({
             status: response.status,
@@ -4737,7 +4747,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         finish: discoveryFinisher(asked, {
           displayName: record.displayName,
           modernService: () => speaksModern(record),
-          onVerdict: (verdict) => void seeEra(record, verdict),
+          onVerdict: reportEra,
           host: record.local === undefined ? connectorHostOf(record.url) : undefined,
         }),
         onMessage: (document) => {

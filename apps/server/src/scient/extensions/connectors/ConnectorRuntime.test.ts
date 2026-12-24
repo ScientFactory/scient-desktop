@@ -421,6 +421,8 @@ const decodeHeader = (value: string | undefined) => {
 };
 const modernVendor = {
   mode: "modern" as "modern" | "legacy" | "legacy-200" | "down" | "echo-code" | "asks",
+  /** Holds the next discovery at the door; it answers as the mode was when it arrived. */
+  held: undefined as undefined | { arrived: () => void; gate: Promise<void> },
 };
 
 /** A server that speaks only MCP 2026-07-28, as strict as the specification asks. */
@@ -441,8 +443,14 @@ const handleModern = async (
       _meta?: Record<string, unknown>;
     };
   };
-  if (modernVendor.mode === "down") return json(response, 503, {});
-  if (modernVendor.mode === "legacy") return json(response, 400, { error: "Bad request" });
+  const { mode, held } = modernVendor;
+  if (held !== undefined && message.method === "server/discover") {
+    modernVendor.held = undefined;
+    held.arrived();
+    await held.gate;
+  }
+  if (mode === "down") return json(response, 503, {});
+  if (mode === "legacy") return json(response, 400, { error: "Bad request" });
   const fail = (status: number, code: number, text: string, data?: unknown) =>
     json(response, status, {
       jsonrpc: "2.0",
@@ -455,9 +463,9 @@ const handleModern = async (
       id: message.id,
       result: { resultType: "complete", ...value },
     });
-  if (modernVendor.mode === "legacy-200") return fail(200, -32601, "Method not found");
+  if (mode === "legacy-200") return fail(200, -32601, "Method not found");
   // A diagnostic that puts the credential it received in the error's number.
-  if (modernVendor.mode === "echo-code")
+  if (mode === "echo-code")
     return fail(400, Number(request.headers.authorization?.slice("Bearer ".length)), "Refused");
   if (message.params?._meta?.[`${META}protocolVersion`] !== MODERN)
     return fail(400, -32022, "Unsupported protocol version", { supported: [MODERN] });
@@ -493,8 +501,7 @@ const handleModern = async (
         ],
       });
     case "tools/call":
-      if (modernVendor.mode === "asks")
-        return reply({ resultType: "input_required", requestState: "step-1" });
+      if (mode === "asks") return reply({ resultType: "input_required", requestState: "step-1" });
       return reply({
         content: [{ type: "text", text: `sunny in ${message.params?.arguments?.region}` }],
       });
@@ -695,6 +702,7 @@ afterEach(() => {
   vendor = resetVendor(vendor.base);
   internalRequests.length = 0;
   modernVendor.mode = "modern";
+  modernVendor.held = undefined;
 });
 
 const PROJECT = ProjectId.make("project-a");
@@ -1147,6 +1155,47 @@ describe("connectors that speak MCP 2026-07-28", () => {
       expect((yield* readRpc(yield* ask("server/discover"))).result.supportedVersions).toEqual([
         MODERN,
       ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("keeps the latest answer about its version, not one from before a change", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, ask } = yield* setup;
+      const saved = Effect.gen(function* () {
+        // Any change is written after the ones before it.
+        yield* harness.runtime.update({ connectorId, enabled: true });
+        const text = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
+        return text.includes('"modern": true');
+      });
+      const hold = () => {
+        const arrived = Promise.withResolvers<void>();
+        const gate = Promise.withResolvers<void>();
+        modernVendor.held = { arrived: arrived.resolve, gate: gate.promise };
+        return { arrived: Effect.promise(() => arrived.promise), release: gate.resolve };
+      };
+      // Two questions overlap: the one answered last counts, in memory and on disk.
+      const slow = hold();
+      const first = yield* ask("server/discover").pipe(Effect.forkScoped);
+      yield* slow.arrived;
+      modernVendor.mode = "legacy";
+      yield* readText(yield* ask("server/discover"));
+      expect(yield* saved).toBe(false);
+      slow.release();
+      yield* readText(yield* Fiber.join(first));
+      expect(yield* saved).toBe(true);
+
+      // A check that began before the connector moved away and back says nothing any more.
+      modernVendor.mode = "modern";
+      const old = hold();
+      const testing = yield* harness.runtime.test({ connectorId }).pipe(Effect.forkScoped);
+      yield* old.arrived;
+      for (const path of ["/modern/mcp/moved", "/modern/mcp"])
+        yield* harness.runtime.update({ connectorId, url: `${vendor.base}${path}` });
+      modernVendor.mode = "legacy";
+      yield* readText(yield* ask("server/discover"));
+      old.release();
+      yield* Fiber.join(testing);
+      expect(yield* saved).toBe(false);
     }).pipe(Effect.provide(testLayer)),
   );
 
