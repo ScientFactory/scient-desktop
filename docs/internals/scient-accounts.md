@@ -2032,7 +2032,7 @@ this visit, not the row: a university that keeps its last signed-in through a fa
 **Another way in.** When the chosen row is signed out, out of reach or not usable by the task, and the
 pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
 chosen row does at the same sign-in address, and usable by the task's project without asking, profile
-included. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
+included, so one set to Ask counts only once approved for the project. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
 instead. Another way that shows someone else is only passed over: it is never used, and which way is
 looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
 written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
@@ -2051,11 +2051,18 @@ half way, or a pin that can't be written, leaves the task waiting to be pinned, 
 wrong account. A save that lets go of the account writes the task first (`LettingGo` lets it become
 webhook-run) and drops the pin after.
 
+Changing only how a task runs as its sign-in ("Only with…") edits its pin, so a run still waiting for
+that sign-in goes on waiting. Every pin write waits for a save going on (`updateTaskPin` runs in the
+task's edit lane), so none, a run's own verdict included, takes the held pin for no pin.
+
 Every change from the person's own screens names the pin it replaces (`was`, an `AccountTaskPin.mark`)
 and is refused once it is another, as a save over a newer task revision is. Undo of an unpin also names
-the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's. A task edited
+the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's, and a new
+choice who the sign-in was when it was chosen (`as`, its `rowMark`). One that names nobody only changes
+how the task runs as who it already does. A task edited
 or paused while its gate looked never starts with what was read before: the row's `updated_at` is
-compared as the run is marked started, and the task is read and looked at again.
+compared as the run is marked started, and the task is read and looked at again. One that became
+webhook-run by then sends nothing: only a delivery runs it.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
@@ -2086,7 +2093,7 @@ until the task waits anew; the same holds for the `sign-in:` entry. A sign-in wa
 finds the row signed out again starts a new wait, and asks once more: the sign-in that answered it
 settled its entry. A blocked run that changes nothing on the pin writes nothing, so it publishes
 no change. `withNeedsYouSettled` keeps that entry only while the pin waits for one
-of those, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
+of those, or its pin can't be read, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
 Renewal looks at a row a `computer` or `check` wait of an enabled task its pin binds is on
 (`pinWaitsOf`) in its front lane: in the first turn after the wait began, then once an hour
 (`PIN_WAIT_LOOK_MS`) while it lasts, after the rows a person came back for. One such row a turn,
@@ -2099,8 +2106,9 @@ profile or username changed (reason `pinned`). `forSession` lists only the pinne
 run's tabs, existing ones included, are in it. Papers the run asks for carry the task
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
-signs in. A connector the person put with another username at the pin's service is refused
-(`connectorIsSomeoneElse`); one nobody sorted may be anyone's and stays usable. A run whose records
+signs in. A connector the person put with another account at the pin's service is refused
+(`connectorIsSomeoneElse`; the same username at another tenant is another account); one nobody sorted
+may be anyone's and stays usable. With a pin or a run that can't be read, every sorted one is refused. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a

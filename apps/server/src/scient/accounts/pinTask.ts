@@ -9,6 +9,7 @@ import {
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
+import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,7 +20,7 @@ import {
 } from "../../scheduledTasks/ScheduledTaskService.ts";
 import type { TaskPin } from "./AccountPersistence.ts";
 import { AccountsService } from "./AccountsService.ts";
-import { pinBinds, pinMark, samePin } from "./taskPinRules.ts";
+import { pinBinds, pinMark, samePin, stillPinned } from "./taskPinRules.ts";
 import { LettingGo, pinFor } from "./taskPins.ts";
 
 const fail = (reason: AccountsError["reason"], message: string) =>
@@ -33,7 +34,17 @@ const schedulerHere = Effect.serviceOption(ScheduledTaskService).pipe(
   ),
 );
 
-/** The pin a task gets to run as `account`, or why it can't. */
+/** What a task's pin was: `unreadable` says nothing of whose it is. */
+type Before = TaskPin | "unreadable" | undefined;
+
+/** Whether `before` already runs the task with this sign-in, as it is now. */
+const alreadyAs = (before: Before, account: AccountSummary): before is TaskPin =>
+  before !== undefined && before !== "unreadable" && stillPinned(before, account);
+
+/**
+ * The pin a task gets to run as `account`, or why it can't. One it already runs with changes only
+ * how: a run still waiting for that sign-in goes on waiting.
+ */
 const pinOf = Effect.fnUntraced(function* (
   task: {
     readonly id: string;
@@ -43,6 +54,7 @@ const pinOf = Effect.fnUntraced(function* (
   account: AccountSummary,
   environmentId: EnvironmentId,
   only: boolean,
+  before: Before,
 ) {
   // A webhook's deliveries can't be replayed once a signed-out run skipped one.
   if (task.schedule.type === "webhook")
@@ -58,7 +70,9 @@ const pinOf = Effect.fnUntraced(function* (
       "invalid-input",
       `${account.name} has no username yet, so its identity can't be checked. Check it first.`,
     );
-  return pin;
+  if (!alreadyAs(before, account) || before.environmentId !== environmentId) return pin;
+  const { anyWay: _how, ...kept } = before;
+  return { ...kept, ...pin };
 });
 
 /** The task's pin as its person sees it: its `mark`, or null for none. */
@@ -79,6 +93,8 @@ export const saveTaskAs = Effect.fn("AccountsTasks.saveTaskAs")(function* (input
   readonly only: boolean;
   /** The pin this replaces (`AccountTaskPin.mark`), null for none. */
   readonly was: string | null;
+  /** Who the sign-in was when the person chose it (`rowMark`); none when they chose nothing. */
+  readonly as?: string | undefined;
 }) {
   const accounts = yield* AccountsService;
   const scheduler = yield* schedulerHere;
@@ -94,19 +110,23 @@ export const saveTaskAs = Effect.fn("AccountsTasks.saveTaskAs")(function* (input
   return yield* accounts.withTaskEdit(
     id,
     Effect.gen(function* () {
-      if ((yield* markNow(id)) !== input.was)
-        return yield* new ScheduledTaskError({
-          message: "The account this task runs as changed meanwhile. Review it and save again.",
-          taskId: id,
-          reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
-        });
+      const changed = new ScheduledTaskError({
+        message: "The account this task runs as changed meanwhile. Review it and save again.",
+        taskId: id,
+        reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
+      });
+      if ((yield* markNow(id)) !== input.was) return yield* changed;
       if (input.account === undefined)
         return yield* save.pipe(
           Effect.provideService(LettingGo, id),
           Effect.tap(() => set(undefined)),
         );
-      const next = yield* pinOf(task, input.account, input.environmentId, input.only);
       const before = yield* accounts.taskPinOf(id);
+      if (input.as === undefined && !alreadyAs(before, input.account))
+        // Nobody said this is who it should be by now: its runs stop, and say why.
+        return before === undefined ? yield* changed : yield* save;
+      if (input.as !== undefined && input.as !== rowMark(input.account)) return yield* changed;
+      const next = yield* pinOf(task, input.account, input.environmentId, input.only, before);
       if (before !== "unreadable" && before && samePin(before, next)) return yield* save;
       yield* set("held");
       const saved = yield* save.pipe(
@@ -131,6 +151,8 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
   readonly only: boolean;
   /** The pin this replaces (`AccountTaskPin.mark`), null for none. An agent's says nothing. */
   readonly was?: string | null | undefined;
+  /** Who the sign-in was when the person chose it (`rowMark`); none keeps who it runs as. */
+  readonly as?: string | undefined;
   /** Undo: the `mark` the pin had, so it never goes to who the sign-in is by now. */
   readonly undo?: string | undefined;
   /** An agent reaches its own project's tasks, and no pin another project made. */
@@ -181,8 +203,16 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
         yield* write(undefined);
         return { message: "Unpinned: the task runs as it did before." };
       }
-      const next = yield* pinOf(task, account, input.environmentId, input.only);
-      if (input.undo !== undefined && pinMark(next) !== input.undo) return yield* changed;
+      const before = yield* accounts.taskPinOf(scheduledTaskId);
+      const next = yield* pinOf(task, account, input.environmentId, input.only, before);
+      const asSeen =
+        by !== undefined ||
+        (input.undo !== undefined
+          ? input.undo === pinMark(next)
+          : input.as !== undefined
+            ? input.as === rowMark(account)
+            : alreadyAs(before, account));
+      if (!asSeen) return yield* changed;
       yield* write(next);
       return {
         message: `Pinned: each run ${

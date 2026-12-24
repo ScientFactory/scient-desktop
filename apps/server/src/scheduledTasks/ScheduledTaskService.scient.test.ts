@@ -50,6 +50,7 @@ import {
   ScheduledRunGate,
   scheduledRunGateLayer,
 } from "../scient/accounts/taskPins.ts";
+import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import { pinTask, saveTaskAs } from "../scient/accounts/pinTask.ts";
 import { PINNED_ELSEWHERE, UNREADABLE_PIN } from "../scient/accounts/taskPinRules.ts";
 import { taskResumeLayer } from "../scient/accounts/taskResume.ts";
@@ -1428,12 +1429,14 @@ it.effect("a task and the account it runs as are saved together or not at all", 
         account: typeof one | undefined,
         task: Parameters<typeof service.upsert>[0] = hourly,
         was?: string | null,
+        { only = false, as = account && rowMark(account) }: { only?: boolean; as?: string } = {},
       ) {
         return yield* saveTaskAs({
           task,
           account,
           environmentId: EnvironmentId.make("env-here"),
-          only: false,
+          only,
+          as,
           was: was === undefined ? yield* markOf(task.id ?? "") : was,
         });
       });
@@ -1459,6 +1462,8 @@ it.effect("a task and the account it runs as are saved together or not at all", 
         save(undefined, { ...stale, schedule: { type: "webhook" } }),
         // Nor over an account chosen meanwhile.
         save(two, { ...hourly, prompt: "Changed elsewhere" }, null),
+        // Nor with a sign-in that is someone else by now.
+        save(two, { ...hourly, prompt: "Changed elsewhere" }, undefined, { as: "someone else" }),
       ])
         expect(yield* refused.pipe(Effect.flip)).toMatchObject({
           reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
@@ -1467,6 +1472,40 @@ it.effect("a task and the account it runs as are saved together or not at all", 
         task: { prompt: "Changed elsewhere", projectId },
         pin: first.pin,
       });
+
+      // Another way to run as the same sign-in: a run waiting for it goes on waiting.
+      const waiting = { waiting: "2026-11-01T07:10:00.000Z", waitingFor: "computer" as const };
+      const only = { ...hourly, prompt: "Changed elsewhere" };
+      yield* accounts.updateTaskPin(hourly.id, (pin) => ({ ...pin!, ...waiting }));
+      yield* save(one, only, undefined, { only: true });
+      const locked = (yield* now).pin;
+      expect(locked).toMatchObject({ accountId: one.accountId, ...waiting });
+      expect(locked?.anyWay).toBeUndefined();
+      const toggle = Effect.suspend(() =>
+        Effect.flatMap(markOf(hourly.id), (was) =>
+          pinTask({
+            scheduledTaskId: hourly.id,
+            account: one,
+            environmentId: EnvironmentId.make("env-here"),
+            only: false,
+            was,
+          }),
+        ),
+      );
+      yield* toggle;
+      expect((yield* now).pin).toEqual({ ...locked, anyWay: true });
+      // Its sign-in someone else's by now, only the person choosing it again gives it to them.
+      const stale2 = { ...(yield* now).pin!, username: "noa" };
+      yield* accounts.updateTaskPin(hourly.id, () => stale2);
+      expect((yield* toggle.pipe(Effect.flip)).message).toContain("changed since");
+      yield* saveTaskAs({
+        task: only,
+        account: one,
+        environmentId: EnvironmentId.make("env-here"),
+        only: false,
+        was: yield* markOf(hourly.id),
+      });
+      expect((yield* now).pin).toEqual(stale2);
 
       // Moved without its account, it runs as nobody until the person says who again.
       yield* service.upsert({ ...hourly, projectId: other });
@@ -1536,7 +1575,8 @@ it.effect("a save of a task's account that stops half way leaves the task waitin
         const environmentId = EnvironmentId.make("env-here");
         const task = { ...hourly, ...(expectedRevision ? { expectedRevision } : {}) };
         yield* accounts.updateTaskPin(hourly.id, () => undefined, { dropUnreadable: true });
-        yield* saveTaskAs({ task, account, environmentId, only: false, was: null }).pipe(
+        const as = rowMark(account);
+        yield* saveTaskAs({ task, account, environmentId, only: false, was: null, as }).pipe(
           Effect.provideService(AccountsService, stopped),
           Effect.flip,
         );
@@ -1573,6 +1613,19 @@ it.effect("a run never uses the settings it read with an account saved since", (
       yield* service.runNow({ id: hourly.id });
       expect(checked).toEqual(["Hours", "Noa's hours"]);
       expect(prompts).toEqual(["Read Noa's hours"]);
+      // Webhook-run by then, only a delivery may send its prompt.
+      const toWebhook = service
+        .upsert({ ...hourly, schedule: { type: "webhook" } })
+        .pipe(Effect.orDie, Effect.asVoid);
+      yield* TestClock.adjust("1 second");
+      edit = toWebhook;
+      const refused = yield* service.runNow({ id: hourly.id }).pipe(Effect.flip);
+      expect(refused.message).toContain("when their URL receives");
+      yield* service.upsert(hourly);
+      yield* TestClock.adjust("1 second");
+      edit = toWebhook;
+      expect(yield* service.replay(hourly.id, Effect.void)).toBe("paused");
+      expect(prompts).toHaveLength(1);
     }).pipe(Effect.provide(scheduler(gate, sent, Effect.void, prompts)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1601,6 +1654,45 @@ it.effect("a run that comes while its task's account is being saved waits, then 
     yield* Deferred.succeed(release, undefined);
     yield* Fiber.join(saving);
     expect(yield* Fiber.join(run)).toContain("verify");
+    // Nor does one that was looking when the save began take the pin it holds for no pin at all.
+    const looking = yield* Deferred.make<void>();
+    let whileLooking: Effect.Effect<void> = Deferred.await(looking);
+    const slow = AccountsService.of({
+      ...accounts,
+      snapshot: accounts.snapshot.pipe(
+        Effect.tap(() => {
+          const now = whileLooking;
+          whileLooking = Effect.void;
+          return now;
+        }),
+      ),
+    });
+    const slowGate = yield* Layer.build(realGate(slow, signedInBroker("someone-else"))).pipe(
+      Effect.map(Context.get(ScheduledRunGate)),
+    );
+    const [held, done] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    const other = yield* slowGate.beforeRun(hourly).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    const next = yield* accounts
+      .withTaskEdit(
+        hourly.id,
+        Effect.gen(function* () {
+          yield* accounts.updateTaskPin(hourly.id, () => "held");
+          yield* Deferred.succeed(held, undefined);
+          yield* Deferred.await(done);
+          yield* accounts.updateTaskPin(hourly.id, () => ({ ...taskPin(accountId), anyWay: true }));
+        }),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(held);
+    yield* Deferred.succeed(looking, undefined);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(done, undefined);
+    yield* Fiber.join(next);
+    expect(yield* Fiber.join(other)).toContain("changed during");
+    // One that doesn't read is never leave to run either.
+    whileLooking = accounts.updateTaskPin(hourly.id, () => "held").pipe(Effect.orDie);
+    expect(yield* slowGate.beforeRun(hourly)).toBe(UNREADABLE_PIN);
   }).pipe(Effect.scoped),
 );
 

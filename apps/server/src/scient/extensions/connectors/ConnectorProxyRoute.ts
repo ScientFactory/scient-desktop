@@ -58,15 +58,22 @@ const readBoundedBody = Effect.fn("ConnectorProxyRoute.readBoundedBody")(functio
 });
 
 const SOMEONE_ELSE =
-  "This connected service is signed in to another account than the one this scheduled task runs as.";
+  "This connected service is, or may be, signed in to another account than the one this scheduled task runs as.";
 
 /** The person said this connector is another account than the one the task runs as. */
 const actsAsSomeoneElse = Effect.fn("ConnectorProxyRoute.actsAsSomeoneElse")(
   function* (connectorId: ConnectorId, scheduledTaskId: string, projectId: ProjectId) {
     const accounts = yield* Effect.serviceOption(AccountsService);
     if (Option.isNone(accounts)) return false;
-    const pin = yield* accounts.value.taskPinOf(scheduledTaskId);
-    if (pin === undefined || pin === "unreadable" || !pinBinds(pin, projectId)) return false;
+    // A run nobody can name may be any pinned task's. A save of the task is let finish first.
+    const pin =
+      scheduledTaskId === UNKNOWN_RUN
+        ? "unreadable"
+        : yield* accounts.value.withTaskEdit(
+            scheduledTaskId,
+            accounts.value.taskPinOf(scheduledTaskId),
+          );
+    if (pin === undefined || (pin !== "unreadable" && !pinBinds(pin, projectId))) return false;
     const snapshot = yield* accounts.value.snapshot;
     if (!snapshot.accountSets?.length) return false;
     const connector = (yield* (yield* ConnectorRuntime).listStored()).connectors.find(

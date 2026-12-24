@@ -508,6 +508,7 @@ export const AccountsSaveTaskInput = Schema.Struct({
   accountId: Schema.NullOr(AccountId),
   only: Schema.optional(Schema.Boolean),
   was: Schema.NullOr(Schema.String),
+  as: Schema.optional(Schema.String),
 });
 export type AccountsSaveTaskInput = typeof AccountsSaveTaskInput.Type;
 

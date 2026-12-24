@@ -448,8 +448,10 @@ export const scheduledRunGateLayer = Layer.effect(
         return next;
       });
       if (removed) {
-        check.found = "unpinned";
-        return undefined;
+        // Nothing there, or something that doesn't read, which is never leave to run.
+        const unreadable = (yield* accounts.taskPinOf(task.id)) === "unreadable";
+        check.found = unreadable ? "unreadable" : "unpinned";
+        return unreadable ? UNREADABLE_PIN : undefined;
       }
       if (!matched) {
         check.found = "not-allowed";

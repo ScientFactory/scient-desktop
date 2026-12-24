@@ -30,6 +30,9 @@ it("keeps a task's own entry only while its pin waits for this computer or a che
   });
   for (const waitingFor of ["computer", "check", "identity"])
     expect(withNeedsYouSettled(state({ waiting: at, waitingFor })).needsYou).toEqual([task, other]);
+  // One held while its task is saved doesn't read: it says nothing of the wait.
+  const held = { ...state({}), taskPins: [{ scheduledTaskId: pin.scheduledTaskId }] };
+  expect(withNeedsYouSettled(held).needsYou).toEqual([task, other]);
   // Settled, now a sign-in's wait (its own entry asks), or unpinned: the entry goes.
   expect(withNeedsYouSettled(state({})).needsYou).toEqual([other]);
   expect(withNeedsYouSettled(state({ waiting: at })).needsYou).toEqual([other]);

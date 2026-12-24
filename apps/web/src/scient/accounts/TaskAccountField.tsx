@@ -5,6 +5,7 @@ import {
   type AccountsSaveTaskInput,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, KeyRoundIcon } from "lucide-react";
 import { useState } from "react";
@@ -35,11 +36,12 @@ export function useTaskAccount(
   webhook: boolean,
 ) {
   const { data, canWrite } = useAccounts(environmentId);
-  // `was`: the account it ran as when the person chose.
+  // `was`: the account it ran as when the person chose; `as`: who their choice was then.
   const [chosen, setChosen] = useState<{
     on: EnvironmentId;
     value: string;
     was: string | null;
+    as: string | undefined;
   } | null>(null);
   const pin =
     taskId === null ? undefined : data?.taskPins?.find((each) => each.scheduledTaskId === taskId);
@@ -51,27 +53,47 @@ export function useTaskAccount(
     data && (data.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
       ? taskAccountChoices(data, pin)
       : [];
+  const asOf = (value: string) => {
+    const choice = choices.find((each) => each.value === value);
+    return choice && rowMark(choice.row);
+  };
   return {
     choices,
     value,
     canWrite,
     webhook,
     pinned: pin !== undefined,
-    choose: (next: string) => setChosen({ on: environmentId, value: next, was: mark }),
-    /** Another window chose since the person did here: shows that one, for them to choose again. */
+    choose: (next: string) =>
+      setChosen({ on: environmentId, value: next, was: mark, as: asOf(next) }),
+    /**
+     * Another window chose since the person did here, or what they chose is by now someone else:
+     * shows what it runs as, for them to choose again. One no longer there is `toSave`'s to say.
+     */
     reviewed: () => {
-      if (picked === undefined || chosen?.was === mark) return true;
+      const now = asOf(value);
+      if (
+        picked === undefined ||
+        (chosen?.was === mark && (now === undefined || now === chosen.as))
+      )
+        return true;
       setChosen(null);
       return false;
     },
     /**
      * What a save says of it: nothing, unless the person chose or it goes to another project.
-     * "gone" when what they chose is no longer there.
+     * "gone" when what they chose is no longer there, or can't be saved.
      */
     toSave: (moved: boolean): Omit<AccountsSaveTaskInput, "task"> | "gone" | undefined => {
-      if (!canWrite || (picked === undefined && !moved)) return undefined;
+      if (picked === undefined && !moved) return undefined;
+      if (!canWrite) return picked === undefined ? undefined : "gone";
       const choice = choices.find((each) => each.value === value);
-      if (choice) return { accountId: choice.accountId, only: choice.only, was: mark };
+      if (choice)
+        return {
+          accountId: choice.accountId,
+          only: choice.only,
+          was: mark,
+          ...(picked === undefined || chosen?.as === undefined ? {} : { as: chosen.as }),
+        };
       if (value === ANY) return pin && { accountId: null, was: mark };
       return picked === undefined ? undefined : "gone";
     },

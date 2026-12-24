@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -68,6 +69,7 @@ const state = vi.hoisted(() => ({
   upsert: vi.fn(),
   accounts: undefined as AccountsSnapshot | undefined,
   saveAs: vi.fn(),
+  canWrite: true,
 }));
 const permitted = Atom.make(true);
 const taskList = Atom.make<AsyncResult.AsyncResult<{ readonly tasks: ScheduledTask[] }>>(
@@ -93,6 +95,7 @@ function setup() {
   ]);
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
   state.accounts = undefined;
+  state.canWrite = true;
   state.saveAs.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
   vi.spyOn(accountsState.saveTask, "run").mockImplementation(state.saveAs);
   vi.spyOn(accountsState.saveTask, "permissionAtom").mockReturnValue(permitted);
@@ -110,7 +113,7 @@ function environment() {
 
 vi.mock(import("~/scient/accounts/useAccounts"), async (original) => ({
   ...(await original()),
-  useAccounts: (() => ({ data: state.accounts, canWrite: true })) as never,
+  useAccounts: (() => ({ data: state.accounts, canWrite: state.canWrite })) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -272,6 +275,7 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
       accountId,
       only: false,
       was: null,
+      as: rowMark(state.accounts!.accounts[0]!),
     });
     expect(state.upsert).not.toHaveBeenCalled();
   });
@@ -326,6 +330,29 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
     await expect
       .element(page.getByLabelText("Runs as"))
       .toHaveTextContent("ada · Only Journal · Main");
+
+    // The same sign-in, someone else's by the time it is saved.
+    await choose();
+    const [row] = accounts;
+    const details = { ...row!.details, username: "noa" } as (typeof row & {})["details"];
+    await change({ accounts: [{ ...row!, details }] });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues again");
+    toasts.mockClear();
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "This task changed elsewhere" }),
+    );
+
+    // Accounts that can't be saved to: said, never a task saved without its account.
+    await change({ accounts });
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review issues");
+    await choose();
+    state.canWrite = false;
+    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Review all issues");
+    await save();
+    expect(toasts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: "Could not save scheduled task" }),
+    );
     toasts.mockRestore();
     expect(state.saveAs).not.toHaveBeenCalled();
     expect(state.upsert).not.toHaveBeenCalled();

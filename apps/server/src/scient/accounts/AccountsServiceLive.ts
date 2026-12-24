@@ -661,12 +661,12 @@ const FACTOR_KEPT_MS = 7 * 24 * 60 * 60_000;
 const PENDING_LOOK_GAP = Duration.minutes(1);
 const ATTEMPTS_KEPT = 500;
 
-/** An imported entry as the login it names: its site (its port included) and tenant address. */
 /** The task this fiber is editing (`withTaskEdit`). */
 const EditingTask = Context.Reference<string | undefined>("t3/scient/accounts/EditingTask", {
   defaultValue: () => undefined,
 });
 
+/** An imported entry as the login it names: its site (its port included) and tenant address. */
 const importedLogin = (entry: { site: string; username: string; loginUrl: string }) => ({
   kind: "website" as const,
   sites: [entry.site],
@@ -2158,8 +2158,8 @@ export const layer = Layer.effect(
               ...(input.visibility ? { visibility: input.visibility } : {}),
             },
       );
-      // An approval given to one conversation ends with the access it was given under.
-      if (input.access !== undefined) conversationGrants.delete(grantKey(input.target));
+      // Off ends the approvals conversations were given: Ask after it asks them again.
+      if (input.access === "off") conversationGrants.delete(grantKey(input.target));
       yield* denyRevoked;
       const written =
         input.target.type === "account" ? findAccount(input.target.accountId) : undefined;
@@ -7540,36 +7540,40 @@ export const layer = Layer.effect(
         return yield* locked(Effect.sync(() => taskPinIn(state.taskPins, scheduledTaskId)));
       }),
       updateTaskPin: Effect.fn("AccountsService.updateTaskPin")((scheduledTaskId, update, opts) =>
-        locked(
-          Effect.gen(function* () {
-            const read = readTaskPins(state.taskPins);
-            const current = read.pins.find((pin) => pin.scheduledTaskId === scheduledTaskId);
-            const unreadable = read.unreadable.some(
-              (pin) => pin.scheduledTaskId === scheduledTaskId,
-            );
-            const next = update(current);
-            const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
-            if (next === current && !drop) return;
-            // Every other stored entry stays as it is, an unreadable one included.
-            const others = (state.taskPins ?? []).filter(
-              (entry) =>
-                !(
-                  typeof entry === "object" &&
-                  entry !== null &&
-                  (entry as { scheduledTaskId?: unknown }).scheduledTaskId === scheduledTaskId
-                ),
-            );
-            yield* commit(
-              {
-                ...state,
-                taskPins:
-                  next === undefined
-                    ? others
-                    : [...others, next === "held" ? { scheduledTaskId } : next],
-              },
-              true,
-            );
-          }),
+        // Never onto the pin a save of its task holds, in between.
+        withTaskEdit(
+          scheduledTaskId,
+          locked(
+            Effect.gen(function* () {
+              const read = readTaskPins(state.taskPins);
+              const current = read.pins.find((pin) => pin.scheduledTaskId === scheduledTaskId);
+              const unreadable = read.unreadable.some(
+                (pin) => pin.scheduledTaskId === scheduledTaskId,
+              );
+              const next = update(current);
+              const drop = unreadable && (next !== undefined || opts?.dropUnreadable === true);
+              if (next === current && !drop) return;
+              // Every other stored entry stays as it is, an unreadable one included.
+              const others = (state.taskPins ?? []).filter(
+                (entry) =>
+                  !(
+                    typeof entry === "object" &&
+                    entry !== null &&
+                    (entry as { scheduledTaskId?: unknown }).scheduledTaskId === scheduledTaskId
+                  ),
+              );
+              yield* commit(
+                {
+                  ...state,
+                  taskPins:
+                    next === undefined
+                      ? others
+                      : [...others, next === "held" ? { scheduledTaskId } : next],
+                },
+                true,
+              );
+            }),
+          ),
         ),
       ),
       mainWithdrawn: Effect.fn("AccountsService.mainWithdrawn")((sites) =>

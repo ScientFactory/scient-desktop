@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { AccountSummary, ProjectId } from "@t3tools/contracts";
 import { type IdentityConnector, rowMark } from "@t3tools/shared/scientAccountIdentity";
 
+import type { TaskPin } from "./AccountPersistence.ts";
 import { connectorIsSomeoneElse } from "./taskPinRules.ts";
 import { AWAITS_PERSON, lookClass, pinCheckFields, pinFor, pinVerdict } from "./taskPins.ts";
 
@@ -131,11 +132,20 @@ describe("connectorIsSomeoneElse", () => {
     { accountId: "acc_else00001" },
     { username: "noa@other.test", sites: ["other.test"] },
   );
-  const refused = (account: AccountSummary | undefined, authRevision = 3) =>
+  // Her own username, at another tenant of the same service.
+  const tenant = row(
+    { accountId: "acc_tenant001" },
+    { loginUrl: "https://example.test/login?org=other" },
+  );
+  const refused = (
+    account: AccountSummary | undefined,
+    authRevision = 3,
+    of: TaskPin | "unreadable" = pin,
+  ) =>
     connectorIsSomeoneElse(
-      pin,
+      of,
       {
-        accounts: [row(), noa, elsewhere],
+        accounts: [row(), noa, elsewhere, tenant],
         accountSets: account && [
           {
             ways: [
@@ -152,8 +162,12 @@ describe("connectorIsSomeoneElse", () => {
     expect(refused(undefined)).toBe(false);
     expect(refused(row())).toBe(false);
     expect(refused(noa)).toBe(true);
+    expect(refused(tenant)).toBe(true);
     // Another service's account says nothing of this one; signed in again, it may be anyone's.
     expect(refused(elsewhere)).toBe(false);
     expect(refused(noa, 4)).toBe(false);
+    // Whose the task is can't be read: only one nobody said anything of is let through.
+    expect(refused(row(), 3, "unreadable")).toBe(true);
+    expect(refused(undefined, 3, "unreadable")).toBe(false);
   });
 });

@@ -1640,7 +1640,8 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
-        // SCIENT-FORK:START — Scient Accounts: a replay never starts a paused task.
+        // SCIENT-FORK:START — Scient Accounts: a replay never starts a paused task, and only a
+        // delivery starts one that runs by webhook, also when it became one while its gate looked.
         const paused = whenPaused.pipe(
           Effect.as({
             task: active,
@@ -1649,7 +1650,12 @@ export const layer = Layer.effect(
             refused: "paused" as const,
           }),
         );
-        if (trigger === "replay" && !active.enabled) return yield* paused;
+        const byWebhook = webhook === undefined && active.schedule.type === "webhook";
+        if (trigger === "replay" && (!active.enabled || byWebhook)) return yield* paused;
+        if (byWebhook)
+          return yield* taskError("Webhook tasks run when their URL receives a request.", {
+            taskId: active.id,
+          });
         // SCIENT-FORK:END
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.

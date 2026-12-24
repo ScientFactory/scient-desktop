@@ -978,14 +978,14 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
         ),
       ),
     pinTask: Effect.fn("AccountsRpc.pinTask")(
-      function* ({ scheduledTaskId, was, undo, ...runsAs }: AccountsPinTaskInput) {
-        return yield* pinTask({ scheduledTaskId, was, undo, ...(yield* taskAccount(runsAs)) });
+      function* ({ scheduledTaskId, was, as, undo, ...runsAs }: AccountsPinTaskInput) {
+        return yield* pinTask({ scheduledTaskId, was, as, undo, ...(yield* taskAccount(runsAs)) });
       },
       Effect.provideService(AccountsService, accounts),
     ),
     saveTask: Effect.fn("AccountsRpc.saveTask")(
-      function* ({ task, was, ...runsAs }: AccountsSaveTaskInput) {
-        return yield* saveTaskAs({ task, was, ...(yield* taskAccount(runsAs)) });
+      function* ({ task, was, as, ...runsAs }: AccountsSaveTaskInput) {
+        return yield* saveTaskAs({ task, was, as, ...(yield* taskAccount(runsAs)) });
       },
       Effect.provideService(AccountsService, accounts),
     ),

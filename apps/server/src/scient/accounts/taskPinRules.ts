@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import {
   confirmedWays,
+  rowMark,
   serviceOf,
   signInAddress,
   type IdentityConnector,
@@ -135,17 +136,22 @@ export function otherWays(
 
 /**
  * Whether the person put this connector, as it is signed in now, with someone else at the service
- * a pinned task runs at. One nobody has said that of may be anyone's, and stays usable.
+ * a pinned task runs at. One nobody has said that of may be anyone's, and stays usable. With a pin
+ * that can't be read, any the person said is somebody may be someone else.
  */
 export function connectorIsSomeoneElse(
-  pin: TaskPin,
+  pin: TaskPin | "unreadable",
   { accounts, accountSets }: PinnedAmong,
   connector: IdentityConnector,
 ): boolean {
+  if (pin === "unreadable")
+    return !!accountSets?.some(({ ways }) =>
+      ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
+    );
   const chosen = accounts.find((row) => row.accountId === pin.accountId);
   if (chosen?.details.kind !== "website" || !chosen.details.sites[0]) return false;
   const service = serviceOf(chosen.details.sites[0]);
-  const names = confirmedWays({ accounts, connectors: [connector], sets: accountSets })({
+  const theirs = confirmedWays({ accounts, connectors: [connector], sets: accountSets })({
     type: "connector",
     connectorId: connector.connectorId,
   }).flatMap((way) => {
@@ -156,10 +162,11 @@ export function connectorIsSomeoneElse(
     return row?.details.kind === "website" &&
       row.details.username &&
       row.details.sites.some((site) => serviceOf(site) === service)
-      ? [loginUserKey(row.details.username)]
+      ? [row]
       : [];
   });
-  return names.length > 0 && !names.includes(loginUserKey(pin.username));
+  // One username can be another person at another address of the service.
+  return theirs.length > 0 && !theirs.some((row) => rowMark(row) === rowMark(chosen));
 }
 
 /**

@@ -21,13 +21,16 @@ export function withNeedsYouSettled<
 >(state: S): S {
   if (!state.needsYou?.length) return state;
   const rows = new Map(state.accounts.map(({ summary }) => [summary.accountId, summary]));
+  const { pins, unreadable } = readTaskPins(state.taskPins);
   const taskWaits = new Set(
-    readTaskPins(state.taskPins)
-      .pins.filter((pin) => {
+    [
+      ...pins.filter((pin) => {
         const reason = waitReason(pin);
         return reason === "computer" || reason === "check" || reason === "identity";
-      })
-      .map((pin) => taskNeedId(pin.scheduledTaskId)),
+      }),
+      // One that doesn't read, as while its task is being saved, says nothing of its wait.
+      ...unreadable,
+    ].map((pin) => taskNeedId(pin.scheduledTaskId)),
   );
   const kept = state.needsYou.filter((need) => {
     if (need.needId.startsWith(taskNeedId("")) && !taskWaits.has(need.needId)) return false;

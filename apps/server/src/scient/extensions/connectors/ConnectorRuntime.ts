@@ -2527,7 +2527,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             existing.auth.type === "source-control" && existing.auth.account === auth.account
               ? existing.authRevision
               : existing.authRevision + 1,
-          updatedAt,
+          updatedAt: laterThan(existing.updatedAt, updatedAt),
         };
         return Effect.succeed([
           repointed,
