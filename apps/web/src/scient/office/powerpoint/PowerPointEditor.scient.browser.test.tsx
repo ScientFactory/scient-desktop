@@ -132,9 +132,10 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
   await expect.element(save).toBeDisabled();
   await title.click();
   await input.fill("Results • שלום");
-  await button("Undo").click();
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(document.activeElement?.hasAttribute("data-office-editor")).toBe(true);
   await expect.element(title).toHaveAttribute("aria-description", "שלום");
-  await button("Redo").click();
+  await userEvent.keyboard("{Control>}{Shift>}z{/Shift}{/Control}");
   await expect.element(title).toHaveAttribute("aria-description", "Results • שלום");
   await save.click();
   await expect

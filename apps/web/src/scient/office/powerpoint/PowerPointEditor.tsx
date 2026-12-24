@@ -35,6 +35,7 @@ import {
   DropdownMenuSeparator,
 } from "~/components/ui/menu";
 import { Button } from "~/components/ui/button";
+import { OFFICE_PREVIEW_MAX_BYTES } from "~/components/files/officePreviewProtocol";
 import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
 import { OfficeThumbnails } from "../OfficeThumbnails";
 import type { OfficeFile } from "../officeQuote";
@@ -137,6 +138,8 @@ function Editor({
   const [group, setGroup] = useState<Point>();
   const imageInput = useRef<HTMLInputElement>(null);
   const [loadingPicture, setLoadingPicture] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const [painted, setPainted] = useState<View["opened"]["slides"][number]>();
   const canvas = useRef<HTMLCanvasElement>(null);
   const activeView = useRef<View | undefined>(undefined);
   const page = Math.min(now.index, (view?.opened.slides.length ?? 1) - 1);
@@ -183,9 +186,14 @@ function Editor({
         // If layout metadata is unavailable, retain the authored alignment.
         if (!controller.signal.aborted) setLayout({ slide, boxes: new Map() });
       });
-    void view.opened.paint(page, target, 1, controller.signal).catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
-    });
+    void view.opened
+      .paint(page, target, 1, controller.signal)
+      .then(() => {
+        if (!controller.signal.aborted) setPainted(slide);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
     return () => controller.abort();
   }, [view, slide, page]);
 
@@ -204,6 +212,12 @@ function Editor({
     setConfirm(false);
   }
   function finish() {
+    // Only reclaim the keyboard if the focused text control is being removed.
+    if (
+      document.activeElement instanceof HTMLTextAreaElement &&
+      root.current?.contains(document.activeElement)
+    )
+      root.current.focus({ preventScroll: true });
     setGroup(undefined);
     setTyping(undefined);
   }
@@ -265,7 +279,7 @@ function Editor({
   async function addPicture(input: File) {
     setLoadingPicture(true);
     try {
-      if (input.size > 8 * 1024 * 1024) throw new Error("Image size");
+      if (input.size > OFFICE_PREVIEW_MAX_BYTES) throw new Error("Image size");
       const bytes = new Uint8Array(await input.arrayBuffer());
       const ext =
         bytes[0] === 137 && bytes[1] === 80
@@ -279,7 +293,7 @@ function Editor({
       bitmap.close();
       insert({ ext, bytes, aspect });
     } catch {
-      setWarning(gt`Choose a PNG or JPEG up to 8 MB.`);
+      setWarning(gt`Choose a PNG or JPEG that fits in the 50 MB presentation limit.`);
     } finally {
       setLoadingPicture(false);
     }
@@ -469,7 +483,10 @@ function Editor({
   if (!view && !failed) return <FileSurfaceLoading />;
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col"
+      data-office-editor=""
+      ref={root}
+      tabIndex={-1}
+      className="flex min-h-0 flex-1 flex-col outline-none"
       onKeyDownCapture={(e) => {
         if (e.nativeEvent.isComposing || (!e.metaKey && !e.ctrlKey)) return;
         const k = e.key.toLowerCase();
@@ -695,76 +712,82 @@ function Editor({
               }}
             >
               <canvas
+                key={page}
                 ref={canvas}
+                hidden={failed || painted !== slide}
                 className="absolute inset-0 size-full"
                 onClick={() => {
                   finish();
                   setSelected(undefined);
                 }}
               />
-              {objects.map((o) => {
-                const style = position(o, width, height);
-                const cqw = (pixels: number) => (100 * pixels) / slide.width + "cqw";
-                return typing === o.id ? (
-                  <textarea
-                    key={o.id}
-                    aria-label={o.name}
-                    autoFocus
-                    dir={
-                      o.dir === "1" || o.dir === "true"
-                        ? "rtl"
-                        : o.dir === "0" || o.dir === "false"
-                          ? "ltr"
-                          : "auto"
-                    }
-                    disabled={saving || loadingPicture}
-                    value={o.text}
-                    onBlur={finish}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        e.stopPropagation();
-                        finish();
+              {!failed &&
+                painted === slide &&
+                objects.map((o) => {
+                  const style = position(o, width, height);
+                  const cqw = (pixels: number) => (100 * pixels) / slide.width + "cqw";
+                  return typing === o.id ? (
+                    <textarea
+                      key={o.id}
+                      aria-label={o.name}
+                      autoFocus
+                      dir={
+                        o.dir === "1" || o.dir === "true"
+                          ? "rtl"
+                          : o.dir === "0" || o.dir === "false"
+                            ? "ltr"
+                            : "auto"
                       }
-                    }}
-                    onChange={(e) => replace(o.id, e.target.value)}
-                    className="absolute z-10 resize-none overflow-auto bg-white leading-[1.2] outline-1 outline-blue-600"
-                    style={{
-                      ...style,
-                      fontFamily: o.metrics ? `"${editorFont(o.metrics.fontId)}", Arial` : "Arial",
-                      textAlign: o.align,
-                      // Physical slide insets stay fixed when the text direction changes.
-                      padding: [
-                        cqw(o.metrics?.top ?? 4.8),
-                        cqw(o.metrics?.right ?? 9.6),
-                        "0",
-                        cqw(o.metrics?.left ?? 9.6),
-                      ].join(" "),
-                      fontSize: cqw(o.metrics?.size ?? o.font / 75),
-                      fontWeight: (o.metrics?.bold ?? o.bold) ? 700 : 400,
-                      fontStyle: o.metrics?.italic ? "italic" : "normal",
-                      color: o.color,
-                    }}
-                  />
-                ) : (
-                  <button
-                    key={o.id}
-                    type="button"
-                    aria-label={
-                      o.picture ? gt`Select ${{ name: o.name }}` : gt`Edit ${{ name: o.name }}`
-                    }
-                    aria-description={o.text}
-                    disabled={blocked}
-                    className="absolute cursor-pointer hover:outline hover:outline-blue-500 focus-visible:outline focus-visible:outline-blue-600 aria-pressed:outline aria-pressed:outline-blue-500"
-                    style={style}
-                    aria-pressed={selected === o.id}
-                    onClick={() => {
-                      setSelected(o.id);
-                      if (!o.picture) setTyping(o.id);
-                    }}
-                  />
-                );
-              })}
-              {current && !blocked ? (
+                      disabled={saving || loadingPicture}
+                      value={o.text}
+                      onBlur={finish}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
+                          finish();
+                        }
+                      }}
+                      onChange={(e) => replace(o.id, e.target.value)}
+                      className="absolute z-10 resize-none overflow-auto bg-white leading-[1.2] outline-1 outline-blue-600"
+                      style={{
+                        ...style,
+                        fontFamily: o.metrics
+                          ? `"${editorFont(o.metrics.fontId)}", Arial`
+                          : "Arial",
+                        textAlign: o.align,
+                        // Physical slide insets stay fixed when the text direction changes.
+                        padding: [
+                          cqw(o.metrics?.top ?? 4.8),
+                          cqw(o.metrics?.right ?? 9.6),
+                          "0",
+                          cqw(o.metrics?.left ?? 9.6),
+                        ].join(" "),
+                        fontSize: cqw(o.metrics?.size ?? o.font / 75),
+                        fontWeight: (o.metrics?.bold ?? o.bold) ? 700 : 400,
+                        fontStyle: o.metrics?.italic ? "italic" : "normal",
+                        color: o.color,
+                      }}
+                    />
+                  ) : (
+                    <button
+                      key={o.id}
+                      type="button"
+                      aria-label={
+                        o.picture ? gt`Select ${{ name: o.name }}` : gt`Edit ${{ name: o.name }}`
+                      }
+                      aria-description={o.text}
+                      disabled={blocked}
+                      className="absolute cursor-pointer hover:outline hover:outline-blue-500 focus-visible:outline focus-visible:outline-blue-600 aria-pressed:outline aria-pressed:outline-blue-500"
+                      style={style}
+                      aria-pressed={selected === o.id}
+                      onClick={() => {
+                        setSelected(o.id);
+                        if (!o.picture) setTyping(o.id);
+                      }}
+                    />
+                  );
+                })}
+              {current && !blocked && painted === slide ? (
                 <Handles
                   box={current}
                   width={width}

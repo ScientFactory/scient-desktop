@@ -67,7 +67,11 @@ export async function pack(parts: Parts, check = false) {
   let size = 0;
   for (const [name, data] of parts) {
     size += data.length;
-    if (size > OFFICE_PREVIEW_MAX_BYTES || parts.size > 2048 || data.length > 8 * 1024 * 1024)
+    if (
+      size > OFFICE_PREVIEW_MAX_BYTES ||
+      parts.size > 2048 ||
+      (/\.(?:xml|rels)$/i.test(name) && data.length > 8 * 1024 * 1024)
+    )
       throw new Error("Preview limit");
     zip.file(name, data, { createFolders: false, date: new Date(2000, 0, 1) });
   }

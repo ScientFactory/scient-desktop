@@ -158,3 +158,17 @@ it("restores pending bytes and keeps newer work when an older save completes", a
   expect(shapeText(shape(read(recovered[0]!.parts, first), 2))).toBe("changed\n");
   await drafts(key, { previous: "new" });
 });
+
+it("allows large media without relaxing the XML or expanded archive bounds", async () => {
+  const image = new Uint8Array(10 * 1024 * 1024);
+  image[image.length - 1] = 9;
+  const large = new Map(parts());
+  large.set("ppt/media/image1.png", image);
+  const saved = await openParts(await pack(large, true));
+  expect(saved.get("ppt/media/image1.png")?.at(-1)).toBe(9);
+  for (const path of ["ppt/slides/too-big.xml", "ppt/slides/_rels/foo.rels"])
+    await expect(pack(new Map([[path, image]]))).rejects.toThrow("Preview limit");
+  await expect(
+    pack(new Map(Array.from({ length: 6 }, (_, i) => ["ppt/media/" + i + ".png", image]))),
+  ).rejects.toThrow("Preview limit");
+});

@@ -74,6 +74,8 @@ export function openPresentationSession(
     const failed = result.kind === "failed";
     if (Boolean(store.get().failed[index]) !== failed)
       store.set({ ...store.get(), failed: { ...store.get().failed, [index]: failed } });
+    // SCIENT-FORK: an editor cannot put hit targets over a previous frame.
+    if (result.kind === "failed" && edit && kind === "slide") throw new Error("Slide paint failed");
     if (result.kind === "failed") return;
     const context = canvas.getContext("bitmaprenderer");
     if (!context) {
