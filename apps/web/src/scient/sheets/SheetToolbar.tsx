@@ -96,6 +96,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
       </div>
       {state.changed && host ? (
         <FileNotice
+          wrap
           label={
             unplaced
               ? sheetMessage(unplaced, m).label
@@ -118,7 +119,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         </FileNotice>
       ) : null}
       {text ? (
-        <FileNotice label={text.label} detail={text.detail}>
+        <FileNotice wrap label={text.label} detail={text.detail}>
           <Button
             size="icon-micro"
             variant="ghost-muted"
