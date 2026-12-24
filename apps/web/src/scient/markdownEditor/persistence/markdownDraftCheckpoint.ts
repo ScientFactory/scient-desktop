@@ -825,7 +825,6 @@ export class MarkdownDraftCheckpointWriter {
   /** Why copies are not being kept, as last reported; null while they are. */
   private status: RecoveryCopyFailureKind | null = null;
   private readonly onStatus: ((status: RecoveryCopyFailureKind | null) => void) | undefined;
-  private readonly onStored: ((copy: CheckpointCopy | undefined) => void) | undefined;
 
   /**
    * `unreadable`: the copy could not be read at open; nothing is written or
@@ -840,12 +839,10 @@ export class MarkdownDraftCheckpointWriter {
     options: {
       readonly unreadable?: RecoveryCopyFailure | undefined;
       readonly onStatus?: (status: RecoveryCopyFailureKind | null) => void;
-      readonly onStored?: (copy: CheckpointCopy | undefined) => void;
     } = {},
   ) {
     this.blocked = options.unreadable;
     this.onStatus = options.onStatus;
-    this.onStored = options.onStored;
     this.status = options.unreadable?.kind ?? null;
     this.token = initial?.token;
     this.renameIntent = initial?.renameIntent ?? null;
@@ -1184,7 +1181,6 @@ export class MarkdownDraftCheckpointWriter {
           throw recoveryCopyFailure("owned");
         }
         this.token = next?.token;
-        this.onStored?.(next);
       }
     });
     // The lane itself never rejects: settle/retire still wait for failed writes.

@@ -788,22 +788,6 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
   });
 
-  it("doesn't bring back another person's change the editor that took this text saved over", async () => {
-    const h = fixture({ keepLocalOverConflicts: true });
-    h.coordinator.change("a=1\nb=3\n");
-    h.coordinator.recoveryCopyStored(["a=1\nb=3\n"]);
-    h.coordinator.yieldToOtherEditor();
-    h.setDisk("a=9\nb=1\n");
-    h.write.mockRejectedValueOnce("conflict").mockImplementationOnce(async (intent) => {
-      expect(intent.source).toBe("a=9\nb=3\n");
-      h.setDisk("a=1\nb=3\n");
-      throw "conflict";
-    });
-    expect(await h.coordinator.flushNow()).toBe(true);
-    expect(h.disk().source).toBe("a=1\nb=3\n");
-    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, conflict: null });
-  });
-
   it("asks, rather than bring back undone text, when an earlier session's save had landed", async () => {
     const landed: DocumentSaveIntent = {
       mutationId: "landed-before-restart",

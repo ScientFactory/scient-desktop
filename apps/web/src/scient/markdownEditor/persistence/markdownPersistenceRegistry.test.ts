@@ -1872,34 +1872,6 @@ describe("durable publication admission", () => {
     },
   );
 
-  it.each([
-    { next: "types on", text: "one Newer\n\ntwo\n", closes: false },
-    { next: "types on", text: "one Newer\n\ntwo\n", closes: true },
-    { next: "undoes it", text: "one\n\ntwo\n", closes: false },
-  ])(
-    "doesn't ask about older text another window saved for it when its writer $next (closed: $closes)",
-    async ({ text, closes }) => {
-      const world = windows();
-      const a = await world.open().open(target);
-      world.full = true;
-      a.change("one New\n\ntwo\n", 0);
-      await vi.advanceTimersByTimeAsync(6_000);
-      const b = await world.open().open(target);
-      expect(b.getSnapshot().draftSource).toBe("one New\n\ntwo\n");
-      if (closes) b.release();
-      // Its own try to save takes the recovery copy.
-      await vi.advanceTimersByTimeAsync(600);
-      world.full = false;
-      a.change(text, a.getSnapshot().editVersion);
-      await vi.advanceTimersByTimeAsync(600);
-      expect(world.disk.source).toBe("one New\n\ntwo\n");
-      await vi.advanceTimersByTimeAsync(60_000);
-      expect(world.disk.source).toBe(text);
-      expect(a.getSnapshot()).toMatchObject({ draftSource: text, pending: false, error: null });
-      expect(world.values.size).toBe(0);
-    },
-  );
-
   it("still asks when a file reopened on an open choice is back to what the draft began from", async () => {
     const world = windows();
     world.values.set(projectFileOperationKey(target), {

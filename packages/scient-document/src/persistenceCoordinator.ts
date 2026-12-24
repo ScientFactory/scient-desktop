@@ -352,11 +352,6 @@ export class DocumentPersistenceCoordinator<
    * save, or the person says which text to keep.
    */
   private waited = false;
-  /**
-   * The texts in the recovery copy last stored here. An editor that takes it over may save them,
-   * so finding one in the file is no conflict: the text here was typed on from it.
-   */
-  private storedTexts: readonly (string | undefined)[] = [];
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
   /**
@@ -738,12 +733,6 @@ export class DocumentPersistenceCoordinator<
     }
     this.requestedGeneration += 1;
     this.drive();
-  }
-
-  /** What the recovery copy stored here now holds. */
-  recoveryCopyStored(texts: readonly (string | undefined)[]): void {
-    // While waiting, what the other editor took is what it may save.
-    if (!this.waited) this.storedTexts = texts;
   }
 
   /**
@@ -1310,10 +1299,7 @@ export class DocumentPersistenceCoordinator<
       this.renameHold !== null ||
       this.reconciliationDeferred ||
       this.externalUpdateHolds.size > 0;
-    if (!pending) {
-      this.waited = false;
-      this.storedTexts = [];
-    }
+    if (!pending) this.waited = false;
     this.snapshot = {
       ...this.snapshot,
       pending,
@@ -1885,20 +1871,17 @@ export class DocumentPersistenceCoordinator<
       return disk.source === current.draftSource;
     }
     const matchesDraft = disk.source === current.draftSource;
+    // A refused save wrote nothing: the same text on disk is someone else's, and an undo of it
+    // leaves nothing unsaved, unless an earlier save may have landed.
+    const refused = attempted !== null && attempted !== this.mayHaveLanded;
+    const matchesAttempt = attempted !== null && !refused && disk.source === attempted.source;
     const yielded = this.restored?.lost ? this.restored.source : null;
-    const matchesAttempt = disk.source === attempted?.source;
-    const matchesStored = this.storedTexts.includes(disk.source);
     const baselineSource = yielded ?? current.baselineSource;
     const matchesBaseline = disk.source === baselineSource;
     const clean =
       !current.pending ||
       yielded === current.draftSource ||
-      // A refused save wrote nothing, so an undo of it leaves nothing unsaved, unless an earlier
-      // save may have landed or the editor that took the copy over saved it.
-      (attempted !== null &&
-        !matchesStored &&
-        this.mayHaveLanded === null &&
-        current.draftSource === current.baselineSource);
+      (refused && this.mayHaveLanded === null && current.draftSource === current.baselineSource);
     if (matchesAttempt) {
       this.saveDue = false;
       this.saveFailures = 0;
@@ -1916,7 +1899,7 @@ export class DocumentPersistenceCoordinator<
       this.verificationNeeded = false;
       if (yielded !== null) this.restored = null;
     };
-    if (matchesDraft || matchesAttempt || matchesStored || matchesBaseline) {
+    if (matchesDraft || matchesAttempt || matchesBaseline) {
       settle();
       this.publicationUncertain = false;
       const adopt = matchesDraft || clean;
@@ -1993,8 +1976,6 @@ export class DocumentPersistenceCoordinator<
               exact = null;
             }
             settle();
-            // Merged text was not only typed on from what was stored.
-            this.storedTexts = [];
             this.nextChange = { patches: exact, origin: "external", kind: "external" };
             this.update({
               baselineSource: disk.source,

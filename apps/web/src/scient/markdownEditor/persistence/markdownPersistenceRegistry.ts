@@ -819,13 +819,6 @@ export class MarkdownPersistenceRegistry {
       checkpoint,
       {
         unreadable,
-        onStored: (copy) => {
-          const entry = getEntry();
-          if (entry.checkpoint === writer)
-            entry.coordinator.recoveryCopyStored(
-              copy ? [copy.draftSource, copy.publicationIntent?.source] : [],
-            );
-        },
         onStatus: (status) => {
           const entry = getEntry();
           if (entry.checkpoint !== writer) return;
