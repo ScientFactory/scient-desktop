@@ -12,17 +12,17 @@ import { cn } from "~/lib/utils";
 import { MarkdownDocumentSettings } from "./MarkdownDocumentSettings";
 import { DockCommandItem as MenuItem } from "../../writing/dockChrome";
 import type { ScientMarkdownBlockAction } from "../prosemirror/blocks";
-import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
+import type { ScientMarkdownEditorView } from "../prosemirror/view";
 import { scientMarkdownShortcut } from "../shortcuts";
+import { useEditorSnapshot } from "./useEditorSnapshot";
 
 /** The surface's permanent overflow-menu items: outline, find, block actions. */
 export function BlockActionsMenuItems({
   controller,
-  snapshot,
 }: {
   readonly controller: ScientMarkdownEditorView;
-  readonly snapshot: ScientMarkdownEditorSnapshot;
 }) {
+  const snapshot = useEditorSnapshot(controller);
   const gt = useGT();
   const findShortcut = scientMarkdownShortcut("find");
   const moveUpShortcut = scientMarkdownShortcut("moveBlockUp");
@@ -150,11 +150,10 @@ export function BlockActionsMenuItems({
 
 export function DocumentSettingsMenu({
   controller,
-  snapshot,
 }: {
   readonly controller: ScientMarkdownEditorView;
-  readonly snapshot: ScientMarkdownEditorSnapshot;
 }) {
+  const snapshot = useEditorSnapshot(controller);
   const gt = useGT();
   const [open, setOpen] = useState(false);
   return (

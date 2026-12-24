@@ -15,6 +15,7 @@ import type { ScientMarkdownCommand } from "../prosemirror/commands";
 import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
 import { scientMarkdownShortcut, type ScientMarkdownShortcutId } from "../shortcuts";
 import { commandIcon, MENU_ICON_CLASS } from "./MarkdownCommandButton";
+import { useEditorSnapshot } from "./useEditorSnapshot";
 
 const STYLE_ITEMS: ReadonlyArray<{
   readonly command: ScientMarkdownCommand;
@@ -45,13 +46,8 @@ function styleMenuValue(snapshot: ScientMarkdownEditorSnapshot): string {
   }
 }
 
-function StyleMenuItems({
-  controller,
-  snapshot,
-}: {
-  readonly controller: ScientMarkdownEditorView;
-  readonly snapshot: ScientMarkdownEditorSnapshot;
-}) {
+function StyleMenuItems({ controller }: { readonly controller: ScientMarkdownEditorView }) {
+  const snapshot = useEditorSnapshot(controller);
   const messages = useMessages();
   return (
     <MenuRadioGroup value={styleMenuValue(snapshot)}>
@@ -103,13 +99,8 @@ const FORMATTING_ITEMS: ReadonlyArray<{
   { command: "inline-code", name: "inlineCode", mark: "code", shortcut: "inlineCode" },
 ];
 
-function FormattingMenuItems({
-  controller,
-  snapshot,
-}: {
-  controller: ScientMarkdownEditorView;
-  snapshot: ScientMarkdownEditorSnapshot;
-}) {
+function FormattingMenuItems({ controller }: { controller: ScientMarkdownEditorView }) {
+  const snapshot = useEditorSnapshot(controller);
   const messages = useMessages();
   const active = new Set(snapshot.activeMarks);
   return (
@@ -155,11 +146,10 @@ function FormattingMenuItems({
 /** The shared Font / Size panel wired to the Markdown editor; used by the Text menu and the selection toolbar. */
 export function MarkdownFontControls({
   controller,
-  snapshot,
 }: {
   readonly controller: ScientMarkdownEditorView;
-  readonly snapshot: ScientMarkdownEditorSnapshot;
 }) {
+  const snapshot = useEditorSnapshot(controller);
   return (
     <FontControls
       family={snapshot.fontFamily}
@@ -190,13 +180,8 @@ const DIRECTION_ITEMS: ReadonlyArray<{
   { command: "direction-rtl", label: "RTL", accessibleLabel: msg("Right-to-left") },
 ];
 
-function DirectionMenuItems({
-  controller,
-  snapshot,
-}: {
-  readonly controller: ScientMarkdownEditorView;
-  readonly snapshot: ScientMarkdownEditorSnapshot;
-}) {
+function DirectionMenuItems({ controller }: { readonly controller: ScientMarkdownEditorView }) {
+  const snapshot = useEditorSnapshot(controller);
   const gt = useGT();
   const messages = useMessages();
   const value =
@@ -230,16 +215,16 @@ function DirectionMenuItems({
 
 export function markdownTextContents(
   controller: ScientMarkdownEditorView,
-  snapshot: ScientMarkdownEditorSnapshot,
+  inTable: boolean,
   resolve: MessageResolver,
 ) {
   return {
-    paragraphStyle: <StyleMenuItems controller={controller} snapshot={snapshot} />,
-    formatting: <FormattingMenuItems controller={controller} snapshot={snapshot} />,
+    paragraphStyle: <StyleMenuItems controller={controller} />,
+    formatting: <FormattingMenuItems controller={controller} />,
     formattingScope: "markdown" as const,
-    font: <MarkdownFontControls controller={controller} snapshot={snapshot} />,
-    direction: <DirectionMenuItems controller={controller} snapshot={snapshot} />,
-    directionLabel: snapshot.inTable
+    font: <MarkdownFontControls controller={controller} />,
+    direction: <DirectionMenuItems controller={controller} />,
+    directionLabel: inTable
       ? resolve(msg("Table direction"))
       : resolve(msg({ context: "text direction menu" })`Direction`),
   };

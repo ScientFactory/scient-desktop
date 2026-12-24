@@ -48,7 +48,7 @@ function FontSizeButton({
         }
       />
       <PopoverPopup side="bottom" padding="none" data-keybinding-capture="">
-        <MarkdownFontControls controller={controller} snapshot={snapshot} />
+        <MarkdownFontControls controller={controller} />
       </PopoverPopup>
     </Popover>
   );

@@ -9,6 +9,7 @@ import type { ScientMarkdownCommand } from "../prosemirror/commands";
 import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
 import { scientMarkdownShortcut, type ScientMarkdownShortcutId } from "../shortcuts";
 import { commandIcon } from "./MarkdownCommandButton";
+import { useEditorSnapshot } from "./useEditorSnapshot";
 
 /** The list menu's button label: "List: Numbered". */
 function listMenuLabel(
@@ -61,13 +62,8 @@ const LIST_ITEMS: ReadonlyArray<{
   { command: "task-list", label: msg("Task list"), shortcut: "taskList" },
 ];
 
-export function ListsMenuItems({
-  controller,
-  snapshot,
-}: {
-  readonly controller: ScientMarkdownEditorView;
-  readonly snapshot: ScientMarkdownEditorSnapshot;
-}) {
+export function ListsMenuItems({ controller }: { readonly controller: ScientMarkdownEditorView }) {
+  const snapshot = useEditorSnapshot(controller);
   const messages = useMessages();
   return (
     <MenuRadioGroup value={listMenuValue(snapshot.listKind)}>
@@ -104,19 +100,19 @@ export function ListsMenuItems({
 
 export function ListsMenu({
   controller,
-  snapshot,
+  kind,
 }: {
   readonly controller: ScientMarkdownEditorView;
-  readonly snapshot: ScientMarkdownEditorSnapshot;
+  readonly kind: ScientMarkdownEditorSnapshot["listKind"];
 }) {
   const messages = useMessages();
   return (
     <DockMenu
-      label={listMenuLabel(snapshot.listKind, messages)}
-      icon={listTriggerIcon(snapshot.listKind)}
+      label={listMenuLabel(kind, messages)}
+      icon={listTriggerIcon(kind)}
       popupClassName="w-48"
     >
-      <ListsMenuItems controller={controller} snapshot={snapshot} />
+      <ListsMenuItems controller={controller} />
     </DockMenu>
   );
 }
