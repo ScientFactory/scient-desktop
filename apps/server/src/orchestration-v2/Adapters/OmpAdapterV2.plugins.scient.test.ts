@@ -114,10 +114,17 @@ it.layer(TestLayer)("plugin launch policy", (it) => {
       ),
   );
   it.effect(
-    "replaces an idle owner when hooks are updated or turned off, not for other plugins",
+    "replaces an idle owner when hooks are installed, updated or turned off, not for other plugins",
     () =>
-      Effect.scoped(
-        Effect.gen(function* () {
+      Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const { runtime, routing, launch } = yield* open(false);
+          assert.isUndefined(launch?.env?.SCIENT_AGENT_PLUGIN_DATA_DIRS);
+          yield* routing.publish([plugin]);
+          assert.isFalse(yield* isReplacementRequested(runtime));
+          assert.isTrue(yield* runtime.pluginHooksChanged!);
+        }).pipe(Effect.scoped);
+        yield* Effect.gen(function* () {
           const { runtime, routing } = yield* open(true);
           yield* routing.publish([plugin, { ...plugin, root: "/other", hookEvents: [] }]);
           assert.isFalse(yield* isReplacementRequested(runtime));
@@ -129,18 +136,7 @@ it.layer(TestLayer)("plugin launch policy", (it) => {
             assert.isFalse(yield* isReplacementRequested(runtime));
             assert.isTrue(yield* runtime.pluginHooksChanged!);
           }
-        }),
-      ),
-  );
-  it.effect("replaces an idle owner after installing hooks", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { runtime, routing, launch } = yield* open(false);
-        assert.isUndefined(launch?.env?.SCIENT_AGENT_PLUGIN_DATA_DIRS);
-        yield* routing.publish([plugin]);
-        assert.isFalse(yield* isReplacementRequested(runtime));
-        assert.isTrue(yield* runtime.pluginHooksChanged!);
+        }).pipe(Effect.scoped);
       }),
-    ),
   );
 });

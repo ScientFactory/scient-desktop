@@ -2668,24 +2668,18 @@ describe("a plugin's hosted servers", () => {
       expect(seen.at(-1)?.["x-mode"]).toBe("write");
       expect(seen.at(-1)?.["x-workspace"]).toBeUndefined();
       expect(yield* find).toMatchObject({ status: "connected" });
-    }).pipe(Effect.scoped, Effect.provide(testLayer)),
-  );
 
-  it.live("leaves a hosted server without headers waiting for its sign-in", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const connectorId = yield* harness.runtime.addFromPlugin({
+      // A hosted server without headers waits for its sign-in instead.
+      const hosted = yield* harness.runtime.addFromPlugin({
         pluginId: "guard",
-        displayName: "guard",
+        displayName: "hosted",
         description: undefined,
         url: "https://8.8.8.8/mcp",
         headers: {},
       });
       const { connectors } = yield* harness.runtime.list();
-      expect(connectors.find((item) => item.connectorId === connectorId)?.status).toBe(
-        "needs-auth",
-      );
-    }).pipe(Effect.provide(testLayer)),
+      expect(connectors.find((item) => item.connectorId === hosted)?.status).toBe("needs-auth");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
 
