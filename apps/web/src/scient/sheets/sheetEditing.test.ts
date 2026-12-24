@@ -1238,6 +1238,59 @@ describe("keeping edits when the file changed", () => {
       expect(cell("H20")).toContain(">a note<");
     });
 
+    it("stores everything with the next edit once storing works again", async () => {
+      disk = new Uint8Array(book());
+      let document = await open();
+      await run(document, enter("C3", "55"));
+      const works = broken("claim", "begin", "append", "update", "remove");
+      await run(document, enter("C3", "98"));
+      document = await again(document);
+      await run(document, enter("C3", "99"));
+      // Twice in a row, and the store still has the first of them.
+      document = await again(document);
+      expect(document.snapshot()).toMatchObject({ dirty: true, message: { kind: "unkept" } });
+      works();
+      await run(document, enter("B14", "8"));
+      await vi.waitFor(() => expect(document.snapshot().message).toBeUndefined());
+      const { draft } = await sheetDrafts.claim(document["key"], document["owner"]);
+      expect(draft?.commands).toHaveLength(4);
+      await arrives(document);
+      expect(cell("B14")).toContain("<v>8</v>");
+    });
+
+    it("has the latest of them when the store can be read again only after a second time", async () => {
+      disk = new Uint8Array(book());
+      let document = await open();
+      await run(document, enter("C3", "55"));
+      const works = broken("claim", "begin", "append", "update", "remove");
+      await run(document, enter("C3", "98"));
+      document = await again(document);
+      await run(document, enter("C3", "99"));
+      await document.close();
+      works();
+      await arrives(await open());
+    });
+
+    it("does not write over a draft that it could not read", async () => {
+      disk = new Uint8Array(book());
+      let document = await open();
+      await run(document, enter("B14", "8"));
+      await document.close();
+      vi.spyOn(sheetDrafts, "claim").mockRejectedValueOnce(new Error("busy"));
+      document = await open();
+      await run(document, enter("C3", "99"));
+      await vi.waitFor(() => expect(document.snapshot().message?.kind).toBe("unkept"));
+      let next = await again(document);
+      expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await next.save();
+      await next.close();
+      expect(cell("B14")).toContain("<v>8</v>");
+      next = await open();
+      expect(next.waits).toBe(true);
+      await arrives(await again(next, "keep"));
+      expect(cell("B14")).toContain("<v>8</v>");
+    });
+
     it("takes along what is typed at that moment, and names what the workbook refuses", async () => {
       disk = new Uint8Array(book());
       const document = await open();

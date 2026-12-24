@@ -105,11 +105,17 @@ const opening: SheetState = {
 const isOfficeSaveError = Schema.is(OfficeSaveError);
 const digitsOfYear = new Intl.DateTimeFormat("en-US", { year: "numeric", calendar: "gregory" });
 
+interface Unstored {
+  readonly owner: string;
+  /** The session whose draft the store may still have. This one is newer. */
+  readonly over: unknown;
+  readonly draft: SheetDraft;
+}
 /**
  * What the draft store should hold for a file but could not take, for when the file is opened again in this window.
  * One without unsaved edits stands for a draft that should be gone.
  */
-const unstored = new Map<string, { readonly owner: string; readonly draft: SheetDraft }>();
+const unstored = new Map<string, Unstored>();
 /** What documents of each file still have to do after they were closed. */
 const closing = new Map<string, Promise<void>>();
 
@@ -335,9 +341,10 @@ export class SheetDocument {
     const stored = await sheetDrafts.claim(this.key, this.owner).catch(() => undefined);
     // A window that had the file since then left what it did there, and that goes first.
     const left = unstored.get(this.key);
-    const live = !stored?.draft || stored.last === left?.owner ? left?.draft : undefined;
+    const live = !stored?.draft || stored.last === left?.over ? left?.draft : undefined;
     const found = live ?? stored?.draft;
-    if (live) unstored.set(this.key, { owner: this.owner, draft: live });
+    this.over = stored ? this.owner : left?.over;
+    if (live) unstored.set(this.key, { owner: this.owner, over: this.over, draft: live });
     this.draft = fresh;
     this.base = this.original;
     this.commands = [];
@@ -388,7 +395,7 @@ export class SheetDocument {
     const known = { ...state, changed: true };
     if (live) {
       const draft = { ...live, state: known };
-      const kept = await sheetDrafts.begin(this.key, this.owner, draft).catch(() => false);
+      const kept = await this.begin(draft).catch(() => false);
       if (kept) this.forget();
       else this.update({ message: { kind: "unkept" } });
     } else if (!state.changed)
@@ -576,12 +583,28 @@ export class SheetDocument {
     const { base, draft: state } = this;
     const commands = [...this.commands];
     return this.queue(async () => {
-      const kept = await sheetDrafts.begin(this.key, this.owner, { base, state, commands });
-      if (!kept) return false;
+      if (!(await this.begin({ base, state, commands }))) return false;
       this.outdated = false;
       this.forget();
+      const { message } = this.state;
+      if (!this.closed && message?.kind === "unkept")
+        this.update({ message: message.also ?? this.told });
       return true;
     });
+  }
+
+  /** The session whose draft the store has, as far as this one knows. Its own, once it could claim it. */
+  private over: unknown;
+  /** Claims the draft if that did not work on opening. It never takes one that this session has not seen. */
+  private async claimed(): Promise<boolean> {
+    if (this.over === this.owner) return true;
+    if (!(await sheetDrafts.take(this.key, this.owner, this.over))) return false;
+    this.over = this.owner;
+    return true;
+  }
+
+  private async begin(draft: SheetDraft): Promise<boolean> {
+    return (await this.claimed()) && sheetDrafts.begin(this.key, this.owner, draft);
   }
 
   /** Adds to what this session stored. If that did not work out, the store holds another draft, to be left alone. */
@@ -620,9 +643,10 @@ export class SheetDocument {
   /** Removes the stored draft. The window remembers it as gone if the store does not take that. */
   private drop(): Promise<void> {
     this.keeping = this.keeping
-      .then(() => sheetDrafts.remove(this.key, this.owner))
+      .then(async () => (await this.claimed()) && sheetDrafts.remove(this.key, this.owner))
       .then(
-        () => {
+        (gone) => {
+          if (!gone) return this.hold();
           this.outdated = false;
           this.forget();
         },
@@ -632,9 +656,9 @@ export class SheetDocument {
   }
 
   private hold() {
-    const { base, draft: state, owner } = this;
+    const { base, draft: state, owner, over } = this;
     if ((unstored.get(this.key)?.owner ?? owner) !== owner) return;
-    unstored.set(this.key, { owner, draft: { base, state, commands: [...this.commands] } });
+    unstored.set(this.key, { owner, over, draft: { base, state, commands: [...this.commands] } });
   }
 
   private setDraft(state: DraftState): Promise<void> {

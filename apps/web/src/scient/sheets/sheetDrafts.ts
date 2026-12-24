@@ -103,6 +103,19 @@ export const sheetDrafts = {
       ]);
       return { draft: base && state ? { base, state, commands } : undefined, last: await last };
     }),
+  /** Claims it later on, unless there is a draft from any session but `last`. Tells whether it is claimed. */
+  take: (key: string, owner: string, last: unknown): Promise<boolean> =>
+    transact(async (transaction) => {
+      const states = transaction.objectStore("states");
+      const [now, draft] = await Promise.all([
+        answer<unknown>(states.get(ownerOf(key))),
+        answer<unknown>(states.get(key)),
+      ]);
+      if (now === owner) return true;
+      if (draft && now !== last) return false;
+      states.put(owner, ownerOf(key));
+      return true;
+    }),
   owned: (key: string, owner: string) => write(key, owner, () => undefined),
   begin: (key: string, owner: string, { base, state, commands }: SheetDraft) =>
     write(key, owner, (transaction) => {
