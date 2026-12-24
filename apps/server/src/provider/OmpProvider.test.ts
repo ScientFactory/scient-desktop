@@ -438,6 +438,11 @@ describe("Oh My Pi provider executable checks", () => {
         ]);
         expect(alone.status).toBe("warning");
         expect(alone.message).toContain(scientAgentTarget.noModelsHint);
+
+        // The agent may still report an account Scient does not offer; it makes nothing ready.
+        const unoffered = yield* check([apple, { provider: "google-antigravity", id: "gemini" }]);
+        expect(unoffered.models.map((model) => model.slug)).toEqual(["apple/on-device"]);
+        expect(unoffered.status).toBe("warning");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

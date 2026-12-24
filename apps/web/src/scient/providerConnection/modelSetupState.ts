@@ -8,7 +8,7 @@ import {
 import { scientAgentAccountOperation, scientAgentAccounts } from "./scientAgentAccountList";
 
 /**
- * Scient Agent or Oh My Pi, installed and checked, with no model that can run. That is a setup
+ * Scient Agent or Oh My Pi, installed, whose last check found no model that can run. A setup
  * step, not a fault: both report it as a warning that needs no sign-in of their own.
  */
 export function needsUsableModel(provider: ServerProvider): boolean {
@@ -19,7 +19,6 @@ export function needsUsableModel(provider: ServerProvider): boolean {
     provider.status === "warning" &&
     provider.auth.required === false &&
     !hasUsableModel(provider.models) &&
-    provider.modelsRetained !== true &&
     provider.probePending !== true &&
     provider.connection?.operation?.status !== "failed" &&
     provider.connection?.runtime?.operation?.status !== "failed"

@@ -588,38 +588,32 @@ it("starts Claude subscription login on install and keeps its code card availabl
   await expect.element(page.getByRole("dialog")).toBeVisible();
 });
 
+const UNUSABLE_MODEL = {
+  slug: "apple/on-device",
+  name: "Apple",
+  isCustom: false,
+  capabilities: null,
+  unavailableReason: "Its context window is too small.",
+};
 it.each([
-  ["no model", []],
-  [
-    "only a model that cannot run",
-    [
-      {
-        slug: "apple/on-device",
-        name: "Apple",
-        isCustom: false,
-        capabilities: null,
-        unavailableReason: "Its context window is too small.",
-      },
-    ],
-  ],
-])("opens model account choice after installing Scient Agent with %s", async (_case, models) => {
+  ["no model", [], false],
+  ["only a model that cannot run", [UNUSABLE_MODEL], false],
+  ["a connected account but no usable model", [UNUSABLE_MODEL], true],
+])("opens model setup after installing Scient Agent with %s", async (_case, models, connected) => {
   setup();
   const view = (p: ServerProvider) =>
     runtimeSurface("onboarding", {
       ...p,
-      driver: ProviderDriverKind.make("scient-agent"),
+      driver: ProviderDriverKind.make("scient"),
+      instanceId: ProviderInstanceId.make("scient"),
+      status: "warning",
+      auth: { status: "unknown", required: false },
       models,
       connection: {
         ...p.connection!,
         methods: [],
         accounts: [
-          {
-            id: "chatgpt",
-            name: "ChatGPT",
-            kind: "account",
-            connected: false,
-            canDisconnect: false,
-          },
+          { id: "chatgpt", name: "ChatGPT", kind: "account", connected, canDisconnect: connected },
         ],
       },
     });

@@ -331,7 +331,7 @@ function isProviderPickerReady(provider: ServerProvider): boolean {
     );
   }
   return (
-    modelsRetained === true ||
+    (modelsRetained === true && hasUsableModel(models)) ||
     (status === "warning" && installed && auth.status === "authenticated" && models.length > 0)
   );
 }

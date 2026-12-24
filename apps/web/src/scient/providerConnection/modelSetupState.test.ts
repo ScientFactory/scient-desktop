@@ -50,7 +50,13 @@ describe("an agent with no model yet", () => {
 
   it.each<[string, Partial<ServerProvider>]>([
     ["its models are still loading", { probePending: true }],
-    ["an earlier check's models are kept", { modelsRetained: true }],
+    [
+      "an earlier check's models are kept",
+      {
+        modelsRetained: true,
+        models: [{ slug: "ollama/llama", name: "Llama", isCustom: false, capabilities: null }],
+      },
+    ],
     ["its check failed", { status: "error" }],
     ["it is another agent's warning", { driver: codex.driver, auth: codex.auth }],
   ])("is not reported when %s", (_reason, overrides) => {

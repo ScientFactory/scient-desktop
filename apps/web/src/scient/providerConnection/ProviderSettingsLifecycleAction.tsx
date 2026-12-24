@@ -463,9 +463,10 @@ export function useInstallSignIn(props: ProviderSettingsLifecycleActionProps) {
     // Scient Agent advertises its model accounts separately, with an empty methods array.
     const accounts = props.provider.connection?.accounts;
     if (
-      (accounts?.length || needsUsableModel(props.provider)) &&
-      !accounts?.some((account) => account.connected) &&
-      !hasUsableModel(props.provider.models)
+      needsUsableModel(props.provider) ||
+      (accounts?.length &&
+        !accounts.some((account) => account.connected) &&
+        !hasUsableModel(props.provider.models))
     ) {
       schedule(null);
       return;

@@ -324,6 +324,7 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     };
   }
   const models = discovery.value.models.flatMap((model) => {
+    if (target.offersModel?.(model) === false) return [];
     const mapped = ompModelToServerModel(
       model,
       undefined,
