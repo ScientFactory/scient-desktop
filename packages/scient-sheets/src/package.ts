@@ -5,7 +5,8 @@ import { child, children, rootElement } from "./xml.ts";
 /** A workbook file's parts by name, and where its sheets are. */
 export interface WorkbookPackage {
   readonly parts: ReadonlyMap<string, Uint8Array>;
-  readonly sheets: readonly { readonly name: string; readonly part: string }[];
+  /** `id` stays with a sheet when its tab moves or gets another name, unless a program numbers them again. */
+  readonly sheets: readonly { readonly name: string; readonly part: string; readonly id: string }[];
   readonly workbookPart: string;
   readonly date1904: boolean;
   readonly text: (part: string) => string;
@@ -38,7 +39,8 @@ export function openPackage(bytes: Uint8Array): WorkbookPackage {
     ? [...children(source, list.contentStart, list.contentEnd)].flatMap(({ attributes }) => {
         const id = [...attributes].find(([name]) => name.endsWith(":id"))?.[1];
         const link = id === undefined ? undefined : links.get(id);
-        return link ? [{ name: attributes.get("name") ?? "", part: link.target }] : [];
+        const sheet = { name: attributes.get("name") ?? "", id: attributes.get("sheetId") ?? "" };
+        return link ? [{ ...sheet, part: link.target }] : [];
       })
     : [];
   const date1904 = child(source, root, "workbookPr")?.attributes.get("date1904");

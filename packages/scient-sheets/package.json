@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./testing": {
+      "types": "./src/testWorkbook.ts",
+      "import": "./src/testWorkbook.ts"
     }
   },
   "scripts": {

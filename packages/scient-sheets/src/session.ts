@@ -39,7 +39,7 @@ import { Dependents, type FormulaNode, nodeKey, type SheetBox } from "./dependen
 import { engineResults, type EngineCopy, openEngineCopy, type OpenWorkbook } from "./engineCopy.ts";
 import { workbookNames } from "./names.ts";
 import { child, children, rootElement } from "./xml.ts";
-import { equalResult } from "./results.ts";
+import { equalResult, pointKey, richCells } from "./results.ts";
 import { checkSaved, type SaveProblem } from "./saveCheck.ts";
 import { type SheetChanges, writeCells } from "./writeCells.ts";
 import { formulaProblem, spelledFormulas } from "./syntax.ts";
@@ -121,6 +121,8 @@ export type SheetCommand =
       readonly boxes: readonly CellBox[];
       readonly to: Way;
     }
+  /** Writes cells exactly as they were settled before. Nothing is read, and one that does not fit refuses all. */
+  | { readonly kind: "put"; readonly sheet: number; readonly cells: readonly PutCell[] }
   /** Only for the screen so far: a saved file keeps its own widths and heights. */
   | {
       readonly kind: "size";
@@ -135,6 +137,18 @@ export type SheetCommand =
 
 /** One way to read some cells, whatever each of them says. */
 export type Way = Pick<ReadingChoice, "as" | "way">;
+
+/** How a cell looks: its number format and the mark for text, or all of a style that came with the value. */
+export type Look =
+  | { readonly format: NumberFormat; readonly quote: boolean }
+  | { readonly whole: Captured };
+
+export interface PutCell {
+  readonly at: CellPoint;
+  readonly value: CellValue;
+  /** Left out, the cell keeps the look it has. */
+  readonly look?: Look | undefined;
+}
 
 /** Something worth showing about cells just written. */
 export interface SheetNote {
@@ -187,6 +201,9 @@ interface Pending {
   readonly reading: Reading;
   /** The whole style to take, as a filled cell does, instead of the cell's own. */
   readonly style?: number | null;
+  /** Settled before: a rule of the file may refuse it but not read it another way. */
+  readonly put?: boolean;
+  readonly look?: Look | undefined;
 }
 
 /** A formula going from one cell to another. */
@@ -207,7 +224,7 @@ interface Change {
 }
 
 /** The engine captures the mark for text typed with an apostrophe and the lock, though its types leave them out. */
-type Captured = CapturedCellFormat & {
+export type Captured = CapturedCellFormat & {
   readonly quotePrefix?: boolean;
   readonly protection?: { readonly locked?: boolean } | null;
 };
@@ -223,7 +240,21 @@ interface FreshStyle {
   readonly key: string;
   readonly base: CellStyle;
   readonly format: Captured;
+  /** It came whole with the value, so typing over it keeps it. */
+  readonly whole?: boolean;
   readonly cells: CellPoint[];
+}
+
+/** What a cell holds and how it looks. A result is not part of it. */
+export interface CellState {
+  readonly value: CellValue;
+  readonly look: Captured;
+}
+
+/** What each cell of a sheet that is not empty holds, by row and by column. For comparing only. */
+export interface SheetContents {
+  readonly rows: ReadonlyMap<number, ReadonlyMap<number, string>>;
+  readonly columns: ReadonlyMap<number, ReadonlyMap<number, string>>;
 }
 
 const blockCells = 50_000;
@@ -244,6 +275,7 @@ export class SheetSession {
   private readonly captured = new Map<number | null, CellStyle>();
   private readonly rules = new Map<number, readonly CellRule[]>();
   private readonly locks = new Map<number, SheetLocks>();
+  private readonly rich = new Map<number, ReadonlySet<string>>();
   private readonly original: Uint8Array;
   private readonly source: WorkbookPackage;
 
@@ -292,6 +324,8 @@ export class SheetSession {
         return this.markText(command.sheet, command.col);
       case "choose":
         return this.choose(command.sheet, command.boxes, command.to);
+      case "put":
+        return this.put(command.sheet, command.cells);
       case "size":
         return this.resize(command);
       case "undo":
@@ -345,6 +379,67 @@ export class SheetSession {
   isMarked(sheet: number, col: number): boolean {
     const row = Math.min((this.usedBox(sheet)?.bottom ?? -1) + 1, lastRow);
     return formatKind(this.styleAt(sheet, { row, col }).format) === "text";
+  }
+
+  /** The sheets of the file, in the order of their numbers in commands. */
+  get sheets(): readonly { readonly name: string; readonly id: string }[] {
+    return this.source.sheets;
+  }
+
+  get date1904(): boolean {
+    return this.source.date1904;
+  }
+
+  /** The cells this session gave a value or a look, by sheet. */
+  get touched(): ReadonlyMap<number, readonly CellPoint[]> {
+    const sheets = new Map<number, CellPoint[]>();
+    for (const key of this.written.keys()) {
+      const [sheet = "", cell = ""] = key.split("!");
+      const at = parseCell(cell);
+      if (!at) continue;
+      const cells = sheets.get(Number(sheet));
+      if (cells) cells.push(at);
+      else sheets.set(Number(sheet), [at]);
+    }
+    return sheets;
+  }
+
+  /** Whose the content of a cell is: entered here, or the file's, which may be text in several fonts. */
+  origin(sheet: number, at: CellPoint): "entered" | "file" | "rich" {
+    const own = this.written.get(`${sheet}!${cellName(at)}`);
+    if (own && !own.styleOnly) return "entered";
+    let rich = this.rich.get(sheet);
+    const part = this.source.sheets[sheet]?.part;
+    if (!rich) this.rich.set(sheet, (rich = part ? richCells(this.source, part) : new Set()));
+    return rich.has(pointKey(at)) ? "rich" : "file";
+  }
+
+  states(sheet: number, cells: readonly CellPoint[]): ReadonlyMap<string, CellState> {
+    const states = new Map<string, CellState>();
+    for (const run of columnRuns(cells)) {
+      const styles = this.stylesIn(sheet, run);
+      for (const { at, cell } of this.points(sheet, run))
+        states.set(cellName(at), { value: valueOf(cell), look: styles(at).captured });
+    }
+    return states;
+  }
+
+  contents(sheet: number): SheetContents {
+    const rows = new Map<number, Map<number, string>>();
+    const columns = new Map<number, Map<number, string>>();
+    const used = this.usedBox(sheet);
+    for (const { at, cell } of used ? this.points(sheet, used) : []) {
+      const key = contentKey(valueOf(cell));
+      if (key === "") continue;
+      put(rows, at.row, at.col, key);
+      put(columns, at.col, at.row, key);
+    }
+    return { rows, columns };
+  }
+
+  /** What a name or table stands for on a sheet. */
+  named(sheet: number, name: string): string | undefined {
+    return this.names(sheet)(name);
   }
 
   /** Whether saving would change the file. */
@@ -824,6 +919,15 @@ export class SheetSession {
     return this.write(sheet, around(pending.map((one) => one.at)), pending, new Map());
   }
 
+  private put(sheet: number, cells: readonly PutCell[]): SheetResult {
+    const pending = cells.map(({ at, value, look }): Pending => {
+      const reading = settled(value);
+      return { at, reading, put: true, ...(look ? { look } : {}) };
+    });
+    if (pending.length === 0) return { ok: true, sheet, box: undefined, notes: [] };
+    return this.write(sheet, around(cells.map((one) => one.at)), pending, new Map());
+  }
+
   private resize({ sheet, axis, index, size }: Extract<SheetCommand, { kind: "size" }>) {
     this.workbook.applyOps([
       axis === "column"
@@ -893,9 +997,13 @@ export class SheetSession {
         refused.push({ cell: cellName(one.at), reason: verdict.reason });
         return one;
       }
+      if (one.put && !sameContent(verdict.reading.value, value)) {
+        refused.push({ cell: cellName(one.at), reason: "The file writes this value another way" });
+        return one;
+      }
       if (verdict.kind === "unchecked")
         unchecked.push({ at: one.at, reading: verdict.reading, reason: verdict.reason });
-      return { ...one, reading: verdict.reading };
+      return one.put ? one : { ...one, reading: verdict.reading };
     });
     const styles = this.stylesIn(sheet, box);
     const locks = this.locksOf(sheet);
@@ -911,8 +1019,12 @@ export class SheetSession {
 
     const readings = new Map<string, { at: CellPoint; reading: Reading }>();
     const fresh = new Map<string, FreshStyle>();
-    const placed = cells.map(({ at, reading, style: given }) => {
-      const wanted = given === undefined ? this.styleFor(styles(at), reading) : given;
+    const placed = cells.map(({ at, reading, style: given, put, look }) => {
+      const wanted = put
+        ? this.styleWith(styles(at), look)
+        : given === undefined
+          ? this.styleFor(styles(at), reading)
+          : given;
       if (reading.others.length > 0) readings.set(cellName(at), { at, reading });
       if (typeof wanted !== "object" || wanted === null) return { at, reading, style: wanted };
       const known = fresh.get(wanted.key);
@@ -953,13 +1065,14 @@ export class SheetSession {
       key,
       {
         base,
+        whole,
         cells: [first],
       },
     ] of fresh) {
       if (!first) continue;
       const made = this.styleAt(sheet, first).index;
       this.styles.set(key, made);
-      if (made !== null) this.madeFrom.set(made, base.index);
+      if (made !== null && !whole) this.madeFrom.set(made, base.index);
       this.captured.set(base.index, base);
     }
     const after = new Map(
@@ -1046,6 +1159,26 @@ export class SheetSession {
     return { key, base, format: { ...base.captured, numberFormat: format, quotePrefix: quote } };
   }
 
+  /** The cell's style with this look, or how to make it. */
+  private styleWith(
+    base: CellStyle,
+    look: Look | undefined,
+  ): number | null | Omit<FreshStyle, "cells"> {
+    if (!look) return base.index;
+    const whole = "whole" in look;
+    const { captured } = base;
+    const format: Captured = whole
+      ? look.whole
+      : { ...captured, numberFormat: look.format, quotePrefix: look.quote };
+    const same = whole
+      ? JSON.stringify(format) === JSON.stringify(captured)
+      : sameFormat(look.format, base.format) && look.quote === (captured.quotePrefix ?? false);
+    if (same) return base.index;
+    const key = JSON.stringify(["put", whole ? null : base.index, format]);
+    const known = this.styles.get(key);
+    return known !== undefined ? known : { key, base, format, whole };
+  }
+
   /** The style a cell had before reading its input gave it a format. */
   private unmade(style: CellStyle): CellStyle {
     if (style.index === null || !this.madeFrom.has(style.index)) return style;
@@ -1091,19 +1224,20 @@ export class SheetSession {
   private stylesIn(sheet: number, box: CellBox): (at: CellPoint) => CellStyle {
     const width = box.right - box.left + 1;
     const rows = this.blockRows(box);
-    const parts = Array.from(
-      { length: Math.ceil((box.bottom - box.top + 1) / rows) },
-      (_, index) => {
-        const top = box.top + index * rows;
-        return this.workbook.captureFormat(
-          sheet,
-          boxName({ ...box, top, bottom: Math.min(top + rows - 1, box.bottom) }),
-        );
-      },
-    );
+    // Taken before anything is written, but only where it is asked for: some boxes are mostly empty.
+    const parts = new Map<number, ReturnType<WorkbookHandle["captureFormat"]>>();
+    const block = (index: number) => {
+      const known = parts.get(index);
+      if (known) return known;
+      const top = box.top + index * rows;
+      const bottom = Math.min(top + rows - 1, box.bottom);
+      const part = this.workbook.captureFormat(sheet, boxName({ ...box, top, bottom }));
+      parts.set(index, part);
+      return part;
+    };
     return (at) => {
       const down = at.row - box.top;
-      const part = parts[Math.floor(down / rows)];
+      const part = block(Math.floor(down / rows));
       const index = (down % rows) * width + at.col - box.left;
       const captured = part?.formats[index] as Captured | undefined;
       if (!captured) throw new Error(`The workbook has no format for ${cellName(at)}`);
@@ -1391,6 +1525,22 @@ function uncheckedNotes(
     others: [],
     reason,
   }));
+}
+
+/** Whether two cells hold the same: what was entered, or what the formula says. */
+export function sameContent(a: CellValue, b: CellValue): boolean {
+  return contentKey(a) === contentKey(b);
+}
+
+export function contentKey(value: CellValue): string {
+  if (value.kind === "formula") return `=${value.formula}`;
+  return "value" in value ? `${value.kind} ${value.value}` : "";
+}
+
+function put<K>(lines: Map<K, Map<number, string>>, line: K, place: number, key: string) {
+  const known = lines.get(line);
+  if (known) known.set(place, key);
+  else lines.set(line, new Map([[place, key]]));
 }
 
 function placeOf(group: readonly { readonly at: CellPoint }[]): Pick<SheetNote, "boxes" | "box"> {

@@ -8,7 +8,7 @@ import {
   type SheetCommand,
   type SheetNote,
   type SheetResult,
-  standing,
+  unsavedAfter,
 } from "@scientfactory/scient-sheets";
 import * as Schema from "effect/Schema";
 import type { SheetMethods } from "~/components/files/office/sheet-protocol";
@@ -17,6 +17,7 @@ import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 import { randomUUID } from "~/lib/utils";
 import { officeRevision, saveOfficeFile } from "../office/saveOfficeFile";
 import { type DraftState, sheetDrafts } from "./sheetDrafts";
+import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
 
 type Engine = ReturnType<typeof createWorkerClient<SheetMethods>>;
@@ -42,6 +43,8 @@ export type SheetMessage =
   | { readonly kind: "unconfirmed"; readonly text: string }
   /** Cells changed both here and in the file. What was entered here is what is shown. */
   | { readonly kind: "clashes"; readonly cells: readonly string[] }
+  /** These edits have no sure place in the changed file, so none was brought there. */
+  | { readonly kind: "unplaced"; readonly cells: readonly string[] }
   | {
       readonly kind: "refused";
       readonly cell: string;
@@ -154,8 +157,7 @@ export class SheetDocument {
 
   private update(change: Partial<Omit<SheetState, "editable">>) {
     const next = { ...this.state, ...change };
-    const undecided = next.changed && this.commands.length === 0;
-    this.state = { ...next, editable: next.mode === "editing" && !undecided };
+    this.state = { ...next, editable: next.mode === "editing" && !this.undecided };
     for (const listener of this.listeners) listener();
   }
 
@@ -170,6 +172,16 @@ export class SheetDocument {
     this.navigate = navigate;
   }
 
+  /** The draft of an earlier version of the file, untouched until someone says what to do with it. */
+  private undecided: KeptEdits | undefined;
+  /** Whether the grid must stay as it is, sizes included, because nothing done to it could be kept. */
+  get waits(): boolean {
+    return this.undecided !== undefined;
+  }
+
+  /** Tells the drafts of this session from those of any other. */
+  private readonly owner = randomUUID();
+
   /** Opens the workbook in a new worker, with the edits it should have. */
   async open(engine: Engine, input: OpenInput, signal: AbortSignal): Promise<OpenOutput> {
     this.closed = false;
@@ -180,6 +192,9 @@ export class SheetDocument {
       this.update({ mode: "elsewhere" });
       return engine.call("open", input, { transfer: [input.bytes], signal });
     }
+    // Another session had the file in the meantime, so what is known here of its draft is out of date.
+    if (this.loading && !(await sheetDrafts.owned(this.key, this.owner).catch(() => true)))
+      this.loading = undefined;
     await (this.loading ??= this.load());
     signal.throwIfAborted();
     const { locale, year } = this.draft;
@@ -193,20 +208,38 @@ export class SheetDocument {
       this.update({ mode: "reading" });
       return value;
     }
-    const older = this.older;
+    if (this.undecided && this.resolve === "keep") {
+      const kept = this.undecided;
+      const { carried, layout, ...can } = await engine.call("carry", kept, { signal });
+      if (!carried.ok) {
+        this.update({ mode: "editing", message: { kind: "unplaced", cells: carried.cells } });
+        return value;
+      }
+      this.undecided = undefined;
+      this.commands = [...carried.commands];
+      if (this.commands.length > 0) await this.keepAll();
+      else await this.queue(() => sheetDrafts.remove(this.key, this.owner));
+      const { clashes } = carried;
+      this.update({
+        ...can,
+        mode: "editing",
+        changed: false,
+        dirty: this.unsaved,
+        message: clashes.length > 0 ? { kind: "clashes", cells: clashes } : this.state.message,
+      });
+      return { ...value, layout: { ...layout, info: value.layout.info } };
+    }
     if (this.commands.length === 0) {
-      this.update({ mode: "editing" });
+      this.update({ mode: "editing", dirty: false, canUndo: false, canRedo: false });
       return value;
     }
-    const again = await engine.call(
-      "replay",
-      { commands: this.commands, ...(older ? { onto: older } : {}) },
-      { signal },
-    );
-    const all = this.commands.length;
-    this.commands = [...again.ran];
-    this.older = undefined;
-    if (older || this.commands.length !== all) await this.keepAll();
+    const again = await engine.call("replay", { commands: this.commands }, { signal });
+    if (again.ran.length !== this.commands.length) {
+      this.commands = [...again.ran];
+      // The save that was sent holds other edits than the first of these.
+      this.draft = { ...this.draft, sent: undefined };
+      await this.keepAll();
+    }
     const [refused] = again.refused;
     this.update({
       mode: "editing",
@@ -215,52 +248,66 @@ export class SheetDocument {
       dirty: this.unsaved,
       message: refused
         ? { kind: "refused", ...refused, more: again.refused.length - 1 }
-        : again.clashes.length > 0
-          ? { kind: "clashes", cells: again.clashes }
-          : this.state.message,
+        : this.state.message,
     });
     return { ...value, layout: { ...again.layout, info: value.layout.info } };
   }
-
-  /** The version the edits were made on, until they are carried over to the one in the project now. */
-  private older: SheetMethods["replay"]["input"]["onto"];
 
   private async load() {
     const revision = await officeRevision(new Uint8Array(this.original));
     const { locale, year } = this.draft;
     const fresh = { revision, saved: 0, locale, year };
-    const found = await sheetDrafts.read(this.key).catch(() => undefined);
+    const found = await sheetDrafts.claim(this.key, this.owner).catch(() => undefined);
     this.draft = fresh;
+    this.base = this.original;
+    this.commands = [];
+    this.kept = false;
+    this.attempt = undefined;
+    this.undecided = undefined;
+    if (this.state.changed) this.update({ changed: false });
     if (!found) return;
     const { sent } = found.state;
     // A save that arrived, though its answer did not.
     const state =
       sent?.revision === revision ? { ...found.state, revision, saved: sent.count } : found.state;
-    const left = found.commands.slice(state.saved);
     const changed = state.revision !== revision;
-    if ((changed ? standing(left) : left).length === 0 || this.resolve === "discard") {
-      await sheetDrafts.remove(this.key).catch(() => undefined);
+    const left = changed
+      ? unsavedAfter(found.commands, state.saved)
+      : found.commands.length > state.saved;
+    if (!left || this.resolve === "discard") {
+      await sheetDrafts.remove(this.key, this.owner).catch(() => undefined);
       return;
     }
     if (!changed) {
       this.base = found.base;
-      this.draft = { ...state, sent: undefined };
+      this.draft = state === found.state ? state : { ...state, sent: undefined };
       this.commands = [...found.commands];
       this.kept = true;
       return;
     }
-    if (this.resolve === "ask") {
-      this.update({ changed: true });
-      return;
-    }
-    const source = { locale: state.locale, year: state.year };
-    this.commands = standing(left);
-    this.draft = { ...fresh, ...source };
-    this.older = {
-      ...source,
-      original: found.base,
-      before: found.commands.slice(0, state.saved),
+    this.undecided = {
+      from: { original: found.base, locale: state.locale, year: state.year },
+      commands: found.commands,
+      saved: state.saved,
     };
+    this.update({ changed: true });
+  }
+
+  /** The workbook with the edits that wait for a decision in it, for the person to keep beside the changed file. */
+  async mine(): Promise<Uint8Array<ArrayBuffer> | undefined> {
+    if (!this.engine || !this.undecided) return undefined;
+    try {
+      const outcome = await this.engine.call("mine", this.undecided);
+      if (outcome.ok) return outcome.bytes;
+      this.stopped(outcome.problems);
+    } catch (cause) {
+      this.update({ message: { kind: "failed", text: textOf(cause) } });
+    }
+    return undefined;
+  }
+
+  private stopped([problem = { part: "", what: "" }, ...more]: readonly SaveProblem[]) {
+    this.update({ message: { kind: "stopped", problem, more: more.length } });
   }
 
   /** One window edits a file at a time, so that the edits kept for it are never mixed. */
@@ -283,11 +330,7 @@ export class SheetDocument {
 
   /** Whether the workbook is other than the file. Edits that were all undone again leave it the same. */
   private get unsaved(): boolean {
-    const inForce = (commands: readonly SheetCommand[]) =>
-      standing(commands).filter((command) => command.kind !== "size");
-    const now = inForce(this.commands);
-    const saved = inForce(this.commands.slice(0, this.draft.saved));
-    return now.length !== saved.length || now.some((command, index) => command !== saved[index]);
+    return unsavedAfter(this.commands, this.draft.saved);
   }
 
   /** Enters what is being typed. False when it was refused, and is still in its cell. */
@@ -370,7 +413,7 @@ export class SheetDocument {
 
   /** A row or column the grid gave another size. */
   readonly sized = (command: SheetCommand | undefined) => {
-    if (!command) return;
+    if (!command || !this.state.editable) return;
     this.keep(command);
     this.update({ canUndo: true, canRedo: false });
   };
@@ -415,7 +458,7 @@ export class SheetDocument {
 
   private keep(command: SheetCommand) {
     const index = this.commands.push(command) - 1;
-    if (this.kept) this.queue(() => sheetDrafts.append(this.key, index, command));
+    if (this.kept) this.queue(() => sheetDrafts.append(this.key, this.owner, index, command));
     else void this.keepAll();
   }
 
@@ -423,25 +466,32 @@ export class SheetDocument {
     this.kept = true;
     const { base, draft: state } = this;
     const commands = [...this.commands];
-    return this.queue(() => sheetDrafts.begin(this.key, { base, state, commands }));
+    return this.queue(() => sheetDrafts.begin(this.key, this.owner, { base, state, commands }));
   }
 
-  private queue(write: () => Promise<void>): Promise<void> {
-    this.keeping = this.keeping.then(write).catch(() => {
-      // The next edit writes everything again.
-      this.kept = false;
-      this.update({ message: { kind: "unkept" } });
-    });
+  private queue(write: () => Promise<boolean>): Promise<void> {
+    this.keeping = this.keeping
+      .then(write)
+      .catch(() => false)
+      .then((kept) => {
+        if (kept) return;
+        // The next edit writes everything again.
+        this.kept = false;
+        if (!this.closed) this.update({ message: { kind: "unkept" } });
+      });
     return this.keeping;
   }
 
   private setDraft(state: DraftState): Promise<void> {
     this.draft = state;
-    return this.kept ? this.queue(() => sheetDrafts.update(this.key, state)) : Promise.resolve();
+    return this.kept
+      ? this.queue(() => sheetDrafts.update(this.key, this.owner, state))
+      : Promise.resolve();
   }
 
   async save(): Promise<void> {
-    if (!this.engine || !this.state.editable || this.state.saving) return;
+    // Once the file is known to have changed, only a decision may lead to writing it, even if it is back as it was.
+    if (!this.engine || !this.state.editable || this.state.saving || this.state.changed) return;
     // A refused entry is back in its cell, with the reason beside it: it must not look saved.
     if (!(await this.settled()) || this.state.saving) return;
     if (!this.unsaved && !this.attempt) return;
@@ -453,9 +503,7 @@ export class SheetDocument {
       const count = this.commands.length;
       const outcome = await this.engine.call("save", {});
       if (!outcome.ok) {
-        const [problem = { part: "", what: "" }] = outcome.problems;
-        const more = outcome.problems.length - 1;
-        this.update({ message: { kind: "stopped", problem, more } });
+        this.stopped(outcome.problems);
         return;
       }
       const { bytes } = outcome;
@@ -530,7 +578,13 @@ export class SheetDocument {
   noticed(revision: string): boolean {
     const { draft, state } = this;
     if (draft.revision === "" || state.saving) return false;
-    if (revision === draft.revision || revision === draft.sent?.revision) return false;
+    if (revision === draft.revision) return false;
+    if (draft.sent && revision === draft.sent.revision) {
+      // A save that arrived, though its answer did not, or not yet.
+      if (this.attempt?.revision === revision) this.attempt = undefined;
+      void this.landed(revision, draft.sent.count).then(() => this.update({ dirty: this.unsaved }));
+      return false;
+    }
     if (!this.unsaved && !state.changed) return true;
     this.update({ changed: true });
     return false;
@@ -545,9 +599,10 @@ export class SheetDocument {
     // What is still being typed is kept in the same moment, before the file is let go.
     await new Promise((resolve) => setTimeout(resolve));
     if (this.closed) {
+      while (this.running.size > 0) await Promise.all(this.running);
       if (this.kept && !this.unsaved && !this.attempt) {
         this.kept = false;
-        void this.queue(() => sheetDrafts.remove(this.key));
+        void this.queue(() => sheetDrafts.remove(this.key, this.owner));
       }
       await this.keeping;
     }

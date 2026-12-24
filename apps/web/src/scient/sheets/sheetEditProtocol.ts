@@ -1,4 +1,5 @@
 import type {
+  Carried,
   CellPoint,
   Refusal,
   SaveProblem,
@@ -15,6 +16,17 @@ export type SheetEditSource = {
   readonly year: number;
 };
 
+/** Edits, the version of the file they were made on, and how many of them that file already has. */
+export type KeptEdits = {
+  readonly from: SheetEditSource;
+  readonly commands: readonly SheetCommand[];
+  readonly saved: number;
+};
+
+type SavedBytes =
+  | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
+  | { readonly ok: false; readonly problems: readonly SaveProblem[] };
+
 export type SheetSteps = { readonly canUndo: boolean; readonly canRedo: boolean };
 
 /** What a workbook open for editing answers, next to the preview's own methods. */
@@ -24,22 +36,22 @@ export type SheetEditMethods = {
     { readonly command: SheetCommand },
     SheetSteps & { readonly result: SheetResult; readonly layout: SheetLayout | undefined }
   >;
-  /**
-   * Carries out edits kept from before. With `onto`, the file changed since: `onto` is the version they were made on,
-   * with the edits that version already had, and `clashes` names the cells that changed in both.
-   */
+  /** Carries out edits kept from before again, on the same version of the file. */
   readonly replay: Method<
-    {
-      readonly commands: readonly SheetCommand[];
-      readonly onto?: SheetEditSource & { readonly before: readonly SheetCommand[] };
-    },
+    { readonly commands: readonly SheetCommand[] },
     SheetSteps & {
       readonly ran: readonly SheetCommand[];
       readonly refused: readonly Refusal[];
-      readonly clashes: readonly string[];
       readonly layout: SheetLayout;
     }
   >;
+  /** Brings kept edits to the file that is open now, which changed since they were made. All of them, or none. */
+  readonly carry: Method<
+    KeptEdits,
+    { readonly carried: Carried; readonly layout: SheetLayout } & SheetSteps
+  >;
+  /** The workbook with the kept edits in it, as it would have been saved had the file not changed. */
+  readonly mine: Method<KeptEdits, SavedBytes>;
   /** A cell as its editor shows it, the items it can be chosen from, and whether its column is kept as text. */
   readonly inspect: Method<
     { readonly sheet: number; readonly at: CellPoint },
@@ -49,9 +61,5 @@ export type SheetEditMethods = {
       readonly marked: boolean;
     }
   >;
-  readonly save: Method<
-    Record<string, never>,
-    | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
-    | { readonly ok: false; readonly problems: readonly SaveProblem[] }
-  >;
+  readonly save: Method<Record<string, never>, SavedBytes>;
 };

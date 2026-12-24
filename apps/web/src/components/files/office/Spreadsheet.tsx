@@ -683,6 +683,7 @@ function SpreadsheetGrid(props: {
     };
     const resizeHit = (event: PointerEvent) => {
       if (!grid || resizingPending) return;
+      if (editing?.waits) return; // SCIENT-FORK: a size is an edit, and none is made before a decision.
       const rect = target.getBoundingClientRect();
       const x = event.clientX - rect.left - headers.width;
       const y = event.clientY - rect.top - headers.height;

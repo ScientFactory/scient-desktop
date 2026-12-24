@@ -38,7 +38,18 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
       void editing.press({ kind: "markText", sheet: grid.sheet, col });
   };
   const unsaved = state.dirty || state.typing;
-  const text = message && sheetMessage(message, m);
+  const unplaced = message?.kind === "unplaced" ? message : undefined;
+  const text = message && !unplaced && sheetMessage(message, m);
+  const download = async () => {
+    const bytes = await editing.mine();
+    const name = host?.file.relativePath.split("/").at(-1);
+    if (!bytes || name === undefined) return;
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([bytes]));
+    link.download = name.replace(/(?=\.[^.]*$)/, ` (${gt`my edits`})`);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+  };
   return (
     <>
       <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border px-2">
@@ -68,7 +79,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         <div className="relative ms-auto">
           <FileSurfaceAction
             label={gt`Save`}
-            disabled={!unsaved || state.saving || !state.editable}
+            disabled={!unsaved || state.saving || state.changed || !state.editable}
             focusableWhenDisabled
             onPress={() => void editing.save()}
           >
@@ -84,10 +95,22 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
         </div>
       </div>
       {state.changed && host ? (
-        <FileNotice label={gt`The file changed. Your edits are not in it.`}>
-          <Button size="compact-sm" variant="outline" onClick={() => host.reload("keep")}>
-            {gt`Keep my edits`}
-          </Button>
+        <FileNotice
+          label={
+            unplaced
+              ? sheetMessage(unplaced, m).label
+              : gt`The file changed. Your edits are not in it.`
+          }
+        >
+          {unplaced ? (
+            <Button size="compact-sm" variant="outline" onClick={() => void download()}>
+              {gt`Download my version`}
+            </Button>
+          ) : (
+            <Button size="compact-sm" variant="outline" onClick={() => host.reload("keep")}>
+              {gt`Keep my edits`}
+            </Button>
+          )}
           <Button size="compact-sm" variant="outline" onClick={() => host.reload("discard")}>
             {gt`Discard`}
           </Button>

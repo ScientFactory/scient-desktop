@@ -1,9 +1,15 @@
 import { openWorkbook } from "@betteroffice/xlsx";
-import { clashes, regionFromLocale, replay, SheetSession } from "@scientfactory/scient-sheets";
+import {
+  carry,
+  regionFromLocale,
+  replay,
+  type SaveOutcome,
+  SheetSession,
+} from "@scientfactory/scient-sheets";
 import type { SheetLayout } from "~/components/files/office/sheet-protocol";
 import { Transfer } from "~/components/files/office/worker-rpc";
 
-import type { SheetEditMethods, SheetEditSource } from "./sheetEditProtocol";
+import type { KeptEdits, SheetEditMethods, SheetEditSource } from "./sheetEditProtocol";
 
 export function openForEditing({ original, locale, year }: SheetEditSource): SheetSession {
   return new SheetSession(openWorkbook, new Uint8Array(original), {
@@ -32,11 +38,26 @@ export function sheetEditing(
       const result = session.run(command);
       return { ...steps(session), result, layout: result.ok ? redrawn() : undefined };
     },
-    replay: ({ commands, onto }) => {
+    replay: ({ commands }) => {
       const { session, redrawn } = editing();
-      const touched = onto ? compare(session, commands, onto) : [];
       const { ran, refused } = replay(session, commands);
-      return { ...steps(session), ran, refused, clashes: touched, layout: redrawn() };
+      return { ...steps(session), ran, refused, layout: redrawn() };
+    },
+    carry: (kept) => {
+      const { session, redrawn } = editing();
+      const carried = reopened(kept, (before, after) =>
+        carry(kept.commands, kept.saved, { before, after, now: session }),
+      );
+      return { ...steps(session), carried, layout: redrawn() };
+    },
+    mine: ({ from, commands }) => {
+      const session = openForEditing(from);
+      try {
+        replay(session, commands);
+        return moved(session.save());
+      } finally {
+        session.workbook.dispose();
+      }
     },
     inspect: ({ sheet, at }) => {
       const { session } = editing();
@@ -46,26 +67,31 @@ export function sheetEditing(
         marked: session.isMarked(sheet, at.col),
       };
     },
-    save: () => {
-      const outcome = editing().session.save();
-      if (!outcome.ok) return outcome;
-      // An unedited workbook answers with the bytes the session still needs, so what moves is a copy.
-      const bytes = new Uint8Array(outcome.bytes);
-      return new Transfer({ ok: true as const, bytes }, [bytes.buffer]);
-    },
+    save: () => moved(editing().session.save()),
   };
 }
 
-function compare(
-  now: SheetSession,
-  commands: Parameters<typeof clashes>[0],
-  { before, ...source }: NonNullable<SheetEditMethods["replay"]["input"]["onto"]>,
-): readonly string[] {
-  const [old, scratch] = [openForEditing(source), openForEditing(source)];
-  for (const session of [old, scratch]) replay(session, before);
+/** Opens the version the edits were made on, as often as asked, and lets go of it again. */
+function reopened<T>(
+  { from }: KeptEdits,
+  use: (before: SheetSession, after: SheetSession) => T,
+): T {
+  const before = openForEditing(from);
   try {
-    return clashes(commands, { old, scratch, now });
+    const after = openForEditing(from);
+    try {
+      return use(before, after);
+    } finally {
+      after.workbook.dispose();
+    }
   } finally {
-    for (const session of [old, scratch]) session.workbook.dispose();
+    before.workbook.dispose();
   }
+}
+
+function moved(outcome: SaveOutcome): Transfer<SheetEditMethods["save"]["output"]> {
+  if (!outcome.ok) return new Transfer(outcome, []);
+  // An unedited workbook answers with the bytes the session still needs, so what moves is a copy.
+  const bytes = new Uint8Array(outcome.bytes);
+  return new Transfer({ ok: true as const, bytes }, [bytes.buffer]);
 }

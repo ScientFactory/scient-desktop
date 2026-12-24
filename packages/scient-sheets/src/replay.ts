@@ -1,4 +1,3 @@
-import { type CellBox, cellName, lastCol, lastRow } from "./refs.ts";
 import type { Refusal, SheetCommand, SheetSession } from "./session.ts";
 
 export interface Replayed {
@@ -40,30 +39,10 @@ export function standing(commands: readonly SheetCommand[]): SheetCommand[] {
   return done;
 }
 
-const compared = 20_000;
-
-/**
- * The cells these commands change that hold something else in one workbook than in the other, before any of the
- * commands. `scratch` is a third session of the same file as `old`, used to find out what the commands touch.
- */
-export function clashes(
-  commands: readonly SheetCommand[],
-  { old, scratch, now }: { old: SheetSession; scratch: SheetSession; now: SheetSession },
-): string[] {
-  const names = now.workbook.sheetInfo().sheetNames;
-  const found = new Set<string>();
-  let left = compared;
-  for (const command of commands) {
-    const result = scratch.run(command);
-    if (!result.ok || !result.box || command.kind === "markText") continue;
-    const { sheet } = result;
-    const box: CellBox = result.box;
-    for (let row = box.top; row <= Math.min(box.bottom, lastRow) && left > 0; row++)
-      for (let col = box.left; col <= Math.min(box.right, lastCol) && left > 0; col++, left--) {
-        const at = { row, col };
-        if (names[sheet] === undefined || old.editText(sheet, at) !== now.editText(sheet, at))
-          found.add(`${names[sheet] ?? ""}!${cellName(at)}`);
-      }
-  }
-  return [...found];
+/** Whether the commands after the first `saved` leave the workbook other than those did. Sizes are not saved. */
+export function unsavedAfter(commands: readonly SheetCommand[], saved: number): boolean {
+  const inForce = (list: readonly SheetCommand[]) =>
+    standing(list).filter((command) => command.kind !== "size");
+  const [now, before] = [inForce(commands), inForce(commands.slice(0, saved))];
+  return now.length !== before.length || now.some((command, index) => command !== before[index]);
 }

@@ -66,8 +66,11 @@ async function open(resolve: Resolve = "ask") {
         const base = new Uint8Array(original)[0] ?? 0;
         return { ok: true, bytes: new Uint8Array([base, ...cells]) };
       }
-      for (const command of input.commands) enter(command.text);
-      return { ran: input.commands, refused: [], clashes: [], layout: {}, ...can };
+      const list = method === "carry" ? input.commands.slice(input.saved) : input.commands;
+      for (const command of list) enter(command.text);
+      if (method === "carry")
+        return { carried: { ok: true, commands: list, clashes: [] }, layout: {}, ...can };
+      return { ran: list, refused: [], layout: {}, ...can };
     },
   } as unknown as Engine;
   const document = new SheetDocument(original, file, resolve, send);

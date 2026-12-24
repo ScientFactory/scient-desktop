@@ -7,7 +7,7 @@ import { initWasm, openWorkbook } from "@betteroffice/xlsx";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 
 import { parseCell, regionFromLocale, type SheetCommand, SheetSession } from "./index.ts";
-import { clashes, replay, standing } from "./replay.ts";
+import { replay, standing } from "./replay.ts";
 import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
 
 beforeAll(async () => {
@@ -59,23 +59,6 @@ describe("edits kept from an earlier window", () => {
     again.run({ kind: "undo" });
     expect(again.editText(0, at("A3"))).toBe("");
     expect(again.edited).toBe(false);
-  });
-
-  it("go onto a changed file, and tell which cells both changed", () => {
-    const commands = [enter("B2", "50"), enter("B3", "60"), enter("A3", "00013")];
-    const now = open(book(31));
-    const touched = clashes(commands, { old: open(book(30)), scratch: open(book(30)), now });
-    expect(touched).toEqual(["Data!B2"]);
-    const { ran, refused } = replay(now, commands);
-    expect([ran.length, refused.length]).toEqual([3, 0]);
-    expect(now.editText(0, at("B2"))).toBe("50");
-  });
-
-  it("leave out what the changed file no longer allows", () => {
-    const now = open(book(30, "55"));
-    const { ran, refused } = replay(now, [enter("B2", "50"), enter("B3", "60")]);
-    expect(ran).toHaveLength(1);
-    expect(refused.map((one) => one.cell)).toEqual(["B3"]);
   });
 
   it("count only as far as they were not undone", () => {

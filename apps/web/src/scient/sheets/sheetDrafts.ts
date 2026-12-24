@@ -39,23 +39,42 @@ function answer<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-function write(use: (transaction: IDBTransaction) => void): Promise<void> {
-  return database.transaction(
-    stores,
-    "readwrite",
-    (transaction) =>
-      new Promise<void>((resolve, reject) => {
-        transaction.addEventListener("complete", () => resolve());
-        transaction.addEventListener("abort", () => reject(transaction.error));
-        use(transaction);
-      }),
-  );
+/** The session a draft belongs to. It outlives the draft, so that nothing from before it is ever written again. */
+const ownerOf = (key: string) => [key, "owner"];
+
+function transact<T>(use: (transaction: IDBTransaction) => Promise<T>): Promise<T> {
+  return database.transaction(stores, "readwrite", async (transaction) => {
+    const done = new Promise<void>((resolve, reject) => {
+      transaction.addEventListener("complete", () => resolve());
+      transaction.addEventListener("abort", () => reject(transaction.error));
+    });
+    const [value] = await Promise.all([use(transaction), done]);
+    return value;
+  });
 }
 
-/** Each edit is written by itself, so a long session costs no more per edit than a short one. */
+/** Writes only while the draft still belongs to this session, and tells whether it does. */
+function write(
+  key: string,
+  owner: string,
+  use: (transaction: IDBTransaction) => void,
+): Promise<boolean> {
+  return transact(async (transaction) => {
+    const now = await answer<unknown>(transaction.objectStore("states").get(ownerOf(key)));
+    if (now !== owner) return false;
+    use(transaction);
+    return true;
+  });
+}
+
+/**
+ * Each edit is written by itself, so a long session costs no more per edit than a short one. A session claims the
+ * draft of its file first. From then on, an earlier one can still get answers but no longer changes what is kept.
+ */
 export const sheetDrafts = {
-  read: (key: string): Promise<SheetDraft | undefined> =>
-    database.transaction(stores, "readonly", async (transaction) => {
+  claim: (key: string, owner: string): Promise<SheetDraft | undefined> =>
+    transact(async (transaction) => {
+      transaction.objectStore("states").put(owner, ownerOf(key));
       const [base, state, commands] = await Promise.all([
         answer<ArrayBuffer | undefined>(transaction.objectStore("bases").get(key)),
         answer<DraftState | undefined>(transaction.objectStore("states").get(key)),
@@ -63,24 +82,25 @@ export const sheetDrafts = {
       ]);
       return base && state ? { base, state, commands } : undefined;
     }),
-  begin: (key: string, { base, state, commands }: SheetDraft) =>
-    write((transaction) => {
+  owned: (key: string, owner: string) => write(key, owner, () => undefined),
+  begin: (key: string, owner: string, { base, state, commands }: SheetDraft) =>
+    write(key, owner, (transaction) => {
       transaction.objectStore("bases").put(base, key);
       transaction.objectStore("states").put(state, key);
       const list = transaction.objectStore("commands");
       list.delete(commandsOf(key));
       for (const [index, command] of commands.entries()) list.put(command, [key, index]);
     }),
-  append: (key: string, index: number, command: SheetCommand) =>
-    write((transaction) => {
+  append: (key: string, owner: string, index: number, command: SheetCommand) =>
+    write(key, owner, (transaction) => {
       transaction.objectStore("commands").put(command, [key, index]);
     }),
-  update: (key: string, state: DraftState) =>
-    write((transaction) => {
+  update: (key: string, owner: string, state: DraftState) =>
+    write(key, owner, (transaction) => {
       transaction.objectStore("states").put(state, key);
     }),
-  remove: (key: string) =>
-    write((transaction) => {
+  remove: (key: string, owner: string) =>
+    write(key, owner, (transaction) => {
       transaction.objectStore("bases").delete(key);
       transaction.objectStore("states").delete(key);
       transaction.objectStore("commands").delete(commandsOf(key));

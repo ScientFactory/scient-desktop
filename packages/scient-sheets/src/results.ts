@@ -180,6 +180,36 @@ export function plainStrings(from: WorkbookPackage): readonly string[] {
   return strings;
 }
 
+/** The cells whose text is more than its characters, such as words in different fonts. */
+export function richCells(from: WorkbookPackage, part: string): ReadonlySet<string> {
+  const rich = (source: string, text: XmlElement) =>
+    [...children(source, text.contentStart, text.contentEnd)].some((piece) => piece.name !== "t");
+  const [list] = from.linked(from.workbookPart, "/sharedStrings");
+  const shared = new Set<string>();
+  if (list !== undefined) {
+    const source = from.text(list);
+    const root = rootElement(source);
+    let index = 0;
+    for (const one of children(source, root.contentStart, root.contentEnd))
+      if (one.name === "si") {
+        if (rich(source, one)) shared.add(String(index));
+        index++;
+      }
+  }
+  const source = from.text(part);
+  const cells = new Set<string>();
+  for (const { cells: row } of placedRows(source).rows)
+    for (const { at, element } of row)
+      for (const one of children(source, element.contentStart, element.contentEnd)) {
+        const points = element.attributes.get("t") === "s" && one.name === "v";
+        if (
+          points ? shared.has(textOf(source, one).trim()) : one.name === "is" && rich(source, one)
+        )
+          cells.add(pointKey(at));
+      }
+  return cells;
+}
+
 function textIn(source: string, piece: XmlElement): string {
   if (piece.name === "t") return textOf(source, piece);
   let text = "";
