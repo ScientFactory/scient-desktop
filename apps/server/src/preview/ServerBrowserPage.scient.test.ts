@@ -195,6 +195,20 @@ describe("server browser pages in Chromium", () => {
       ).toMatch(/^No element matches the target/);
     });
 
+    it("names a target that matches several elements, without saying what a drag did", async () => {
+      await page.setContent(`<p id="card" onmousedown="document.title = 'pressed'">Card</p>
+        <button class="slot">Morning</button><button class="slot">Evening</button>`);
+      const error = await ServerBrowserPage.drag(page, { source: "#card", target: ".slot" }).then(
+        () => undefined,
+        (cause: Error) => ServerBrowserPage.toOperationError(cause, 1_000),
+      );
+      expect(await page.title()).toBe("pressed");
+      expect(error?.message).toBe(
+        "locator('.slot') matches 2 elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.",
+      );
+      await page.mouse.up();
+    });
+
     it("refuses a click behind an open dialog, and sends it if the dialog closes in time", async () => {
       await page.setContent(`<button id="history" onclick="document.title = 'opened'">History</button>
         <dialog><button>Save review</button></dialog>`);

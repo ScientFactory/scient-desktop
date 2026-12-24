@@ -93,12 +93,12 @@ export const toOperationError = (
     });
     // SCIENT-FORK:END
   }
-  // SCIENT-FORK:START — Playwright checks this before any input. Say how to recover.
-  const ambiguous = /strict mode violation: .* resolved to (\d+) elements/.exec(message);
+  // SCIENT-FORK:START — Say how to recover. A drag may have pressed its source by then.
+  const ambiguous = /strict mode violation: (.*) resolved to (\d+) elements/.exec(message);
   if (ambiguous)
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationExecutionError",
-      message: `The target matches ${ambiguous[1]} elements, so nothing was done. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.`,
+      message: `${ambiguous[1]} matches ${ambiguous[2]} elements. Use aria-ref=<ref> from a preview_snapshot, or a selector only one of them matches.`,
     });
   // SCIENT-FORK:END
   if (/while parsing selector|Unknown engine|Unexpected token/i.test(message)) {
