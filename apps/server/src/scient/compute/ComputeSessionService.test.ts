@@ -1112,45 +1112,47 @@ describe("compute session analytics", () => {
       .filter((event) => event.name === "scient.operation.completed")
       .map((event) => event.properties);
 
-  it.effect("counts an agent session closed for room, and the chat's next one that replaces it", () =>
-    Effect.gen(function* () {
-      const f = analyticsFixture();
-      const test = yield* harness({ analytics: f.service, capacity: 1 });
-      yield* test.use(
-        Effect.gen(function* () {
-          const service = yield* ComputeSessionService;
-          yield* service.startSession(chat("private-a", "first"));
-          yield* TestClock.adjust("2 hours");
-          yield* service.startSession(chat("private-b", "other"));
-          yield* TestClock.adjust("20 minutes");
-          yield* service.startSession(chat("private-a", "second"));
-          yield* TestClock.adjust("20 minutes");
-          const third = yield* service.startSession(chat("private-c", "third"));
-          yield* service.stopSession({
-            projectId: PROJECT_ID,
-            sessionId: third.sessionId,
-            expectedGeneration: third.generation,
-          });
-        }),
-      );
-      expect(completedStarts(f.events)).toEqual([
-        expect.not.objectContaining({ replacesReclaimed: true }),
-        expect.not.objectContaining({ replacesReclaimed: true }),
-        expect.objectContaining({ replacesReclaimed: true, idleMs: 7_200_000 }),
-        expect.not.objectContaining({ replacesReclaimed: true }),
-      ]);
-      expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
-        expect.objectContaining({
-          endReason: "reclaimed",
-          sessionKind: "agent",
-          idleMs: 7_200_000,
-        }),
-        expect.objectContaining({ endReason: "reclaimed", idleMs: 1_200_000 }),
-        expect.objectContaining({ endReason: "reclaimed", idleMs: 1_200_000 }),
-        expect.objectContaining({ endReason: "stopped", sessionKind: "agent" }),
-      ]);
-      expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private|"(?:first|second)"/u);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  it.effect(
+    "counts an agent session closed for room, and the chat's next one that replaces it",
+    () =>
+      Effect.gen(function* () {
+        const f = analyticsFixture();
+        const test = yield* harness({ analytics: f.service, capacity: 1 });
+        yield* test.use(
+          Effect.gen(function* () {
+            const service = yield* ComputeSessionService;
+            yield* service.startSession(chat("private-a", "first"));
+            yield* TestClock.adjust("2 hours");
+            yield* service.startSession(chat("private-b", "other"));
+            yield* TestClock.adjust("20 minutes");
+            yield* service.startSession(chat("private-a", "second"));
+            yield* TestClock.adjust("20 minutes");
+            const third = yield* service.startSession(chat("private-c", "third"));
+            yield* service.stopSession({
+              projectId: PROJECT_ID,
+              sessionId: third.sessionId,
+              expectedGeneration: third.generation,
+            });
+          }),
+        );
+        expect(completedStarts(f.events)).toEqual([
+          expect.not.objectContaining({ replacesReclaimed: true }),
+          expect.not.objectContaining({ replacesReclaimed: true }),
+          expect.objectContaining({ replacesReclaimed: true, idleMs: 7_200_000 }),
+          expect.not.objectContaining({ replacesReclaimed: true }),
+        ]);
+        expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+          expect.objectContaining({
+            endReason: "reclaimed",
+            sessionKind: "agent",
+            idleMs: 7_200_000,
+          }),
+          expect.objectContaining({ endReason: "reclaimed", idleMs: 1_200_000 }),
+          expect.objectContaining({ endReason: "reclaimed", idleMs: 1_200_000 }),
+          expect.objectContaining({ endReason: "stopped", sessionKind: "agent" }),
+        ]);
+        expect(yield* encodeUnknownJson(f.events)).not.toMatch(/private|"(?:first|second)"/u);
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("still counts the replacement when Scient restarted in between", () =>
@@ -1201,7 +1203,7 @@ describe("compute session analytics", () => {
           yield* submit("print(1)", "waiting");
           yield* Deferred.succeed(submitted, undefined);
           yield* Fiber.join(starting);
-          yield* waitForExecution(ComputeExecutionId.make("waiting"), "lost");
+          yield* waitForExecution(ComputeExecutionId.make("waiting"), "cancelled");
         }),
       );
       const failure = {
@@ -1254,43 +1256,53 @@ describe("compute session analytics", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("reports an agent's notebook session as the agent's, and a finished run as completed", () =>
-    Effect.gen(function* () {
-      const f = analyticsFixture();
-      const test = yield* harness({ analytics: f.service });
-      const notebook = ComputeSessionId.make("notebook");
-      yield* test.use(
-        Effect.gen(function* () {
-          const service = yield* ComputeSessionService;
-          yield* service.startSession(
-            startInput({
-              runOnce: {
-                executionId: ComputeExecutionId.make("only"),
-                code: "print(1)",
-                source: { _tag: "console" },
-              },
-            }),
-          );
-          yield* waitForSession("stopped");
-          const session = yield* service.startSession(
-            startInput({
+  it.effect(
+    "reports an agent's notebook session as the agent's, and a finished run as completed",
+    () =>
+      Effect.gen(function* () {
+        const f = analyticsFixture();
+        const test = yield* harness({ analytics: f.service });
+        const notebook = ComputeSessionId.make("notebook");
+        yield* test.use(
+          Effect.gen(function* () {
+            const service = yield* ComputeSessionService;
+            yield* service.startSession(
+              startInput({
+                runOnce: {
+                  executionId: ComputeExecutionId.make("only"),
+                  code: "print(1)",
+                  source: { _tag: "console" },
+                },
+              }),
+            );
+            yield* waitForSession("stopped");
+            const session = yield* service.startSession(
+              startInput({
+                sessionId: notebook,
+                owner: { _tag: "file", path: "private/study.ipynb" },
+                requester: "agent",
+              }),
+            );
+            yield* service.stopSession({
+              projectId: PROJECT_ID,
               sessionId: notebook,
-              owner: { _tag: "file", path: "private/study.ipynb" },
-              requester: "agent",
-            }),
-          );
-          yield* service.stopSession({
-            projectId: PROJECT_ID,
-            sessionId: notebook,
-            expectedGeneration: session.generation,
-          });
-        }),
-      );
-      expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
-        expect.objectContaining({ endReason: "completed", sessionKind: "run-once", actor: "user" }),
-        expect.objectContaining({ endReason: "stopped", sessionKind: "notebook", actor: "agent" }),
-      ]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+              expectedGeneration: session.generation,
+            });
+          }),
+        );
+        expect(named(f.events, "ended").map((event) => event.properties)).toEqual([
+          expect.objectContaining({
+            endReason: "completed",
+            sessionKind: "run-once",
+            actor: "user",
+          }),
+          expect.objectContaining({
+            endReason: "stopped",
+            sessionKind: "notebook",
+            actor: "agent",
+          }),
+        ]);
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("reports one start for a run that waits for room, however often it was refused", () =>
@@ -1416,7 +1428,11 @@ describe("compute session analytics", () => {
           const service = yield* ComputeSessionService;
           yield* start;
           const add = (distribution: string) =>
-            service.addPythonLibrary({ projectId: PROJECT_ID, sessionId: SESSION_ID, distribution });
+            service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution,
+            });
           yield* add("scikit-learn");
           yield* Effect.flip(add("docx"));
         }),

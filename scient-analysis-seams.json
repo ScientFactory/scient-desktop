@@ -35,6 +35,7 @@
     "apps/server/scripts/qualify-compute-backend.ts",
     "apps/server/src/assets/ScientAssetAccess.ts",
     "apps/server/src/assets/ScientAssetClaims.ts",
+    "apps/server/src/telemetry/ComputeFailures.ts",
     "apps/server/src/telemetry/ComputeOutputAnalytics.ts",
     "apps/server/src/telemetry/ComputeSessionAnalytics.ts",
     "apps/server/src/telemetry/FailureAttribution.ts",

@@ -178,9 +178,7 @@ function normalizedDistribution(name: string): string {
 }
 
 const bareName = (name: unknown) =>
-  typeof name === "string"
-    ? /^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,99})/u.exec(name)?.[1]
-    : undefined;
+  typeof name === "string" ? /^\s*([A-Za-z0-9][A-Za-z0-9._-]{0,99})/u.exec(name)?.[1] : undefined;
 
 /**
  * The listed package an install request names, or undefined. A requirement's version or extras

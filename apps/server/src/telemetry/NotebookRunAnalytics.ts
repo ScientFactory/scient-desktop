@@ -1,4 +1,4 @@
-import type { ComputeResultsRerunResult } from "@t3tools/contracts";
+import type { ComputeResultsRerunResult } from "@t3tools/contracts/scientComputeResults";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

@@ -1546,6 +1546,13 @@ const make = Effect.gen(function* () {
       }))
       .pipe(Effect.andThen(observeSessionRecord(session, before)));
 
+  /** The record calls a run its session never started for "cancelled", but nobody stopped it. */
+  const stoppedByFailedStart = (
+    live: LiveComputeSession,
+    result: ComputeExecutionRecord["result"],
+  ) =>
+    result?.status === "cancelled" && result.startedAt === null && live.startFailure !== undefined;
+
   const computeRunDimensions = Effect.fn("ComputeSessionService.computeRunDimensions")(function* (
     live: LiveComputeSession,
     execution: ComputeExecutionRecord,
@@ -1570,7 +1577,9 @@ const make = Effect.gen(function* () {
               computeLossReason(result.failureReason) !== "admission-timeout"
               ? { kind: "runtime-start", start: live.startFailure }
               : { kind: "lost", reason: computeLossReason(result.failureReason) }
-            : null;
+            : stoppedByFailedStart(live, result)
+              ? { kind: "runtime-start", start: live.startFailure }
+              : null;
     const attribution =
       facts === null ? undefined : computeRunAttribution(facts, runtimeSource === "managed");
     // Only a public package name leaves the computer; a lab's own module is reported unlisted.
@@ -1646,9 +1655,9 @@ const make = Effect.gen(function* () {
       status:
         status === "succeeded"
           ? "completed"
-          : status === "cancelled"
+          : status === "cancelled" && !stoppedByFailedStart(live, result)
             ? "cancelled"
-            : status === "failed" || status === "lost"
+            : status === "cancelled" || status === "failed" || status === "lost"
               ? "failed"
               : "active",
       startedAt: Date.parse(execution.request.submittedAt),
@@ -2687,71 +2696,70 @@ const make = Effect.gen(function* () {
    * other unexpected end is lost. Later transport/command paths must observe the terminal record
    * and leave it unchanged.
    */
-  const endSession = Effect.fn("ComputeSessionService.endSession")(function* (
-    live: LiveComputeSession,
-    reason: string,
-  ) {
-    const current = yield* Ref.get(live.recordRef);
-    if (TERMINAL_COMPUTE_SESSION_STATUSES.has(current.status)) return current;
-    const stopping = current.status === "stopping";
-    const unready = startError(
-      live,
-      {
-        step: "handshake",
-        ...(reason === PERSISTENCE_FAILED_REASON ? { attribution: STORAGE_FAILURE } : {}),
-      },
-      stopping ? "session-terminal" : "transport-failed",
-      shortText(reason),
-    );
-    // A runtime that ends before it is ready is a failed start, for the session and its run alike.
-    if (current.status === "starting") live.startFailure ??= computeStartFailure(unready);
-    yield* cancelEverything("stop", live, reason, stopping ? "cancelled" : "lost");
-    const settled = yield* Ref.get(live.recordRef);
-    const storage = yield* measureStorage(live, settled.storage);
-    const observedAt = yield* nowIso;
-    const status = yield* transitionComputeSessionStatus(
-      settled.status,
-      stopping ? "stopped" : "lost",
-    ).pipe(Effect.orDie);
-    const record: ComputeSessionRecord = {
-      ...settled,
-      status,
-      activity: "idle",
-      activeExecutionId: null,
-      pendingCount: 0,
-      storage,
-      lastActivityAt: observedAt,
-      closedAt: observedAt,
-      lostReason: stopping ? (live.closeReason ?? settled.lostReason) : shortText(reason),
-    };
-    yield* persistSession("stop", record);
-    yield* appendJournal(
-      "stop",
-      live,
-      stopping ? "session-stopped" : "session-lost",
-      stopping ? null : reason,
-      null,
-    );
-    yield* Ref.set(live.recordRef, record);
-    yield* publishSession(record);
-    yield* failPendingReady(live, unready);
-    return record;
-  }, (effect, live, reason) =>
-    // An end that cannot be saved is still reported; saving it later reports nothing more.
-    effect.pipe(
-      Effect.tapError(() =>
-        Effect.gen(function* () {
-          const record = yield* Ref.get(live.recordRef);
-          if (TERMINAL_COMPUTE_SESSION_STATUSES.has(record.status)) return;
-          yield* observeSessionRecord({
-            ...record,
-            status: record.status === "stopping" ? "stopped" : "lost",
-            closedAt: yield* nowIso,
-            lostReason: shortText(reason),
-          });
-        }),
+  const endSession = Effect.fn("ComputeSessionService.endSession")(
+    function* (live: LiveComputeSession, reason: string) {
+      const current = yield* Ref.get(live.recordRef);
+      if (TERMINAL_COMPUTE_SESSION_STATUSES.has(current.status)) return current;
+      const stopping = current.status === "stopping";
+      const unready = startError(
+        live,
+        {
+          step: "handshake",
+          ...(reason === PERSISTENCE_FAILED_REASON ? { attribution: STORAGE_FAILURE } : {}),
+        },
+        stopping ? "session-terminal" : "transport-failed",
+        shortText(reason),
+      );
+      // A runtime that ends before it is ready is a failed start, for the session and its run alike.
+      if (current.status === "starting") live.startFailure ??= computeStartFailure(unready);
+      yield* cancelEverything("stop", live, reason, stopping ? "cancelled" : "lost");
+      const settled = yield* Ref.get(live.recordRef);
+      const storage = yield* measureStorage(live, settled.storage);
+      const observedAt = yield* nowIso;
+      const status = yield* transitionComputeSessionStatus(
+        settled.status,
+        stopping ? "stopped" : "lost",
+      ).pipe(Effect.orDie);
+      const record: ComputeSessionRecord = {
+        ...settled,
+        status,
+        activity: "idle",
+        activeExecutionId: null,
+        pendingCount: 0,
+        storage,
+        lastActivityAt: observedAt,
+        closedAt: observedAt,
+        lostReason: stopping ? (live.closeReason ?? settled.lostReason) : shortText(reason),
+      };
+      yield* persistSession("stop", record);
+      yield* appendJournal(
+        "stop",
+        live,
+        stopping ? "session-stopped" : "session-lost",
+        stopping ? null : reason,
+        null,
+      );
+      yield* Ref.set(live.recordRef, record);
+      yield* publishSession(record);
+      yield* failPendingReady(live, unready);
+      return record;
+    },
+    (effect, live, reason) =>
+      // An end that cannot be saved is still reported; saving it later reports nothing more.
+      effect.pipe(
+        Effect.tapError(() =>
+          Effect.gen(function* () {
+            const record = yield* Ref.get(live.recordRef);
+            if (TERMINAL_COMPUTE_SESSION_STATUSES.has(record.status)) return;
+            yield* observeSessionRecord({
+              ...record,
+              status: record.status === "stopping" ? "stopped" : "lost",
+              closedAt: yield* nowIso,
+              lostReason: shortText(reason),
+            });
+          }),
+        ),
       ),
-    ),
   );
 
   const endSessionUnderLease = (live: LiveComputeSession, reason: string) =>
@@ -3159,8 +3167,7 @@ const make = Effect.gen(function* () {
       if ((latest.get(chat)?.createdAt ?? "") <= record.createdAt) latest.set(chat, record);
     }
     for (const [chat, record] of latest)
-      if (record.lostReason === CLOSED_FOR_ROOM_REASON)
-        yield* sessionAnalytics.closedForRoom(chat);
+      if (record.lostReason === CLOSED_FOR_ROOM_REASON) yield* sessionAnalytics.closedForRoom(chat);
   });
 
   /**
@@ -3656,76 +3663,79 @@ const make = Effect.gen(function* () {
     // Serialize identity admission, not discovery or native startup. Registered
     // starting sessions also exclude unsafe managed-runtime removal.
     const admitted = yield* ensureProjectRecovered("start", input.projectId).pipe(
-      Effect.andThen(Effect.gen(function* () {
-        const key = sessionKey(input.projectId, input.sessionId);
-        const existing = (yield* Ref.get(sessionsRef)).get(key);
-        // Idempotent by session id: a retried start must not leave a second
-        // runtime behind for the same panel. An entry that has already ended
-        // is on its way out of the registry and is a history rather than a
-        // session to hand back, so it falls through to the answer below.
-        if (existing !== undefined) {
-          const record = yield* Ref.get(existing.recordRef);
-          // Recheck under identity admission: a concurrent start can win after
-          // the outer read, including a new authority at the same path.
-          if (!ownsRecord(yield* ComputeWorkspaceAdmission, record))
-            return yield* computeError(
-              "start",
-              "workspace-changed",
-              "This session identifier belongs to another workspace.",
-            );
-          if (!TERMINAL_COMPUTE_SESSION_STATUSES.has(record.status)) {
-            if (
-              existing.startRequest.languageId !== input.languageId ||
-              existing.startRequest.workingDirectory !== input.workingDirectory ||
-              existing.startRequest.configuredExecutable !== input.configuredExecutable ||
-              existing.startRequest.chosenForProject !== input.chosenForProject ||
-              existing.startRequest.requestedExecutable !== input.requestedExecutable ||
-              !sameRunOnce(existing.startRequest.runOnce, input.runOnce) ||
-              existing.startRequest.notebookRun?.executionId !== input.notebookRun?.executionId ||
-              existing.startRequest.notebookRun?.parameters !== input.notebookRun?.parameters
-            ) {
+      Effect.andThen(
+        Effect.gen(function* () {
+          const key = sessionKey(input.projectId, input.sessionId);
+          const existing = (yield* Ref.get(sessionsRef)).get(key);
+          // Idempotent by session id: a retried start must not leave a second
+          // runtime behind for the same panel. An entry that has already ended
+          // is on its way out of the registry and is a history rather than a
+          // session to hand back, so it falls through to the answer below.
+          if (existing !== undefined) {
+            const record = yield* Ref.get(existing.recordRef);
+            // Recheck under identity admission: a concurrent start can win after
+            // the outer read, including a new authority at the same path.
+            if (!ownsRecord(yield* ComputeWorkspaceAdmission, record))
               return yield* computeError(
                 "start",
-                "session-conflict",
-                `Compute session '${input.sessionId}' is already live with a different start request.`,
+                "workspace-changed",
+                "This session identifier belongs to another workspace.",
               );
+            if (!TERMINAL_COMPUTE_SESSION_STATUSES.has(record.status)) {
+              if (
+                existing.startRequest.languageId !== input.languageId ||
+                existing.startRequest.workingDirectory !== input.workingDirectory ||
+                existing.startRequest.configuredExecutable !== input.configuredExecutable ||
+                existing.startRequest.chosenForProject !== input.chosenForProject ||
+                existing.startRequest.requestedExecutable !== input.requestedExecutable ||
+                !sameRunOnce(existing.startRequest.runOnce, input.runOnce) ||
+                existing.startRequest.notebookRun?.executionId !== input.notebookRun?.executionId ||
+                existing.startRequest.notebookRun?.parameters !== input.notebookRun?.parameters
+              ) {
+                return yield* computeError(
+                  "start",
+                  "session-conflict",
+                  `Compute session '${input.sessionId}' is already live with a different start request.`,
+                );
+              }
+              return { live: existing, ready: yield* Ref.get(existing.readyRef) };
             }
-            return { live: existing, ready: yield* Ref.get(existing.readyRef) };
           }
-        }
-        const stored = yield* loadStoredSession("start", input.projectId, input.sessionId);
-        if (stored !== null) {
-          // Every stored session is terminal by now: recovery ran above. A
-          // name that has been used names a history, and reusing it would
-          // write a second session's output into the first one's transcript.
-          return yield* computeError(
-            "start",
-            "session-terminal",
-            `Compute session '${input.sessionId}' has already ended; start a new session rather than reusing its name.`,
-          );
-        }
-        const binding = yield* requireBinding("start", input.languageId);
-        if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage)
-          return yield* managedRuntimeRemoved();
-        // Once ownership is persisted, interruption of the requesting RPC must
-        // not strand a reservation before its independent startup fiber exists.
-        return yield* Effect.gen(function* () {
-          const releaseCapacity = yield* hostCapacity.acquire({
-            requester: input.requester,
-            oneRun: input.requester === "agent" && input.runOnce !== undefined,
-          });
-          return yield* withComputeWorkspaceReservation(
-            input.workingDirectory,
-            (releaseWorkspace) => reserveSession(input, binding, releaseCapacity, releaseWorkspace),
-          ).pipe(
-            Effect.onError(() =>
-              Effect.gen(function* () {
-                if (!(yield* Ref.get(sessionsRef)).has(key)) yield* releaseCapacity;
-              }),
-            ),
-          );
-        }).pipe(Effect.uninterruptible);
-      }).pipe(startLock.withPermits(1))),
+          const stored = yield* loadStoredSession("start", input.projectId, input.sessionId);
+          if (stored !== null) {
+            // Every stored session is terminal by now: recovery ran above. A
+            // name that has been used names a history, and reusing it would
+            // write a second session's output into the first one's transcript.
+            return yield* computeError(
+              "start",
+              "session-terminal",
+              `Compute session '${input.sessionId}' has already ended; start a new session rather than reusing its name.`,
+            );
+          }
+          const binding = yield* requireBinding("start", input.languageId);
+          if (binding.managedRuntime?.isRemoving() && !binding.managedRuntime.tracksUsage)
+            return yield* managedRuntimeRemoved();
+          // Once ownership is persisted, interruption of the requesting RPC must
+          // not strand a reservation before its independent startup fiber exists.
+          return yield* Effect.gen(function* () {
+            const releaseCapacity = yield* hostCapacity.acquire({
+              requester: input.requester,
+              oneRun: input.requester === "agent" && input.runOnce !== undefined,
+            });
+            return yield* withComputeWorkspaceReservation(
+              input.workingDirectory,
+              (releaseWorkspace) =>
+                reserveSession(input, binding, releaseCapacity, releaseWorkspace),
+            ).pipe(
+              Effect.onError(() =>
+                Effect.gen(function* () {
+                  if (!(yield* Ref.get(sessionsRef)).has(key)) yield* releaseCapacity;
+                }),
+              ),
+            );
+          }).pipe(Effect.uninterruptible);
+        }).pipe(startLock.withPermits(1)),
+      ),
       Effect.tapError((error) => observeRefusedStart(input, error)),
     );
     // Fresh execution is server-owned once admitted. Returning the starting

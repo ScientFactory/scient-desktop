@@ -950,23 +950,23 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
           const noRoom = (error: { readonly reason: string }) =>
             error.reason === "capacity-reached";
           const session = yield* start(true).pipe(
-              Effect.retry({
-                while: noRoom,
-                schedule: Schedule.spaced(CLEAN_RUN_ROOM_CHECK).pipe(
-                  Schedule.upTo({ duration: Duration.seconds(waitSeconds) }),
-                ),
-              }),
-              // The last attempt no longer waits, so its refusal is the run's outcome.
-              Effect.catchIf(noRoom, () => start(false)),
-              Effect.catch((error) =>
-                noRoom(error)
-                  ? Effect.flatMap(
-                      noRoomForCleanRun(scope, language, relativePath, error),
-                      Effect.fail,
-                    )
-                  : Effect.fail(computeFailed(error)),
+            Effect.retry({
+              while: noRoom,
+              schedule: Schedule.spaced(CLEAN_RUN_ROOM_CHECK).pipe(
+                Schedule.upTo({ duration: Duration.seconds(waitSeconds) }),
               ),
-            );
+            }),
+            // The last attempt no longer waits, so its refusal is the run's outcome.
+            Effect.catchIf(noRoom, () => start(false)),
+            Effect.catch((error) =>
+              noRoom(error)
+                ? Effect.flatMap(
+                    noRoomForCleanRun(scope, language, relativePath, error),
+                    Effect.fail,
+                  )
+                : Effect.fail(computeFailed(error)),
+            ),
+          );
           const done = yield* Fiber.join(finished);
           const current = yield* refreshed(scope, session);
           const execution = Option.isSome(done)

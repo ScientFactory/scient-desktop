@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
 import { makeComputeSessionAnalytics } from "./ComputeSessionAnalytics.ts";
 import { computeStartFailure, computeToolFailure, markComputeFailure } from "./ComputeFailures.ts";
@@ -36,13 +37,12 @@ import { makeWorkspacePreparationAnalytics } from "./WorkspacePreparationAnalyti
 function recorder() {
   const events: { name: string; properties: Readonly<Record<string, unknown>> }[] = [];
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties: properties ?? {} });
         return true;
       }),
-    flush: Effect.void,
   });
   const provide = <A, E>(effect: Effect.Effect<A, E, AnalyticsService>) =>
     effect.pipe(
@@ -246,7 +246,7 @@ describe("sessions beyond the map's bound", () => {
 });
 
 describe("compute failure attribution", () => {
-  it.each([
+  it.effect.each([
     ["runtime-missing", undefined, "environment", "runtime-missing"],
     ["runtime-unusable", { step: "verification", managed: true }, "scient", "runtime-unusable"],
     [
@@ -256,7 +256,12 @@ describe("compute failure attribution", () => {
       "runtime-unusable",
     ],
     ["runtime-unusable", { step: "launch", managed: false }, "unknown", "runtime-unusable"],
-    ["capability-missing", { step: "handshake", managed: false }, "environment", "missing-capability"],
+    [
+      "capability-missing",
+      { step: "handshake", managed: false },
+      "environment",
+      "missing-capability",
+    ],
     ["transport-failed", { step: "connection", managed: true }, "scient", "runtime-start"],
     ["transport-failed", { step: "connection", managed: false }, "unknown", "runtime-start"],
     ["capacity-reached", undefined, "scient", "capacity-reached"],
@@ -264,31 +269,28 @@ describe("compute failure attribution", () => {
     ["operation-failed", undefined, "unknown", "unknown"],
   ] as const)(
     "a session start that failed for %s (%o) is the same everywhere",
-    (reason, mark, owner, category) => {
-      const failed = markComputeFailure(
-        { _tag: "ComputeOperationError", operation: "start", reason },
-        mark ?? {},
-      );
-      const attribution = { failureOwner: owner, failureCategory: category };
-      expect(computeStartFailure(failed)).toMatchObject(attribution);
-      // The gateway wraps the error an agent's tool and a notebook run see.
-      const wrapped = { _tag: "ComputeGatewayError", operation: "start", reason, cause: failed };
-      expect(computeToolFailure(wrapped)?.failureOwner).toBe(owner);
-      const outcome = failedNotebookRunFrom({ message: "private", ...wrapped });
-      expect(outcome).toEqual({ _tag: "failed", message: "private" });
-      return Effect.runPromise(
-        Effect.gen(function* () {
-          const observed: OperationObservation[] = [];
-          yield* observeNotebookRun(
-            (input) => Effect.sync(() => void observed.push(input)),
-            { trigger: "agent", mode: "sweep", parameterised: true },
-            Effect.succeed(outcome),
-            () => 1,
-          );
-          expect(observed[1]?.attribution).toEqual(attribution);
-        }),
-      );
-    },
+    ([reason, mark, owner, category]) =>
+      Effect.gen(function* () {
+        const failed = markComputeFailure(
+          { _tag: "ComputeOperationError", operation: "start", reason },
+          mark ?? {},
+        );
+        const attribution = { failureOwner: owner, failureCategory: category };
+        expect(computeStartFailure(failed)).toMatchObject(attribution);
+        // The gateway wraps the error an agent's tool and a notebook run see.
+        const wrapped = { _tag: "ComputeGatewayError", operation: "start", reason, cause: failed };
+        expect(computeToolFailure(wrapped)?.failureOwner).toBe(owner);
+        const outcome = failedNotebookRunFrom({ message: "private", ...wrapped });
+        expect(outcome).toEqual({ _tag: "failed", message: "private" });
+        const observed: OperationObservation[] = [];
+        yield* observeNotebookRun(
+          (input) => Effect.sync(() => void observed.push(input)),
+          { trigger: "agent", mode: "sweep", parameterised: true },
+          Effect.succeed(outcome),
+          () => 1,
+        );
+        expect(observed[1]?.attribution).toEqual(attribution);
+      }),
   );
 
   it("owns package install and notebook failures from their closed reasons", () => {

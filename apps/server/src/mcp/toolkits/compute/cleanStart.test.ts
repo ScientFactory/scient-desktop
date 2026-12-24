@@ -111,6 +111,7 @@ const fakeGateway = (live: ComputeSessionRecord | null = null) => {
       ),
     startSession: (input: {
       readonly sessionId: string;
+      readonly waitsForRoom?: boolean;
       readonly runOnce: { readonly executionId: string };
     }) =>
       Effect.sync(() => {
@@ -321,9 +322,7 @@ it.live("waits for room instead of failing while another clean run ends", () =>
       ...gateway,
       startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
         Effect.suspend(() =>
-          waits.push(input.waitsForRoom) === 1
-            ? Effect.fail(noRoom)
-            : gateway.startSession(input),
+          waits.push(input.waitsForRoom) === 1 ? Effect.fail(noRoom) : gateway.startSession(input),
         ),
     });
     expect(result._tag).toBe("Success");
@@ -347,11 +346,10 @@ it.live("keeps why a full host refused, through the real handlers", () =>
         }),
       ownedSessions: () => Effect.succeed([]),
     };
-    for (const call of [
-      runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }),
-      runScientCompute({ code: "print(1)", waitSeconds: 0 }),
+    for (const result of [
+      yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), full),
+      yield* inProject(runScientCompute({ code: "print(1)", waitSeconds: 0 }), full),
     ]) {
-      const result = yield* inProject(call, full);
       const facts: ToolFailureFacts = {};
       if (result._tag === "Failure")
         yield* noteToolFailure(result.failure).pipe(Effect.provideService(ToolFailureNote, facts));

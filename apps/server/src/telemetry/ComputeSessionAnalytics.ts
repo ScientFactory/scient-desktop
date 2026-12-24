@@ -183,7 +183,8 @@ export const makeComputeSessionAnalytics = Effect.gen(function* () {
   };
 
   const recordFailedStart = (input: ComputeSessionObservation) => {
-    const loss = input.endReason === undefined ? undefined : computeLossAttribution(input.endReason);
+    const loss =
+      input.endReason === undefined ? undefined : computeLossAttribution(input.endReason);
     return analytics.record("scient.operation.failed", {
       ...common(input),
       durationMs: input.observedAt - input.createdAt,

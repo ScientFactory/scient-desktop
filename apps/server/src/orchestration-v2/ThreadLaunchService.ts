@@ -1337,7 +1337,7 @@ const make = Effect.gen(function* () {
                   threadId,
                 )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`),
               );
-          // SCIENT-FORK:END
+            // SCIENT-FORK:END
           });
           if (setup.async) {
             // Record the result when the script ends, not after the agent starts.

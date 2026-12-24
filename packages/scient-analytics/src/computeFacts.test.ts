@@ -86,8 +86,11 @@ describe("compute facts", () => {
 
   it("buckets idle time and names only known languages and steps", () => {
     const properties = (input: Readonly<Record<string, unknown>>) =>
-      normalizeInheritedEvent("compute.session.ended", { endReason: "reclaimed", ...input }, context)
-        ?.properties;
+      normalizeInheritedEvent(
+        "compute.session.ended",
+        { endReason: "reclaimed", ...input },
+        context,
+      )?.properties;
     expect(
       [599_999, 600_000, 3_600_000, 21_600_000, 86_400_000].map(
         (idleMs) => properties({ idleMs })?.idleBucket,
