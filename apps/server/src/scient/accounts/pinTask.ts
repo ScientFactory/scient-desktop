@@ -9,7 +9,7 @@ import {
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
-import { rowMark } from "@t3tools/shared/scientAccountIdentity";
+import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
 import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -93,7 +93,7 @@ export const saveTaskAs = Effect.fn("AccountsTasks.saveTaskAs")(function* (input
   readonly only: boolean;
   /** The pin this replaces (`AccountTaskPin.mark`), null for none. */
   readonly was: string | null;
-  /** Who the sign-in was when the person chose it (`rowMark`); none when they chose nothing. */
+  /** Who the sign-in was when the person chose it (`choiceMark`); none when they chose nothing. */
   readonly as?: string | undefined;
 }) {
   const accounts = yield* AccountsService;
@@ -125,7 +125,7 @@ export const saveTaskAs = Effect.fn("AccountsTasks.saveTaskAs")(function* (input
       if (input.as === undefined && !alreadyAs(before, input.account))
         // Nobody said this is who it should be by now: its runs stop, and say why.
         return before === undefined ? yield* changed : yield* save;
-      if (input.as !== undefined && input.as !== rowMark(input.account)) return yield* changed;
+      if (input.as !== undefined && input.as !== choiceMark(input.account)) return yield* changed;
       const next = yield* pinOf(task, input.account, input.environmentId, input.only, before);
       if (before !== "unreadable" && before && samePin(before, next)) return yield* save;
       yield* set("held");
@@ -151,7 +151,7 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
   readonly only: boolean;
   /** The pin this replaces (`AccountTaskPin.mark`), null for none. An agent's says nothing. */
   readonly was?: string | null | undefined;
-  /** Who the sign-in was when the person chose it (`rowMark`); none keeps who it runs as. */
+  /** Who the sign-in was when the person chose it (`choiceMark`); none keeps who it runs as. */
   readonly as?: string | undefined;
   /** Undo: the `mark` the pin had, so it never goes to who the sign-in is by now. */
   readonly undo?: string | undefined;
@@ -210,7 +210,7 @@ export const pinTask = Effect.fn("AccountsTasks.pinTask")(function* (input: {
         (input.undo !== undefined
           ? input.undo === pinMark(next)
           : input.as !== undefined
-            ? input.as === rowMark(account)
+            ? input.as === choiceMark(account)
             : alreadyAs(before, account));
       if (!asSeen) return yield* changed;
       yield* write(next);

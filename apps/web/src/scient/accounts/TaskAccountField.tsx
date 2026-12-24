@@ -4,7 +4,7 @@ import {
   type AccountsSaveTaskInput,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { rowMark } from "@t3tools/shared/scientAccountIdentity";
+import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, KeyRoundIcon } from "lucide-react";
 import { useState } from "react";
@@ -57,7 +57,7 @@ export function useTaskAccount(
       : [];
   const asOf = (value: string) => {
     const choice = choices.find((each) => each.value === value);
-    return choice && rowMark(choice.row);
+    return choice && choiceMark(choice.row);
   };
   return {
     choices,
@@ -116,6 +116,9 @@ export function TaskAccountField({
   if (!pinned && (webhook || (choices.length === 0 && value === ANY))) return null;
   const label = ({ only, username, place }: TaskAccountChoice) =>
     only ? gt`Only ${{ place }}` : `${username} · ${place}`;
+  // Alone, without its account above it.
+  const fullLabel = (choice: TaskAccountChoice) =>
+    choice.only ? `${choice.username} · ${label(choice)}` : label(choice);
   const current = choices.find((choice) => choice.value === value);
   const text = query.trim().toLowerCase();
   const shown = webhook
@@ -162,9 +165,7 @@ export function TaskAccountField({
           <span className="min-w-0 flex-1 truncate text-start">
             <bdi>
               {current
-                ? current.only
-                  ? `${current.username} · ${label(current)}`
-                  : label(current)
+                ? fullLabel(current)
                 : value === ANY
                   ? gt`Any account`
                   : gt`Sign-in unavailable`}
@@ -190,8 +191,8 @@ export function TaskAccountField({
             ))}
             {shown.map((choice, index) => (
               <ComboboxItem key={choice.value} index={any.length + index} value={choice.value}>
-                <span className={cn("block truncate", choice.only && "ps-4")} dir="auto">
-                  {label(choice)}
+                <span className={cn("block truncate", choice.only && !text && "ps-4")} dir="auto">
+                  {text ? fullLabel(choice) : label(choice)}
                 </span>
               </ComboboxItem>
             ))}

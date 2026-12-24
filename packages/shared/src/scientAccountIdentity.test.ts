@@ -109,11 +109,11 @@ describe("confirmedWays", () => {
     const drive = connector("drive");
     const sets = [set(site, idp, drive)];
     const accounts = [site, twin, idp];
+    // Nothing is added to it for being like a part of it.
     expect(confirmed(idp, accounts, { connectors: [drive], sets })).toEqual([
       "drive",
       "idp",
       "site",
-      "twin",
     ]);
     // Signed in again, the connector may be anyone's; another username is someone else.
     const again = { ...drive, authRevision: 2 };
@@ -132,16 +132,15 @@ describe("confirmedWays", () => {
     const sets = [set(b)];
     expect(confirmed(a, [a, b, c], { sets })).toEqual(["a", "c"]);
     expect(confirmed(b, [a, b, c], { sets })).toEqual(["b"]);
-    // Kept in two accounts, one sign-in's third copy could be either's, so it is neither's.
+    // One set apart stays so when something is put with it, and a third copy is neither's.
     const [drive, mail] = [connector("drive"), connector("mail")];
     const two = { connectors: [drive, mail], sets: [set(a, drive), set(b, mail)] };
     expect(confirmed(a, [a, b, c], two)).toEqual(["a", "drive"]);
     expect(confirmed(b, [a, b, c], two)).toEqual(["b", "mail"]);
     expect(confirmed(c, [a, b, c], two)).toEqual(["c"]);
-    // In one only, it is that account's, from either side.
-    const one = { connectors: [drive], sets: [set(a, drive), set(b)] };
-    expect(confirmed(a, [a, b, c], one)).toEqual(["a", "c", "drive"]);
-    expect(confirmed(c, [a, b, c], one)).toEqual(["a", "c", "drive"]);
+    const one = { connectors: [drive], sets: [set(b, drive)] };
+    expect(confirmed(b, [a, b, c], one)).toEqual(["b", "drive"]);
+    expect(confirmed(a, [a, b, c], one)).toEqual(["a", "c"]);
   });
 
   it("takes a connector for the one row it acts as", () => {

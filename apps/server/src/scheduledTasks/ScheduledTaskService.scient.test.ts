@@ -50,7 +50,7 @@ import {
   ScheduledRunGate,
   scheduledRunGateLayer,
 } from "../scient/accounts/taskPins.ts";
-import { rowMark } from "@t3tools/shared/scientAccountIdentity";
+import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
 import { pinTask, saveTaskAs } from "../scient/accounts/pinTask.ts";
 import { PINNED_ELSEWHERE, UNREADABLE_PIN } from "../scient/accounts/taskPinRules.ts";
 import { taskResumeLayer } from "../scient/accounts/taskResume.ts";
@@ -1429,7 +1429,7 @@ it.effect("a task and the account it runs as are saved together or not at all", 
         account: typeof one | undefined,
         task: Parameters<typeof service.upsert>[0] = hourly,
         was?: string | null,
-        { only = false, as = account && rowMark(account) }: { only?: boolean; as?: string } = {},
+        { only = false, as = account && choiceMark(account) }: { only?: boolean; as?: string } = {},
       ) {
         return yield* saveTaskAs({
           task,
@@ -1464,6 +1464,12 @@ it.effect("a task and the account it runs as are saved together or not at all", 
         save(two, { ...hourly, prompt: "Changed elsewhere" }, null),
         // Nor with a sign-in that is someone else by now.
         save(two, { ...hourly, prompt: "Changed elsewhere" }, undefined, { as: "someone else" }),
+        // Nor in another profile than it was in.
+        save(two, { ...hourly, prompt: "Changed elsewhere" }, undefined, {
+          as: choiceMark({
+            details: { ...two.details, profileId: "work" } as typeof two.details,
+          }),
+        }),
       ])
         expect(yield* refused.pipe(Effect.flip)).toMatchObject({
           reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
@@ -1577,7 +1583,7 @@ it.effect("a save of a task's account that stops half way leaves the task waitin
         const environmentId = EnvironmentId.make("env-here");
         const task = { ...hourly, ...(expectedRevision ? { expectedRevision } : {}) };
         yield* accounts.updateTaskPin(hourly.id, () => undefined, { dropUnreadable: true });
-        const as = rowMark(account);
+        const as = choiceMark(account);
         yield* saveTaskAs({ task, account, environmentId, only: false, was: null, as }).pipe(
           Effect.provideService(AccountsService, stopped),
           Effect.flip,

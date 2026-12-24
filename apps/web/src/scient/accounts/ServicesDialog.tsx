@@ -148,7 +148,9 @@ export function ServicesDialog({
   // Its own service's first.
   const targets = choosing
     ? accountTargets(services, sortable, choosing.way, profileName)
-        .filter(({ service, account }) => matchesServiceAccount(service, account, query))
+        .filter(({ service, account, place }) =>
+          matchesServiceAccount(`${service} ${place}`, account, query),
+        )
         .sort(
           (a, b) => Number(b.service === choosing.service) - Number(a.service === choosing.service),
         )

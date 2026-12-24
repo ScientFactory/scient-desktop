@@ -103,8 +103,31 @@ const opensAll = (chosen: AccountSummary, row: AccountSummary) => {
 };
 
 /**
+ * Whether another account here has the chosen one's username at its site but signs in elsewhere,
+ * such as another tenant's. A look at the site reads a username, so it could take one for the other.
+ */
+const hasNamesake = (
+  chosen: AccountSummary,
+  accounts: ReadonlyArray<AccountSummary>,
+  confirmed: ReadonlySet<string>,
+) => {
+  if (chosen.details.kind !== "website" || chosen.details.loginUrl === undefined) return false;
+  const [sites, address] = [siteKeys(chosen.details), signInAddress(chosen.details)];
+  return accounts.some(
+    ({ accountId, details }) =>
+      !confirmed.has(accountId) &&
+      details.kind === "website" &&
+      details.loginUrl !== undefined &&
+      loginUserKey(details.username) === loginUserKey(usernameOf(chosen)) &&
+      siteKeys(details).some((site) => sites.includes(site)) &&
+      signInAddress(details) !== address,
+  );
+};
+
+/**
  * The other sign-ins a run of `pin` may use when its chosen one doesn't work: confirmed the same
- * account, opening the same sites, and allowed without asking. None once the chosen one changed.
+ * account, opening the same sites, and allowed without asking. None once the chosen one changed,
+ * or where a look couldn't tell it from another account.
  */
 export function otherWays(
   pin: TaskPin,
@@ -119,6 +142,7 @@ export function otherWays(
       accountId: pin.accountId,
     }).flatMap((way) => (way.type === "account" ? [way.accountId] : [])),
   );
+  if (hasNamesake(chosen, accounts, confirmed)) return [];
   return accounts.filter(
     (row) =>
       row !== chosen &&
@@ -136,48 +160,39 @@ export function otherWays(
 }
 
 /**
- * Whether the person put this connector, as it is signed in now, with someone else at the service
- * a pinned task runs at. One nobody has said that of may be anyone's, and stays usable. With a pin
- * that can't be read, any the person said is somebody may be someone else.
+ * Whether the person put this connector, as it is signed in now, with someone else at a service a
+ * pinned task runs at. One nobody has said that of may be anyone's, and stays usable. When who the
+ * task is can't be told, its pin unreadable or its row gone or changed, any the person said is
+ * somebody may be someone else.
  */
 export function connectorIsSomeoneElse(
   pin: TaskPin | "unreadable",
   { accounts, accountSets }: PinnedAmong,
   connector: IdentityConnector,
 ): boolean {
-  const sorted = !!accountSets?.some(({ ways }) =>
-    ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
-  );
-  if (pin === "unreadable") return sorted;
-  const row = accounts.find((each) => each.accountId === pin.accountId);
-  const current = stillPinned(pin, row) ? row : undefined;
-  // Who the task is, not who its row is by now: that one may be gone, or someone else.
-  const who = pin.address === undefined && current ? pinnedAs(current) : pin;
-  const site = who.sites?.[0];
-  if (who.address === undefined || site === undefined) return sorted;
-  const service = serviceOf(site);
+  const row =
+    pin === "unreadable" ? undefined : accounts.find((each) => each.accountId === pin.accountId);
+  if (pin === "unreadable" || !stillPinned(pin, row))
+    return !!accountSets?.some(({ ways }) =>
+      ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
+    );
+  const servicesOf = ({ details }: AccountSummary) =>
+    details.kind === "website" ? details.sites.map(serviceOf) : [];
+  const services = new Set(servicesOf(row));
   const theirs = confirmedWays({ accounts, connectors: [connector], sets: accountSets })({
     type: "connector",
     connectorId: connector.connectorId,
-  }).flatMap((way) => {
-    const row =
-      way.type === "account"
-        ? accounts.find((item) => item.accountId === way.accountId)
-        : undefined;
-    return row?.details.kind === "website" &&
-      row.details.username &&
-      row.details.sites.some((site) => serviceOf(site) === service)
-      ? [row]
-      : [];
-  });
-  // With its row gone only its name is left, and one name can be two people at two addresses.
-  const isWho = (each: AccountSummary) =>
-    current
-      ? each === current
-      : each.details.kind === "website" &&
-        loginUserKey(each.details.username) === loginUserKey(who.username) &&
-        signInAddress(each.details) === who.address;
-  return theirs.length > 0 && !theirs.some(isWho);
+  }).flatMap((way) =>
+    way.type === "account"
+      ? accounts.filter(
+          (each) =>
+            each.accountId === way.accountId &&
+            usernameOf(each) &&
+            servicesOf(each).some((service) => services.has(service)),
+        )
+      : [],
+  );
+  return theirs.length > 0 && !theirs.includes(row);
 }
 
 /**

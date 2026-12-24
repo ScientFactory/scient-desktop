@@ -76,6 +76,12 @@ export function rowMark({ details }: Pick<IdentityRow, "details">): string {
     : details.kind;
 }
 
+/** What a task's choice of a row means: who it is, in which profile, and what it opens. */
+export const choiceMark = (row: Pick<IdentityRow, "details">): string =>
+  row.details.kind === "website"
+    ? JSON.stringify([rowMark(row), row.details.profileId ?? "", row.details.sites])
+    : rowMark(row);
+
 /** Signed in again, a connector may be anyone's: its grant's own number says so. */
 export const connectorMark = (connector: Pick<IdentityConnector, "authRevision">) =>
   String(connector.authRevision);
@@ -84,7 +90,7 @@ export const connectorMark = (connector: Pick<IdentityConnector, "authRevision">
  * The same sign-in kept twice, in two profiles or two rows: one username, exactly the same sites,
  * and the same address on them. No username, or a university's own rules: never the same as another.
  */
-function signInKey({ details }: Pick<IdentityRow, "details">): string | undefined {
+export function signInKey({ details }: Pick<IdentityRow, "details">): string | undefined {
   if (details.kind !== "website" || details.institution || details.proxyUrl) return undefined;
   const username = loginUserKey(details.username?.trim());
   const sites = details.sites.map(loginSiteKey);
@@ -130,7 +136,8 @@ function sorting({ accounts, connectors, sets }: IdentityInput) {
 /**
  * The ways certainly into the same account as one, itself first: the same sign-in kept again, a
  * connector that acts as one of those rows, and what the person put together and hasn't changed
- * since. Each way is in one account only, so one set apart, or like two kept apart, joins neither.
+ * since. What they sorted is all there is to that account: likeness adds nothing to it, or a way
+ * they set apart would be back with the first thing they put beside it.
  */
 export function confirmedWays(input: IdentityInput): (way: AccountWayRef) => AccountWayRef[] {
   const saidOf = sorting(input);
@@ -139,23 +146,15 @@ export function confirmedWays(input: IdentityInput): (way: AccountWayRef) => Acc
     const said = saidOf.get(key);
     return said && (said.current && said.set.ways.length > 1 ? said.set : key);
   };
-  const rows = input.accounts.map((row) => {
-    const way: AccountWayRef = { type: "account", accountId: row.accountId };
-    return { way, said: saidIn(wayKey(way)), signIn: signInKey(row) };
-  });
-  const setsOf = new Map<string, Set<AccountSet>>();
-  for (const { said, signIn } of rows)
-    if (typeof said === "object" && signIn !== undefined)
-      setsOf.set(signIn, new Set(setsOf.get(signIn)).add(said));
   const accountOf = new Map<string, AccountSet | string>();
   const waysOf = new Map<AccountSet | string, AccountWayRef[]>();
   const put = (way: AccountWayRef, account: AccountSet | string) => {
     accountOf.set(wayKey(way), account);
     waysOf.set(account, [...(waysOf.get(account) ?? []), way]);
   };
-  for (const { way, said, signIn } of rows) {
-    const [only, another] = setsOf.get(signIn ?? "") ?? [];
-    put(way, said ?? (only && !another ? only : (signIn ?? wayKey(way))));
+  for (const row of input.accounts) {
+    const way: AccountWayRef = { type: "account", accountId: row.accountId };
+    put(way, saidIn(wayKey(way)) ?? signInKey(row) ?? wayKey(way));
   }
   for (const connector of input.connectors ?? []) {
     const way: AccountWayRef = { type: "connector", connectorId: connector.connectorId };

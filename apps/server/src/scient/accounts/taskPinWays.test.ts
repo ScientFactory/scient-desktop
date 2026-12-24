@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  type AccountId,
+  AccountId,
   BrowserProfileId,
   EnvironmentId,
   ProjectId,
@@ -464,6 +464,21 @@ describe("a task's other ways into its account", () => {
         const kept = pinFor(TASK, pinned, "env-here", projectId)!;
         expect(at.filter((now) => stillPinned(kept, now))).toEqual([pinned]);
       }
+      // Its username at another tenant too: a look at the site can't say whose session it opened.
+      const [north, copy] = [at[2]!, site(other, { loginUrl: "https://example.com/?org=acme" })];
+      const south = {
+        ...at[3]!,
+        accountId: AccountId.make("acc_south001"),
+      };
+      const waysOf = (rows: Array<typeof chosen>, sets?: ReturnType<typeof said>) =>
+        otherWays(pinFor(TASK, north, "env-here", projectId)!, {
+          accounts: rows,
+          accountSets: sets,
+        }).length;
+      expect(waysOf([north, copy])).toBe(1);
+      expect(waysOf([north, copy, south])).toBe(0);
+      // Unless the person said that is the same account.
+      expect(waysOf([north, copy, south], said(north, copy, south))).toBeGreaterThan(0);
       // It may open more sites than it did, not others.
       const { sites } = chosen.details as { readonly sites: ReadonlyArray<string> };
       expect(stillPinned(pin, site(chosen, { sites: [...sites, "https://a.example"] }))).toBe(true);

@@ -981,7 +981,7 @@ export const AccountsPinTaskInput = Schema.Struct({
   accountId: Schema.NullOr(AccountId),
   only: Schema.optional(Schema.Boolean),
   was: Schema.NullOr(Schema.String),
-  /** Who the sign-in was when the person chose it (`rowMark`). None: it stays who it runs as. */
+  /** Who the sign-in was when the person chose it (`choiceMark`). None: it stays who it runs as. */
   as: Schema.optional(Schema.String),
   /** Undo of an unpin: the `mark` it had, refused when the sign-in is by now someone else's. */
   undo: Schema.optional(Schema.String),

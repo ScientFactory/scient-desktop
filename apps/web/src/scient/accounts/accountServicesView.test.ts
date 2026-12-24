@@ -147,7 +147,7 @@ describe("sorting", () => {
       [refOf(mail), wayOfDrive],
     ]);
     expect(first.undo).toEqual({
-      ways: [wayOfDrive, refOf(mail)],
+      ways: [refOf(mail), wayOfDrive],
       sets: [],
       was: first.change.sets,
     });
@@ -230,6 +230,24 @@ describe("sorting", () => {
     expect(
       accountServices({ accounts: rows.accounts, sets: change.sets })[0]!.accounts,
     ).toHaveLength(2);
+    // Still so with a connector put beside it, and once that is taken away again.
+    const beside = sameAccount({ ...rows, sets: change.sets }, wayOfDrive, refOf(copy))!.change
+      .sets;
+    const without = ownAccount({ ...rows, sets: beside }, wayOfDrive)!;
+    for (const sets of [beside, without.change.sets])
+      expect(confirmedWays({ ...rows, sets })(refOf(main))).toEqual([refOf(main)]);
+    expect(without.undo).toMatchObject({ sets: beside, was: without.change.sets });
+    // Not set apart, the copy comes along with what is said of either.
+    for (const way of [main, copy]) {
+      const { sets } = sameAccount(rows, wayOfDrive, refOf(way))!.change;
+      expect(confirmedWays({ ...rows, sets })(refOf(main))).toHaveLength(3);
+    }
+    const joined = sameAccount(
+      { ...rows, accounts: [main, copy, mail] },
+      refOf(main),
+      refOf(mail),
+    )!;
+    expect(joined.change.sets[0]!.ways).toHaveLength(3);
     expect(ownAccount(input, refOf(copy))).toBeUndefined();
     expect(sameAccount(input, refOf(main), refOf(copy))).toBeUndefined();
   });

@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import { rowMark } from "@t3tools/shared/scientAccountIdentity";
+import { choiceMark } from "@t3tools/shared/scientAccountIdentity";
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -275,7 +275,7 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
       accountId,
       only: false,
       was: null,
-      as: rowMark(state.accounts!.accounts[0]!),
+      as: choiceMark(state.accounts!.accounts[0]!),
     });
     expect(state.upsert).not.toHaveBeenCalled();
   });
@@ -330,6 +330,14 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
     await expect
       .element(page.getByLabelText("Runs as"))
       .toHaveTextContent("ada · Only Journal · Main");
+
+    // Found by its profile, one sign-in alone still says whose it is.
+    await page.getByLabelText("Runs as").click();
+    await userEvent.fill(page.getByRole("combobox", { name: "Search accounts" }), "main");
+    await expect
+      .element(page.getByRole("option", { name: "ada · Only Journal · Main" }))
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
 
     // The same sign-in, someone else's by the time it is saved.
     await choose();

@@ -325,11 +325,13 @@ about identity is written on a row, and two relations are never mixed:
 - **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
   sites and the same sign-in address, query and fragment included (`signInAddress`: a tenant can be only there); a
   connector whose only credential is that row; or ways the person put together. A university's row is
-  never confirmed by likeness. Each way is in exactly one confirmed account: a copy that matches two
-  accounts the person separated belongs to neither.
+  never confirmed by likeness. Each way is in exactly one confirmed account.
 
 The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
-set is no longer guessed about; a set of one is an account of its own. Each member keeps what it was
+set is no longer guessed about; a set of one is an account of its own. A set is all there is to its
+account: a copy of one of its rows, kept out before or saved later, joins only when the person says so,
+or the first connector put beside a row they set apart would bring back what they set it apart from.
+A row nobody sorted brings its own copies along when it is first sorted (`sameAccount`). Each member keeps what it was
 (`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is confirmed no
 longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
 says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
@@ -2036,7 +2038,9 @@ this visit, not the row: a university that keeps its last signed-in through a fa
 **Another way in.** When the chosen row is signed out, out of reach or not usable by the task, and the
 pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
 chosen row does at the same sign-in address, and usable by the task's project without asking, profile
-included, so one set to Ask counts only once approved for the project. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
+included, so one set to Ask counts only once approved for the project. None counts while another account here has the
+same username at that site under another address (`hasNamesake`): the look reads a username, so it could
+take one tenant for the other. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
 instead. Another way that shows someone else is only passed over: it is never used, and which way is
 looked at first must not decide whether the task runs. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
 written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
@@ -2065,7 +2069,7 @@ task's edit lane), so none, a run's own verdict included, takes the held pin for
 Every change from the person's own screens names the pin it replaces (`was`, an `AccountTaskPin.mark`)
 and is refused once it is another, as a save over a newer task revision is. Undo of an unpin also names
 the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's, and a new
-choice who the sign-in was when it was chosen (`as`, its `rowMark`). One that names nobody only changes
+choice who the sign-in was when it was chosen (`as`, its `choiceMark`: profile and sites too). One that names nobody only changes
 how the task runs as who it already does. A pin whose row is someone else's by now is shown with no
 account ("Sign-in unavailable"), never under whoever the row is. A task edited
 or paused while its gate looked never starts with what was read before: the row's `updated_at` is
@@ -2116,9 +2120,9 @@ run's tabs, existing ones included, are in it. Papers the run asks for carry the
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
 signs in. A connector the person put with another account at the pin's service is refused
-(`connectorIsSomeoneElse`): with someone not confirmed the same as the pinned row or, once that row is
-removed or someone else's, not at the pin's username and address. One nobody sorted
-may be anyone's and stays usable. With a pin or a run that can't be read, every sorted one is refused. A run whose records
+(`connectorIsSomeoneElse`): with someone not confirmed the same as the pinned row, at any service that
+row opens. One nobody sorted
+may be anyone's and stays usable. With a pin or a run that can't be read, or a pinned row removed or changed since, every sorted one is refused. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a

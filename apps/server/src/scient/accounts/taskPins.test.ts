@@ -142,18 +142,12 @@ describe("connectorIsSomeoneElse", () => {
     authRevision = 3,
     of: TaskPin | "unreadable" = pin,
     chosen: ReadonlyArray<AccountSummary> = [row()],
-    apart: ReadonlyArray<AccountSummary> = [],
   ) =>
     connectorIsSomeoneElse(
       of,
       {
         accounts: [...chosen, noa, elsewhere, tenant],
         accountSets: account && [
-          ...apart.map((each) => ({
-            ways: [
-              { way: { type: "account" as const, accountId: each.accountId }, as: rowMark(each) },
-            ],
-          })),
           {
             ways: [
               { way: { type: "account", accountId: account.accountId }, as: rowMark(account) },
@@ -178,8 +172,18 @@ describe("connectorIsSomeoneElse", () => {
     expect(refused(noa, 3, pin, [row({}, { username: "noa@example.test" })])).toBe(true);
     // One sign-in in two profiles, which the person said are two people.
     const copy = row({ accountId: "acc_copy00001" }, { profileId: "work" as never });
-    expect(refused(copy, 3, pin, [row(), copy])).toBe(false);
-    expect(refused(copy, 3, pin, [row(), copy], [row()])).toBe(true);
+    expect(refused(copy, 3, pin, [row(), copy])).toBe(true);
+    // Its own row gone, whose the connector is can't be told from its name.
+    expect(refused(copy, 3, pin, [copy])).toBe(true);
+    // Any service the sign-in opens counts, whichever it names first.
+    for (const sites of [
+      ["hours.example.test", "campus.test"],
+      ["campus.test", "hours.example.test"],
+    ]) {
+      const both = row({}, { sites });
+      const its = pinFor("task:hours", both, "env-here", PROJECT)!;
+      expect([refused(noa, 3, its, [both]), refused(both, 3, its, [both])]).toEqual([true, false]);
+    }
     // Whose the task is can't be read: only one nobody said anything of is let through.
     expect(refused(row(), 3, "unreadable")).toBe(true);
     expect(refused(undefined, 3, "unreadable")).toBe(false);
