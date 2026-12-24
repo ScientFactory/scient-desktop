@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - vitest setup outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- vitest setup outside any Effect runtime.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 

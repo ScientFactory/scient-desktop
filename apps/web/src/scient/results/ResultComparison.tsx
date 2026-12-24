@@ -2,8 +2,8 @@ import type {
   ComputeResultsCompareResult,
   ComputeResultsHistoryResult,
   ComputeResultSummary,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftRightIcon } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";

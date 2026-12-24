@@ -1,4 +1,4 @@
-import type { MessageId } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import { useState } from "react";
 
 import { useContentDirection } from "./ContentDirectionScope";

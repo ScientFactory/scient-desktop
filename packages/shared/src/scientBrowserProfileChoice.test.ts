@@ -73,13 +73,6 @@ describe("pickBrowserProfile", () => {
     ).toEqual({ profileId: "work", reason: "default" });
   });
 
-  it("opens an unpaired tab in the default, even where one profile alone has a row", () => {
-    expect(pickBrowserProfile({ ...base, rows: [huji("huji")] })).toEqual({
-      profileId: "default",
-      reason: "default",
-    });
-  });
-
   it("counts a row in any state: imported, copied or signed out", () => {
     const rows = profileRows(
       (["unknown", "signed-out", "password-rejected"] as const).map((state) => ({

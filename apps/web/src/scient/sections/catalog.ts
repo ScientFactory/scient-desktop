@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentId, type ThreadSection, ThreadSectionId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadSection } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 
 import { randomUUID } from "../../lib/utils";
 import { appAtomRegistry } from "../../rpc/atomRegistry";

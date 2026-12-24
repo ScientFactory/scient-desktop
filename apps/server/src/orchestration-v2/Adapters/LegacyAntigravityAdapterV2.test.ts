@@ -1,23 +1,22 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
 import {
-  AntigravitySettings,
   CheckpointId,
   RuntimeRequestId,
-  type ChatAttachment,
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2AppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -26,10 +25,10 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ServerConfig from "../../config.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS } from "../../provider/antigravity/WorkspaceInstructions.ts";
 import { makeLegacyAntigravityAdapterV2 } from "./LegacyAntigravityAdapterV2.ts";
 
@@ -351,6 +350,36 @@ it.layer(TestLayer, { excludeTestServices: true })("LegacyAntigravityAdapterV2",
         }),
       ),
   );
+  it.effect("a refused offer preserves the file-tool rule for the first sent prompt", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const h = yield* setupNative("refused-offer");
+        const input = h.turnInput(1, "Never sent");
+        yield* h.runtime
+          .startTurn({
+            ...input,
+            onPromptOffer: Effect.fail(
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: input.providerThread.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                refusedBeforePrompt: true,
+              }),
+            ),
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(yield* h.terminal(), {
+          status: "failed",
+          threadDisposition: "reusable",
+        });
+        yield* h.start(2, "ECHO_PROMPT");
+        assert.deepInclude(yield* h.terminal(), { status: "completed", runOrdinal: 2 });
+        assert.include(h.textFor(2) ?? "", ANTIGRAVITY_WORKSPACE_TOOL_INSTRUCTIONS.trim());
+      }),
+    ),
+  );
+
   it.effect("keeps the user's prompt exact and sends the file-tool rule once per process", () =>
     Effect.scoped(
       Effect.gen(function* () {

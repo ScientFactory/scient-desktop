@@ -49,6 +49,7 @@ Keep `apps/server/` tests grouped by kind and named in `PascalCase` so duplicate
   - `rerender` needs a fresh element on every call.
   - No lifecycle hooks and no module-level mutable state. Shared mock state that `vi.mock` factories read is reset by a `setup()` call at the top of the test.
   - `router` is on by default. Pass `router: false` only with a one-line comment saying why.
+  - A test of the whole app calls `installFakeEnvironment(threads)`, then `await using app = await openApp(path)` from `apps/web/test/openApp.tsx`.
 
   ```tsx
   it("saves on Enter", async () => {
@@ -87,6 +88,14 @@ Use the least expensive layer that exposes the failure. Add another when it
 tests a different boundary, such as a unit conversion in a service and the
 rounding a user sees in a report. Follow the [test placement rules](../../AGENTS.md#verification)
 to keep Scient coverage intact across upstream merges.
+
+CI limits how many tests, and how much test time, one pull request may add
+([Test growth](ci.md#test-growth)). Over the limit, first drop cases another test
+covers, fold repeats into a table, and move logic out of browser tests. Do not split
+a pull request, or merge distinct cases into one, to get under it. When every added
+test still earns its place, its independent reviewer may add `test-growth-ok` after
+reading the added tests; the author may not. Above 100 net cases, ask the owner.
+CI checks the label and the reason, not who added them.
 
 ## Scient browser-test helpers
 

@@ -1,10 +1,7 @@
 import { it } from "@effect/vitest";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ServerProvider } from "@t3tools/contracts/server";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -51,6 +48,7 @@ function settings(): ServerSettingsService["Service"] {
     updateSettings: () => Effect.succeed(current),
     updateProviderInstance: () => Effect.succeed(current),
     updateProjectMcpServer: () => Effect.die("Unexpected project MCP edit"),
+    updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings edit"),
     withThreadSectionCatalog: () => Effect.die("unused in this fixture"),
     hasLegacyAntigravityHistory: () => Effect.succeed(false), // SCIENT-FORK
     withSettingsSnapshot: (use) => use(current),

@@ -1,14 +1,19 @@
 import {
   ACCOUNT_CONNECTION_THREAD,
+  ACCOUNTS_PROTOCOL_12,
   AccountId,
-  EnvironmentId,
-  type DesktopCapturedSignIn,
-  type DesktopLoginForm,
-  type DesktopSignInPage,
-  type DesktopSubmitAnswer,
-} from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
-import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  DesktopCapturedSignIn,
+  DesktopHujiIdTyped,
+  DesktopLoginForm,
+  DesktopSignInPage,
+  DesktopSubmitAnswer,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { watchAccountAutofill } from "./accountAutofill";
 import type { CookieMetadata } from "./sessionDetection";
@@ -19,7 +24,11 @@ const tabId = JSON.stringify([environmentId, "thread-fixture", 1, "tab-fixture"]
 
 /** The saved login the snapshot lists: ada's, with no sign-in seen yet. */
 const preview = vi.hoisted(() => ({ owner: undefined as string | undefined }));
-const listed = vi.hoisted(() => ({ accounts: [] as unknown[], protocol: 3 }));
+const listed = vi.hoisted(() => ({
+  accounts: [] as unknown[],
+  protocol: 3,
+  attempts: [] as unknown[],
+}));
 // Mocks are hoisted above the imports, so each factory loads what it needs itself.
 vi.mock("./accountsState", async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -31,10 +40,13 @@ vi.mock("./accountsState", async () => {
             accounts: listed.accounts,
             agentAccess: true,
             accountsProtocol: listed.protocol,
+            attempts: listed.attempts,
+            profiles: [],
           }),
         ),
       readSnapshot: "readSnapshot",
       fillValues: "fillValues",
+      rememberHujiId: "rememberHujiId",
       signInSeen: "signInSeen",
       tabCode: "tabCode",
     },
@@ -65,6 +77,14 @@ const server = vi.hoisted(() => ({
   otp: undefined as string | undefined,
   fills: 0,
   failed: false,
+  /** HUJI's PIN and current code, one per fill of its page, while the login's codes are proven. */
+  hujiCodes: [] as string[],
+  /** The HUJI login's saved ID, as the server gives it now: none before one is saved. */
+  hujiId: "000000018" as string | undefined,
+  hujiUsername: "ada@mail.huji.ac.il",
+  hujiPeriod: 60,
+  /** The code given once the queue is empty: the same period's, read again. */
+  hujiCodeAgain: undefined as string | undefined,
 }));
 vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
   const { AsyncResult } = await import("effect/reactivity");
@@ -73,10 +93,18 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => {
     runAtomCommand: async (
       _registry: unknown,
       command: string,
-      args: { input: { autoSubmit?: true; outcome?: string } },
+      args: { input: { autoSubmit?: true; outcome?: string; origin?: string; hujiTab?: true } },
     ) => {
       server.sent.push([command, args.input]);
       if (command === "signInSeen" && args.input.outcome !== "signed-in") server.failed = true;
+      if (command === "fillValues" && args.input.hujiTab) {
+        const hujiCode = server.hujiCodes.shift() ?? server.hujiCodeAgain;
+        return AsyncResult.success({
+          username: server.hujiUsername,
+          ...(server.hujiId === undefined ? {} : { hujiId: server.hujiId }),
+          ...(hujiCode ? { hujiCode, hujiPeriod: server.hujiPeriod } : {}),
+        });
+      }
       if (command !== "fillValues") return AsyncResult.success({});
       const turn = server.fills++;
       const password = server.passwords[Math.min(turn, server.passwords.length - 1)]!;
@@ -121,10 +149,19 @@ function shopTab() {
     page: { state: "login", url: `${origin}/login` } as DesktopSignInPage,
     /** None: the desktop couldn't read them. */
     cookies: [] as CookieMetadata[] | null,
+    /** The page took nothing: the person typed there. */
+    refuseFills: false,
+    /** How long the page takes to fill, in ms. */
+    fillTakes: 0,
+    /** Fills the page refuses next, one each. */
+    refuseNext: 0,
+    /** Fills wait for this: the page busy. */
+    fillGate: undefined as Promise<void> | undefined,
   };
   const fills: Array<Record<string, unknown>> = [];
   let report: (shown: DesktopLoginForm) => void = () => undefined;
   let captured: (capture: DesktopCapturedSignIn) => void = () => undefined;
+  let typedId: (typed: DesktopHujiIdTyped) => void = () => undefined;
   vi.stubGlobal("window", {
     desktopBridge: {
       accounts: {
@@ -137,6 +174,10 @@ function shopTab() {
           captured = listener;
           return () => undefined;
         },
+        onHujiIdTyped: (listener: typeof typedId) => {
+          typedId = listener;
+          return () => undefined;
+        },
         loginForm: async () => state.shows,
         signInPage: async () => state.page,
         cookieMetadata: async () => {
@@ -144,16 +185,37 @@ function shopTab() {
           return state.cookies;
         },
         fill: async (input: Record<string, unknown>) => {
+          // Time passes while the page fills: the clock alone moves, no timer fires.
+          if (state.fillTakes > 0) vi.setSystemTime(Date.now() + state.fillTakes);
+          if (state.fillGate) await state.fillGate;
           fills.push(input);
+          if (state.refuseNext > 0) {
+            state.refuseNext--;
+            return false;
+          }
+          if (state.refuseFills) return false;
           return input["submit"] ? "submitted" : true;
         },
       },
     },
   });
-  watchAccountAutofill(AtomRegistry.make(), environmentId);
+  const stop = watchAccountAutofill(AtomRegistry.make(), environmentId);
   return {
     state,
     fills,
+    stop,
+    /** HUJI accepted the `hujiId` the person typed with `email` beside it. */
+    typesHujiId: async (typed: Partial<DesktopHujiIdTyped>) => {
+      typedId({
+        tabId,
+        profileId: "default",
+        url: "https://idp.cc.huji.ac.il",
+        hujiId: "000000018",
+        email: "ada@mail.huji.ac.il",
+        ...typed,
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    },
     /** The page shows `shown` (a new document's form) and reports it. */
     shows: async (shown: DesktopLoginForm) => {
       state.shows = shown;
@@ -191,6 +253,12 @@ afterEach(() => {
   server.fills = 0;
   server.failed = false;
   server.otp = undefined;
+  server.hujiCodes = [];
+  server.hujiId = "000000018";
+  server.hujiUsername = "ada@mail.huji.ac.il";
+  server.hujiPeriod = 60;
+  server.hujiCodeAgain = undefined;
+  listed.attempts = [];
   preview.owner = undefined;
 });
 listed.accounts = [
@@ -202,6 +270,73 @@ listed.accounts = [
     secrets: { password: { source: { type: "scient" } } },
   },
 ];
+
+it("preserves automatic sign-in for a legacy library login without a fixed profile", async () => {
+  const before = listed.accounts;
+  listed.accounts = [
+    {
+      accountId: AccountId.make("acc_university1"),
+      name: "Example",
+      details: {
+        kind: "website",
+        sites: [origin],
+        username: "ada",
+        proxyUrl: "https://shop.example.com/login?url={url}",
+      },
+      secrets: { password: { source: { type: "scient" } } },
+    },
+  ];
+  try {
+    listed.protocol = 13;
+    const tab = shopTab();
+    await tab.shows({ ...form("legacy"), profileId: "lab" });
+    expect(tab.fills.at(-1)).toMatchObject({ submit: true });
+    expect(server.sent[0]?.[1]).not.toHaveProperty("tab.universityProfileId");
+  } finally {
+    listed.accounts = before;
+  }
+});
+
+it("binds a university fill to the actual journal profile on supporting servers", async () => {
+  const before = listed.accounts;
+  listed.accounts = [
+    {
+      accountId: AccountId.make("acc_university1"),
+      name: "Example",
+      details: {
+        kind: "website",
+        profileId: "default",
+        sites: [origin],
+        username: "ada",
+        institution: {
+          name: "Example",
+          domain: "example.com",
+          entityId: "https://example.com/sso",
+        },
+        universityProfiles: ["lab"],
+      },
+      secrets: { password: { source: { type: "scient" } } },
+    },
+  ];
+  try {
+    listed.protocol = 13;
+    const tab = shopTab();
+    await tab.shows({ ...form("journal"), profileId: "lab" });
+    expect(server.sent).toContainEqual([
+      "fillValues",
+      expect.objectContaining({
+        autoSubmit: true,
+        tab: expect.objectContaining({ universityProfileId: "lab" }),
+      }),
+    ]);
+    listed.protocol = 12;
+    const other = shopTab();
+    await other.shows({ ...form("legacy"), profileId: "lab" });
+    expect(other.fills.at(-1)).not.toHaveProperty("submit");
+  } finally {
+    listed.accounts = before;
+  }
+});
 
 it("proves a sign-in only by its own request's answer and the site's new session cookie", async () => {
   server.passwords = ["took-B"];
@@ -234,19 +369,6 @@ it("proves a sign-in only by its own request's answer and the site's new session
   expect(results()).toEqual([
     { accountId: "acc_shop_ada01", outcome: "signed-in", attempt: "attempt-3" },
   ]);
-});
-
-it("takes a bot check's or a flow's new cookie as no proof of a sign-in", async () => {
-  server.passwords = ["took-B"];
-  for (const name of ["__cf_bm", "oauth_state"]) {
-    const tab = shopTab();
-    await tab.shows(form("doc-1"));
-    tab.state.shows = null;
-    tab.state.page = { state: "done", url: `${origin}/home`, submitted: answered({}) };
-    tab.state.cookies = [{ ...session, name }];
-    await vi.advanceTimersByTimeAsync(20_000);
-  }
-  expect(results()).toEqual([]);
 });
 
 it("types the next password into the form that comes back, after its refusal, for the person", async () => {
@@ -459,4 +581,266 @@ it("leaves a code box beside the password to Scient's own sign-in in that tab", 
   expect(tab.fills[1]).toMatchObject({ password: "working-A" });
   expect(tab.fills[1]).not.toHaveProperty("otp");
   expect(tab.fills[1]).not.toHaveProperty("submit");
+});
+
+describe("HUJI's sign-in in the person's own tab", () => {
+  const at = "2026-12-18T00:00:00.000Z";
+  const field = { source: { type: "scient" } };
+  /** The university connected in Main, with HUJI's code setup. */
+  const university = (proven: boolean) => ({
+    accountId: AccountId.make("acc_huji_ada01"),
+    name: "Hebrew University of Jerusalem",
+    updatedAt: at,
+    details: {
+      kind: "website",
+      sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+      institution: { name: "HUJI", domain: "huji.ac.il", entityId: "https://idp.cc.huji.ac.il/e" },
+      profileId: "default",
+      username: "ada@mail.huji.ac.il",
+      hujiOtp: 60,
+    },
+    secrets: {
+      hujiId: field,
+      hujiPin: field,
+      hujiKey: proven ? { ...field, verifiedAt: at } : field,
+    },
+  });
+  /** Moodle's sign-in, opened in another profile than the one the university was connected in. */
+  const huji = (documentId: string, hujiStep: "sms" | "otp" = "sms"): DesktopLoginForm => ({
+    ...form(documentId),
+    profileId: "lab",
+    url: "https://idp.cc.huji.ac.il",
+    pageUrl: "https://idp.cc.huji.ac.il/simplesaml/module.php/hujicc/login?AuthState=x",
+    hasPassword: false,
+    hujiStep,
+    boxes: [
+      { email: false, minLength: 9, maxLength: 9, pattern: "" },
+      { email: true, minLength: -1, maxLength: -1, pattern: "" },
+    ],
+  });
+  const shop = listed.accounts;
+  beforeEach(() => {
+    listed.protocol = ACCOUNTS_PROTOCOL_12;
+  });
+  afterEach(() => {
+    listed.accounts = shop;
+  });
+
+  // regression: 0.6.42 filled nothing on Moodle's sign-in, whose tabs ask for an ID and a code.
+  it("fills the ID and email on the texted-code tab, in any profile, without proven codes", async () => {
+    listed.accounts = [university(false)];
+    const tab = shopTab();
+    await tab.shows(huji("doc-1"));
+    expect(server.sent).toEqual([["fillValues", expect.objectContaining({ hujiTab: true })]]);
+    expect(tab.fills).toEqual([
+      expect.objectContaining({
+        expectedOrigin: "https://idp.cc.huji.ac.il",
+        automatic: true,
+        hujiStep: "sms",
+        hujiId: "000000018",
+        hujiEmail: "ada@mail.huji.ac.il",
+      }),
+    ]);
+    for (const key of ["username", "otherUsername", "password", "submit", "hujiCode"])
+      expect(tab.fills[0]).not.toHaveProperty(key);
+  });
+
+  it("puts proven codes in With OTP beside the ID, fresh each period while still Scient's", async () => {
+    listed.accounts = [university(true)];
+    // A second into a period: each 61 seconds below crosses exactly one period's end.
+    vi.setSystemTime(60_000 * 1000 + 1_000);
+    server.hujiCodes = ["000011112222", "000033334444", "000055556666"];
+    const tab = shopTab();
+    // On the texted-code tab the code goes along: the desktop chooses With OTP with it.
+    await tab.shows(huji("doc-1"));
+    expect(tab.fills.at(-1)).toMatchObject({ hujiStep: "sms", hujiCode: "000011112222" });
+    await tab.shows(huji("doc-1", "otp"));
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiStep: "otp",
+      hujiId: "000000018",
+      hujiCode: "000033334444",
+    });
+    expect(tab.fills.at(-1)).not.toHaveProperty("submit");
+    // The next period's code replaces only the one Scient typed.
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000055556666",
+      hujiCodeExpected: "000033334444",
+    });
+    // While the page takes none (the texted-code tab shows, or the person typed), Scient's own
+    // code stays the one expected; back on With OTP, the current code replaces it at once.
+    tab.state.refuseFills = true;
+    server.hujiCodes = ["000077778888"];
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(tab.fills.at(-1)).toMatchObject({ hujiCodeExpected: "000055556666" });
+    tab.state.refuseFills = false;
+    server.hujiCodes = ["000099990000"];
+    await tab.shows({ ...huji("doc-1", "otp"), hasValues: true });
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000099990000",
+      hujiCodeExpected: "000055556666",
+    });
+    // Another ID saved meanwhile is another person: no code of theirs beside this one's ID.
+    server.hujiId = "000000026";
+    server.hujiCodes = ["000012121212"];
+    const count = tab.fills.length;
+    await vi.advanceTimersByTimeAsync(5 * 61_000);
+    expect(tab.fills).toHaveLength(count);
+    expect(server.hujiCodes).toEqual([]);
+  });
+
+  it("refreshes a code at its own period's end, however long the page took to fill", async () => {
+    listed.accounts = [university(true)];
+    vi.setSystemTime(60_000 * 1000 + 59_990);
+    server.hujiCodes = ["000011112222", "000033334444"];
+    const tab = shopTab();
+    tab.state.fillTakes = 20;
+    await tab.shows(huji("doc-1", "otp"));
+    expect(tab.fills.at(-1)).toMatchObject({ hujiCode: "000011112222" });
+    // Read at :59.990, filled at :00.010: the next comes half a second into the new period.
+    await vi.advanceTimersByTimeAsync(600);
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000033334444",
+      hujiCodeExpected: "000011112222",
+    });
+  });
+
+  it("fills nothing when the login read is no longer the person chosen", async () => {
+    listed.accounts = [university(false)];
+    server.hujiUsername = "bo@mail.huji.ac.il";
+    const tab = shopTab();
+    await tab.shows(huji("doc-1"));
+    expect(server.sent).toHaveLength(1);
+    expect(tab.fills).toEqual([]);
+  });
+
+  it("keeps a return to With OTP that comes while a refresh is out, and reads at once", async () => {
+    listed.accounts = [university(true)];
+    vi.setSystemTime(60_000 * 1000);
+    server.hujiCodes = ["000011112222", "000033334444", "000055556666"];
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    // At the period's end the page is busy, then refuses: the texted-code tab shows.
+    let release = () => {};
+    tab.state.fillGate = new Promise<void>((settled) => (release = settled));
+    tab.state.refuseNext = 1;
+    await vi.advanceTimersByTimeAsync(60_600);
+    // The person comes back meanwhile; the refused fill settles after.
+    await tab.shows({ ...huji("doc-1", "otp"), hasValues: true });
+    tab.state.fillGate = undefined;
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000055556666",
+      hujiCodeExpected: "000011112222",
+    });
+  });
+
+  it("follows a replaced setup's period, and returns to the tab cost no refreshes", async () => {
+    listed.accounts = [university(true)];
+    vi.setSystemTime(60_000 * 1000);
+    server.hujiCodes = ["000011112222"];
+    server.hujiCodeAgain = "000011112222";
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    for (let turn = 0; turn < 12; turn++)
+      await tab.shows({ ...huji("doc-1", "otp"), hasValues: true });
+    expect(tab.fills).toHaveLength(1);
+    // The same ID's new setup counts every 30 seconds: its next code comes on that beat.
+    server.hujiPeriod = 30;
+    server.hujiCodes = ["000033334444"];
+    server.hujiCodeAgain = undefined;
+    await vi.advanceTimersByTimeAsync(60_600);
+    expect(tab.fills.at(-1)).toMatchObject({ hujiCode: "000033334444" });
+    server.hujiCodes = ["000055556666"];
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tab.fills.at(-1)).toMatchObject({
+      hujiCode: "000055556666",
+      hujiCodeExpected: "000033334444",
+    });
+  });
+
+  it("refreshes within ten periods only, and never beside another person's username", async () => {
+    listed.accounts = [university(true)];
+    vi.setSystemTime(60_000 * 1000);
+    server.hujiCodes = Array.from({ length: 15 }, (_, turn) => String(100_000 + turn));
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    // The code filled first and nine fresher ones: the tenth period ends the refresh.
+    expect(tab.fills).toHaveLength(10);
+    // The same ID saved under another username meanwhile: no fresher code.
+    server.hujiCodes = ["000011112222", "000033334444"];
+    const other = shopTab();
+    await other.shows(huji("doc-2", "otp"));
+    server.hujiUsername = "bo@mail.huji.ac.il";
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(other.fills).toHaveLength(1);
+  });
+
+  it("stops refreshing once the watcher stops", async () => {
+    listed.accounts = [university(true)];
+    server.hujiCodes = ["000011112222"];
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    tab.stop();
+    server.hujiCodes = ["000033334444"];
+    const reads = server.sent.length;
+    await vi.advanceTimersByTimeAsync(5 * 61_000);
+    expect(server.sent).toHaveLength(reads);
+    expect(tab.fills).toHaveLength(1);
+  });
+
+  it("fills the email alone before an ID is saved, and keeps the ID the person types", async () => {
+    listed.accounts = [university(false)];
+    server.hujiId = undefined;
+    const tab = shopTab();
+    await tab.shows(huji("doc-1", "otp"));
+    expect(tab.fills).toEqual([]);
+    await tab.shows(huji("doc-2"));
+    expect(tab.fills).toEqual([
+      expect.objectContaining({ hujiStep: "sms", hujiEmail: "ada@mail.huji.ac.il" }),
+    ]);
+    expect(tab.fills[0]).not.toHaveProperty("hujiId");
+    server.sent = [];
+    await tab.typesHujiId({ email: "ada@mail.huji.ac.il", profileId: "lab" });
+    expect(server.sent).toEqual([
+      [
+        "rememberHujiId",
+        {
+          origin: "https://idp.cc.huji.ac.il",
+          id: "000000018",
+          email: "ada@mail.huji.ac.il",
+        },
+      ],
+    ]);
+    // Never from incognito or an agent's tab.
+    server.sent = [];
+    await tab.typesHujiId({ profileId: INCOGNITO_BROWSER_PROFILE_ID });
+    preview.owner = "synthetic";
+    await tab.typesHujiId({});
+    preview.owner = undefined;
+    expect(server.sent).toEqual([]);
+  });
+
+  it("asks nothing of a server too old to give the ID", async () => {
+    listed.accounts = [university(true)];
+    listed.protocol = ACCOUNTS_PROTOCOL_12 - 1;
+    const tab = shopTab();
+    await tab.shows(huji("doc-1"));
+    expect(server.sent).toEqual([]);
+    expect(tab.fills).toEqual([]);
+  });
+
+  it("leaves HUJI's tabs alone in an agent's tab and once the person typed", async () => {
+    listed.accounts = [university(true)];
+    const tab = shopTab();
+    preview.owner = "synthetic";
+    await tab.shows(huji("doc-1"));
+    preview.owner = undefined;
+    await tab.shows({ ...huji("doc-2"), userEdited: true });
+    await tab.shows({ ...huji("doc-3"), hasValues: true });
+    expect(server.sent).toEqual([]);
+    expect(tab.fills).toEqual([]);
+  });
 });

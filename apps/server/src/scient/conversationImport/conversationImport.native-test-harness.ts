@@ -1,13 +1,8 @@
 /** Native import tests use the production commit, stores and event sink on isolated SQLite. */
-import {
-  CommandId,
-  EventId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProjectCloneSnapshot,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { CommandId, EventId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as DateTime from "effect/DateTime";
@@ -36,6 +31,7 @@ import * as ImporterLive from "./ConversationImporterLive.ts";
 import type { PortableConversationImportPlan } from "./conversationImportPlan.ts";
 import { OTHER_PROJECT_ID, PROJECT_ID, PROVIDER_ID } from "./conversationImport.test-fixtures.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../../sourceControl/AgentSourceControlEnvironment.ts";
 
 export interface NativeImportTestControls {
   readonly persistence?: "memory" | "file";
@@ -189,6 +185,7 @@ export function nativeImportRuntimeTestLayer(
       }),
     ),
     Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+    Layer.provide(AgentSourceControlEnvironment.layerNone),
     Layer.provide(ProjectStore.layer.pipe(Layer.provide(database))),
     Layer.provide(Layer.mock(ProviderInstanceRegistry)({ getInstance: () => Effect.undefined })),
     Layer.orDie,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the bridge is a file shipped
+// oxlint-disable effecttsgo/node-builtin-import -- the bridge is a file shipped
 // beside this module, so finding it means asking the loader where this module
 // is; the probe's working directory is the host's temporary directory.
 import * as NodeOS from "node:os";

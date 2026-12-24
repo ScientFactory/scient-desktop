@@ -112,6 +112,8 @@ upstream ships them, unused, so T3's save fixes can be read and ported
 - **Try again** can repeat a request whose reply was lost. Keep its mutation ID
   and revision. **Reload from disk** can drop a refused write once the server
   confirms it wrote nothing. A later flush must not send the discarded text.
+  A choice made while a save is out applies after the reply. The shared session
+  then drops the app's copy of the draft itself, because the file may be closed.
 - Show one file notice. Retained publication evidence takes priority, then
   conflict recovery, then a stale preview. **Retry read** refreshes the copy
   without authorizing a write or discard. A missing file offers **Recreate

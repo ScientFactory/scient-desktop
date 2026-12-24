@@ -1,4 +1,7 @@
-import type { ScientSourcesMoveProgress, ScientSourcesMoveStatus } from "@t3tools/contracts";
+import type {
+  ScientSourcesMoveProgress,
+  ScientSourcesMoveStatus,
+} from "@t3tools/contracts/scientSources";
 import { msg, plural, part, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

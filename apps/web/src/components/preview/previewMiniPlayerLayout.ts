@@ -13,7 +13,8 @@ export {
 };
 // SCIENT-FORK:END
 
-import type { DevicePlatform, PreviewViewportSetting } from "@t3tools/contracts";
+import type { DevicePlatform } from "@t3tools/contracts/device";
+import type { PreviewViewportSetting } from "@t3tools/contracts/preview";
 
 import type { BrowserSurfaceContentPresentation } from "~/browser/browserSurfaceStore";
 import {
@@ -110,6 +111,10 @@ function ceilingFor(span: HorizontalSpan, obstacles: PreviewMiniPlayerObstacles)
   const { detailsCard } = obstacles;
   return detailsCard && spansOverlap(span, detailsCard) ? Math.max(0, detailsCard.bottom) : 0;
 }
+
+// SCIENT-FORK:START — the controls bubble keeps to the same floor and ceiling as the frame.
+export { ceilingFor as previewMiniPlayerCeiling, floorFor as previewMiniPlayerFloor };
+// SCIENT-FORK:END
 
 const availableArea = (
   container: PreviewMiniPlayerSize,

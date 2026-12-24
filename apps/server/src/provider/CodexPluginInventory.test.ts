@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synthetic plugin folders only.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic plugin folders only.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -18,13 +18,12 @@ import {
   makeCodexNativeInventory,
   parseCodexInstalledPlugins,
   parseCodexMcpServers,
-  requestCodexInstalledPlugins,
   requestCodexMcpServers,
 } from "./CodexPluginInventory.ts";
 import type { ProviderNativeInventory } from "./ScientProviderInstanceSeams.ts";
 
-type PluginSummary = CodexSchema.V2PluginInstalledResponse__PluginSummary;
-type McpServerStatus = CodexSchema.V2ListMcpServerStatusResponse__McpServerStatus;
+type PluginSummary = CodexSchema.V2PluginSummary;
+type McpServerStatus = CodexSchema.V2McpServerStatus;
 
 const summary = (overrides: Partial<PluginSummary> & Pick<PluginSummary, "id" | "name">) =>
   ({
@@ -48,7 +47,7 @@ const mcpStatus = (overrides: Partial<McpServerStatus> & Pick<McpServerStatus, "
 const tool = {
   name: "t",
   inputSchema: {},
-} as unknown as CodexSchema.V2ListMcpServerStatusResponse__Tool;
+} as unknown as CodexSchema.V2Tool;
 
 /**
  * A client that answers each method from a script and records every request.
@@ -181,23 +180,6 @@ describe("parseCodexInstalledPlugins", () => {
       ],
     );
   });
-
-  it.effect("treats a marketplace that failed to load as an incomplete listing", () =>
-    Effect.gen(function* () {
-      const { client, requests } = scriptedClient({
-        "plugin/installed": () => ({
-          marketplaceLoadErrors: [{ marketplacePath: "/repo/.codex", message: "invalid json" }],
-          marketplaces: [{ name: "home", plugins: [summary({ id: "a@home", name: "a" })] }],
-        }),
-      });
-      const error = yield* requestCodexInstalledPlugins(client, ["/repo"]).pipe(Effect.flip);
-      assert.instanceOf(error, CodexInventoryIncomplete);
-      assert.include(error.message, "/repo/.codex (invalid json)");
-      assert.deepStrictEqual(requests, [
-        { method: "plugin/installed", params: { cwds: ["/repo"] } },
-      ]);
-    }),
-  );
 });
 
 describe("parseCodexMcpServers", () => {

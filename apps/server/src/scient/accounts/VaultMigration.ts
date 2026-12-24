@@ -1,8 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local startup transaction under the exclusive server ownership lock.
+// oxlint-disable effecttsgo/node-builtin-import -- Local startup transaction under the exclusive server ownership lock.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
-import { Clock, Effect, Redacted, Option } from "effect";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Option from "effect/Option";
 import { ServerConfig } from "../../config.ts";
 import {
   decryptBlob,

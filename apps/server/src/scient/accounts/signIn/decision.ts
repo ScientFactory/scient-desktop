@@ -11,6 +11,15 @@ export const MANAGED_DEVICE_STEP = "Sign in in Microsoft Edge";
 export const SIGN_IN_PAGE_BROKEN = "The site's sign-in page didn't load. Try again later.";
 export const SIGN_IN_PAGE_BLANK = "The sign-in page didn't load. Open it in the browser.";
 export const SIGN_IN_LOOPED = "The site kept returning to its first step.";
+export const SIGN_IN_NETWORK_LIMITED =
+  "The site is limiting access from this network. Try again later.";
+export const SIGN_IN_OFF_SITE = "Continue sign-in on an allowed site.";
+export const SIGN_IN_CHOOSE_ACCOUNT = "Choose the account in the browser.";
+export const SIGN_IN_UNCONFIRMED =
+  "Finish sign-in in the browser; its status could not be confirmed.";
+export const SIGN_IN_MISSING_DETAILS = "Enter the missing sign-in information in the browser.";
+export const SIGN_IN_PASSWORD_RETURNED =
+  "Sign-in didn't finish. The site returned to the password form.";
 
 export function decideSignIn(
   page: SignInDetection,
@@ -33,7 +42,7 @@ export function decideSignIn(
     return {
       type: "needs-user",
       kind: undefined,
-      message: "Continue sign-in on an allowed site.",
+      message: SIGN_IN_OFF_SITE,
     } as const;
   if (page.signedIn) return { type: "signed-in" } as const;
   // Blank, it may still load: the person sees it in the browser, not a check to solve.
@@ -48,7 +57,7 @@ export function decideSignIn(
     return {
       type: "needs-user",
       kind: undefined,
-      message: "The site is limiting access from this network. Try again later.",
+      message: SIGN_IN_NETWORK_LIMITED,
     } as const;
   // Nothing Scient types or waits for gets past it, so it stops here, never in a loop.
   if (page.managedDevice)
@@ -84,7 +93,7 @@ export function decideSignIn(
       type: "needs-user",
       kind: "other",
       choose: "account",
-      message: "Choose the account in the browser.",
+      message: SIGN_IN_CHOOSE_ACCOUNT,
     } as const;
   // "Stay signed in?" has no fields; its Yes button is the whole step.
   if (fields.length === 0 && page.stay) return { type: "fill", fields, submit: page.stay } as const;
@@ -99,13 +108,13 @@ export function decideSignIn(
     return {
       type: "needs-user",
       kind: "other",
-      message: "Finish sign-in in the browser; its status could not be confirmed.",
+      message: SIGN_IN_UNCONFIRMED,
     } as const;
   if (fields.some(({ field }) => !available[field]))
     return {
       type: "needs-user",
       kind: page.otp && !available.otp ? "code" : "other",
-      message: "Enter the missing sign-in information in the browser.",
+      message: SIGN_IN_MISSING_DETAILS,
     } as const;
   return { type: "fill", fields, submit: page.submit } as const;
 }
@@ -178,7 +187,7 @@ export function decideSignInContinuation(
     if (!page.refused)
       return {
         type: "password-returned",
-        message: "Sign-in didn't finish. The site returned to the password form.",
+        message: SIGN_IN_PASSWORD_RETURNED,
       } as const;
     return {
       type: "password-rejected",

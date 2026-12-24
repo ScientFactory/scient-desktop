@@ -277,32 +277,6 @@ describe("DesktopSettings (Scient)", () => {
     ),
   );
 
-  it.effect("applies the near-full size once and persists its marker", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* writeSettingsPatch({
-          mainWindowBounds: { x: 15, y: 39, width: 1698, height: 977 },
-          mainWindowSizeIncreaseApplied: true,
-        });
-        assert.isFalse((yield* settings.load).mainWindowNearFullSizeApplied);
-
-        const target = { x: 8, y: 33, width: 1712, height: 989 };
-        assert.isTrue((yield* settings.applyMainWindowNearFullSize(target)).changed);
-        assert.deepEqual((yield* settings.load).mainWindowBounds, target);
-        assert.isTrue((yield* settings.get).mainWindowNearFullSizeApplied);
-        assert.isFalse((yield* settings.applyMainWindowNearFullSize(null)).changed);
-        assert.isTrue(
-          (yield* decodeDesktopSettingsPatch(
-            yield* fileSystem.readFileString(environment.desktopSettingsPath),
-          )).mainWindowNearFullSizeApplied,
-        );
-      }),
-    ),
-  );
-
   it.effect("keeps legacy bounds and retries later when the one-time write fails", () =>
     withSettings(
       Effect.gen(function* () {

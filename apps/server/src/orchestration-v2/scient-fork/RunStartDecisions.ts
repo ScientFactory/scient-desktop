@@ -1,7 +1,7 @@
 /** Pure decisions for starting or steering a run: which attempt runs, and the thread state
  * the run executes under (its captured modes and, for a legacy entry, its first title). */
+import type { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
 import type {
-  CommandId,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
@@ -9,9 +9,8 @@ import type {
   OrchestrationV2ProviderTurn,
   OrchestrationV2TurnItem,
   OrchestrationV2ThreadProjection,
-  RunId,
-} from "@t3tools/contracts";
-import { latestProviderTurnForAttempt } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { latestProviderTurnForAttempt } from "@t3tools/contracts/orchestrationV2";
 import type * as DateTime from "effect/DateTime";
 
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";

@@ -1,7 +1,8 @@
 import { buildTraitsTriggerDisplay } from "@t3tools/client-runtime/model-traits";
 import { getProviderOptionDescriptors, getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, type ProviderOptionDescriptor } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import {
   getTraitsSectionVisibility,
   withoutChatTurnOptions,

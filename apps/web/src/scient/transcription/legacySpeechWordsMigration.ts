@@ -1,6 +1,8 @@
-import { LEGACY_WORDS_TRANSITION_ENABLED } from "@t3tools/contracts";
+import { LEGACY_WORDS_TRANSITION_ENABLED } from "@t3tools/contracts/transcriptionWords";
 import { sha256 } from "@noble/hashes/sha2";
-import type { ClientSettings, EnvironmentId, SpeechCustomWords } from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 
 function importId(words: SpeechCustomWords): string {
   return Array.from(

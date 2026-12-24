@@ -5,14 +5,11 @@
  *
  * @module ProviderConnectionRpcHandlers
  */
-import {
-  AuthProvidersManageScope,
-  type ProviderConnectionOperation,
-  type ProviderInstanceId,
-  type ServerProvider,
-  WS_METHODS,
-  WsServerManagementRpcGroup,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { WS_METHODS, WsServerManagementRpcGroup } from "@t3tools/contracts/rpc";
 import { MANAGED_RUNTIME_CATALOG_PROVIDERS } from "@scientfactory/provider-runtime";
 import * as Effect from "effect/Effect";
 

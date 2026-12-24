@@ -1,10 +1,10 @@
+import type * as PlatformError from "effect/PlatformError";
 /** Disposable protocol qualification, using the same executor and bare repository as sync.
  * This is not a publication coordinator and never retries a push. */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { PlatformError } from "effect/PlatformError";
-import type { SchemaError } from "effect/Schema";
+
 import type * as Terminal from "effect/Terminal";
 import type * as Prompt from "effect/cli/Prompt";
 import type { OverleafConnectionRefusal } from "./OverleafConnections.ts";
@@ -28,8 +28,8 @@ export interface ProbeCandidate {
   readonly tree: string;
 }
 type ProbeHookError =
-  | PlatformError
-  | SchemaError
+  | PlatformError.PlatformError
+  | Schema.SchemaError
   | Terminal.QuitError
   | Repository.OverleafRepositoryError
   | OverleafGitError

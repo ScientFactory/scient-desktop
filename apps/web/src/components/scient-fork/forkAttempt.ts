@@ -1,13 +1,9 @@
-import {
-  CommandId,
-  EnvironmentId,
-  ScientThreadForkOptions,
-  ThreadId,
-  type ForkDisposition,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScientThreadForkOptions } from "@t3tools/contracts/scientConversationFork";
+import type { ForkDisposition } from "@t3tools/contracts/orchestrationDispatch";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import * as Schema from "effect/Schema";
-import { RpcClientError } from "effect/rpc";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
 /** The fork command as the client sends it: T3's thread.fork with Scient's options. */
 const AttemptCommand = Schema.Struct({

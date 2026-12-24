@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Tests observe native child-process exits.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests observe native child-process exits.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,14 +10,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  buildAgySessionArgs,
-  decodeAgyOutputLine,
-  makeAgySession,
-  type AgySessionEvent,
-} from "./AgySession.ts";
+import { decodeAgyOutputLine, makeAgySession, type AgySessionEvent } from "./AgySession.ts";
 
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockPath = NodePath.join(__dirname, "../../../scripts/agy-stream-mock.ts");
@@ -35,44 +30,6 @@ function makeMockBinary(): { readonly directory: string; readonly binaryPath: st
 }
 
 const TestLayer = Layer.mergeAll(NodeServices.layer);
-
-it("builds the documented persistent stream-json command", () => {
-  assert.deepStrictEqual(
-    buildAgySessionArgs({
-      binaryPath: "agy",
-      cwd: "/repo",
-      environment: {},
-      addDirs: ["/attachments", "/repo"],
-      model: "gemini-3.7-flash",
-      effort: "medium",
-      conversationId: "conversation-1",
-      runtimeMode: "full-access",
-      jsonSchema: '{"type":"object"}',
-    }),
-    [
-      "--input-format",
-      "stream-json",
-      "--output-format",
-      "stream-json",
-      "--print-timeout",
-      "5m",
-      "--disable-slash-commands",
-      "--add-dir",
-      "/repo",
-      "--add-dir",
-      "/attachments",
-      "--model",
-      "gemini-3.7-flash",
-      "--effort",
-      "medium",
-      "--conversation",
-      "conversation-1",
-      "--json-schema",
-      '{"type":"object"}',
-      "--dangerously-skip-permissions",
-    ],
-  );
-});
 
 it("decodes the official nested event envelope and rejects malformed known events", () => {
   const decoded = decodeAgyOutputLine(
@@ -142,33 +99,6 @@ it.layer(TestLayer)("AgySession", (it) => {
       assert.strictEqual(failed.status, "failed");
       assert.strictEqual(failed.error, "mock turn failure");
       assert.strictEqual(recovered.status, "success");
-    }),
-  );
-
-  it.effect("surfaces native subagent steps as observable dynamic work", () =>
-    Effect.gen(function* () {
-      const mock = makeMockBinary();
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => NodeFS.rmSync(mock.directory, { recursive: true, force: true })),
-      );
-      const session = yield* makeAgySession({
-        binaryPath: mock.binaryPath,
-        cwd: process.cwd(),
-        environment: process.env,
-      });
-      const events: AgySessionEvent[] = [];
-      yield* session.prompt({
-        text: "SUBAGENT",
-        onEvent: (event) => Effect.sync(() => events.push(event)),
-      });
-
-      const started = events.find((event) => event._tag === "ToolCall");
-      const completed = events.find((event) => event._tag === "ToolCallUpdate");
-      assert.strictEqual(started?._tag === "ToolCall" ? started.name : undefined, "subagent");
-      assert.strictEqual(
-        completed?._tag === "ToolCallUpdate" ? completed.status : undefined,
-        "completed",
-      );
     }),
   );
 

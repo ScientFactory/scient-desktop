@@ -1,7 +1,7 @@
 // SCIENT-OWNED: static artifact images in the floating preview player.
 // previewMiniPlayerStore.ts calls these reducers from short marked lines.
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type {
   PreviewMiniPlayerContent,

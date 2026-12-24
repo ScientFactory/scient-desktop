@@ -7,7 +7,8 @@ import {
   getEnvironmentSpeechStatus,
 } from "@t3tools/client-runtime/voice-input";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
-import { WS_METHODS, type VoiceLanguagePreference } from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { VoiceLanguagePreference } from "@t3tools/contracts/voice";
 import * as Option from "effect/Option";
 
 import { isElectron } from "../../env";

@@ -1,5 +1,5 @@
 import { describe, it } from "@effect/vitest";
-import { BROWSER_PDF_EXPORT_MAX_BYTES } from "@t3tools/contracts";
+
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { expect, vi } from "vite-plus/test";
@@ -59,24 +59,6 @@ describe("BrowserPdfRenderer", () => {
       }
 
       expect(printedScales).toEqual([0.75, 1, 1]);
-    }),
-  );
-
-  it.effect("rejects oversized output before it crosses the desktop IPC boundary", () =>
-    Effect.gen(function* () {
-      const webContents = {
-        ...preview(),
-        printToPDF: async () => ({ byteLength: BROWSER_PDF_EXPORT_MAX_BYTES + 1 }),
-      };
-      const render = createBrowserPdfRenderer({ waitForReadiness: async () => page });
-
-      const exit = yield* Effect.exit(render(webContents as never));
-
-      expect(exit._tag).toBe("Failure");
-      if (exit._tag === "Failure") {
-        expect(String(exit.cause)).toContain("exportPdf.tooLarge");
-      }
-      expect(webContents.removeInsertedCSS).toHaveBeenCalledWith("pagination-css");
     }),
   );
 

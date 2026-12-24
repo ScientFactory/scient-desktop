@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- This opt-in test validates native release assets at the reviewed network boundary.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- This opt-in test validates native release assets at the reviewed network boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

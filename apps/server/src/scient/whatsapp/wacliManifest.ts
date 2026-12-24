@@ -28,7 +28,7 @@ export type WacliPlatformArch =
   | "linux-x64"
   | "linux-arm64";
 
-export const WACLI_PLATFORM_ARCHES: ReadonlyArray<WacliPlatformArch> = [
+const WACLI_PLATFORM_ARCHES: ReadonlyArray<WacliPlatformArch> = [
   "win32-x64",
   "win32-arm64",
   "darwin-x64",
@@ -66,7 +66,7 @@ export const WACLI_ALLOWED_HOSTS: ReadonlyArray<string> = [
 const WACLI_SOURCE_URL = `https://github.com/openclaw/wacli/archive/refs/tags/v${VERSION}.tar.gz`;
 
 // Every archive holds LICENSE, README.md and the executable at its top level.
-export const WACLI_MANIFEST: WacliManifest = {
+const WACLI_MANIFEST: WacliManifest = {
   version: VERSION,
   license: "MIT",
   sourceUrl: WACLI_SOURCE_URL,

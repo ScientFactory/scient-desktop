@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Metadata probe against this source file.
 import { describe, expect, it } from "@effect/vitest";
 import { overleafFilesAvailability, windowsFlagBatches } from "./overleafFileAvailability.ts";
 

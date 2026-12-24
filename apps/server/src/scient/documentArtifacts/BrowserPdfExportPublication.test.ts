@@ -5,7 +5,7 @@ import {
   LogicalDocumentKey,
   ProducingOperationId,
 } from "@scientfactory/document-artifacts";
-import { BrowserPdfExportInput } from "@t3tools/contracts";
+import { BrowserPdfExportInput } from "@t3tools/contracts/browserPdfExport";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";

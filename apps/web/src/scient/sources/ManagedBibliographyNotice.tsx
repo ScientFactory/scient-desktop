@@ -1,4 +1,4 @@
-import type { ScientManagedBibliographyFileStatus } from "@t3tools/contracts";
+import type { ScientManagedBibliographyFileStatus } from "@t3tools/contracts/scientBibliography";
 import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

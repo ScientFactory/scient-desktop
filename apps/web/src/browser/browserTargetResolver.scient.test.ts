@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { parseMcpElicitationUrl } from "@t3tools/shared/mcpElicitationUrl";
 import { describe, expect, it, vi } from "vite-plus/test";
 

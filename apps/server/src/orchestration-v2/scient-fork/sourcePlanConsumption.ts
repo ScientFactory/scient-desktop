@@ -1,6 +1,7 @@
 /** A native turn accepted for a run started from a proposed plan marks that plan
  * consumed, inside the same write transaction. */
-import { EventId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import { EventId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 

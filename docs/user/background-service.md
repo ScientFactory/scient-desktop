@@ -85,7 +85,14 @@ only one server can use that data at a time:
 
 ## Local network access
 
-A new service listens on this computer only. Run `scient up --lan` (it sets
+A new service listens on this computer only until Scient Connect is on. Then your signed-in
+devices can also [connect directly](./remote-access.md#direct-connections-on-your-own-network)
+over your local network or Tailscale; add `T3CODE_HOST=127.0.0.1` to `service.env` to stop that.
+On a Linux virtual machine, only the Tailscale address opens by itself, because its other
+network can belong to a hosting provider. If the machine is on your own network, run
+`scient up --lan`.
+
+To pair devices over the network without Scient Connect, run `scient up --lan` (it sets
 `T3CODE_LAN=true` in `service.env`) to listen on your LAN and Tailscale
 addresses for direct connections, or `scient up --no-lan` to turn it off again.
 Anyone on that network can reach the port; a pairing code is the only lock.
@@ -224,17 +231,14 @@ credentials or the secrets directory.
 
 ## Reclaim database space
 
-Scient removes internal history older than a day on its own while it runs;
-your conversations are kept. A database created before this shrank automatically
-still holds the freed space on disk until a one-time offline repair returns it
-and turns on automatic shrinking. **Settings → Maintenance** suggests the repair
-when at least 1 GiB can be reclaimed and shows the exact command for that
-environment. Copy and run that command on the machine that hosts the
-environment; it names the installation and data directory that reported the
-space.
+Scient keeps your conversations while clearing old internal records. It
+returns free space to the disk in the background. On a large database this
+can take several hours. In **Settings → Maintenance** on your computer or
+phone, check how much space you can reclaim and whether the database needs
+a one-time repair to turn on automatic shrinking.
 
 When the desktop app or the background service runs Scient on that machine,
-select **Reclaim** in Settings on web or desktop. Scient checks for free disk
+select **Reclaim** in Settings. Scient checks for free disk
 space, then stops, repairs the database, and starts again. It is offline while
 the repair runs, and running agents stop. If the repair fails, Settings shows
 why. In other cases, such as a server you started by hand, run the command

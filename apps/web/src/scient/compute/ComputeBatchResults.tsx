@@ -4,7 +4,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AnalysisRunId, AnalysisSourceRevision, ThreadId } from "@t3tools/contracts";
+import { AnalysisRunId, AnalysisSourceRevision } from "@t3tools/contracts/scientAnalysis";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { formatTimestamp } from "~/timestampFormat";
@@ -17,9 +18,9 @@ import type {
   AnalysisDiagnostic,
   AnalysisRuntimeKind,
   AnalysisRuntimeProfile,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   ChevronDown,
   CircleAlert,
@@ -31,7 +32,7 @@ import {
   Square,
 } from "lucide-react";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 

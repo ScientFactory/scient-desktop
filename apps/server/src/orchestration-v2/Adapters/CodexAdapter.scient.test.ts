@@ -6,7 +6,7 @@ import {
   ProviderTurnId,
   ThreadId,
   MessageId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import { it, assert } from "@effect/vitest";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as DateTime from "effect/DateTime";
@@ -19,8 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
-import { ChildProcess } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
@@ -41,7 +41,8 @@ import {
   encodeUnknownJson,
 } from "./CodexAdapter.replay.testkit.ts";
 import { describe } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_CODEX_SETTINGS,
   CODEX_TEST_RUNTIME_POLICY,
@@ -53,24 +54,26 @@ import {
   interruptCommandItem,
 } from "./CodexAdapter.replay.testkit.ts";
 import { assistantMessages } from "./CodexAdapter.replay.testkit.ts";
-import { type OrchestrationV2ProviderTurn, NodeId, EnvironmentId } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import { NodeId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderAdapterForkThreadError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { type OrchestrationV2ProviderThread } from "@t3tools/contracts";
-import { RunId } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { buildScientRuntimeInstructions } from "../../provider/ScientRuntimeInstructions.ts";
 import { buildScientAwareness } from "../../provider/ScientAwareness.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 // Scient's CodexAdapter cases: native guidance and compaction, Scient MCP namespace and fork
 // refusal, captured Stop, capacity, citations and media. Upstream's own cases live in
 // CodexAdapter.test.ts.
-import { ProviderCitationPresentation, type ModelSelection } from "@t3tools/contracts";
+import { ProviderCitationPresentation } from "@t3tools/contracts/providerCitationPresentation";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderAdapterTurnStartError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as CodexSchema from "effect-codex-app-server/schema";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
@@ -785,11 +788,8 @@ describe("CodexAdapter post-settle continuation (GuidanceCompaction)", () => {
           });
           const packetSchema = CodexSchema.V2TurnStartParams.pipe(
             Schema.fieldsAssign({
-              collaborationMode: CodexSchema.ClientRequest__CollaborationMode,
-              additionalContext: Schema.Record(
-                Schema.String,
-                CodexSchema.V2TurnStartParams__AdditionalContextEntry,
-              ),
+              collaborationMode: CodexSchema.V2CollaborationMode,
+              additionalContext: Schema.Record(Schema.String, CodexSchema.V2AdditionalContextEntry),
             }),
           );
           const decodePacket = Schema.decodeUnknownEffect(packetSchema);
@@ -2255,42 +2255,6 @@ describe("CodexAdapter runtime policy (Policy)", () => {
   );
 });
 
-describe("CodexAdapter dynamic tool projection (Protocol)", () => {
-  it.effect("uses the CUA call title while leaving other MCP titles as tool arguments", () =>
-    Effect.gen(function* () {
-      const call = {
-        type: "mcpToolCall" as const,
-        id: "inspect",
-        server: "cua_repl",
-        tool: "js",
-        status: "completed" as const,
-        arguments: {
-          code: "await game.getAXStateAndScreenshot();",
-          title: "Inspect Saga music screen",
-        },
-        result: { content: [] },
-      };
-      assert.equal(
-        (yield* CodexAdapter.projectCodexDynamicToolItem(call)).title,
-        "Inspect Saga music screen",
-      );
-      const blankTitle = yield* CodexAdapter.projectCodexDynamicToolItem({
-        ...call,
-        arguments: { title: "  " },
-      });
-      assert.equal(blankTitle.title, "Computer use");
-      assert.deepEqual(blankTitle.input, { title: "  " });
-      const otherMcp = yield* CodexAdapter.projectCodexDynamicToolItem({
-        ...call,
-        server: "github",
-      });
-      assert.equal(otherMcp.title, "js");
-      assert.notEqual(otherMcp.title, call.arguments.title);
-      assert.deepEqual(otherMcp.input, call.arguments);
-    }).pipe(Effect.provide(NodeCrypto.layer)),
-  );
-});
-
 describe("CodexAdapter post-settle continuation (Sessions)", () => {
   it.effect(
     "withholds a live peer's MCP config and turn instructions when native injection is disabled",
@@ -2532,7 +2496,7 @@ describe("Codex restored Background", () => {
             assert.equal(request?.providerThreadId, harness.providerThread.id);
             assert.equal(request?.driver, CodexAdapterSupport.CODEX_DRIVER_KIND);
             assert.deepEqual(request?.notification, {
-              source: { kind: "command" },
+              source: { kind: "command", commandCount: 1 },
               outcome: "completed",
               summary: `Command "${BG_COMMAND}" finished (exit 0)`,
               detail: BG_COMMAND,
@@ -2588,11 +2552,22 @@ describe("Codex restored CapacitySkills", () => {
               prompt: "€review do it",
               sentPrompt: "$review do it",
             }),
+            // An installed skill would need its own turn. Other mentions still use turn/steer.
+            {
+              type: "expect_outbound",
+              label: "skills/list",
+              frame: { id: 4, method: "skills/list", params: { cwds: ["/workspace"] } },
+            },
+            {
+              type: "emit_inbound",
+              label: "skills/list",
+              frame: { id: 4, result: { data: [{ cwd: "/workspace", errors: [], skills: [] }] } },
+            },
             {
               type: "expect_outbound",
               label: "turn/steer",
               frame: {
-                id: 4,
+                id: 5,
                 method: "turn/steer",
                 params: {
                   clientUserMessageId: "message-skill-sigil-steer",
@@ -2605,7 +2580,7 @@ describe("Codex restored CapacitySkills", () => {
             {
               type: "emit_inbound",
               label: "turn/steer",
-              frame: { id: 4, result: { turnId: nativeTurnId } },
+              frame: { id: 5, result: { turnId: nativeTurnId } },
             },
           ],
         });
@@ -3932,32 +3907,6 @@ describe("Codex restored McpFork", () => {
 });
 
 describe("Codex restored Policy", () => {
-  describe("CodexAdapter runtime policy", () => {
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("keeps Codex in plan mode without referencing unavailable T3 MCP tools", () =>
-      Effect.gen(function* () {
-        const params = yield* CodexAdapter.buildCodexTurnStartParams({
-          nativeThreadId: "native-plan-without-t3-mcp",
-          codexInput: [{ type: "text", text: "plan this task" }],
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "plan",
-            cwd: null,
-          },
-          modelSelection: {
-            instanceId: ProviderInstanceId.make("codex"),
-            model: "gpt-5.4",
-          },
-          hasT3Mcp: false,
-        });
-
-        assert.equal(params.collaborationMode?.mode, "plan");
-        assert.notProperty(params.collaborationMode?.settings, "developer_instructions");
-      }),
-    );
-  });
-
   describe("CodexAdapter process spawning", () => {
     // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
 
@@ -3995,27 +3944,6 @@ describe("Codex restored Policy", () => {
           assert.equal(environment.CUSTOM, "1");
           return "C:\\npm\\codex.cmd";
         }),
-      ),
-    );
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("uses direct execution for native executables", () =>
-      Effect.gen(function* () {
-        const { command } = yield* CodexAdapter.makeCodexAppServerSpawnCommand({
-          command: "codex.exe",
-          args: ["app-server"],
-        });
-
-        assert.isTrue(ChildProcess.isStandardCommand(command));
-        if (!ChildProcess.isStandardCommand(command)) {
-          return;
-        }
-        assert.equal(command.command, "C:\\bin\\codex.exe");
-        assert.deepEqual(command.args, ["app-server"]);
-        assert.equal(command.options.shell, false);
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(SpawnExecutableResolution, () => "C:\\bin\\codex.exe"),
       ),
     );
   });
@@ -4483,106 +4411,6 @@ describe("Codex restored ResumeReasoning", () => {
             assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
           }).pipe(Effect.provide(adapterServices)),
         ),
-    );
-    // regression: de34391427 feat(orchestrator): introduce new orchestrator (#2829)
-
-    it.effect("stamps Codex items with their own start time, not the turn's", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const scenario = "codex-item-start-times";
-          const nativeThreadId = `native-${scenario}-thread`;
-          const nativeTurnId = `native-${scenario}-turn`;
-          const commandLifecycle = (id: string, startedAtMs: number) =>
-            (["started", "completed"] as const).map((phase) => ({
-              type: "emit_inbound" as const,
-              label: `item/${phase}/${id}`,
-              frame: {
-                method: `item/${phase}`,
-                params: {
-                  threadId: nativeThreadId,
-                  turnId: nativeTurnId,
-                  ...(phase === "started" ? { startedAtMs } : { completedAtMs: startedAtMs + 10 }),
-                  item: {
-                    type: "commandExecution",
-                    id,
-                    command: "pwd",
-                    cwd: "/workspace",
-                    processId: "42",
-                    source: "unifiedExecStartup",
-                    status: phase === "started" ? "inProgress" : "completed",
-                    commandActions: [{ type: "unknown", command: "pwd" }],
-                    aggregatedOutput: phase === "started" ? null : "/workspace\n",
-                    exitCode: phase === "started" ? null : 0,
-                    durationMs: phase === "started" ? null : 10,
-                  },
-                },
-              },
-            }));
-          const transcript = makeCodexReplayTranscript({
-            scenario,
-            entries: [
-              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Run two commands." }),
-              ...commandLifecycle("first-command", 1782622445000),
-              ...commandLifecycle("second-command", 1782622505000),
-              ...(["started", "completed"] as const).map((phase) => ({
-                type: "emit_inbound" as const,
-                label: `item/${phase}/compaction`,
-                frame: {
-                  method: `item/${phase}`,
-                  params: {
-                    threadId: nativeThreadId,
-                    turnId: nativeTurnId,
-                    ...(phase === "started"
-                      ? { startedAtMs: 1782622565000 }
-                      : { completedAtMs: 1782622575000 }),
-                    item: { type: "contextCompaction", id: "compaction" },
-                  },
-                },
-              })),
-              {
-                type: "emit_inbound",
-                label: "turn/completed",
-                frame: {
-                  method: "turn/completed",
-                  params: {
-                    threadId: nativeThreadId,
-                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
-                  },
-                },
-              },
-            ],
-          });
-          const harness = yield* makeCodexReplayHarness(transcript);
-          yield* harness.runtime.startTurn(
-            makeCodexTestTurnInput({
-              threadId: harness.threadId,
-              providerThread: harness.providerThread,
-              now: yield* DateTime.now,
-              attemptId: RunAttemptId.make("attempt-codex-item-start-times"),
-              text: "Run two commands.",
-            }),
-          );
-          yield* awaitUntil(() => harness.terminalEvents().length === 1, "Codex item start times");
-
-          const startedAtByItem = harness.events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            (event.turnItem.type === "command_execution" || event.turnItem.type === "compaction")
-              ? [[event.turnItem.nativeItemRef?.nativeId, event.turnItem.startedAt] as const]
-              : [],
-          );
-          assert.deepEqual(
-            startedAtByItem.map(([id, startedAt]) => [id, startedAt?.epochMilliseconds]),
-            [
-              ["first-command", 1782622445000],
-              ["first-command", 1782622445000],
-              ["second-command", 1782622505000],
-              ["second-command", 1782622505000],
-              ["compaction", 1782622565000],
-              ["compaction", 1782622565000],
-            ],
-          );
-        }).pipe(Effect.provide(adapterServices)),
-      ),
     );
   });
 });

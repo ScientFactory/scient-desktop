@@ -5,25 +5,22 @@ import {
   AccountId,
   AccountsError,
   AccountsSnapshot,
-  BrowserProfileId,
-  ProjectId,
   SAVED_KEY_CODE_ID,
-  ThreadId,
   defaultAccountControls,
-} from "@t3tools/contracts";
-import {
-  Clock,
-  DateTime,
-  Deferred,
-  Effect,
-  Fiber,
-  Option,
-  Queue,
-  Redacted,
-  Schema,
-  Stream,
-} from "effect";
-import { TestClock } from "effect/testing";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { TOTP } from "otpauth";
 import { universityPeer } from "@t3tools/shared/scientLoginIdentity";
 import { manualUniversityLogin } from "@t3tools/shared/scientUniversityGroups";
@@ -982,18 +979,24 @@ describe("AccountsService code senders", () => {
 
   it.effect("a sender no site accepted a code from for half a year is forgotten", () =>
     Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-06-01T12:00:00.000Z"));
-      const { service } = yield* makeHarness({ storage: memoryStore() });
-      yield* service.noteCodeSender(["example.com"], "+15550100");
-      yield* TestClock.adjust("120 days");
-      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
-      expect((yield* service.codeSenders(["example.com"])).size).toBe(2);
-      yield* TestClock.adjust("61 days");
-      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+      const storage = memoryStore();
+      // Each day is its own server run on the same store. One server kept open across them would
+      // run its every-minute upkeep for each minute of the year.
+      const senders = (day: string, accepted?: string) =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(`${day}T12:00:00.000Z`));
+          const { service } = yield* makeHarness({ storage });
+          if (accepted) yield* service.noteCodeSender(["example.com"], accepted);
+          return [...(yield* service.codeSenders(["example.com"]))].toSorted();
+        }).pipe(Effect.scoped);
+      const [phone, mail] = ["+15550100", "no-reply@example.com"];
+      expect(yield* senders("2026-06-01", phone)).toEqual([phone]);
+      expect(yield* senders("2026-09-29", mail)).toEqual([phone, mail]);
+      // 181 days after the phone's last code, 61 after the mail's.
+      expect(yield* senders("2026-11-29")).toEqual([mail]);
       // A code accepted again keeps its sender.
-      yield* service.noteCodeSender(["example.com"], "no-reply@example.com");
-      yield* TestClock.adjust("179 days");
-      expect([...(yield* service.codeSenders(["example.com"]))]).toEqual(["no-reply@example.com"]);
+      yield* senders("2026-11-29", mail);
+      expect(yield* senders("2027-05-27")).toEqual([mail]);
     }),
   );
 
@@ -4018,6 +4021,149 @@ describe("AccountsService profiles and evidence", () => {
         yield* result(theirs, "limited");
         expect(yield* service.signInBudget(theirs)).toBe("site-failed");
         expect(yield* service.signInBudget(ours)).toBeUndefined();
+      }),
+  );
+
+  it.effect("tells which sites nobody signed back in to, each by its own latest sign-out", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const began = yield* service.signOutSequence;
+      const left = (...sites: string[]) => service.notSignedInSince(began, "default", sites);
+      const signOut = (site: string) => service.rememberSignOut("default", site);
+      // In the person's own tab: a session row, apart from the university's.
+      const signIn = (site: string) =>
+        service.sessionsSeen({
+          profileId: BrowserProfileId.make("default"),
+          sessions: [{ site, how: "signed-in" }],
+        });
+      yield* signOut("example.edu");
+      expect(yield* left("example.edu")).toEqual(["example.edu"]);
+      yield* signIn("ezproxy.example.edu");
+      expect(yield* left("example.edu", "ezproxy.example.edu")).toEqual([]);
+      // Nothing of another profile's, another site's, or before the attempt.
+      expect(yield* service.notSignedInSince(began, "work", ["example.edu"])).toHaveLength(1);
+      expect(yield* left("other.edu")).toEqual(["other.edu"]);
+      const later = yield* service.signOutSequence;
+      expect(yield* service.notSignedInSince(later, "default", ["example.edu"])).toHaveLength(1);
+      // regression: signing out of the whole site after that didn't count for its one host.
+      yield* signOut("example.edu");
+      expect(yield* left("example.edu", "ezproxy.example.edu")).toEqual([
+        "example.edu",
+        "ezproxy.example.edu",
+      ]);
+      // regression: a later sign-out of one site took a sign-in to another along.
+      yield* signIn("openathens.net");
+      yield* signOut("example.edu");
+      expect(yield* left("example.edu", "openathens.net")).toEqual(["example.edu"]);
+      yield* signIn("ezproxy.example.edu");
+      expect(yield* left("example.edu", "openathens.net")).toEqual([]);
+    }),
+  );
+
+  it.effect("a look says nothing over what the person did while it ran", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const { accountId } = yield* service.save({
+        name: "Campus",
+        details: { kind: "website", sites: ["example.edu"], username: "ada" },
+        secrets: { password: { type: "scient", value: "synthetic" } },
+      });
+      const state = service.snapshot.pipe(
+        Effect.map(({ accounts }) => accounts.find((row) => row.accountId === accountId)?.signIn),
+      );
+      const starts = service.signOutSequence;
+      const early = yield* starts;
+      yield* service.recordUse(
+        {
+          target: { type: "account", accountId },
+          action: "sign-in",
+          signInOutcome: "signed-in",
+          outcome: "ok",
+        },
+        undefined,
+        true,
+      );
+      // In the same millisecond: what counts is the order, not the clock.
+      // regression: a look begun before that sign-in turned it into Needs you.
+      yield* service.recordCheck(accountId, { state: "signed-out" }, early);
+      expect((yield* state)?.state).toBe("signed-in");
+      // One begun since says what it saw.
+      yield* TestClock.adjust("1 hour");
+      yield* service.recordCheck(accountId, { state: "signed-out" }, yield* starts);
+      expect((yield* state)?.state).toBe("signed-out");
+      // The person signed out of the site while a look still saw the old session.
+      const during = yield* starts;
+      yield* service.rememberSignOut("default", "example.edu");
+      yield* service.recordCheck(accountId, { state: "signed-in" }, during);
+      expect((yield* state)?.state).toBe("signed-out");
+    }),
+  );
+
+  it.effect(
+    "checks the chosen university profile again at fill and keeps a different session separate",
+    () =>
+      Effect.gen(function* () {
+        const { service } = yield* makeHarness({ storage: memoryStore() });
+        const origin = "https://login.example.edu";
+        const details = {
+          kind: "website" as const,
+          sites: [origin, "example.edu"],
+          username: "reader@example.edu",
+          profileId: "default",
+          institution: {
+            name: "Example",
+            entityId: "https://login.example.edu/idp",
+            domain: "example.edu",
+          },
+        };
+        const { accountId } = yield* service.save({
+          name: "Example",
+          details: { ...details, universityProfiles: ["lab"] },
+          secrets: { password: { type: "scient", value: "synthetic" } },
+        });
+        yield* service.recordUse(
+          {
+            target: { type: "account", accountId },
+            action: "sign-in",
+            signInOutcome: "signed-in",
+            outcome: "ok",
+            savedPasswordUsed: true,
+          },
+          undefined,
+          true,
+        );
+        const fill = (universityProfileId: string, url = origin) =>
+          service.fillValues(
+            accountId,
+            url,
+            {
+              threadId: scope.threadId,
+              tabId: "example",
+              url,
+              universityProfileId,
+            },
+            undefined,
+            true,
+          );
+        const before = (yield* service.snapshot).accounts[0]!.signIn;
+        expect((yield* fill("work")).submit).toBeUndefined();
+        expect((yield* fill("lab", "https://unseen.example.edu")).submit).toBeUndefined();
+        const allowed = yield* fill("lab");
+        expect(allowed.submit).toBe(true);
+        yield* TestClock.adjust("1 minute");
+        yield* personSaw(service, accountId)("signed-in", allowed.attempt);
+        expect((yield* service.snapshot).accounts[0]!.signIn).toEqual(before);
+        const notifications = (yield* service.signInAttempts).browserSignIns!;
+        expect(yield* Queue.size(notifications)).toBe(0);
+        expect(
+          (yield* Effect.flip(service.save({ accountId, name: "Example", details, secrets: {} })))
+            .reason,
+        ).toBe("conflict");
+        yield* service.rememberSignOut("lab", "example.edu");
+        expect((yield* fill("lab")).submit).toBeUndefined();
+        const home = yield* service.fillValues(accountId, origin);
+        yield* personSaw(service, accountId)("signed-in", home.attempt);
+        expect(yield* Queue.size(notifications)).toBe(1);
       }),
   );
 
@@ -7459,6 +7605,181 @@ it.effect(
 );
 
 it.effect(
+  "fills HUJI's own boxes with the saved ID, and proven codes alone, on no other page",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const base = website();
+      const details = {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/e",
+          name: "HUJI",
+        },
+        username: "reader@example.org",
+        hujiOtp: 60 as const,
+      };
+      const input = {
+        ...base,
+        details,
+        secrets: {
+          password: { type: "scient" as const, value: "test-password" },
+          hujiId: { type: "scient" as const, value: "123456789" },
+          hujiPin: { type: "scient" as const, value: "test-pin" },
+          hujiKey: { type: "scient" as const, value: new TOTP({ period: 60 }).toString() },
+        },
+      };
+      const { accountId } = yield* service.save(input);
+      const hujiTab = (id: typeof accountId, origin = "https://idp.cc.huji.ac.il") =>
+        service.fillValues(id, origin, undefined, undefined, false, true);
+      const onHuji = yield* hujiTab(accountId);
+      // Codes HUJI hasn't accepted yet stay out: the ID alone, and never the password.
+      expect([
+        onHuji.username,
+        onHuji.hujiId,
+        onHuji.password,
+        onHuji.otp,
+        onHuji.hujiCode,
+      ]).toEqual(["reader@example.org", "123456789", undefined, undefined, undefined]);
+      // Once HUJI accepted them, the PIN and the authenticator's current code, with its period.
+      const version = (yield* service.snapshot).accounts.find(
+        (row) => row.accountId === accountId,
+      )!.updatedAt;
+      yield* service.save({ ...input, accountId }, version);
+      const proven = yield* hujiTab(accountId);
+      expect(proven.hujiCode).toMatch(/^test-pin\d{6}$/);
+      expect(proven.hujiPeriod).toBe(60);
+      expect(proven.password).toBe(undefined);
+      // An ordinary fill, there or anywhere, gives the password and none of HUJI's own values.
+      for (const origin of ["https://idp.cc.huji.ac.il", "https://moodle.huji.ac.il"]) {
+        const plain = yield* service.fillValues(accountId, origin);
+        expect([plain.password, plain.hujiId, plain.hujiCode]).toEqual([
+          "test-password",
+          undefined,
+          undefined,
+        ]);
+      }
+      // HUJI's values on any other page: refused.
+      expect((yield* Effect.flip(hujiTab(accountId, "https://moodle.huji.ac.il"))).reason).toBe(
+        "denied",
+      );
+      // An older login whose username is the ID gives that.
+      const { accountId: older } = yield* service.save({
+        ...base,
+        details: { ...details, username: "987654321", hujiOtp: undefined },
+      });
+      expect((yield* hujiTab(older)).hujiId).toBe("987654321");
+    }),
+);
+
+it.effect(
+  "keeps the ID HUJI matched to a login's email, in Scient alone, and drops it with that email",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({ storage: memoryStore() });
+      const base = website();
+      const huji = {
+        ...base.details,
+        sites: ["huji.ac.il", "https://idp.cc.huji.ac.il"],
+        institution: {
+          domain: "huji.ac.il",
+          entityId: "https://idp.cc.huji.ac.il/e",
+          name: "HUJI",
+        },
+        username: "reader@mail.huji.ac.il",
+      };
+      // The university connected in Main with its email and password alone.
+      const { accountId } = yield* service.save({
+        ...base,
+        details: huji,
+        secrets: { password: { type: "scient" as const, value: "test-password" } },
+      });
+      const origin = "https://idp.cc.huji.ac.il";
+      const idOf = (id: typeof accountId) =>
+        Effect.map(
+          service.fillValues(id, origin, undefined, undefined, false, true),
+          (values) => values.hujiId,
+        );
+      expect(yield* idOf(accountId)).toBe(undefined);
+      // Not HUJI's page, not an ID, or another person's email: nothing kept.
+      const remember = (id: string, email = "reader@mail.huji.ac.il", at = origin) =>
+        service.rememberHujiId(at, id, email);
+      expect(yield* remember("123456782", undefined, "https://moodle.huji.ac.il")).toBe(false);
+      expect(yield* remember("12345")).toBe(false);
+      expect(yield* remember("123456782", "other@mail.huji.ac.il")).toBe(false);
+      expect(yield* idOf(accountId)).toBe(undefined);
+      // The login's own email, however written: kept, the password with it.
+      expect(yield* remember("123456782", "Reader@mail.huji.ac.il")).toBe(true);
+      expect(yield* idOf(accountId)).toBe("123456782");
+      expect((yield* service.fillValues(accountId, origin)).password).toBe("test-password");
+      // HUJI matched a newer ID to the same email: it replaces the old one; the same changes nothing.
+      expect(yield* remember("987654321")).toBe(true);
+      expect(yield* remember("987654321")).toBe(false);
+      expect(yield* idOf(accountId)).toBe("987654321");
+      // An ID saved by hand is nine digits, kept in Scient alone.
+      const edit = (secrets: Record<string, unknown>, username = "reader@mail.huji.ac.il") =>
+        Effect.flip(
+          service.save({
+            ...base,
+            accountId,
+            details: { ...huji, username },
+            secrets: secrets as never,
+          }),
+        );
+      expect((yield* edit({ hujiId: { type: "scient", value: "12ab" } })).reason).toBe(
+        "invalid-input",
+      );
+      expect(
+        (yield* edit({
+          hujiId: { type: "scient", value: "123456782", saveTo: [{ type: "keychain" }] },
+        })).message,
+      ).toBe("Use your 9-digit HUJI ID.");
+      // Another email is another person: the ID goes with the old one.
+      yield* service.save({
+        ...base,
+        accountId,
+        details: { ...huji, username: "other@mail.huji.ac.il" },
+        secrets: {},
+      });
+      expect(yield* idOf(accountId)).toBe(undefined);
+      expect((yield* service.fillValues(accountId, origin)).password).toBe("test-password");
+      // A login with codes keeps the ID it was set up with.
+      const { accountId: coded } = yield* service.save({
+        ...base,
+        details: { ...huji, username: "coded@mail.huji.ac.il", hujiOtp: 60 as const },
+        secrets: {
+          hujiId: { type: "scient" as const, value: "111111118" },
+          hujiPin: { type: "scient" as const, value: "test-pin" },
+          hujiKey: { type: "scient" as const, value: new TOTP({ period: 60 }).toString() },
+        },
+      });
+      expect(yield* remember("222222226", "coded@mail.huji.ac.il")).toBe(false);
+      expect(yield* idOf(coded)).toBe("111111118");
+      // The same person's copy in another profile, with a password alone, still keeps its own.
+      const { accountId: lab } = yield* service.save({
+        ...base,
+        details: { ...huji, username: "coded@mail.huji.ac.il", profileId: "lab" },
+        secrets: { password: { type: "scient" as const, value: "test-password" } },
+      });
+      expect(yield* remember("222222226", "coded@mail.huji.ac.il")).toBe(true);
+      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual(["111111118", "222222226"]);
+      // Removing the codes setup removes its ID; the next one HUJI matches is kept at once.
+      yield* service.save({
+        ...base,
+        accountId: coded,
+        details: { ...huji, username: "coded@mail.huji.ac.il" },
+        secrets: {},
+        removeHujiOtp: true,
+      });
+      expect(yield* idOf(coded)).toBe(undefined);
+      expect(yield* remember("333333334", "coded@mail.huji.ac.il")).toBe(true);
+      expect([yield* idOf(coded), yield* idOf(lab)]).toEqual(["333333334", "333333334"]);
+    }),
+);
+
+it.effect(
   "HUJI enrollment checks the institution and interval, keeps all three fields private, and can be removed",
   () =>
     Effect.gen(function* () {
@@ -7481,6 +7802,7 @@ it.effect(
         ...base,
         details,
         secrets: {
+          password: { type: "scient" as const, value: "test-password" },
           hujiId: { type: "scient" as const, value: "123456789" },
           hujiPin: { type: "scient" as const, value: "test-pin" },
           hujiKey: { type: "scient" as const, value: key },
@@ -7686,6 +8008,38 @@ it.effect("HUJI readiness and refusal follow the tested setup through reload and
     expect(ready(repaired)).toBe(false);
     yield* result(again, repaired.updatedAt, "signed-in");
     expect(ready(yield* current(again))).toBe(true);
+  }),
+);
+
+it.effect("logs one verification view per login, including after a pause or reopening", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const add = (site: string) =>
+      service.save({
+        name: site,
+        details: { kind: "website", sites: [site], username: "reader" },
+        secrets: { totp: { type: "scient", value: "JBSWY3DPEHPK3PXP" } },
+      });
+    const first = (yield* add("example.com")).accountId;
+    const second = (yield* add("example.org")).accountId;
+    const views = () =>
+      service.snapshot.pipe(
+        Effect.map(({ recentActivity }) =>
+          recentActivity.filter((entry) => entry.detail === "Verification code shown"),
+        ),
+      );
+    yield* service.reveal(first, "verification", undefined, "open");
+    yield* TestClock.adjust("30 seconds");
+    yield* service.reveal(first, "verification", undefined, "open");
+    expect(yield* views()).toHaveLength(1);
+    yield* service.reveal(second, "verification", undefined, "open");
+    yield* service.reveal(first, "verification", undefined, "reopened");
+    expect(yield* views()).toHaveLength(3);
+    yield* TestClock.adjust("2 minutes");
+    yield* service.reveal(first, "verification", undefined, "reopened");
+    yield* service.reveal(first, "verification");
+    yield* service.reveal(first, "verification");
+    expect(yield* views()).toHaveLength(6);
   }),
 );
 

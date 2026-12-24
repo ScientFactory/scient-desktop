@@ -1,4 +1,4 @@
-import type { ProjectFileErrorReason, ProjectFileFailure } from "@t3tools/contracts";
+import type { ProjectFileErrorReason, ProjectFileFailure } from "@t3tools/contracts/project";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

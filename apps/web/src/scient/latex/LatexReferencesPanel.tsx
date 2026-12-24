@@ -1,12 +1,12 @@
 import { moveFocus } from "../writing/menuCommand";
 import { T, useGT, useMessages, Var } from "gt-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useProjectFileQuery } from "~/components/files/projectFilesQueryState";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { documentFailureReason } from "~/scient/markdownEditor/persistence/documentFailureReason";

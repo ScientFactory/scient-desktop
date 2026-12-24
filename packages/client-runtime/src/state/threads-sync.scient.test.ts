@@ -1,11 +1,10 @@
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -118,6 +117,7 @@ const makeWarmThread = Effect.fn("ScientThreadsSync.makeWarmThread")(function* (
           : Option.none(),
       ),
     saveThread: () => Effect.void,
+    saveThreadIfNewer: () => Effect.succeed(false),
     removeThread: (_environmentId, threadId) =>
       Ref.update(removed, (current) => [...current, threadId]),
     loadServerConfig: () => Effect.succeedNone,

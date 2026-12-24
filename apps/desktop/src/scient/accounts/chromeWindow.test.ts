@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic child and isolated temporary profiles.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic child and isolated temporary profiles.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import { expect, it, vi } from "vite-plus/test";
 
 import {

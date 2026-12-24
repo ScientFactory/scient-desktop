@@ -2,7 +2,7 @@ import {
   SCIENT_DOCUMENT_PAGE_READINESS_GLOBAL,
   type ScientDocumentPageInput,
   type ScientDocumentPageReadiness,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 

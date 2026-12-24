@@ -1,14 +1,12 @@
-import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-// SCIENT-FORK:START repository-refresh-per-cwd
-import * as Semaphore from "effect/Semaphore";
-// SCIENT-FORK:END repository-refresh-per-cwd
 
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -136,11 +134,11 @@ export const layerObserver = Layer.effect(
     const projects = yield* ProjectService.ProjectService;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
-    // SCIENT-FORK:START repository-refresh-per-cwd — keyed by folder, so a newer request replaces
-    // only the folders it re-reads and a rewind's other folders still refresh; also offered upstream.
-    const repositoryRefreshes = yield* FiberMap.make<string>();
-    const repositoryRefreshPermits = yield* Semaphore.make(REPOSITORY_REFRESH_CONCURRENCY);
-    // SCIENT-FORK:END repository-refresh-per-cwd
+    const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
+    const repositoryBatches = new WeakMap<
+      Fiber.Fiber<unknown, unknown>,
+      { readonly cwds: ReadonlyArray<string>; readonly finished: Set<string> }
+    >();
     const identityRefreshes = yield* FiberMap.make<ProjectId>();
     // A turn can add the first remote (`git remote add`, `gh repo create --push`), which the
     // enrichment and resolver caches would otherwise keep reporting as missing for a minute.
@@ -167,14 +165,22 @@ export const layerObserver = Layer.effect(
     return {
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
-      // A newer turn's refresh replaces a running one.
+      // A newer turn's refresh replaces a running one, so an older read cannot publish last, and
+      // takes over the repositories it had not finished.
       refreshRepositories: Effect.fn("RunFinalizationService.refreshRepositories")(function* ({
         threadId,
         cwds,
       }) {
-        // SCIENT-FORK:START repository-refresh-per-cwd
-        yield* Effect.forEach(
-          cwds,
+        const running = yield* FiberMap.get(repositoryRefreshes, threadId);
+        const replaced = Option.isSome(running) ? repositoryBatches.get(running.value) : undefined;
+        const unfinished =
+          replaced?.cwds.filter((cwd) => !replaced.finished.has(cwd) && !cwds.includes(cwd)) ?? [];
+        const batch = {
+          cwds: unfinished.length === 0 ? cwds : [...cwds, ...unfinished],
+          finished: new Set<string>(),
+        };
+        const fiber = yield* Effect.forEach(
+          batch.cwds,
           (cwd) =>
             vcsStatus.refreshLocalStatus(cwd).pipe(
               Effect.catch((error) =>
@@ -184,12 +190,11 @@ export const layerObserver = Layer.effect(
                   detail: error.message,
                 }),
               ),
-              repositoryRefreshPermits.withPermits(1),
-              FiberMap.run(repositoryRefreshes, cwd),
+              Effect.andThen(Effect.sync(() => batch.finished.add(cwd))),
             ),
-          { discard: true },
-        );
-        // SCIENT-FORK:END repository-refresh-per-cwd
+          { concurrency: REPOSITORY_REFRESH_CONCURRENCY, discard: true },
+        ).pipe(FiberMap.run(repositoryRefreshes, threadId));
+        repositoryBatches.set(fiber, batch);
       }),
       refresh: Effect.fn("RunFinalizationService.refresh")(
         function* ({ cwd, threadId, runId }) {

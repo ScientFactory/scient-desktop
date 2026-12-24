@@ -4,7 +4,7 @@ import {
   type ComputeExecutionRecord,
   type ComputeOutput,
   type ComputeProjectedOutput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import { normalizeTerminalOutput } from "@t3tools/shared/terminalOutput";
 import { msg, type Msg } from "gt-react";
 

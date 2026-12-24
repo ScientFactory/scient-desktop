@@ -1,5 +1,8 @@
-import { type KeychainCandidate, KeychainCandidate as CandidateSchema } from "@t3tools/contracts";
-import { Schema } from "effect";
+import {
+  type KeychainCandidate,
+  KeychainCandidate as CandidateSchema,
+} from "@t3tools/contracts/scient/accounts";
+import * as Schema from "effect/Schema";
 
 const decodeQuoted = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.String));
 const isCandidate = Schema.is(CandidateSchema);

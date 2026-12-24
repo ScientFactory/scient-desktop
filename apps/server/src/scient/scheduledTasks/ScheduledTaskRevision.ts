@@ -1,15 +1,17 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Task snapshots need a synchronous, deterministic digest inside the database transaction.
+// oxlint-disable effecttsgo/node-builtin-import -- Task snapshots need a synchronous, deterministic digest inside the database transaction.
 import * as NodeCrypto from "node:crypto";
 
 import {
   SCHEDULED_TASK_CHANGED_ELSEWHERE,
-  ScheduledTaskError,
-  type ScheduledTask,
-  type ScheduledTaskId,
   scheduledTaskRevisionAccepts,
   scheduledTaskRevisionOf,
+} from "@t3tools/contracts/scient/scheduledTaskRevision";
+import {
+  ScheduledTaskError,
+  type ScheduledTask,
   scheduledTaskThreadMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
+import type { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 
 const CHANGED_ELSEWHERE_MESSAGE =
   "This task changed after you opened it. Review its current settings and save again.";

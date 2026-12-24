@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { citationContext, citationOccurrences } from "./citationOccurrences.ts";
+import { citationOccurrences } from "./citationOccurrences.ts";
 
 const brief = (kind: "markdown" | "latex", text: string) =>
   citationOccurrences(kind, text).map(({ key, locator, start, end, line, column }) => ({
@@ -75,22 +75,5 @@ describe("citation occurrences", () => {
     expect(
       citationOccurrences("latex", text).map(({ key, locator, line }) => ({ key, locator, line })),
     ).toEqual(expected.map((item) => ({ ...item, line: 1 })));
-  });
-});
-
-describe("citation context", () => {
-  it("narrows a long line to the sentence, then to about 200 characters around the citation", () => {
-    const filler = "word ".repeat(60).trim();
-    const text = `First sentence ${filler}. Soil holds carbon [@a] as shown. Next ${filler}.`;
-    const start = text.indexOf("[@a]");
-    const sentence = citationContext(text, start, start + 4);
-    expect(sentence.text).toBe("Soil holds carbon [@a] as shown.");
-    const long = `${filler} [@a] ${filler}`;
-    const at = long.indexOf("[@a]");
-    const window = citationContext(long, at, at + 4);
-    expect(window.text.length).toBeLessThanOrEqual(202);
-    expect(window.text.slice(window.start, window.end)).toBe("[@a]");
-    expect(window.text.startsWith("…")).toBe(true);
-    expect(window.text.endsWith("…")).toBe(true);
   });
 });

@@ -141,7 +141,7 @@ function searchFailedRecently(packageName: string, nowEpochMs: number): boolean 
 }
 
 /** Requested names `tlmgr` reported as absent from the repository. */
-export function unknownPackagesFromInstall(
+function unknownPackagesFromInstall(
   output: string,
   requested: ReadonlyArray<string>,
 ): ReadonlyArray<string> {
@@ -159,7 +159,7 @@ export function unknownPackagesFromInstall(
  * tlmgr substring queries return longer filenames too. Match the exact shipped filename, not the
  * first package heading, or the download cannot repair the build.
  */
-export function owningPackageFromSearch(output: string, fileStem: string): string | null {
+function owningPackageFromSearch(output: string, fileStem: string): string | null {
   const wanted = `${fileStem.toLowerCase()}.`;
   let current: string | null = null;
   for (const line of output.split(/\r?\n/u)) {

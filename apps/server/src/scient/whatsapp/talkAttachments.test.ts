@@ -1,12 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  MessageId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  ProjectId,
-  type SpeechTranscriptionOptions,
-  ThreadId,
-} from "@t3tools/contracts";
+import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import type { SpeechTranscriptionOptions } from "@t3tools/contracts/speech";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -20,6 +16,7 @@ import * as TranscriptionJobs from "../../transcription/TranscriptionJobs.ts";
 import { MediaTools, type MediaToolPaths } from "../media/MediaTools.ts";
 import {
   makeTalkAttachments,
+  makeWhatsAppTranscriber,
   TalkAttachmentError,
   type TalkAttachmentInput,
   VOICE_NOTE_UNTRANSCRIBED,
@@ -112,6 +109,30 @@ const storedBytes = (attachment: Parameters<typeof resolveAttachmentPath>[0]["at
     assert.isNotNull(path);
     return yield* (yield* FileSystem.FileSystem).readFile(path!);
   });
+
+it.effect("shares two decoder slots across Talk and agent opens", () =>
+  Effect.gen(function* () {
+    let started = 0;
+    const decoder = makeWhatsAppTranscriber.pipe(
+      Effect.provideService(
+        MediaTools,
+        MediaTools.of({
+          installable: false,
+          current: Effect.succeedSome(hostTools),
+          ensure: Effect.sync(() => {
+            started++;
+          }).pipe(Effect.andThen(Effect.never)),
+        }),
+      ),
+    );
+    const talk = yield* decoder;
+    const agent = yield* decoder;
+    for (const transcribe of [talk, agent, agent]) {
+      yield* Effect.forkChild(transcribe([], "held.ogg", false), { startImmediately: true });
+    }
+    assert.strictEqual(started, 2);
+  }).pipe(Effect.provide(recordingSpeech)),
+);
 
 it.effect("stores a photo as an image reserved for its message, idempotently", () =>
   Effect.gen(function* () {
@@ -238,4 +259,29 @@ it.effect("still delivers a voice note when local transcription is unavailable",
       layer(() => Effect.fail(new SpeechService.SpeechModelNotFoundError({ modelId: "local" }))),
     ),
   ),
+);
+
+it.effect("keeps a video as a file with a transcript of its audio, and a GIF without one", () =>
+  Effect.gen(function* () {
+    calls.length = 0;
+    const ingest = yield* makeTalkAttachments;
+    // FFmpeg reads the container from the bytes, so a WAV stands in for a clip's soundtrack.
+    const clip = yield* ingest({ ...base, bytes: wav(), mimeType: "video/mp4", media: "video" });
+    assert.strictEqual(clip.text, "[Video: transcript of its audio]\nhello from whatsapp");
+    assert.deepInclude(clip.attachments[0], {
+      type: "file",
+      name: "video.mp4",
+      mimeType: "video/mp4",
+    });
+    const gif = yield* ingest({
+      ...base,
+      messageId: MessageId.make("message-gif"),
+      bytes: wav(),
+      mimeType: "video/mp4",
+      media: "gif",
+    });
+    assert.strictEqual(gif.text, "");
+    assert.strictEqual(gif.attachments[0]?.type, "file");
+    assert.strictEqual(calls.length, 1);
+  }).pipe(Effect.provide(recordingSpeech)),
 );

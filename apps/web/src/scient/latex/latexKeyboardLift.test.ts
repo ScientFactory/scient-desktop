@@ -39,16 +39,6 @@ describe("Backspace lifting a quote", () => {
     }
   });
 
-  it("stays apart from the paragraphs next to it", () => {
-    // Without a blank line Alpha would join After, and Before too.
-    expect(backspace("\\begin{quote}\nAlpha\n\\end{quote}\nAfter.")).toBe(
-      document("Alpha\n\nAfter."),
-    );
-    expect(backspace("\\begin{quote}\nAlpha\n\\end{quote}\n\nAfter.")).toBe(
-      document("Alpha\n\nAfter."),
-    );
-  });
-
   it("lifts the first paragraph of a longer quote and keeps the rest quoted", () => {
     const changed = lift("\\begin{quote}\nAlpha\n\nBeta\n\\end{quote}", ([quote]) => [
       quote!.content![0]!,

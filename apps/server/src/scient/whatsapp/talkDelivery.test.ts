@@ -1,10 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  TextGenerationError,
-  type ModelSelection,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -12,14 +10,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
-import {
-  deliveryParts,
-  formatReply,
-  makeFollowUp,
-  makeOutbox,
-  quickSelection,
-  signature,
-} from "./talkDelivery.ts";
+import { deliveryParts, formatReply, makeFollowUp, makeOutbox, signature } from "./talkDelivery.ts";
 
 it("splits long replies without splitting surrogate pairs or repeating the title", () => {
   const body = "a".repeat(3999) + "🌊" + "b".repeat(3000);
@@ -30,6 +21,20 @@ it("splits long replies without splitting surrogate pairs or repeating the title
   );
   expect(parts.map((p) => p.slice(signature.length)).join("")).toBe(body);
   expect(deliveryParts("Example [[file:outbox/a.pdf]]").files).toEqual([]);
+});
+it("reads file and document markers on their own lines", () => {
+  expect(
+    deliveryParts(
+      "Here.\n[[file:outbox/a.png]]\n[[document:outbox/b.png]]\n[[photo:outbox/c.png]]",
+    ),
+  ).toEqual({
+    ask: false,
+    body: "Here.\n\n\n[[photo:outbox/c.png]]",
+    files: [
+      { path: "outbox/a.png", document: false },
+      { path: "outbox/b.png", document: true },
+    ],
+  });
 });
 it.effect("only sends fresh regular outbox exports in the current workspace", () =>
   Effect.gen(function* () {
@@ -45,6 +50,14 @@ it.effect("only sends fresh regular outbox exports in the current workspace", ()
       sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
     });
     expect(yield* outbox(root, "outbox/report.pdf", 4102444800000)).toBeUndefined();
+    for (const name of ["paper.tex", "analysis.ipynb", "figure.svg", "clip.mov", "data.tar.gz"]) {
+      yield* fs.writeFileString(path.join(root, "outbox", name), "test");
+      expect(yield* outbox(root, `outbox/${name}`, 0)).toMatchObject({
+        path: yield* fs.realPath(path.join(root, "outbox", name)),
+      });
+    }
+    yield* fs.writeFileString(path.join(root, "outbox", ".env"), "test");
+    expect(yield* outbox(root, "outbox/.env", 0)).toBeUndefined();
     yield* fs.writeFileString(path.join(root, "secret.txt"), "test");
     expect(yield* outbox(root, "outbox/../secret.txt", 0)).toBeUndefined();
     yield* fs.link(path.join(root, "secret.txt"), path.join(root, "outbox", "alias.txt"));
@@ -60,12 +73,6 @@ const selection = {
     { id: "fastMode", value: true },
   ],
 } as unknown as ModelSelection;
-
-it("asks the follow-up question at the provider's default effort and keeps other options", () => {
-  expect(quickSelection(selection).options).toEqual([{ id: "fastMode", value: true }]);
-  const plain = { instanceId: "codex", model: "gpt" } as unknown as ModelSelection;
-  expect(quickSelection(plain)).toBe(plain);
-});
 
 const followUpWith = (answers: ReadonlyArray<"slow" | "fail" | string>) => {
   const asked: Array<{

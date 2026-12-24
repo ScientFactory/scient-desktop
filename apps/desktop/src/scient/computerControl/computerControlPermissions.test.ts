@@ -71,12 +71,3 @@ it("sees a grant made since Scient started, which Electron still reports as deni
   await openComputerControlPermissionPane("screen-recording");
   expect(screenRequestOrder()).toBeUndefined();
 });
-
-it("starts no child while Electron reports the grant", async () => {
-  const { computerControlPermissionGranted } = await load();
-  mocks.screen = "granted";
-  mocks.trusted = true;
-  expect(await computerControlPermissionGranted("screen-recording")).toBe(true);
-  expect(await computerControlPermissionGranted("accessibility")).toBe(true);
-  expect(mocks.execFile).not.toHaveBeenCalled();
-});

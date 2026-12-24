@@ -8,12 +8,18 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
   ScientTooltip: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
+vi.mock("./editorBackgroundTask", async (importOriginal) => {
+  const { pausableTasks } = await import("./latexTypingPause.testkit");
+  return pausableTasks(await importOriginal<typeof import("./editorBackgroundTask")>());
+});
 import {
   article as articleDocument,
   mountVisual,
+  SOON,
   type MountedVisual,
 } from "./latexVisualBrowser.testkit";
 import { LATEX_WRAPPER_MARK_NAMES } from "./latexBeamer";
+import { typingPaused } from "./latexTypingPause.testkit";
 import { projectLatexVisualDocument } from "./latexVisualDocument";
 import "~/index.css";
 import "./scient-latex.css";
@@ -164,7 +170,7 @@ async function refusesEdit(input: string, refused: (editor: Editor) => Promise<v
   await expect.poll(() => visual.container.textContent ?? "").toMatch(REFUSED);
   expect(visual.source).toBe(input);
   // Refusal leaves no draft, even if the edit first appeared as deferred typing.
-  await expect.poll(() => showsSource(visual)).toBe(true);
+  await expect.poll(() => showsSource(visual), SOON).toBe(true);
   expect(visual.finishEditing?.()).toBe(true);
 }
 
@@ -179,7 +185,7 @@ const refusesOverlayEdit = (refused: (editor: Editor) => Promise<void>) =>
 
 /** Tiptap focuses on the next frame; a key sent before then goes to the page. */
 async function press(editor: Editor, keys: string) {
-  await expect.poll(() => editor.view.hasFocus()).toBe(true);
+  await expect.poll(() => editor.view.hasFocus(), SOON).toBe(true);
   await userEvent.keyboard(keys);
 }
 
@@ -418,8 +424,9 @@ async function pressKeys(visual: MountedVisual, steps: readonly string[], speed:
     await userEvent.keyboard(burst);
     burst = "";
     // Its save is written once the source holds it.
-    if (!editor.state.doc.eq(before))
-      await expect.poll(() => visual.source, { timeout: 5000 }).not.toBe(saved);
+    if (editor.state.doc.eq(before)) return;
+    typingPaused();
+    await expect.poll(() => visual.source, SOON).not.toBe(saved);
   };
   for (const step of steps) {
     if (step.startsWith("paste:")) {
@@ -446,7 +453,10 @@ function firstTwo(editor: Editor, text: string) {
 }
 
 async function expectSource(visual: MountedVisual, saved: string, message?: string) {
-  await expect.poll(() => visual.source, message === undefined ? {} : { message }).toBe(saved);
+  typingPaused();
+  await expect
+    .poll(() => visual.source, message === undefined ? SOON : { ...SOON, message })
+    .toBe(saved);
 }
 
 /** Each action starts with a fresh editor and checks the complete saved document. */
@@ -617,20 +627,6 @@ it.each(["burst", "saves"] as const)(
   },
 );
 
-// Re-check R26 as written.
-it("types over a selection across a wrapper's right edge where Backspace leaves the key", async () => {
-  for (const wrapper of ["\\colorbox{red}", "\\only<2>"]) {
-    const input = overlayDeck(`Before ${wrapper}{High} after`);
-    await checkEdit(
-      input,
-      (editor) => firstTwo(editor, "h a"),
-      ["W"],
-      overlayDeck(`Before ${wrapper}{Hig}Wafter`),
-      wrapper,
-    );
-  }
-});
-
 // The word deletion key of the platform the test runs on: Option on macOS, Control elsewhere.
 const WORD_KEY = /Mac/u.test(navigator.platform) ? "Alt" : "Control";
 
@@ -771,7 +767,7 @@ async function checkEntries(emptied: boolean) {
     }
 }
 
-// Re-check R32 and R36 as written: text entered over a selection across a wrapper's right edge
+// Re-check R26, R32 and R36 as written: text entered over a selection across a wrapper's right edge
 // lands where Backspace then the same text puts it, in a frame as in an article.
 it("enters text over a selection across a wrapper's edge where Backspace leaves it", () =>
   checkEntries(false));
@@ -954,7 +950,7 @@ async function openField(editor: Editor, field: (typeof FIELDS)[number]) {
     .poll(() => {
       const active = document.activeElement?.closest(".ProseMirror");
       return !!active && active !== editor.view.dom;
-    })
+    }, SOON)
     .toBe(true);
   return (document.activeElement!.closest(".ProseMirror") as HTMLElement & { editor: Editor })
     .editor;
@@ -1150,7 +1146,7 @@ it("composes over the second of two equal overlay commands as typing does", asyn
           input.replace("{two} now.", `{tw}${entry.text}now.`),
           command + name,
         );
-        await expect.poll(() => showsSource(visual)).toBe(true);
+        await expect.poll(() => showsSource(visual), SOON).toBe(true);
         expect(visual.finishEditing?.()).toBe(true);
       }
 });
@@ -1173,7 +1169,7 @@ it("replaces a selection across nested emphasis inside the commands it crosses",
           input.replace("{High} two}", "{HigW}wo}"),
           steps.join("") + JSON.stringify(eol),
         );
-        await expect.poll(() => showsSource(visual)).toBe(true);
+        await expect.poll(() => showsSource(visual), SOON).toBe(true);
         expect(visual.finishEditing?.()).toBe(true);
       }
 });
@@ -1314,6 +1310,7 @@ async function select(editor: Editor, range: number | { from: number; to: number
         editor.view.hasFocus() &&
         editor.state.selection.from === from &&
         editor.state.selection.to === to,
+      SOON,
     )
     .toBe(true);
 }

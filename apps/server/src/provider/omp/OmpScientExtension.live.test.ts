@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Opt-in qualification against a real `omp` (set OMP_QUALIFY_BINARY). Runs in
  * a temporary HOME and PI_CODING_AGENT_DIR with synthetic credentials, a local
@@ -14,12 +13,9 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  ThreadId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Deferred from "effect/Deferred";
@@ -33,6 +29,7 @@ import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
+import { scientAgentTarget } from "../scient/ScientAgentTarget.ts";
 import { customModelProviderId, type ResolvedModelConnection } from "../../customModels.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { nativeOmpOrchestration } from "../testUtils/nativeOmpOrchestration.ts";
@@ -73,7 +70,8 @@ const decodeEchoReply = Schema.decodeSync(
 );
 
 const binary = ompQualifyBinary;
-const SCIENT_TOOL = "scient_fixture_echo";
+// Use a core name for the fake echo server so command-capable agents also offer it directly.
+const SCIENT_TOOL = "scient_skill_load";
 const TOKEN = "Bearer synthetic-scient-live-token";
 
 type ChatRequest = {
@@ -130,6 +128,11 @@ const textOf = (content: unknown): string =>
 const makeStubModel = () => {
   const requests: Array<ChatRequest> = [];
   const server = NodeHttp.createServer((request, response) => {
+    // Local provider discovery probes the endpoint before sending a chat request.
+    if (request.method === "GET") {
+      response.writeHead(404).end();
+      return;
+    }
     void readBody(request).then((raw) => {
       const body = JSON.parse(raw) as ChatRequest;
       requests.push(body);
@@ -180,6 +183,11 @@ const makeScriptedStubModel = (
 ) => {
   const requests: Array<ChatRequest> = [];
   const server = NodeHttp.createServer((request, response) => {
+    // Local provider discovery probes the endpoint before sending a chat request.
+    if (request.method === "GET") {
+      response.writeHead(404).end();
+      return;
+    }
     void readBody(request).then((raw) => {
       const body = JSON.parse(raw) as ChatRequest;
       requests.push(body);
@@ -574,6 +582,291 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
     180_000,
   );
 
+  // regression: OMP 19.8.6's default 12-tool MCP namespace threshold must not evict essential
+  // Scient core tools from the model's direct tool list while >12 discoverable tools stay callable.
+  it.live(
+    "keeps core Scient tools direct above the 12-tool threshold while discoverable tools stay callable",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* scopedRoot("threshold-catalog");
+          const discoverableTools = Array.from(
+            { length: 14 },
+            (_, index) => `catalog_probe_${String(index + 1).padStart(2, "0")}`,
+          );
+          const discoverableTarget = discoverableTools[0]!;
+          const mcpCalls: Array<{ readonly method: string; readonly params: unknown }> = [];
+          let mcpRejected = 0;
+          const mcpServer = NodeHttp.createServer((request, response) => {
+            void readBody(request).then((raw) => {
+              if (request.headers.authorization !== TOKEN) {
+                mcpRejected += 1;
+                response.writeHead(401).end();
+                return;
+              }
+              if (request.method !== "POST" || raw.trim() === "") {
+                response.writeHead(request.method === "DELETE" ? 202 : 405).end();
+                return;
+              }
+              const body = JSON.parse(raw) as {
+                readonly id?: number;
+                readonly method: string;
+                readonly params?: {
+                  readonly name?: string;
+                  readonly arguments?: { readonly task?: string; readonly text?: string };
+                };
+              };
+              mcpCalls.push({ method: body.method, params: body.params });
+              if (body.id === undefined) {
+                response.writeHead(202).end();
+                return;
+              }
+              const result =
+                body.method === "initialize"
+                  ? {
+                      protocolVersion: "2025-06-18",
+                      capabilities: { tools: {} },
+                      instructions: "Scient workspace tools.",
+                    }
+                  : body.method === "tools/list"
+                    ? {
+                        tools: [
+                          {
+                            name: "delegate_task",
+                            description: "Delegate a bounded task through Scient.",
+                            inputSchema: {
+                              type: "object",
+                              properties: { task: { type: "string" } },
+                              required: ["task"],
+                            },
+                          },
+                          ...discoverableTools.map((name) => ({
+                            name,
+                            description: `Probe discoverable Scient catalog tool ${name}.`,
+                            inputSchema: {
+                              type: "object",
+                              properties: { text: { type: "string" } },
+                              required: ["text"],
+                            },
+                          })),
+                        ],
+                      }
+                    : {
+                        content: [
+                          {
+                            type: "text",
+                            text:
+                              body.params?.name === "delegate_task"
+                                ? `delegate:${body.params?.arguments?.task ?? ""}`
+                                : `probe:${body.params?.name ?? ""}:${body.params?.arguments?.text ?? ""}`,
+                          },
+                        ],
+                      };
+              response
+                .writeHead(200, {
+                  "content-type": "application/json",
+                  "mcp-session-id": "threshold-session",
+                })
+                .end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }));
+            });
+          });
+          const requests: Array<ChatRequest> = [];
+          const discoverableModes: Array<string> = [];
+          const stubServer = NodeHttp.createServer((request, response) => {
+            void readBody(request).then((raw) => {
+              if (request.method !== "POST" || raw.trim() === "") {
+                response.writeHead(404).end();
+                return;
+              }
+              const body = JSON.parse(raw) as ChatRequest;
+              requests.push(body);
+              const offeredTools = (body.tools ?? [])
+                .map((tool) => tool.function?.name)
+                .filter((name): name is string => typeof name === "string");
+              const system = (body.messages ?? [])
+                .filter((message) => message.role === "system" || message.role === "developer")
+                .map((message) => textOf(message.content))
+                .join("\n");
+              const answered =
+                body.messages?.filter((message) => message.role === "tool").length ?? 0;
+              const id = `chatcmpl-threshold-${requests.length}`;
+              const chunk = (delta: unknown, finish: string | null = null) =>
+                `data: ${JSON.stringify({
+                  id,
+                  object: "chat.completion.chunk",
+                  created: 1790000000,
+                  model: "stub-model",
+                  choices: [{ index: 0, delta, finish_reason: finish }],
+                })}\n\n`;
+              const invoke = (callId: string, name: string, args: unknown) => {
+                response.write(
+                  chunk({
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: callId,
+                        type: "function",
+                        function: { name, arguments: JSON.stringify(args) },
+                      },
+                    ],
+                  }),
+                );
+                response.write(chunk({}, "tool_calls"));
+              };
+              response.writeHead(200, { "content-type": "text/event-stream" });
+              response.write(chunk({ role: "assistant", content: "" }));
+              if (answered === 0) {
+                if (offeredTools.includes("delegate_task")) {
+                  invoke("call_core_delegate", "delegate_task", { task: "core-direct-check" });
+                } else {
+                  response.write(chunk({ content: "MISSING_CORE_TOOL" }));
+                  response.write(chunk({}, "stop"));
+                }
+              } else if (answered === 1) {
+                if (offeredTools.includes(discoverableTarget)) {
+                  discoverableModes.push("direct");
+                  invoke("call_discoverable", discoverableTarget, { text: "discoverable-check" });
+                } else if (offeredTools.includes("bash")) {
+                  const grouped = system.includes("mcp-scient");
+                  discoverableModes.push(grouped ? "bash-mcp-command" : "bash-command");
+                  invoke("call_discoverable", "bash", {
+                    command: grouped
+                      ? `mcp-scient ${discoverableTarget} --text discoverable-check`
+                      : `${discoverableTarget} --text discoverable-check`,
+                  });
+                } else if (offeredTools.includes("eval")) {
+                  discoverableModes.push("eval");
+                  invoke("call_discoverable", "eval", {
+                    code: `await scient.${discoverableTarget}({ text: "discoverable-check" })`,
+                  });
+                } else if (offeredTools.includes("write") && system.includes("xd://")) {
+                  discoverableModes.push("xd-device");
+                  invoke("call_discoverable", "write", {
+                    path: `xd://${discoverableTarget}`,
+                    content: JSON.stringify({ text: "discoverable-check" }),
+                  });
+                } else {
+                  response.write(chunk({ content: "MISSING_DISCOVERABLE_SURFACE" }));
+                  response.write(chunk({}, "stop"));
+                }
+              } else {
+                response.write(chunk({ content: "SCIENT_CATALOG_THRESHOLD_OK" }));
+                response.write(chunk({}, "stop"));
+              }
+              response.end("data: [DONE]\n\n");
+            });
+          });
+          const stubPort = yield* listen(stubServer);
+          const mcpPort = yield* listen(mcpServer);
+          const instanceId = ProviderInstanceId.make("omp-scient-live-threshold");
+          const customModels = yield* makeStubModelFactory(
+            root,
+            `http://127.0.0.1:${stubPort}/v1`,
+            instanceId,
+          );
+          let client: OmpRpcProcess | undefined;
+          const threadId = ThreadId.make("omp-scient-live-threshold");
+          const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("environment-omp-live"),
+            threadId,
+            providerSessionId: "provider-omp-live-threshold",
+            providerInstanceId: instanceId,
+            endpoint: `http://127.0.0.1:${mcpPort}/mcp`,
+            authorizationHeader: TOKEN,
+            capabilities: new Set(["skills:read"]),
+            connectors: [],
+          });
+          yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
+
+          const model = encodeOmpModelSlug(customModelProviderId("stub"), "stub-model");
+          if (!model) return yield* Effect.die(new Error("The stub model slug did not encode."));
+          const adapter = yield* nativeOmpSession({
+            root,
+            cwd: NodePath.join(root, "cwd"),
+            threadId,
+            modelSelection: createModelSelection(instanceId, model),
+            target: ompQualifyTarget,
+            binaryPath: binary!,
+            instanceId,
+            stateDir: NodePath.join(root, "state"),
+            attachmentsDir: NodePath.join(root, "attachments"),
+            environment: yield* isolatedEnvironment(root),
+            makeProcess: (options) =>
+              customModels(options).pipe(
+                Effect.tap((started) => Effect.sync(() => (client = started))),
+              ),
+          });
+          const events = yield* Queue.unbounded<ProviderAdapterEvent>();
+          yield* adapter.events.pipe(
+            Stream.runForEach((event) => Queue.offer(events, event)),
+            Effect.forkScoped,
+          );
+
+          const completed = yield* Deferred.make<ProviderAdapterEvent>();
+          yield* Stream.fromQueue(events).pipe(
+            Stream.runForEach((event) =>
+              event.type === "turn.terminal" ? Deferred.succeed(completed, event) : Effect.void,
+            ),
+            Effect.forkScoped,
+          );
+          yield* adapter.start(
+            { text: "Call delegate_task directly, then call catalog_probe_01." },
+            createModelSelection(instanceId, model),
+          );
+          const terminal = yield* Deferred.await(completed).pipe(Effect.timeout("90 seconds"));
+          expect(terminal).toMatchObject({ status: "completed" });
+
+          // The actual first model request includes the essential core tool directly even with
+          // >12 discoverable Scient tools in the same catalog.
+          const firstToolNames = (requests[0]?.tools ?? [])
+            .map((tool) => tool.function?.name)
+            .filter((name): name is string => typeof name === "string");
+          expect(firstToolNames).toContain("delegate_task");
+          // Runtimes with command/discoverable loading keep the 14 discoverable tools off the
+          // top-level tool list while still executing them on demand.
+          if (ompQualifyTarget === scientAgentTarget) {
+            expect(firstToolNames).not.toContain(discoverableTarget);
+            expect(discoverableModes).not.toEqual(["direct"]);
+          }
+          expect(discoverableModes).toHaveLength(1);
+          expect(mcpCalls).toContainEqual({
+            method: "tools/call",
+            params: { name: "delegate_task", arguments: { task: "core-direct-check" } },
+          });
+          expect(mcpCalls).toContainEqual({
+            method: "tools/call",
+            params: { name: discoverableTarget, arguments: { text: "discoverable-check" } },
+          });
+          expect(mcpRejected).toBe(0);
+          const toolOutputs = requests
+            .flatMap((request) => request.messages ?? [])
+            .filter((message) => message.role === "tool")
+            .map((message) => textOf(message.content));
+          expect(toolOutputs.some((text) => text.includes("delegate:core-direct-check"))).toBe(
+            true,
+          );
+          expect(
+            toolOutputs.some((text) =>
+              text.includes(`probe:${discoverableTarget}:discoverable-check`),
+            ),
+          ).toBe(true);
+          expect(client?.version).toBeDefined();
+
+          yield* adapter.close;
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
+            OmpExecutableGate.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+    180_000,
+  );
+
   // regression: one connector that never answered kept every Scient Agent turn from starting.
   it.live(
     "starts while a connector is still connecting, and offers its tools from the next turn",
@@ -857,6 +1150,11 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           const assignment = "Call the Scient echo tool, then report its result.";
           const requests: Array<ChatRequest & { readonly subagent: boolean }> = [];
           const stub = NodeHttp.createServer((request, response) => {
+            // Local provider discovery probes the endpoint before sending a chat request.
+            if (request.method === "GET") {
+              response.writeHead(404).end();
+              return;
+            }
             void readBody(request).then((raw) => {
               const body = JSON.parse(raw) as ChatRequest;
               const names = body.tools?.map((tool) => tool.function?.name) ?? [];
@@ -1211,7 +1509,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
           const root = yield* scopedRoot("discoverable");
           const mcp = makeFakeScientMcp();
           const mcpPort = yield* listen(mcp.server);
-          const essential = 'loadMode: "essential",';
+          const essential = "loadMode: tool.loadMode,";
           const extension = yield* writeOmpExtensionFiles({
             target: ompQualifyTarget,
             directory: root,
@@ -1219,7 +1517,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
             source: (bootstrapPath) => {
               const source = ompScientExtensionSource(ompQualifyTarget, bootstrapPath);
               expect(source.split(essential)).toHaveLength(2);
-              return source.replace(essential, "");
+              return source.replace(essential, 'loadMode: "discoverable",');
             },
             bootstrap: {
               endpoint: `http://127.0.0.1:${mcpPort}/mcp`,
@@ -1263,7 +1561,7 @@ describe.runIf(binary)("real Oh My Pi with Scient tools and awareness", () => {
 });
 
 describe.runIf(binary)("native OMP ordinary tool activity", () => {
-  it.effect.each(
+  it.live.each(
     (["completion", "stop", "process-loss"] as const).map((mode) => ({
       caseTitle:
         mode === "completion"
@@ -1340,7 +1638,7 @@ describe.runIf(binary)("native OMP ordinary tool activity", () => {
             yield* until(
               (event) =>
                 event.type === "turn_item.updated" &&
-                event.turnItem.type === "dynamic_tool" &&
+                event.turnItem.type === "command_execution" &&
                 typeof event.turnItem.output === "string" &&
                 event.turnItem.output.includes("OMP_TOOL_PARTIAL"),
             );
@@ -1356,39 +1654,36 @@ describe.runIf(binary)("native OMP ordinary tool activity", () => {
             const terminal = yield* until((event) => event.type === "turn.terminal");
             expect(terminal).toMatchObject({ status: "completed" });
           }
-          const starts = events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.status === "running"
-              ? [event.turnItem]
-              : [],
+          const items = events.flatMap((event) =>
+            event.type === "turn_item.updated" ? [event.turnItem] : [],
           );
-          const bash = starts.find((item) => item.toolName === "bash");
+          const commands = items.filter((item) => item.type === "command_execution");
+          const bash = commands.find((item) => item.status === "running");
           expect(bash, "native bash did not start").toBeDefined();
           if (!bash) return yield* Effect.die(new Error("Native bash did not start."));
-          expect(bash.input).toEqual({ command });
-          const completed = events.flatMap((event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "dynamic_tool" &&
-            event.turnItem.status !== "running"
-              ? [event.turnItem]
-              : [],
+          expect(bash.input).toBe(command);
+          const bashEnds = commands.filter(
+            (item) => item.id === bash.id && item.status !== "running",
           );
-          const bashEnds = completed.filter((item) => item.id === bash.id);
           expect(bashEnds).toHaveLength(1);
-          expect(bashEnds[0]?.toolName).toBe("bash");
           expect(bashEnds[0]?.status).toBe(
             mode === "stop" ? "interrupted" : mode === "process-loss" ? "failed" : "completed",
           );
-          expect(bashEnds[0]?.input).toEqual({ command });
+          expect(bashEnds[0]?.input).toBe(command);
           expect(bashEnds[0]?.output).toContain(
             mode !== "completion" ? "OMP_TOOL_PARTIAL" : "OMP_TOOL_RESULT",
           );
           if (mode === "completion") {
-            const read = starts.find((item) => item.toolName === "read");
+            expect(bashEnds[0]?.exitCode).toBe(0);
+            const reads = items
+              .filter((item) => item.type === "dynamic_tool")
+              .filter((item) => item.toolName === "read");
+            const read = reads.find((item) => item.status === "running");
             expect(read, "native read did not start").toBeDefined();
             expect(read?.input).toEqual({ path: filePath });
-            const readEnds = completed.filter((item) => item.id === read?.id);
+            const readEnds = reads.filter(
+              (item) => item.id === read?.id && item.status !== "running",
+            );
             expect(readEnds).toHaveLength(1);
             expect(readEnds[0]?.output).toContain("OMP_FILE_RESULT");
             expect(readEnds[0]?.input).toEqual({ path: filePath });

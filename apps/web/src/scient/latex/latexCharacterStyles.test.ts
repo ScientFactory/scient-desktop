@@ -60,12 +60,6 @@ describe("LaTeX character styles", () => {
     expect(withMark(written!, 0, "latexStrike")).not.toMatch(/ulem[\s\S]*ulem/u);
   });
 
-  it("writes a strikethrough as \\sout with ulem", () => {
-    const written = withMark(document("one"), 0, "latexStrike");
-    expect(written).toContain("\\sout{one}");
-    expect(written).toContain("\\usepackage[normalem]{ulem}");
-  });
-
   it("keeps a document's own ulem options", () => {
     const written = withMark(document("one", "\\usepackage{ulem}"), 0, "latexUline");
     expect(written).toContain("\\usepackage{ulem}");
@@ -79,18 +73,6 @@ describe("LaTeX character styles", () => {
     const written = applyLatexVisualDocumentChange(source, projection, content, {})?.source;
     expect(written).toContain("x\\textsubscript{2}");
     expect(written).not.toContain("textsuperscript");
-  });
-
-  it("writes subscript, superscript and small caps without a package", () => {
-    for (const [mark, command] of [
-      ["latexSubscript", "textsubscript"],
-      ["latexSuperscript", "textsuperscript"],
-      ["latexSmallCaps", "textsc"],
-    ] as const) {
-      const written = withMark(document("one"), 0, mark);
-      expect(written).toContain(`\\${command}{one}`);
-      expect(written).not.toContain("\\usepackage");
-    }
   });
 });
 

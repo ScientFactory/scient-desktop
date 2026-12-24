@@ -1,5 +1,6 @@
 import { makeMuseDriver, type MuseDriverEnv } from "@t3tools/provider-muse/server/driver";
-import { ProviderDriverKind, ProviderSetupError } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { ProviderHost } from "@t3tools/provider-core/server/ProviderHost";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The server computes a non-authorizing scope freshness digest.
+// oxlint-disable effecttsgo/node-builtin-import -- The server computes a non-authorizing scope freshness digest.
 import * as NodeCrypto from "node:crypto";
 
 import type { SkillRelease } from "@scientfactory/scient-skills";

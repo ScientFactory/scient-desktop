@@ -1,7 +1,11 @@
 /** Bibliographic inputs named by a saved Markdown file's YAML front matter. */
 import { renderManagedBibliography } from "@scientfactory/scient-citations/bibliography";
 import { listScientSourceRecords } from "@scientfactory/scient-sources/store";
-import { CslItem, type DocumentCitation, type DocumentWarning } from "@t3tools/contracts";
+import {
+  CslItem,
+  type DocumentCitation,
+  type DocumentWarning,
+} from "@t3tools/contracts/scientConversationExport";
 import * as Schema from "effect/Schema";
 import { parse as parseYaml } from "yaml";
 

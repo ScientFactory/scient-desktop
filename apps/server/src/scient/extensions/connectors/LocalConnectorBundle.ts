@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Unpacks bundle archives into Scient's state folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Unpacks bundle archives into Scient's state folder.
 /**
  * MCP Bundles (`.mcpb`, formerly `.dxt`): a zip with `manifest.json` and the server. A folder is
  * used where it is, so a connector someone is building runs their latest files; a file is
@@ -14,7 +14,7 @@ import {
   type LocalBundleField,
   type LocalBundleInspection,
   type LocalBundleSettingsInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";

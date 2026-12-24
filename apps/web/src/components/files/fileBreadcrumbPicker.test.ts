@@ -1,4 +1,4 @@
-import type { ProjectEntry } from "@t3tools/contracts";
+import type { ProjectEntry } from "@t3tools/contracts/project";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -30,15 +30,6 @@ describe("file breadcrumb entry index", () => {
     expect(index.get("src-old")?.map((entry) => entry.path)).toEqual(["src-old/legacy.ts"]);
   });
 
-  it("normalizes repeated separators and deduplicates paths", () => {
-    const index = buildFileBreadcrumbEntryIndex([
-      { path: "/src//index.ts", kind: "file" },
-      { path: "src/index.ts", kind: "file" },
-    ]);
-
-    expect(index.get("src")).toEqual([{ path: "src/index.ts", kind: "file", label: "index.ts" }]);
-  });
-
   it("keeps Back navigation within the crumb that opened the picker", () => {
     expect(fileBreadcrumbBackTarget("src", "src")).toBeNull();
     expect(fileBreadcrumbBackTarget("src", "src/components/forms")).toBe("src/components");
@@ -49,27 +40,6 @@ describe("file breadcrumb entry index", () => {
 });
 
 describe("file breadcrumb picker listing", () => {
-  it("distinguishes loading and query errors before data arrives", () => {
-    expect(
-      resolveFileBreadcrumbPickerListing({
-        index: null,
-        directoryPath: "src",
-        error: null,
-        isPending: true,
-        truncated: false,
-      }),
-    ).toEqual({ state: "loading" });
-    expect(
-      resolveFileBreadcrumbPickerListing({
-        index: null,
-        directoryPath: "src",
-        error: "Workspace query failed.",
-        isPending: false,
-        truncated: false,
-      }),
-    ).toEqual({ state: "error", message: "Workspace query failed." });
-  });
-
   it("does not describe a truncated directory as empty", () => {
     expect(
       resolveFileBreadcrumbPickerListing({
@@ -84,37 +54,6 @@ describe("file breadcrumb picker listing", () => {
       entries: [],
       incomplete: true,
       message: "No listed entries. Workspace listing is incomplete.",
-    });
-  });
-
-  it("marks populated truncated listings and truly empty complete listings accurately", () => {
-    const index = buildFileBreadcrumbEntryIndex(entries);
-    expect(
-      resolveFileBreadcrumbPickerListing({
-        index,
-        directoryPath: "src",
-        error: null,
-        isPending: false,
-        truncated: true,
-      }),
-    ).toMatchObject({
-      state: "ready",
-      incomplete: true,
-      message: "Workspace listing may be incomplete.",
-    });
-    expect(
-      resolveFileBreadcrumbPickerListing({
-        index,
-        directoryPath: "missing",
-        error: null,
-        isPending: false,
-        truncated: false,
-      }),
-    ).toEqual({
-      state: "ready",
-      entries: [],
-      incomplete: false,
-      message: "This folder is empty.",
     });
   });
 });

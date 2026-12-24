@@ -6,8 +6,8 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-  type OrchestrationV2Checkpoint,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Checkpoint } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { resolveReplayRootCheckpoint } from "./OrchestratorScenario.ts";
 

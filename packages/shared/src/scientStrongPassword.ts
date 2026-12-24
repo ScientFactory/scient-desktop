@@ -1,4 +1,4 @@
-import type { DesktopNewPasswordRules as NewPasswordRules } from "@t3tools/contracts";
+import type { DesktopNewPasswordRules as NewPasswordRules } from "@t3tools/contracts/scient/desktopAccountsBridge";
 
 type CharacterClass = "lower" | "upper" | "digit" | "symbol";
 

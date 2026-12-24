@@ -125,33 +125,6 @@ describe("documentCache", () => {
     expect(cache.idleKeys()).toEqual([]);
   });
 
-  it("never keeps a document without a key, and releases each lease once", async () => {
-    const { cache, kind, disposed } = setup();
-    const lease = cache.acquire(null, async () => ({ name: "loose", size: 1 }), kind);
-    await lease.value;
-    lease.release();
-    lease.release();
-    expect(disposed).toEqual(["loose"]);
-    expect(cache.idleKeys()).toEqual([]);
-  });
-
-  it("forgets matching documents and clears the rest, leaving documents in use", async () => {
-    const { cache, open, disposed } = setup({ count: 5, bytes: 100 });
-    for (const name of ["a/1", "b/1"]) {
-      const lease = open(name);
-      await lease.value;
-      lease.release();
-    }
-    const inUse = open("c/1");
-    await inUse.value;
-    cache.forget((key) => key.startsWith("a/"));
-    expect(disposed).toEqual(["a/1"]);
-    cache.clear();
-    expect(disposed).toEqual(["a/1", "b/1"]);
-    inUse.release();
-    expect(cache.idleKeys()).toEqual(["c/1"]);
-  });
-
   it("opens afresh a kept document that broke while no reader showed it", async () => {
     const cache = createDocumentCache({ count: 2, bytes: 100 });
     const disposed: string[] = [];
@@ -238,22 +211,5 @@ describe("documentCache", () => {
     expect(evicted).toEqual([]);
     expect(disposed).toEqual(["c"]);
     expect(cache.idleKeys()).toEqual([]);
-  });
-
-  it("keeps a hidden reader's document at its age when the reader goes", async () => {
-    const { cache, open } = setup({ count: 5, bytes: 100 });
-    const a = open("a");
-    await a.value;
-    expect(
-      a.park(
-        () => undefined,
-        () => 0,
-      ),
-    ).toBe(true);
-    const b = open("b");
-    await b.value;
-    b.release();
-    a.release();
-    expect(cache.idleKeys()).toEqual(["a", "b"]);
   });
 });

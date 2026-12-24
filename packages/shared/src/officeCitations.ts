@@ -2,7 +2,7 @@ import {
   OfficeCitation,
   type OfficeCellsCitation,
   type OfficeRowsCitation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileCitations";
 import * as Schema from "effect/Schema";
 import { citationLinkCodec } from "./citationLink.ts";
 

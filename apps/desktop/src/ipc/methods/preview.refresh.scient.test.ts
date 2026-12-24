@@ -1,10 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A temporary state folder for the refresh's record.
+// oxlint-disable effecttsgo/node-builtin-import -- A temporary state folder for the refresh's record.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { it } from "@effect/vitest";
-import { ACCOUNTS_DESKTOP_WRITE_CHECK_PATH } from "@t3tools/contracts";
+import { ACCOUNTS_DESKTOP_WRITE_CHECK_PATH } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";

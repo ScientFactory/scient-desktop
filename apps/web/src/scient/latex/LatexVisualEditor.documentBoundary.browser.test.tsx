@@ -14,7 +14,7 @@ import "./scient-latex.css";
 import { pagedLayoutSettled } from "./latexPagedGeometry";
 import { mathReadingPreviewReady } from "./mathReadingPreview";
 import { article, caretAfter, mountVisual } from "./latexVisualBrowser.testkit";
-import { stubLatexReadingFonts } from "./latexVisualTestOwner";
+import { holdLatexReadingFonts, stubLatexReadingFonts } from "./latexVisualTestOwner";
 
 /** Inline formulas render after the text: the page grows under a reader who has already moved. */
 const paragraph = (k: number) =>
@@ -58,6 +58,41 @@ function caretOutside(editor: Editor) {
   const caret = editor.view.coordsAtPos(editor.state.selection.head);
   return Math.max(0, box.top - caret.top, caret.bottom - box.bottom);
 }
+/** The caret is in view; a failure names the side it left by and the scroll it had. */
+function expectCaretInView(editor: Editor, held?: number) {
+  const scroll = scrollerOf(editor);
+  const box = scroll.getBoundingClientRect();
+  const caret = editor.view.coordsAtPos(editor.state.selection.head);
+  const side = caret.top < box.top ? "above" : "below";
+  const where = `caret ${caret.top}-${caret.bottom} ${side} area ${box.top}-${box.bottom}, scrollTop ${scroll.scrollTop} of ${scroll.scrollHeight - scroll.clientHeight}${held === undefined ? "" : `, line held at ${held}`}`;
+  expect(caretOutside(editor), where).toBe(0);
+}
+/**
+ * At the next key, before the editor handles it, ends the scroll range halfway down the last line,
+ * as a last block still measured by estimate does during layout: the key's scroll stops short.
+ */
+function shortenScrollRangeAtKey(editor: Editor) {
+  const scroll = scrollerOf(editor);
+  const frame = scroll.querySelector<HTMLElement>(".scient-latex-page-zoom-frame")!;
+  const shorten = () => {
+    const end = editor.view.coordsAtPos(textEdge(editor, "end"));
+    const bottom = (end.top + end.bottom) / 2;
+    frame.style.maxHeight = `${bottom - frame.getBoundingClientRect().top}px`;
+    frame.style.overflowY = "clip";
+    // The frame's clip margin would add its own 20px to the range.
+    frame.style.overflowClipMargin = "0px";
+    scroll.style.paddingBottom = "0";
+  };
+  scroll.addEventListener("keydown", shorten, { capture: true, once: true });
+  const release = () => {
+    scroll.removeEventListener("keydown", shorten, { capture: true });
+    frame.style.maxHeight = "";
+    frame.style.overflowY = "";
+    frame.style.overflowClipMargin = "";
+    scroll.style.paddingBottom = "";
+  };
+  return { release, [Symbol.dispose]: release };
+}
 function textEdge(editor: Editor, side: "start" | "end") {
   let at = -1;
   editor.state.doc.descendants((node, position) => {
@@ -87,7 +122,7 @@ describe("document start and end keys", () => {
 
     await boundaryKey("end");
     await expect.poll(() => editor.state.selection.head).toBe(textEdge(editor, "end"));
-    expect(caretOutside(editor)).toBe(0);
+    expectCaretInView(editor);
 
     caretAfter(editor, "Paragraph 4 word4");
     await boundaryKey("start", true);
@@ -97,7 +132,8 @@ describe("document start and end keys", () => {
   });
 
   it("keeps the end in view through the layout that follows opening", async () => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
+    // No page is laid out until the fonts are released: the key lands before all of it.
+    using fonts = holdLatexReadingFonts();
     await using visual = await mountVisual(
       "browser-document-boundary-open",
       paper(40, paragraph(999)),
@@ -106,10 +142,32 @@ describe("document start and end keys", () => {
       },
     );
     const { editor } = visual;
+    // The key's scroll cannot show the last line whole.
+    using range = shortenScrollRangeAtKey(editor);
+    // The key anchors the caret's line (latexReadingAnchor) once it has moved and scrolled.
+    let cutOff = 0;
+    let atAnchor = "";
+    let held: number | undefined;
+    const anchored = (event: Event) => {
+      cutOff = caretOutside(editor);
+      held = (event as CustomEvent<{ top: number }>).detail.top;
+      const scroll = scrollerOf(editor);
+      const caret = editor.view.coordsAtPos(editor.state.selection.head);
+      const box = scroll.getBoundingClientRect();
+      atAnchor = `caret ${caret.top}-${caret.bottom}, area ${box.top}-${box.bottom}, scrollTop ${scroll.scrollTop} of ${scroll.scrollHeight - scroll.clientHeight}`;
+    };
+    editor.view.dom.addEventListener("scient-latex-reading-line", anchored, { once: true });
+    using _anchored = {
+      [Symbol.dispose]: () =>
+        editor.view.dom.removeEventListener("scient-latex-reading-line", anchored),
+    };
     editor.view.focus();
-    // Pressed while pages are still being laid out, as a reader does right after opening.
-    expect(pagedLayoutSettled(editor.view)).toBe(false);
     await boundaryKey("end");
+    expect(editor.state.selection.head).toBe(textEdge(editor, "end"));
+    expect(pagedLayoutSettled(editor.view)).toBe(false);
+    expect(cutOff, atAnchor).toBeGreaterThan(0);
+    range.release();
+    fonts.release();
     // Settled pages and drawn formulas: nothing is left to move the caret's line.
     await expect
       .poll(
@@ -121,7 +179,7 @@ describe("document start and end keys", () => {
         { timeout: 30000 },
       )
       .toBe(true);
-    expect(caretOutside(editor)).toBe(0);
+    expectCaretInView(editor, held);
     expect(editor.state.selection.head).toBe(textEdge(editor, "end"));
   });
 });

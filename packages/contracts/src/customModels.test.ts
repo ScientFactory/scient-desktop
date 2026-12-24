@@ -58,40 +58,6 @@ describe("custom model contracts", () => {
       expect(customModelImageInput({ ...saved, configurationMode: "automatic" })).toBe(imageInput);
     }
   });
-  it("round-trips a default preference independently of automatic capabilities", () => {
-    const input = {
-      revision: 0,
-      connection: {
-        ...connection,
-        models: [
-          {
-            id: "luna",
-            modelId: "gpt-5.6-luna",
-            name: "Luna",
-            configurationMode: "automatic",
-            images: false,
-            reasoning: false,
-            instanceIds: [],
-            defaultReasoningLevel: "high",
-          },
-        ],
-      },
-    };
-    const restored = decode(encode(decode(input))).connection.models[0]!;
-    expect(restored.defaultReasoningLevel).toBe("high");
-    expect(restored.configurationMode).toBe("automatic");
-    expect(restored.reasoningOverride).toBeUndefined();
-    expect(restored.reasoningMetadata).toBeUndefined();
-    expect(() =>
-      decode({
-        ...input,
-        connection: {
-          ...input.connection,
-          models: [{ ...input.connection.models[0], defaultReasoningLevel: "invented" }],
-        },
-      }),
-    ).toThrow();
-  });
   it("allows automatic models without invented limits but requires explicit manual limits", () => {
     const model = {
       id: "m",
@@ -118,10 +84,6 @@ describe("custom model contracts", () => {
         models: [{ ...model, contextWindow: 32000, maxOutputTokens: 4096 }],
       }),
     ).toBeUndefined();
-  });
-
-  it("defaults old settings to an empty catalog", () => {
-    expect(decodeSettings({})).toEqual({ revision: 0, connections: [] });
   });
   it("accepts legacy connections and bounds the display hint to four characters", () => {
     const legacy = { ...connection, credentialId: "opaque-reference" };

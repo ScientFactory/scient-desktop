@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- kernel folders are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- kernel folders are host paths.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";

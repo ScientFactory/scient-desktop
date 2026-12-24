@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const storage = new Map<string, unknown>();

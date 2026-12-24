@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads other apps' MCP settings files on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads other apps' MCP settings files on this computer.
 /**
  * Stdio MCP servers other apps already run here, and those in a chosen folder's `.mcp.json` or
  * Antigravity plugin `mcp_config.json`. Relative paths are read against the settings file's
@@ -7,7 +7,10 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { LocalImportSource, LocalImportableServer } from "@t3tools/contracts";
+import type {
+  LocalImportSource,
+  LocalImportableServer,
+} from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";

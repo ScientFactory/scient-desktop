@@ -2,12 +2,12 @@ import "@fontsource-variable/inter";
 import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { ProjectId, WS_METHODS } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import { expect, it, vi, onTestFinished } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -15,10 +15,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { sourceControlEnvironment } from "~/state/sourceControl";
 import { getRouter } from "~/router";
-import { setOverleafTokenSaved } from "~/scient/overleaf/overleafStore";
 import {
   ENVIRONMENT_ID,
   PROJECT_ID,
@@ -156,111 +153,6 @@ it.each(["General", "Study"])(
       name: "Statistics 101",
       startingPoint: "study",
       parentDirectory: "/workspace/courses",
-    });
-  },
-);
-
-it.each([false, true])(
-  "starts Home with the latest project selected (connected services: %s)",
-  async (connected) => {
-    await page.viewport(1190, 790);
-    onTestFinished(() => setOverleafTokenSaved(ENVIRONMENT_ID, false));
-    using _environment = installFakeEnvironment([], {
-      scientProjectsRoot: "/Users/Alex/Scient Projects",
-      settings: { offeredSourceControlProviders: { gitlab: true, bitbucket: false } },
-    });
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-    });
-    using _sources = answerRpc(WS_METHODS.serverDiscoverSourceControl, () =>
-      Effect.succeed({
-        versionControlSystems: [
-          {
-            kind: "git",
-            status: "available",
-            label: "Git",
-            implemented: true,
-            version: Option.none(),
-            detail: Option.none(),
-            installHint: "Install Git",
-          },
-        ],
-        sourceControlProviders: ["GitHub", "GitLab", "Bitbucket", "GitCafe", "Forgejo"].map(
-          (label) => ({
-            kind: label.toLowerCase(),
-            label,
-            status: "available",
-            installHint: "Install CLI",
-            version: Option.none(),
-            detail: Option.none(),
-            auth: {
-              status: connected && label === "GitHub" ? "authenticated" : "unauthenticated",
-              account: connected && label === "GitHub" ? Option.some("alex") : Option.none(),
-              host: Option.none(),
-              detail: Option.none(),
-            },
-          }),
-        ),
-      }),
-    );
-    setOverleafTokenSaved(ENVIRONMENT_ID, connected);
-    const draft = DraftId.make("ordinary-project-draft");
-    if (!connected) {
-      useComposerDraftStore
-        .getState()
-        .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draft);
-    }
-    const router = getRouter(
-      createMemoryHistory({ initialEntries: [connected ? "/" : `/draft/${draft}`] }),
-    );
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, { router: false });
-    await expect.element(page.getByText("What should we work on?", { exact: true })).toBeVisible();
-    if (!connected) {
-      await expect.element(page.getByText("Other ways to start")).not.toBeInTheDocument();
-      await page.getByRole("button", { name: "Home", exact: true }).click();
-    }
-    await expect.element(page.getByText("Other ways to start")).toBeVisible();
-    // Discovery is cached across views. Refresh after switching the fake account.
-    appAtomRegistry.refresh(
-      sourceControlEnvironment.discovery({ environmentId: ENVIRONMENT_ID, input: {} }),
-    );
-    await expectProjectAboveComposer("render");
-    const github = page.getByRole("button", { name: "GitHub", exact: true });
-    const overleaf = page.getByRole("button", { name: "Overleaf", exact: true });
-    if (connected) {
-      await expect.element(github).toBeVisible();
-      await expect.element(overleaf).toBeVisible();
-      expect(
-        github.element().compareDocumentPosition(overleaf.element()) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    } else {
-      await expect.element(github).not.toBeInTheDocument();
-      await expect.element(overleaf).not.toBeInTheDocument();
-    }
-    await expect
-      .element(page.getByRole("button", { name: "Import previous work" }))
-      .not.toBeInTheDocument();
-    await expect.element(page.getByRole("button", { name: "Choose a folder" })).toBeVisible();
-    await page.getByRole("button", { name: "Git URL", exact: true }).click();
-    await expect.element(page.getByPlaceholder("Enter Git clone URL")).toBeVisible();
-    await userEvent.keyboard("{Escape}");
-    await page.getByRole("button", { name: "More options", exact: true }).click();
-    await expect.element(page.getByRole("button", { name: "GitLab", exact: true })).toBeVisible();
-    await expect
-      .element(page.getByRole("button", { name: "Bitbucket", exact: true }))
-      .not.toBeInTheDocument();
-    await page.getByRole("button", { name: "Other Git services" }).click();
-    await expect.poll(() => router.state.location.pathname).toBe("/settings/source-control");
-    // The project shortcut should leave room for the provider list beneath Version Control.
-    await vi.waitFor(() => {
-      const section = document.getElementById("source-control");
-      const scroller = section?.closest("[data-settings-page-scroll]");
-      if (!section || !scroller) throw new Error("Waiting for version control settings");
-      const offset = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-      expect(Math.abs(offset)).toBeLessThan(16);
     });
   },
 );

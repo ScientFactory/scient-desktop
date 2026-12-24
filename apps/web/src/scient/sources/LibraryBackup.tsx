@@ -1,11 +1,11 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesBackupStatus,
   ScientSourcesJoinStatus,
   ScientSourcesLibraryCopies,
   ScientSourcesOrganizeRequest,
   ScientSourcesRestoreStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

@@ -4,7 +4,7 @@ import type {
   ComputerRecord,
   ThreadIndexRow,
 } from "@scientfactory/scient-cloud/api";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { ChevronLeftIcon, CloudIcon } from "lucide-react";

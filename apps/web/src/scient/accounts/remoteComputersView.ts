@@ -2,7 +2,7 @@ import {
   ACCOUNTS_PROTOCOL_1,
   type AccountsSnapshot,
   type BrowserProfileRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { shareable } from "@t3tools/shared/scientSessionCookies";
 
 import type { DeliveryFailure } from "./remoteSessions";

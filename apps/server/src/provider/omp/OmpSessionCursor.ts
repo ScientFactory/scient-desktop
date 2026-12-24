@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resume containment is a pure lexical path check, shared with tests, and must not depend on the Effect Path service.
+// oxlint-disable effecttsgo/node-builtin-import -- Resume containment is a pure lexical path check, shared with tests, and must not depend on the Effect Path service.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

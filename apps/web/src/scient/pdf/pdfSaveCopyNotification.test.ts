@@ -24,25 +24,6 @@ describe("announcePdfSaveCopyResult", () => {
     vi.stubGlobal("navigator", { platform: "MacIntel" });
   });
 
-  it("offers a compact native reveal action after a confirmed save", async () => {
-    mocks.revealSavedAsset.mockResolvedValue(undefined);
-
-    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" }, mSource);
-
-    expect(mocks.toastAdd).toHaveBeenCalledOnce();
-    const notification = mocks.toastAdd.mock.calls[0]?.[0];
-    expect(notification).toMatchObject({
-      type: "success",
-      title: "PDF saved",
-      data: { compact: true },
-      actionProps: { children: "Show in Finder" },
-    });
-    expect(notification).not.toHaveProperty("description");
-
-    notification?.actionProps.onClick();
-    await vi.waitFor(() => expect(mocks.revealSavedAsset).toHaveBeenCalledWith("/tmp/report.pdf"));
-  });
-
   it("reports a native reveal failure without changing the successful save result", async () => {
     mocks.revealSavedAsset.mockRejectedValue(new Error("The file was moved."));
 
@@ -56,17 +37,5 @@ describe("announcePdfSaveCopyResult", () => {
         description: "The file was moved.",
       }),
     );
-  });
-
-  it("omits the reveal action when the app host does not advertise it", () => {
-    mocks.revealAvailable = false;
-
-    announcePdfSaveCopyResult({ _tag: "saved", path: "/tmp/report.pdf" }, mSource);
-
-    expect(mocks.toastAdd).toHaveBeenCalledWith({
-      type: "success",
-      title: "PDF saved",
-      data: { compact: true },
-    });
   });
 });

@@ -1,9 +1,9 @@
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import type {
-  ConnectorSummary,
   ThreadMcpServerActionKind,
   ThreadMcpServerObservation,
   ThreadMcpServerStatusKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadMcpStatus";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

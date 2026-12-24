@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- runtime discovery is an operating-system adapter.
+// oxlint-disable effecttsgo/node-builtin-import -- runtime discovery is an operating-system adapter.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

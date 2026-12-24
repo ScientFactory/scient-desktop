@@ -1,8 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
-// SCIENT-FORK:START
-// Subject reloads must not include the shared schema graph's cold loader work.
-import "@t3tools/contracts";
-// SCIENT-FORK:END
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Effect from "effect/Effect";
 import * as Tracer from "effect/Tracer";
@@ -37,6 +33,18 @@ describe("web runtime relay telemetry policy", () => {
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
       exports: true,
+    },
+    {
+      surface: "desktop enabled while this device's level is still loading",
+      desktopBridge: { getRelayTelemetryEnabled: () => true },
+      tier: null,
+      exports: false,
+    },
+    {
+      surface: "desktop enabled with this device at Off",
+      desktopBridge: { getRelayTelemetryEnabled: () => true },
+      tier: "off" as const,
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",
@@ -96,9 +104,10 @@ describe("web runtime relay telemetry policy", () => {
     // Re-import after setting runtime policy: static initialization creates the exporter layer.
     const { runtime: freshRuntime } = await import("./runtime");
     const { setDelegate } = await import("../observability/clientTracer");
-    if ("server" in row) {
-      (await import("../cloud/publicConfig")).setServerRelayTelemetry(row.server);
-    }
+    const publicConfig = await import("../cloud/publicConfig");
+    if ("server" in row) publicConfig.setServerRelayTelemetry(row.server);
+    // Relay traces also need this device's own telemetry level.
+    publicConfig.setClientTelemetryTier("tier" in row ? row.tier : "minimal");
     const userSpans: Array<string> = [];
 
     try {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, i18n catalogs, typecheck of the affected
 // packages and their dependents, the test files beside the changed files, and
@@ -38,8 +38,11 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { Argument, Command, Flag } from "effect/cli";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as Argument from "effect/cli/Argument";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import ts from "typescript-legacy";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
@@ -591,8 +594,19 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
   const listings = new Map<string, ReadonlyArray<string>>();
-  for (const file of code) {
+  const presentCode = new Set(code);
+  const deletedSources = files.filter(
+    (file) => CODE.test(file) && !TEST.test(file) && !presentCode.has(file),
+  );
+  for (const file of [...code, ...deletedSources]) {
     const dir = path.dirname(file);
+    if (!presentCode.has(file) && !listings.has(dir)) {
+      // A removed source can have a surviving sibling test, but the parent
+      // may have been deleted or replaced by a non-directory in the same diff.
+      const absoluteDir = inRoot(dir);
+      if (!(yield* fs.exists(absoluteDir))) continue;
+      if ((yield* fs.stat(absoluteDir)).type !== "Directory") continue;
+    }
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     const entries = listings.get(dir) ?? (yield* fs.readDirectory(inRoot(dir)));
     listings.set(dir, entries);
@@ -760,9 +774,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
+    // SCIENT-FORK:START — lint the changed files with the Effect rules, which only this build
+    // of Oxlint has; the typecheck step below covers the affected packages.
     ...(code.length > 0
-      ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
+      ? [
+          command("lint", [
+            "exec",
+            "effect-tsgo",
+            "vp",
+            "lint",
+            "--no-error-on-unmatched-pattern",
+            ...code,
+          ]),
+        ]
       : []),
+    // SCIENT-FORK:END
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),

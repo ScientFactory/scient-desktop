@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- writes the files Stata and SAS leave behind.
+// oxlint-disable effecttsgo/node-builtin-import -- writes the files Stata and SAS leave behind.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,8 +8,8 @@ import type { AnalysisRunContext } from "@scientfactory/analysis";
 import { ExecutionRunId } from "@scientfactory/execution";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { readBatchLog, sasMessages, stataError } from "./batchLogOutput.ts";
 import { makeRunTableAdapters } from "./RunTableAdapter.ts";
+import { readBatchLog, sasMessages } from "./batchLogOutput.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -115,7 +115,7 @@ describe("a Stata run", () => {
   it("keeps a huge log's start and end, and still sees the error at its end", async () => {
     const { write, run } = await project("stata", "a.do");
     const rows = Array.from({ length: 120_000 }, (_, index) => `row ${index} ${"x".repeat(40)}`);
-    const log = stataLog(...rows, ". exit 459", "r(459);");
+    const log = stataLog(rows.join("\n"), ". exit 459", "r(459);");
     const outcome = await run(() => write("a.log", log), 0);
     expect(Buffer.byteLength(shown(outcome))).toBeLessThan(3.1 * 1024 * 1024);
     expect(shown(outcome)).toMatch(/row 0 [\s\S]*… [\d.]+ MB more of a\.log …[\s\S]*row 119999 /u);
@@ -174,15 +174,6 @@ describe("a SAS run", () => {
 });
 
 describe("reading a log", () => {
-  it("knows a Stata error only when it ends the log", () => {
-    expect(stataError(". display 1\n1\n\nend of do-file\n")).toBeNull();
-    expect(stataError(". use x\nfile x.dta not found\nr(601);\n\nend of do-file\n")).toEqual({
-      code: 601,
-      message: "file x.dta not found",
-      command: "use x",
-    });
-  });
-
   it("joins a SAS message with the lines that continue it", () => {
     expect(sasMessages("ERROR: one\n       two\n12   data x;\nERROR: three", "ERROR")).toEqual([
       { code: null, message: "one two" },

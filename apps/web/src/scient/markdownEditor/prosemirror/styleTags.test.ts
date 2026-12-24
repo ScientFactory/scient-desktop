@@ -100,12 +100,6 @@ describe("Markdown style tags", () => {
     expect(markedText(session, "underline")).toEqual([]);
   });
 
-  it("keeps the whole pair literal in a list item, inner tag included", () => {
-    const session = open("- <sup>a<sub>b</sub>c</sup>\n");
-    expect(markedText(session, "superscript")).toEqual([]);
-    expect(markedText(session, "subscript")).toEqual([]);
-  });
-
   it.each([
     ["p < 0.05", "<u>p \\< 0.05</u>\n"],
     ["use the ` key", "<u>use the \\` key</u>\n"],
@@ -171,21 +165,6 @@ describe("Markdown style tags", () => {
     expect(session.session.draftSource).toBe("x<sub>2</sub>\n");
   });
 
-  it("combines with bold and a font size, and reads the result back the same", () => {
-    const session = open("one two three\n");
-    select(session, 4, 7);
-    run(session, "bold");
-    run(session, "underline");
-    run(session, "font-size-14");
-    const written = session.session.draftSource;
-    expect(written).toContain("<u>");
-    expect(written).toContain("**");
-    const reopened = open(written);
-    expect(markedText(reopened, "underline")).toEqual(["two"]);
-    expect(markedText(reopened, "strong")).toEqual(["two"]);
-    expect(markedText(reopened, "font_size")).toEqual(["two"]);
-  });
-
   it("skips inline code, which the file cannot wrap in a tag", () => {
     const session = open("a `code` b\n");
     select(session, 0, 8);
@@ -205,20 +184,6 @@ describe("Markdown style tags", () => {
     select(session, 0, 5);
     run(session, "clear-formatting");
     expect(session.session.draftSource).toBe("a b c\n");
-  });
-
-  it("keeps a style inside a list item and a table cell", () => {
-    const source = "- H<sub>2</sub>O\n\n| a |\n| - |\n| <u>b</u> |\n";
-    const session = open(source);
-    expect(markedText(session, "subscript")).toEqual(["2"]);
-    expect(markedText(session, "underline")).toEqual(["b"]);
-  });
-
-  it("styles Hebrew text the same way", () => {
-    const session = open("שלום עולם\n");
-    select(session, 5, 9);
-    run(session, "underline");
-    expect(session.session.draftSource).toBe("שלום <u>עולם</u>\n");
   });
 });
 

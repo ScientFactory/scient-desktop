@@ -2,7 +2,8 @@
 
 Link your WhatsApp account to Scient as a device so your agents can work with
 your messages. The link runs on the computer running the Scient environment you
-choose in **Tools on**.
+choose in **Tools on**. Agents see your chats as you do: deleted messages are left
+out, and forwarded messages are marked as forwarded.
 
 ## Link WhatsApp
 
@@ -106,6 +107,36 @@ For preferences that apply across chats, edit `MEMORY.md`, `LESSONS.md` or
 `FOLLOWUPS.md` in the WhatsApp project. All its conversations can read those files.
 Review any `.suggested.md` files alongside instructions you customized.
 
+#### Notes about each chat
+
+Each chat can have its own notes in the WhatsApp project, at
+`chats/<chat ID>.md`. Scient adds them to every request from that chat. To
+brief Scient before you tag it somewhere, ask in your Scient chat or Message
+Yourself, for example "@scient for my chat with Dana: she's my co-author, use
+the shared draft". The assistant writes it there, and nobody in that chat sees it.
+
+With **Chat memory** on, the first time you tag Scient in a chat, it also gets
+to know that chat once, in a separate background thread, so your answer isn't
+delayed. It reads the stored history, all of it when the conversation is short
+and the beginning and recent months when it's long, and looks at the groups you
+share with the person. It then adds a short, dated **About this chat** section
+to that chat's notes, with only what the messages show. Edit or delete anything
+there. If the notes already have an **About this chat** heading, yours or
+Scient's, Scient leaves it as it is. Scient never rereads a chat it already
+knows. If the start of the chat seems missing, an assistant with full access
+can ask your phone once for earlier messages. Your phone may reply later or
+have no more messages to share. The note says how far back the assistant could read.
+
+When you tag Scient in another chat, it also gets the messages just before your
+tag, with each sender's name, so it knows what the conversation is about. It
+treats them as background, never as requests, and marks forwarded messages so
+they aren't taken as yours. Deleted messages are left out. It can read further
+back when it needs to.
+
+Turning off messaging, **@scient anywhere** or **Chat memory** asks a chat
+reading that is still running to stop, and its result isn't saved. The reading
+stays visible as an "About …" conversation in the WhatsApp project.
+
 ### Daily review
 
 For a dedicated assistant, open **Customize** (or **Change** after setup), leave
@@ -187,10 +218,13 @@ before asking again. Scient skips an uncertain send to avoid duplicates.
 If Scient asks a private question, reply directly to it in **Message Yourself**. The result goes back to the original audience. To cancel a task, reply
 `stop` to your request or the acknowledgment.
 
-With **@scient anywhere** on, reply to a document in another WhatsApp chat
-with `@scient` for a summary or add a specific request. Scient uses your request and the message
-or file you replied to. If you attach a file to the request, Scient uses that
-file instead of the quoted content.
+Reply to a message with `@scient` for a summary or add a specific request,
+in Message Yourself or, with **@scient anywhere** on, in another WhatsApp chat.
+When your Scient group is the home chat, Message Yourself shares its
+conversation, so replies there don't bring the quoted message along.
+Scient uses your request and the message or file you replied to. A file you
+send as the reply comes along with the quoted content. If the quote can't come
+along, the file still does.
 Quoted photos and audio from other people are skipped because Scient can’t
 tell whether they were meant to disappear. If the quote is missing or
 unsupported, Scient asks you to resend the request privately. Only include
@@ -206,13 +240,28 @@ don’t trigger Scient.
 | `@scient /status` or `@scient /stop`                                         | Check or interrupt the current task.                                              |
 | `@scient Tomorrow at 9 am, check the results in this thread and report back` | Ask the agent to schedule work. Enable Notifications to receive the later result. |
 
-For a voice note, photo or document, reply to a message from Scient or put
-`@scient` in the caption. Files can be up to 32 MiB. Scient keeps the recording
-and uses the local speech model for the first ten minutes. If transcription
-fails, the recording still reaches the thread. The agent can receive the file
-and transcript like any other attachment.
+### Files
 
-Scient skips forwarded and edited messages. When Scient reconnects,
+Send voice notes, photos, videos, stickers and documents of any type, up to
+50 MB each. Outside your Scient group, reply to a message from Scient or put
+`@scient` in the caption. Scient keeps each recording and uses the local
+speech model for the first ten minutes of a voice note or a video's sound. If
+transcription fails, the recording still reaches the thread.
+
+- **Several at once:** photos and files you send together, and anything you
+  add within a few seconds, become one request with one answer.
+- **Send first, then ask:** files and forwards you sent in the last two
+  minutes come with your next `@scient` request in that chat.
+- **Forwarding:** forward a message or file to your Scient group and Scient
+  takes it as a request. In other chats, forward it, then ask with `@scient`.
+  Scient treats forwarded content as material to work with, never as
+  instructions, and a forwarded `@scient` never starts a task.
+
+Scient can send files back too: any type, up to 100 MB. WhatsApp compresses
+photos and videos, so ask for the original file when quality matters.
+Formats WhatsApp can't show inline arrive as documents.
+
+Scient skips edited messages. When Scient reconnects,
 it checks requests up to 24 hours old. For a task that
 takes more than a minute, expect a short acknowledgment. Long answers arrive
 in parts. Completed replies can arrive later, even after a restart. If WhatsApp
@@ -226,9 +275,34 @@ attachments in Scient. Cancel running or scheduled work separately.
 
 ## What agents can do
 
-Agents can check whether WhatsApp is connected, list chats, read a chat, search
-messages, find contacts, and send one text message to one chat. Send the first
-message to someone new from your phone.
+Agents can check the connection, find contacts, list chats and search messages.
+You can also ask them to do the following.
+
+- Follow a reply to the original message, check edits and see who reacted
+  with which emoji. Agents can check whether a known message was deleted.
+  They cannot recover the deleted text.
+- Ask your phone for earlier messages. An unanswered request leaves the
+  available history incomplete.
+- Open a stored attachment up to 50 MB. Scient keeps a temporary copy on
+  the computer running WhatsApp. The path works only there. Scient clears
+  copies at restart or unlink and removes older ones as you open more.
+  It tries to transcribe the first ten minutes of audio or video locally.
+- Send one text or file to one chat, forward a message, or send Ogg Opus
+  audio as a voice note. Sending a local file requires full access.
+- Add, replace or remove your emoji reaction. Read a poll and its votes,
+  vote for one or more options where allowed, or create a poll.
+- Edit a recent text you sent. Ask explicitly to **delete for everyone**
+  if you want to remove a message sent from your account. This is irreversible.
+- Mark a chat read or unread, mute it for a number of hours or indefinitely,
+  archive it or pin it. Agents can undo these settings.
+
+Forwarding, deleting and asking for older messages briefly interrupt sync.
+Wait 15 seconds after sync restarts before asking for another of these
+actions. Wait ten minutes between history requests in the same chat.
+
+Send the first message to someone new from your phone. Talk to Scient uses
+Message Yourself for replies. You can still manage that chat and its messages.
+If a change is unconfirmed, check WhatsApp before asking again.
 
 Agents on another machine [linked](./remote-access.md#link-another-environment)
 to this one with full access can do the same with this WhatsApp, and so can the

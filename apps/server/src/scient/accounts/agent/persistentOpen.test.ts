@@ -1,14 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  PreviewAutomationUnavailableError,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { Effect, Layer } from "effect";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationUnavailableError } from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import {
   PreviewAutomationBroker,
   type PreviewAutomationInvokeInput,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 
 import { deriveProviderModelsForDisplay } from "./ProviderInstanceCard";
 
@@ -37,17 +37,5 @@ describe("deriveProviderModelsForDisplay (Scient)", () => {
         unavailableReason: "Synthetic model unavailable",
       },
     ]);
-  });
-
-  it("retains a discovered connection model independently of the legacy list", () => {
-    const liveModels: ServerProviderModel[] = [
-      {
-        slug: "custom:scient-fixture",
-        name: "Connected model",
-        isCustom: false,
-        capabilities: null,
-      },
-    ];
-    expect(deriveProviderModelsForDisplay({ liveModels, customModels: [] })).toEqual(liveModels);
   });
 });

@@ -9,7 +9,7 @@ import {
   DESKTOP_UPDATE_FACTS_HTTP_PATH,
   DesktopUpdateFactsHttpResponse,
   type DesktopUpdateFact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

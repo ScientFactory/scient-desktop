@@ -1,4 +1,5 @@
-import { PHONON_VOICE_CATALOGUE, type PhononPodcastVoice } from "@t3tools/contracts";
+import { PHONON_VOICE_CATALOGUE } from "@t3tools/contracts/scient/phononVoiceCatalogue";
+import type { PhononPodcastVoice } from "@t3tools/contracts/scient/chatGptDictation";
 import { KOKORO_ASSET_PREFIX } from "@t3tools/shared/kokoroAssets";
 import { PhononTTS } from "phonon-tts";
 import workerUrl from "phonon-tts/worker.js?worker&url";

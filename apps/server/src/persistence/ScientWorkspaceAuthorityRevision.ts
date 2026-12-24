@@ -8,7 +8,7 @@ import {
   OrchestrationV2AppThread,
   OrchestrationV2AppThreadJson,
   type OrchestrationV2DomainEventJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -79,7 +79,7 @@ export const stampThreadWorkspaceAuthorityRevision = Effect.fn(
   input: {
     readonly event: OrchestrationV2DomainEvent;
     readonly sequence: number | undefined;
-    readonly encoded: typeof OrchestrationV2DomainEventJson.Encoded;
+    readonly encoded: Pick<typeof OrchestrationV2DomainEventJson.Encoded, "occurredAt">;
   },
 ) {
   const { event, sequence, encoded } = input;
@@ -121,7 +121,8 @@ export const stampThreadWorkspaceAuthorityRevision = Effect.fn(
     yield* sql`UPDATE orchestration_events SET payload_json = ${payloadJson}
         WHERE sequence = ${sequence}`;
     persistedEvent = yield* decodeV2EventJson({
-      ...encoded,
+      ...event,
+      occurredAt: encoded.occurredAt,
       payload: yield* decodeJson(payloadJson),
     });
   }

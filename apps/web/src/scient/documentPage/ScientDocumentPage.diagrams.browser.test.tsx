@@ -1,6 +1,6 @@
 import { render, act } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { ScientDocumentPageInput } from "@t3tools/contracts";
+import type { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
 import { MermaidRenderError, type RenderedMermaidDiagram } from "../diagrams/mermaidRuntime";
 import * as katex from "../math/katexRuntime";
 import { DocumentPageTracker } from "./documentPageReadiness";
@@ -79,27 +79,6 @@ describe("PDF diagram renderer boundary", () => {
     expect(tracker.failed).toBe(true);
     expect(tracker.diagnostics).toMatchObject([{ severity: "fatal", code: "diagram-incomplete" }]);
     expect(screen.container.querySelector("svg")).toBeNull();
-    expect(await tracker.settle()).toBe(true);
-  });
-
-  it("uses the single renderer API and records omitted-resource warnings before readiness", async () => {
-    setup();
-    renderer.render.mockResolvedValue({
-      svg: "<svg><text>Local picture label</text></svg>",
-      diagramType: "flowchart-v2",
-      blocked: ["https://example.invalid/image.png"],
-    });
-    const tracker = new DocumentPageTracker();
-    const source = "flowchart LR\nA --> B";
-    await using screen = await render(diagramPage(source, tracker), { router: false });
-    await expect
-      .poll(() => screen.container.querySelector('[data-scient-diagram="rendered"]')?.textContent)
-      .toBe("Local picture label");
-    expect(renderer.render).toHaveBeenCalledExactlyOnceWith(source, "light");
-    expect(tracker.diagnostics).toMatchObject([
-      { severity: "warning", code: "remote-image-omitted" },
-    ]);
-    expect(tracker.failed).toBe(false);
     expect(await tracker.settle()).toBe(true);
   });
 

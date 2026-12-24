@@ -1,14 +1,13 @@
-import {
-  VaultSecretRef,
-  type AccountSummary,
-  type ConnectorAddInput,
-  type ConnectorSummary,
-  type CredentialStrategy,
-  type DiscoverEntry,
-  type EnvironmentId,
-  type ProjectId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type {
+  ConnectorAddInput,
+  ConnectorSummary,
+  CredentialStrategy,
+  DiscoverEntry,
+} from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { connectorKeyFits } from "@t3tools/shared/scientConnectorKeys";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useState } from "react";

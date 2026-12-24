@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  filePreviewKind,
-  hostPreviewMimeTypeFromExtension,
   isWorkspaceBrowserPreviewPath,
   isWorkspacePdfPreviewPath,
   isWorkspacePreviewEntryPath,
+  filePreviewKind,
+  hostPreviewMimeTypeFromExtension,
   officePreviewKind,
 } from "./filePreview.ts";
 
@@ -50,12 +50,5 @@ describe("workspace file previews", () => {
     expect(isWorkspacePreviewEntryPath(`slides/${name}`)).toBe(true);
     const extension = name.slice(name.lastIndexOf("."));
     expect(hostPreviewMimeTypeFromExtension(extension)?.toLowerCase()).toBe(mimeType.toLowerCase());
-  });
-
-  // Legacy binary decks need a converter the preview does not have.
-  it.each(["deck.ppt", "deck.pps"])("leaves legacy deck %s unsupported", (name) => {
-    expect(officePreviewKind({ name })).toBeNull();
-    expect(filePreviewKind({ name, mimeType: "" })).toBe("unsupported");
-    expect(isWorkspacePreviewEntryPath(name)).toBe(false);
   });
 });

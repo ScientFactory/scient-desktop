@@ -4,7 +4,8 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, type OrchestrationV2AppThread, type ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -15,7 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as NetAddress from "effect/net/NetAddress";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -184,52 +185,24 @@ const credentialFor = Effect.fnUntraced(function* (threadId: ThreadId) {
 });
 
 it.layer(testLayer)("Registry retirement through the actual native session manager", (it) => {
-  it.effect("reuses the same normalized workspace without replacing native ownership", () =>
-    Effect.gen(function* () {
-      const h = yield* harness();
-      const input = yield* seedThread(h, first);
-      const fs = yield* FileSystem.FileSystem;
-      const cwd = yield* fs.makeTempDirectoryScoped();
-      const configured = yield* managerLayer(h);
-      yield* Effect.gen(function* () {
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const initial = { ...input, runtimePolicy: { ...input.runtimePolicy, cwd } };
-        const opened = yield* manager.open(initial);
-        const originalCredential = yield* credentialFor(input.threadId);
-        const same = yield* manager.open({
-          ...initial,
-          runtimePolicy: { ...initial.runtimePolicy, cwd: `${cwd}/.` },
-        });
-        assert.equal(same, opened);
-        assert.equal(yield* credentialFor(input.threadId), originalCredential);
-        assert.isFalse(h.log.some((entry) => entry.startsWith("close:")));
-      }).pipe(Effect.provide(configured.layer), Effect.scoped);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect.each(
-    (["workspace", "instance"] as const).map((changed) => ({
-      caseTitle: `rejects reuse of a live session identity with a different ${changed}`,
-      changed,
-    })),
-  )("$caseTitle", ({ changed }) =>
+  it.effect("rejects reuse of a live session identity with a different instance", () =>
     Effect.gen(function* () {
       const h = yield* harness();
       const input = yield* seedThread(h, first);
       const fs = yield* FileSystem.FileSystem;
       const originalCwd = yield* fs.makeTempDirectoryScoped();
-      const targetCwd = yield* fs.makeTempDirectoryScoped();
       const configured = yield* managerLayer(h);
       yield* Effect.gen(function* () {
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const initial = { ...input, runtimePolicy: { ...input.runtimePolicy, cwd: originalCwd } };
         const opened = yield* manager.open(initial);
         const originalCredential = yield* credentialFor(input.threadId);
-        const requested =
-          changed === "workspace"
-            ? { ...initial, runtimePolicy: { ...initial.runtimePolicy, cwd: targetCwd } }
-            : { ...initial, modelSelection: { ...initial.modelSelection, instanceId: second } };
-        const result = yield* Effect.result(manager.open(requested));
+        const result = yield* Effect.result(
+          manager.open({
+            ...initial,
+            modelSelection: { ...initial.modelSelection, instanceId: second },
+          }),
+        );
         assert.equal(result._tag, "Failure");
         if (result._tag === "Failure")
           assert.equal(result.failure._tag, "ProviderSessionOpenError");
@@ -240,6 +213,34 @@ it.layer(testLayer)("Registry retirement through the actual native session manag
         assert.equal(opened.providerSession.cwd, originalCwd);
         assert.equal(yield* credentialFor(input.threadId), originalCredential);
         assert.isFalse(h.log.some((entry) => entry.startsWith("close:")));
+      }).pipe(Effect.provide(configured.layer), Effect.scoped);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reopens an idle session when its thread moves to a different workspace", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      const input = yield* seedThread(h, first);
+      const fs = yield* FileSystem.FileSystem;
+      const originalCwd = yield* fs.makeTempDirectoryScoped();
+      const targetCwd = yield* fs.makeTempDirectoryScoped();
+      const configured = yield* managerLayer(h);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const open = (cwd: string) =>
+          manager.open({ ...input, runtimePolicy: { ...input.runtimePolicy, cwd } });
+        const opened = yield* open(originalCwd);
+        const moved = yield* open(targetCwd);
+        assert.notEqual(moved, opened);
+        assert.equal(moved.instanceId, first);
+        assert.equal(moved.providerSession.cwd, targetCwd);
+        const live = yield* manager.get(input.providerSessionId);
+        assert.isTrue(Option.isSome(live));
+        if (Option.isSome(live)) assert.equal(live.value, moved);
+        assert.lengthOf(
+          h.log.filter((entry) => entry.startsWith("close:")),
+          1,
+        );
       }).pipe(Effect.provide(configured.layer), Effect.scoped);
     }).pipe(Effect.scoped),
   );

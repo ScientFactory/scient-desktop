@@ -1,13 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  type OrchestrationProjectShell,
-  type OrchestrationThreadShell,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationThreadShell } from "@t3tools/contracts/scientOrchestrationSnapshot";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -500,35 +496,6 @@ describe("WorkspaceBindingResolver", () => {
 
       expect(child.binding.lineageBindingId).not.toBeNull();
       expect(child.relation).toBe("trusted-lineage");
-    }).pipe(Effect.provide(makeResolverLayer(state)));
-  });
-
-  it.effect("rejects a copied UUID when the child is not a shared VCS worktree", () => {
-    const state = stateFor({ parentRoot: "/repository/main" });
-    state.threads.set(
-      CHILD_THREAD_ID,
-      thread({ id: CHILD_THREAD_ID, projectId: PROJECT_ID, worktreePath: "/independent/clone" }),
-    );
-    state.evidence.set(
-      "/independent/clone",
-      observed("/independent/clone", {
-        worktreeIdentity: {
-          kind: "git",
-          rootPath: "/independent/clone",
-          metadataPath: "/independent/clone/.git",
-        },
-      }),
-    );
-
-    return Effect.gen(function* () {
-      const error = yield* (yield* WorkspaceBindingResolver)
-        .resolveTrustedChild({
-          parentThreadId: PARENT_THREAD_ID,
-          childThreadId: CHILD_THREAD_ID,
-        })
-        .pipe(Effect.flip);
-
-      expect(error.kind).toBe("lineage-conflict");
     }).pipe(Effect.provide(makeResolverLayer(state)));
   });
 

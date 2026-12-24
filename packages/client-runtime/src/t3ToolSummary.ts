@@ -2744,6 +2744,14 @@ function scientToolSummaryLabel(
             msg`${plural({ count }, { one: part`Tried to use accounts ${{ count }} time`, other: part`Tried to use accounts ${{ count }} times` })}`,
           );
     // SCIENT-FORK:END
+    case "watch-run":
+      return done
+        ? resolve(msg`Watching GitHub Actions runs`)
+        : resolve(msg`Tried to watch GitHub Actions runs`);
+    case "unwatch-run":
+      return done
+        ? resolve(msg`Stopped watching GitHub Actions runs`)
+        : resolve(msg`Tried to stop watching GitHub Actions runs`);
     case "scient-skills":
       return done
         ? resolve(

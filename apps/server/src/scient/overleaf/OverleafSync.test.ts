@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * The step-5 service against a real local bare repository standing in for
  * Overleaf: connecting, the "only a conflict stops" sync, authority across

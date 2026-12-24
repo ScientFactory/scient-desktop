@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- This package is the reviewed Node process and filesystem boundary for app-private provider runtimes; orchestration remains in the Effect server layer.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- This package is the reviewed Node process and filesystem boundary for app-private provider runtimes; orchestration remains in the Effect server layer.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -143,7 +143,7 @@ interface ManagedProviderRuntimeActivation {
   readonly replacedRelativePath: string | null;
 }
 
-// @effect-diagnostics-next-line extendsNativeError:off - @scientfactory/provider-runtime has no Effect runtime; callers catch it as a native error.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- @scientfactory/provider-runtime has no Effect runtime; callers catch it as a native error.
 export class ManagedProviderRuntimeError extends Error {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);

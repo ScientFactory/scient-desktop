@@ -1,10 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ProviderSessionId,
-  ProviderThreadId,
-  ThreadId,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { ProviderSessionId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -13,7 +9,7 @@ import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as KeepAwake from "../../background/KeepAwake.ts";
 import { ProjectionStoreV2 } from "../../orchestration-v2/ProjectionStore.ts";
@@ -96,8 +92,14 @@ describe("T3's keep-awake hold with Scient's work", () => {
           Layer.provide(work),
           Layer.provide(
             Layer.mock(OrchestrationEventStore.OrchestrationEventStore, {
+              eventLogId: "test-event-log",
+              holdsCursor: () => true,
               latestApplicationSequence: Effect.succeed(0),
-              streamApplicationEvents: () => Stream.fromQueue(events) as never,
+              streamProjectedApplicationEvents: ({ filter, project }) =>
+                Stream.fromQueue(events).pipe(
+                  Stream.filter((event) => filter?.(event as never) ?? true),
+                  Stream.map((event) => project(event as never)),
+                ),
             }),
           ),
           Layer.provide(Settings.ServerSettingsService.layerTest()),

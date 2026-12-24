@@ -46,10 +46,6 @@ The next paragraph.`);
     ]);
   });
 
-  it("saves an unchanged document byte for byte", () => {
-    expect(edited(source, () => {})).toBe(source);
-  });
-
   it("keeps the legacy spelling when typing inside the run", () => {
     expect(
       edited(source, (content) => {

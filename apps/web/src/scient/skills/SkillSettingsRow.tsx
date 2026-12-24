@@ -1,4 +1,7 @@
-import type { ScientSkillCatalogItem, ScientSkillInvocationPolicy } from "@t3tools/contracts";
+import type {
+  ScientSkillCatalogItem,
+  ScientSkillInvocationPolicy,
+} from "@t3tools/contracts/scientSkills";
 import { msg, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";

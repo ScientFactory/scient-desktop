@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The lock is tested against a real second process.
-// @effect-diagnostics globalTimers:off -- The holder process waits on a plain timer.
+// oxlint-disable effecttsgo/node-builtin-import -- The lock is tested against a real second process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

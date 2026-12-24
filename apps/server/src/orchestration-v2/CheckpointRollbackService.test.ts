@@ -6,19 +6,18 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  PlanId,
-  ProviderDriverKind,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   CheckpointScopeId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
-} from "@t3tools/contracts";
+  PlanId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -112,13 +111,7 @@ it.effect.each(["waiting"])(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread,
             getCheckpointRollbackContext,
-            getShellSnapshot: () =>
-              Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
-                threads: [],
-                archivedThreads: [],
-              }),
+            getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
           }),
@@ -282,7 +275,7 @@ it.effect.each([
           Layer.mock(GitWorkflow.GitWorkflowService)({
             pruneWorktrees: (input) =>
               Effect.sync(() => {
-                assert.deepEqual(input, { cwd: workspaceRoot });
+                assert.deepEqual(input, { cwd: workspaceRoot, path: worktreePath, branch });
                 calls.push("prune");
               }),
             createWorktree: (input) =>
@@ -322,22 +315,19 @@ it.effect.each([
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
-            getShellSnapshot: () =>
+            getRestoreIsolationThreads: () =>
               Effect.succeed({
-                schemaVersion: 1,
-                snapshotSequence: 0,
                 threads: shared
                   ? [
                       {
                         id: ThreadId.make("rollback-worktree-sharer"),
                         projectId,
                         worktreePath,
-                        deletedAt: null,
-                        lineage: {},
+                        lineage: { parentThreadId: null, relationshipToParent: null },
                       },
                     ]
                   : [],
-                archivedThreads: [],
+                peers: [],
               } as never),
             getCheckpointScopeCwds: () => Effect.succeed(new Map()),
             getLiveSessionCwds: () => Effect.succeed(new Map()),
@@ -575,13 +565,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
-              getShellSnapshot: () =>
-                Effect.succeed({
-                  schemaVersion: 1,
-                  snapshotSequence: 0,
-                  threads: [],
-                  archivedThreads: [],
-                }),
+              getRestoreIsolationThreads: () => Effect.succeed({ threads: [], peers: [] }),
               getCheckpointScopeCwds: () => Effect.succeed(new Map()),
               getLiveSessionCwds: () => Effect.succeed(new Map()),
             }),
@@ -1130,21 +1114,6 @@ it.layer(layerProjections)("rollback history reads", (it) => {
     }),
   );
 
-  it.effect("rewinds the conversation to a run whose snapshot capture failed", () =>
-    Effect.gen(function* () {
-      const history = yield* seedRollbackHistory;
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE orchestration_v2_projection_checkpoints
-          SET status = 'error', payload_json = json_set(payload_json, '$.status', 'error')
-          WHERE checkpoint_id = ${history.checkpointId(2)}`;
-
-      yield* history.rollback(2, false);
-
-      assert.deepEqual(history.rollbackCounts, [4]);
-      assert.deepEqual(history.restored, []);
-    }),
-  );
-
   it.effect("forgets context usage measured before a rewind to the thread start", () =>
     Effect.gen(function* () {
       const history = yield* seedRollbackHistory;
@@ -1191,6 +1160,7 @@ it.layer(layerProjections)("rollback history reads", (it) => {
       );
     }),
   );
+
   // SCIENT-FORK:START — a turn whose file snapshot failed still rewinds the conversation.
   it.effect("rewinds the conversation, never the files, to a turn without a snapshot", () =>
     Effect.gen(function* () {

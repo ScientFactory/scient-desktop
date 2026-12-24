@@ -23,11 +23,24 @@ NodeTest.test("only ordinary packaged source receives the PR installer proof", (
   ];
   NodeAssert.equal(windowsPackagingTier(ordinary), "pr");
   for (const input of [
+    "apps/web/src/i18n/translations/de.json",
+    "apps/server/src/provider/agentContextBudget.scient.json",
+    "apps/server/src/scient/latex/LatexBuildService.ts",
+    "apps/server/src/scient/whatsapp/wacliJson.ts",
+    "apps/web/src/releaseNotes/catalog.ts",
+    "apps/server/stories/ProviderSessions.story.ts",
+    "apps/mobile/src/lib/modelOptions.ts",
+    ".github/workflows/pr-size.yml",
+  ])
+    NodeAssert.equal(windowsPackagingTier([...ordinary, input]), "pr", input);
+  for (const input of [
     "apps/desktop/resources/installer.nsh",
     "apps/desktop/src/electron/ElectronUpdater.ts",
     "packages/shared/src/directoryEntries.ts",
     "packages/shared/src/scientDesktopIdentity.ts",
     "packages/shared/src/windowsSecurityDescriptor.ts",
+    "apps/server/src/workspace/folderAcl.ts",
+    ".github/workflows/windows-packaging.yml",
     "native/resource-monitor/build.rs",
     ".cargo/config.toml",
     "scripts/stage-synctex-runtime.ts",

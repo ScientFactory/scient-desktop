@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -13,11 +14,9 @@ import * as Electron from "electron";
 import { previewOwner } from "../scient/multiWindow/previewHostWindows.ts";
 import { msg } from "gt-i18n";
 
-import {
-  type DatabaseMigrationProgress,
-  type DesktopSnapShotEvent,
-  DEFAULT_CLIENT_SETTINGS,
-} from "@t3tools/contracts";
+import type { DesktopSnapShotEvent } from "@t3tools/contracts/ipc";
+import type { DatabaseMigrationProgress } from "@t3tools/contracts/server";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
 import * as DesktopClerk from "../app/DesktopClerk.ts";
@@ -39,6 +38,7 @@ import {
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
+  WINDOW_HIDDEN_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -52,21 +52,27 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import * as WslImagePaste from "./WslImagePaste.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
+import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { DesktopTelemetryPublisher } from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRestartTiming from "../app/DesktopRestartTiming.ts";
 // SCIENT-FORK:START — startup timing and background running, reported through the analytics path.
 import * as DesktopStartupTiming from "../scient/startupTiming/DesktopStartupTiming.ts";
 import * as DesktopBackgroundFacts from "../scient/backgroundRunning/DesktopBackgroundFacts.ts";
+import * as DesktopUpdateFacts from "../scient/updateOutcomes/DesktopUpdateFacts.ts";
 import {
   clearAwaitingFirstReveal,
   markAwaitingFirstReveal,
 } from "../scient/backgroundRunning/firstReveal.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK:START — the startup splash names WSL only while the primary backend uses it.
+import { startupSplashLabel } from "../scient/startupSplash/startupSplashLabel.ts";
+import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
+// SCIENT-FORK:END
 // SCIENT-FORK:START — near-full default size and one-time size updates for older profiles.
 import { applyOneTimeMainWindowSizing, nearFullMainWindowSize } from "./scientMainWindowSizing.ts";
-export { resolveOneTimeMainWindowSizeIncrease } from "./scientMainWindowSizing.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — several app windows share one desktop process.
 import {
@@ -85,7 +91,12 @@ import { BROWSER_TAB_BLINK_FEATURES } from "../scient/browser/passwordReveal.ts"
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 // SCIENT-FORK: no SpellCheckerLanguages import; Scient's configureSpelling sets the languages.
+// SCIENT-FORK:START — macOS can mirror the window buttons while the app runs in English.
+import { detectMirroredMacosWindowButtons, macosCloseButtonX } from "./scientMacosWindowButtons.ts";
+// SCIENT-FORK:END
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
+import { renderHtml } from "../DesktopHtml.ts";
+import connectingTemplate from "./connecting.html?raw";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
 
@@ -117,10 +128,16 @@ function parseMailtoAddress(rawUrl: string): Option.Option<string> {
 }
 
 const altMenus = new WeakMap<Electron.WebContents, ReturnType<typeof makeAltMenuTap>>();
+// SCIENT-FORK:START — each app window's quit shortcut, for the Browser pages it now shows.
+const quitShortcutHandlers = new WeakMap<
+  Electron.WebContents,
+  ReturnType<typeof makeQuitShortcutHandler>
+>();
+// SCIENT-FORK:END
 function syncMacosWindowButtons(window: Electron.BrowserWindow): void {
   if (window.isDestroyed() || window.isFullScreen()) return;
   window.setWindowButtonPosition({
-    x: 16,
+    x: macosCloseButtonX(), // SCIENT-FORK: 16 unless macOS mirrors the buttons.
     y: Math.round(
       (WORKSPACE_TOPBAR_HEIGHT * window.webContents.getZoomFactor()) / 2 -
         MACOS_WINDOW_BUTTON_RADIUS,
@@ -323,6 +340,11 @@ function windowBoundsEqual(
   );
 }
 
+type WindowState = {
+  readonly bounds: DesktopAppSettings.DesktopWindowBounds;
+  readonly isMaximized: boolean;
+};
+
 export function resolveInitialMainWindowBounds(
   persistedBounds: DesktopAppSettings.DesktopWindowBounds | null,
   displays: readonly DisplayBounds[],
@@ -342,18 +364,103 @@ export function resolveInitialMainWindowBounds(
   // SCIENT-FORK:END
 }
 
+function restoredOnAnotherDisplay(
+  previousBounds: DisplayBounds,
+  currentBounds: DisplayBounds,
+  displays: readonly DisplayBounds[],
+): boolean {
+  const previousDisplay = displayMatching(previousBounds, displays);
+  return (
+    previousDisplay !== undefined &&
+    windowFitsWithinDisplay(previousBounds, previousDisplay) &&
+    displayMatching(currentBounds, displays) !== previousDisplay
+  );
+}
+
+// Remembers the last state seen while the window was not minimized.
+function makeWindowStateReader(
+  window: Electron.BrowserWindow,
+  initialState: WindowState | null,
+): () => WindowState | null {
+  let lastState = initialState;
+  return () => {
+    if (window.isDestroyed()) {
+      return null;
+    }
+    // Minimized windows report stale state on some platforms (macOS: not maximized, the
+    // pre-move normal frame; Windows: -32000), so they keep the state seen before minimizing.
+    if (window.isMinimized()) {
+      return lastState;
+    }
+    const isMaximized = window.isMaximized();
+    const bounds =
+      window.isFullScreen() || isMaximized
+        ? normalBoundsOnWindowDisplay(
+            window.getNormalBounds(),
+            window.getBounds(),
+            readDisplayBoundsOrEmpty(),
+          )
+        : window.getBounds();
+    const normalizedBounds = DesktopAppSettings.normalizeMainWindowBounds({
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.round(bounds.width),
+      height: Math.round(bounds.height),
+    });
+    lastState = normalizedBounds === null ? null : { bounds: normalizedBounds, isMaximized };
+    return lastState;
+  };
+}
+
+// Windows can restore a hidden-titlebar window onto the primary display, and emits move there
+// before restore, so the state to return to is captured at minimize.
+function returnToDisplayAfterRestore(
+  window: Electron.BrowserWindow,
+  readState: () => WindowState | null,
+): void {
+  let minimizedState: WindowState | null = null;
+  const returnToDisplay = () => {
+    const previous = minimizedState;
+    minimizedState = null;
+    if (
+      previous === null ||
+      window.isDestroyed() ||
+      window.isMinimized() ||
+      window.isFullScreen() ||
+      !restoredOnAnotherDisplay(previous.bounds, window.getBounds(), readDisplayBoundsOrEmpty())
+    ) {
+      return;
+    }
+    if (window.isMaximized()) window.unmaximize();
+    window.setBounds(previous.bounds);
+    if (previous.isMaximized) window.maximize();
+  };
+  window.on("minimize", () => {
+    minimizedState = readState();
+  });
+  window.on("restore", () => {
+    // Electron drops setBounds on a maximized window while it is still emitting restore.
+    setImmediate(returnToDisplay);
+  });
+}
+
 function buildConnectingSplashDataUrl(
   shouldUseDarkColors: boolean,
   progress: DatabaseMigrationProgress | null,
+  // SCIENT-FORK:START — Scient's label for a primary backend that isn't WSL; null keeps T3's.
+  startingLabel: string | null,
+  // SCIENT-FORK:END
 ): string {
   const background = getInitialWindowBackgroundColor(shouldUseDarkColors);
   const label = shouldUseDarkColors ? "#9ca3af" : "#6b7280";
   const accent = shouldUseDarkColors ? "#f8fafc" : "#1f2937";
   const track = shouldUseDarkColors ? "rgba(248,250,252,0.18)" : "rgba(31,41,55,0.18)";
+  // SCIENT-FORK:START — name WSL only while the primary backend uses it.
   const message = progress
     ? `Finishing update · step ${progress.current} of ${progress.total}<br><span${progress.long ? "" : ' style="visibility:hidden"'}>This step can take a while.</span>`
-    : "Connecting to WSL…";
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%}body{background:${background};color:${label};font-family:system-ui,-apple-system,'Segoe UI',sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;-webkit-user-select:none;user-select:none;-webkit-app-region:drag}.spinner{width:26px;height:26px;border:3px solid ${track};border-top-color:${accent};border-radius:50%;animation:spin .8s linear infinite}.label{font-size:13px;text-align:center;line-height:1.5}@keyframes spin{to{transform:rotate(360deg)}}</style></head><body><div class="spinner"></div><div class="label">${message}</div></body></html>`;
+    : (startingLabel ?? "Connecting to WSL…");
+  // SCIENT-FORK:END
+  const html = renderHtml(connectingTemplate, { background, label, accent, track, message });
   return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
 }
 
@@ -415,7 +522,7 @@ function getWindowTitleBarOptions(
       // Reports where macOS put the buttons (left, or right in a right-to-left locale) to the page.
       titleBarOverlay: true,
       trafficLightPosition: {
-        x: 16,
+        x: macosCloseButtonX(), // SCIENT-FORK: 16 unless macOS mirrors the buttons.
         y: WORKSPACE_TOPBAR_HEIGHT / 2 - MACOS_WINDOW_BUTTON_RADIUS,
       },
     };
@@ -470,6 +577,8 @@ function bindFirstRevealTrigger(
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const env = yield* HostProcess.Environment;
+  const isWsl = environment.platform === "linux" && (env.WSL_DISTRO_NAME || env.WSL_INTEROP);
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
   const electronMenu = yield* ElectronMenu.ElectronMenu;
@@ -490,6 +599,11 @@ export const make = Effect.gen(function* () {
   const backgroundFacts = yield* Effect.serviceOption(
     DesktopBackgroundFacts.DesktopBackgroundFacts,
   );
+  const facts = yield* Effect.serviceOption(DesktopUpdateFacts.DesktopUpdateFacts);
+  let buttonsReported = false;
+  // SCIENT-FORK:END
+  // SCIENT-FORK:START — the startup splash names WSL only while the primary backend uses it.
+  const wslEnvironment = yield* Effect.serviceOption(DesktopWslEnvironment.DesktopWslEnvironment);
   // SCIENT-FORK:END
   const backendReadyRef = yield* Ref.make(false);
   // SCIENT-FORK: only the first automatic window may open quietly. A Dock click
@@ -660,6 +774,7 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
+        scrollBounce: true,
         // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
         backgroundThrottling: false,
         contextIsolation: true,
@@ -681,6 +796,7 @@ export const make = Effect.gen(function* () {
       return Option.none();
     }
 
+    if (isWsl) WslImagePaste.trackWslImagePaste(window.webContents);
     pendingMainReveals.set(window, Effect.void);
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
@@ -707,38 +823,12 @@ export const make = Effect.gen(function* () {
     let boundsPersistenceEnabled =
       !additionalWindow && (persistedBounds === null || restoredPersistedBounds);
     // SCIENT-FORK:END
-    let lastPersistableState: {
-      readonly bounds: DesktopAppSettings.DesktopWindowBounds;
-      readonly isMaximized: boolean;
-    } | null = null;
-    const readPersistableState = () => {
-      if (window.isDestroyed()) {
-        return null;
-      }
-      // Minimized windows report stale state on some platforms (macOS: not maximized, the
-      // pre-move normal frame; Windows: -32000), so they keep the state seen before minimizing.
-      if (window.isMinimized()) {
-        return lastPersistableState;
-      }
-      const isMaximized = window.isMaximized();
-      const bounds =
-        window.isFullScreen() || isMaximized
-          ? normalBoundsOnWindowDisplay(
-              window.getNormalBounds(),
-              window.getBounds(),
-              readDisplayBoundsOrEmpty(),
-            )
-          : window.getBounds();
-      const persistableBounds = DesktopAppSettings.normalizeMainWindowBounds({
-        x: Math.round(bounds.x),
-        y: Math.round(bounds.y),
-        width: Math.round(bounds.width),
-        height: Math.round(bounds.height),
-      });
-      lastPersistableState =
-        persistableBounds === null ? null : { bounds: persistableBounds, isMaximized };
-      return lastPersistableState;
-    };
+    const readPersistableState = makeWindowStateReader(
+      window,
+      restoredPersistedBounds
+        ? { bounds: persistedBounds, isMaximized: persistedSettings.mainWindowMaximized }
+        : null,
+    );
     const fallbackWindowBounds = boundsPersistenceEnabled
       ? null
       : (readPersistableState()?.bounds ?? null);
@@ -1039,6 +1129,7 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ),
+      watchKeyHold: environment.platform === "darwin" ? watchMacKeyHold : undefined,
       notify: (hint) => {
         if (!window.isDestroyed()) {
           window.webContents.send(QUIT_SHORTCUT_CHANNEL, hint);
@@ -1055,6 +1146,9 @@ export const make = Effect.gen(function* () {
         void runPromise(electronApp.quit);
       },
     });
+    // SCIENT-FORK:START
+    quitShortcutHandlers.set(window.webContents, quitShortcutHandler);
+    // SCIENT-FORK:END
     // SCIENT-FORK:START — this app window's own pop-outs. Another app window's page draws its own,
     // so they outlive this page's reload, crash or close.
     const ownThreadPopouts = new Set<Electron.BrowserWindow>();
@@ -1089,9 +1183,19 @@ export const make = Effect.gen(function* () {
           }
         });
       }
+      if (environment.platform === "win32") {
+        const readPopoutState = makeWindowStateReader(popout, null);
+        readPopoutState();
+        popout.on("resize", readPopoutState);
+        popout.on("move", readPopoutState);
+        popout.on("maximize", readPopoutState);
+        popout.on("unmaximize", readPopoutState);
+        returnToDisplayAfterRestore(popout, readPopoutState);
+      }
       popout.webContents.setWindowOpenHandler(openWebLink);
       // A focused pop-out must not let the quit shortcut skip its confirmation.
       popout.webContents.on("before-input-event", quitShortcutHandler);
+      if (isWsl) WslImagePaste.trackWslImagePaste(popout.webContents);
       // The document must stay the empty one the app draws into.
       popout.webContents.on("will-navigate", (event, url) => {
         event.preventDefault();
@@ -1134,21 +1238,28 @@ export const make = Effect.gen(function* () {
     if (altMenuTap) {
       altMenus.set(window.webContents, altMenuTap);
       window.on("blur", altMenuTap.reset);
-      // A focused Browser page receives the keys instead of the app page.
-      window.webContents.on("did-attach-webview", (_event, contents) => {
-        contents.on("before-input-event", (_inputEvent, input) => {
-          // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
-          if (!contents.isFocused() || contents.focusedFrame === null) {
-            return;
-          }
-          altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
-        });
+    }
+    // A focused Browser page receives the keys instead of the app page.
+    window.webContents.on("did-attach-webview", (_event, contents) => {
+      contents.on("before-input-event", (inputEvent, input) => {
+        // Agent input reaches unfocused pages too; only a page holding keyboard focus counts.
+        // SCIENT-FORK:START — a Browser page can move to another window, which then owns its keys;
+        // the window it first attached to may be gone.
+        if (!contents.isFocused() || contents.focusedFrame === null) {
+          return;
+        }
+        const owner = previewOwner(contents) ?? (window.isDestroyed() ? null : window.webContents);
+        if (owner) quitShortcutHandlers.get(owner)?.(inputEvent, input);
+        altMenus.get(previewOwner(contents) ?? contents)?.onKey(input);
+        // SCIENT-FORK:END
+      });
+      if (altMenuTap) {
         contents.on("input-event", (_inputEvent, input) => {
           if (input.type === "mouseDown" || input.type === "mouseWheel")
             altMenus.get(previewOwner(contents) ?? contents)?.disarm();
         });
-      });
-    }
+      }
+    });
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
@@ -1201,6 +1312,21 @@ export const make = Effect.gen(function* () {
       void runPromise(electronWindow.setMain(window));
     });
     // SCIENT-FORK:END
+    // While a pop-out holds throttling off, this page reads as visible even when minimized or hidden.
+    const sendHiddenState = () => {
+      if (window.isDestroyed()) return;
+      window.webContents.send(
+        WINDOW_HIDDEN_STATE_CHANNEL,
+        window.isMinimized() || !window.isVisible(),
+      );
+    };
+    window.on("minimize", sendHiddenState);
+    window.on("restore", sendHiddenState);
+    if (environment.platform === "win32") {
+      returnToDisplayAfterRestore(window, readPersistableState);
+    }
+    window.on("hide", sendHiddenState);
+    window.on("show", sendHiddenState);
 
     if (environment.platform === "darwin") {
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
@@ -1280,7 +1406,22 @@ export const make = Effect.gen(function* () {
       // SCIENT-FORK: a page that loaded (crash recovery included) needs no retry.
       failedLoads.delete(window);
       developmentLoadRetryIndex = 0;
-      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      if (environment.platform === "darwin") {
+        syncMacosWindowButtons(window);
+        // SCIENT-FORK:START — the page reports the room Electron reserved, once it has loaded.
+        void detectMirroredMacosWindowButtons(window).then(
+          (mirrored) => {
+            if (!mirrored) return;
+            syncMacosWindowButtons(window);
+            if (buttonsReported || Option.isNone(facts)) return;
+            buttonsReported = true;
+            void runPromise(facts.value.record("app.window.buttons_corrected", {}));
+          },
+          // The page went away while answering; the next load measures again.
+          () => undefined,
+        );
+        // SCIENT-FORK:END
+      }
     });
     window.webContents.on(
       "did-fail-load",
@@ -1574,7 +1715,13 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         if (splash.isDestroyed() || (yield* Ref.get(desktopState.quitting))) return;
         const progress = yield* Ref.get(desktopState.databaseMigrationProgress);
-        const url = buildConnectingSplashDataUrl(shouldUseDarkColors, progress);
+        // SCIENT-FORK:START — label the splash for the primary backend as configured now.
+        const url = buildConnectingSplashDataUrl(
+          shouldUseDarkColors,
+          progress,
+          yield* startupSplashLabel(desktopSettings, wslEnvironment),
+        );
+        // SCIENT-FORK:END
         if (url === renderedUrl) return;
         const loaded = yield* Effect.promise(() =>
           splash.loadURL(url).then(

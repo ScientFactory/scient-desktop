@@ -11,7 +11,7 @@ decisions and technical constraints intact. Honor approval already given.
 - `apps/server`: provider processes, workspace operations, persistence,
   orchestration, terminals and version control.
 - `apps/web`: React client; `apps/desktop`: Electron/native integration;
-  `apps/mobile`: React Native; `apps/marketing`: marketing site.
+  `apps/mobile`: React Native; `apps/mobile-nitro`: Nitro UI; `apps/marketing`: marketing site.
 - `packages/contracts`: schemas/contracts; `packages/shared`: utilities;
   `packages/client-runtime`: shared client connections and domain state.
 - `packages/scient-*`: Scient capabilities. Check the relevant owner and integration
@@ -65,7 +65,8 @@ Route models/sessions by provider instance ID, not driver kind. Adapters own pro
 differences; shared UI consumes capabilities. Unknown, unsupported, default and
 explicit settings differ. Shared changes cover affected clients, entry points,
 adapters and connection modes. Settings changes cover existing configurations, fresh setup
-and reload.
+and reload. Check both mobile clients and the corresponding agent tools when a command
+changes. Share client logic in `packages/client-runtime`. See [client parity](docs/internals/18_client-parity.md).
 
 ## Development traps
 

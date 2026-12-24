@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Cached zotero.org key checks are keyed by a digest, never the key, and expire by wall clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Cached zotero.org key checks are keyed by a digest, never the key, and expire by wall clock.
 import * as NodeCrypto from "node:crypto";
 
 import type {

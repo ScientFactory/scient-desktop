@@ -3,7 +3,7 @@ import {
   type ProviderSkillSetEnabledInput,
   type ProviderSkillReadDocumentInput,
   type ProviderSkillSetEnabledResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSkills";
 import * as Path from "effect/Path";
 import { readContainedPluginText } from "../extensions/LocalPluginContents.ts";
 import * as Effect from "effect/Effect";

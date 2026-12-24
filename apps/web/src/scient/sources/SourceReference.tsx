@@ -3,7 +3,7 @@ import {
   SCIENT_REFERENCE_STYLES,
   type ScientReferenceStyleId,
 } from "@scientfactory/scient-citations/styles";
-import type { ScientSourceDetailResult } from "@t3tools/contracts";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import * as Schema from "effect/Schema";
 import { Check, Copy, PenLine } from "lucide-react";
 import { useEffect, useState } from "react";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the Node HTTP boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -21,11 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { runCliWith } from "../binCli.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
-import {
-  CLOUD_ENDPOINT_RUNTIME_CONFIG,
-  CLOUD_LINKED_USER_ID,
-  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-} from "../cloud/config.ts";
+import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts"; // SCIENT-FORK
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -75,12 +71,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
   (it) => {
     const runConnect = (
       recordedPid: number,
+      command: "unlink" | "status" = "unlink",
       options?: {
-        readonly portFreed?: boolean;
-        readonly command?: "unlink" | "status";
-        readonly linkMode?: "managed" | "publish_only";
-        /** Linked from desktop, web, or mobile: no CLI-desired link is stored. */
-        readonly linkedByApp?: boolean;
         // SCIENT-FORK:START — Scient Accounts: a running server that fails to unlink keeps its link.
         /** A stored link, and whether the running server fails to unlink it. */
         readonly failUnlink?: boolean;
@@ -122,11 +114,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         if (address === null || typeof address === "string") {
           return yield* Effect.die(new Error("Expected a TCP address"));
         }
-        if (options?.portFreed) {
-          yield* Effect.callback<void>((resume) => {
-            server.close(() => resume(Effect.void));
-          });
-        }
 
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-unlink-test-" });
@@ -147,31 +134,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           );
         }
         // SCIENT-FORK:END
-        if (options?.command === "status") {
+        if (command === "status") {
           // Status asks the server for reachability only for a managed link.
           yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
-          yield* options.linkedByApp
-            ? Effect.all([
-                fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${CLOUD_LINKED_USER_ID}.bin`,
-                  "user_app_linked",
-                ),
-                fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${CLOUD_ENDPOINT_RUNTIME_CONFIG}.bin`,
-                  "{}",
-                ),
-                fs.writeFileString(
-                  `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
-                  "relay_credential",
-                ),
-              ])
-            : fs.writeFileString(
-                `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
-                options.linkMode ?? "managed",
-              );
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
+            "managed",
+          );
         }
 
-        yield* runCliWith(["connect", options?.command ?? "unlink", "--base-dir", baseDir], {
+        yield* runCliWith(["connect", command, "--base-dir", baseDir], {
           version: "0.0.0",
           cloudEnabled: true,
         }).pipe(
@@ -212,7 +184,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     // SCIENT-FORK:START — Scient Accounts: a running server that fails to unlink keeps its link.
     it.effect("leaves the clear to the running server's own unlink", () =>
       Effect.gen(function* () {
-        const { requests, linkKept } = yield* runConnect(process.pid, { failUnlink: false });
+        const { requests, linkKept } = yield* runConnect(process.pid, "unlink", {
+          failUnlink: false,
+        });
 
         assert.include(requests, "POST /api/connect/unlink");
         // regression: the CLI cleared the link again itself, outside the server's turn, where it
@@ -227,7 +201,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const arrival = new Promise<void>((resolve) => (arrived = resolve));
         let release: () => void = () => {};
         const released = new Promise<void>((resolve) => (release = resolve));
-        const running = yield* runConnect(process.pid, {
+        const running = yield* runConnect(process.pid, "unlink", {
           failUnlink: false,
           slowUnlink: { arrived, released },
         }).pipe(Effect.forkChild);
@@ -243,7 +217,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("clears the stored link itself only with no server running", () =>
       Effect.gen(function* () {
-        const { linkKept } = yield* runConnect(deadPid, { portFreed: true, failUnlink: false });
+        const { linkKept } = yield* runConnect(deadPid, "unlink", { failUnlink: false });
 
         assert.isFalse(linkKept);
       }),
@@ -251,7 +225,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("leaves the link to a running server that didn't unlink", () =>
       Effect.gen(function* () {
-        const { requests, linkKept } = yield* runConnect(process.pid, { failUnlink: true });
+        const { requests, linkKept } = yield* runConnect(process.pid, "unlink", {
+          failUnlink: true,
+        });
 
         assert.include(requests, "POST /api/connect/unlink");
         // regression: the CLI cleared the link itself, under the running server's relay.
@@ -270,7 +246,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("status does not send a token to whatever took over a dead server's port", () =>
       Effect.gen(function* () {
-        const { requests } = yield* runConnect(deadPid, { command: "status" });
+        const { requests } = yield* runConnect(deadPid, "status");
 
         assert.deepEqual(requests, []);
       }),
@@ -278,7 +254,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
     it.effect("status asks a running server to check reachability", () =>
       Effect.gen(function* () {
-        const { requests } = yield* runConnect(process.pid, { command: "status" });
+        const { requests } = yield* runConnect(process.pid, "status");
 
         assert.deepEqual(requests, ["POST /api/connect/reachability"]);
       }),

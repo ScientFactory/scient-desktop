@@ -2,11 +2,9 @@
  * Unknown drivers fail closed for connector delivery. Every built-in needs an explicit reviewed
  * remote-HTTP-MCP capability decision; see docs/internals/scient-extensions.md.
  */
-import type {
-  ConnectorProviderSupport,
-  ProviderDriverKind,
-  ServerProviders,
-} from "@t3tools/contracts";
+import type { ConnectorProviderSupport } from "@t3tools/contracts/scient/extensions";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviders } from "@t3tools/contracts/server";
 
 export type ConnectorTransportSupport =
   | { readonly status: "supported" }

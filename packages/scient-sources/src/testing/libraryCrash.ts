@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: kills real child processes mid-write in temporary folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: kills real child processes mid-write in temporary folders.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

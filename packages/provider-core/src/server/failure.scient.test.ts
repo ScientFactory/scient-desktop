@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderSessionId } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 
 import { knownProviderFailureMessage, makeProviderFailure } from "./failure.ts";

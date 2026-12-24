@@ -1,9 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests serve fixture client files from a temporary directory.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests serve fixture client files from a temporary directory.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { ScientDocumentPageExpectation } from "@t3tools/contracts";
+import type { ScientDocumentPageExpectation } from "@t3tools/contracts/scientDocumentExport";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";

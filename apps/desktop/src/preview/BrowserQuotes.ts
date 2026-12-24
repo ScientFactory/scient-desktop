@@ -1,5 +1,5 @@
 import type { IpcRenderer } from "electron";
-import type { BrowserQuoteOptions, BrowserQuoteSelection } from "@t3tools/contracts";
+import type { BrowserQuoteOptions, BrowserQuoteSelection } from "@t3tools/contracts/ipc";
 import { QUOTE_CHANNEL, QUOTE_OPTIONS_CHANNEL } from "./GuestProtocol.ts";
 
 // Only the action bar lives on the page. The editor and its draft stay in Scient.

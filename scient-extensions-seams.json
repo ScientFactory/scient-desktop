@@ -13,8 +13,10 @@
     "apps/server/src/orchestration-v2/Adapters/PluginKeyOverrides.scient.test.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.ts",
     "apps/server/src/provider/Drivers/PluginKeyProviderConfig.test.ts",
+    ".github/scripts/shared-test-files.mjs",
     "apps/server/src/testUtils/pureUnitFiles.json",
     "apps/server/src/testUtils/ScientRpcServices.test-support.ts",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "packages/contracts/src/scient/extensions.ts",
     "packages/contracts/src/scient/extensionRpcs.ts",
@@ -55,7 +57,9 @@
     "scripts/dev-identity.mjs",
     "apps/server/src/mcpApps/ThreadMcpStatusRegistry.ts",
     "apps/mobile/src/features/threads/ThreadMcpStatusRequests.tsx",
-    "packages/shared/src/settingsServerDelivery.ts"
+    "packages/shared/src/settingsServerDelivery.ts",
+    "apps/server/src/scient/ScientMcpGatewayGate.ts",
+    "apps/web/src/scient/accounts/credentialRepair.ts"
   ],
   "extensionsDiffSignals": [
     "ConnectorRuntime",
@@ -199,17 +203,17 @@
     {
       "path": "apps/web/src/components/settings/SettingsSidebarNav.tsx",
       "anchor": "/settings/extensions",
-      "purpose": "Link Settings \u2192 Extensions from the maintained Settings shell."
+      "purpose": "Link Settings → Extensions from the maintained Settings shell."
     },
     {
       "path": "apps/web/src/components/settings/settingsSearch.ts",
       "anchor": "/settings/extensions",
-      "purpose": "Make Settings \u2192 Extensions discoverable through Settings search."
+      "purpose": "Make Settings → Extensions discoverable through Settings search."
     },
     {
       "path": "apps/web/src/routeTree.gen.ts",
       "anchor": "SettingsExtensionsRouteImport",
-      "purpose": "Generated registration for the fork-owned Settings \u2192 Extensions routes. Regenerated from apps/web/src/routes, never hand-edited, so it intentionally carries no SCIENT-FORK markers."
+      "purpose": "Generated registration for the fork-owned Settings → Extensions routes. Regenerated from apps/web/src/routes, never hand-edited, so it intentionally carries no SCIENT-FORK markers."
     },
     {
       "path": "packages/client-runtime/src/rpc/client.ts",
@@ -217,8 +221,8 @@
       "purpose": "Treat the extensions change feed as a subscription stream in the shared RPC client."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scient/extensions.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scient/extensions.ts",
       "purpose": "Export the fork-owned extensions and vault-reference contracts."
     },
     {
@@ -307,7 +311,7 @@
       "purpose": "T3's \"use in another app (MCP)\" palette action lists \"connector\" as a search word; Scient only hides the action without cloud public config. Not part of Scient Extensions."
     },
     {
-      "path": "patches/@cursor__sdk@1.5.5.patch",
+      "path": "patches/@cursor__sdk@1.7.0.patch",
       "anchor": "createLocalExecutor",
       "purpose": "T3's patch to Cursor's bundled SDK; Cursor's minified code names its own connectors. Not part of Scient Extensions."
     },
@@ -385,6 +389,21 @@
       "path": "apps/server/src/cli/connect.ts",
       "anchor": "const hasManagedLink = ",
       "purpose": "T3's `mcp url` check for a live Connect tunnel connector; the word matches the connector signal but it carries no Scient connector."
+    },
+    {
+      "path": "packages/provider-pi/src/server/mcpExtension.ts",
+      "anchor": "const registerConnectorTools = () => {",
+      "purpose": "Register each delivered connector's tools in T3's typed Pi extension with a server prefix, following T3's tool exposure."
+    },
+    {
+      "path": "apps/mobile/src/features/settings/settings-search.ts",
+      "anchor": "`connector`,",
+      "purpose": "T3's own search keyword for the mobile Tools page; Scient adds nothing here. Classified so a later Scient edit is reviewed."
+    },
+    {
+      "path": "apps/mobile-nitro/src/features/settings/SettingsScreen.tsx",
+      "anchor": "SCIENT-FORK: Decision A keeps Tools out of navigation.",
+      "purpose": "Keep the Nitro Tools entry out of navigation while Scient uses its own connector relay."
     }
   ],
   "scientMounts": [
@@ -451,7 +470,7 @@
     {
       "path": "apps/web/src/scient/settings/settingsPageScopes.ts",
       "anchor": "\"/settings/extensions\"",
-      "purpose": "Scope Settings \u2192 Extensions to one environment, like the other per-server settings pages."
+      "purpose": "Scope Settings → Extensions to one environment, like the other per-server settings pages."
     },
     {
       "path": "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.wake.testkit.ts",
@@ -650,7 +669,7 @@
     },
     {
       "path": "apps/server/src/server.testkit.ts",
-      "anchor": "SCIENT-FORK:START \u2014 the real extensions owners, as the server composes them.",
+      "anchor": "SCIENT-FORK:START — the real extensions owners, as the server composes them.",
       "purpose": "Compose the real extensions owners into the shared server router test harness."
     },
     {

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import type {
   ScientReferenceCheckRequest,
   ScientReferenceResolveRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientReferences";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

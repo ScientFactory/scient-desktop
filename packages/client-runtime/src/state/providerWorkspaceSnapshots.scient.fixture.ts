@@ -1,10 +1,9 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerConfig,
-  type ServerProvider,
-  type ServerProviderWorkspaceSnapshot,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ServerConfig,
+  ServerProvider,
+  ServerProviderWorkspaceSnapshot,
+} from "@t3tools/contracts/server";
 
 export const INVENTORY_PROVIDER = ProviderInstanceId.make("inventory-provider");
 export const OTHER_INVENTORY_PROVIDER = ProviderInstanceId.make("other-provider");

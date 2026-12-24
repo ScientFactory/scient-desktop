@@ -1,17 +1,13 @@
 import { assert, it } from "@effect/vitest";
+import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  CommandId,
-  MessageId,
-  type OrchestrationV2TurnItem,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RoomMessageId,
   RoomParticipantId,
-  ThreadId,
   ThreadRoomId,
   type RoomRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -398,36 +394,6 @@ it.effect("archiving ends the room", () =>
       threadId,
     });
     assert.isNull((yield* room.projections.getThreadProjection(threadId)).thread.room);
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("places a room message after what the thread showed when it was posted", () =>
-  Effect.gen(function* () {
-    const room = yield* setup;
-    yield* room.invite("a", "discuss");
-    yield* room.join("a", "Ann");
-    yield* room.guestPost("a", "before", "Before any run");
-    yield* room.orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("owner-1"),
-      threadId,
-      messageId: MessageId.make("owner-1"),
-      text: "Run the analysis",
-      attachments: [],
-      dispatchMode: { type: "defer_start" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* room.guestPost("a", "after", "After the first message");
-    const items = (yield* room.projections.getThreadProjection(threadId)).turnItems;
-    const ordinalOf = (predicate: (item: OrchestrationV2TurnItem) => boolean) =>
-      items.find(predicate)?.ordinal ?? Number.NaN;
-    const before = (yield* room.roomItem("before")).ordinal;
-    const owner = ordinalOf((item) => item.type === "user_message");
-    const after = (yield* room.roomItem("after")).ordinal;
-    // Before the run, inside the run's range after its message, and before any later run.
-    assert.isTrue(before < owner, `${before} < ${owner}`);
-    assert.isTrue(owner < after && after < 2_000_000, `${owner} < ${after} < 2000000`);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- this opt-in qualification provisions real pinned artifacts.
 import * as NodeModule from "node:module";
 import * as NodeProcess from "node:process";
 
@@ -9,11 +8,11 @@ import {
   ComputeLanguageId,
   ComputeSessionId,
   ComputeToolkitId,
-  DEFAULT_SERVER_SETTINGS,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeManagedRuntimeStatus,
   type ComputeOperationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect } from "@effect/vitest";
 import { describe, it } from "vite-plus/test";
@@ -43,12 +42,11 @@ import { ComputeRecipeNetwork } from "./ComputeRecipeSource.ts";
 import { managedPythonFileCheck } from "./ManagedPythonScientificChecks.ts";
 import { layerKnownWorkspacesAllowAll } from "../workspace/knownWorkspaces.testkit.ts";
 
-const { toolkitTransitions } = NodeModule.createRequire(import.meta.url)(
+const { TOOLKIT_TRANSITIONS } = NodeModule.createRequire(import.meta.url)(
   "../../../../../.github/scripts/compute-ci-gate.mjs",
-) as { toolkitTransitions: (tier?: string) => number[] };
+) as { TOOLKIT_TRANSITIONS: ReadonlyArray<number> };
 
 const ENABLED = NodeProcess.env.SCIENT_TEST_MANAGED_PYTHON === "1";
-const TOOLKIT_TIER = NodeProcess.env.SCIENT_TOOLKIT_TIER;
 const PYTHON = ComputeLanguageId.make("python");
 const encodeDiagnostics = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -272,14 +270,14 @@ describe.runIf(ENABLED)("Scient-managed Python product", () => {
               ),
             ).toBe(true);
 
-            // Both sequences change one toolkit at a time and return to base with the original kernel alive.
+            // The sequence changes one toolkit at a time and returns to base with the original kernel alive.
             const optional = [
               "python-large-data",
               "python-image-analysis",
               "python-bioinformatics",
             ];
             let retainedToolkitSession: typeof session | undefined;
-            for (const mask of toolkitTransitions(TOOLKIT_TIER)) {
+            for (const mask of TOOLKIT_TRANSITIONS) {
               const toolkitIds = [
                 ComputeToolkitId.make("python-data-and-figures"),
                 ...optional.flatMap((id, index) =>

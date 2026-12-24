@@ -1,19 +1,13 @@
 import { expect, it } from "@effect/vitest";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  DeviceId,
-  EnvironmentId,
-  EventId,
-  OrchestratorMcpFailure,
-  PreviewTabId,
-  ProjectId,
-  ProviderInstanceId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DeviceId } from "@t3tools/contracts/device";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NetService from "@t3tools/shared/Net";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
@@ -28,9 +22,16 @@ import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
-import { TestClock } from "effect/testing";
-import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -46,6 +47,7 @@ import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
@@ -59,6 +61,10 @@ import * as PullRequestReadCache from "../pullRequest/PullRequestReadCache.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+// SCIENT-FORK:START — a snapshot without its picture still counts the picture's failure.
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { disabledAnalyticsService } from "../telemetry/ScientAnalytics.ts";
+// SCIENT-FORK:END
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import { layerNoWorkspaceBindings } from "../scient/projectScope/WorkspaceBindingTestUtils.ts"; // SCIENT-FORK
@@ -66,11 +72,14 @@ import { layerNoWorkspaceBindings } from "../scient/projectScope/WorkspaceBindin
 import { makeScientToolListLayer } from "./ScientMcpProtocol.ts";
 // SCIENT-FORK:END
 import * as McpClientInput from "./McpClientInput.ts";
+// SCIENT-FORK
+import { treeBudget } from "../scient/browser/SnapshotFocus.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
+import * as McpToolExposure from "./McpToolExposure.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -80,6 +89,7 @@ import { PreviewToolkit } from "./toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-test");
 const environmentDescriptor = descriptorOf(environmentId, "MCP HTTP server test");
@@ -138,13 +148,18 @@ const makeLayerPullRequestsSupport = (
       }),
     ),
   ).pipe(Layer.provide(layerPullRequests));
+  const layerGitManager = GitManager.layer.pipe(Layer.provide(layerPullRequestsOverride));
   return Layer.mergeAll(
     layerPullRequestsOverride,
     PullRequestReviewGuideService.layer.pipe(
       Layer.provide(PullRequestReviewGuides.layer),
       Layer.provide(layerPullRequestsOverride),
     ),
-    GitManager.layer.pipe(Layer.provide(layerPullRequestsOverride)),
+    layerGitManager,
+    PullRequestSyncReactor.layer.pipe(
+      Layer.provide(layerGitManager),
+      Layer.provide(layerPullRequestsOverride),
+    ),
     WorkspaceFolders.layer,
   ).pipe(Layer.provideMerge(layerSupport));
 };
@@ -508,6 +523,77 @@ it.effect("keeps screenshot results only for provider instances that recover the
   ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
 );
 
+// SCIENT-FORK:START — A failed picture leaves the page's text; a picture brings its scale.
+it.effect("answers with the page's text and why when the requested picture failed", () => {
+  // Recording runs detached from the tool response, so the event is awaited.
+  const recorded = Deferred.makeUnsafe<Readonly<Record<string, unknown>>>();
+  const analytics = Layer.succeed(
+    AnalyticsService.AnalyticsService,
+    AnalyticsService.AnalyticsService.of({
+      ...makeTestAnalytics(),
+      ...disabledAnalyticsService,
+      record: (event, properties) =>
+        event === "mcp.tool.invoked"
+          ? Deferred.succeed(recorded, properties ?? {}).pipe(Effect.as(true))
+          : Effect.succeed(true),
+    }),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const reason =
+        "The browser is not producing screenshot frames. For a desktop tab, show or restore the Scient window and try again.";
+      yield* serveSnapshots("mcp-no-picture-client", {
+        ...snapshotResult,
+        screenshot: { width: 10, height: 5 },
+        imageUnavailable: { reason, failureClass: "screenshot_no_frames" },
+      });
+
+      const snapshot = yield* callSnapshot({
+        tabId: alternateTabId,
+        includeImage: true,
+        save: true,
+      });
+
+      expect(snapshot.isError).toBe(false);
+      expect(snapshot.structuredContent).toMatchObject({
+        visibleText: "Example",
+        screenshot: { width: 10, height: 5 },
+        imageUnavailable: { reason, failureClass: "screenshot_no_frames" },
+      });
+      expect(snapshot.structuredContent).not.toHaveProperty("screenshotPath");
+      expect(snapshot.content.map((block) => block.type)).not.toContain("image");
+      expect(snapshot.content.at(-1)).toEqual({
+        type: "text",
+        text: `Image unavailable: ${reason}`,
+      });
+      // Counted as the picture's failure was when it failed the whole call.
+      expect(yield* Deferred.await(recorded)).toMatchObject({
+        tool: "preview_snapshot",
+        outcome: "ok",
+        failureClass: "screenshot_no_frames",
+      });
+    }),
+  ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(analytics))));
+});
+
+it.effect("tells the agent how many CSS pixels each picture pixel spans", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* serveSnapshots("mcp-scale-client", {
+        ...snapshotResult,
+        screenshot: { ...snapshotResult.screenshot, cssPerPixel: 1.25 },
+      });
+
+      const snapshot = yield* callSnapshot({ tabId: alternateTabId, includeImage: true });
+
+      expect(snapshot.structuredContent).toMatchObject({
+        screenshot: { mimeType: "image/png", width: 10, height: 5, cssPerPixel: 1.25 },
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+// SCIENT-FORK:END
+
 it.effect("refuses preview tools to a client outside a thread before they run", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -555,10 +641,12 @@ it.effect("checks each preview_act action against that action's own input", () =
         key: "Enter",
       });
       expect(click.isError).toBe(false);
-      expect(inputs[0]).toEqual({ locator: "text=Send" });
+      // SCIENT-FORK: Clicks and typing carry how long to wait for their target.
+      expect(inputs[0]).toEqual({ locator: "text=Send", targetWaitMs: 3_000 });
 
       yield* callTool("preview_act", { action: "type", selector: "#name", text: "Ada" });
-      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada" });
+      // SCIENT-FORK
+      expect(inputs.at(-2)).toEqual({ selector: "#name", text: "Ada", targetWaitMs: 3_000 });
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -605,6 +693,21 @@ it.effect("decodes a JSON-stringified delegate target as the same object", () =>
       },
     });
     expect(calls[1]).toEqual(calls[0]);
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
+it.effect.each([
+  { name: "object", encode: (target: unknown) => target },
+  { name: "JSON text", encode: (target: unknown) => JSON.stringify(target) },
+])("rejects unknown delegate target keys: $name", ({ encode }) => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const target = encode({ providerInstanceId: "antigravity", modelName: "claude-opus-5-5" });
+    const error = yield* Effect.flip(callTool("delegate_task", { task: "Inspect", target }));
+    expect(error).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(error.message).toContain('Unknown argument "target.modelName"');
+    expect(error.message).toContain("target.model,");
+    expect(calls).toEqual([]);
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -690,6 +793,42 @@ it.effect("bounds large ARIA trees without dropping every server locator", () =>
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+// SCIENT-FORK:START
+it.effect("never cuts a tree that fills the room its reply has", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const page = {
+        url: `https://example.test/${"長".repeat(3_000)}`,
+        title: "見出し".repeat(1_000),
+        // The reply cuts this text inside the emoji.
+        visibleText: `${"本文\n".repeat(666)}a🧪${"本文\n".repeat(4_000)}`,
+      };
+      const { data, ...screenshot } = snapshotResult.screenshot;
+      const accessibilityTree = "x".repeat(
+        treeBudget({ ...snapshotResult, ...page, screenshot }) - 2,
+      );
+      yield* serveSnapshots("mcp-chosen-tree", {
+        ...snapshotResult,
+        ...page,
+        screenshot: { ...screenshot, data },
+        accessibilityTree,
+        consoleEntries: Array.from({ length: 100 }, () => ({
+          level: "log",
+          text: "entry ".repeat(80),
+          timestamp: "t",
+        })),
+      });
+      // The saved picture's path comes with the page, not instead of some of it.
+      const result = yield* callSnapshot({ includeImage: true, save: true });
+      expect(result.structuredContent).toMatchObject({
+        accessibilityTree,
+        screenshotPath: expect.stringContaining("browser-screenshot"),
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+// SCIENT-FORK:END
 
 it.effect("keeps the snapshot text under the agent's output ceiling", () =>
   Effect.scoped(
@@ -1175,7 +1314,7 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
     Layer.provideMerge(layerEnvironment),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(ServerSecretStore.layer),
-    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provideMerge(ManagedPolicy.layerTest()),
     Layer.provideMerge(ServerEnvironment.layerIdentity),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-auth-header-test-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -1476,17 +1615,21 @@ it.effect("hides agent feedback tools from every client, even with the setting o
           arguments: { kind: "bug", subject: "", expected: "a", actual: "b", workaround: "" },
         });
 
+      // SCIENT-FORK:START — T3 defaults agent feedback to "on-request"; ScientAgentFeedbackGate
+      // reads it as off.
+      expect((yield* settings.getSettings).agentFeedback.mode).toBe("off");
+      // SCIENT-FORK:END
       expect(yield* found).toEqual([]);
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);
-        // `t3 feedback` turns exactly this answer into the Labs message.
+        // `t3 feedback` turns exactly this answer into the feedback-off message.
         expect(yield* report(token)).toMatchObject({
           error: { code: -32602, message: "Tool 't3_feedback' not found" },
         });
       }
 
-      yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
-      // SCIENT-FORK:START — ScientAgentFeedbackGate reads a saved mode as off.
+      // SCIENT-FORK:START — ScientAgentFeedbackGate reads any saved mode as off.
+      yield* settings.updateSettings({ agentFeedback: { mode: "auto" } });
       expect(yield* found).toEqual([]);
       for (const token of [agentToken, "cliToken"]) {
         expect(yield* listed(token)).toEqual([]);
@@ -1574,11 +1717,15 @@ it.effect(
             "link_pull_request",
             "watch_pull_request",
             "unwatch_pull_request",
+            "watch_workflow_run", // SCIENT-FORK
+            "unwatch_workflow_run", // SCIENT-FORK
           ]),
         );
         expect(childTools).toContain("link_pull_request");
         expect(childTools).not.toContain("watch_pull_request");
         expect(childTools).not.toContain("unwatch_pull_request");
+        expect(childTools).not.toContain("watch_workflow_run"); // SCIENT-FORK
+        expect(childTools).not.toContain("unwatch_workflow_run"); // SCIENT-FORK
         expect(parentTools).toEqual(
           expect.arrayContaining([
             "pull_request_read",
@@ -1845,6 +1992,39 @@ it.effect(
         expect(yield* start("root/default")).toBe(400);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("tool_search for pull_request finds the tools that create and merge one", () =>
+  Effect.gen(function* () {
+    // Registration order in PullRequestsToolkit.
+    const registered = [
+      "link_pull_request",
+      "link_pull_requests",
+      "unlink_pull_request",
+      "unlink_pull_requests",
+      "list_thread_pull_requests",
+      "watch_pull_request",
+      "unwatch_pull_request",
+      "write_pull_request_guides",
+      "read_pull_request_guide",
+      "pull_request_read",
+      "pull_request_list",
+      "pull_request_create",
+      "pull_request_update",
+      "pull_request_respond",
+      "pull_request_review",
+      "pull_request_merge",
+    ].map((name) => ({ name, description: name, inputSchema: { type: "object" } }));
+    const exposure = McpToolExposure.make(
+      () => registered,
+      () => Effect.void,
+    );
+    const found = yield* exposure.search("session", "pull_request", { mode: "deferred-proxy" });
+    expect(found.tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["pull_request_create", "pull_request_merge"]),
+    );
+    expect(found.notice).toContain("6 omitted");
+  }),
 );
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
@@ -2180,6 +2360,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       expect(badArgs.result?.isError).toBe(true);
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
+      const withToolSummary = yield* proxying.call("tool_call", {
+        name: "delegate_task",
+        arguments: {},
+        toolSummary: "Delegate a child task",
+      });
+      expect(withToolSummary.result?.structuredContent).toEqual({ ok: true });
+      const unknownToolCallArg = yield* proxying.call("tool_call", {
+        name: "schedule_task",
+        args: {},
+      });
+      expect(unknownToolCallArg.error?.message).toContain('Unknown argument "args"');
+      expect(unknownToolCallArg.error?.message).toContain("Accepted arguments: name, arguments.");
       expect(yield* other.listed).toEqual([
         "delegate_task",
         "device_close",

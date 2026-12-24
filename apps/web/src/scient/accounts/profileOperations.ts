@@ -2,13 +2,13 @@ import { getMessages, msg, useMessages, plural, part, n } from "gt-react";
 import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-labels";
 import {
   ACCOUNTS_PROTOCOL_2,
-  BrowserImportFailureReason,
-  BrowserProfileId,
-  type EnvironmentId,
   type ProfileImportCause,
   type ProfileOperateResult,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserImportFailureReason } from "@t3tools/contracts/browserImport";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { toastManager } from "~/components/ui/toast";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

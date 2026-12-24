@@ -1,12 +1,11 @@
 import { render } from "../../../test/render";
 import "../../index.css";
 
-import {
-  EnvironmentId,
-  ThreadId,
-  type ScientOverleafReview,
-  type ScientOverleafSyncResult,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ScientOverleafReview,
+  ScientOverleafSyncResult,
+} from "@t3tools/contracts/scientOverleaf";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 

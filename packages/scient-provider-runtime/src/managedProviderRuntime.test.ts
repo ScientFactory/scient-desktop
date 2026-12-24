@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the package's private filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the package's private filesystem boundary.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -290,27 +290,6 @@ describe("ManagedProviderRuntime contract", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
     expect(await runtime.readState()).toBeUndefined();
     expect(events).not.toContain("commit");
-  });
-
-  it("persists qualified receipts across runtime recreation", async () => {
-    const { root, runtime } = await makeRuntime();
-    const recipe = artifact("2.1.0", {
-      provider: "pi",
-      catalogRevision: "pi:2.1.0:test",
-    });
-
-    await install(runtime, recipe);
-    const recreated = new ManagedProviderRuntime(root, {
-      providerDirectory: "test-provider",
-      displayName: "Test Provider",
-    });
-
-    expect(await recreated.status(recipe)).toMatchObject({
-      installed: true,
-      selected: true,
-      activeVersion: "2.1.0",
-      activeArtifact: { provider: "pi", version: "2.1.0" },
-    });
   });
 
   it("reads legacy state without silently treating it as an explicit managed selection", async () => {

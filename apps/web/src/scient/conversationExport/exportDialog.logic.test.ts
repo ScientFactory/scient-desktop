@@ -1,15 +1,13 @@
-import { MessageId, ThreadId, type ScientConversationExportPreparation } from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientConversationExportPreparation } from "@t3tools/contracts/scientConversationExport";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  RUNNING_TURN_WARNING,
   buildExportRequest,
   copyMarkdownRequest,
-  exportDialogWarnings,
   exportFormatAvailability,
   initialExportDialogState,
-  offeredVariant,
 } from "./exportDialog.logic";
 import {
   registeredConversationExportFormats,
@@ -98,22 +96,6 @@ describe("export dialog", () => {
         mSource,
       ),
     ).toEqual({ available: true });
-  });
-
-  it("offers text or zip only when the conversation has attachments", () => {
-    const state = initialExportDialogState(registrations, "markdown");
-    expect(offeredVariant(state, preparation, registrations)).toBeNull();
-    const withAttachments = { ...preparation, attachmentCount: 2 };
-    expect(
-      offeredVariant(state, withAttachments, registrations)?.choices.map((choice) => choice.label),
-    ).toEqual(["Text only (.md)", "With attachments (.zip)"]);
-  });
-
-  it("reports a running turn without changing the include choices", () => {
-    expect(exportDialogWarnings(preparation, mSource)).toEqual([]);
-    expect(exportDialogWarnings({ ...preparation, runningTurnOmitted: true }, mSource)).toEqual([
-      RUNNING_TURN_WARNING,
-    ]);
   });
 
   it("builds the request from the choices", () => {

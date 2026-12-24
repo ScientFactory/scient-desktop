@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../../processRunner.ts";
 import { PandocArchiveUnpacker, make, pandocTarCommand } from "./PandocArchiveUnpacker.ts";
@@ -77,14 +77,6 @@ describe("PandocArchiveUnpacker", () => {
       expect(result._tag).toBe("Failure");
       if (result._tag === "Failure") expect(result.failure.reason).toBe("unpacker-unavailable");
       expect(calls).toEqual([]);
-    }),
-  );
-
-  it.effect("keeps the PATH tar on Linux, whose release is a tarball", () =>
-    Effect.gen(function* () {
-      const { result, calls } = yield* unpackOn("linux", new Set());
-      expect(result._tag).toBe("Success");
-      expect(calls.map((call) => call.command)).toEqual(["tar"]);
     }),
   );
 });

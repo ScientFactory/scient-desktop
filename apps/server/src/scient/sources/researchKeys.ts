@@ -1,5 +1,5 @@
 import type { ScientSourceIdentifier } from "@scientfactory/scient-sources";
-import { type AccountSummary, agentsMayUseEverywhere } from "@t3tools/contracts";
+import { type AccountSummary, agentsMayUseEverywhere } from "@t3tools/contracts/scient/accounts";
 import { libraryKeyFits } from "@t3tools/shared/scientLibraryKeys";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

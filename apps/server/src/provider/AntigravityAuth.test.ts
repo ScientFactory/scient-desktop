@@ -2,7 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -26,6 +27,7 @@ import {
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 // SCIENT-FORK:START — Scient's sign-in failure reporting.
 import { makeAntigravityConnectionActionsFromController } from "../scient/providerLifecycle/AntigravityAcpLifecycleActions.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
   ANTIGRAVITY_AUTH_BROWSER_MARKER,
   ANTIGRAVITY_HELPER_PREPARATION_FAILED_MESSAGE,
@@ -34,6 +36,7 @@ import {
   ANTIGRAVITY_RUNTIME_RESOLUTION_FAILED_MESSAGE,
   makeAntigravityStderrHandler,
 } from "./antigravityAuthSupport.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 // SCIENT-FORK:END
 
 const instanceId = ProviderInstanceId.make("antigravity-auth-test");
@@ -73,9 +76,6 @@ const phase = (auth: AntigravityAuth, value: ProviderAuthState["phase"], session
 const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
   options: {
     readonly interactive?: boolean;
-    readonly authorizationUrls?: ReadonlyArray<string>;
-    readonly supportsLogout?: boolean;
-    readonly beforeInitialize?: Effect.Effect<void>;
     readonly forwardCallback?: Effect.Effect<void, ProviderSetupError>;
     // SCIENT-FORK:START
     readonly beforeAuthorizationUrl?: Effect.Effect<void, AcpErrors.AcpError>;
@@ -91,6 +91,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
   const closed = yield* Deferred.make<void>();
   const authenticateCalled = yield* Deferred.make<void>();
   const events: string[] = [];
+  // SCIENT-FORK: a late authorization URL after its attempt is gone.
   let receiveAuthorizationUrl:
     | ((url: string) => Effect.Effect<void, AcpErrors.AcpError>)
     | undefined;
@@ -100,7 +101,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     instanceId,
     makeRuntime: (input) =>
       Effect.gen(function* () {
-        receiveAuthorizationUrl = input.onAuthorizationUrl;
+        receiveAuthorizationUrl = input.onAuthorizationUrl; // SCIENT-FORK
         events.push("process-open");
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
@@ -111,12 +112,9 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
         yield* options.runtimePreparation ?? Effect.void; // SCIENT-FORK
         // Like AcpSessionRuntime, `start` reuses one memoized initialize handshake.
         const initialize = yield* Effect.cached(
-          Effect.gen(function* () {
+          Effect.sync(() => {
             events.push("initialize");
-            yield* options.beforeInitialize ?? Effect.void;
-            return options.supportsLogout === false
-              ? { ...initialized, agentCapabilities: {} }
-              : initialized;
+            return initialized;
           }),
         );
         return {
@@ -128,9 +126,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               yield* Deferred.succeed(authenticateCalled, undefined);
               yield* options.beforeAuthorizationUrl ?? Effect.void; // SCIENT-FORK
               if (options.interactive !== false && input.onAuthorizationUrl) {
-                for (const url of options.authorizationUrls ?? [authorizationUrl]) {
-                  yield* input.onAuthorizationUrl(url);
-                }
+                yield* input.onAuthorizationUrl(authorizationUrl);
               }
               yield* Deferred.await(authenticated);
               events.push("session-new");
@@ -184,12 +180,14 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     catalog: () => catalog,
     forwarded: () => forwarded,
     loginCodes,
+    // SCIENT-FORK:START
     receiveAuthorizationUrl: (url: string) =>
       Effect.suspend(() =>
         receiveAuthorizationUrl
           ? receiveAuthorizationUrl(url)
           : Effect.die("Authorization URL receiver is not ready."),
       ),
+    // SCIENT-FORK:END
   };
 });
 
@@ -223,6 +221,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       assert.notInclude(JSON.stringify(records), authorizationUrl);
     }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
   });
+
+  it.effect("records the step and allowlisted facts of a failed sign-in", () =>
+    Effect.gen(function* () {
+      const events: Array<{ event: string; properties: unknown }> = [];
+      const analytics = AnalyticsService.AnalyticsService.of({
+        ...makeTestAnalytics(),
+        record: (event, properties) =>
+          Effect.sync(() => {
+            events.push({ event, properties });
+            return true;
+          }),
+        flush: Effect.void,
+      });
+      const harness = yield* makeHarness({
+        runtimePreparation: Effect.fail(
+          new AcpErrors.AcpProcessExitedError({ code: 3, stderr: "/private/profile/secret-key" }),
+        ),
+      }).pipe(Effect.provideService(AnalyticsService.AnalyticsService, analytics));
+      yield* harness.auth.controller.start(owner);
+      const failed = yield* phase(harness.auth, "failed");
+      yield* Deferred.await(harness.closed);
+      assert.equal(failed.failureReason, "provider_exited");
+      assert.deepStrictEqual(events, [
+        {
+          event: "provider.sign_in.diagnostic",
+          properties: {
+            provider: "antigravity",
+            failedStep: "runtime_start",
+            failureReason: "provider_exited",
+            failureType: "process_exited",
+            beforeSignInPage: true,
+            exitCode: 3,
+            runtimeSource: "unknown",
+          },
+        },
+      ]);
+    }),
+  );
 
   it.effect("cancels bridge startup before a late URL without resurrecting the flow", () =>
     Effect.gen(function* () {

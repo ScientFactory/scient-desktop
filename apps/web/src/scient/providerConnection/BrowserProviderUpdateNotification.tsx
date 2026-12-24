@@ -1,10 +1,8 @@
 import { msg, useGT, useMessages } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  AuthProvidersManageScope,
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef } from "react";
 

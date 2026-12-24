@@ -3,12 +3,9 @@
  * Unattended discovery never executes user extensions; native interactive sessions retain them.
  */
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import {
-  ProviderDriverKind,
-  type CustomModelSetting,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { CustomModelSetting } from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import type { PiSettings } from "../settings.ts";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -88,6 +85,8 @@ const PI_DEFAULT_MODEL: ServerProviderModel = {
 
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;
+  /** Pi default runs Pi's active model, so it offers that model's options. */
+  readonly defaultModelCapabilities: ServerProviderModel["capabilities"];
   readonly authenticated: boolean;
   readonly modelConnections?: ServerProvider["modelConnections"];
   /** Pi's active model when Pi lists no model of its provider, so it cannot start a turn. */
@@ -107,13 +106,31 @@ type PiDiscoveryClientFactory = (
 function piModelsFromSettings(
   customModels: ReadonlyArray<CustomModelSetting> | undefined,
   discovered: ReadonlyArray<ServerProviderModel> = [],
+  defaultModelCapabilities: ServerProviderModel["capabilities"] = PI_DEFAULT_MODEL.capabilities,
 ): ReadonlyArray<ServerProviderModel> {
   return providerModelsFromSettings(
-    [PI_DEFAULT_MODEL, ...discovered],
+    [{ ...PI_DEFAULT_MODEL, capabilities: defaultModelCapabilities }, ...discovered],
     customModels ?? [],
     EMPTY_PI_MODEL_CAPABILITIES,
   );
 }
+
+// SCIENT-FORK:START — Pi default runs Pi's active model; discovered slugs are encodePiModelSlug ones.
+function piActiveModelCapabilities(
+  models: ReadonlyArray<ServerProviderModel>,
+  activeProvider: string | undefined,
+  activeModelId: string | undefined,
+): ServerProviderModel["capabilities"] {
+  const slug =
+    activeProvider === undefined || activeModelId === undefined
+      ? undefined
+      : encodePiModelSlug(activeProvider, activeModelId);
+  return (
+    (slug === undefined ? undefined : models.find((model) => model.slug === slug)?.capabilities) ??
+    PI_DEFAULT_MODEL.capabilities
+  );
+}
+// SCIENT-FORK:END
 
 function parseDiscoveredModels(
   data: unknown,
@@ -286,6 +303,12 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
       models,
       slashCommands: withPiBuiltinSlashCommands(discovered.slashCommands),
       skills: discovered.skills,
+      // SCIENT-FORK: the typed client's discovery offers Pi's active model options like T3's RPC path.
+      defaultModelCapabilities: piActiveModelCapabilities(
+        models,
+        state.model?.provider,
+        state.model?.id,
+      ),
       authenticated: models.length > 0,
       ...(client.assessModelConnections === undefined
         ? {}
@@ -358,6 +381,13 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
               ? model
               : { ...model, supportsTextGeneration: false },
           ),
+    // SCIENT-FORK:START — discovered slugs are encoded (encodePiModelSlug), so match the active model by its encoded slug.
+    defaultModelCapabilities: piActiveModelCapabilities(
+      discoveredModels,
+      activeProvider,
+      activeModelId,
+    ),
+    // SCIENT-FORK:END
     slashCommands: withPiBuiltinSlashCommands(slashCommands),
     skills,
     authenticated: discoveredModels.length > 0,
@@ -728,7 +758,11 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   }
 
   const discovery = discoveryExit.value.value;
-  const models = piModelsFromSettings(piSettings.customModels, discovery.models);
+  const models = piModelsFromSettings(
+    piSettings.customModels,
+    discovery.models,
+    discovery.defaultModelCapabilities,
+  );
   const message = !discovery.authenticated
     ? "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."
     : discovery.unavailableActiveModel === undefined

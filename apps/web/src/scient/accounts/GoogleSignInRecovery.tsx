@@ -1,8 +1,13 @@
 import { T, useGT, useMessages } from "gt-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { Button } from "~/components/ui/button";
 
+import {
+  type CredentialRepairAction,
+  type CredentialRepairPrompt,
+  recordCredentialRepair,
+} from "../analytics/accountBrowserAnalytics";
 import { CHROME_WINDOW_ACTION, useChromeSignIn } from "./ChromeSignIn";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -27,6 +32,14 @@ function useRecovery({ environmentId, profile, restartUrl, onOpenExternal, onSig
   const url = restartUrl ?? GOOGLE_SIGN_IN_URL;
   const site = restartUrl ? (parseUrl(restartUrl)?.hostname ?? restartUrl) : null;
   const withWindow = chromeSignIn.available && !profile.incognito;
+  // The person's answer to Google's refusal: the window's own outcome is `accounts.browser_window`.
+  const prompt: CredentialRepairPrompt = {
+    surface: "browser",
+    credentialKind: "website",
+    site: url,
+  };
+  const answered = (action: CredentialRepairAction) =>
+    recordCredentialRepair(environmentId, prompt, action);
   // Only the window brings a sign-in into the profile; the person's browser keeps its own.
   const explanation = withWindow
     ? site
@@ -37,28 +50,37 @@ function useRecovery({ environmentId, profile, restartUrl, onOpenExternal, onSig
       : gt`“Open in my browser” opens Google in your own browser, where signing in works.`;
   const actions = (
     <>
-      <Button type="button" variant="outline" size="sm" onClick={() => onOpenExternal(url)}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          answered("opened");
+          onOpenExternal(url);
+        }}
+      >
         <T>Open in my browser</T>
       </Button>
       {withWindow ? (
         <Button
           type="button"
           size="sm"
-          onClick={() =>
-            chromeSignIn.start(profile, url, site ? "site" : "google", () => onSignedIn(url))
-          }
+          onClick={() => {
+            answered("reconnect");
+            chromeSignIn.start(profile, url, site ? "site" : "google", () => onSignedIn(url));
+          }}
         >
           {action}
         </Button>
       ) : null}
     </>
   );
-  return { explanation, actions, dialog: chromeSignIn.dialog };
+  return { explanation, actions, dialog: chromeSignIn.dialog, answered };
 }
 
 /** Shown over Google's refusal, or over the page whose sign-in window or frame Google refused. */
 export function GoogleSignInBlockedNotice(props: Props & { readonly onDismiss: () => void }) {
-  const { explanation, actions, dialog } = useRecovery(props);
+  const { explanation, actions, dialog, answered } = useRecovery(props);
   return (
     <div
       role="status"
@@ -70,7 +92,15 @@ export function GoogleSignInBlockedNotice(props: Props & { readonly onDismiss: (
       </p>
       <p className="mt-1 leading-relaxed text-muted-foreground">{explanation}</p>
       <div className="mt-3 flex items-center gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={props.onDismiss}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            answered("dismissed");
+            props.onDismiss();
+          }}
+        >
           <T>Dismiss</T>
         </Button>
         <div className="flex-1" />

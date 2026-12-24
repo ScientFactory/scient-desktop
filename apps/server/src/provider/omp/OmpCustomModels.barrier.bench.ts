@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- native Node timeouts require real loopback measurements.
+// oxlint-disable effecttsgo/node-builtin-import -- native Node timeouts require real loopback measurements.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";

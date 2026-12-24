@@ -1,4 +1,6 @@
-import type { EnvironmentId, UnifiedSettings, ResetActivity } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import type { ResetActivity } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
 import { useState } from "react";

@@ -1,13 +1,11 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  AntigravitySettings,
-  ProviderDriverKind,
-  ProviderSetupError,
-  RuntimeMode,
-  settingsSecretLiteral,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   createProviderVersionAdvisory,
   homebrewOwnershipFromCommandPath,
@@ -44,7 +42,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as AcpErrors from "effect-acp/errors";
 
 import {
@@ -73,6 +71,8 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+  AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
@@ -133,6 +133,7 @@ export const antigravityCatalogMatching: ModelCatalog.CatalogMatching = {
   family: (slug) => slug.replace(/-(low|medium|high)$/, ""),
 };
 // SCIENT-FORK:END
+const isAntigravityHelperResourceError = Schema.is(AntigravityHelperResourceError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
@@ -415,7 +416,7 @@ export const AntigravityDriver: ScientProviderDriver<
     }
 
     const digest = yield* Digest.Digest;
-    const random = yield* SecureRandom.SecureRandom;
+    const random = yield* SecureRandom.SecureRandom; // SCIENT-FORK: connection actions
     const fileSystem = yield* FileSystem.FileSystem;
     // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
     const httpClient = yield* HttpClient.HttpClient;
@@ -664,7 +665,14 @@ export const AntigravityDriver: ScientProviderDriver<
                 detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
                 cause,
               })
-            : cause,
+            : isAntigravityHelperResourceError(cause.cause)
+              ? new ProviderSetupError({
+                  instanceId,
+                  operation: "start",
+                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+                  cause,
+                })
+              : cause,
         ),
       );
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
@@ -675,7 +683,7 @@ export const AntigravityDriver: ScientProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined || profileMcpNames.length === 0
+        profileMcpLogFile === undefined
           ? undefined
           : yield* fileSystem
               .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
@@ -772,7 +780,7 @@ export const AntigravityDriver: ScientProviderDriver<
         childProcessSpawner: spawner,
         spawn,
         profileMcpNames,
-      }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+      });
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -994,6 +1002,14 @@ export const AntigravityDriver: ScientProviderDriver<
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
+      // SCIENT-FORK: which runtime the last check resolved, for a failed sign-in's analytics.
+      runtimeFacts: () =>
+        activeObservation === undefined
+          ? undefined
+          : {
+              runtimeSource: activeObservation.executable.source,
+              runtimeVersionKnown: activeObservation.executable.version !== null,
+            },
     });
 
     // Health checks must not open an ACP session; PATH agy only runs a cached --version / acp --help probe.
@@ -1247,9 +1263,11 @@ export const AntigravityDriver: ScientProviderDriver<
         return yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
+          environment: processEnvironment,
           makeRuntime,
           withProcess: authFlow.withProcess,
           defaultModel,
+          models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
           supportsNativeGoals,
           profileDirectory,
           onSessionStarted: (started, cwd, session) =>

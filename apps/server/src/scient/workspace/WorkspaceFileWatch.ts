@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Scient's open-file watch: native filesystem hints for one file a client has
  * open, so an editor learns when the file changed on disk.
@@ -6,7 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-import type { ProjectFileWatchEvent, ProjectReadFileInput } from "@t3tools/contracts";
+import type { ProjectFileWatchEvent, ProjectReadFileInput } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type * as Path from "effect/Path";

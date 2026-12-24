@@ -11,3 +11,6 @@ export {
 } from "./server/rpc.ts";
 export { makePiMcpExtensionSource } from "./server/mcpExtensionSource.ts";
 export { piInstanceStateRoot } from "./server/sessionFile.ts";
+// SCIENT-FORK:START — run the real session manager over the synthetic Pi transport.
+export { makeFakePi, makeFakePiAdapter } from "./server/fakePi.testkit.ts";
+// SCIENT-FORK:END

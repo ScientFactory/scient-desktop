@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real HTTP sockets and disposable synthetic files exercise transport lifetimes.
+// oxlint-disable effecttsgo/node-builtin-import -- Real HTTP sockets and disposable synthetic files exercise transport lifetimes.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -1,4 +1,5 @@
-import type { AccountSummary, AccountsSnapshot, ProjectId } from "@t3tools/contracts";
+import type { AccountSummary, AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

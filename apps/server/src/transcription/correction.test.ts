@@ -1,8 +1,8 @@
 import { expect, it } from "@effect/vitest";
 import { correctSegments, estimateCorrection } from "./correction.ts";
 import type { Segment } from "./ledger.ts";
+import { recognitionTerms } from "./words.ts";
 import { claimRelistenSpan } from "./relisten.ts";
-import { mergeWords, recognitionTerms } from "./words.ts";
 
 const raw: Segment = {
   id: "0-0",
@@ -59,30 +59,6 @@ it.each([
     textRaw: raw.textRaw,
     needsReview: true,
   });
-});
-
-it("ranks contextual words, filters languages, and bounds the merged snapshot", () => {
-  const word = (term: string, preferred = term, language = "en") => ({
-    term,
-    preferred,
-    language,
-    source: "user" as const,
-  });
-  const global = Array.from({ length: 45 }, (_, index) => word("Global " + index));
-  const words = mergeWords(
-    [
-      [...global, word("Cat", "Cat"), word("Relevant"), word("Cat", "Chat", "fr")],
-      [word("Cat", "Project cat")],
-      [word("cat", "Recording cat")],
-    ],
-    "en-US",
-    "Relevant",
-  );
-  expect(words).toHaveLength(32);
-  expect(words.slice(0, 2).map(({ preferred }) => preferred)).toEqual([
-    "Relevant",
-    "Recording cat",
-  ]);
 });
 
 it("bounds combined recognition hints and keeps the ranked preferred spelling", () => {
@@ -242,35 +218,6 @@ it.each([
   });
   expect(result.appliedEdits).toEqual([]);
   expect(result.reviewItems).toHaveLength(1);
-});
-
-it("estimates transcript tokens per script instead of counting UTF-8 bytes", () => {
-  const first = estimateCorrection(
-    "quick",
-    [],
-    true,
-    undefined,
-    [{ ...raw, text: "a".repeat(100) }],
-    0,
-  );
-  const second = estimateCorrection(
-    "quick",
-    [],
-    true,
-    undefined,
-    [{ ...raw, text: "א".repeat(100) }],
-    0,
-  );
-  const third = estimateCorrection(
-    "quick",
-    [],
-    true,
-    undefined,
-    [{ ...raw, text: "文".repeat(100) }],
-    0,
-  );
-  expect(second.inputTokens - first.inputTokens).toBe(50);
-  expect(third.inputTokens - second.inputTokens).toBe(100);
 });
 
 it("reports remaining targets when the estimate caps generation", async () => {

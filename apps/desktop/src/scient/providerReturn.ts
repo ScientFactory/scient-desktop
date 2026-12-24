@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Short-lived loopback listener owned by the initiating desktop window.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Short-lived loopback listener owned by the initiating desktop window.
 import * as NodeTimers from "node:timers";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";

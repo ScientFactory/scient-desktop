@@ -250,7 +250,9 @@ function ThemeLibraryCard({
                         // oxlint-disable-next-line t3code/no-physical-direction-classes -- follows its button, which sits rootOffsetX px from the physical centre (translateX above)
                         style={{ marginLeft: rootOffsetX }}
                       >
-                        <span className="truncate">{selected.option.label}</span>
+                        <span dir="auto" className="truncate">
+                          {selected.option.label}
+                        </span>
                         {options.length > 1 ? (
                           <span className="shrink-0 rounded-full bg-muted px-1 text-3xs text-muted-foreground">
                             +{options.length - 1}
@@ -1021,7 +1023,10 @@ export function ThemeLibrary({
                         </span>
                       ))}
                     </span>
-                    <p className="max-w-full truncate text-center text-base font-medium text-foreground sm:text-sm">
+                    <p
+                      dir="auto"
+                      className="max-w-full truncate text-center text-base font-medium text-foreground sm:text-sm"
+                    >
                       {customTheme.label}
                     </p>
                   </label>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Publication is tested against a real folder with an injected link failure.
+// oxlint-disable effecttsgo/node-builtin-import -- Publication is tested against a real folder with an injected link failure.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";

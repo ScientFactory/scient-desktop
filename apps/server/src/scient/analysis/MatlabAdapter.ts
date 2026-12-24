@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- MATLAB discovery is an operating-system adapter.
+// oxlint-disable effecttsgo/node-builtin-import -- MATLAB discovery is an operating-system adapter.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

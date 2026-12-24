@@ -2,24 +2,24 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DocumentText from "../provider/DocumentText.ts";
 // Native and issued-token evidence uses digests, never bearer values.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Synchronous wire observation records digests without exposing bearer tokens.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Synchronous wire observation records digests without exposing bearer tokens.
 import * as NodeCrypto from "node:crypto";
 import { assert, it } from "@effect/vitest";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import {
-  CodexSettings,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-  type ChatAttachment,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -35,7 +35,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 import {
   issueAttachmentUploadUrl,
@@ -93,12 +93,6 @@ const decodeFrame = Schema.decodeUnknownEffect(
   ),
 );
 const decodeTurnStart = Schema.decodeUnknownEffect(CodexSchema.V2TurnStartParams);
-const decodeResume = Schema.decodeUnknownEffect(
-  Schema.Struct({
-    threadId: Schema.String,
-    excludeTurns: Schema.Boolean,
-  }),
-);
 const decodeSettings = Schema.decodeEffect(CodexSettings);
 
 const skillRegistryLayer = McpSessionRegistry.layer.pipe(
@@ -209,12 +203,6 @@ const runConjunction = () =>
               };
               break;
             case "thread/start":
-            case "thread/resume":
-              if (frame.method === "thread/resume") {
-                const resumed = yield* decodeResume(frame.params);
-                assert.equal(resumed.threadId, nativeThread);
-                assert.isTrue(resumed.excludeTurns);
-              }
               result = {
                 thread: {
                   id: nativeThread,
@@ -607,8 +595,6 @@ const runConjunction = () =>
           "thread/name/set",
           "config/read",
           "turn/start",
-          "config/read",
-          "thread/resume",
           "config/read",
           "turn/start",
         ]);

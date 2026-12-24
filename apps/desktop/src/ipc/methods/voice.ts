@@ -1,7 +1,7 @@
 import {
   VoiceMicrophoneAccessStatus,
   type VoiceMicrophoneAccessStatus as VoiceMicrophoneAccessStatusType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voice";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";

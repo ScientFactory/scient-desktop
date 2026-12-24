@@ -1,5 +1,6 @@
 import { query, type Options, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { type ClaudeSettings, ServerProviderMcpServer } from "@t3tools/contracts";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
+import { ServerProviderMcpServer } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -77,7 +78,7 @@ export const probeClaudeAccountServers = Effect.fn("probeClaudeAccountServers")(
   function* (settings: ClaudeSettings, environment: NodeJS.ProcessEnv, cwd: string) {
     const env = yield* makeClaudeEnvironment(settings, environment);
     const executable = yield* resolveClaudeSdkExecutablePath(settings.binaryPath, env);
-    // @effect-diagnostics-next-line abortControllerInEffect:off -- the SDK's prompt generator is plain async code that must outlive this Effect until released.
+    // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- the SDK's prompt generator is plain async code that must outlive this Effect until released.
     const abort = new AbortController();
     const q = yield* Effect.acquireRelease(
       Effect.sync(() =>

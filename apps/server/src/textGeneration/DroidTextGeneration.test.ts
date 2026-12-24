@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeURL from "node:url";
@@ -13,13 +13,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  DROID_DEFAULT_MODEL,
-  DroidSettings,
-  ProviderInstanceId,
-  TextGenerationError,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, DroidSettings } from "@t3tools/contracts/settings";
+import { DROID_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 

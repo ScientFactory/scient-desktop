@@ -1,12 +1,11 @@
 import { randomUUID } from "~/lib/utils";
-import { PODCAST_UPLOAD_CHUNK_BYTES, MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts";
+import { PODCAST_UPLOAD_CHUNK_BYTES, MAX_PODCAST_AUDIO_BYTES } from "@t3tools/contracts/project";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PodcastJobEvent,
   PodcastJobState,
-  ProjectId,
   ProjectPodcastJobInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { pairPodcastFiles } from "@t3tools/shared/podcastFiles";
 import { createStore, type StoreApi } from "zustand";
 

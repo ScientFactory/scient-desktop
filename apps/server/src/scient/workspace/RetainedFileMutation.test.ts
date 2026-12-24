@@ -1,6 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { hasNativeFileAuthority } from "./NativeFilePublication.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import { filePublicationTestHelper } from "./fileExchange.testkit.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

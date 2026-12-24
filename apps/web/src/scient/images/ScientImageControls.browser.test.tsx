@@ -169,49 +169,6 @@ describe("shared image controls", () => {
     expect(document.querySelector('[role="dialog"][data-open]')).toBeNull();
   });
 
-  it("runs a picker action in the item click and closes the viewer", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    let inClick = false;
-    const action = vi.fn(() => {
-      expect(inClick).toBe(true);
-    });
-    const { controls } = await fixture(
-      _fixture,
-      [
-        {
-          id: "replace-image",
-          label: "Replace image",
-          closeViewer: true,
-          requiresUserActivation: true,
-          run: action,
-        },
-      ],
-      async () => null,
-    );
-    await act(() =>
-      controls.querySelector<HTMLButtonElement>('button[aria-label="Expand image"]')!.click(),
-    );
-    await act(() =>
-      document
-        .querySelector('[role="dialog"]')!
-        .querySelector<HTMLButtonElement>('button[aria-label="More image actions"]')!
-        .click(),
-    );
-    const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find(
-      (entry) => entry.textContent === "Replace image",
-    )!;
-    await act(() => {
-      inClick = true;
-      item.click();
-      expect(action).toHaveBeenCalledOnce();
-      inClick = false;
-    });
-    expect(document.querySelector('[role="dialog"][data-open]') !== null).toBe(false);
-  });
-
   it("preserves native caption context menus and ignores actions after unmount", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

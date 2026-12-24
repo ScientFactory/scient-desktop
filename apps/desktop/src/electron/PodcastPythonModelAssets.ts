@@ -1,4 +1,5 @@
-import { PHONON_VOICE_CATALOGUE_URL, type DesktopPodcastNarrator } from "@t3tools/contracts";
+import { PHONON_VOICE_CATALOGUE_URL } from "@t3tools/contracts/scient/phononVoiceCatalogue";
+import type { DesktopPodcastNarrator } from "@t3tools/contracts/scient/chatGptDictation";
 
 type ModelAsset = readonly [file: string, bytes: number, sha256: string];
 export type PythonPodcastNarrator = Exclude<DesktopPodcastNarrator, "pocket">;

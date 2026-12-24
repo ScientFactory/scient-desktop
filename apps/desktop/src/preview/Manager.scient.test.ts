@@ -7,10 +7,11 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
-import type { DesktopPreviewSignInBlockedEvent as PreviewManagerSignInBlocked } from "@t3tools/contracts";
+import type { DesktopPreviewSignInBlockedEvent as PreviewManagerSignInBlocked } from "@t3tools/contracts/ipc";
 import { describe, expect, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -37,6 +38,7 @@ const managerLayer = PreviewManager.layer.pipe(
     Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
       register: () => Effect.void,
       recordMetrics: () => Effect.void,
+      mainRendererGone: Stream.empty,
       shutdown: Effect.void,
     }),
   ),

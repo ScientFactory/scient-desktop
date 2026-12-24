@@ -1,7 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off -- keep the linked number out of project names and paths.
+// oxlint-disable effecttsgo/node-builtin-import -- keep the linked number out of project names and paths.
 import * as NodeCrypto from "node:crypto";
 import { initializeScientProject } from "@scientfactory/project-init";
-import { CommandId, ProjectId, ThreadId, WhatsAppError } from "@t3tools/contracts";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WhatsAppError } from "@t3tools/contracts/scient/whatsapp";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";

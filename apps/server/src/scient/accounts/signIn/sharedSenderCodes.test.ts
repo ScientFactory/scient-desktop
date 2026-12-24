@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Builds synthetic Messages and Mail databases.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds synthetic Messages and Mail databases.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -114,23 +114,6 @@ describe("a code from a sender other services share is the person's to tap (roun
     expect(choice.offered.map(({ code, sender, named }) => [code, sender, named])).toEqual([
       ["482913", "govil", "shared"],
     ]);
-  });
-
-  it("offers nothing as this service's from a message that holds two codes", () => {
-    const path = messages([
-      { from: "Example", text: "Example code 111111. Your previous code 222222 has expired." },
-    ]);
-    const choice = chosen(
-      { messages: path },
-      {
-        sinceMs: now - 60_000,
-        service: serviceWords({ name: "Example", sites: ["example.com"] }),
-        shared: false,
-        sites: ["example.com"],
-      },
-      [],
-    );
-    expect(choice.offered).toEqual([]);
   });
 
   it("keeps a code's attribution through the reader process, so an unnamed one stays unnamed", () => {

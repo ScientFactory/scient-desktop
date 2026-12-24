@@ -1,7 +1,7 @@
 import { invitationText } from "./signInMessage.ts";
 import { readMessages } from "./wacliJson.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { WhatsAppToolError } from "@t3tools/contracts";
+import { WhatsAppToolError } from "@t3tools/contracts/scient/whatsapp";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -224,10 +224,12 @@ describe("talkTransport", () => {
         media: "audio",
         mimeType: "audio/ogg; codecs=opus",
       });
+      // A forward is the owner's material, marked so it never counts as their own words.
+      for (const id of ["FWD", "FWD2"]) {
+        expect(yield* talk.message(OWN, id), id).toMatchObject({ id, forwarded: true });
+      }
       for (const id of [
         "EDITED",
-        "FWD",
-        "FWD2",
         "REACT",
         "GONE",
         "GONE2",
@@ -488,7 +490,7 @@ describe("talkTransport", () => {
     }),
   );
 
-  it.effect("downloads audio, photos and documents from the owner", () =>
+  it.effect("downloads audio, photos, videos and documents from the owner", () =>
     Effect.gen(function* () {
       const pdf = new TextEncoder().encode("%PDF-1.7 tiny");
       const voice = new Uint8Array([0x4f, 0x67, 0x67, 0x53]);
@@ -540,9 +542,24 @@ describe("talkTransport", () => {
         media: { bytes: new Uint8Array([80, 75]), mimeType: "application/zip" },
       });
       expect((yield* doc.talk.download(OWN, "DOC")).mimeType).toBe("application/zip");
+      const clip = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
+      const video = yield* transportFor({
+        messages,
+        media: { bytes: clip, mimeType: "video/mp4" },
+      });
+      expect(yield* video.talk.download(OWN, "VIDEO")).toEqual({
+        bytes: clip,
+        filename: "whatsapp-VIDEO.mp4",
+        mimeType: "video/mp4",
+      });
+      const notVideo = yield* transportFor({
+        messages,
+        media: { bytes: clip, mimeType: "text/html" },
+      });
+      expect((yield* failure(notVideo.talk.download(OWN, "VIDEO"))).code).toBe("invalid-input");
       // Everything else is refused before anything is fetched.
       const { talk, downloads } = yield* transportFor({ messages });
-      for (const id of ["VIDEO", "TEXT", "MISSING"]) {
+      for (const id of ["TEXT", "MISSING"]) {
         expect((yield* failure(talk.download(OWN, id))).code, id).toBe("invalid-input");
       }
       expect((yield* failure(talk.download("972500000002@s.whatsapp.net", "PDF"))).code).toBe(
@@ -695,13 +712,16 @@ describe("authorized chats", () => {
           { SenderJID: "" },
           { Edited: true },
           { Revoked: true },
-          { IsForwarded: true },
           { ReactionToID: "M0" },
           { Text: "the agent's lost words" },
         ]) {
           messages[key] = row({ ChatJID: chat, Text: "summarise it", ...fields });
           expect(yield* talk.message(chat, "M1", true, true)).toBeUndefined();
         }
+        messages[key] = row({ ChatJID: chat, Text: "@scient summarise it", IsForwarded: true });
+        expect(yield* talk.message(chat, "M1", true, true)).toMatchObject({ forwarded: true });
+        // A forwarded tag never addresses Scient.
+        expect(yield* talk.message(chat, "M1", true)).toBeUndefined();
         messages[`${chat}/DOC`] = row({
           ChatJID: chat,
           MsgID: "DOC",
@@ -878,4 +898,44 @@ it.effect(
       });
       expect(agent.map((m) => m.text)).toEqual(["normal"]);
     }),
+);
+
+it.effect("reads the conversation before a request and the groups a person writes in", () =>
+  Effect.gen(function* () {
+    const DANA = "15555550100@s.whatsapp.net";
+    const fake = yield* transportFor({
+      ownerPage: ok({
+        messages: [
+          // wacli lists newest first and compares whole seconds.
+          row({ MsgID: "late", ChatJID: DANA, Timestamp: iso(NOW + 1_000), Text: "After" }),
+          row({ MsgID: "timeless", ChatJID: DANA, Timestamp: "", Text: "No time" }),
+          row({ MsgID: "same", ChatJID: DANA, Timestamp: iso(NOW + 300), Text: "Same second" }),
+          row({ MsgID: "gone", ChatJID: DANA, Revoked: true, Text: "Deleted for everyone" }),
+          row({ MsgID: "mine", ChatJID: DANA, DeletedForMe: true, Text: "Deleted for me" }),
+          row({ MsgID: "fwd", ChatJID: DANA, IsForwarded: true, Text: "Passed on" }),
+          row({ MsgID: "n2", ChatJID: DANA, FromMe: false, SenderName: "Dana", Text: "Tuesday?" }),
+          row({ MsgID: "n1", ChatJID: DANA, Text: "Hi Dana" }),
+          row({ MsgID: "x", ChatJID: GROUP, ChatName: "Lab", FromMe: false }),
+          row({ MsgID: "y", ChatJID: GROUP, ChatName: "Lab", FromMe: false }),
+        ],
+      }),
+    });
+    const rows = yield* fake.talk.conversation(DANA, NOW + 500, 25);
+    expect(rows.map((m) => [m.id, m.senderName, m.forwarded ?? false])).toEqual([
+      ["n1", "me", false],
+      ["n2", "Dana", false],
+      ["fwd", "me", true],
+      ["same", "me", false],
+    ]);
+    expect(fake.calls.at(-1)).toBe(
+      `messages list --chat=${DANA} --before=${iso(NOW + 1_000)} --limit=25`,
+    );
+    expect(yield* fake.talk.groupsOf(DANA)).toEqual([{ jid: GROUP, name: "Lab" }]);
+    expect(fake.calls.at(-1)).toBe(`messages list --sender=${DANA} --limit=500`);
+    // Only a real chat or person is read.
+    expect((yield* failure(fake.talk.conversation("status@broadcast", NOW, 25))).code).toBe(
+      "invalid-input",
+    );
+    expect(yield* fake.talk.groupsOf(GROUP)).toEqual([]);
+  }),
 );

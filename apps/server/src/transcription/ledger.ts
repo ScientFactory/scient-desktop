@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - Ledger writes use Node file handles and filesystem sync.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Ledger writes use Node file handles and filesystem sync.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

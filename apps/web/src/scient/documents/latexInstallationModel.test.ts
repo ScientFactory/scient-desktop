@@ -1,11 +1,18 @@
 import type {
   ScientLatexManagedInstallState,
   ScientLatexToolchainReport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { canInstallAdditionalLatexTools, latexInstallationView } from "./latexInstallationModel";
+import { latexInstallationView } from "./latexInstallationModel";
+
+const complete = ["pdflatex", "xelatex", "lualatex"].map((compiler) => ({
+  compiler: compiler as "pdflatex" | "xelatex" | "lualatex",
+  available: true,
+  executable: compiler,
+  version: null,
+}));
 
 function report(overrides: Partial<ScientLatexToolchainReport> = {}): ScientLatexToolchainReport {
   return {
@@ -32,12 +39,6 @@ function install(state: ScientLatexManagedInstallState["state"]): ScientLatexMan
 
 const view = (input: Partial<Parameters<typeof latexInstallationView>[0]>) =>
   latexInstallationView({ report: null, requesting: false, error: null, ...input }, mSource);
-const complete = ["pdflatex", "xelatex", "lualatex"].map((compiler) => ({
-  compiler: compiler as "pdflatex" | "xelatex" | "lualatex",
-  available: true,
-  executable: compiler,
-  version: null,
-}));
 
 describe("LaTeX tools status and installation eligibility", () => {
   it("offers one install for fresh setup and an additional install for Tectonic or partial TeX", () => {
@@ -58,16 +59,6 @@ describe("LaTeX tools status and installation eligibility", () => {
         additionalDetail: expect.any(String),
       });
     }
-  });
-
-  it("does not invite redundant installation when all standalone engines are available", () => {
-    const existing = report({ kind: "latexmk", compilers: complete });
-    expect(canInstallAdditionalLatexTools(existing)).toBe(false);
-    expect(view({ report: existing })).toMatchObject({
-      kind: "ready",
-      actionLabel: null,
-      additionalDetail: null,
-    });
   });
 
   it("offers no managed action on unsupported platforms", () => {
@@ -121,15 +112,5 @@ describe("LaTeX tools status and installation eligibility", () => {
       actionTarget: "tools",
       actionLabel: expect.any(String),
     });
-  });
-
-  it("can retry a failed status check without confusing it with an install", () => {
-    expect(view({ error: "Offline" })).toMatchObject({
-      kind: "unreadable",
-      detail: "Offline",
-      actionTarget: "tools",
-      busy: false,
-    });
-    expect(view({})).toMatchObject({ kind: "checking", actionLabel: null, busy: true });
   });
 });

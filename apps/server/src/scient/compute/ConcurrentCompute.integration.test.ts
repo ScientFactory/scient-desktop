@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated native qualification of owned process trees.
+// oxlint-disable effecttsgo/node-builtin-import -- gated native qualification of owned process trees.
 import * as NodeProcess from "node:process";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

@@ -20,6 +20,9 @@ while a project is selected.
 
 When the selected environments disagree, the control shows **Mixed** in place of a value and the
 layers icon turns amber. Picking a value applies it to every selected environment.
+Open the layers menu to see which environments use each value. Choose **Apply
+to all** beside a value to copy it to the other connected environments. A
+computer that lacks the chosen model keeps its current selection.
 
 Changing an environment value never touches a project's own override. When projects override the
 setting you are editing, the layers icon counts them and the chain lists each one with its value:
@@ -79,6 +82,10 @@ for the complete name. The static prefix defaults to `scient/`; a trailing slash
 optional, and an empty prefix adds nothing. Invalid characters in a static prefix
 are replaced with hyphens. Custom instructions are appended to
 the naming prompt and can specify issue IDs, namespaces, and casing.
+
+With a static prefix, a thread you renamed, or a delegated task with its own title, gets its
+branch name from that title at once, without waiting for a model. A title that only repeats the
+start of the message, or that has letters outside the Latin alphabet, is named the usual way.
 
 These settings apply to automatically named new worktree branches. Select a project
 to override its environment defaults. Worktree directories keep their original names.
@@ -304,7 +311,8 @@ thread is deleted, including archived threads and worktrees left by earlier dele
 server waits for sessions and terminals to stop and retries skipped worktrees after restart.
 Existing prompts for deleting a worktree manually remain available when this policy is off.
 
-Choose **Delete now** to run the enabled rules immediately. The latest results show which
+Choose **Delete now** in **Settings → Maintenance → Cleanup** to run the enabled rules
+immediately. The latest results show which
 worktrees were removed or kept and why, plus any failures.
 Results also list folders in the worktree folder that no thread uses, with their sizes; cleanup never removes them, so remove them manually if you want.
 

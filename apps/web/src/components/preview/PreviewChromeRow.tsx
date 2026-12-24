@@ -1,5 +1,6 @@
 // SCIENT-FORK:START — Scient Accounts: desktop account controls for the owning tab.
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { BrowserAccountControls } from "~/scient/accounts/BrowserAccountControls";
 import { BrowserCodeInsert } from "~/scient/accounts/HandoffCodes";
 // SCIENT-FORK:END
@@ -304,8 +305,11 @@ export function PreviewChromeRow({
               <Button
                 variant={pickActive ? "secondary" : "ghost"}
                 size="icon-xs"
-                onClick={onPickElement}
-                disabled={pickDisabled}
+                onClick={pickDisabled ? undefined : onPickElement}
+                aria-disabled={pickDisabled || undefined}
+                aria-description={
+                  pickDisabled && pickDisabledReason ? pickDisabledReason : undefined
+                }
                 aria-label={pickActive ? gt`Cancel annotation` : gt`Annotate preview`}
                 aria-pressed={pickActive ? "true" : "false"}
                 type="button"

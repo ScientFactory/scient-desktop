@@ -8,6 +8,42 @@ description: "Find or manage files in Drive. Create, read, edit, comment on or e
 Deliver the requested change, file or export at its intended destination. A
 native in-place edit keeps the same Drive file ID.
 
+## Start with Scient's Google tools
+
+Scient's built-in Google tools work in the person's signed-in browser tab, so
+they reach any file the person can open, with no app approval. Use them first
+for native Docs and Sheets. Open the file with `preview_open` (the profile and
+`/u/N` account that can open it), then:
+
+| Need                                                                         | Tool                                     |
+| ---------------------------------------------------------------------------- | ---------------------------------------- |
+| Read a Sheet: every tab, hidden rows and columns, formulas, ignoring filters | `google_sheet_read`                      |
+| Change Sheet cells or add rows                                               | `google_sheet_write` with `dryRun` first |
+| Read a Doc with its comments, replies and pending suggestions                | `google_doc_read`                        |
+| Insert after a heading or phrase, replace, comment, reply, suggest           | `google_doc_edit`                        |
+| Sort, filter, insert a chart, any other menu command                         | `google_menu`                            |
+| A restore point before a large edit                                          | `google_checkpoint`                      |
+
+- **Read live.** Read the file again just before writing; a saved copy is out
+  of date. Label any saved copy with its age.
+- **Target by meaning.** Write by key column value and header, never by row
+  number. Check the dry run's cells, keys and headers against the request:
+  the right tab, the current review round's columns.
+- **Exact values.** Text stays text (`007`, `=NOT A FORMULA`, edge spaces).
+  Send numbers and booleans as JSON numbers and booleans, formulas as
+  `{"formula": "=…"}`, and `null` to clear.
+- **Report what changed** in plain words: rows by key, columns by header.
+  Report `mismatches`, `outsideChanges` and any filter setting the tool could
+  not restore. Someone else may be editing; say so instead of overwriting.
+- **Leave things as found.** The write tools restore filters, hidden columns,
+  the selection and the editing mode. Name a version with `google_checkpoint`
+  before a large edit. Leave no markers in the file.
+- Exports are throttled after a few in a row; the tools wait and retry. If a
+  tool fails, its error says what it saw. Use the connector route below for
+  what the tools don't cover (Slides, Drive moves, sharing).
+
+## Connector route
+
 1. **Confirm the file and operation.** Use the given URL or ID, including any
    Docs tab selector. Otherwise disambiguate by title, MIME type, owner or
    parent. Create, copy or import when the requested output calls for a new

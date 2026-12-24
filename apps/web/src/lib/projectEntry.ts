@@ -25,7 +25,7 @@ export function getAvailableNewFolderName(
   }
 }
 
-export function joinProjectPath(basePath: string, childName: string): string {
+function joinProjectPath(basePath: string, childName: string): string {
   const separator = basePath.includes("\\") && !basePath.startsWith("/") ? "\\" : "/";
   return `${basePath.replace(/[\\/]+$/u, "")}${separator}${childName}`;
 }

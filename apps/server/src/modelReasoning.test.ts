@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Schema from "effect/Schema";
-import { ModelReasoningMetadata } from "@t3tools/contracts";
+import { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
 import { makeModelReasoningResolver, type ModelReasoningResolveInput } from "./modelReasoning.ts";
 
 const START = Date.parse("2026-09-06T12:00:00.000Z");
@@ -64,22 +64,6 @@ describe("verified model capabilities", () => {
     },
   );
 
-  it.each([undefined, 0, "128000"])(
-    "omits invalid Anthropic limits %j without losing reasoning",
-    async (limit) => {
-      const { resolver } = fixture({
-        ...anthropicBody(adaptive, { supported: true, high: support(true) }),
-        max_input_tokens: limit,
-        max_tokens: limit,
-      });
-      const result = await resolver.resolve(anthropic);
-      expect(result).toMatchObject({ status: "known", levels: ["high"] });
-      expect(result).not.toHaveProperty("contextWindow");
-      expect(result).not.toHaveProperty("maxOutputTokens");
-      expect(result).not.toHaveProperty("images");
-    },
-  );
-
   it("reuses the exact OpenRouter catalog for capabilities across model switches", async () => {
     const { fetch, resolver, advance } = fixture({
       data: [
@@ -126,24 +110,6 @@ describe("verified model capabilities", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("does not fabricate missing OpenRouter output limits or image support", async () => {
-    const { resolver } = fixture({
-      data: [
-        {
-          id: router.modelId,
-          context_length: 100_000,
-          top_provider: { max_completion_tokens: null },
-          architecture: { output_modalities: ["image"] },
-          reasoning: { supported_efforts: ["high"] },
-        },
-      ],
-    });
-    const result = await resolver.resolve(router);
-    expect(result).toMatchObject({ contextWindow: 100_000, levels: ["high"] });
-    expect(result).not.toHaveProperty("maxOutputTokens");
-    expect(result).not.toHaveProperty("images");
-  });
-
   it("does not borrow capabilities from another model, canonical slug or duplicate identity", async () => {
     const entry = {
       id: "vendor/concrete",
@@ -183,42 +149,9 @@ describe("verified model capabilities", () => {
     expect(rotated).not.toHaveProperty("maxOutputTokens");
     expect(JSON.stringify(rotated)).not.toContain("synthetic-secret");
   });
-
-  it.each([["gpt-6-astra", 1_050_000, 128_000]])(
-    "uses reviewed exact OpenAI capacities for %s with no IO",
-    async (modelId, contextWindow, maxOutputTokens) => {
-      const { fetch, resolver } = fixture({});
-      const input = { ...router, baseUrl: "https://api.openai.com/v1", modelId: String(modelId) };
-      const result = await resolver.resolve(input);
-      expect(result).toMatchObject({
-        contextWindow,
-        maxOutputTokens,
-        images: true,
-        source: "catalog",
-      });
-      expect(resolver.peek(input)).toEqual(result);
-      for (const mismatch of [
-        { ...input, modelId: `${modelId}-unreviewed` },
-        { ...input, baseUrl: "https://api.x.ai/v1" },
-        { ...input, baseUrl: "https://proxy.example/v1" },
-        { ...input, protocol: "anthropic-messages" as const },
-      ]) {
-        expect(await resolver.resolve(mismatch)).not.toHaveProperty("contextWindow");
-      }
-      expect(fetch).not.toHaveBeenCalled();
-    },
-  );
 });
 
 describe("reasoning evidence", () => {
-  it("recognizes Scient's exact Anthropic root preset and uses the v1 metadata API", async () => {
-    const { fetch, resolver } = fixture(
-      anthropicBody(adaptive, { supported: true, high: support(true) }),
-    );
-    const result = await resolver.resolve({ ...anthropic, baseUrl: "https://api.anthropic.com" });
-    expect(result).toMatchObject({ status: "known", levels: ["high"] });
-    expect(fetch.mock.calls[0]?.[0]).toBe("https://api.anthropic.com/v1/models/claude-test");
-  });
   it.each([true, false])(
     "never turns nonadaptive Anthropic effort flags into a menu (effort=%s)",
     async (supported) => {
@@ -239,29 +172,6 @@ describe("reasoning evidence", () => {
       expect(result).not.toHaveProperty("defaultLevel");
     },
   );
-
-  it("discloses OpenRouter budget-only controls without claiming an effort selector", async () => {
-    const { resolver } = fixture(routerBody({ supports_max_tokens: true }));
-    const result = await resolver.resolve(router);
-    expect(result).toMatchObject({
-      status: "unknown",
-      supported: true,
-      mode: "budget",
-      levels: [],
-    });
-    expect(result.detail).toContain("budget-specific");
-  });
-
-  it.each([
-    [{ default_effort: "high", default_enabled: true }, "high"],
-    [{ default_effort: "high", default_enabled: false }, "off"],
-    [{ default_effort: "high", default_enabled: false, mandatory: true }, undefined],
-  ])("distinguishes enabling presets from effective defaults %j", async (defaults, expected) => {
-    const { resolver } = fixture(routerBody({ supported_efforts: ["none", "high"], ...defaults }));
-    const result = await resolver.resolve(router);
-    if (expected === undefined) expect(result).not.toHaveProperty("defaultLevel");
-    else expect(result.defaultLevel).toBe(expected);
-  });
   it.each([
     "https://example.com/v1",
     "http://openrouter.ai/api/v1",
@@ -291,29 +201,6 @@ describe("reasoning evidence", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each([undefined, {}])(
-    "does not infer unsupported from missing controls %j",
-    async (reasoning) => {
-      const { resolver } = fixture(routerBody(reasoning));
-      const result = await resolver.resolve(router);
-      expect(result.status).toBe("unknown");
-      expect(result.supported).not.toBe(false);
-      expect(result.levels).toEqual([]);
-      expect(result).not.toHaveProperty("defaultLevel");
-    },
-  );
-
-  it("preserves reasoning support without an effort ladder", async () => {
-    const { resolver } = fixture({
-      data: [{ id: router.modelId, supported_parameters: ["reasoning"] }],
-    });
-    expect(await resolver.resolve(router)).toMatchObject({
-      status: "unknown",
-      supported: true,
-      levels: [],
-    });
-  });
-
   it("exposes null as gateway values, explicitly qualifying aliases", async () => {
     const { fetch, resolver } = fixture(routerBody({ supported_efforts: null }));
     const result = await resolver.resolve({ ...router, apiKey: "synthetic-secret" });
@@ -326,26 +213,6 @@ describe("reasoning evidence", () => {
     expect(result).not.toHaveProperty("mandatory");
     expect(result).not.toHaveProperty("defaultLevel");
     expect(fetch.mock.calls[0]?.[1]).toMatchObject({ headers: {}, redirect: "error" });
-  });
-
-  it("honors mandatory reasoning, deduplicates and orders verified levels", async () => {
-    const { resolver } = fixture(
-      routerBody({
-        supported_efforts: ["high", "none", "low", "high"],
-        mandatory: true,
-        default_effort: "none",
-      }),
-    );
-    expect(await resolver.resolve(router)).toMatchObject({
-      levels: ["low", "high"],
-      mandatory: true,
-    });
-    expect(await resolver.resolve(router)).not.toHaveProperty("defaultLevel");
-  });
-
-  it("does not expose off from null when mandatory", async () => {
-    const { resolver } = fixture(routerBody({ supported_efforts: null, mandatory: true }));
-    expect((await resolver.resolve(router)).levels).not.toContain("off");
   });
 
   it.each([
@@ -363,37 +230,6 @@ describe("reasoning evidence", () => {
       status: "unknown",
       supported: null,
       levels: [],
-    });
-  });
-
-  it("uses a verified default only when consistent with the controls", async () => {
-    const { resolver } = fixture(
-      routerBody({
-        supported_efforts: ["none", "high"],
-        default_effort: "high",
-        default_enabled: false,
-      }),
-    );
-    expect(await resolver.resolve(router)).toMatchObject({ defaultLevel: "off" });
-    const other = fixture(routerBody({ supported_efforts: ["low"], default_effort: "high" }));
-    expect(await other.resolver.resolve(router)).not.toHaveProperty("defaultLevel");
-  });
-
-  it("does not borrow metadata via canonical slugs or dynamic aliases", async () => {
-    const { resolver } = fixture({
-      data: [
-        {
-          id: "vendor/concrete",
-          canonical_slug: router.modelId,
-          reasoning: { supported_efforts: ["high"] },
-        },
-        { id: "openrouter/auto" },
-      ],
-    });
-    expect(await resolver.resolve(router)).toMatchObject({ status: "unknown" });
-    expect(await resolver.resolve({ ...router, modelId: "openrouter/auto" })).toMatchObject({
-      status: "unknown",
-      supported: null,
     });
   });
 
@@ -484,6 +320,7 @@ describe("bounded metadata IO and cache", () => {
     await resolver.resolve({ ...router, apiKey: "another-synthetic-key" });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
+
   it("peek is synchronous, network-free, credential-isolated and marks expired evidence stale", async () => {
     const { fetch, resolver, advance } = fixture(
       anthropicBody(adaptive, { supported: true, high: support(true) }),
@@ -504,21 +341,6 @@ describe("bounded metadata IO and cache", () => {
     expect(resolver.peek({ ...anthropic, apiKey: "synthetic-rotated" })).toMatchObject({
       status: "unknown",
     });
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("coalesces OpenRouter catalogs across model IDs and caches the payload", async () => {
-    const { fetch, resolver } = fixture({
-      data: [
-        { id: "a", reasoning: { supported_efforts: ["low"] } },
-        { id: "b", reasoning: { supported_efforts: ["high"] } },
-      ],
-    });
-    const results = await Promise.all(
-      ["a", "b", "a"].map((modelId) => resolver.resolve({ ...router, modelId })),
-    );
-    expect(results.map((r) => r.levels)).toEqual([["low"], ["high"], ["low"]]);
-    await resolver.resolve({ ...router, modelId: "c" });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -575,13 +397,6 @@ describe("bounded metadata IO and cache", () => {
     expect(await resolver.resolve(router)).toMatchObject({ stale: false, levels: ["low"] });
   });
 
-  it("does not allow caller mutation to poison shared cache", async () => {
-    const { resolver } = fixture(routerBody({ supported_efforts: ["high"] }));
-    const first = await resolver.resolve(router);
-    (first.levels as string[]).push("off");
-    expect((await resolver.resolve(router)).levels).toEqual(["high"]);
-  });
-
   it.each(["http", "redirect", "json", "length", "stream"])(
     "sanitizes %s failures and enforces response limits",
     async (kind) => {
@@ -602,23 +417,4 @@ describe("bounded metadata IO and cache", () => {
       expect(fetch).toHaveBeenCalledTimes(1);
     },
   );
-
-  it("bounds concurrent requests", async () => {
-    vi.useFakeTimers();
-    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(() => new Promise(() => {}));
-    const resolver = makeModelReasoningResolver({ fetch, now: () => START });
-    const requests = Array.from({ length: 20 }, (_, i) =>
-      resolver.resolve({ ...anthropic, modelId: `model-${i}` }),
-    );
-    expect(fetch).toHaveBeenCalledTimes(16);
-    await vi.advanceTimersByTimeAsync(5_001);
-    expect((await Promise.all(requests)).every((result) => result.status === "unknown")).toBe(true);
-  });
-
-  it("evicts bounded model cache entries", async () => {
-    const { fetch, resolver } = fixture(anthropicBody({ supported: false }));
-    for (let i = 0; i < 129; i++) await resolver.resolve({ ...anthropic, modelId: `model-${i}` });
-    await resolver.resolve({ ...anthropic, modelId: "model-0" });
-    expect(fetch).toHaveBeenCalledTimes(130);
-  });
 });

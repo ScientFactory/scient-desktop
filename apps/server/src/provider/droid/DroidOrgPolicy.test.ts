@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,7 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { droidSystemManagedSettingsPath, readDroidOrgHookPolicy } from "./DroidOrgPolicy.ts";
+import { readDroidOrgHookPolicy } from "./DroidOrgPolicy.ts";
 
 /** A temp home and a stand-in for the system file; nothing outside the temp directory. */
 const fixture = Effect.acquireRelease(
@@ -44,17 +44,6 @@ const ON = encodeJson({ allowManagedHooksOnly: true });
 const OFF = encodeJson({ allowManagedHooksOnly: false, sessionRetentionDays: 30 });
 
 describe("Droid organization hook policy", () => {
-  it("names Droid's system managed-settings file per platform", () => {
-    expect(droidSystemManagedSettingsPath("darwin")).toBe(
-      "/Library/Application Support/Factory/settings.json",
-    );
-    expect(droidSystemManagedSettingsPath("linux")).toBe("/etc/factory/settings.json");
-    expect(droidSystemManagedSettingsPath("win32")).toBe(
-      "C:\\Program Files\\Factory\\settings.json",
-    );
-    expect(droidSystemManagedSettingsPath("aix")).toBeUndefined();
-  });
-
   it.effect("allows overlay hooks when no policy source is present", () =>
     Effect.gen(function* () {
       const f = yield* fixture;

@@ -1,13 +1,10 @@
 import { describe, it, assert } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  type ProviderConnectionOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -167,7 +164,12 @@ function makeHarness(options?: {
       });
 
     const registry: ProviderRegistryShape = {
+      reserveInstanceModelRefresh: (instance) =>
+        Effect.succeed(instance.refreshModels?.() ?? Effect.void),
+      runModelRefreshRequest: (_key, run) => run,
       getProviders: SubscriptionRef.get(providersRef),
+      // SCIENT-FORK: publish a completed model refresh without a probe.
+      synchronizeInstanceSnapshot: () => SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
       prepareUpdate: () => Effect.void,
       preloadAdapter: () => Effect.void,
@@ -182,6 +184,7 @@ function makeHarness(options?: {
           Effect.catch(() => SubscriptionRef.get(providersRef)),
         ),
       refreshWorkspaceSnapshot: () => SubscriptionRef.get(providersRef),
+      rescanWorkspace: () => Effect.void,
       refreshInstanceStrict: (instanceId) => refreshInstance(instanceId, true),
       // As the registry does: probe now, publish nothing, apply no failure overlay.
       readFreshInstance: (instanceId) =>

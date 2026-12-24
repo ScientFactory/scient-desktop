@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- App-private runtime filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- App-private runtime filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodePerfHooks from "node:perf_hooks";

@@ -1,8 +1,8 @@
 import {
   TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeSessionRecord,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { ChevronDown, LoaderCircle } from "lucide-react";
 

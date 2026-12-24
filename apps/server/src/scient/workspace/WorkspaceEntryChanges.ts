@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * The Files panel's plain file-system changes, as Finder or an agent makes them. Paths go
  * through `resolveEntryPath` and the entry policy; nothing is deleted for good, since a
@@ -17,7 +17,7 @@ import {
   type WorkspaceEntryChangeResult,
   type WorkspaceEntryCollision,
   type WorkspaceEntryTransferItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/workspaceEntryChanges";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -1,11 +1,13 @@
+import type { ParsedLocation } from "@tanstack/react-router";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type FileCitation } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import {
   fileCitationHash,
-  fileCitationFromLocation,
   fileCitationNavigation,
   openFileCitation,
+  selectFileCitationHref,
 } from "./fileCitationNavigation";
 import { useRightPanelStore } from "~/rightPanelStore";
 
@@ -33,11 +35,11 @@ const open = (value: FileCitation, cwd = value.cwd) =>
 
 describe("file citation navigation", () => {
   it("round-trips copied routes without depending on the current environment or basename", () => {
-    expect(fileCitationFromLocation(`/remote/source#${fileCitationHash(citation)}`)).toEqual(
-      citation,
-    );
-    expect(fileCitationFromLocation("/remote/source#file-citation=invalid")).toBeNull();
-    expect(fileCitationFromLocation("/remote/source")).toBeNull();
+    const select = (href: string) => selectFileCitationHref({ href } as ParsedLocation);
+    const copied = `/remote/source#${fileCitationHash(citation)}`;
+    expect(select(copied)).toBe(copied);
+    expect(select("/remote/source#file-citation=invalid")).toBeNull();
+    expect(select("/remote/source")).toBeNull();
     expect(fileCitationNavigation(citation).params).toEqual({
       environmentId: "remote",
       threadId: "source",

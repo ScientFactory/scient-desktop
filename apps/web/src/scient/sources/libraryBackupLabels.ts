@@ -2,7 +2,7 @@ import type {
   ScientSourcesBackupStatus,
   ScientSourcesJoinStatus,
   ScientSourcesRestoreStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { msg, plural, part, select } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

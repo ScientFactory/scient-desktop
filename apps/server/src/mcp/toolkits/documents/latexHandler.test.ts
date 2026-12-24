@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6,15 +6,11 @@ import * as NodePath from "node:path";
 import type { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  type OrchestrationProjectShell,
-  type OrchestrationThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  type ScientLatexBuildSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationThreadShell } from "@t3tools/contracts/scientOrchestrationSnapshot";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScientLatexBuildSnapshot } from "@t3tools/contracts/scientLatex";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

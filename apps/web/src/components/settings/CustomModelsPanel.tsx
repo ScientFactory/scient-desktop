@@ -4,21 +4,19 @@ import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   CustomModelError,
-  acceptsCustomModelKey,
   requiresDedicatedCustomModelKey,
   customModelAttachmentKey,
-  PROVIDER_DISPLAY_NAMES,
-  resolveProviderInstanceEnabled,
   supportsModelConnections,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type AccountSummary,
   type CustomModel,
   type CustomModelConnection,
   type CustomModelSaveInput,
   type CustomModelsSettings,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import { acceptsCustomModelKey, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import { resolveProviderInstanceEnabled } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -59,7 +57,7 @@ import { useAccounts } from "~/scient/accounts/useAccounts";
 import { accountEditorLink } from "~/scient/accounts/accountsLink";
 import { customModelTarget } from "~/scient/accounts/keyUses";
 import { accountStatusLabel } from "~/scient/accounts/accountsView";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { CustomModelSavedKeyPicker } from "./CustomModelSavedKeyPicker";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -296,7 +294,7 @@ export function EditableCustomModelsContent({
   const keyLine = (account: AccountSummary) => {
     const state = accountStatusLabel(
       account,
-      (iso) => formatRelativeTimeLabel(iso, undefined, messages),
+      (iso) => formatRelativeTimeLabel(iso, messages),
       messages,
     );
     return state

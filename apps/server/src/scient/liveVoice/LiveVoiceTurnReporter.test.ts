@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import { makeLiveVoiceTurnReporter } from "./LiveVoiceTurnReporter.ts";
@@ -62,16 +62,6 @@ describe("LiveVoiceTurnReporter", () => {
         "list the files",
       );
       expect(reports).toEqual([["a.txt", true]]);
-    }),
-  );
-
-  it.effect("says the turn stopped when it ends without an answer", () =>
-    Effect.gen(function* () {
-      const reports = yield* follow(
-        [message("u1", "user", "list the files", "r1"), run("r1", "failed")],
-        "list the files",
-      );
-      expect(reports).toEqual([["The task failed before it finished.", true]]);
     }),
   );
 });

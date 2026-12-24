@@ -1,10 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
+// SCIENT-FORK:START — the bubble's grip
+import { GripVerticalIcon } from "lucide-react";
+// SCIENT-FORK:END
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -56,6 +59,9 @@ import { previewBridge } from "./previewBridge";
 import {
   FloatingStaticArtifactActions,
   type Layout,
+  MINI_PLAYER_BUBBLE,
+  MINI_PLAYER_BUBBLE_PILL,
+  miniPlayerBubblePlacement,
   miniPlayerKeyDownHandler,
   miniPlayerResizer,
   resolveMiniPlayerShellFrame,
@@ -231,6 +237,9 @@ function BrowserMiniPlayer({
   const canPopOut = serverTab
     ? poppedOut || (pdfUrl === null && supportsServerPictureInPicture())
     : true;
+  // SCIENT-FORK:START — a native page paints above DOM controls, so they float outside it.
+  const nativePage = !serverTab && Boolean(window.desktopBridge?.previewSurface);
+  // SCIENT-FORK:END
 
   return (
     <MiniPlayerShell
@@ -241,6 +250,9 @@ function BrowserMiniPlayer({
       label={gt`Floating browser preview`}
       recording={recording}
       onOpenInPanel={foreign ? undefined : openInPanel}
+      // SCIENT-FORK:START — the page cannot cover controls it does not overlap.
+      bubbleControls={nativePage}
+      // SCIENT-FORK:END
       pillActions={
         canPopOut ? (
           <SharedTooltipTrigger
@@ -447,6 +459,9 @@ function MiniPlayerShell({
   cornerRadius = frameCornerRadius,
   freeSize = false,
   fixed = false,
+  // SCIENT-FORK:START
+  bubbleControls = false,
+  // SCIENT-FORK:END
   children,
 }: {
   readonly threadRef: ScopedThreadRef;
@@ -462,6 +477,13 @@ function MiniPlayerShell({
   readonly freeSize?: boolean;
   /** A portaled player floats over the page instead of inside the chat canvas. */
   readonly fixed?: boolean;
+  // SCIENT-FORK:START
+  /**
+   * Shows the controls in a bubble above the frame instead of on hover. A native page
+   * paints above DOM controls and takes the pointer, so it would hide the hover pill.
+   */
+  readonly bubbleControls?: boolean;
+  // SCIENT-FORK:END
   readonly cornerRadius?: (frame: PreviewMiniPlayerSize) => number;
   readonly children: (frame: PreviewMiniPlayerFrame) => ReactNode;
 }) {
@@ -508,6 +530,16 @@ function MiniPlayerShell({
 
   const radius = frame ? cornerRadius(frame) : PREVIEW_MINI_PLAYER_CORNER_RADIUS;
   const pillInset = Math.max(8, Math.round(radius * 0.55));
+  // SCIENT-FORK:START — the bubble goes below a frame too near the top, or insets the page.
+  const bubble =
+    frame &&
+    miniPlayerBubblePlacement(
+      frame,
+      container,
+      canvasFrame ? (canvas?.layout.frameObstacles ?? null) : obstacles,
+    );
+  const bubbleOffset = `calc(100% + 6px - ${bubble?.inset ?? 0}px)`;
+  // SCIENT-FORK:END
 
   const close = () => {
     usePreviewMiniPlayerStore.getState().close(threadRef);
@@ -658,9 +690,22 @@ function MiniPlayerShell({
           <div
             ref={handleRef}
             data-pill-open={pillOpen ? "" : undefined}
-            className="group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
-            // SCIENT-FORK: at the frame's reading end, like the controls it holds.
-            style={{ insetInlineEnd: pillInset, top: pillInset }}
+            className={
+              // SCIENT-FORK:START — a bubble outside the page, above its top-end corner or below it.
+              bubbleControls
+                ? MINI_PLAYER_BUBBLE
+                : // SCIENT-FORK:END
+                  "group pointer-events-auto absolute z-[49] size-3 touch-none cursor-grab active:cursor-grabbing pointer-coarse:-m-2.5 pointer-coarse:size-8"
+            }
+            // SCIENT-FORK:START — at the frame's reading end, like the controls it holds.
+            style={
+              bubbleControls
+                ? bubble?.below
+                  ? { top: bubbleOffset }
+                  : { bottom: bubbleOffset }
+                : { insetInlineEnd: pillInset, top: pillInset }
+            }
+            // SCIENT-FORK:END
             onPointerDown={(event) => beginGesture(event, null)}
             onPointerMove={handlePointerMove}
             onPointerUp={endGesture}
@@ -675,7 +720,12 @@ function MiniPlayerShell({
               role={recording ? "status" : undefined}
               aria-label={recording ? gt`Recording preview` : undefined}
               aria-hidden={!recording}
-              className="absolute end-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:end-2.5 pointer-coarse:top-2.5"
+              className={cn(
+                "absolute end-0 top-0 size-2 transition-opacity group-hover:opacity-0 group-focus-within:opacity-0 group-data-pill-open:opacity-0 pointer-coarse:end-2.5 pointer-coarse:top-2.5",
+                // SCIENT-FORK:START — the bubble's controls show the recording dot.
+                bubbleControls && "sr-only",
+                // SCIENT-FORK:END
+              )}
             >
               <span
                 className={cn(
@@ -687,7 +737,13 @@ function MiniPlayerShell({
               />
             </div>
             <div
-              className="pointer-events-none absolute end-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:end-2.5 pointer-coarse:top-2.5"
+              className={
+                // SCIENT-FORK:START — always shown in the bubble.
+                bubbleControls
+                  ? MINI_PLAYER_BUBBLE_PILL
+                  : // SCIENT-FORK:END
+                    "pointer-events-none absolute end-0 top-0 flex h-8 cursor-grab items-center gap-0.5 rounded-lg border border-border/80 bg-popover/92 p-0.5 opacity-0 shadow-lg/20 backdrop-blur-xl transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-data-pill-open:pointer-events-auto group-data-pill-open:opacity-100 active:cursor-grabbing pointer-coarse:end-2.5 pointer-coarse:top-2.5"
+              }
               onPointerDown={(event) => beginGesture(event, null)}
               onPointerMove={handlePointerMove}
               onPointerUp={endGesture}
@@ -700,6 +756,14 @@ function MiniPlayerShell({
                 if (event.target === event.currentTarget) handleKeyDown(event, null);
               }}
             >
+              {/* SCIENT-FORK:START — the bubble's grip, so it reads as something to drag. */}
+              {bubbleControls ? (
+                <GripVerticalIcon
+                  aria-hidden
+                  className="ms-1 size-3.5 shrink-0 text-muted-foreground/60 pointer-coarse:mx-2"
+                />
+              ) : null}
+              {/* SCIENT-FORK:END */}
               {recording ? (
                 <span aria-hidden className="flex size-6 shrink-0 items-center justify-center">
                   <span className="size-2 rounded-full bg-destructive motion-safe:animate-status-pulse" />
@@ -748,7 +812,20 @@ function MiniPlayerShell({
           </div>
 
           <div className="absolute inset-0 z-[47] rounded-[inherit] bg-muted shadow-2xl/35" />
-          {children(frame)}
+          {/* SCIENT-FORK:START — the page gives up what a squeezed bubble still needs. */}
+          {bubbleControls && bubble?.inset ? (
+            <div
+              className="absolute inset-x-0 rounded-[inherit]"
+              style={
+                bubble.below ? { top: 0, bottom: bubble.inset } : { top: bubble.inset, bottom: 0 }
+              }
+            >
+              {children(frame)}
+            </div>
+          ) : (
+            children(frame)
+          )}
+          {/* SCIENT-FORK:END */}
           <div className="pointer-events-none absolute inset-0 z-[49] rounded-[inherit] ring-1 ring-inset ring-border/80" />
           {RESIZE_HANDLES.map(({ direction, className }) => (
             <button

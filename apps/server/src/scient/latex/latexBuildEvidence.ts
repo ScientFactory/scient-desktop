@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Input identity is a host SHA-256 digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Input identity is a host SHA-256 digest.
 /**
  * Current PDF evidence binds dependency content hashes/lengths, not timestamps; distinguish missing
  * from unreadable and stream large hashes. Stat shortcuts use only last verified marks to avoid

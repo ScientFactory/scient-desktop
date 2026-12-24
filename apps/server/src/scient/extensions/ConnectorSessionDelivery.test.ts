@@ -1,14 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ConnectorId,
-  McpServerName,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProjectId,
-  type ResolvedMcpServer,
-  type ServerProvider,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

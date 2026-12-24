@@ -1,9 +1,6 @@
-import {
-  MAX_PODCAST_SCRIPT_CHARACTERS,
-  type EnvironmentId,
-  type ProjectId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { MAX_PODCAST_SCRIPT_CHARACTERS } from "@t3tools/contracts/project";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT } from "gt-react";
 import type { ReactNode } from "react";
 import { Button } from "~/components/ui/button";

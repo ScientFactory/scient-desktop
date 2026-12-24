@@ -1,4 +1,4 @@
-import type { WhatsAppMessage } from "@t3tools/contracts";
+import type { WhatsAppMessage } from "@t3tools/contracts/scient/whatsapp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -48,7 +48,9 @@ function whatsappCandidates(
 }
 
 /** Linked WhatsApp as a code source: recent one-to-one chats only, only candidates kept. */
-export const whatsappCodeReader = (whatsapp: WhatsAppService["Service"]): ConnectedCodeReader => ({
+export const whatsappCodeReader = (
+  whatsapp: Pick<WhatsAppService["Service"], "status" | "listChats" | "listMessages">,
+): ConnectedCodeReader => ({
   sources: whatsapp.status.pipe(
     Effect.map((status) =>
       status.platformSupported

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This isolated native witness is invoked by managed-runtime qualification.
+// oxlint-disable effecttsgo/node-builtin-import -- This isolated native witness is invoked by managed-runtime qualification.
 import * as NodePath from "node:path";
 import { qualifyMuseManagedRuntime } from "../src/scient/providerLifecycle/MuseManagedRuntimeQualification.ts";
 

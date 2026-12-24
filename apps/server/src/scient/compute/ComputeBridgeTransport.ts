@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- transport hashes validated PNG bytes and owner tokens.
+// oxlint-disable effecttsgo/node-builtin-import -- transport hashes validated PNG bytes and owner tokens.
 import * as NodeCrypto from "node:crypto";
 
 import {

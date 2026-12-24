@@ -1,6 +1,6 @@
 import { catalogueFont } from "@scientfactory/scient-markdown";
 import { Plugin } from "prosemirror-state";
-import { documentFontOf } from "./commands";
+import { documentFontOf } from "./frontMatterFont";
 
 /**
  * Shows the whole-document font keys of the front matter on the editor root as

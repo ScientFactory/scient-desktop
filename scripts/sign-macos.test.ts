@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synthetic native signing fixtures use temporary local bundles.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic native signing fixtures use temporary local bundles.
 import { publicationDigest } from "@t3tools/shared/scientPublicationArtifact";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

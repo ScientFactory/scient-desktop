@@ -1,7 +1,7 @@
 // The Files surface shows the project root with no file selected. Reading "" as text fails the
 // read input's validation before the request is sent, so the hook must not enable that read.
-import { EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

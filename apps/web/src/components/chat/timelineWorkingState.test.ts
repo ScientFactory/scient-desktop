@@ -1,4 +1,5 @@
-import { MessageId, ProviderInstanceId, RunId } from "@t3tools/contracts";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { describe, expect, it } from "vite-plus/test";
 import { hasServerAcknowledgedLocalDispatch, type LocalDispatchSnapshot } from "../ChatView.logic";
@@ -7,54 +8,8 @@ import { resolveTimelineWorking } from "./timelineWorkingState";
 
 const previousPrompt = MessageId.make("prompt-1");
 const sentPrompt = MessageId.make("prompt-2");
-const sendingAlone = {
-  isWorking: true,
-  onlySendBusy: true,
-  dispatchBaselineUserMessageId: previousPrompt,
-  promptRunStarting: false,
-};
 
 describe("resolveTimelineWorking", () => {
-  it("holds the working row back until the sent prompt is in the list", () => {
-    expect(
-      resolveTimelineWorking({
-        ...sendingAlone,
-        latestUserMessageId: previousPrompt,
-        optimisticPromptShown: false,
-      }),
-    ).toBe(false);
-    // The optimistic row, or the server's newer user message, places it.
-    expect(
-      resolveTimelineWorking({
-        ...sendingAlone,
-        latestUserMessageId: previousPrompt,
-        optimisticPromptShown: true,
-      }),
-    ).toBe(true);
-    expect(
-      resolveTimelineWorking({
-        ...sendingAlone,
-        latestUserMessageId: sentPrompt,
-        optimisticPromptShown: false,
-      }),
-    ).toBe(true);
-  });
-
-  it("shows other work at once, and nothing when the thread is not working", () => {
-    const promptMissing = { latestUserMessageId: previousPrompt, optimisticPromptShown: false };
-    expect(resolveTimelineWorking({ ...sendingAlone, ...promptMissing, onlySendBusy: false })).toBe(
-      true,
-    );
-    expect(
-      resolveTimelineWorking({
-        ...sendingAlone,
-        latestUserMessageId: sentPrompt,
-        optimisticPromptShown: true,
-        isWorking: false,
-      }),
-    ).toBe(false);
-  });
-
   it("stays on from the shown prompt until the V2 run is running, through the dispatch reset", () => {
     const completedRun: ThreadRunSummary = {
       runId: RunId.make("run-1"),

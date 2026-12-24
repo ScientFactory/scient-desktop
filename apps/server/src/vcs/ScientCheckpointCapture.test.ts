@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import { VcsProcessTimeoutError } from "@t3tools/contracts";
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeCheckpointSizeCheck } from "./ScientCheckpointCapture.ts";
 

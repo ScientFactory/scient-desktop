@@ -1,5 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderAdapterProtocolError } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -159,6 +160,85 @@ it.effect(
           makeTestLayer({
             state,
             idleTimeoutMs: 1000,
+            configureMcp: false,
+            adapterRegistryLayer: registry,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect.each(["ensure", "fork"] as const)(
+  "after %s the first resume must reach the adapter if only the app row changed",
+  (operation) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const threadId = ThreadId.make("same-native");
+      const providerSessionId = ProviderSessionId.make("shared-session");
+      const registry = Layer.effect(
+        ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+        Effect.gen(function* () {
+          const adapter = yield* makeProviderAdapter(state);
+          const native = makeProviderThread({
+            idAllocator: yield* IdAllocator.IdAllocatorV2,
+            threadId,
+            providerSessionId,
+            now: yield* DateTime.now,
+          });
+          return ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+            get: () =>
+              Effect.succeed({
+                ...adapter,
+                openSession: (input) =>
+                  adapter.openSession(input).pipe(
+                    Effect.map((runtime) => ({
+                      ...runtime,
+                      ensureThread: () => Effect.succeed(native),
+                      forkThread: () => Effect.succeed(native),
+                    })),
+                  ),
+              }),
+            list: () => Effect.succeed([modelSelection.instanceId]),
+          });
+        }),
+      ).pipe(Layer.provide(IdAllocator.layer), Layer.provide(NodeCrypto.layerSecureRandom));
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const load = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const session = yield* manager.open(load);
+        const native =
+          operation === "ensure"
+            ? yield* session.ensureThread(load)
+            : yield* session.forkThread({
+                targetThreadId: threadId,
+                sourceProviderThread: makeProviderThread({
+                  ...load,
+                  idAllocator,
+                  now,
+                  nativeThreadId: "source",
+                }),
+                modelSelection,
+                runtimePolicy,
+              });
+        const recovered = { ...native, id: ProviderThreadId.make("recovered") };
+        yield* session.resumeThread({ ...load, providerThread: recovered });
+        assert.equal((yield* Ref.get(state)).resumeCount, 1);
+        yield* session.resumeThread({ ...load, providerThread: recovered });
+        assert.equal((yield* Ref.get(state)).resumeCount, 1);
+        yield* session.resumeThread({ ...load, providerThread: native });
+        assert.equal((yield* Ref.get(state)).resumeCount, 2);
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            state,
+            idleTimeoutMs: 60000,
             configureMcp: false,
             adapterRegistryLayer: registry,
           }),

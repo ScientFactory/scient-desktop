@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- streaming SHA-256 of the original export and the private copy sent by wacli.
+// oxlint-disable effecttsgo/node-builtin-import -- streaming SHA-256 of the original export and the private copy sent by wacli.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -9,7 +9,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
-import type { ModelSelection, OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 const encodeSample = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const signature = "✦ *Scient*\n";
@@ -34,19 +35,28 @@ export function formatReply(text: string) {
   return parts;
 }
 
+/** One file an answer attaches: `[[file:…]]` as WhatsApp shows that type, `[[document:…]]` as is. */
+export interface DeliveryFile {
+  readonly path: string;
+  readonly document: boolean;
+}
+
 export function deliveryParts(text: string) {
   const ask = /^\[\[ask-owner\]\](?:\s|$)/u.test(text.trim());
-  const files: string[] = [];
+  const files: DeliveryFile[] = [];
   const body = text
     .trim()
     .replace(/^\[\[ask-owner\]\]\s*/u, "")
-    .replace(/^\[\[file:([^\r\n\]]+)\]\]\s*$/gmu, (_, file: string) => {
-      files.push(file.trim());
+    .replace(/^\[\[(file|document):([^\r\n\]]+)\]\]\s*$/gmu, (_, kind: string, file: string) => {
+      files.push({ path: file.trim(), document: kind === "document" });
       return "";
     })
     .trim();
   return { ask, files: files.slice(0, 8), body };
 }
+
+/** Audio WhatsApp plays inline. It carries no caption, so a captioned one goes as a document. */
+export const INLINE_AUDIO = /^\.(?:mp3|m4a|aac|ogg|opus|amr)$/iu;
 
 export const exportDigest = Effect.fn("WhatsApp.exportDigest")(function* (
   fs: FileSystem.FileSystem,
@@ -64,14 +74,11 @@ export const makeOutbox = Effect.gen(function* () {
   const path = yield* Path.Path;
   return Effect.fn("WhatsApp.outbox")(
     function* (root: string, relative: string, since: number) {
-      // Only deliver new exports from this job's workspace. Never follow a link out
-      // of the outbox or publish arbitrary paths quoted in an agent response.
+      // Only deliver new exports from this job's workspace, of any type. Never follow a link
+      // out of the outbox or publish arbitrary paths quoted in an agent response.
       if (
         !relative.startsWith("outbox/") ||
-        relative.split(/[\\/]/u).some((p) => !p || p.startsWith(".")) ||
-        !/\.(pdf|docx?|xlsx?|pptx?|odt|ods|png|jpe?g|webp|gif|txt|md|csv|tsv|json|zip|mp[34]|wav|ogg)$/iu.test(
-          relative,
-        )
+        relative.split(/[\\/]/u).some((p) => !p || p.startsWith("."))
       )
         return;
       const file = path.resolve(yield* fs.realPath(root), relative);
@@ -98,7 +105,7 @@ const FOLLOW_UP_ATTEMPT = "15 seconds";
  * The thread's model without its reasoning setting, so the provider uses its own default for
  * short text generation (low where it has one). The conversation keeps its setting.
  */
-export const quickSelection = (selection: ModelSelection): ModelSelection =>
+const quickSelection = (selection: ModelSelection): ModelSelection =>
   selection.options === undefined
     ? selection
     : {

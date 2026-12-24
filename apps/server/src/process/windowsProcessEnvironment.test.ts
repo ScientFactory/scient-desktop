@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- this integration fixture uses real host files or processes.
+// oxlint-disable effecttsgo/node-builtin-import -- spawns a real child process on Windows to verify native PEB reads.
 import * as NodeChildProcess from "node:child_process";
 
 import { assert, it } from "@effect/vitest";
