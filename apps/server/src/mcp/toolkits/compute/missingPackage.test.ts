@@ -14,7 +14,7 @@ describe("a run that stopped on a missing Python module", () => {
       module: "fitz",
       package: "pymupdf",
       python: "C:\\Python313\\python.exe (Python 3.13.1)",
-      fix: 'Call scient_compute_setup with package "pymupdf" and session "agent-1", then run the code again.',
+      fix: 'If fitz is not a module of this project, call scient_compute_setup with package "pymupdf" and session "agent-1", then run the code again.',
     });
     expect(
       [
@@ -31,7 +31,7 @@ describe("a run that stopped on a missing Python module", () => {
       module: "helpers",
       package: null,
       python: "p",
-      fix: 'If helpers is not a module of this project, call scient_compute_setup with package "<the name pip installs>". The package name can differ from the import name.',
+      fix: 'If helpers is not a module of this project, call scient_compute_setup with package "<the name pip installs>", then run the code again. The package name can differ from the import name.',
     });
   });
 

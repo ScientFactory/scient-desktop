@@ -43,15 +43,23 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
   from that session's record (a live kernel's launch folders, or an ended session's runtime, so a
   fresh file run's or an idle-stopped session's Python can still get a package) and refuses if a
   live kernel's interpreter now maps elsewhere. Where it goes (`planPackageDestination`):
-  - A **virtual environment inside the project** is the project's own: uv installs into it like a
-    person would, honouring their uv settings and never downloading an interpreter. A uv project
-    whose `.venv` this is gets `uv add` (records `pyproject.toml` and `uv.lock`; inexact sync keeps
-    other packages); any other project venv gets `uv pip install`, and a root `requirements.txt`
-    gets `name>=version`. The result lists replaced versions, which a live kernel keeps until
-    restart. Agents choose this by default (`into: auto`); the app's **Add** and `into: scient`
-    keep Scient's folder.
-  - **Any other Python** (an installation, conda or pixi, a venv outside the project, managed
-    Python) is never written to. The package lives in `kernels/python-libraries/<hash of sys.prefix
+  - A **virtual environment directly in the project folder** is the project's own: uv installs into
+    it like a person would, honouring their uv settings and never downloading an interpreter. An
+    installed version is never replaced: that would change results unasked, and on Windows it can
+    leave a package half deleted under a live kernel. Agents choose this by default (`into: auto`);
+    the app's **Add** and `into: scient` keep Scient's folder.
+    - A uv project whose `.venv` this is gets `uv add`. uv would sync the whole environment to the
+      lock, so a `uv sync --dry-run` comes first and an environment that already differs is refused.
+      `uv add --no-sync` then writes the manifests; a second dry run must only add, or both files
+      are put back and the add is refused.
+    - Any other venv gets a resolution constrained by what is installed and by what
+      `requirements.txt` (and the files it includes in the project) names, then only the missing
+      pins with `--no-deps`. A listed package installs as listed. An unlisted one is appended as
+      `name>=version`, unless the file is not UTF-8, has hashes or says it is generated
+      (`pythonRequirements`); the result then says nothing was recorded.
+  - **Any other Python** (an installation, conda or pixi, managed Python or anything else under the
+    compute directory, a venv elsewhere or further down, since a project can be a whole home
+    folder) is never written to. The package lives in `kernels/python-libraries/<hash of sys.prefix
     and version>` under the compute directory. Each addition is one folder in it, published with
     one rename; before each cell a kernel appends any new one, in order, after its own packages. It
     resolves with `uv pip compile`, constrained by everything the kernel can already import at its
