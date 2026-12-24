@@ -168,7 +168,10 @@ import {
 } from "./scient-fork/ConversationForkNativeSource.ts";
 // SCIENT-FORK:START — Scient orchestration modules
 import { scientAgentCopy } from "../provider/ScientAgentCopy.ts";
-import { pendingStartInterruptEffect } from "./scient-fork/PendingStartInterrupt.ts";
+import {
+  pendingStartInterruptEffect,
+  pendingStartOwnerForSettlement,
+} from "./scient-fork/PendingStartInterrupt.ts";
 import { dispatchCheckpointRollbackComplete } from "./scient-fork/CheckpointRollbackCompletion.ts";
 import { startsDirectUserRun } from "./scient-fork/QueuedRunSend.ts";
 import {
@@ -18098,6 +18101,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
         });
       }
+      // SCIENT-FORK: a Stop can also own the start still waiting for its first receipt.
+      let pendingOwner: OrchestrationV2ProviderThread | undefined;
       // A new turn may have started since Stop; its work is not this Stop's.
       if (
         projection.runs.some(
@@ -18106,7 +18111,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (run.status === "preparing" || run.status === "starting" || run.status === "running"),
         )
       ) {
-        return;
+        // SCIENT-FORK:START — earlier work stopped by this command need not wait for a receipt.
+        pendingOwner = yield* pendingStartOwnerForSettlement(
+          effectOutbox,
+          projection,
+          command,
+        ).pipe(mapDispatchError(command));
+        if (pendingOwner === undefined) return;
+        // SCIENT-FORK:END
       }
       yield* settleBackgroundWork({
         command,
@@ -18116,6 +18128,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         throughRunOrdinal: stoppedRun.ordinal,
         now,
       });
+      // SCIENT-FORK:START — clearing an earlier roster also selects its provider. Keep the
+      // pending owner selected under the same lock used to store its first receipt.
+      if (pendingOwner !== undefined) {
+        const updates = (yield* Ref.get(events)).flatMap((event) =>
+          event.type === "provider-thread.updated" && event.payload.appThreadId === command.threadId
+            ? [event.payload]
+            : [],
+        );
+        const selected = updates.at(-1);
+        if (selected !== undefined && selected.id !== pendingOwner.id) {
+          const emitEvent = emit(events, command);
+          yield* emitEvent({
+            type: "provider-thread.updated",
+            threadId: command.threadId,
+            cleanup: true,
+            occurredAt: now,
+            payload: updates.findLast((owner) => owner.id === pendingOwner.id) ?? pendingOwner,
+          });
+        }
+      }
+      // SCIENT-FORK:END
       return cancellation;
     },
   );

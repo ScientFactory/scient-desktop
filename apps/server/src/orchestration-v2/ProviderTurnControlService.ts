@@ -391,8 +391,11 @@ export const layer: Layer.Layer<
         projections,
         interrupt,
         immediate: yield* ImmediateStartInterrupts,
-        awaitConfirmation: (threadId, target) =>
-          awaitSettled(threadId, target).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT)),
+        awaitConfirmation: (threadId, target, response) =>
+          awaitSettled(threadId, target).pipe(
+            Effect.andThen(quiescence.waiting(response)),
+            Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT),
+          ),
       }),
       // SCIENT-FORK:END
       interruptAndAwaitTerminal: Effect.fn("ProviderTurnControlService.interruptAndAwaitTerminal")(

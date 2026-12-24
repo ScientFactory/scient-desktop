@@ -460,6 +460,12 @@ export const layerExecutor: Layer.Layer<
                       threadId: effect.threadId,
                       providerThreadId: request.providerThreadId,
                       providerTurnId: request.providerTurnId,
+                      // SCIENT-FORK:START — only a confirmed interruption can settle ahead of a receipt.
+                      ...(request.subagent === undefined &&
+                      (outcome === "adapter-stopped" || outcome === "session-absent")
+                        ? { interruptedBy: effect.commandId }
+                        : {}),
+                      // SCIENT-FORK:END
                       ...(request.subagent === undefined
                         ? {}
                         : {
