@@ -5,6 +5,7 @@
 
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -15,6 +16,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { AgyFailure, agyFailure, isAgyFailureReport, isSameAgyFailure } from "./AgyFailure.ts";
 
 const MAX_STDERR_BYTES = 16 * 1024;
 
@@ -198,6 +201,8 @@ export interface AgyTurnResult {
   readonly conversationId: string;
   readonly response?: string;
   readonly error?: string;
+  /** Why a failed turn failed, when agy says. */
+  readonly failure?: AgyFailure;
   readonly structuredOutput?: unknown;
   readonly usage?: unknown;
   readonly raw: unknown;
@@ -206,6 +211,8 @@ export interface AgyTurnResult {
 export class AgySessionError extends Schema.TaggedError<AgySessionError>()("AgySessionError", {
   stage: Schema.Literals(["spawn", "write", "protocol", "process", "concurrent", "closed"]),
   detail: Schema.String,
+  /** Why the run failed, when agy reported it before it exited. */
+  failure: Schema.optional(AgyFailure),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
@@ -304,6 +311,10 @@ export const makeAgySession = Effect.fn("makeAgySession")(function* (
   const conversationId = yield* Ref.make<string | undefined>(input.conversationId);
   const stderr = yield* Ref.make("");
   const closed = yield* Ref.make(false);
+  // How the last turn ended, until the next one starts.
+  const lastResult = yield* Ref.make<{ readonly failure: AgyFailure | undefined } | undefined>(
+    undefined,
+  );
   const terminalError = yield* Ref.make<AgySessionError | undefined>(undefined);
 
   const kill = child.kill({ forceKillAfter: "3 seconds" }).pipe(Effect.ignore, Effect.asVoid);
@@ -394,11 +405,17 @@ export const makeAgySession = Effect.fn("makeAgySession")(function* (
     const active = yield* Ref.getAndSet(activeTurn, undefined);
     if (!active) return;
     const status = normalizeResultStatus(event.result.status);
+    const failure =
+      status === "failed" && event.result.error !== undefined
+        ? agyFailure(event.result.error, yield* DateTime.now)
+        : undefined;
+    yield* Ref.set(lastResult, { failure });
     yield* Deferred.succeed(active.deferred, {
       status,
       conversationId: event.result.conversation_id,
       ...(event.result.response === undefined ? {} : { response: event.result.response }),
       ...(event.result.error === undefined ? {} : { error: event.result.error }),
+      ...(failure === undefined ? {} : { failure }),
       ...(event.result.structured_output === undefined
         ? {}
         : { structuredOutput: event.result.structured_output }),
@@ -469,12 +486,27 @@ export const makeAgySession = Effect.fn("makeAgySession")(function* (
         const existing = yield* Ref.get(terminalError);
         if (existing) return;
         const diagnostic = (yield* Ref.get(stderr)).trim();
+        const reported = isAgyFailureReport(diagnostic)
+          ? agyFailure(diagnostic, yield* DateTime.now)
+          : undefined;
+        // agy ends a failed run by reporting the failure again and exiting: one failure, not two.
+        const stated = (yield* Ref.get(lastResult))?.failure;
+        const failure =
+          stated !== undefined && reported !== undefined && isSameAgyFailure(stated, reported)
+            ? stated
+            : reported;
+        yield* Effect.logWarning("Antigravity exited before its session was closed.", {
+          exitCode,
+          usageLimit: failure?.usageLimit === true,
+        });
         const error = new AgySessionError({
           stage: "process",
           detail:
-            diagnostic.length > 0
+            failure?.message ??
+            (diagnostic.length > 0
               ? diagnostic
-              : `agy exited with code ${exitCode} before the session was closed.`,
+              : `agy exited with code ${exitCode} before the session was closed.`),
+          ...(failure === undefined ? {} : { failure }),
         });
         yield* Ref.set(terminalError, error);
         yield* failActive(error);
@@ -551,6 +583,9 @@ export const makeAgySession = Effect.fn("makeAgySession")(function* (
         });
       }
 
+      // What agy wrote before its first turn still explains a failed start; an earlier turn's does not
+      // explain this one.
+      if ((yield* Ref.getAndSet(lastResult, undefined)) !== undefined) yield* Ref.set(stderr, "");
       const encoded = yield* encodeUserEvent({
         event: "user",
         message: { content: normalizedText },
