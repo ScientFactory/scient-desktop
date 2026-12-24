@@ -31,6 +31,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -359,6 +360,8 @@ const harness = (options: HarnessOptions = {}) =>
         });
       },
     };
+    // Both it.live and it.effect use this harness. Only the latter installs a TestClock.
+    const withDiskClock = Effect.provideService(Clock.Clock, Clock.Clock.defaultValue());
     const serviceLayer = layerWithRuntimeBindings(
       Effect.succeed([
         {
@@ -381,10 +384,9 @@ const harness = (options: HarnessOptions = {}) =>
       // awaits the write. Only disk writes use real time, so session age stays controlled.
       Layer.updateService(LocalComputeStore.LocalComputeStore, (store) => ({
         ...store,
-        writeSession: (record) => TestClock.withLive(store.writeSession(record)),
-        writeExecutionRequest: (...args) =>
-          TestClock.withLive(store.writeExecutionRequest(...args)),
-        writeExecutionResult: (...args) => TestClock.withLive(store.writeExecutionResult(...args)),
+        writeSession: (record) => withDiskClock(store.writeSession(record)),
+        writeExecutionRequest: (...args) => withDiskClock(store.writeExecutionRequest(...args)),
+        writeExecutionResult: (...args) => withDiskClock(store.writeExecutionResult(...args)),
       })),
       // Merged rather than provided, so a test can read the disk the
       // coordinator wrote to and check that the two agree.
