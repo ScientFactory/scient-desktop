@@ -1,6 +1,5 @@
 import {
   ACCOUNTS_PROTOCOL_14,
-  DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
   type AccountsSaveTaskInput,
   type EnvironmentId,
@@ -36,6 +35,9 @@ export function useTaskAccount(
   webhook: boolean,
 ) {
   const { data, canWrite } = useAccounts(environmentId);
+  const profiles = resolveBrowserProfiles(
+    useClientSettings((settings) => settings.browserProfiles),
+  );
   // `was`: the account it ran as when the person chose; `as`: who their choice was then.
   const [chosen, setChosen] = useState<{
     on: EnvironmentId;
@@ -51,7 +53,7 @@ export function useTaskAccount(
   const value = webhook && !pin ? ANY : (picked ?? saved);
   const choices =
     data && (data.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
-      ? taskAccountChoices(data, pin)
+      ? taskAccountChoices(data, pin, (id) => profiles.find((each) => each.id === id)?.name)
       : [];
   const asOf = (value: string) => {
     const choice = choices.find((each) => each.value === value);
@@ -111,18 +113,9 @@ export function TaskAccountField({
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const profiles = resolveBrowserProfiles(
-    useClientSettings((settings) => settings.browserProfiles),
-  );
   if (!pinned && (webhook || (choices.length === 0 && value === ANY))) return null;
-  const placeOf = ({ row, place }: TaskAccountChoice) => {
-    const profileId =
-      (row.details.kind === "website" ? row.details.profileId : undefined) ??
-      DEFAULT_BROWSER_PROFILE_ID;
-    return [place, profiles.find(({ id }) => id === profileId)?.name].filter(Boolean).join(" · ");
-  };
-  const label = (choice: TaskAccountChoice) =>
-    choice.only ? gt`Only ${{ place: placeOf(choice) }}` : `${choice.username} · ${choice.place}`;
+  const label = ({ only, username, place }: TaskAccountChoice) =>
+    only ? gt`Only ${{ place }}` : `${username} · ${place}`;
   const current = choices.find((choice) => choice.value === value);
   const text = query.trim().toLowerCase();
   const shown = webhook
@@ -130,7 +123,7 @@ export function TaskAccountField({
     : choices.filter(
         (choice) =>
           !text ||
-          [choice.username, choice.service, placeOf(choice)].some((part) =>
+          [choice.username, choice.service, choice.place, choice.profile].some((part) =>
             part.toLowerCase().includes(text),
           ),
       );

@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { LegendList } from "@legendapp/list/react";
 import {
-  DEFAULT_BROWSER_PROFILE_ID,
   ScheduledTaskId,
   type AccountId,
   type AccountSet,
@@ -48,10 +47,10 @@ import { ControlsMenu } from "./AccountControls";
 import { AccountLogo, SiteFavicon } from "./AccountLogo";
 import { ownAccount, sameAccount, wayMark, type Sorting } from "./accountSorting";
 import {
+  accountTargets,
   controllableWays,
   matchesServiceAccount,
   matchingServices,
-  namingWay,
   serviceAccountName,
   serviceNames,
   wayIsOff,
@@ -63,6 +62,7 @@ import {
 import { accountsState } from "./accountsState";
 import { accountIconUrl, KIND_LABELS } from "./accountsView";
 import { clickableAccountRow, INLINE_ROW } from "./clickableAccountRow";
+import { profileIdOf, profileNameOf } from "./tellApart";
 import { useAccountCommand } from "./useAccounts";
 import { useAgentsAccess } from "./useAgentsAccess";
 
@@ -145,11 +145,14 @@ export function ServicesDialog({
       if (!next.delete(service)) next.add(service);
       return next;
     });
-  // Two sign-ins of one site that say no username differ only by where they are.
-  const placeOf = ({ ways: [way] }: ServiceAccountView) => {
-    const profileId = way?.type === "account" ? profileOf(way.account) : undefined;
-    return profileId && profileName(profileId);
-  };
+  // Its own service's first.
+  const targets = choosing
+    ? accountTargets(services, sortable, choosing.way, profileName)
+        .filter(({ service, account }) => matchesServiceAccount(service, account, query))
+        .sort(
+          (a, b) => Number(b.service === choosing.service) - Number(a.service === choosing.service),
+        )
+    : [];
   const listClass = "max-h-[60vh] rounded-lg border";
   const none = (
     <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
@@ -191,19 +194,17 @@ export function ServicesDialog({
               <LegendList
                 key="choose"
                 className={listClass}
-                data={choices(services, choosing, query)}
+                data={targets}
                 keyExtractor={({ service, account }) => `${service}:${account.id}`}
                 estimatedItemSize={60}
                 recycleItems={false}
                 ListEmptyComponent={none}
-                renderItem={({ item: { service, account } }) => (
+                renderItem={({ item: { service, account, way, place } }) => (
                   <SettingsRow
                     {...clickableAccountRow(() => {
-                      const target = namingWay(account);
-                      if (!target) return;
                       setChoosing(null);
                       void apply(
-                        sameAccount(sortable, choosing.way, target),
+                        sameAccount(sortable, choosing.way, way),
                         m(
                           msg`${{ name: choosing.name }} is the same account as ${{ account: serviceAccountName(account) }}`,
                         ),
@@ -213,9 +214,7 @@ export function ServicesDialog({
                       <ServiceTitle
                         service={service}
                         title={serviceAccountName(account)}
-                        detail={[service, account.username ? "" : placeOf(account)]
-                          .filter(Boolean)
-                          .join(" · ")}
+                        detail={[service, place].filter(Boolean).join(" · ")}
                       />
                     }
                   />
@@ -297,25 +296,6 @@ export function ServicesDialog({
   );
 }
 
-/** The accounts a way may be said to belong to, its own service's first; not the one it is in. */
-function choices(services: ReadonlyArray<ServiceView>, choosing: Choosing, query: string) {
-  const key = wayKey(choosing.way);
-  return services
-    .flatMap(({ service, accounts }) =>
-      accounts
-        .filter(
-          (account) =>
-            account.ways.some((way) => way.type !== "source-control") &&
-            !account.ways.some((way) => way.type !== "source-control" && wayKey(way.ref) === key) &&
-            matchesServiceAccount(service, account, query),
-        )
-        .map((account) => ({ service, account })),
-    )
-    .sort(
-      (a, b) => Number(b.service === choosing.service) - Number(a.service === choosing.service),
-    );
-}
-
 function ServiceTitle({
   service,
   title,
@@ -351,8 +331,6 @@ function ServiceTitle({
 }
 
 type Sorted = Exclude<ServiceWay, { type: "source-control" }>;
-const profileOf = ({ details }: AccountSummary) =>
-  details.kind === "website" ? (details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) : undefined;
 type ScheduledTaskRef = { readonly id: string; readonly title: string };
 
 function AccountWays({
@@ -384,8 +362,8 @@ function AccountWays({
   const controllable = controllableWays(account.ways);
   const allOff = controllable.every(wayIsOff);
   const detailOf = (row: AccountSummary) => {
-    const profileId = profileOf(row);
-    const profile = profileId && (profileName(profileId) ?? profileId);
+    const profileId = profileIdOf(row);
+    const profile = profileNameOf(row, profileName);
     const peers =
       row.details.kind === "website"
         ? (row.details.passwordPeers ?? []).flatMap(
@@ -537,7 +515,6 @@ function AccountWays({
       {account.pins.map((pin) => {
         const task = tasks?.find(({ id }) => id === pin.scheduledTaskId);
         const row = snapshot.accounts.find(({ accountId }) => accountId === pin.accountId);
-        const profileId = row && profileOf(row);
         return task && pin.accountId ? (
           <TaskRow
             key={pin.scheduledTaskId}
@@ -546,7 +523,9 @@ function AccountWays({
             accountId={pin.accountId}
             title={task.title}
             canWrite={canWrite}
-            place={[row?.name, profileId && profileName(profileId)].filter(Boolean).join(" · ")}
+            place={
+              row ? [row.name, profileNameOf(row, profileName)].filter(Boolean).join(" · ") : ""
+            }
           />
         ) : null;
       })}

@@ -85,6 +85,7 @@ describe("confirmedWays", () => {
       row("tenant", { loginUrl: "https://example.com/acme" }),
       row("host", { loginUrl: "https://acme.example.com" }),
       row("query", { loginUrl: "https://example.com/?org=acme" }),
+      row("fragment", { loginUrl: "https://example.com/#/login/acme" }),
       row("session", { username: undefined }),
       row("campus", { institution: { name: "U", domain: "example.com" } as never }),
     ];

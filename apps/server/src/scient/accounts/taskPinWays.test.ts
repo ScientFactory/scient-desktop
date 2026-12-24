@@ -360,6 +360,21 @@ describe("a task's other ways into its account", () => {
       const gate = yield* gateOf(service, browser({ second: ME }).service);
       expect(yield* gate.beforeRun(task)).toBeUndefined();
       expect(yield* uses(second, "second")).toBe("yes");
+      // Nor to a profile that sign-in was given after its run was checked on it.
+      const given = yield* twoWays();
+      const signedIn: SignedIn = { first: null, second: ME, third: "someone-else" };
+      const its = yield* gateOf(given.service, browser(signedIn).service);
+      expect(yield* its.beforeRun(task)).toBeUndefined();
+      const { details, name } = yield* given.row(given.second);
+      yield* given.service.save({
+        accountId: given.second,
+        name,
+        secrets: {},
+        details: { ...details, profileId: BrowserProfileId.make("third") } as typeof details,
+      });
+      expect(yield* given.uses(given.second, "third")).toBe(WAY_GONE);
+      yield* given.service.remove(given.first);
+      expect(yield* given.uses(given.second, "third")).toBe(WAY_GONE);
       // Its last way gone, the task stops rather than running as nobody.
       yield* service.remove(second);
       expect(yield* gate.beforeRun(task)).toBe("Its sign-in was removed.");
@@ -442,6 +457,7 @@ describe("a task's other ways into its account", () => {
         "https://example.com/acme",
         "https://example.com/?org=acme",
         "https://example.com/?org=other",
+        "https://example.com/#/acme",
         "https://south.example.com/acme",
       ].map((loginUrl) => site(chosen, { loginUrl }));
       for (const pinned of at) {

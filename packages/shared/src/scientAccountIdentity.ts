@@ -55,8 +55,8 @@ export function serviceOf(site: string): string {
 }
 
 /**
- * The address a row signs in at. `north.example.com`, `/login/acme` and `/login?org=acme` can each
- * be another tenant of one site, where one username is another person.
+ * The address a row signs in at. `north.example.com`, `/login/acme`, `/login?org=acme` and
+ * `/#/login/acme` can each be another tenant of one site, where one username is another person.
  */
 export const signInAddress = ({
   loginUrl,
@@ -64,10 +64,10 @@ export const signInAddress = ({
 }: {
   readonly loginUrl?: string | undefined;
   readonly sites: ReadonlyArray<string>;
-}): string =>
-  (loginSiteKey(loginUrl ?? sites[0] ?? "") ?? "") +
-  loginTenant(loginUrl) +
-  (loginUrl && URL.canParse(loginUrl) ? new URL(loginUrl).search : "");
+}): string => {
+  const { search = "", hash = "" } = loginUrl && URL.canParse(loginUrl) ? new URL(loginUrl) : {};
+  return (loginSiteKey(loginUrl ?? sites[0] ?? "") ?? "") + loginTenant(loginUrl) + search + hash;
+};
 
 /** What a row is right now: who it signs in as, and where. `AccountSet` remembers it. */
 export function rowMark({ details }: Pick<IdentityRow, "details">): string {

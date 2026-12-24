@@ -142,12 +142,18 @@ describe("connectorIsSomeoneElse", () => {
     authRevision = 3,
     of: TaskPin | "unreadable" = pin,
     chosen: ReadonlyArray<AccountSummary> = [row()],
+    apart: ReadonlyArray<AccountSummary> = [],
   ) =>
     connectorIsSomeoneElse(
       of,
       {
         accounts: [...chosen, noa, elsewhere, tenant],
         accountSets: account && [
+          ...apart.map((each) => ({
+            ways: [
+              { way: { type: "account" as const, accountId: each.accountId }, as: rowMark(each) },
+            ],
+          })),
           {
             ways: [
               { way: { type: "account", accountId: account.accountId }, as: rowMark(account) },
@@ -170,6 +176,10 @@ describe("connectorIsSomeoneElse", () => {
     // Its own sign-in gone, or someone else's by now, a run going on still is who it was.
     expect(refused(noa, 3, pin, [])).toBe(true);
     expect(refused(noa, 3, pin, [row({}, { username: "noa@example.test" })])).toBe(true);
+    // One sign-in in two profiles, which the person said are two people.
+    const copy = row({ accountId: "acc_copy00001" }, { profileId: "work" as never });
+    expect(refused(copy, 3, pin, [row(), copy])).toBe(false);
+    expect(refused(copy, 3, pin, [row(), copy], [row()])).toBe(true);
     // Whose the task is can't be read: only one nobody said anything of is let through.
     expect(refused(row(), 3, "unreadable")).toBe(true);
     expect(refused(undefined, 3, "unreadable")).toBe(false);

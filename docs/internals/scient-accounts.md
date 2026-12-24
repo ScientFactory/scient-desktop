@@ -323,7 +323,7 @@ about identity is written on a row, and two relations are never mixed:
   domain and a short alias table) and one username, its domain forms included. A connector sits with
   the row it acts as, and keys of one value together.
 - **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
-  sites and the same sign-in address, query included (`signInAddress`: a tenant can be only there); a
+  sites and the same sign-in address, query and fragment included (`signInAddress`: a tenant can be only there); a
   connector whose only credential is that row; or ways the person put together. A university's row is
   never confirmed by likeness. Each way is in exactly one confirmed account: a copy that matches two
   accounts the person separated belongs to neither.
@@ -332,8 +332,10 @@ The person's sorting is the only thing stored: `accountSets`, written by `accoun
 set is no longer guessed about; a set of one is an account of its own. Each member keeps what it was
 (`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is confirmed no
 longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
-says no name, is still shown there. "Same account as…" joins the way that names the account
-(`namingWay`), and keeps what was said of it only while it is who that was said of. A sorting names the sets it saw (`was`) and is refused when they
+says no name, is still shown there. "Same account as…" lists confirmed accounts (`accountTargets`), never
+the guesses shown with them, so two tenants with one username are two choices, told apart by name, site,
+address or profile (`tellApart`, as "Runs as" does). It joins the way that names the one chosen, and keeps
+what was said of that way only while it is who that was said of. A sorting names the sets it saw (`was`) and is refused when they
 changed since, so an Undo pressed late never overwrites a newer choice.
 
 **Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
@@ -2041,7 +2043,7 @@ written with the verdict. Only a look that worked changes `using`; a failed one 
 below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
 swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
 saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`), and a run
-already going stops, since nothing has looked at that way for it. A wait for the removed row, and what
+already going stops, since nothing has looked at that way, as it is saved now, for it. A wait for the removed row, and what
 still asks the person about it, goes to the new one if it was seen signed out; otherwise the task waits
 for a `check` of it. Earlier builds ignore these fields
 and hold the task to its chosen row. They also drop `accountSets` when they save, so what the person
@@ -2101,7 +2103,8 @@ settled its entry. A blocked run that changes nothing on the pin writes nothing,
 no change. `withNeedsYouSettled` keeps that entry only while the pin waits for one
 of those, or its pin can't be read, so a settled wait, a new reason, an unpin or a deleted task's dropped pin takes it.
 Renewal looks at a row a `computer` or `check` wait of an enabled task its pin binds is on
-(`pinWaitsOf`) in its front lane: in the first turn after the wait began, then once an hour
+(`pinWaitsOf`) in its front lane, a saved password never used here included (its first look
+never types it): in the first turn after the wait began, then once an hour
 (`PIN_WAIT_LOOK_MS`) while it lasts, after the rows a person came back for. One such row a turn,
 the least recently looked at first, and a turn after one spent on such a row a row due its renewal
 goes first, so waits never starve renewals.
@@ -2113,8 +2116,8 @@ run's tabs, existing ones included, are in it. Papers the run asks for carry the
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
 signs in. A connector the person put with another account at the pin's service is refused
-(`connectorIsSomeoneElse`; the same username at another tenant is another account, and the pin says who, so its row being removed
-or someone else's by now changes nothing); one nobody sorted
+(`connectorIsSomeoneElse`): with someone not confirmed the same as the pinned row or, once that row is
+removed or someone else's, not at the pin's username and address. One nobody sorted
 may be anyone's and stays usable. With a pin or a run that can't be read, every sorted one is refused. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 

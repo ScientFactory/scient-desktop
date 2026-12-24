@@ -149,9 +149,10 @@ export function connectorIsSomeoneElse(
     ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
   );
   if (pin === "unreadable") return sorted;
-  // Who the task is, not who its row is by now: that one may be gone, or someone else.
   const row = accounts.find((each) => each.accountId === pin.accountId);
-  const who = pin.address === undefined && stillPinned(pin, row) ? pinnedAs(row) : pin;
+  const current = stillPinned(pin, row) ? row : undefined;
+  // Who the task is, not who its row is by now: that one may be gone, or someone else.
+  const who = pin.address === undefined && current ? pinnedAs(current) : pin;
   const site = who.sites?.[0];
   if (who.address === undefined || site === undefined) return sorted;
   const service = serviceOf(site);
@@ -169,11 +170,13 @@ export function connectorIsSomeoneElse(
       ? [row]
       : [];
   });
-  // One username can be another person at another address of the service.
+  // With its row gone only its name is left, and one name can be two people at two addresses.
   const isWho = (each: AccountSummary) =>
-    each.details.kind === "website" &&
-    loginUserKey(each.details.username) === loginUserKey(who.username) &&
-    signInAddress(each.details) === who.address;
+    current
+      ? each === current
+      : each.details.kind === "website" &&
+        loginUserKey(each.details.username) === loginUserKey(who.username) &&
+        signInAddress(each.details) === who.address;
   return theirs.length > 0 && !theirs.some(isWho);
 }
 
@@ -257,7 +260,7 @@ export function withPinsMoved<
     return {
       ...rest,
       ...pinnedAs(next),
-      ...(checked.accountId === next.accountId ? {} : { using: checked }),
+      ...(stillPinned(checked, next) ? {} : { using: checked }),
       ...(toCheck ? { waitingFor: "check" as const } : {}),
     };
   });

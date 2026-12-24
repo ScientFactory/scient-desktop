@@ -5,8 +5,16 @@ import {
   type AccountTaskPin,
   type AccountsSnapshot,
 } from "@t3tools/contracts";
-import { confirmedWays, serviceOf, signInAddress } from "@t3tools/shared/scientAccountIdentity";
-import { siteHost } from "@t3tools/shared/scientSiteMatch";
+import { confirmedWays, serviceOf } from "@t3tools/shared/scientAccountIdentity";
+
+import {
+  alikeBy,
+  profileIdOf,
+  profileNameOf,
+  tellApart,
+  wherePlaces,
+  type ProfileName,
+} from "./tellApart";
 
 /** One thing a task may run as: an account, by any sign-in into it, or one sign-in alone. */
 export interface TaskAccountChoice {
@@ -15,8 +23,9 @@ export interface TaskAccountChoice {
   readonly only: boolean;
   readonly username: string;
   readonly service: string;
-  /** Where that username is: the sign-in's name, with its site when another reads the same. */
+  /** The sign-in's name, with what tells it from another that reads the same. */
   readonly place: string;
+  readonly profile: string;
   /** With `only`: which sign-in. */
   readonly row: AccountSummary;
 }
@@ -31,6 +40,7 @@ export const taskPinValue = ({ accountId, anyWay }: AccountTaskPin) =>
 export function taskAccountChoices(
   snapshot: Pick<AccountsSnapshot, "accounts" | "accountSets">,
   pin: AccountTaskPin | undefined,
+  profileName: ProfileName,
 ): TaskAccountChoice[] {
   const rows = snapshot.accounts.filter(
     ({ details }) => details.kind === "website" && details.username?.trim(),
@@ -41,10 +51,7 @@ export function taskAccountChoices(
   const rank = (row: AccountSummary) =>
     Number(row.accountId === pin?.accountId) * 4 +
     Number(row.signIn?.state === "signed-in") * 2 +
-    Number(
-      row.details.kind === "website" &&
-        (row.details.profileId ?? DEFAULT_BROWSER_PROFILE_ID) === DEFAULT_BROWSER_PROFILE_ID,
-    );
+    Number(profileIdOf(row) === DEFAULT_BROWSER_PROFILE_ID);
   const labelOf = (row: AccountSummary) =>
     JSON.stringify([row.name, row.details.kind === "website" && row.details.username]);
   const seen = new Set<string>();
@@ -62,6 +69,7 @@ export function taskAccountChoices(
         username: from.details.kind === "website" ? (from.details.username ?? "") : "",
         service: "sites" in from.details ? serviceOf(from.details.sites[0] ?? "") : "",
         place: from.name,
+        profile: profileNameOf(from, profileName),
         row: from,
       });
       const first = group.reduce((best, each) => (rank(each) > rank(best) ? each : best), row);
@@ -73,19 +81,19 @@ export function taskAccountChoices(
     .sort(
       ([a], [b]) => a!.service.localeCompare(b!.service) || a!.username.localeCompare(b!.username),
     );
-  const rowsOf = groups.map(([first]) => first!.row);
-  return groups.flatMap((group, index) => {
-    const row = rowsOf[index]!;
-    const alike = rowsOf.filter((other) => other !== row && labelOf(other) === labelOf(row));
-    if (alike.length === 0) return group;
-    // Two tenants of one site differ only by where they sign in.
-    const where = alike.some((other) => siteName(other) === siteName(row)) ? addressOf : siteName;
-    return group.map((choice) => ({ ...choice, place: `${choice.place} · ${where(choice.row)}` }));
-  });
+  const alikeOf = alikeBy(
+    groups.map(([first]) => first!.row),
+    labelOf,
+  );
+  const [site, address, profile] = wherePlaces(profileName);
+  return groups.flatMap((group) =>
+    group.map((choice) => {
+      const alike = alikeOf(labelOf(choice.row)).filter((other) => other !== group[0]!.row);
+      // One sign-in alone always says its profile.
+      const where = choice.only
+        ? [tellApart(choice.row, alike, [site, address]), choice.profile]
+        : [tellApart(choice.row, alike, [site, address, profile])];
+      return { ...choice, place: [choice.place, ...where].filter(Boolean).join(" · ") };
+    }),
+  );
 }
-
-const addressOf = ({ details }: AccountSummary) =>
-  details.kind === "website" ? signInAddress(details).replace(/^https?:\/\//, "") : "";
-
-const siteName = ({ details }: AccountSummary) =>
-  "sites" in details ? siteHost(details.sites[0] ?? "") : "";

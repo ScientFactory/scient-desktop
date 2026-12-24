@@ -7,13 +7,16 @@ import type {
 } from "@t3tools/contracts";
 import {
   accountServices,
+  confirmedWays,
   serviceOf,
   wayKey,
   type AccountService,
 } from "@t3tools/shared/scientAccountIdentity";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 
+import type { Sortable } from "./accountSorting";
 import type { GitHubIdentity } from "./accountsView";
+import { alikeBy, tellApart, wherePlaces, type ProfileName } from "./tellApart";
 
 /** One way into an account, with what its row needs. */
 export type ServiceWay =
@@ -115,12 +118,6 @@ export const wayName = (way: ServiceWay): string =>
 export const serviceAccountName = ({ username, ways }: ServiceAccountView): string =>
   username ?? (ways[0] ? wayName(ways[0]) : "");
 
-/** The way that says who an account is, not another shown beside it. None for Source Control's. */
-export const namingWay = ({ id, ways }: ServiceAccountView): AccountWayRef | undefined =>
-  ways.flatMap((way) =>
-    way.type !== "source-control" && wayKey(way.ref) === id ? [way.ref] : [],
-  )[0];
-
 export function matchesServiceAccount(
   service: string,
   account: ServiceAccountView,
@@ -140,6 +137,73 @@ export function matchesServiceAccount(
       ]),
     ].some((value) => value?.toLowerCase().includes(text))
   );
+}
+
+/** One account a way may be said to belong to. */
+export interface AccountTarget {
+  readonly service: string;
+  /** Only its confirmed ways: what is merely shown beside them may be someone else's. */
+  readonly account: ServiceAccountView;
+  /** The way that says who it is. */
+  readonly way: AccountWayRef;
+  /** What tells it from another that reads the same. */
+  readonly place: string;
+}
+
+const wayUsername = (way: ServiceWay): string | undefined =>
+  way.type === "account"
+    ? way.account.details.kind === "website"
+      ? way.account.details.username?.trim() || undefined
+      : undefined
+    : way.type === "connector" && way.connector.auth.type === "source-control"
+      ? way.connector.auth.account
+      : undefined;
+
+/** The accounts `chosen` may be said to be, once each: not the one it is certainly in already. */
+export function accountTargets(
+  services: ReadonlyArray<ServiceView>,
+  sortable: Sortable,
+  chosen: AccountWayRef,
+  profileName: ProfileName,
+): AccountTarget[] {
+  const waysOf = confirmedWays(sortable);
+  const seen = new Set(waysOf(chosen).map(wayKey));
+  const targets = services.flatMap(({ service, accounts }) =>
+    accounts.flatMap((shown) =>
+      shown.ways.flatMap((first) => {
+        if (first.type === "source-control" || seen.has(wayKey(first.ref))) return [];
+        const confirmed = new Set(waysOf(first.ref).map(wayKey));
+        for (const key of confirmed) seen.add(key);
+        const ways = shown.ways.flatMap((way) =>
+          way.type !== "source-control" && confirmed.has(wayKey(way.ref)) ? [way] : [],
+        );
+        const lead = ways.find(wayUsername) ?? first;
+        const username = wayUsername(lead);
+        const account: ServiceAccountView = {
+          id: wayKey(lead.ref),
+          ...(username ? { username } : {}),
+          ways: [lead, ...ways.filter((way) => way !== lead)],
+          pins: [],
+        };
+        return [{ service, account, lead }];
+      }),
+    ),
+  );
+  const labelOf = ({ service, account }: (typeof targets)[number]) =>
+    JSON.stringify([service, serviceAccountName(account)]);
+  const alike = alikeBy(targets, labelOf);
+  const [site, address, profile] = wherePlaces(profileName).map(
+    (say) => (way: ServiceWay) => (way.type === "account" ? say(way.account) : ""),
+  );
+  return targets.map((target) => {
+    const { service, account, lead } = target;
+    const others = alike(labelOf(target)).flatMap((other) => (other === target ? [] : other.lead));
+    const place = account.username
+      ? [tellApart(lead, others, [wayName, site!, address!, profile!])]
+      : // A session that says no name always says its profile.
+        [tellApart(lead, others, [site!, address!]), profile!(lead)];
+    return { service, account, way: lead.ref, place: place.filter(Boolean).join(" · ") };
+  });
 }
 
 /** Who is at a service, as far as anything says: a way named after its site says no one. */

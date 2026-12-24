@@ -12,9 +12,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ownAccount, sameAccount } from "./accountSorting";
 import {
+  accountTargets,
   controllableWays,
+  matchesServiceAccount,
   matchingServices,
-  namingWay,
   serviceAccountName,
   serviceNames,
   serviceViews,
@@ -176,9 +177,49 @@ describe("sorting", () => {
       refOf(main),
       refOf(token),
     )!;
-    const [shown] = viewOf([token, main], { sets: change.sets })[0]!.accounts;
+    const views = viewOf([token, main], { sets: change.sets });
+    const [shown] = views[0]!.accounts;
     expect([serviceAccountName(shown!), wayName(shown!.ways[0]!)]).toEqual(["ada-lab", "Token"]);
-    expect(namingWay(shown!)).toEqual(refOf(main));
+    const sorted = { accounts: [token, main], connectors: [drive], sets: change.sets };
+    expect(accountTargets(views, sorted, wayOfDrive, String).map(({ way }) => way)).toEqual([
+      refOf(main),
+    ]);
+  });
+
+  it("offers each account certainly one, so a tenant found by name is the one joined", () => {
+    const lab = (name: string, more: Parameters<typeof site>[3] = {}) =>
+      site(`${name} lab`, "ada", "example.com", {
+        loginUrl: `https://example.com/login/${name}`,
+        ...more,
+      });
+    const [north, south, copy] = [lab("North"), lab("South"), lab("South", { profileId: "work" })];
+    const accounts = [north, south, copy, mail];
+    const targets = (from: typeof wayOfDrive | ReturnType<typeof refOf>, rows = accounts) =>
+      accountTargets(
+        viewOf(rows, { connectors: [drive] }),
+        { ...input, accounts: rows },
+        from,
+        String,
+      );
+    const found = (query: string) =>
+      targets(wayOfDrive)
+        .filter(({ service, account }) => matchesServiceAccount(service, account, query))
+        .map(({ way, place }) => [way, place]);
+    expect(viewOf(accounts)[0]!.accounts).toHaveLength(1);
+    expect(found("south lab")).toEqual([[refOf(south), "South lab"]]);
+    expect(found("ada")).toEqual([
+      [refOf(north), "North lab"],
+      [refOf(south), "South lab"],
+      [refOf(mail), ""],
+    ]);
+    // Shown with it only by its name, another tenant can be said to be it; its own copy already is.
+    expect(targets(refOf(copy)).map(({ way }) => way)).toEqual([
+      refOf(north),
+      wayOfDrive,
+      refOf(mail),
+    ]);
+    const same = [lab("North"), { ...lab("South"), name: "North lab" }];
+    expect(new Set(targets(wayOfDrive, same).map(({ place }) => place)).size).toBe(2);
   });
 
   it("sets one apart, and says nothing for a way that is gone", () => {
@@ -197,10 +238,13 @@ describe("sorting", () => {
 describe("what a task can run as", () => {
   const snapshot = (
     accounts: AccountSummary[],
+    accountSets: AccountsSnapshot["accountSets"] = [],
   ): Pick<AccountsSnapshot, "accounts" | "accountSets"> => ({
     accounts,
-    accountSets: [],
+    accountSets,
   });
+  const named = (id: string) => (id === "work" ? "Fieldwork" : "Main");
+
   const main = site("GitHub", "ada-lab", "github.com");
   const work = site("GitHub", "ada-lab", "github.com", { profileId: "work" });
 
@@ -211,11 +255,12 @@ describe("what a task can run as", () => {
     const choices = taskAccountChoices(
       snapshot([work, main, moodle, library, nameless]),
       undefined,
+      named,
     );
     expect(choices.map(({ value, place }) => [value, place])).toEqual([
       [`any:${main.accountId}`, "GitHub"],
-      [`only:${work.accountId}`, "GitHub"],
-      [`only:${main.accountId}`, "GitHub"],
+      [`only:${work.accountId}`, "GitHub · Fieldwork"],
+      [`only:${main.accountId}`, "GitHub · Main"],
       [`any:${moodle.accountId}`, "Campus · moodle.northfield.edu"],
       [`any:${library.accountId}`, "Campus · library.northfield.edu"],
     ]);
@@ -223,19 +268,29 @@ describe("what a task can run as", () => {
     const tenants = ["north", "south"].map((name) =>
       site("Lab", "ada", "example.com", { loginUrl: `https://example.com/login/${name}` }),
     );
-    const places = taskAccountChoices(snapshot(tenants), undefined).map(({ place }) => place);
-    expect(new Set(places).size).toBe(2);
+    const places = (of: Parameters<typeof taskAccountChoices>[0]) =>
+      taskAccountChoices(of, undefined, named).map(({ place }) => place);
+    expect(new Set(places(snapshot(tenants))).size).toBe(2);
+    // One sign-in in two profiles, said to be two people, by its profile.
+    const { change } = ownAccount(
+      { accounts: [main, work], connectors: [], sets: [] },
+      refOf(main),
+    )!;
+    expect(places(snapshot([main, work], change.sets))).toEqual([
+      "GitHub · Main",
+      "GitHub · Fieldwork",
+    ]);
   });
 
   it("always lists the one it runs as now", () => {
     const pinned = (accountId: AccountId, anyWay: boolean) =>
       ({ scheduledTaskId: "digest", accountId, anyWay }) as unknown as AccountTaskPin;
     for (const pin of [pinned(work.accountId, true), pinned(work.accountId, false)])
-      expect(taskAccountChoices(snapshot([main, work]), pin).map(({ value }) => value)).toContain(
-        taskPinValue(pin),
-      );
+      expect(
+        taskAccountChoices(snapshot([main, work]), pin, named).map(({ value }) => value),
+      ).toContain(taskPinValue(pin));
     const alone = pinned(main.accountId, false);
-    expect(taskAccountChoices(snapshot([main]), alone).map(({ value }) => value)).toEqual([
+    expect(taskAccountChoices(snapshot([main]), alone, named).map(({ value }) => value)).toEqual([
       `any:${main.accountId}`,
       `only:${main.accountId}`,
     ]);
