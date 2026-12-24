@@ -447,7 +447,7 @@ export const importableSummary = (server: ImportedServer): LocalImportableServer
   ],
 });
 
-const isKeyHeader = (name: string) => looksLikeKey(name) || SESSION_NAME.test(name);
+export const isKeyHeader = (name: string) => looksLikeKey(name) || SESSION_NAME.test(name);
 
 /** `text` with its references by name only: a default may be a key. */
 const withoutDefaults = (text: string) =>

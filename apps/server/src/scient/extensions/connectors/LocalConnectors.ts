@@ -717,6 +717,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     connectorId: ConnectorId,
     target: PrepareTarget,
     requestedName: string | undefined,
+    moving = false,
   ) {
     const platform = yield* HostProcess.Platform;
     const folderFor = (name: string) =>
@@ -724,8 +725,23 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     const created: Array<AccountSummary["accountId"]> = [];
     let owned: string | undefined;
     const cleanup = Effect.gen(function* () {
-      if (owned !== undefined)
-        yield* fileSystem.remove(owned, { recursive: true }).pipe(Effect.ignore);
+      if (owned !== undefined) {
+        const remove = fileSystem.remove(owned, { recursive: true, force: true });
+        yield* moving
+          ? remove.pipe(
+              Effect.tapError(() =>
+                Effect.logWarning("Could not discard the staged connector folder", { connectorId }),
+              ),
+              Effect.mapError(
+                () =>
+                  new ExtensionsError({
+                    reason: "state-unavailable",
+                    message: "Scient couldn't remove the unfinished connector's folder.",
+                  }),
+              ),
+            )
+          : remove.pipe(Effect.ignore);
+      }
       const accounts = Option.getOrUndefined(options.accounts);
       if (accounts !== undefined) {
         for (const accountId of created) yield* accounts.remove(accountId).pipe(Effect.ignore);
@@ -915,6 +931,17 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             registry = { name: target.name, version: target.version };
           }
           directory = folderFor(manifest.display_name ?? manifest.name);
+          if (moving) {
+            // Own the directory before writing so a partial manifest is discarded too.
+            yield* fileSystem
+              .makeDirectory(directory)
+              .pipe(
+                Effect.mapError(() =>
+                  unsupported("Scient couldn't create a folder for this connector."),
+                ),
+              );
+            owned = directory;
+          }
           yield* writeFolderManifest(directory, manifest);
           owned = directory;
           break;

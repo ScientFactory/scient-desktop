@@ -14,6 +14,20 @@ the environment's `<scient-home>/userdata/settings.json` (`~/.scient-next/userda
 yourself. Scient reads the file as soon as it's saved. Agent sessions get the change when they
 next start.
 
+Choose **⋯ → Move to connectors…** to see which agents could gain access. Tool names can
+change, so an agent may ask for approval again. A command runs in the project folder with
+Scient’s own environment. Scient stops it after 30 minutes without use, or when more than 8 chats
+use it, and starts it again when needed; what it kept in memory is then lost. A call to a web
+server stops when nothing arrives for 5 minutes. If the service asks you to sign in, sign in again in Scient.
+
+Scient leaves the original server and its keys in settings, turned off. A server that was off
+stays off. If Scient closes in the middle of a move, both can be off: turn the original on in
+settings. To go back, remove the connector, then choose **⋯ → Turn on** in settings.
+
+If an agent would lose access, a project or thread has its own switch, or Scient can’t keep a
+key or sign-in app private and intact, the server stays in settings. This includes commands
+with keys. Scient explains why it can’t move the server.
+
 If **Found in your agents** appears in **Settings → Extensions → Installed**, open it to see the servers Claude, Codex, Grok Build, Kiro,
 Antigravity and fx load from their own config files on that environment. **Add** adds one as a
 connector, so every agent that supports connectors can use it. Keys, and values an agent's config

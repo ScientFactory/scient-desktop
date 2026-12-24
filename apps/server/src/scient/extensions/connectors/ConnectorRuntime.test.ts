@@ -1723,6 +1723,117 @@ describe("connector extra headers", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("takes an exact server name, or refuses rather than picking another", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const add = (path: string, serverName: string) =>
+        harness.runtime.add({ target: { type: "url", url: `${vendor.base}${path}` }, serverName });
+      // Longer than a name Scient makes itself, and ending in one of its separators.
+      const name = `${"a".repeat(46)}_`;
+      const first = (yield* add("/open/mcp", name)).connector;
+      expect(first.serverName).toBe(name);
+      expect((yield* Effect.flip(add("/open/mcp/", name))).message).toContain("already named");
+      yield* harness.runtime.remove(first);
+      yield* harness.runtime.undo({ connectorId: first.connectorId });
+      expect((yield* harness.runtime.list()).connectors.map((row) => row.serverName)).toEqual([
+        name,
+      ]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stages a move off, discards a rejected move and keeps keys with their connector", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { runtime } = harness;
+      const target = { type: "url", url: vendor.base + "/open/mcp" } as const;
+      const input = {
+        target,
+        serverName: "demo_",
+        credential: { type: "entered", strategy: "bearer", value: "vendor-secret" },
+        headers: [{ name: "X-Org", value: "acme", secret: true }],
+      } as const;
+      const turnOff = Effect.gen(function* () {
+        const disk = yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8"));
+        expect(JSON.parse(disk).connectors).toMatchObject([{ enabled: false }]);
+        expect((yield* runtime.resolveDelivery({ projectId: PROJECT })).eligible).toEqual([]);
+      });
+      const rejected = yield* Effect.result(
+        runtime.add(input, {
+          enabled: true,
+          turnOff: turnOff.pipe(
+            Effect.andThen(
+              Effect.fail(new ExtensionsError({ reason: "invalid-input", message: "Changed." })),
+            ),
+          ),
+        }),
+      );
+      expect(rejected).toMatchObject({ _tag: "Failure", failure: { message: "Changed." } });
+      expect(NodeFS.existsSync(harness.statePath)).toBe(false);
+      expect((yield* runtime.list()).connectors).toEqual([]);
+      expect((yield* runtime.list()).removed ?? []).toEqual([]);
+      expect(yield* connectorSecrets(harness.config)).toEqual([]);
+      const moved = (yield* runtime.add(input, { enabled: true, turnOff })).connector;
+      expect(moved).toMatchObject({ enabled: true, auth: { storage: "owned" } });
+      yield* runtime.update({
+        connectorId: moved.connectorId,
+        projectChoice: { projectId: PROJECT, chosen: true },
+      });
+      yield* runtime.remove({ connectorId: moved.connectorId });
+      expect(
+        (yield* Effect.flip(runtime.add(input, { enabled: true, turnOff: Effect.void }))).message,
+      ).toContain("project");
+      expect((yield* runtime.list()).removed).toHaveLength(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "refuses an anonymous probe with a registered client and a second live command on Undo",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const { runtime } = harness;
+        const move = { enabled: true, turnOff: Effect.void };
+        const anonymous = yield* Effect.result(
+          runtime.add(
+            {
+              target: { type: "url", url: vendor.base + "/open/mcp" },
+              oauthClient: { clientId: "demo" },
+              serverName: "docs",
+            },
+            move,
+          ),
+        );
+        const add = (turnOff: Effect.Effect<void, ExtensionsError> = Effect.void) =>
+          runtime.add(
+            {
+              target: { type: "local-command", command: "node", args: ["-v"], environment: [] },
+              serverName: "demo_",
+            },
+            { ...move, turnOff },
+          );
+        const folders = () =>
+          NodeFS.readdirSync(NodePath.join(harness.config.stateDir, "connectors"));
+        const before = folders();
+        yield* Effect.flip(
+          add(Effect.fail(new ExtensionsError({ reason: "invalid-input", message: "Changed." }))),
+        );
+        expect(folders()).toEqual(before);
+        const { connectorId } = (yield* add()).connector;
+        yield* runtime.remove({ connectorId });
+        yield* add();
+        const undo = yield* Effect.result(runtime.undo({ connectorId }));
+        expect([anonymous._tag, undo._tag]).toEqual(["Failure", "Failure"]);
+        const [replacement] = (yield* runtime.list()).connectors;
+        expect((yield* runtime.list()).connectors.map((row) => row.serverName)).toEqual(["demo_"]);
+        yield* runtime.remove({ connectorId: replacement!.connectorId });
+        // Going back to the settings server is a replacement too.
+        const inSettings = yield* Effect.flip(runtime.undo({ connectorId }, new Set(["demo_"])));
+        expect(inSettings.message).toContain("in settings again");
+        yield* runtime.undo({ connectorId }, new Set());
+        expect((yield* runtime.list()).connectors.map((row) => row.serverName)).toEqual(["demo_"]);
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("refuses one Scient or the key already sets, and keeps nothing from a failed add", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

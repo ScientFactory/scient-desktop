@@ -695,6 +695,27 @@ before they move or remove an HTTP server. Scient doesn't mount that gateway
 (`UPSTREAM.md`, Decision A), so the sign-out only refuses a stale edit and
 otherwise succeeds.
 
+**Moving a settings server** (`SettingsServerMove`, `extensions.settingsServers.move`).
+Only a person can request a move. It requires both settings write and providers manage.
+The dialog and server compare agent reach by instance. The request lists the agents shown as
+potentially gaining access. A change to that list or a loss such as external OpenCode blocks
+the move. Tool names and approvals can change even with the same server name.
+
+Managed settings, a project override, a thread switch (including archived threads), a name
+collision, an equivalent settings service or a saved project choice block the move. Commands
+run in the project folder with Scient’s environment. Refuse keys, substitutions and values the
+launcher could trim. Hosted keys stay in the connector vault. Refuse a configured sign-in app
+with a key, a pinned issuer or token endpoint, or a service that accepts an anonymous probe.
+
+Under the connector write lock, save the new connector off without publishing it. Check
+the complete source including keys and repeat eligibility checks inside the settings write
+guard. Turn the original off, then publish the connector with the original enabled state.
+Failure discards the staged record and its files and keys without an Undo entry. Restore the
+original only if it still matches the entry just saved. A process crash between turning the
+original off and enabling the connector can leave both off. The original and its keys remain
+in settings. Remove the connector and turn the original on to go back. Undo preserves a free
+name and refuses to restore a moved server over its replacement.
+
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names
 are `[a-z0-9_-]{1,48}`, unique, and suffixed `_2`, `_3` on collision. Planning
 skips a connector whose name the provider instance last reported as one of its

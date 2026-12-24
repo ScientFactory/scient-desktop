@@ -140,6 +140,12 @@ export interface ConnectorSignInCallbackOutcome {
   readonly message: string;
 }
 
+/** Only the server can request a move. Hold the connector write lock through the settings switch. */
+export interface SettingsMove {
+  readonly enabled: boolean;
+  readonly turnOff: Effect.Effect<void, ExtensionsError>;
+}
+
 export interface ConnectorRuntimeShape {
   /** Dev identity home only: an access token of a connector it signed in, for a dev app. */
   readonly leaseForDevApp?: (request: DevConnectorLeaseRequest) => Effect.Effect<DevConnectorLease>;
@@ -185,9 +191,16 @@ export interface ConnectorRuntimeShape {
   }>;
   /** Emits after every committed change to connectors (availability included). */
   readonly changes: Stream.Stream<ExtensionsChangedEvent>;
-  /** `changedBy`: who added a local connector, shown on its page; the page's own add is "you". */
+  /**
+   * `changedBy`: who added a local connector, shown on its page; the page's own add is "you".
+   * `serverName`: the exact name agents know it by; refused when it is taken.
+   */
   readonly add: (
-    input: ConnectorAddInput & { readonly changedBy?: "you" | "agent" },
+    input: ConnectorAddInput & {
+      readonly changedBy?: "you" | "agent";
+      readonly serverName?: string;
+    },
+    move?: SettingsMove,
   ) => Effect.Effect<ConnectorAddResult, ExtensionsError>;
   /**
    * A server an installed plugin declares: a hosted address (never signed in by installing), or
@@ -326,7 +339,11 @@ export interface ConnectorRuntimeShape {
     ExtensionsError
   >;
   /** Undoes the last change to a local connector's folder, a removal included. */
-  readonly undo: (input: ConnectorUndoInput) => Effect.Effect<void, ExtensionsError>;
+  readonly undo: (
+    input: ConnectorUndoInput,
+    /** Names of the settings servers that are on: one moved from there does not come back beside it. */
+    settingsServers?: ReadonlySet<string>,
+  ) => Effect.Effect<void, ExtensionsError>;
   readonly exportLocal: (
     input: ConnectorExportInput,
   ) => Effect.Effect<ConnectorExport, ExtensionsError>;

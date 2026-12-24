@@ -65,6 +65,7 @@ import {
   type ConnectorForwardResponse,
   type ConnectorRuntimeShape,
   type PluginProgram,
+  type SettingsMove,
   type EligibleConnector,
 } from "../ExtensionsServices.ts";
 import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibility.ts";
@@ -1083,14 +1084,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   const store: typeof savedStore = {
     read: savedStore.read,
     // The saved before and after travel with the result, so each run reports its own change.
-    update: (transform) =>
+    update: (transform, move) =>
       savedStore
-        .update((current) =>
-          Effect.map(transform(current), ([result, next]) => {
-            const change =
-              next === current ? undefined : ([current.connectors, next.connectors] as const);
-            return [[result, change] as const, next] as const;
-          }),
+        .update(
+          (current) =>
+            Effect.map(transform(current), ([result, next]) => {
+              const change =
+                next === current ? undefined : ([current.connectors, next.connectors] as const);
+              return [[result, change] as const, next] as const;
+            }),
+          move,
         )
         .pipe(
           Effect.flatMap(([result, change]) =>
@@ -1455,7 +1458,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     records: Effect.map(store.read, (state) => state.connectors),
     summaryOf: (record) => summaryOf(record),
     newConnectorId: Effect.suspend(() => newConnectorId),
-    add: (record) => commitNewRecord(record).pipe(Effect.tap(() => publishChange)),
+    add: (record, restoring) =>
+      (restoring
+        ? store.update((current) =>
+            withNewRecord(current, record, {
+              mode: "restore",
+              exactName: record.movedFromSettings === true,
+            }),
+          )
+        : commitNewRecord(record)
+      ).pipe(Effect.tap(() => publishChange)),
     update: (connectorId, change) => updateRecord(connectorId, change),
     drop: (record) => Effect.suspend(() => removeRecord(record, { keepCopy: false })),
     revive: (connectorId) => {
@@ -2609,6 +2621,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly chooseIn?: ProjectId;
       /** Connectors the new one takes the place of; the caller removes them. */
       readonly replacing?: ReadonlySet<ConnectorId> | undefined;
+      /** `record.serverName` as it is, or not at all. */
+      readonly exactName?: boolean;
     } = {},
   ) {
     const others = current.connectors.filter(
@@ -2629,10 +2643,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : `The account name “${duplicate.accountLabel}” is already in use for ${duplicate.displayName}.`,
       );
     }
-    const serverName = uniqueServerName(
-      record.serverName,
-      new Set(others.map((existing) => existing.serverName)),
-    );
+    const taken = new Set(others.map((existing) => existing.serverName));
+    if (
+      options.exactName === true &&
+      (taken.has(record.serverName) || isReservedConnectorServerName(record.serverName))
+    )
+      return yield* extensionsError(
+        "invalid-input",
+        `Another connector is already named ${record.serverName}.`,
+      );
+    const serverName =
+      options.exactName === true ||
+      (options.mode === "restore" &&
+        !taken.has(record.serverName) &&
+        !isReservedConnectorServerName(record.serverName))
+        ? record.serverName
+        : uniqueServerName(record.serverName, taken);
     const created: ConnectorRecord = { ...record, serverName };
     const chooseIn = options.chooseIn;
     const view = choiceViewOf(current);
@@ -2656,14 +2682,40 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
 
   const commitNewRecord = (
     record: ConnectorRecord,
-    chooseIn?: ProjectId,
-    replacing?: ReadonlySet<ConnectorId>,
+    {
+      chooseIn,
+      replacing,
+      exactName = false,
+      move,
+    }: {
+      readonly chooseIn?: ProjectId | undefined;
+      readonly replacing?: ReadonlySet<ConnectorId> | undefined;
+      readonly exactName?: boolean;
+      readonly move?: SettingsMove | undefined;
+    } = {},
   ) =>
-    store.update((current) =>
-      withNewRecord(current, record, {
-        ...(chooseIn === undefined ? {} : { chooseIn }),
-        replacing,
-      }),
+    store.update(
+      (current) => {
+        if (move && choiceFieldsOf(record, choiceViewOf(current)).withheldIn?.length)
+          return Effect.fail(
+            extensionsError(
+              "unsupported",
+              current.connectors.some((existing) => existing.url === record.url)
+                ? "A project uses another connector for this address, so it would not get this one. The server stays in settings."
+                : "A project still counts on a connector for this address that was removed, so it would not get this one. The server stays in settings.",
+            ),
+          );
+        return withNewRecord(
+          current,
+          move ? { ...record, enabled: move.enabled, movedFromSettings: true } : record,
+          {
+            ...(chooseIn === undefined ? {} : { chooseIn }),
+            replacing,
+            exactName,
+          },
+        );
+      },
+      move && { connectorId: record.connectorId, turnOff: move.turnOff },
     );
 
   const newConnectorId = random
@@ -2849,6 +2901,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
     >,
     availability: GrantScope,
+    move?: SettingsMove,
   ) {
     if ((yield* store.read).connectors.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
@@ -2857,12 +2910,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     const connectorId = yield* newConnectorId;
-    const prepared = yield* localConnectors.prepare(connectorId, target, input.displayName);
+    const prepared = yield* localConnectors.prepare(
+      connectorId,
+      target,
+      input.displayName,
+      move !== undefined,
+    );
     const createdAt = yield* isoNow;
     const description = input.description ?? prepared.description;
-    const committed = yield* commitNewRecord({
+    const record: ConnectorRecord = {
       connectorId,
-      serverName: prepared.displayName,
+      serverName: input.serverName ?? prepared.displayName,
       displayName: prepared.displayName,
       ...(description === undefined ? {} : { description }),
       url: `scient-local:${connectorId}`,
@@ -2879,6 +2937,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       createdAt,
       updatedAt: createdAt,
       local: { ...prepared.local, changedBy: input.changedBy ?? "you" },
+    };
+    const committed = yield* commitNewRecord(record, {
+      exactName: input.serverName !== undefined,
+      move,
     }).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return {
@@ -2939,20 +3001,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         updatedAt: createdAt,
         local: { ...prepared.local, changedBy: "you" },
       },
-      undefined,
-      input.replacing,
+      { replacing: input.replacing },
     ).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return connectorId;
   });
 
-  const add: ConnectorRuntimeShape["add"] = Effect.fn("ConnectorRuntime.add")(function* (given) {
+  type Add = ConnectorRuntimeShape["add"];
+  const add: Add = Effect.fn("ConnectorRuntime.add")(function* (given, move) {
     // A web address another app uses is added like a typed one, with the headers it sends.
     const imported =
       given.target.type === "local-import"
         ? yield* localConnectors.importedRemote(given.target)
         : undefined;
-    // An Authorization header is the key: Accounts keeps it, and its token is hidden by itself.
+    // Authorization is the primary key. Its token is hidden by itself too.
     const authorized =
       given.credential === undefined &&
       given.headers?.some(({ name }) => name.toLowerCase() === "authorization")
@@ -2963,7 +3025,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ),
           }
         : {};
-    const input: ConnectorAddInput =
+    const input: Parameters<ConnectorRuntimeShape["add"]>[0] =
       imported === undefined || given.target.type !== "local-import"
         ? { ...given, ...authorized }
         : {
@@ -2993,7 +3055,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
       if (input.headers !== undefined)
         return yield* extensionsError("invalid-input", "Only hosted connections send headers.");
-      return yield* addLocal(input, target, availability);
+      return yield* addLocal(input, target, availability, move);
     }
     const accountLabel = input.accountLabel;
     // A labelled extra account is chosen by the project it was added for.
@@ -3148,9 +3210,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ...headerSecrets(extra),
         ]);
       modern = probe.modern;
-      // A typed key goes into Accounts, Allowed like any new key, and the connector binds it.
+      // Settings keys must stay private. Only a new key entered for Add goes to Accounts.
       const keptId =
-        entered.type === "entered" && Option.isSome(accounts) && new URL(url).protocol === "https:"
+        entered.type === "entered" &&
+        Option.isSome(accounts) &&
+        move === undefined &&
+        new URL(url).protocol === "https:"
           ? (yield* accounts.value
               .save({
                 name: accountName(displayName),
@@ -3187,6 +3252,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         probeConnector({ url, fetch, signal, headers: headerFields(extra) }),
       );
       if (probe.type === "open") {
+        if (move && input.oauthClient)
+          return yield* extensionsError(
+            "unsupported",
+            "This service lets you in without signing in. Moving it would lose your sign-in app.",
+          );
         auth = { type: "none" };
         status = "connected";
         modern = probe.modern;
@@ -3221,7 +3291,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const record: ConnectorRecord = {
       connectorId,
-      serverName: serverNameBaseOf(displayName, accountLabel),
+      serverName: input.serverName ?? serverNameBaseOf(displayName, accountLabel),
       displayName,
       ...(accountLabel === undefined ? {} : { accountLabel }),
       ...(description === undefined ? {} : { description }),
@@ -3240,12 +3310,28 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     };
     // Credentials first, then the record that refers to them; a failed record
     // commit removes them so nothing is left unreferenced.
+    const options = { chooseIn, exactName: input.serverName !== undefined, move };
+    const removeKey = (ref: Parameters<typeof credentials.remove>[0]) =>
+      credentials
+        .remove(ref)
+        .pipe(
+          Effect.catch(() =>
+            move
+              ? Effect.fail(
+                  extensionsError(
+                    "state-unavailable",
+                    "Scient couldn't remove a key from the failed move.",
+                  ),
+                )
+              : Effect.void,
+          ),
+        );
     const created = yield* storeHeaders(record, extra).pipe(
       Effect.flatMap((headers) =>
         headers === undefined
-          ? commitNewRecord(record, chooseIn)
-          : commitNewRecord({ ...record, headers }, chooseIn).pipe(
-              Effect.tapError(() => credentials.remove(headers.ref).pipe(Effect.ignore)),
+          ? commitNewRecord(record, options)
+          : commitNewRecord({ ...record, headers }, options).pipe(
+              Effect.tapError(() => removeKey(headers.ref)),
             ),
       ),
       Effect.tapError(() =>
@@ -3254,7 +3340,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : "credentialRef" in auth &&
               auth.credentialRef !== undefined &&
               !(auth.type === "credential" && auth.storage === "bound")
-            ? credentials.remove(auth.credentialRef).pipe(Effect.ignore)
+            ? removeKey(auth.credentialRef)
             : Effect.void,
       ),
     );
@@ -3529,7 +3615,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   lastError: canRecheckSignIn(record) ? MISSING_SIGN_IN : undefined,
                   updatedAt,
                 },
-                { mode: "restore" },
+                { mode: "restore", exactName: record.movedFromSettings === true },
               ),
               ([created, next]) =>
                 [
@@ -5118,8 +5204,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           createdAt,
           updatedAt: createdAt,
         },
-        undefined,
-        input.replacing,
+        { replacing: input.replacing },
       );
       yield* publishChange;
       // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.
@@ -5457,9 +5542,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
       return { connector: saved.summary, tools: saved.tools };
     }),
-    undo: Effect.fn("ConnectorRuntime.undo")(function* (input) {
+    undo: Effect.fn("ConnectorRuntime.undo")(function* (input, settingsServers) {
       const entry = yield* tombstoneOf(input.connectorId);
       if (entry !== undefined && !(yield* findRecord(input.connectorId))) {
+        const { record } = entry;
+        if (record.movedFromSettings === true && settingsServers?.has(record.serverName) === true)
+          return yield* extensionsError(
+            "unsupported",
+            `${record.displayName} is on in settings again. Turn it off there, then Undo.`,
+          );
         yield* observed("connectors.undo", { variant: "removed" })(restoreRemoved(entry));
         return;
       }
