@@ -14,7 +14,7 @@ import { computeWorkspaceResolverForTest } from "../../../scient/compute/Compute
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
-import { readScientComputeOutput, runScientCompute } from "./handlers.ts";
+import { readScientComputeOutput, runScientCompute, runScientComputeFile } from "./handlers.ts";
 
 const RUN = "8d0c5c55-5a3e-4f5e-9a39-3f7c4f0e2b11";
 const AT = "2026-12-18T09:00:00.000Z";
@@ -65,7 +65,9 @@ const withAgent = <A, E>(
     return yield* effect.pipe(
       Effect.provideService(ComputeMcpGateway, {
         listSessions: () => Effect.succeed([session("agent-a")]),
-        runHistory: () => Effect.succeed({ runs: [], fileRuns: [], next: null }),
+        findRun: () => Effect.succeed(null),
+        getExecution: () => Effect.succeed(null),
+        listExecutions: () => Effect.succeed([]),
         getFileRun: () => Effect.fail({ _tag: "AnalysisOperationError", reason: "run-not-found" }),
         subscribeSessions: () => Effect.succeed(Stream.never),
         listOutputs: () =>
@@ -112,12 +114,8 @@ it.effect("tells an agent that passed a run id as the session which session hold
     const error = yield* Effect.flip(
       withAgent(readScientComputeOutput({ session: RUN }), {
         getSession: () => Effect.succeed(null),
-        runHistory: () =>
-          Effect.succeed({
-            runs: [{ session: session("agent-a"), execution: execution("succeeded") }],
-            fileRuns: [],
-            next: null,
-          }),
+        findRun: () =>
+          Effect.succeed({ session: session("agent-a"), execution: execution("succeeded") }),
       }),
     );
     expect(error.message).toBe(
@@ -143,13 +141,10 @@ it.effect("reads a run from the session that holds it when another session was n
     const result = yield* withAgent(readScientComputeOutput({ session: "agent-stale", run: RUN }), {
       getSession: ({ sessionId }: { readonly sessionId: string }) =>
         Effect.succeed(sessionId === "agent-a" ? session("agent-a") : null),
-      runHistory: () =>
-        Effect.succeed({
-          runs: [{ session: session("agent-a"), execution: execution("succeeded") }],
-          fileRuns: [],
-          next: null,
-        }),
-      listExecutions: () => Effect.succeed([execution("succeeded")]),
+      findRun: () =>
+        Effect.succeed({ session: session("agent-a"), execution: execution("succeeded") }),
+      getExecution: ({ sessionId }: { readonly sessionId: string }) =>
+        Effect.succeed(sessionId === "agent-a" ? execution("succeeded") : null),
     });
     expect(result.session.session).toBe("agent-a");
     expect(result.run).toMatchObject({ run: RUN, status: "succeeded" });
@@ -162,11 +157,196 @@ it.effect("says how to wait for a run still going instead of polling", () =>
     const result = yield* withAgent(readScientComputeOutput({ session: "agent-a", run: RUN }), {
       getSession: () => Effect.succeed(session("agent-a")),
       getExecution: () => Effect.succeed(execution("running")),
-      listExecutions: () => Effect.succeed([execution("running")]),
     });
     expect(result.run.output).toContain("1");
     expect(result.run.output).toContain(
       `(still running; to wait for it, call scient_compute_output with session 'agent-a', run '${RUN}' and waitSeconds up to 1800)`,
     );
+  }),
+);
+
+const starting = (overrides: Record<string, unknown> = {}) =>
+  session("fresh-a", {
+    status: "starting",
+    lifetime: "fresh",
+    runOnceExecutionId: RUN,
+    ...overrides,
+  });
+
+it.effect(
+  "reports a clean run whose runtime is still starting, instead of calling it missing",
+  () =>
+    Effect.gen(function* () {
+      const gateway = {
+        getSession: () => Effect.succeed(starting()),
+        findRun: () => Effect.succeed({ session: starting(), execution: null }),
+      };
+      const byFile = yield* withAgent(
+        runScientComputeFile({ path: "a.py", run: RUN, waitSeconds: 0 }),
+        gateway,
+      );
+      const bySession = yield* withAgent(
+        readScientComputeOutput({ session: "fresh-a", run: RUN }),
+        gateway,
+      );
+      // No run id: the session's own run is meant.
+      const latest = yield* withAgent(readScientComputeOutput({ session: "fresh-a" }), gateway);
+      for (const { run } of [byFile, bySession, latest]) {
+        expect(run).toMatchObject({ run: RUN, status: "queued" });
+        expect(run.output).toContain("(runtime is starting) (still running; to wait for it, call");
+      }
+    }),
+);
+
+it.effect("waits for a clean run through its startup and then reads the result", () =>
+  Effect.gen(function* () {
+    let finished = false;
+    const result = yield* withAgent(
+      runScientComputeFile({ path: "a.py", run: RUN, waitSeconds: 5 }),
+      {
+        getSession: () => Effect.succeed(starting(finished ? { status: "stopped" } : {})),
+        findRun: () => Effect.succeed({ session: starting(), execution: null }),
+        getExecution: () => Effect.succeed(finished ? execution("succeeded") : null),
+        subscribeSessions: () =>
+          Effect.succeed(
+            Stream.fromEffect(
+              Effect.sync(() => {
+                finished = true;
+                return {
+                  _tag: "execution-updated",
+                  sessionId: "fresh-a",
+                  execution: execution("succeeded"),
+                };
+              }),
+            ),
+          ),
+      },
+    );
+    expect(result.run).toMatchObject({ run: RUN, status: "succeeded" });
+  }),
+);
+
+it.effect("says why a clean run never began", () =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      withAgent(readScientComputeOutput({ session: "fresh-a", run: RUN }), {
+        getSession: () =>
+          Effect.succeed(starting({ status: "failed", lostReason: "Python did not start." })),
+      }),
+    );
+    expect(error.message).toBe("Python did not start.");
+  }),
+);
+
+it.effect("reports history it cannot read as that failure, not as a missing run", () =>
+  Effect.gen(function* () {
+    const unreadable = () =>
+      Effect.fail({ _tag: "ComputeOperationError", message: "Unable to read compute sessions." });
+    const sessions = yield* Effect.flip(
+      withAgent(runScientComputeFile({ path: "a.py", run: RUN }), { findRun: unreadable }),
+    );
+    expect(sessions.message).toBe("Unable to read compute sessions.");
+    const files = yield* Effect.flip(
+      withAgent(runScientComputeFile({ path: "a.py", run: RUN }), {
+        getFileRun: () =>
+          Effect.fail({
+            reason: "persistence-failed",
+            message: "Unable to load local run history.",
+          }),
+      }),
+    );
+    expect(files.message).toBe("Unable to load local run history.");
+  }),
+);
+
+it.effect("reads a named run directly, however many newer runs its session has", () =>
+  Effect.gen(function* () {
+    const result = yield* withAgent(readScientComputeOutput({ session: "agent-a", run: RUN }), {
+      getSession: () => Effect.succeed(session("agent-a")),
+      getExecution: () => Effect.succeed(execution("succeeded")),
+      // The newest 200 do not include it.
+      listExecutions: () => Effect.succeed([]),
+    });
+    expect(result.run).toMatchObject({ run: RUN, status: "succeeded" });
+  }),
+);
+
+const closedOld = session("agent-old", {
+  status: "stopped",
+  identity: {},
+  closedAt: "2026-12-18T10:00:00.000Z",
+  lostReason: "Closed after 60 minutes idle to free memory.",
+});
+
+/** A gateway whose idle session closes as soon as code is submitted to it. */
+const closingOnSubmit = () => {
+  let sessions = [session("agent-old", { identity: {} })];
+  const submitted: Array<{ readonly sessionId: string; readonly code: string }> = [];
+  const started: Array<Record<string, unknown>> = [];
+  return {
+    submitted,
+    started,
+    gateway: {
+      ownedSessions: () => Effect.sync(() => sessions),
+      getSession: ({ sessionId }: { readonly sessionId: string }) =>
+        Effect.sync(() => sessions.find((entry) => entry.sessionId === sessionId) ?? null),
+      startSession: (input: Record<string, unknown>) =>
+        Effect.sync(() => {
+          started.push(input);
+          const next = session(String(input["sessionId"]), {
+            identity: {},
+            createdAt: "2026-12-18T10:00:01.000Z",
+          });
+          sessions = [...sessions, next];
+          return next;
+        }),
+      submitExecution: (input: {
+        readonly sessionId: string;
+        readonly executionId: string;
+        readonly code: string;
+      }) =>
+        Effect.suspend(() => {
+          submitted.push({ sessionId: input.sessionId, code: input.code });
+          if (input.sessionId === "agent-old") {
+            sessions = [closedOld];
+            return Effect.fail({
+              _tag: "ComputeOperationError",
+              reason: "session-terminal",
+              message: "Compute session 'agent-old' is stopped and is not running.",
+            });
+          }
+          const done = execution("succeeded");
+          return Effect.succeed({
+            request: { ...done.request, executionId: input.executionId },
+            result: done.result,
+          });
+        }),
+    },
+  };
+};
+
+it.effect("runs in a new session when the idle one closes as the code arrives, and says so", () =>
+  Effect.gen(function* () {
+    const { gateway, started, submitted } = closingOnSubmit();
+    const result = yield* withAgent(runScientCompute({ code: "x = 1" }), gateway);
+    expect(submitted.map(({ sessionId }) => sessionId === "agent-old")).toEqual([true, false]);
+    // The host treats this start as an agent's, so it never closes another chat's recent work.
+    expect(started[0]).toMatchObject({ requester: "agent" });
+    expect(result.session).toMatchObject({
+      session: submitted[1]?.sessionId,
+      notice: expect.stringContaining("Closed after 60 minutes idle"),
+    });
+  }),
+);
+
+it.effect("does not replace a session the agent named, and says how it ended", () =>
+  Effect.gen(function* () {
+    const { gateway, started } = closingOnSubmit();
+    const error = yield* Effect.flip(
+      withAgent(runScientCompute({ code: "x = 1", session: "agent-old" }), gateway),
+    );
+    expect(started).toEqual([]);
+    expect(error.message).toContain("Session 'agent-old' ended at 2026-12-18T10:00:00.000Z");
+    expect(error.message).toContain("Omit session".toLowerCase());
   }),
 );

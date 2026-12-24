@@ -166,7 +166,6 @@ function computeStub(overrides: Partial<GatewayCompute> = {}): GatewayCompute {
         pythonVersion: "3.12",
         into: "scient",
         installed: [],
-        changed: [],
         recorded: null,
         note: "",
       }),
@@ -328,6 +327,61 @@ describe("compute RPC gateway", () => {
         status: "running",
         currentCell: 2,
       });
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("finds a run by id past the listed sessions, and one that is still starting", () =>
+    Effect.gen(function* () {
+      const { root, identity } = yield* project;
+      if (identity === null) return yield* Effect.die("Expected project identity.");
+      const projectId = ComputeProjectId.make(identity.projectId);
+      const old = ComputeExecutionId.make("old-run");
+      const starting = ComputeExecutionId.make("starting-run");
+      const sessions = [
+        ...Array.from({ length: 250 }, (_, index) => ({
+          ...record(projectId, ComputeSessionId.make(`ended-${index}`)),
+          status: "stopped" as const,
+        })),
+        {
+          ...record(projectId, ComputeSessionId.make("fresh")),
+          status: "starting" as const,
+          lifetime: "fresh" as const,
+          runOnceExecutionId: starting,
+        },
+      ];
+      const execution = acceptedExecution({
+        projectId,
+        sessionId: ComputeSessionId.make("ended-0"),
+        executionId: old,
+        expectedGeneration: sessions[0]!.generation,
+        code: "1",
+        source: { _tag: "console" },
+      });
+      const gateway = makeComputeRpcGateway({
+        workspaceResolver: computeWorkspaceResolverForTest,
+        compute: computeStub({
+          listSessions: () => Effect.succeed(sessions),
+          historyExecutions: ({ sessionId, executionIds }) =>
+            Effect.succeed(
+              sessionId === "ended-0" && executionIds.includes(old) ? [execution] : [],
+            ),
+        }),
+        serverSettings: { getSettings: Effect.succeed(DEFAULT_SERVER_SETTINGS) },
+        workspaceFileSystem: workspace(),
+      });
+      const listed = yield* gateway.listSessions({ cwd: root });
+      expect(listed.some((session) => session.sessionId === "ended-0")).toBe(false);
+      expect(yield* gateway.findRun({ cwd: root, executionId: old })).toEqual({
+        session: sessions[0],
+        execution,
+      });
+      expect(yield* gateway.findRun({ cwd: root, executionId: starting })).toEqual({
+        session: sessions.at(-1),
+        execution: null,
+      });
+      expect(
+        yield* gateway.findRun({ cwd: root, executionId: ComputeExecutionId.make("none") }),
+      ).toBeNull();
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

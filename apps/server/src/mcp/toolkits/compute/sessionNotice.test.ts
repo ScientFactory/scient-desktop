@@ -93,8 +93,7 @@ describe("the notice for a replaced session", () => {
       closedAt: "2026-12-18T09:15:00.000Z",
       lostReason: "Closed to make room for another session",
     });
-    const reason =
-      "ended at 2026-12-18T09:15:00.000Z: Closed to make room for another session. ";
+    const reason = "ended at 2026-12-18T09:15:00.000Z: Closed to make room for another session. ";
     expect(endedSessionMessage(closed)).toContain(`Session 'agent-reaped' ${reason}`);
     expect(replacedSessionNotice(closed, current)).toContain(`(agent-reaped) ${reason}`);
   });

@@ -257,7 +257,7 @@ it.effect("says a run id it cannot find is unknown, rather than a generic failur
       gateway: {
         getFileRun: () =>
           Effect.fail({ _tag: "AnalysisOperationError", reason: "run-not-found", message: "gone" }),
-        runHistory: () => Effect.succeed({ runs: [], fileRuns: [], next: null }),
+        findRun: () => Effect.succeed(null),
       },
     });
     expect(failure(result)?.message).toContain(
@@ -265,6 +265,34 @@ it.effect("says a run id it cannot find is unknown, rather than a generic failur
     );
   }),
 );
+
+it("reads Git Bash drive paths and never contacts a host outside the workspace's own share", async () => {
+  const resolved: string[] = [];
+  const windows = {
+    path: NodePath.win32,
+    realpath: (path: string) => {
+      resolved.push(path);
+      return Promise.resolve(NodePath.win32.normalize(path));
+    },
+  };
+  const inside = { _tag: "inside", relativePath: "sub/a.py" };
+  expect(await resolveAgentProjectPath("C:\\proj", "/c/proj/sub/a.py", windows)).toEqual(inside);
+  resolved.length = 0;
+  // Resolving one of these would send the user's Windows sign-in to that host.
+  for (const path of ["\\\\host\\share\\a.py", "//host/share/a.py", "\\\\.\\pipe\\x"]) {
+    expect(await resolveAgentProjectPath("C:\\proj", path, windows)).toEqual({
+      _tag: "outside",
+      absolutePath: path,
+    });
+    expect(await resolveAgentProjectPath("\\\\lab\\data\\proj", path, windows)).toMatchObject({
+      _tag: "outside",
+    });
+  }
+  expect(resolved).toEqual([]);
+  expect(
+    await resolveAgentProjectPath("\\\\lab\\data\\proj", "//LAB/Data/proj/sub/a.py", windows),
+  ).toEqual(inside);
+});
 
 it("resolves absolute paths through the host, and keeps relative ones as given", async () => {
   const project = tempProject();
