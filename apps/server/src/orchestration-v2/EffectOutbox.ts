@@ -567,29 +567,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     ? sql`active.effect_type != 'provider-runtime.continue'`
                     : sql`1 = 1`
                 }
-                -- SCIENT-FORK:START stop-past-held-interrupt
-                -- A pending interrupt can be held up by one that found no receipt yet (only its
-                -- retry records that, and each claim clears it). Stop still reaches delegated tasks and other sessions' work.
-                -- An interrupt for the same session keeps its order, so one turn never gets two.
-                AND NOT (
-                  active.effect_type IN ('provider-run.interrupt', 'provider-turn.interrupt')
-                  AND (
-                    candidate.effect_type = 'delegated-tasks.stop'
-                    OR (
-                      candidate.effect_type = 'provider-turn.interrupt'
-                      AND json_extract(candidate.payload_json, '$.providerSessionId')
-                        != json_extract(active.payload_json, '$.providerSessionId')
-                    )
-                  )
-                  AND EXISTS (
-                    SELECT 1 FROM orchestration_v2_effect_outbox AS holding
-                    WHERE holding.thread_id = candidate.thread_id
-                      AND holding.status = 'pending'
-                      AND holding.effect_type = 'provider-run.interrupt'
-                      AND holding.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT}
-                  )
-                )
-                -- SCIENT-FORK:END stop-past-held-interrupt
                 -- SCIENT-FORK:START rollback-prune-ordering
                 -- A rollback prune is file cleanup after the rewind committed. Each attempt rechecks
                 -- every owner under the thread lock, and it can defer indefinitely while a native
@@ -625,6 +602,85 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               candidate.effect_type = 'provider-turn.interrupt'
               AND active.effect_type = 'provider-turn.steer'
             )
+            -- SCIENT-FORK:START stop-independence
+            -- One session's interrupts keep their order. Nothing else waits for an earlier session's:
+            -- it can hang. Delegated tasks and earlier sessions wait for the selected session's, whose
+            -- end lets their work settle, unless a launch or a missing receipt holds that up. Only
+            -- its retry records the missing receipt, and each claim clears it.
+            AND NOT (
+              candidate.effect_type IN (
+                'delegated-tasks.stop', 'provider-turn.interrupt', 'provider-run.interrupt'
+              )
+              AND active.effect_type IN ('provider-turn.interrupt', 'provider-run.interrupt')
+              AND (
+                candidate.effect_type = 'delegated-tasks.stop'
+                OR json_extract(candidate.payload_json, '$.providerSessionId')
+                  != json_extract(active.payload_json, '$.providerSessionId')
+              )
+              AND (
+                EXISTS (
+                  SELECT 1
+                  FROM orchestration_v2_projection_threads AS thread
+                  JOIN orchestration_v2_projection_provider_threads AS selected
+                    ON selected.provider_thread_id = thread.active_provider_thread_id
+                  WHERE thread.thread_id = candidate.thread_id
+                    AND selected.provider_session_id
+                      != json_extract(active.payload_json, '$.providerSessionId')
+                )
+                OR (
+                  active.status = 'pending'
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_effect_outbox AS holding
+                    WHERE holding.thread_id = candidate.thread_id
+                      AND (
+                        (holding.status = 'running'
+                          AND holding.effect_type IN (
+                            'provider-turn.start', 'provider-turn.restart'
+                          ))
+                        OR (holding.status = 'pending'
+                          AND holding.effect_type = 'provider-run.interrupt'
+                          AND holding.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT})
+                      )
+                  )
+                )
+              )
+            )
+            -- A provider can take a long time to launch. Stop reaches delegated tasks and other
+            -- sessions' work meanwhile. A restart can still be interrupting an earlier session, so
+            -- only delegated tasks pass that.
+            AND NOT (
+              active.status = 'running'
+              AND (
+                (
+                  candidate.effect_type = 'delegated-tasks.stop'
+                  AND active.effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                )
+                OR (
+                  candidate.effect_type = 'provider-turn.interrupt'
+                  AND active.effect_type = 'provider-turn.start'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM orchestration_v2_projection_runs AS run
+                    JOIN orchestration_v2_projection_provider_threads AS owner
+                      ON owner.provider_thread_id = run.provider_thread_id
+                    WHERE run.run_id = json_extract(active.payload_json, '$.runId')
+                      AND owner.provider_session_id
+                        IS NOT json_extract(candidate.payload_json, '$.providerSessionId')
+                  )
+                )
+              )
+            )
+            -- A rename or model change queued behind that launch must not hold Stop back.
+            AND NOT (
+              candidate.effect_type IN (
+                'delegated-tasks.stop', 'provider-turn.interrupt', 'provider-run.interrupt'
+              )
+              AND active.status = 'pending'
+              AND active.effect_type IN (
+                'provider-session.apply-thread-title', 'provider-session.apply-model-selection'
+              )
+            )
+            -- SCIENT-FORK:END stop-independence
         )
         )
         ${

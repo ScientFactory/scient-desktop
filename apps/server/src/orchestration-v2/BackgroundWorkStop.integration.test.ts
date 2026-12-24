@@ -2428,6 +2428,16 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
   (stopType) => stopEarlierBackgroundWork({ stopWithQueue: stopType, pendingReceipt: true }),
 );
 
+it.effect(
+  "Stop reaches earlier work when the new provider confirms before its launch returns",
+  () =>
+    stopEarlierBackgroundWork({
+      stopWithQueue: "thread.stop",
+      distinctSessions: true,
+      launching: true,
+    }),
+);
+
 it.effect.each([true, false])(
   "Stop names the earlier provider's latest turn, not the one that left work (receipt pending: %s)",
   (pendingReceipt) =>

@@ -8,12 +8,20 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
+import {
+  makeProviderThread,
+  makeThread,
+  providerThreadUpdatedEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import { EffectOutboxV2, WAITING_FOR_PROVIDER_RECEIPT } from "./EffectOutbox.ts";
+import { EventSinkV2 } from "./EventSink.ts";
 import { pendingStartInterruptEffect } from "./scient-fork/PendingStartInterrupt.ts";
 
 it.effect("Stop passes a held interrupt except for the same session", () =>
@@ -95,4 +103,52 @@ it.effect("Stop passes a held interrupt except for the same session", () =>
     assert.isTrue(yield* outbox.succeed({ effectId: parent.id, workerId: "parent" }));
     assert.equal(yield* claim("other"), "later-parent");
   }).pipe(Effect.provide(makePersistenceLayers().layerEffectOutbox)),
+);
+
+// regressions: an earlier provider that hung while stopping held up the running one, and one that
+// answered before the running turn had ended left its work marked running.
+it.effect("an earlier session's interrupt waits for the running one, never the reverse", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutboxV2;
+    const sink = yield* EventSinkV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:sessions");
+    const newer = ProviderSessionId.make("newer");
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("created", makeThread(threadId, now)),
+        providerThreadUpdatedEvent(
+          "selected",
+          makeProviderThread(threadId, ProviderThreadId.make("newer"), now, {
+            providerSessionId: newer,
+          }),
+        ),
+      ],
+    });
+    const interrupt = (id: string, session: string) => ({
+      id,
+      threadId,
+      commandId: CommandId.make("stop"),
+      request: {
+        type: "provider-turn.interrupt" as const,
+        providerSessionId: ProviderSessionId.make(session),
+        providerThreadId: ProviderThreadId.make(session),
+        providerTurnId: ProviderTurnId.make(session),
+      },
+    });
+    yield* outbox.enqueue([
+      interrupt("1", "earlier"),
+      interrupt("2", "newer"),
+      interrupt("3", "newer"),
+      interrupt("4", "another earlier"),
+    ]);
+    const claim = outbox
+      .claimNext({ workerId: "worker", lane: "control" })
+      .pipe(Effect.map((row) => Option.getOrUndefined(row)?.id));
+    assert.deepEqual([yield* claim, yield* claim, yield* claim], ["1", "2", undefined]);
+    yield* outbox.succeed({ effectId: "2", workerId: "worker" });
+    assert.deepEqual([yield* claim, yield* claim], ["3", undefined]);
+    yield* outbox.succeed({ effectId: "3", workerId: "worker" });
+    assert.equal(yield* claim, "4");
+  }).pipe(Effect.provide(makePersistenceLayers().layerAll)),
 );

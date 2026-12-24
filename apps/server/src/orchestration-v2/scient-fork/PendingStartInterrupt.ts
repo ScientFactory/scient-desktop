@@ -48,11 +48,11 @@ export function pendingStartInterruptEffect(
   };
 }
 
-/** The earlier provider can settle before the first receipt only if this same Stop
- * also targets the still-running attempt. A newer run may have its own Stop. */
+/** The earlier provider can settle while the newer one is still starting only if this same
+ * Stop also targets the still-running attempt. A newer run may have its own Stop. */
 export const pendingStartOwnerForSettlement = Effect.fnUntraced(function* (
   outbox: EffectOutboxV2Shape,
-  projection: ProjectionStore.ProjectionRecords<"runs" | "providerThreads">,
+  projection: ProjectionStore.ProjectionRecords<"runs" | "providerThreads" | "providerTurns">,
   command: {
     readonly interruptedBy?: CommandId | undefined;
     readonly providerThreadId: ProviderThreadId;
@@ -61,7 +61,7 @@ export const pendingStartOwnerForSettlement = Effect.fnUntraced(function* (
 ) {
   if (command.interruptedBy === undefined) return;
   // The selected provider is no proof of ownership: an earlier provider's own update can move it.
-  const { thread, runs, providerThreads } = projection;
+  const { thread, runs, providerThreads, providerTurns } = projection;
   const [parent, another] = runs.filter(
     (run) => run.status === "running" || run.status === "starting" || run.status === "preparing",
   );
@@ -89,12 +89,18 @@ export const pendingStartOwnerForSettlement = Effect.fnUntraced(function* (
     controls.some(
       ({ threadId, request, status }) =>
         threadId === thread.id &&
-        status === "pending" &&
-        request.type === "provider-run.interrupt" &&
+        // Interrupts for different sessions can finish in either order.
+        status !== "cancelled" &&
+        (request.type === "provider-run.interrupt" || request.type === "provider-turn.interrupt") &&
         request.providerThreadId === active?.id &&
         request.providerSessionId === active.providerSessionId &&
-        request.runId === parent.id &&
-        request.expectedAttemptId === parent.activeAttemptId,
+        (request.type === "provider-run.interrupt"
+          ? request.runId === parent.id && request.expectedAttemptId === parent.activeAttemptId
+          : request.subagent === undefined &&
+            providerTurns.some(
+              (turn) =>
+                turn.id === request.providerTurnId && turn.runAttemptId === parent.activeAttemptId,
+            )),
     )
   )
     return active;

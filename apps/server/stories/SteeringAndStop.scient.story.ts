@@ -2,6 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import { describe, it } from "@effect/vitest";
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
@@ -20,6 +21,19 @@ const setInteractionMode = (
       commandId: ctx.nextCommandId("interaction-mode"),
       threadId: tid,
       interactionMode,
+    }),
+});
+
+const rename = (threadId: ThreadId, title: string): CommandBuilder => ({
+  _tag: "CommandBuilder",
+  label: `thread.metadata.update (${title})`,
+  threadId,
+  build: (ctx, tid) =>
+    Effect.succeed({
+      type: "thread.metadata.update",
+      commandId: ctx.nextCommandId("rename"),
+      threadId: tid,
+      title,
     }),
 });
 
@@ -292,4 +306,158 @@ describe("Spec: Stop between native acceptance and the first turn receipt", () =
       Story.runs(thread, ["interrupted"]),
     ),
   );
+});
+
+describe("Spec: Stop while a provider is still launching", () => {
+  const codexModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const claudeModel = {
+    instanceId: ProviderInstanceId.make("claude"),
+    model: "claude-sonnet-4-6",
+  };
+  const story = Story.make({
+    name: "stop-during-launch",
+    defaultModel: claudeModel,
+    providers: {
+      claude: {
+        driver: "claudeAgent",
+        capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+        // Only the switch asks, while the earlier command still runs.
+        hasPendingBackgroundWork: Effect.succeed(true),
+      },
+      codex: { driver: "codex" },
+    },
+  });
+  const { claude, codex } = story.providers;
+
+  // regression: every Stop effect waited for the launch to return.
+  it.effect("stops a delegated task before the launch returns", () => {
+    const parent = Thread.ref("launching-parent");
+    const child = Thread.ref("running-child");
+    return story(
+      Story.runningTurn(parent, "delegate"),
+      Story.when(Thread.delegate(parent, "long job", { as: child })),
+      Story.turnStarts(child, /long job/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(parent, "second")),
+      Story.call(claude.startTurn, { threadId: parent, text: /second/ }),
+      Story.when(Thread.stop(parent)),
+      Story.turnInterrupts(child),
+      Story.runs(child, ["interrupted"]),
+      Story.succeed(claude.startTurn),
+      Story.emit(Provider.turnRunning(parent)),
+      Story.turnInterrupts(parent),
+      Story.runs(parent, ["completed", "interrupted"]),
+    );
+  });
+
+  // regression: only a first launch was recognized, not the one inside a restart.
+  it.effect("stops a delegated task while a restarted turn launches", () => {
+    const parent = Thread.ref("restarting-parent");
+    const child = Thread.ref("restart-child");
+    return story(
+      Story.runningTurn(parent, "delegate"),
+      Story.when(Thread.delegate(parent, "long job", { as: child })),
+      Story.turnStarts(child, /long job/),
+      Story.when(Thread.restart(parent, "again")),
+      Story.turnInterrupts(parent),
+      Story.call(claude.startTurn, { threadId: parent, text: /again/ }),
+      Story.when(Thread.stop(parent)),
+      Story.turnInterrupts(child),
+      Story.runs(child, ["interrupted"]),
+      Story.succeed(claude.startTurn),
+    );
+  });
+
+  const earlierCommand = (thread: ThreadId, status: string) =>
+    Story.projection(thread, (p) => {
+      NodeAssert.strictEqual(p.turnItems.find((item) => item.id === "cmd:earlier")?.status, status);
+    });
+  const startCommand = (
+    thread: ThreadId,
+    modelSelection: typeof codexModel,
+    provider: typeof claude,
+  ) => [
+    Story.when(Thread.create(thread)),
+    Story.when(Thread.send(thread, "first", { modelSelection })),
+    Story.turnStarts(thread, "first", { provider }),
+    Story.emit(Provider.commandItem(thread, { id: "cmd:earlier", command: "vp dev" })),
+    Story.emit(Provider.backgroundTasks(thread, [{ taskId: "cmd:earlier", kind: "command" }])),
+  ];
+
+  it.effect.each([
+    { answer: "confirms", refused: false },
+    { answer: "has nothing left to stop", refused: true },
+  ])("ends an earlier provider's work when it $answer", ({ refused }) => {
+    const thread = Thread.ref("both-providers");
+    return story(
+      ...startCommand(thread, claudeModel, claude),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "second", { modelSelection: codexModel })),
+      Story.turnStarts(thread, /second/, { provider: codex }),
+      Story.when(Thread.stop(thread)),
+      Story.turnInterrupts(thread, { provider: codex }),
+      Story.call(claude.interruptTurn, { threadId: thread }),
+      refused
+        ? Story.fail(claude.interruptTurn, Provider.interruptError("Turn is not active."))
+        : Story.succeed(claude.interruptTurn),
+      earlierCommand(thread, "interrupted"),
+      Story.runs(thread, ["completed", "interrupted"]),
+    );
+  });
+
+  // regression: an earlier provider that hung while stopping held up the running one.
+  it.effect("interrupts the new provider while an earlier one hangs", () => {
+    const thread = Thread.ref("earlier-hangs");
+    return story(
+      ...startCommand(thread, claudeModel, claude),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "second", { modelSelection: codexModel })),
+      Story.call(codex.startTurn, { threadId: thread, text: /second/ }),
+      Story.succeed(codex.startTurn),
+      Story.when(Thread.stop(thread)),
+      Story.call(claude.interruptTurn, { threadId: thread }),
+      Story.emit(Provider.turnRunning(thread)),
+      Story.turnInterrupts(thread, { provider: codex }),
+      Story.runs(thread, ["completed", "interrupted"]),
+      Story.succeed(claude.interruptTurn),
+      earlierCommand(thread, "interrupted"),
+    );
+  });
+
+  it.effect.each([
+    { shown: "in the conversation", listedOnly: false },
+    // regression: Stop looked only at conversation items, so it never reached this work.
+    { shown: "only on the provider's task list", listedOnly: true },
+  ])("stops another provider's earlier work before the launch returns, shown $shown", (work) => {
+    const thread = Thread.ref("launching-switch");
+    return story(
+      Story.runningTurn(thread, "first"),
+      ...(work.listedOnly
+        ? []
+        : [Story.emit(Provider.commandItem(thread, { id: "cmd:earlier", command: "vp dev" }))]),
+      // A switch keeps a session that still reports work.
+      Story.emit(Provider.backgroundTasks(thread, [{ taskId: "cmd:earlier", kind: "command" }])),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "second", { modelSelection: codexModel })),
+      Story.call(codex.startTurn, { threadId: thread, text: /second/ }),
+      // regression: the rename waits for the launch, and Stop waited for the rename.
+      Story.when(rename(thread, "Renamed while launching")),
+      Story.when(Thread.stop(thread)),
+      Story.call(claude.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+      Story.succeed(claude.interruptTurn),
+      Story.projection(thread, (p) => {
+        NodeAssert.strictEqual(
+          p.turnItems.find((item) => item.id === "cmd:earlier")?.status,
+          work.listedOnly ? undefined : "interrupted",
+        );
+        NodeAssert.deepStrictEqual(p.providerThreads[0]?.pendingBackgroundTasks, []);
+        NodeAssert.strictEqual(p.runs[1]?.status, "running");
+      }),
+      // A launch that returns without confirming its turn was declined by Stop.
+      Story.succeed(codex.startTurn),
+      Story.call(codex.applyThreadTitle, { threadId: thread }),
+      Story.succeed(codex.applyThreadTitle),
+      Story.runs(thread, ["completed", "interrupted"]),
+    );
+  });
 });
