@@ -19,13 +19,14 @@ import {
 import type { ScientMarkdownCitationOpenRequest } from "./citationOpenRequest";
 import { ScientMarkdownEditorView } from "./view";
 
-/** Shows text put before the document from outside, as an agent's edit is. */
-async function prependOutside(controller: ScientMarkdownEditorView, text: string) {
+/** Shows a change of `from` to `to` made outside, as an agent's edit is. */
+async function changeOutside(controller: ScientMarkdownEditorView, from: string, to: string) {
   const { draftSource: previousSource, editVersion } = controller.session.session;
-  const patches = [{ start: 0, end: 0, replacement: text }];
+  const start = previousSource.indexOf(from);
+  const patches = [{ start, end: start + from.length, replacement: to }];
   const prepared = controller.session.prepareSourceUpdate({
     previousSource,
-    source: text + previousSource,
+    source: previousSource.replace(from, to),
     patches,
     editVersion: editVersion + 1,
   });
@@ -227,8 +228,13 @@ describe("Library citations in the Markdown editor", () => {
     await act(() => expect(keyDown(view, "Escape")).toBe(true));
     await act(() => view.dispatch(view.state.tr.insertText("Do ", 1)));
     expect(offered()).toBe(0);
-    await prependOutside(controller, "Before.\n\n");
+    await changeOutside(controller, "", "Before.\n\n");
     expect(offered()).toBe(0);
+
+    // Another menu's text put in its place opens that menu.
+    await changeOutside(controller, controller.session.session.draftSource.trim(), "/he");
+    await act(() => view.dispatch(view.state.tr.insertText("ad")));
+    expect(controller.getSnapshot().slashQuery).toBe("head");
   });
 
   it("opens the source of a clicked citation while reading", async () => {
@@ -352,7 +358,7 @@ it("closes the slash menu with Escape, and runs a chosen command in one undo ste
   await press("Escape");
   await type("ing");
   expect(controller.getSnapshot().slashQuery).toBeNull();
-  await prependOutside(controller, "Before.\n\n");
+  await changeOutside(controller, "", "Before.\n\n");
   expect(controller.getSnapshot().slashQuery).toBeNull();
   await press("Enter");
   expect(source()).toContain("/heading");

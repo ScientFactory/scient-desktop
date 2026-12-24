@@ -1,3 +1,4 @@
+import { diffSourceLines } from "@scientfactory/scient-document";
 import type {
   MarkdownDocumentMode,
   MarkdownSaveIntent,
@@ -96,6 +97,7 @@ import { destroyLazyViewport, scrollRootOf, setLazyViewportActive } from "../nod
 import { scientMarkdownHistoryIntentKey } from "./historyIntent";
 import { SCIENT_MARKDOWN_LONG_DOCUMENT_CLASS } from "./viewportPins";
 import { ScientNestedFieldCarets } from "./nestedFieldCarets";
+import { mapSourceSelection } from "./nestedFieldSource";
 import { documentEdgeSelection, documentEdgeText, edgeExtensionAnchor } from "./safeSelection";
 import type {
   ScientMarkdownLinkCopyRequest,
@@ -1232,8 +1234,7 @@ export class ScientMarkdownEditorView {
   }
 
   synchronizePersistence(snapshot: ScientProseMirrorSession["session"]): void {
-    if (!this.session.synchronizePersistence(snapshot)) return;
-    this.keepMenuDismissed();
+    if (!this.applyOutside(() => this.session.synchronizePersistence(snapshot))) return;
     this.invalidateImageEditing();
     this.editorView?.updateState(this.session.state);
     this.refreshImageContexts();
@@ -1264,8 +1265,7 @@ export class ScientMarkdownEditorView {
     const view = this.editorView;
     const working = view ? this.nestedCarets.captureFocused(view) : null;
     const text = this.session.session.draftSource;
-    if (!apply()) return false;
-    this.keepMenuDismissed();
+    if (!this.applyOutside(apply, patches)) return false;
     this.showSessionState();
     if (view && working && view === this.editorView && modeIsEditable(this.mode))
       this.nestedCarets.keepWorking(view, text, working, patches);
@@ -2880,10 +2880,28 @@ export class ScientMarkdownEditorView {
     if (from !== this.menuDismissedFrom) this.menuDismissedFrom = null;
   }
 
-  /** After an outside change to the session: the caret is still in the dismissed text. */
-  private keepMenuDismissed(): void {
-    if (this.menuDismissedFrom !== null)
-      this.menuDismissedFrom = this.menuStartAtCaret(this.session.state);
+  /** Applies an outside change; a dismissed menu stays closed where its `/` or `[` is still there. */
+  private applyOutside(apply: () => boolean, patches?: MarkdownExternalUpdate["patches"]): boolean {
+    const dismissed = this.menuDismissedFrom;
+    if (dismissed === null) return apply();
+    const inSource = (from: number) =>
+      this.session.sourceSelectionForDocumentSelection(from, from + 1);
+    const text = this.session.session.draftSource;
+    const before = inSource(dismissed);
+    if (!apply()) return false;
+    this.menuDismissedFrom = null;
+    const from = this.menuStartAtCaret(this.session.state);
+    const after = from === null ? null : inSource(from);
+    if (!before || !after) return true;
+    const source = this.session.session.draftSource;
+    const moved = mapSourceSelection(text, before, patches ?? diffSourceLines(text, source));
+    if (
+      moved.anchor === after.anchor &&
+      moved.head === after.head &&
+      text.slice(before.anchor, before.head) === source.slice(after.anchor, after.head)
+    )
+      this.menuDismissedFrom = from;
+    return true;
   }
 
   /** Where the `/` or `[@` of the menu text before the caret starts. */
