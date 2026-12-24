@@ -18155,7 +18155,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // The reserved work shares the enclosing ClaudeAdapter.startTurn span.
           function* (
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-            continuationQuery: ClaudeLiveQueryContext | null,
             turnCatalog: ClaudeModelCatalog,
             startGeneration: number,
           ) {
@@ -18312,12 +18311,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),
                     );
-            // SCIENT-FORK:START — replay belongs to the captured process if preparation yields past EOF.
-            if (
-              continuationQuery !== null &&
-              (continuationQuery.stopping || (yield* Ref.get(queryContext)) !== continuationQuery)
-            )
-              return yield* refuseQueryOwnership(CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL);
+            // SCIENT-FORK:START — open under the reserved generation and use its compaction window.
             const [{ querySession, autoCompactWindow }] = yield* Effect.all(
               [
                 openQuery(turnInput, nativeThreadId, queryPolicy, startGeneration),
@@ -18816,15 +18810,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
 
         const startTurn = Effect.fn("ClaudeAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
-            const continuationQuery = isClaudeProviderContinuationTurn(turnInput)
-              ? yield* Ref.get(queryContext)
-              : null;
             const turnCatalog = yield* loadModelCatalog;
             modelCatalog = turnCatalog;
             return yield* Effect.acquireUseRelease(
               reserveStart,
-              (startGeneration) =>
-                startReservedTurn(turnInput, continuationQuery, turnCatalog, startGeneration),
+              (startGeneration) => startReservedTurn(turnInput, turnCatalog, startGeneration),
               (startGeneration) =>
                 queryOwnership.withPermits(1)(
                   Effect.sync(() => {

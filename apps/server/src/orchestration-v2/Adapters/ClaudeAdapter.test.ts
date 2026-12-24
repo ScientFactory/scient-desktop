@@ -10475,6 +10475,70 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // SCIENT-FORK:START — a requested wake survives the original process exiting during preparation.
+  it.effect(
+    "replays a prepared wake and reports only unfinished work once if Claude exits during startup",
+    () =>
+      Effect.gen(function* () {
+        const exits: Array<Effect.Effect<void>> = [];
+        const h = yield* makeClaudeHarness({
+          modelCatalog: Effect.suspend(() => exits.pop() ?? Effect.void).pipe(
+            Effect.as(BUNDLED_CLAUDE_MODEL_CATALOG),
+          ),
+        });
+        yield* h.startTurn("Run the build and tests in the background.");
+        yield* h.claude.emitAll([
+          wakeTaskStarted,
+          F.taskStarted({
+            taskId: "unfinished-tests",
+            toolUseId: "toolu_unfinished_tests",
+            description: "Run tests",
+            isBackgrounded: true,
+            taskType: "local_bash",
+          }),
+          turnOneResult,
+        ]);
+        yield* h.awaitTerminal(1);
+        yield* h.claude.emitAll([wakeNotification, wakeTurnInit, wakeAssistant]);
+        yield* h.claude.emitAndWait(wakeResult);
+        yield* h.awaitContinuation(1);
+
+        // The catalog is read after startTurn begins but before the wake attaches to a query.
+        exits.push(
+          Effect.gen(function* () {
+            const beforeExit = h.harness.eventsOf("provider_session.updated").length;
+            yield* h.claude.endProcess(0);
+            yield* h.harness.awaitMatchingEvent(
+              () =>
+                h.harness.eventsOf("provider_session.updated").length > beforeExit &&
+                h.runtime.providerSession.startupPhase === "launch",
+            );
+          }).pipe(Effect.orDie),
+        );
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        assert.lengthOf(exits, 0);
+        yield* h.startTurn("What did the build say?", { providerTurnOrdinal: 3 });
+        yield* h.finishTurn("It passed.");
+        assert.deepEqual(
+          h.harness.terminals().map((terminal) => terminal.status),
+          ["completed", "completed", "completed"],
+        );
+        assert.deepEqual(
+          h.harness
+            .eventsOf("background_work.lost")
+            .map((event) => event.tasks.map((task) => task.taskId)),
+          [["unfinished-tests"]],
+        );
+        assert.isTrue(
+          h.harness
+            .eventsOf("message.updated")
+            .some((event) => event.message.text === WAKE_ASSISTANT_TEXT),
+        );
+        assert.equal(h.claude.processCount(), 2);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+  // SCIENT-FORK:END
+
   it.effect("ends a wake run once when Claude exits while its buffered result is replayed", () =>
     Effect.gen(function* () {
       const exits: Array<Effect.Effect<void>> = [];
