@@ -53,6 +53,7 @@ import {
   validateConnectorUrl,
   validateHeaderName,
 } from "./extensionsView";
+import { type NamedValue, NamedValueRows } from "./NamedValueRows";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 
 type AuthMode = "automatic" | "api-key";
@@ -72,6 +73,7 @@ interface AddConnectorErrors {
   headerName?: string;
   value?: string;
   accountId?: string;
+  headers?: string;
 }
 
 interface Draft {
@@ -85,6 +87,7 @@ interface Draft {
   readonly strategy: CredentialStrategy;
   readonly headerName: string;
   readonly value: string;
+  readonly headers: ReadonlyArray<NamedValue>;
   readonly accountId: string;
   /** Another account of a connected service: tells it apart from the others. */
   readonly accountLabel: string;
@@ -96,6 +99,8 @@ function emptyDraft(
   entry: DiscoverEntry | null,
   initialUrl = "",
   anotherAccountOf?: ConnectorSummary,
+  headers: ReadonlyArray<NamedValue> = [],
+  name = "",
 ): Draft {
   return {
     url: anotherAccountOf && entry === null ? anotherAccountOf.url : initialUrl,
@@ -107,7 +112,7 @@ function emptyDraft(
         : entry
           ? (installableRemotes(entry)[0]?.url ?? "")
           : "",
-    displayName: anotherAccountOf?.displayName ?? entry?.title ?? "",
+    displayName: anotherAccountOf?.displayName ?? entry?.title ?? name,
     authMode: entryNeedsToken(entry) || entry?.apiKey ? "api-key" : "automatic",
     showAdvanced: entry?.oauthClientRequired === true,
     clientId: "",
@@ -115,6 +120,7 @@ function emptyDraft(
     strategy: entry?.apiKey?.strategy ?? "bearer",
     headerName: entry?.apiKey?.headerName ?? "",
     value: "",
+    headers,
     accountId: "",
     accountLabel: "",
     projectId: null,
@@ -167,6 +173,15 @@ function validateAddConnectorDraft(
       errors.value = resolve(msg("Use user:password."));
     }
   }
+  const badHeader = draft.headers.find(
+    (header) =>
+      (header.name.trim() || header.value.trim()) &&
+      (validateHeaderName(header.name, resolve) !== null || !header.value.trim()),
+  );
+  if (badHeader)
+    errors.headers =
+      validateHeaderName(badHeader.name, resolve) ??
+      resolve(msg`Enter a value for ${{ name: badHeader.name.trim() }}.`);
   return errors;
 }
 
@@ -179,6 +194,7 @@ function toAddInput(
   const clientId = draft.clientId.trim();
   const clientSecret = draft.clientSecret.trim();
   const description = entry?.description?.trim().slice(0, 1000);
+  const headers = draft.headers.filter((header) => header.name.trim() || header.value.trim());
   return {
     target: entry
       ? entryAddTarget(entry, draft.remoteUrl.trim())
@@ -187,6 +203,15 @@ function toAddInput(
     ...(description ? { description } : {}),
     ...(agents === undefined ? {} : { agents }),
     ...addOptions({ projectId: draft.projectId, accountLabel: draft.accountLabel }),
+    ...(headers.length > 0
+      ? {
+          headers: headers.map(({ name, value, secret }) => ({
+            name: name.trim(),
+            value: value.trim(),
+            secret,
+          })),
+        }
+      : {}),
     ...(draft.authMode === "automatic" && clientId
       ? { oauthClient: { clientId, ...(clientSecret ? { clientSecret } : {}) } }
       : {}),
@@ -216,6 +241,7 @@ const FIELD_IDS: ReadonlyArray<readonly [keyof AddConnectorErrors, string]> = [
   ["headerName", "connector-header-name"],
   ["value", "connector-key"],
   ["accountId", "connector-account"],
+  ["headers", "connector-headers"],
 ];
 
 function FieldError({
@@ -246,6 +272,9 @@ interface AddConnectorDialogProps {
   readonly callbackOrigin: string | null;
   /** A web address already given, from Add your own. */
   readonly initialUrl?: string;
+  /** The name and headers another agent uses it with; key values are typed again. */
+  readonly initialName?: string;
+  readonly initialHeaders?: ReadonlyArray<NamedValue>;
   /** Shows Back instead of Cancel, returning to Add your own. */
   readonly onBack?: () => void;
   /** The agents chosen when it was added from Discover; absent gives it to every agent. */
@@ -299,6 +328,8 @@ function RemoteConnectorDialog({
   entry,
   callbackOrigin,
   initialUrl,
+  initialName,
+  initialHeaders,
   onBack,
   agents,
   anotherAccountOf,
@@ -312,7 +343,9 @@ function RemoteConnectorDialog({
   const [githubToken, setGithubToken] = useState(false);
   const add = useAtomCommand(addConnector, { reportFailure: false });
   const startSignIn = useAtomCommand(startConnectorSignIn, { reportFailure: true });
-  const [draft, setDraft] = useState(() => emptyDraft(entry, initialUrl, anotherAccountOf));
+  const [draft, setDraft] = useState(() =>
+    emptyDraft(entry, initialUrl, anotherAccountOf, initialHeaders, initialName),
+  );
   const [attempted, setAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -429,9 +462,16 @@ function RemoteConnectorDialog({
       return;
     }
     const input = toAddInput(draft, entry, agents);
-    const sentSecret = draft.value.length > 0 || draft.clientSecret.length > 0;
+    const sentSecret =
+      draft.value.length > 0 ||
+      draft.clientSecret.length > 0 ||
+      draft.headers.some((header) => header.secret);
     // Secrets leave the form as soon as they are sent, whatever the outcome.
-    patch({ value: "", clientSecret: "" });
+    patch({
+      value: "",
+      clientSecret: "",
+      headers: draft.headers.map((header) => (header.secret ? { ...header, value: "" } : header)),
+    });
     setAttempted(false);
     setSubmitting(true);
     setServerError(null);
@@ -846,6 +886,16 @@ function RemoteConnectorDialog({
                         </p>
                       </div>
                     ) : null}
+                  </div>
+                ) : null}
+                {entry === null && !anotherAccount ? (
+                  <div id="connector-headers" tabIndex={-1} className="grid gap-1.5">
+                    <NamedValueRows
+                      kind="header"
+                      values={draft.headers}
+                      onChange={(headers) => patch({ headers })}
+                    />
+                    <FieldError id="connector-headers-error" message={shownErrors.headers} />
                   </div>
                 ) : null}
                 {serverError ? (

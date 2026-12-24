@@ -105,6 +105,7 @@ import {
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
 import { ConnectorAccountKey } from "./ConnectorAccountKey";
+import { ConnectorHeaders } from "./ConnectorHeaders";
 import { accountName, canAddAnotherAccount, sameServiceConnections } from "./connectorAccounts";
 import { useConnectorProjectChoice } from "./connectorProjectChoice";
 import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
@@ -952,6 +953,18 @@ function ConnectorDetail({
                 <T>Key</T>
               </span>
               <ConnectorAccountKey environmentId={environmentId} connector={connector} />
+            </CardRow>
+          ) : null}
+          {connector.headers !== undefined ? (
+            <CardRow>
+              <span className="min-w-0 flex-1 text-sm">
+                <T>Request headers</T>
+              </span>
+              <ConnectorHeaders
+                environmentId={environmentId}
+                connector={connector}
+                disabled={actions.locked}
+              />
             </CardRow>
           ) : null}
           {local !== undefined && (local.changedBy !== undefined || local.forkedFrom) ? (

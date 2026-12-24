@@ -520,6 +520,13 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
   project gets a JSON-RPC error (code `-32001`) for `POST` and 403 for
   `GET`/`DELETE`.
 
+A connector's extra headers (`ConnectorRecord.headers`) go with every request to its
+address, its probe and its test, never to a sign-in server. The record keeps their names;
+values are one connector-owned vault entry (`kind: "header"`), deleted with the connector.
+Those marked as keys join the redaction set. `credentialFor` merges them under the sign-in
+or key, so an extra header never replaces it. A changed set is a new entry and a new
+`authRevision`. An older build ignores the field and sends none.
+
 ### Lifecycle fencing
 
 Refresh, sign-in commit and disconnect for one connector run under one
@@ -645,20 +652,20 @@ running without bash exposes the enabled tools directly.
 Claude and Codex format connectors with T3's formatter for settings servers
 (`connectorMcpServers`). Installed also lists the environment's
 `settings.mcpServers`, which `takesSettingsServers` shows only for the agents
-that receive them. The Add menu also offers Configure MCP server, which opens
-T3's `McpServerDialog`, the Settings → Tools form, and saves a settings server.
+that receive them. Nothing in the app adds one: Add makes a connector, and so does Add beside a
+server in Settings → Tools' "Found in your agents" (`AddAgentServerDialog`). New ones come only
+from `settings.json` or an agent asked to edit those settings.
 Settings servers have no Scient egress rules: they reach whatever address or
 command the user typed, as in T3. Each change there sends the entry the client
-saw (`mcpServersExpected`; an add sends none for its name), and the server
+saw (`mcpServersExpected`), and the server
 refuses it inside the settings write lock (`mcp-server-changed`) when that entry
 has changed. Otherwise an old copy could pair a new key with an old address. A
 server whose config lacks `mcpServersExpected` ignores the check, so its rows
-are read-only and Configure MCP server is hidden, as is a row whose server a managed
-policy locks in whole or in part (a lock on all of `mcpServers` also hides this
-action). Edit opens the one-line form when only the address or command can
-change; a server with headers, sign-in settings or environment values opens the
-full form, which keeps saved secrets unless retyped. T3's forms sign its gateway
-out before they move or remove an HTTP server. Scient doesn't mount that gateway
+are read-only, as is a row whose server a managed policy locks in whole or in
+part. Edit opens the one-line form when only the address or command can change;
+a server with headers, sign-in settings or environment values opens the full
+form, which keeps saved secrets unless retyped. T3's forms sign its gateway out
+before they move or remove an HTTP server. Scient doesn't mount that gateway
 (`UPSTREAM.md`, Decision A), so the sign-out only refuses a stale edit and
 otherwise succeeds.
 
@@ -759,11 +766,16 @@ removed with the connector), plain answers (`settings`) and linked keys (`keys`)
   `npx -y`, PyPI via `uvx`, recorded with `source.registry`) and `local-import` (a
   stdio server from Claude Desktop, Claude Code's `~/.claude.json` including its
   per-folder servers, Codex's `config.toml`, Cursor's `mcp.json`, or a project's or
-  chosen folder's `.mcp.json`) get a generated manifest (type `binary`, author
+  chosen folder's `.mcp.json`; `${NAME}` in its variables is filled in, and one that is
+  unset becomes a question) get a generated manifest (type `binary`, author
   "Added in Scient") in Scient's connectors folder. Plain variables are written as
   they are; key-like ones (`*KEY`, `*TOKEN`, `*SECRET`, `*PASSWORD`, …) and declared
   package variables become `user_config` questions. An imported server keeps its
-  folder as `_meta["com.scientfactory.scient"].workingDirectory`.
+  folder as `_meta["com.scientfactory.scient"].workingDirectory`. A typed command, and an
+  imported one a coding agent runs without a folder of its own, get `project`.
+- `local-import` of a web address becomes a hosted connector instead (`importedRemoteInput`):
+  `${NAME}` references are filled in, an `Authorization` header or its only key header
+  becomes the connector's key, and the rest its extra headers.
   `extensions.connectors.importable` lists importable servers by name and command;
   variable values stay on the server, and Add reads the source again.
 - `extensions.connectors.inspectLocal` returns a bundle's name, questions and any

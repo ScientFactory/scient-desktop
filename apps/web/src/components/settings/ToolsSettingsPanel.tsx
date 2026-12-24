@@ -3,13 +3,13 @@ import { codexMcpToolApprovalKey, type ServerSettings } from "@t3tools/contracts
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import {
   mcpServerTransportSummary,
-  suggestMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpServerConfig,
 } from "@t3tools/contracts/agentTools";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { McpGatewayServer } from "@t3tools/contracts/provider";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import { useAtomValue } from "@effect/atom-react";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -18,7 +18,7 @@ import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { BuildingIcon, CheckIcon, PencilIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -51,6 +51,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+// SCIENT-FORK:START
+import { AddAgentServerDialog } from "../../scient/extensions/AddAgentServerDialog";
+import { extensionsInventory } from "../../scient/extensions/extensionsState";
+import { isAgentServerConnector } from "../../scient/extensions/extensionsView";
+// SCIENT-FORK:END
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -152,6 +157,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
       if (config.transport.type === "http") setSignInNext(name);
     },
   });
+  // SCIENT-FORK:START
+  const [agentServer, setAgentServer] = useState<AgentMcpServer | null>(null);
+  const connectors =
+    useEnvironmentQuery(extensionsInventory({ environmentId, input: {} })).data?.connectors ?? [];
+  // SCIENT-FORK:END
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canChange = canManage && canWriteSettings && settings !== null;
   // The environment's servers are environment-wide, like the other settings a project can't change.
@@ -298,16 +308,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         onSignInNextHandled={() => setSignInNext(null)}
         sectionId="mcp-servers"
         title={gt`MCP servers`}
-        headerAction={
-          canManage ? (
-            <EditControl lockedReason={addLockedReason} disabledReason={editDisabledReason}>
-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={servers.add}>
-                <PlusIcon aria-hidden />
-                <T>Add server</T>
-              </Button>
-            </EditControl>
-          ) : null
-        }
+        // SCIENT-FORK: a new server is a connector, added in Extensions.
       />
       {canManage ? (
         <AgentMcpServerRows
@@ -318,10 +319,22 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           addLockedReason={addLockedReason}
           switchLockedReason={agentServersLockedReason}
           editDisabledReason={editDisabledReason}
-          onImport={servers.importServer}
+          // SCIENT-FORK:START — an agent's server is added as a connector.
+          onImport={setAgentServer}
+          connectors={connectors}
+          // SCIENT-FORK:END
         />
       ) : null}
       {servers.dialog}
+      {/* SCIENT-FORK:START */}
+      {agentServer ? (
+        <AddAgentServerDialog
+          environmentId={environmentId}
+          server={agentServer}
+          onClose={() => setAgentServer(null)}
+        />
+      ) : null}
+      {/* SCIENT-FORK:END */}
     </SettingsPageContainer>
   );
 }
@@ -947,6 +960,7 @@ function AgentMcpServerRows({
   switchLockedReason,
   editDisabledReason,
   onImport,
+  connectors, // SCIENT-FORK
 }: {
   readonly environmentId: EnvironmentId;
   readonly settings: ServerSettings | null;
@@ -956,7 +970,10 @@ function AgentMcpServerRows({
   /** Why an administrator's policy keeps the agents' servers that are off as they are. */
   readonly switchLockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
-  readonly onImport: (server: AgentMcpServer, name: string) => void;
+  // SCIENT-FORK:START
+  readonly onImport: (server: AgentMcpServer) => void;
+  readonly connectors: ReadonlyArray<ConnectorSummary>;
+  // SCIENT-FORK:END
 }) {
   const gt = useGT();
   const query = useEnvironmentQuery(
@@ -1006,8 +1023,8 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers your agents load from their own configs. Add one to Scient and every agent gets
-          it, with one sign-in kept by Scient. The agent's own config stays as it is.
+          Servers your agents load from their own configs. Add one to Scient as a connector and
+          every agent that supports connectors can use it. The agent's own config stays as it is.
         </T>
       }
       headerAction={filter}
@@ -1042,7 +1059,6 @@ function AgentMcpServerRows({
       ),
     );
   }
-  const names = new Set(Object.keys(configs));
   const { agents, shown, servers, unlisted } = agentMcpServerList(
     query.data.servers,
     ownSettings,
@@ -1110,7 +1126,9 @@ function AgentMcpServerRows({
           <span />
         </div>
         {servers.map((server, index) => {
-          const added = isAgentMcpServerInT3(server, configs);
+          // SCIENT-FORK
+          const added =
+            isAgentMcpServerInT3(server, configs) || isAgentServerConnector(server, connectors);
           const unsupported = server.transport === undefined;
           const off = isAgentMcpServerOff(ownSettings, server.name);
           const quiet = added || unsupported || off;
@@ -1197,7 +1215,7 @@ function AgentMcpServerRows({
                       variant="outline"
                       aria-label={gt`Add ${{ server: server.name }} to Scient`}
                       disabled={!canAdd}
-                      onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+                      onClick={() => onImport(server)} // SCIENT-FORK
                     >
                       <T context="verb, adds an agent's MCP server to Scient">Add</T>
                     </Button>
