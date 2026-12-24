@@ -5,7 +5,7 @@ import type {
   ScientSourceDetailResult,
   ScientSourceNoteUpdateResult,
   ScientSourcesOverviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import {
   SCIENT_SOURCE_MORE_FIELDS,
   type ScientSourceCategorySummary,

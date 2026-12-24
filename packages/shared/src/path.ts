@@ -65,11 +65,9 @@ export function normalizeProjectPathForComparison(value: string): string {
   return normalized;
 }
 
-// SCIENT-FORK:START — Scient's worktree checks use the literal `scientWorktreePath.ts`, so this
-// T3 helper has no caller here; `@public` keeps it for T3 merges.
-/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}.
- * @public
- */
+// SCIENT-FORK:START — Scient's worktree checks use the literal `scientWorktreePath.ts`; the
+// Library's project list is this helper's caller here.
+/** Whether `target` is `root` or a path inside it, under {@link normalizeProjectPathForComparison}. */
 export function isSameOrInsideProjectPath(root: string, target: string): boolean {
   const rootKey = normalizeProjectPathForComparison(root);
   const targetKey = normalizeProjectPathForComparison(target);
@@ -131,12 +129,17 @@ export function foldLatinDiacritics(text: string): string {
 }
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
-export function foldSearchText(text: string): string {
+export function foldLatinLowercase(text: string): string {
   if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")
     .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+}
+
+/** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */
+export function foldSearchText(text: string): string {
+  return foldLatinLowercase(text).replace(/ς/g, "σ");
 }
 
 // SCIENT-FORK:START — preserve the spelling of visible folder names.

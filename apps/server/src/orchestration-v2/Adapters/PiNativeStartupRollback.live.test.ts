@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeProcess from "node:process";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";

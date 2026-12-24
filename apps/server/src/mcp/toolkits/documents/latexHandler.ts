@@ -1,11 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The immutable PDF path is server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- The immutable PDF path is server-owned.
 import type {
   ScientLatexBuildSnapshot,
   ScientLatexDiagnostic,
+} from "@t3tools/contracts/scientLatex";
+import type {
   ScientLatexPdfBuildDiagnostic,
   ScientLatexPdfBuildInput,
   ScientLatexPdfBuildResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/latexPdfBuild";
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";

@@ -1,4 +1,4 @@
-import type { DesktopFeedbackBridge } from "@t3tools/contracts";
+import type { DesktopFeedbackBridge } from "@t3tools/contracts/scient/feedback";
 import type { IpcRenderer } from "electron";
 
 import * as IpcChannels from "../../ipc/channels.ts";

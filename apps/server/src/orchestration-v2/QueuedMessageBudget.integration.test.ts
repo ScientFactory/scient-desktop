@@ -1,19 +1,14 @@
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ChatAttachmentId,
-  CommandId,
-  EventId,
-  MessageId,
   ORCHESTRATION_V2_WS_METHODS,
-  WsRpcGroup,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ChatAttachment,
   type OrchestrationV2Command,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

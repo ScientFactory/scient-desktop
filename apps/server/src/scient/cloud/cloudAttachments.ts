@@ -1,11 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Snapshot digests hash with Node's crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Snapshot digests hash with Node's crypto.
 import * as NodeCrypto from "node:crypto";
 
 import {
   canonicalSnapshotContent,
   type ConversationSnapshotContent,
 } from "@scientfactory/conversation";
-import type { ConversationAttachment, ConversationSnapshotV1 } from "@t3tools/contracts";
+import type {
+  ConversationAttachment,
+  ConversationSnapshotV1,
+} from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Stream from "effect/Stream";

@@ -1,4 +1,4 @@
-import { Layer } from "effect";
+import * as Layer from "effect/Layer";
 import * as AccountsSecretStore from "./AccountsSecretStore.ts";
 import * as AccountVault from "./AccountVault.ts";
 import * as AccountPersistence from "./AccountPersistence.ts";

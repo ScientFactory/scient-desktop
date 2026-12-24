@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The integration fixture binds the same platform socket or named pipe as the CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- The integration fixture binds the same platform socket or named pipe as the CLI.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
@@ -7,7 +7,7 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import type { DesktopAppActivationRequest } from "@t3tools/contracts/desktopAppActivation";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 // SCIENT-FORK: Scient's desktop identity names its home and dev state directory.
@@ -61,10 +61,9 @@ async function startFakeDesktop(input: {
   readonly stateSubdirectory?: string;
   readonly platform: NodeJS.Platform;
   readonly userId: number | undefined;
-  readonly reply?: (request: DesktopAppActivationRequest) => unknown;
 }) {
   const target = resolveDesktopAppControlAddress({
-    stateDir: NodePath.join(input.baseDir, input.stateSubdirectory ?? "userdata"),
+    stateDir: NodePath.join(input.baseDir, "userdata"),
     platform: input.platform,
     tempDir: NodeOS.tmpdir(),
     userId: input.userId,
@@ -87,15 +86,13 @@ async function startFakeDesktop(input: {
       if (newline === -1) return;
       const request = JSON.parse(buffer.slice(0, newline)) as DesktopAppActivationRequest;
       received.push(request);
-      const response = input.reply
-        ? input.reply(request)
-        : {
-            version: 1,
-            requestId: request.requestId,
-            ok: true,
-            projectId: "project-1",
-            threadId: `thread-${received.length}`,
-          };
+      const response = {
+        version: 1,
+        requestId: request.requestId,
+        ok: true,
+        projectId: "project-1",
+        threadId: `thread-${received.length}`,
+      };
       socket.end(`${JSON.stringify(response)}\n`);
     });
   });

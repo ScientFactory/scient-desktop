@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The personal library is Scient's user-level source store.
-// @effect-diagnostics globalDate:off -- Library files use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- The personal library is Scient's user-level source store.
+// oxlint-disable effecttsgo/global-date -- Library files use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -91,7 +91,7 @@ export async function readScientLibraryManifest(root: string): Promise<ScientLib
 /** Beside the Library's folder: the copy of a backup that waits for the next start. */
 export const SCIENT_LIBRARY_RESTORE_INTENT_SUFFIX = ".restore.json";
 
-// @effect-diagnostics-next-line extendsNativeError:off - The source stores are Promise-based; callers catch native errors.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- The source stores are Promise-based; callers catch native errors.
 export class ScientLibraryRestoreUnfinishedError extends Error {
   constructor() {
     super("Restoring the Library from a backup did not finish. Restart Scient to finish it.");

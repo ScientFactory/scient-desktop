@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A local HTTP remote returns real Git bridge failures.
+// oxlint-disable effecttsgo/node-builtin-import -- A local HTTP remote returns real Git bridge failures.
 import * as NodeHttp from "node:http";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

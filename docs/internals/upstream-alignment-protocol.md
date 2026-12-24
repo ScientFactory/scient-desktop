@@ -96,9 +96,24 @@ Verify the open PR separately. Finish any current merge before using it; do not 
 ancestry manually and repair the recorded branch name; do not restart the alignment to satisfy
 the helper.
 `start` requires full frozen SHAs, creates a new dedicated worktree, and runs Git's ordinary
-`--no-ff --no-commit --no-rerere-autoupdate` merge. A clean merge remains uncommitted; a conflict
-remains unresolved. It does not stage, advance the cursor, commit, push, or accept a resolution.
+`--no-ff --no-commit --no-rerere-autoupdate` merge. A clean merge remains uncommitted, and it does
+not advance the cursor, commit, push, or accept a resolution. Conflicts remain unresolved, with
+two exceptions that `start` makes itself and prints:
+
+- the merge runs with the [translation-catalog merge driver](#translation-catalogs), passed with
+  `git -c` to that one command and never saved in Git config, so catalogs merge key by key;
+- [T3 files Scient replaced](#t3-areas-scient-replaced) are kept deleted, which resolves their
+  modify/delete conflicts, when they are exactly T3's version.
+
+Where the tooling cannot be sure, it stops or reports rather than rewriting, restoring or deleting.
+Before merging, it refuses when untracked or ignored files sit where T3's changes would be written,
+and lists them: Git can overwrite an ignored file there, and `git merge --abort` does not bring it
+back. After merging, it reports catalogs that need a person, and exits 1 with the status
+`needs-resolution` when a staged catalog is not a JSON object, even with no unmerged paths.
 If a post-creation step fails, the new worktree is retained for inspection.
+`plan` simulates with the same driver without changing any config, and prints the
+catalog keys both sides changed, the checklist of incoming commits to replaced areas, incoming files
+under those areas to classify, and the incoming [Help changes](#help-pages-docsuser).
 
 An observed tip is not an integrated tip. Never update `integrationBase` merely because a commit was
 reviewed or fetched.
@@ -181,8 +196,11 @@ Continue in its current branch and worktree; do **not** use `alignment:start` or
 worktree for new upstream commits. Verify the open PR, clean or in-progress merge state, recorded
 integration boundary, and current remotes. Finish and review an in-progress merge before beginning
 another. Freeze one new official target, use the read-only `plan --existing` to inventory it, then
-merge that exact commit with
-`git merge --no-ff --no-commit --no-rerere-autoupdate <target-sha>`. Review the new overlap and
+merge that exact commit with `pnpm alignment:extend --target <target-sha>` from the alignment
+worktree. It repeats the `plan --existing` checks, requires no tracked changes and no untracked or
+ignored files where T3 writes, and runs
+`git merge --no-ff --no-commit --no-rerere-autoupdate <target-sha>` with the same exceptions as
+`start`. Review the new overlap and
 downstream impact, qualify the composed candidate, and update the same receipt, state, and PR.
 New upstream commits observed while composing are a later extension, not a reason to keep moving
 this pass's target. The user can request another extension on the same PR.
@@ -192,7 +210,8 @@ this pass's target. The user can request another extension on the same PR.
 Keep the reviewed alignment branch and its original upstream merge. Once that merge is committed
 and the worktree is clean, fetch `origin/main`, freeze its new commit ID, and confirm it contains
 the original owned base. Merge that exact owned-main commit into the alignment branch with
-`git merge --no-ff --no-commit --no-rerere-autoupdate <new-owned-main-sha>`. Inspect both sides of
+`git merge --no-ff --no-commit --no-rerere-autoupdate <new-owned-main-sha>`; it is not an upstream
+merge, so catalog conflicts get Git's ordinary line merge. Inspect both sides of
 new conflicts and all overlapping changes, including cleanly merged files, before staging and
 committing the catch-up. A recorded `rerere` resolution is a proposal to review, not acceptance.
 
@@ -223,6 +242,94 @@ passing boundary (normally the owned-main catch-up merge), prove tree equality w
 head, archive the original branch under `archive/`, and open a superseding pull request. The
 [2026-10-07 republication](./t3-upstream-sync-20261003-ca7df394ed.md#republication-on-checkable-history--2026-10-07)
 is the recorded example.
+
+### Translation catalogs
+
+The GT catalogs (`apps/{web,mobile,desktop}/src/i18n/translations/*.json`) are generated and keyed
+by a hash of the English text, and Scient's extra keys sit between T3's, so a line merge
+conflicts in nearly every catalog while only a handful of keys disagree. `.gitattributes` gives
+them a key-by-key merge driver, `scripts/merge-i18n-catalogs.ts`, for upstream merges only: its
+rules treat the incoming side as T3. No clone registers it. `start`, `extend` and `plan` pass it
+with `git -c` to their one merge or simulation, so every other merge, rebase and
+[owned-main catch-up](#if-owned-main-advances-during-the-alignment) keeps Git's line merge and its
+conflicts. A clone where an earlier version saved the driver in Git config gets the line merge
+too, with a message naming the `git config --remove-section` command that clears it.
+
+The driver takes a change made on one side. It keeps a key T3 deleted, and a key Scient deleted
+that T3 changed, because a dropped key loses its translations and the generator re-adds it in
+English; the regeneration in [§5](#5-validate-progressively) removes it if the composed source no
+longer uses it. A key Scient deleted that T3 left as it was stays deleted, as in Git's own merge:
+Scient's regeneration dropped it because Scient's source no longer uses it. When both
+sides changed a key, T3's wording wins unless the key's English text names a concept
+[`scripts/i18n-scient-terms.json`](../../scripts/i18n-scient-terms.json) fixes for that locale and
+Scient's wording uses the term while T3's does not. Output keeps Scient's key order with T3's new
+keys after their neighbours, as `gt generate` orders them, in `vp fmt` layout. Scient-only locales
+(Hebrew) are never merged key by key: they get Git's line merge. The driver exits 1, leaving Git's
+line conflict, when ours or T3's side is empty or not a JSON object; only the base may be empty,
+when both sides added the catalog.
+
+Git runs no driver when Scient's catalog equals the merge base: it takes T3's file whole, which
+drops the keys T3 deleted. `start` and `extend` change nothing there. They report each such catalog
+with the keys it drops and Scient's values for them, which the driver would have kept; put back any
+key the composed source still uses. A catalog T3 deleted or renamed (a rename, including a
+case-only one such as `pt-BR.json` to `pt-br.json`, shows as a deletion) while Scient left it
+unchanged is reported too; restore it from `HEAD` if Scient still ships that locale under that
+name. When either side changed a catalog the other deleted, Git reports a modify/delete conflict.
+With several merge bases the report checks nothing and says so; check every catalog T3 changed by
+hand. Every catalog staged with content that is not a JSON object, such as conflict markers in a
+one-sided change Git took, is reported as needing resolution.
+
+Every catalog merge appends to `scient-i18n-merge.log` in the worktree's Git directory
+(`git rev-parse --git-path scient-i18n-merge.log`; `start` and `extend` print the path): the keys
+both sides changed with both values, the choice and the base, keys kept that one side deleted,
+the report above, and incoming text that uses wording a Scient term replaces, for any key. Review
+each disputed key and warning, change a translation where Scient's wording
+should stay, and record the outcome in the receipt. Add a term to the terms file when a choice
+should hold in later alignments. `node scripts/merge-i18n-catalogs.ts terms` lists catalog values
+that still use replaced wording.
+
+### T3 areas Scient replaced
+
+Some T3 files are deleted because a Scient implementation replaces them, such as T3's web PDF
+viewer, replaced by Scient's PDF reader (`apps/web/src/scient/pdf/`).
+[`scripts/scient-replaced-upstream-paths.json`](../../scripts/scient-replaced-upstream-paths.json)
+lists each deleted file under `remove`. `start` and `extend` keep those files deleted: they remove a
+modify/delete conflict where Scient deleted the file, and a listed file T3 adds back, but only
+while the staged and working copies are exactly T3's regular file: same content and Git mode, and
+not a symlink or other file type in the working copy. A file edited during conflict resolution,
+staged with other content or mode, or replaced by a link, stays for a person, with the reason printed. After an
+upstream merge started another way, `pnpm alignment:replaced` does the same and prints the checklist.
+
+The `review` patterns cover the whole area and never delete anything. An incoming file they match
+that `remove` does not list, such as a new T3 helper a surviving file imports, is listed for a
+person to classify: add it to `remove` if Scient's implementation replaces it, or keep it.
+
+The fixes T3 makes there still matter. `plan` and `alignment:replaced` list the incoming commits
+that touch a replaced area. Check each against Scient's implementation and record it in the
+receipt as either "Scient's reader already does this (test: <file> › <title>)", naming a test that
+asserts it (add one when none does), or "port: <what Scient needs>", with the port done in the
+alignment or a linked follow-up. A performance fix to code Scient does not run is recorded with the
+reason it does not apply.
+
+### Help pages (`docs/user/`)
+
+`docs/user/` is Scient's own public Help, published by the `website` repository. Scient rewrote
+most of T3's pages and deleted some, so T3's wording is never the reference.
+For every incoming T3 change under `docs/user/` (`plan` lists them by commit and page, marking pages
+Scient's Help lacks):
+
+1. Decide whether the behaviour the change documents applies to Scient after this merge.
+2. If it does, update Scient's page in Scient's own wording and terminology ("Scient", Scient's
+   settings names), or add the topic to the page Scient uses for it. Never paste T3's wording or
+   document a T3-only feature, and never restore a page Scient deleted to take T3's edit.
+3. Check whether the change reveals a Scient behaviour or Help gap, such as a Scient surface that
+   differs from what T3 now documents or a Scient feature its Help never covered, and fix it or
+   record a follow-up.
+4. Record each decision in the receipt: the commit, the page, and "updated <page>", "not
+   applicable: <reason>" or "follow-up: <link>".
+
+When Git reports a conflict in a Help page, resolve it to Scient's page plus the applicable
+behaviour, not to T3's text; a page Scient deleted stays deleted.
 
 ## 4. Audit protected seams
 
@@ -374,7 +481,11 @@ entries. Never exempt product copy.
 While composing, run focused tests for every touched contract and protected seam. Then audit the
 entire staged diff for conflict markers, duplicated branches, stale product copy, accidental package
 changes, and silently reintroduced upstream authority. Regenerate generated artifacts and lockfiles
-from the composed sources; do not hand-edit generated conflict blocks.
+from the composed sources; do not hand-edit generated conflict blocks. Once the source conflicts are
+resolved, run `vp run i18n:generate` in `apps/web`, `apps/mobile` and `apps/desktop` (with
+dependencies installed: GT reads types), then `vp run i18n:check` from the repository root. Generation drops the keys the
+catalog merge kept that the composed source no longer uses and seeds new keys in English;
+translate those, Hebrew included.
 
 Before deleting superseded code, inventory Scient-added assertions and fixture or parameter
 conditions, including those inside inherited upstream tests. Exclude only untouched upstream-only
@@ -581,6 +692,11 @@ Create a dated receipt under `docs/internals/` that records:
 - integrated behavior and any activation held behind a tested compatibility or policy gate
   (not omitted upstream commits);
 - every meaningful conflict composition and any semantic issue found after Git's merge;
+- the [catalog merge log](#translation-catalogs)'s disputed keys and terminology warnings, and
+  what was kept;
+- the [checklist](#t3-areas-scient-replaced) of incoming commits to replaced T3 areas, one line
+  each;
+- each incoming [Help change](#help-pages-docsuser) and its decision;
 - protected-boundary results and temporary compatibility gates;
 - exact verification performed, including skipped platform or live-provider checks;
 - emerging upstream enforcement/deprecation debt, with a measured scope and follow-up condition

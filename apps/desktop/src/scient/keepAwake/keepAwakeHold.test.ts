@@ -1,4 +1,5 @@
-import { ThreadId, type KeepAwakeWork } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { KeepAwakeWork } from "@t3tools/contracts/scientKeepAwake";
 import { describe, expect, it } from "@effect/vitest";
 
 import { keepsAwake, NO_HOLD, observeWork } from "./keepAwakeHold.ts";
@@ -14,12 +15,6 @@ describe("a thread's choice", () => {
   it("covers that thread and no other", () => {
     expect(keepsAwake(observeWork(chosen, WORKING, 0), 0)).toBe(true);
     expect(keepsAwake(observeWork(chosen, { working: [other], waiting: [] }, 0), 0)).toBe(false);
-  });
-
-  it("stays on while the thread waits, without keeping the computer awake", () => {
-    const hold = observeWork(chosen, WAITING, 1_000_000);
-    expect(hold.chosen.has(thread)).toBe(true);
-    expect(keepsAwake(hold, 1_000_000)).toBe(false);
   });
 
   it("holds briefly after work ends, then lets go", () => {

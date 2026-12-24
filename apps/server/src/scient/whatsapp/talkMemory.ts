@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- opaque keys keep chat and account IDs out of paths.
+// oxlint-disable effecttsgo/node-builtin-import -- opaque keys keep chat and account IDs out of paths.
 import * as NodeCrypto from "node:crypto";
-import { RunId, ThreadId, type ModelSelection } from "@t3tools/contracts";
+import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

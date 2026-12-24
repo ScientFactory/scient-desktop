@@ -3,13 +3,14 @@
  * refresh/sign-in/disconnect under one lifecycle lock so in-flight work cannot send, persist, or
  * retain grants afterward; revoke grants obtained across the fence.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Hash-only credential fingerprints never expose secrets.
+// oxlint-disable effecttsgo/node-builtin-import -- Hash-only credential fingerprints never expose secrets.
 import * as NodeCrypto from "node:crypto";
+import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
 import {
-  type AccountSummary,
   type ConnectorAddInput,
   type ConnectorAddResult,
   type ConnectorAuthSummary,
@@ -19,16 +20,16 @@ import {
   type ExtensionDeliverySkipReason,
   type ExtensionsChangedEvent,
   ExtensionsError,
-  type GrantScope,
   isReservedConnectorServerName,
   matchesExtensionAddressTemplate,
-  type ProjectId,
-  type ProviderInstanceId,
-  type VaultSecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { GrantScope, VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
@@ -47,7 +48,7 @@ import * as Stream from "effect/Stream";
 import { AccountsService, typedDigest } from "../../accounts/AccountsService.ts";
 import { connectorKeyAuth, keepTypedConnectorKeys } from "./connectorKeyMigration.ts";
 import { accountTokenRef, boundAccountId } from "../../accounts/AccountBoundRef.ts";
-import { accountName, type AccountId } from "@t3tools/contracts";
+import { accountName, type AccountId } from "@t3tools/contracts/scient/accounts";
 import {
   type ConnectorSessionsShape,
   makeConnectorSessions,
@@ -99,6 +100,7 @@ import {
   type ConnectorAddressClass,
   type ConnectorEgressPolicy,
   isConnectorEgressRejected,
+  isConnectorUnreachable,
   CONNECTOR_CONTROL_TIMEOUT_MS,
   CONNECTOR_CONTROL_MAX_RESPONSE_BYTES,
   controlFetch,
@@ -114,6 +116,7 @@ import {
   STRICT_EGRESS_POLICY,
 } from "./ConnectorOutbound.ts";
 import {
+  type ExchangeDeadline,
   type ExchangeTimers,
   startExchangeDeadline,
   systemExchangeTimers,
@@ -170,6 +173,8 @@ import {
   createConnectorCredentialCauses,
   connectorFacts,
   connectorInventoryEvents,
+  createConnectorOutages,
+  INVENTORY_INTERVAL_MS,
   holdsCredential,
   type ExtensionEvent,
 } from "../../../telemetry/ExtensionAnalytics.ts";
@@ -180,7 +185,11 @@ import {
 } from "../../../telemetry/CredentialAnalytics.ts";
 import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { callTools, makeLocalConnectorAuthoring } from "./LocalConnectorAuthoring.ts";
-import { type LocalSignInHandler, makeLocalConnectorHost } from "./LocalConnectorProcesses.ts";
+import {
+  answeredByHost,
+  type LocalSignInHandler,
+  makeLocalConnectorHost,
+} from "./LocalConnectorProcesses.ts";
 import { makeLocalConnectors } from "./LocalConnectors.ts";
 import { makeRunTool, type RunTool } from "./PackageSource.ts";
 
@@ -280,12 +289,17 @@ type SendOutcome =
       readonly forbidden?: ForbiddenClassification;
     }
   | { readonly type: "lost"; readonly message: string }
-  /** `movedTo`: a same-origin move, never followed. */
+  /**
+   * `movedTo`: a same-origin move, never followed. `unreachable`: the request could not reach the
+   * service, the only failure that says the service may be down; a credential that could not be
+   * read, lent or refreshed says nothing about it.
+   */
   | {
       readonly type: "failed";
       readonly message: string;
       readonly movedTo?: string;
       readonly vaultUnavailable?: boolean;
+      readonly unreachable?: boolean;
     }
   | CredentialRejected;
 
@@ -504,7 +518,15 @@ const egressFailed = (
   cause: unknown,
   secrets: ReadonlyArray<string | undefined>,
 ): Extract<SendOutcome, { type: "failed" }> => {
-  if (!isConnectorMoved(cause)) return { type: "failed", message: describeEgressFailure(cause) };
+  if (!isConnectorMoved(cause)) {
+    // Only a network, TLS or timeout failure says the service may be down; Scient's own address
+    // policy, a request it could not build, or an unknown error does not.
+    return {
+      type: "failed",
+      message: describeEgressFailure(cause),
+      ...(isConnectorUnreachable(cause) ? { unreachable: true } : {}),
+    };
+  }
   const movedTo = offeredMove(cause.url, secrets);
   return movedTo === undefined
     ? { type: "failed", message: REDIRECT_REFUSED_MESSAGE }
@@ -525,6 +547,9 @@ const canRecheckSignIn = (record: ConnectorRecord) =>
 
 const lostGrantMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `${record.displayName} is no longer connected in Scient. Ask the user to reconnect it in Scient Settings → Extensions, then retry.`;
+
+const ACCESS_CHANGED = "Access to this connector changed in Scient.";
+const CALL_ACCESS_CHANGED = `${ACCESS_CHANGED} Scient stopped waiting. The call's outcome is unknown. Check the service before retrying.`;
 
 const movedSignInMessage = (record: Pick<ConnectorRecord, "displayName">) =>
   `Sign in again to use ${record.displayName} at its new address.`;
@@ -822,6 +847,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     yield* Effect.serviceOption(CredentialAnalytics),
   );
   const credentialCauses = createConnectorCredentialCauses();
+  /** When each connector stops answering agents' calls, and when it answers again. */
+  const outages = createConnectorOutages();
   /** Names why a connector loses its sign-in or key, around the status write that says so. */
   const brokenBy = (
     connectorId: string,
@@ -880,7 +907,50 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       { discard: true },
     );
   };
-  const savedStore = yield* makeConnectorStateStore(options.stateDir);
+  // Only stored hosted exchanges depend on these grants. A project can choose a different
+  // connection at the same address, so a change to another record can matter too.
+  const activeGrants = new Set<(state: ConnectorStateData, view: ConnectorChoiceView) => void>();
+  const savedStore = yield* makeConnectorStateStore(options.stateDir, (state) => {
+    if (activeGrants.size === 0) return;
+    const view = choiceViewOf(state);
+    for (const check of activeGrants) check(state, view);
+  });
+  const watchGrant = (
+    record: ConnectorRecord,
+    projectId: ProjectId | undefined,
+    agent: ProviderInstanceId | undefined,
+  ) =>
+    Effect.acquireRelease(
+      Effect.suspend(() => {
+        const access = new AbortController();
+        const check = (next: ConnectorStateData, view: ConnectorChoiceView) => {
+          const current = next.connectors.find((entry) => entry.connectorId === record.connectorId);
+          if (
+            current === undefined ||
+            !current.enabled ||
+            !isAvailableIn(current, projectId, view) ||
+            !isForAgent(current, agent) ||
+            // A sign-in or key swap replaces the auth record and advances its revision.
+            // Rediscovery alone bumps the revision but keeps the same auth object.
+            (current.status === "connected" &&
+              current.auth !== record.auth &&
+              current.authRevision !== record.authRevision)
+          )
+            access.abort();
+        };
+        // Watch first, then read: a save landing in between is seen by one or the other. The route
+        // checked the grant earlier, and admission may have yielded since.
+        activeGrants.add(check);
+        return Effect.map(savedStore.read, (state) => {
+          check(state, choiceViewOf(state));
+          return { signal: access.signal, check };
+        });
+      }),
+      ({ check }) =>
+        Effect.sync(() => {
+          activeGrants.delete(check);
+        }),
+    ).pipe(Effect.map(({ signal }) => signal));
   // Every saved change, from any path (Extensions, agents, plugins, sign-in), says what it did.
   const store: typeof savedStore = {
     read: savedStore.read,
@@ -907,6 +977,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         ),
   };
   yield* recordExtensionEvents(connectorInventoryEvents((yield* store.read).connectors));
+  // A server that runs for days reports its connectors again once a day.
+  yield* store.read.pipe(
+    Effect.flatMap(({ connectors }) => recordExtensionEvents(connectorInventoryEvents(connectors))),
+    Effect.ignore,
+    Effect.delay(Duration.millis(INVENTORY_INTERVAL_MS)),
+    Effect.forever,
+    Effect.forkScoped,
+  );
   if (credentialAnalytics !== undefined)
     yield* credentialAnalytics.inventorySource(
       ["connector"],
@@ -1331,23 +1409,27 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly signal: AbortSignal;
     },
     location: ConnectorForwardRequest["location"],
+    providerInstanceId?: ProviderInstanceId,
   ) {
-    // A key turned off, removed or changed in Accounts stops the copies holding it; the agent's
-    // next request starts a fresh one, which asks Accounts again.
     if (
       request.sessionId !== undefined &&
-      !(yield* localConnectors.stillAuthorized(record, location))
+      record.local?.signIn !== undefined &&
+      !(yield* localConnectors.signInAllowed(record, location?.projectId))
     ) {
-      yield* localHost.stop(
+      yield* localHost.close(
         record.connectorId,
-        `${record.displayName} restarted because its key or sign-in changed in Accounts.`,
+        "The connector's sign-in is no longer available.",
+        ({ projectId }) => projectId === location?.projectId,
       );
-      // A sign-in that was turned off or removed leaves no session behind.
-      if (record.local?.signIn !== undefined && Option.isSome(signInSessions))
-        yield* signInSessions.value.remove(record.connectorId);
+      if (Option.isSome(signInSessions)) yield* signInSessions.value.remove(record.connectorId);
     }
     const response = yield* localHost.exchange(
-      { connectorId: record.connectorId, displayName: record.displayName },
+      {
+        connectorId: record.connectorId,
+        displayName: record.displayName,
+        projectId: location?.projectId,
+        providerInstanceId,
+      },
       request,
       localConnectors.start(record, record.serverName, location),
       record.local?.signIn === undefined ? undefined : signInHandler(record, location),
@@ -1407,6 +1489,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 ? undefined
                 : {
                     ...current,
+                    // The same 401 as during Add, but the service used to allow anonymous use.
+                    ...(status === "needs-auth" && current.auth.type === "none" && !current.local
+                      ? { auth: { type: "oauth" as const, usesOwnClient: false } }
+                      : {}),
                     status,
                     lastError,
                     ...(status !== current.status && status !== "connected"
@@ -1434,6 +1520,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
         })
       : Effect.void;
+
+  // Earlier versions put an open service's 401 in a key repair state with no key to replace.
+  const stuckWithoutKey = (record: ConnectorRecord) =>
+    record.local === undefined &&
+    record.auth.type === "none" &&
+    record.status === "needs-credential";
+  const requireFirstSignIn = (record: ConnectorRecord) =>
+    markStatus(record, "needs-auth", "Sign in to use this service.");
+  for (const record of (yield* store.read).connectors) {
+    if (stuckWithoutKey(record)) yield* requireFirstSignIn(record);
+  }
 
   /**
    * An OAuth grant was refused outside the lifecycle lock. Under the lock (so
@@ -1650,6 +1747,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     detectedBy: CredentialDetector = "connector_call",
   ) =>
     lifecycle(snapshot.connectorId).withPermits(1)(
+      // The issuer can spend the old refresh token even if the caller goes away.
+      // Waiting for the lock stays interruptible. Removal still aborts the lifetime signal.
       Effect.gen(function* () {
         const record = yield* findRecord(snapshot.connectorId);
         if (record === undefined || record.auth.type !== "oauth" || !isLive(record.connectorId)) {
@@ -1731,7 +1830,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           connectorId: record.connectorId,
         });
         return { type: "transient", session } satisfies RefreshOutcome;
-      }),
+      }).pipe(Effect.uninterruptible),
     );
 
   /**
@@ -2185,6 +2284,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     yield* cancelBody(first.value);
     if (record.auth.type === "source-control" && credential.borrowed !== undefined) {
       return yield* replayBorrowed(record, record.auth, credential, send, refusedCredential, scope);
+    }
+    if (record.auth.type === "none") {
+      yield* requireFirstSignIn(record);
+      return {
+        type: "rejected",
+        message: `${record.displayName} now requires sign-in. Ask the user to sign in from Scient Settings → Extensions, then retry.`,
+      } satisfies SendOutcome;
     }
     if (record.auth.type !== "oauth") {
       if (currentFingerprint !== undefined) {
@@ -2858,7 +2964,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     lifetimes.get(connectorId)?.abort();
     flows.cancelConnector(connectorId);
     sessions.dropConnector(connectorId);
-    yield* localHost.stop(connectorId, `${record.displayName} was removed in Scient.`);
+    yield* localHost.close(connectorId, `${record.displayName} was removed in Scient.`);
     const committed = yield* lifecycle(connectorId)
       .withPermits(1)(
         Effect.gen(function* () {
@@ -3064,7 +3170,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           yield* expireNow(connectorId);
           return yield* expiredRemoval(current.record);
         }
-        const record = current.record;
+        const record: ConnectorRecord = stuckWithoutKey(current.record)
+          ? {
+              ...current.record,
+              auth: { type: "oauth", usesOwnClient: false },
+              status: "needs-auth",
+            }
+          : current.record;
         if (!(yield* isPluginEligible(record)))
           return yield* extensionsError(
             "unsupported",
@@ -3571,6 +3683,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     });
     const run = Effect.runPromiseWith(yield* Effect.context<never>());
     const applied: Array<string | undefined> = [];
+    let callAccess: AbortSignal | undefined;
     const authorizedFetch = async (url: string | URL, init?: RequestInit): Promise<Response> => {
       const headers: Record<string, string> = {};
       new Headers(init?.headers).forEach((value, name) => {
@@ -3594,6 +3707,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         applied.push(...outcome.secrets);
         return outcome.response;
       }
+      if (callAccess?.aborted)
+        throw new ConnectorUnavailableError({ kind: "failed", message: CALL_ACCESS_CHANGED });
       const outcome: SendOutcome = await run(
         sendAuthorized(
           record,
@@ -3601,7 +3716,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             method: init?.method ?? "GET",
             headers,
             body: init?.body as string | undefined,
-            signal: init?.signal ?? undefined,
+            signal:
+              callAccess && init?.signal
+                ? AbortSignal.any([callAccess, init.signal])
+                : (callAccess ?? init?.signal ?? undefined),
           },
           (_url, requestInit) => fetch(url, requestInit),
           undefined,
@@ -3625,7 +3743,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         void outcome.response?.body?.cancel().catch(() => undefined);
         // A refused sign-in reads as needing sign-in; a refused key names what refused it.
         throw new ConnectorUnavailableError({
-          kind: record.auth.type === "oauth" ? "lost" : "failed",
+          kind: record.auth.type === "oauth" || record.auth.type === "none" ? "lost" : "failed",
           message: outcome.message,
         });
       }
@@ -3638,7 +3756,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       record.local === undefined
         ? credentialSet(applied)
         : localConnectors.credentialsFor(record.connectorId);
-    const listed = yield* Effect.tryPromise({
+    const listing = Effect.tryPromise({
       try: async (signal) => {
         // Cut off (a code read's time limit), the request in flight stops too.
         const transport = new StreamableHTTPClientTransport(new URL(record.url), {
@@ -3679,6 +3797,18 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       },
       catch: (cause) => new ConnectorUpstreamError({ cause }),
     }).pipe(Effect.exit);
+    // Explicit agent tool calls share the proxy's grant. A plain check can still test an
+    // off connector, and the person's separate consent governs mailbox code reads.
+    const listed = yield* record.local === undefined && !forCodes && (input.calls?.length ?? 0) > 0
+      ? watchGrant(record, input.location?.projectId, input.location?.providerInstanceId).pipe(
+          Effect.flatMap((access) => {
+            callAccess = access;
+            return listing;
+          }),
+          Effect.scoped,
+        )
+      : listing;
+    if (callAccess?.aborted) return result("error", CALL_ACCESS_CHANGED);
     if (Exit.isFailure(listed)) {
       const error = Option.getOrUndefined(Exit.findErrorOption(listed))?.cause;
       if (isConnectorUnavailableError(error)) {
@@ -3858,9 +3988,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   );
 
   /**
-   * The agent's session is gone. A program Scient runs takes its session down when it stops, so
-   * the agent's discovery meets the empty server, as on a new session (some agents end the whole
-   * turn on a 404 here); anything else hears the session is gone and starts a new one.
+   * A missing or closed session still answers local discovery as an empty server.
+   * Some agents end the whole turn on a 404 here.
    */
   const sessionGone = Effect.fn("ConnectorRuntime.sessionGone")(function* (
     record: ConnectorRecord,
@@ -3913,7 +4042,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 properties: {
                   owner: "scient",
                   ...connectorFacts(record),
-                  tool: rpc.toolName.slice(0, 128),
+                  // Cut only for memory; the contract's sanitizer cleans and shortens it.
+                  tool: rpc.toolName.slice(0, ANALYTICS_TEXT_INPUT_LIMIT),
                   outcome,
                   status: record.status,
                   ...(request.scope.thread === undefined
@@ -3923,6 +4053,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 },
               },
             ])
+          : Effect.void;
+      /**
+       * Opens or closes the connector's outage: a transport failure or a broken answer opens one;
+       * only an MCP answer to the call, seen in its body, closes it. A lost sign-in, an unreadable
+       * vault and a call still waiting say nothing about whether the service works.
+       */
+      const recordOutage = (
+        outcome: "ok" | "error",
+        detail: { readonly failureClass?: string; readonly httpStatus?: number } = {},
+      ) =>
+        record !== undefined && rpc.method === "tools/call" && rpc.toolName !== undefined
+          ? Clock.currentTimeMillis.pipe(
+              Effect.flatMap((at) =>
+                recordExtensionEvents(outages.toolCall(record, outcome, detail, at)),
+              ),
+            )
           : Effect.void;
       const usable =
         record !== undefined &&
@@ -3965,7 +4111,24 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
 
       const permits = semaphoreFor(inFlight, record.connectorId, MAX_IN_FLIGHT_PER_CONNECTOR);
-      if (!(yield* Semaphore.takeIfAvailable(permits, 1))) {
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
+      const exchange = new AbortController();
+      let deadline: ExchangeDeadline | undefined;
+      let released = false;
+      const release = Effect.suspend(() => {
+        if (released) return Effect.void;
+        released = true;
+        deadline?.dispose();
+        exchange.abort();
+        return Semaphore.release(permits, 1).pipe(Effect.asVoid);
+      }).pipe(Effect.uninterruptible);
+      // The HTTP scope also closes if the request ends during the audit or the body is never
+      // pulled. Register cleanup atomically with admission, before any interruptible work.
+      const take = Semaphore.takeIfAvailable(permits, 1);
+      const admitted = yield* record.local === undefined
+        ? Effect.acquireRelease(take, (taken) => (taken ? release : Effect.void))
+        : take;
+      if (!admitted) {
         yield* recordToolCall("error", { failureClass: "busy" });
         return refusal(
           request,
@@ -3974,10 +4137,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           "connector_busy",
         );
       }
-      // @effect-diagnostics-next-line abortControllerInEffect:off - The returned body owns this exchange beyond the request fiber; release aborts it on body completion or cancellation.
-      const exchange = new AbortController();
       // Hosted exchanges run on their own clocks; a local program keeps its own lifetime.
-      const deadline =
+      deadline =
         record.local === undefined
           ? startExchangeDeadline({
               kind:
@@ -3990,15 +4151,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               abort: (reason) => exchange.abort(reason),
             })
           : undefined;
-      let released = false;
-      const release = Effect.suspend(() => {
-        if (released) return Effect.void;
-        released = true;
-        deadline?.dispose();
-        exchange.abort();
-        return Semaphore.release(permits, 1).pipe(Effect.asVoid);
-      });
 
+      const access =
+        deadline && !pluginHttp.has(record.connectorId)
+          ? yield* watchGrant(
+              record,
+              request.location?.projectId,
+              request.scope.thread?.providerInstanceId,
+            )
+          : undefined;
+      const accessMessage = rpc.method === "tools/call" ? CALL_ACCESS_CHANGED : ACCESS_CHANGED;
+      if (access?.aborted) {
+        yield* release;
+        return connectorUnavailableResponse(request, ACCESS_CHANGED);
+      }
       const outcome: SendOutcome =
         record.local === undefined
           ? yield* sendAuthorized(
@@ -4010,11 +4176,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                     ? forwarded
                     : { ...forwarded, "mcp-session-id": upstreamSessionId },
                 body: request.body,
-                signal: exchange.signal,
+                signal: access ? AbortSignal.any([exchange.signal, access]) : exchange.signal,
               },
               proxyFetch(policyOf(record)),
               request.scope,
-            ).pipe(Effect.onInterrupt(() => release))
+            )
           : yield* exchangeLocal(
               record,
               {
@@ -4024,7 +4190,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 signal: exchange.signal,
               },
               request.location,
+              request.scope.thread?.providerInstanceId,
             ).pipe(Effect.onInterrupt(() => release));
+      if (access?.aborted) {
+        yield* release;
+        yield* recordToolUse("allowed", "error");
+        yield* recordToolCall("error", { failureClass: "access_changed" });
+        return connectorUnavailableResponse(request, accessMessage);
+      }
       if (outcome.type !== "response") {
         yield* release;
         if (
@@ -4044,6 +4217,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         }
         yield* recordToolUse(outcome.type === "lost" ? "denied" : "allowed", "error");
         yield* recordToolCall("error", { failureClass: outcome.type });
+        if (outcome.type === "failed" && outcome.unreachable === true)
+          yield* recordOutage("error", { failureClass: "failed" });
         // A refused key, Source Control token or sign-in is the user's to fix, so the agent's
         // session hears it fail; a connector that is gone or a failed transport meets the empty
         // server.
@@ -4053,18 +4228,33 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
       const response = outcome.response;
       yield* recordToolUse("allowed", response.ok ? "ok" : "error");
+      if (access?.aborted) {
+        yield* release;
+        yield* recordToolCall("error", { failureClass: "access_changed" });
+        return connectorUnavailableResponse(request, accessMessage);
+      }
       // A 200 that is not an MCP answer reaches the agent as an error (below), so it is one here.
       const answerType = response.headers.get("content-type")?.toLowerCase() ?? "";
       const mcpAnswer =
         answerType.includes("text/event-stream") || answerType.includes("application/json");
-      yield* recordToolCall(
-        response.ok && mcpAnswer ? "ok" : "error",
-        response.ok
-          ? mcpAnswer
-            ? {}
-            : { failureClass: "not_mcp" }
-          : { failureClass: "http", httpStatus: response.status },
-      );
+      // A 202 or 204 to a call carries no answer: the call went unanswered, the service is up.
+      const bodiless = response.status === 202 || response.status === 204;
+      // A call that got MCP headers succeeded only once its answer arrives (below).
+      const awaitsAnswer = response.ok && mcpAnswer && !bodiless;
+      if (!awaitsAnswer)
+        yield* recordToolCall(
+          "error",
+          response.ok
+            ? { failureClass: bodiless ? "unanswered" : "not_mcp" }
+            : { failureClass: "http", httpStatus: response.status },
+        );
+      if (!response.ok || (!mcpAnswer && !bodiless))
+        yield* recordOutage(
+          "error",
+          response.ok
+            ? { failureClass: "not_mcp" }
+            : { failureClass: "http", httpStatus: response.status },
+        );
       const settle = (result: ConnectorForwardResponse) =>
         cancelBody(response).pipe(Effect.andThen(release), Effect.as(result));
 
@@ -4132,6 +4322,29 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ? "null"
           : requestIdToken(new TextDecoder().decode(request.body));
       let answered = false;
+      /**
+       * The call's answer, settled once: when the first answer to it arrives, so a stream that
+       * stays open after answering is timed by its answer, or as unanswered when the body ends.
+       */
+      const callAnswered = Deferred.makeUnsafe<void, "unanswered">();
+      const callEnded = Effect.sync(() => {
+        Deferred.doneUnsafe(callAnswered, Exit.fail("unanswered" as const));
+      });
+      if (deadline && rpc.method === "tools/call") yield* Effect.addFinalizer(() => callEnded);
+      if (record !== undefined && rpc.method === "tools/call")
+        yield* Deferred.await(callAnswered).pipe(
+          Effect.matchEffect({
+            // An answer to the call, even a tool's own error, means the service works.
+            onSuccess: () =>
+              (awaitsAnswer ? recordToolCall("ok") : Effect.void).pipe(
+                Effect.andThen(recordOutage("ok")),
+              ),
+            onFailure: () =>
+              awaitsAnswer ? recordToolCall("error", { failureClass: "unanswered" }) : Effect.void,
+          }),
+          Effect.forkDetach,
+        );
+      const cutMessage = () => (access?.aborted ? accessMessage : deadline?.expired()?.message);
       // Ids the agent itself sent may be echoed back unchanged even if tainted.
       const redaction: RedactionContext = {
         get credentials() {
@@ -4141,27 +4354,32 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           request.body === undefined
             ? new Set()
             : agentRequestIds(new TextDecoder().decode(request.body)),
-        // A cut JSON answer is never complete, so it ends with the timeout as its error.
+        // An incomplete JSON answer carries the reason the exchange ended.
         get refusal() {
-          const timedOut = deadline?.expired();
-          return timedOut === undefined
-            ? withheld
-            : errorMessageFor(request.body, timedOut.message);
+          const message = cutMessage();
+          return message === undefined ? withheld : errorMessageFor(request.body, message);
         },
         finish: discoveryFinisher(discoveryRequestOf(request.body), {
           displayName: record.displayName,
           host: record.local === undefined ? connectorHostOf(record.url) : undefined,
         }),
         onMessage: (document) => {
-          if (!answered && agentIdToken !== "null") answered = answers(document, agentIdToken);
+          if (answered || agentIdToken === "null") return;
+          answered = answers(document, agentIdToken);
+          // What Scient writes for a local program that stopped first is not the program's answer.
+          if (answered)
+            Deferred.doneUnsafe(
+              callAnswered,
+              answeredByHost(response, agentIdToken) ? Exit.fail("unanswered" as const) : Exit.void,
+            );
         },
       };
       /** After a cut SSE answer, the agent hears why, if its request is still unanswered. */
-      const timeoutTail = new TransformStream<Uint8Array, Uint8Array>({
+      const cutTail = new TransformStream<Uint8Array, Uint8Array>({
         flush(controller) {
-          const timedOut = deadline?.expired();
-          if (timedOut === undefined || agentIdToken === "null" || answered) return;
-          const document = errorMessageFor(request.body, timedOut.message);
+          const message = cutMessage();
+          if (message === undefined || agentIdToken === "null" || answered) return;
+          const document = errorMessageFor(request.body, message);
           controller.enqueue(
             new TextEncoder().encode(
               `event: message\ndata: ${redaction.finish?.(document) ?? document}\n\n`,
@@ -4174,12 +4392,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         headers,
         body:
           body === null
-            ? Stream.empty.pipe(Stream.ensuring(release))
+            ? Stream.empty.pipe(Stream.ensuring(release.pipe(Effect.andThen(callEnded))))
             : Stream.fromReadableStream({
                 evaluate: () => {
-                  const watched = deadline?.watch(body) ?? body;
+                  const watched = deadline?.watch(body, access) ?? body;
                   return streamed
-                    ? redactEventStream(watched, redaction).pipeThrough(timeoutTail)
+                    ? redactEventStream(watched, redaction).pipeThrough(cutTail)
                     : redactJsonStream(watched, redaction);
                 },
                 onError: (error) => error,
@@ -4199,7 +4417,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                           connectorId: record.connectorId,
                           answered,
                         }),
-                  ).pipe(Effect.andThen(release)),
+                  ).pipe(Effect.andThen(release), Effect.andThen(callEnded)),
                 ),
               ),
       } satisfies ConnectorForwardResponse;
@@ -4234,10 +4452,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       request.staleTokenHash !== undefined &&
       tokenHash(credential.accessToken) === request.staleTokenHash
     ) {
-      // Finished and saved even if the dev app stops waiting: a rotated refresh token is spent.
-      const refreshed = yield* Effect.uninterruptible(
-        refreshSession(record, credential.accessToken),
-      );
+      const refreshed = yield* refreshSession(record, credential.accessToken);
       credential =
         refreshed.type === "ok"
           ? { ...credential, accessToken: refreshed.session.accessToken }
@@ -4616,12 +4831,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }),
         );
       }
-      // Turned off, set up again or restarted: running copies stop; the next request starts anew.
-      if (restarts || input.enabled === false) {
-        yield* localHost.stop(
-          input.connectorId,
-          input.enabled === false ? "This connector was turned off in Scient." : "Restarting.",
-        );
+      if (input.enabled === false) {
+        yield* localHost.close(input.connectorId, "This connector was turned off in Scient.");
+      } else {
+        if (availability?.type === "projects" || input.agents != null) {
+          const projects =
+            availability?.type === "projects"
+              ? new Set<string>(availability.projectIds)
+              : undefined;
+          const agents = input.agents == null ? undefined : new Set<string>(input.agents);
+          yield* localHost.close(
+            input.connectorId,
+            "This connector is no longer available to this agent or project.",
+            ({ projectId, providerInstanceId }) =>
+              (projectId !== undefined && projects !== undefined && !projects.has(projectId)) ||
+              (providerInstanceId !== undefined &&
+                agents !== undefined &&
+                !agents.has(providerInstanceId)),
+          );
+        }
+        if (restarts) yield* localHost.stop(input.connectorId, "Restarting.");
       }
     }),
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {

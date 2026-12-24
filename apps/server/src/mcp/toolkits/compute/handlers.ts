@@ -1,26 +1,27 @@
-// @effect-diagnostics nodeBuiltinImport:off -- execution ids are random UUIDs.
+// oxlint-disable effecttsgo/node-builtin-import -- execution ids are random UUIDs.
 import * as NodeCrypto from "node:crypto";
 
 import {
   AnalysisRunId,
   AnalysisSourceRevision,
+  type AnalysisOperationError,
+  type AnalysisRunSnapshot,
+} from "@t3tools/contracts/scientAnalysis";
+import {
   ComputeExecutionId,
   ComputeLanguageId,
   ComputeSessionId,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   TERMINAL_COMPUTE_SESSION_STATUSES,
-  ComputeResultParameterValues,
   ComputeToolkitId,
-  computeRunRoutesForPath,
-  isSqliteScript,
-  type AnalysisOperationError,
-  type AnalysisRunSnapshot,
   type ComputeExecutionRecord,
   type ComputeManagedRuntimeStatus,
   type ComputeSessionRecord,
   type ComputeRunHistoryInput,
   type ComputeSubmitProjectExecutionInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { ComputeResultParameterValues } from "@t3tools/contracts/scientComputeResults";
+import { computeRunRoutesForPath, isSqliteScript } from "@t3tools/contracts/scient/computeRunTable";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

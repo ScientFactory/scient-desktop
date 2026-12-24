@@ -1,6 +1,8 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { ComputeOutputProjection } from "@t3tools/client-runtime/state/compute";
-import type { ComputeSessionRecord, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T } from "gt-react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

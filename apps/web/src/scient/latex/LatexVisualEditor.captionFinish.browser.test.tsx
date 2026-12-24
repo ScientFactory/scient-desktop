@@ -1,6 +1,6 @@
 import "../../index.css";
 import "./scient-latex.css";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { mountVisual } from "./latexVisualBrowser.testkit";
 import { stubLatexReadingFonts } from "./latexVisualTestOwner";
 import { batch, composing, typing } from "./latexCdpInput.testkit";
@@ -21,9 +21,11 @@ const open = async (name: string, source: string, label: string, caret: number) 
 };
 
 // Build and Save finish input in the task that prepares the document.
-describe.each([
+it.each([
   [
     "Figure caption",
+    "typed",
+    typing("ねこ"),
     "Radial velocities.",
     document_(
       "\\begin{figure}\n\\includegraphics{slice.pdf}\n\\caption{Radial velocities.}\n\\end{figure}",
@@ -31,18 +33,17 @@ describe.each([
   ],
   [
     "Table caption",
+    "composed",
+    composing("ねこ"),
     "Signal",
     document_(
       "\\begin{table}\n\\caption{Signal}\n\\begin{tabular}{l}\nAlpha \\\\\n\\end{tabular}\n\\end{table}",
     ),
   ],
-] as const)("%s finished in the same task", (label, caption, source) => {
-  const finished = source.replace(caption, `${caption}ねこ`);
-
-  it.each([
-    ["typed", typing("ねこ")],
-    ["composed", composing("ねこ")],
-  ] as const)("%s text is source at once", async (_input, input) => {
+] as const)(
+  "%s finished in the same task: %s text is source at once",
+  async (label, _input, input, caption, source) => {
+    const finished = source.replace(caption, `${caption}ねこ`);
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     const { visual, field } = await open(`caption-finish-${label}`, source, label, caption.length);
     await using _visual = visual;
@@ -61,8 +62,8 @@ describe.each([
     await expect.poll(() => field.hasAttribute("data-local-draft")).toBe(false);
     expect(field.value).toBe(`${caption}ねこ`);
     expect(visual.finishEditing!()).toBe(true);
-  });
-});
+  },
+);
 
 it("text the editor did not take stays unfinished", async () => {
   using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };

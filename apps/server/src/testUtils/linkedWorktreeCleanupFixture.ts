@@ -2,7 +2,7 @@ import { assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 
 /** A registered clean checkout for lifecycle tests that control Git but exercise real file removal. */

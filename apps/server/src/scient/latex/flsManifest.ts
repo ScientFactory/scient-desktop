@@ -59,7 +59,7 @@ function splitRoot(pathText: string): readonly [string, string] {
  * `path.resolve` would answer against this process's own cwd, which is not the
  * directory the engine ran in.
  */
-export function normalizePosixPath(pathText: string): string {
+function normalizePosixPath(pathText: string): string {
   const posix = pathText.replaceAll("\\", "/");
   const [root, body] = splitRoot(posix);
   const segments: string[] = [];

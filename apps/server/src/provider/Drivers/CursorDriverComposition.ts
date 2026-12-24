@@ -5,7 +5,7 @@
  * supplies the managed CLI runtime, maintenance policy, assisted connection
  * summary, and native turn-receipt semantics that remain Scient-owned.
  */
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   makeCursorDriver,
   type CursorDriverFactory,

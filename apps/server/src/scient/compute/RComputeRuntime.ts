@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- conventional R locations are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- conventional R locations are host paths.
 import * as NodePath from "node:path";
 
 import { ComputeLanguageId } from "@scientfactory/compute";

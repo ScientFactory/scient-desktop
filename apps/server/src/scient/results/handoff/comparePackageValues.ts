@@ -1,4 +1,4 @@
-import type { ResultHandoffValueDifference } from "@t3tools/contracts";
+import type { ResultHandoffValueDifference } from "@t3tools/contracts/scientResultHandoff";
 import { resultPointer } from "@t3tools/shared/computeResults";
 
 const MAX_DIFFERENCES = 50;

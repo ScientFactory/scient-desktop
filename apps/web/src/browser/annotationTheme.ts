@@ -1,6 +1,6 @@
 import { getMessages, msg, mSource } from "gt-react";
 import { currentInterfaceDirection } from "~/scient/bidi/interfaceDirection";
-import type { DesktopPreviewAnnotationTheme } from "@t3tools/contracts";
+import type { DesktopPreviewAnnotationTheme } from "@t3tools/contracts/ipc";
 
 const readVariable = (styles: CSSStyleDeclaration, name: string, fallback: string): string =>
   styles.getPropertyValue(name).trim() || fallback;
@@ -8,10 +8,13 @@ const readVariable = (styles: CSSStyleDeclaration, name: string, fallback: strin
 export function readPreviewAnnotationTheme(): DesktopPreviewAnnotationTheme {
   const root = document.documentElement;
   const styles = getComputedStyle(root);
+  const radius = readVariable(styles, "--radius", "0.625rem");
+  // The guest page has its own root font size, so a rem radius must arrive resolved.
+  const radiusRem = /^(-?(?:\d+\.?\d*|\.\d+))rem$/.exec(radius);
   return {
     direction: currentInterfaceDirection(),
     colorScheme: root.classList.contains("dark") ? "dark" : "light",
-    radius: readVariable(styles, "--radius", "0.625rem"),
+    radius: radiusRem ? `${Number(radiusRem[1]) * parseFloat(styles.fontSize)}px` : radius,
     background: readVariable(styles, "--background", "white"),
     foreground: readVariable(styles, "--contrast-foreground", "oklch(0.269 0 0)"),
     popover: readVariable(styles, "--popover", "white"),

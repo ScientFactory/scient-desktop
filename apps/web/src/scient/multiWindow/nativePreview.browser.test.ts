@@ -48,32 +48,6 @@ it("keeps a dialog's own guest live and yields to higher overlays", () => {
   }
 });
 
-it("places the agent cursor relative to a scaled device page inside its slot", async () => {
-  const container = document.createElement("div");
-  document.body.append(container);
-  container.innerHTML =
-    '<div data-browser-surface-slot="device"></div><div data-agent-browser-cursor data-pointer-x="80" data-pointer-y="70" data-pointer-opacity="1"></div>' +
-    '<div data-preview-viewport style="position:fixed;left:20px;top:20px;width:200px;height:200px"><div data-page style="position:absolute;left:30px;top:40px;width:200px;height:200px;transform:scale(.5);transform-origin:top left"></div></div>';
-  const layouts: unknown[] = [];
-  const surface = attachNativePreview(
-    async (request) => {
-      if (request.action === "layout") layouts.push(request.layout);
-      return 1;
-    },
-    container.querySelector<HTMLElement>("[data-page]")!,
-    "device",
-    "test",
-    "about:blank",
-  );
-  try {
-    await surface.ready;
-    expect(layouts[0]).toMatchObject({ scale: 0.5, pointer: { x: 50, y: 30 } });
-  } finally {
-    surface.release();
-    container.remove();
-  }
-});
-
 it("sends the full page size on mount before a hidden tab has ever been shown", async () => {
   const viewport = document.createElement("div");
   viewport.dataset.previewViewport = "hidden";

@@ -4,7 +4,7 @@
  * published, or applied to the folder, whichever side it came from.
  */
 
-import { overleafNameProblem } from "@t3tools/contracts";
+import { overleafNameProblem } from "@t3tools/contracts/scientOverleaf";
 
 import { manuscriptCollisionKey } from "./unicodeCaseFold.ts";
 

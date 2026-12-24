@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
 /** New-file rule: reviews select new files by default, rules skip some without
  * remembering them, and only a deliberate deselection stays local-only; a
  * local-only file can still be sent. Real folders, applier and bare repo. */

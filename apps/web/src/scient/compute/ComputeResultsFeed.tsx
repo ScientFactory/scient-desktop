@@ -2,14 +2,13 @@ import type { ComputeSubscriptionState } from "@t3tools/client-runtime/state/com
 import {
   computeNotebookCellNotRun,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
-  ThreadId,
-  type ComputeCitation,
   type ComputeExecutionRecord,
   type ComputeSessionRecord,
   type ComputeRunHistoryInput,
   type ComputeRunHistoryResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ComputeCitation } from "@t3tools/contracts/fileCitations";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { Bot, ChevronRight, CircleAlert } from "lucide-react";

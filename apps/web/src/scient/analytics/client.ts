@@ -3,7 +3,8 @@ import {
   getEnvironmentScientAnalyticsStatus,
   recordEnvironmentScientAnalyticsEvent,
 } from "@t3tools/client-runtime/state/scient-analytics";
-import type { ScientAnalyticsUiEvent, EnvironmentId } from "@t3tools/contracts";
+import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useEffectEvent, useRef } from "react";
 import * as Option from "effect/Option";
 

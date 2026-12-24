@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /** The composed server router, its fixtures and clients, shared by the server.*.test.ts files. */
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as AccountsTestkit from "./scient/accounts/Accounts.testkit.ts";
@@ -13,28 +13,30 @@ import { migratedDatabase } from "./testUtils/migratedSqliteTemplate.ts";
 import * as NodeHttp from "node:http";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import {
-  type DeviceServiceState,
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  DEFAULT_SERVER_SETTINGS,
   type DpopFailureReason,
   EnvironmentId,
   EventId,
-  type PreviewEvent,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import {
   computeDpopAccessTokenHash,
   computeDpopJwkThumbprint,
@@ -54,16 +56,15 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServer,
-} from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -110,8 +111,6 @@ import { AcpRegistryCatalog } from "@t3tools/provider-acp-registry/server/AcpReg
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderLifecycleCoordinator from "./scient/providerLifecycle/ProviderLifecycleCoordinator.ts";
 import * as McpSessionRegistryTestkit from "./mcp/McpSessionRegistry.testkit.ts";
-import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
-import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as OrchestrationRuntime from "./orchestration-v2/runtimeLayer.ts";
 import * as ProjectService from "./project/ProjectService.ts";
@@ -199,6 +198,7 @@ import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor
 import * as CloudLink from "./cloud/CloudLink.ts";
 import * as ConnectReachability from "./cloud/ConnectReachability.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as CloudManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as CloudCliTokenManager from "./cloud/CliTokenManager.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -210,6 +210,7 @@ import * as NativeTelemetryClient from "./resourceTelemetry/NativeTelemetryClien
 import * as ResourceAttribution from "./resourceTelemetry/ResourceAttribution.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import { makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { ComputeRecipeNetwork } from "./scient/compute/ComputeRecipeSource.ts";
 import { DEFAULT_SIGNAL_EXPORT, layerOtlpSerialization } from "@t3tools/shared/observability";
@@ -219,7 +220,7 @@ import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — Select the Sources backend through its reference.
 // SCIENT-FORK:END
-// @effect-diagnostics nodeBuiltinImport:off - HTTP router integration uses native transport boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- HTTP router integration uses native transport boundaries.
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 export const encodeTestJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
@@ -506,6 +507,7 @@ export const buildAppUnderTest = (options?: {
         copyCheckpointRefIfUnchanged: () =>
           Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         restoreCheckpoint: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
+        saveIndex: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         diffCheckpoints: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         listAuthoredPaths: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
         deleteCheckpointRefs: () => Effect.die("VcsDriver.checkpoints not stubbed in this test"),
@@ -1172,16 +1174,22 @@ export const buildAppUnderTest = (options?: {
             latest: () => Effect.succeedNone,
           }),
         ),
-        Layer.provide(DirectEndpoints.layer),
+        Layer.provide(
+          DirectEndpoints.layer.pipe(
+            Layer.provide(
+              Layer.succeed(PrivateNetworkListener.PrivateNetworkListener, {
+                listen: () => Effect.succeed(new Set<string>()),
+              }),
+            ),
+          ),
+        ),
         Layer.provide(workspaceBindingResolverLayer),
         Layer.provide(GeneratedDocumentStore.layer),
         Layer.provide(resourceTelemetryLayer),
         Layer.provide(UsageService.layerTest),
         Layer.provide(
-          Layer.mock(AnalyticsService.AnalyticsService)({
-            record: () => Effect.succeed(true),
-            recordOwners: () => Effect.void,
-            flush: Effect.void,
+          Layer.succeed(AnalyticsService.AnalyticsService, {
+            ...makeTestAnalytics(() => Effect.succeed(true)),
             ...options?.layers?.analyticsService,
           }),
         ),
@@ -1267,6 +1275,7 @@ export const buildAppUnderTest = (options?: {
                 // side effects, and the link-state lock is a pass-through.
                 recoveryRequests: Stream.empty,
                 tunnelConnected: Stream.empty,
+                tunnelWanted: Stream.empty,
                 requestRecovery: () => Effect.void,
                 restartConnector: () => Effect.succeed(false),
                 withLinkStateLock: (effect) => effect,
@@ -1278,6 +1287,7 @@ export const buildAppUnderTest = (options?: {
             Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({
               requestCatchUp: () => Effect.void,
               // SCIENT-FORK: a link change runs in the relay's acknowledgement turn.
+              forgetLink: Effect.void,
               replacingLink: (change) => change,
               ...options?.layers?.agentAwarenessRelay,
             }),
@@ -1328,15 +1338,8 @@ export const buildAppUnderTest = (options?: {
             ),
           };
         }),
-        // The gateway and agent MCP server owners the routes serve, composed as in server.ts.
-        Layer.provideMerge(
-          Layer.mergeAll(
-            McpGateway.layer.pipe(
-              Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-            ),
-            AgentMcpServers.layer,
-          ),
-        ),
+        // SCIENT-FORK: the agent MCP server owner the routes serve, without T3's gateway as in server.ts.
+        Layer.provideMerge(AgentMcpServers.layer),
         Layer.provideMerge(makeAuthTestLayer()),
         Layer.provideMerge(
           Layer.mergeAll(AssetSigner.layer, EnvironmentKeys.layer, WorkspacePreviewRevisions.layer),

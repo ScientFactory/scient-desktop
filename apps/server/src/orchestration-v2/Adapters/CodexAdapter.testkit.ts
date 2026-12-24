@@ -1,13 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  CodexSettings,
-  type ProviderReplayTranscript,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ThreadId,
-  type ModelSelection,
-} from "@t3tools/contracts";
+import { CodexSettings } from "@t3tools/contracts/settings";
+import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexError from "effect-codex-app-server/errors";
 import * as CodexReplay from "effect-codex-app-server/replay";
@@ -293,9 +290,7 @@ export interface IssuedCodexReplayScope {
   readonly includeEmptySkillCatalogMarker?: boolean;
 }
 
-const decodeReplayCodexInput = Schema.decodeUnknownEffect(
-  Schema.Array(CodexSchema.V2TurnStartParams__UserInput),
-);
+const decodeReplayCodexInput = Schema.decodeUnknownEffect(Schema.Array(CodexSchema.V2UserInput));
 
 /** Project a fixture-declared complete empty skill scope, independently of outbound frames. */
 export function emptyMcpReplayPrompt(driver: ProviderDriverKind, text: string): string {

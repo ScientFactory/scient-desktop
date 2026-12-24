@@ -5,13 +5,14 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   ProjectWriteFileError,
   ProjectFilePublicationAttention,
-  type EnvironmentId,
   type ProjectFileWatchEvent,
   type ProjectReadFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef, useState } from "react";
 import type { DocumentPersistenceAttention } from "@scientfactory/scient-document";
 import { classifyMarkdownPersistenceFailure } from "~/scient/markdownEditor/persistence/markdownPersistenceTransport";
@@ -88,7 +89,13 @@ export interface FileSaveResolution {
   readonly relativePath: string;
   readonly contents: string;
   readonly revision: string;
-  readonly action: "discard" | "retry";
+  /**
+   * `discard` and `retry` are choices against `revision`; `retry` keeps the draft over it, as
+   * **Try again** does after a failure that is not transient. `resend` is **Try again** after a
+   * transient failure: it only sends the retained request again, so it never chooses a revision
+   * or writes over another change.
+   */
+  readonly action: "discard" | "retry" | "resend";
 }
 
 export interface FileReloadNotice {
@@ -129,7 +136,8 @@ export function useWorkspaceFileRefresh(input: {
     input.environmentId,
     input.cwd,
     input.relativePath,
-    input.loadAsText,
+    // The project root has no file to read; an empty path fails the read's input validation.
+    input.loadAsText && input.relativePath !== null,
   );
   const fileChanges = useWorkspaceFileChanges(
     input.environmentId,
@@ -382,14 +390,12 @@ export function useWorkspaceFileRefresh(input: {
   };
 
   const handleSaveResolutionApplied = useStableCallback((action?: "discard" | "retry") => {
-    const applied = saveResolutionRef.current;
+    // Try again chooses no revision, so a resend still held here is not what was applied.
+    const held = saveResolutionRef.current;
+    const applied = held?.action === "resend" ? null : held;
     setSaveResolution(null);
     setSaveError(null);
-    // Only an accepted choice can retire the optimistic text. A matching disk copy
-    // settles without a click and must also let future watcher reads reach the editor.
-    if (action === "discard" && input.relativePath !== null) {
-      clearProjectFileQueryData(input.environmentId, input.cwd, input.relativePath);
-    }
+    // The shared session has already dropped the optimistic text of an accepted discard.
     if (action === "discard" && applied === null) {
       // The shared session verified that disk and draft match, or a sibling view resolved it.
       setReloadNotice(null);
@@ -405,12 +411,10 @@ export function useWorkspaceFileRefresh(input: {
   });
 
   // A transport retry resends the original guarded request, even if the most recent
-  // read failed. A new overwrite or discard still needs the current file.
-  const retryBase =
-    file.authoritativeData ??
-    (saveError !== null && classifyMarkdownPersistenceFailure(saveError.error) === "transient"
-      ? editBase
-      : null);
+  // read failed. Another failure's Try again keeps the draft over the current file.
+  const transientSaveError =
+    saveError !== null && classifyMarkdownPersistenceFailure(saveError.error) === "transient";
+  const retryBase = file.authoritativeData ?? (transientSaveError ? editBase : null);
   const requestRetrySave = () => {
     if (input.relativePath === null || saveError?.relativePath !== input.relativePath) return;
     if (publicationBlocked) return;
@@ -424,7 +428,7 @@ export function useWorkspaceFileRefresh(input: {
       relativePath: input.relativePath,
       contents: authoritative.contents,
       revision: authoritative.revision,
-      action: "retry",
+      action: transientSaveError ? "resend" : "retry",
     });
     setSaveError(null);
   };

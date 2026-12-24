@@ -33,7 +33,7 @@ export interface ScientProviderInstance extends ProviderInstance {
   readonly consumeExpiringReset?: (
     attempt: import("./expiringReset.ts").ResetAttempt,
   ) => Effect.Effect<
-    import("@t3tools/contracts").ProviderConsumeResetCreditOutcome,
+    import("@t3tools/contracts/providerUsageLimits").ProviderConsumeResetCreditOutcome,
     ProviderDriverError
   >;
   readonly connectionActions?: ProviderConnectionActions | undefined;
@@ -59,13 +59,19 @@ export interface ScientProviderInstance extends ProviderInstance {
   readonly narratePodcast?: (
     text: string,
     speaker: "first" | "second",
-    voice?: import("@t3tools/contracts").PhononPodcastVoice,
-  ) => Effect.Effect<Uint8Array, import("@t3tools/contracts").PodcastNarrationError>;
+    voice?: import("@t3tools/contracts/scient/chatGptDictation").PhononPodcastVoice,
+  ) => Effect.Effect<
+    Uint8Array,
+    import("@t3tools/contracts/scient/chatGptDictation").PodcastNarrationError
+  >;
   /** Narrates with the agent's Grok sign-in; MP3. */
   readonly narrateGrok?: (
     text: string,
     speaker: "first" | "second",
-  ) => Effect.Effect<Uint8Array, import("@t3tools/contracts").PodcastNarrationError>;
+  ) => Effect.Effect<
+    Uint8Array,
+    import("@t3tools/contracts/scient/chatGptDictation").PodcastNarrationError
+  >;
   readonly voiceDictation?: ProviderVoiceDictation | undefined;
   readonly liveVoiceHost?: ProviderLiveVoiceHost | undefined;
 }

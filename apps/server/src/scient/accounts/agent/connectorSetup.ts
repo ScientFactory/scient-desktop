@@ -3,7 +3,8 @@
  * the user in chat, and keys through Accounts' private card, linked to the connector. A hosted
  * one has nothing to set up here, so the agent hears what it needs and who gives it.
  */
-import { AccountsError, isConnectorAvailableIn, type LocalKeyInput } from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
+import { isConnectorAvailableIn, type LocalKeyInput } from "@t3tools/contracts/scient/extensions";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

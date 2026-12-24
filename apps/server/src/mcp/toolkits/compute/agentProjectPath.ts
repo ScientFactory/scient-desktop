@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- agents name files by host paths, compared after the host resolves links.
+// oxlint-disable effecttsgo/node-builtin-import -- agents name files by host paths, compared after the host resolves links.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

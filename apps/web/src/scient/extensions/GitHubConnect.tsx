@@ -4,12 +4,12 @@ import {
   type AtomCommandResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type EnvironmentId,
   SourceControlProviderKind,
   type SourceControlSignInPrompt,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";

@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react";
 import { useState } from "react";
-import type { SnapShotSource } from "@t3tools/contracts";
+import type { SnapShotSource } from "@t3tools/contracts/chatAttachment";
 import { SnapShotAttachmentDetails } from "~/components/chat/SnapShotAttachmentDetails";
 
 import { cn } from "~/lib/utils";

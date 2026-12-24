@@ -3,13 +3,15 @@ import {
   NodeId,
   PlanId,
   RuntimeRequestId,
-  UserInputAttachmentAnswerPayload,
   TurnItemId,
   TurnId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
   type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { UserInputAttachmentAnswerPayload } from "@t3tools/contracts/providerPolicy";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

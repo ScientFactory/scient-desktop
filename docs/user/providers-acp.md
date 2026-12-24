@@ -136,6 +136,12 @@ Registry agents can schedule work and use Scient's MCP tools. Child-task present
 the agent exposes: ACP has no portable native subagent-lineage contract, so richer delegation views
 remain agent-specific.
 
+## Token usage
+
+Scient shows token counts for each turn when the agent supplies them. If the agent
+leaves them out, usage is unavailable. Some older agents report the total for the
+whole session each time, which can make a turn look more expensive than it was.
+
 ## Checkpoints
 
 Checkpoint rollback restores your files as usual. ACP agents cannot rewind their own conversation,

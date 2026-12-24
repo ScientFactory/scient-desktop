@@ -1,5 +1,5 @@
 import { EditorView as CodeMirrorView } from "@codemirror/view";
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import type { MessageResolver } from "~/i18n/messages";

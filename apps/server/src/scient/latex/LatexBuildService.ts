@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Build work directories are keyed by a host SHA-256 digest.
+// oxlint-disable effecttsgo/node-builtin-import -- Build work directories are keyed by a host SHA-256 digest.
 /**
  * Coalesce rebuilds and bound compiles; keep aux files outside the workspace. Superseded
  * generations cannot mutate binding/failure state. Publish only clean exits, retaining stale
@@ -24,7 +24,7 @@ import type {
   ScientLatexResolveRequest,
   ScientLatexResolveResult,
   ScientLatexToolchainStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -74,7 +74,12 @@ import {
 } from "./latexBuildEvidence.ts";
 import { buildLatexInvocation, latexEngineEnvironment } from "./latexCommand.ts";
 import { selectLatexBuildEngine } from "./latexEngineGate.ts";
-import { parseLatexLog, summarizeLatexFailure, transcriptFailureDiagnostic } from "./latexLog.ts";
+import {
+  latexErrorClass,
+  parseLatexLog,
+  summarizeLatexFailure,
+  transcriptFailureDiagnostic,
+} from "./latexLog.ts";
 import { missingLatexPackageInputs } from "./latexMissingPackages.ts";
 import { latexPreambleIncludes, latexPreamblePackages } from "./latexPreamble.ts";
 import { makeLatexProcessRetirementMarkers } from "./latexProcessRetirement.ts";
@@ -754,8 +759,14 @@ export const make = Effect.gen(function* () {
           status,
           startedAt: entry.startedAtEpochMs,
           finishedAt: finishedAtEpochMs,
+          // A document that builds again after failing reports its recovery.
+          subject: key,
           ...(status === "failed" && entry.failureClass != null
             ? { failureClass: entry.failureClass }
+            : {}),
+          // What TeX itself stopped on, as a closed class; never the message.
+          ...(status === "failed" && entry.failureClass === "compile_error"
+            ? { texErrorClass: latexErrorClass(entry.diagnostics) }
             : {}),
         });
     }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Project skill cache signatures read local file metadata.
+// oxlint-disable effecttsgo/node-builtin-import -- Project skill cache signatures read local file metadata.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -17,7 +17,7 @@ import {
   type SkillInvocationPolicy,
   type SkillRelease,
 } from "@scientfactory/scient-skills";
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

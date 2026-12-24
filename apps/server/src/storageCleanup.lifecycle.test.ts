@@ -2,7 +2,8 @@ import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.t
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, EventId, ProviderDriverKind, ThreadId } from "@t3tools/contracts";
+import { CommandId, EventId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -11,7 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeLinkedWorktreeCleanupFixture } from "./testUtils/linkedWorktreeCleanupFixture.ts";
 import { threadCreated, THREAD_ID } from "../benchmarks/TransferBudgetV2Fixture.integration.ts";
 import { ServerConfig } from "./config.ts";

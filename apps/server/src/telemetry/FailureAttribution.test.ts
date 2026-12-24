@@ -3,22 +3,9 @@ import {
   computeRunAttribution,
   pdfExportAttribution,
   programRunAttribution,
-  toolFailureAttribution,
 } from "./FailureAttribution.ts";
 
 describe("failure attribution", () => {
-  it.each([
-    ["admission-timeout", "scient", "admission-timeout"],
-    // A kernel can die of the user's code, memory or an extension.
-    ["kernel-exited", "unknown", "kernel-exited"],
-    ["exited", "unknown", "runtime-exited"],
-  ] as const)("attributes a run lost for %s", (reason, owner, category) => {
-    expect(computeRunAttribution({ kind: "lost", reason }, false)).toEqual({
-      failureOwner: owner,
-      failureCategory: category,
-    });
-  });
-
   it("attributes a run Scient refused because its source changed to the input", () => {
     expect(
       computeRunAttribution(
@@ -69,14 +56,5 @@ describe("failure attribution", () => {
       failureOwner: owner,
       failureCategory: category,
     });
-  });
-
-  it.each([
-    ["invalid_selector", "input"],
-    // A skill save that could not write is Scient's; a name already used is the agent's.
-    ["storage_failed", "scient"],
-    ["name_taken", "input"],
-  ] as const)("a tool error %s belongs to %s", (errorCode, owner) => {
-    expect(toolFailureAttribution(errorCode).failureOwner).toBe(owner);
   });
 });

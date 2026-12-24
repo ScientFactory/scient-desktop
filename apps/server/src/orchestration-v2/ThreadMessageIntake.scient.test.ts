@@ -1,21 +1,25 @@
 import * as DocumentText from "../provider/DocumentText.ts";
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
   CommandId,
   EventId,
+  MessageId,
+  ProjectId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2Command,
-  type OrchestrationV2ServerCommand,
-  type OrchestrationV2StoredEvent,
-  type UserInputAttachments,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ServerCommand,
+  OrchestrationV2StoredEvent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { UserInputAttachments } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +27,7 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { OrchestratorDispatchError } from "./Orchestrator.ts";
+import { OrchestratorDispatchError, OrchestratorThreadArchivedError } from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { attachmentHasReservations } from "./AttachmentFileUse.ts";
@@ -183,6 +187,103 @@ it.effect("retains claimed copies referenced by a fresh recorded answer", () =>
       expect(yield* attachmentHasReservations(name.slice(0, -4))).toBe(false);
     }
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect("releases a send's claimed files when its archived thread refuses it", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const threadId = ThreadId.make("thread-archived-intake");
+    const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const captured: OrchestrationV2ServerCommand[] = [];
+    const result = yield* dispatchCommand({
+      type: "message.dispatch",
+      commandId: CommandId.make("archived-intake-send"),
+      threadId,
+      messageId: MessageId.make("archived-intake-message"),
+      text: "With a screenshot",
+      attachments: [
+        { type: "image", id: pendingId, name: "screen.png", mimeType: "image/png", sizeBytes: 3 },
+      ],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "user",
+      creationSource: "web",
+    }).pipe(
+      Effect.provide(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(null),
+          dispatch: (command) => {
+            captured.push(command);
+            return Effect.fail(
+              new OrchestratorThreadArchivedError({ commandId: command.commandId, threadId }),
+            );
+          },
+        }),
+      ),
+      Effect.result,
+    );
+    expect(result._tag).toBe("Failure");
+    expect(captured).toHaveLength(1);
+    // The claim copied the upload into the thread; the refusal leaves no copy behind.
+    expect(
+      NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+        entry.startsWith("thread-archived-intake-"),
+      ),
+    ).toEqual([]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "releases an agent send's claimed files when the thread is archived before dispatch",
+  () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const threadId = ThreadId.make("thread-archived-agent-send");
+      const pendingId = ChatAttachmentId.make(createPendingAttachmentId()!);
+      NodeFS.writeFileSync(
+        NodePath.join(config.attachmentsDir, `${pendingId}.png`),
+        new Uint8Array([1, 2, 3]),
+      );
+      const sent: ThreadManagementService.ThreadManagementSendInput[] = [];
+      const send = yield* ThreadMessageIntake.makeAttachmentSender;
+      const result = yield* send({
+        retryable: false,
+        projectId: ProjectId.make("project-archived-agent-send"),
+        commandId: CommandId.make("archived-agent-send"),
+        threadId,
+        messageId: MessageId.make("archived-agent-message"),
+        text: "With a screenshot",
+        attachments: [
+          { type: "image", id: pendingId, name: "screen.png", mimeType: "image/png", sizeBytes: 3 },
+        ],
+        mode: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }).pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            // The thread was archived after the caller checked it.
+            sendToThread: (input) => {
+              sent.push(input);
+              return Effect.fail(
+                new ThreadManagementService.ThreadManagementThreadArchivedError({ threadId }),
+              );
+            },
+          }),
+        ),
+        Effect.result,
+      );
+      expect(result._tag).toBe("Failure");
+      expect(sent).toHaveLength(1);
+      expect(
+        NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
+          entry.startsWith("thread-archived-agent-send-"),
+        ),
+      ).toEqual([]);
+    }).pipe(Effect.provide(layerIntakeTest)),
 );
 
 it.effect(

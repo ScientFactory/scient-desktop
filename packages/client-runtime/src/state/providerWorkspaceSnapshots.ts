@@ -1,8 +1,5 @@
-import type {
-  ProviderInstanceId,
-  ServerConfig,
-  ServerProviderWorkspaceSnapshot,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProviderWorkspaceSnapshot } from "@t3tools/contracts/server";
 import * as Equal from "effect/Equal";
 
 type ServerProviderEntry = ServerConfig["providers"][number];

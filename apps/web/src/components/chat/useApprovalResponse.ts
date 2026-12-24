@@ -1,9 +1,5 @@
-import type {
-  EnvironmentId,
-  ProviderApprovalDecision,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { useRef, type Dispatch, type SetStateAction } from "react";
 import type { PendingApproval } from "../../session-logic";

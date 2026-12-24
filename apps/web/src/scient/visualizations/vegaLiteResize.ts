@@ -1,4 +1,4 @@
-export const VEGA_LITE_RESIZE_EPSILON = 0.5;
+const VEGA_LITE_RESIZE_EPSILON = 0.5;
 
 export function isMeaningfulVegaLiteWidthChange(
   previousWidth: number | null,

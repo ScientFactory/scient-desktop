@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A project package is plain files: JSON, PDFs and a manifest.
-// @effect-diagnostics globalDate:off -- Package manifests use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- A project package is plain files: JSON, PDFs and a manifest.
+// oxlint-disable effecttsgo/global-date -- Package manifests use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

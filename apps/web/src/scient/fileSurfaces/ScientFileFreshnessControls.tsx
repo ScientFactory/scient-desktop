@@ -1,4 +1,4 @@
-import type { ProjectFileErrorReason } from "@t3tools/contracts";
+import type { ProjectFileErrorReason } from "@t3tools/contracts/project";
 import { AlertTriangle, Check, RefreshCw } from "lucide-react";
 import { documentFailurePlainReason } from "~/scient/markdownEditor/persistence/documentFailureReason";
 import { msg, T, useGT, useMessages } from "gt-react";

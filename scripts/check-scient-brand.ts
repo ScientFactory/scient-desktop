@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Repository verification reads tracked source files and invokes Git before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Repository verification reads tracked source files and invokes Git before an Effect runtime exists.
 
 // Brand verification is a repository maintenance boundary, not product runtime code.
 import * as NodeChildProcess from "node:child_process";
@@ -382,7 +382,7 @@ const REQUIRED_SCIENT_ANCHORS = new Map<string, readonly string[]>([
       'SCIENT_SERVER_CLI_NAME = "scient"',
     ],
   ],
-  ["apps/server/src/provider/CodexAuthCallbackPage.ts", ["<strong>Scient</strong>"]],
+  ["apps/server/src/provider/codexAuthCallback.raw.html", ["<strong>Scient</strong>"]],
   ["packages/shared/src/codexAuthCallback.ts", ["<title>Scient</title>"]],
   [
     "scripts/local-dev-app.mjs",

@@ -1,4 +1,4 @@
-import type { ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { isProviderNativeImageAttachment } from "@t3tools/provider-core/server/attachmentPrompt";
 import type { PiDiscoveredCommands } from "./commands.ts";
 import { piRecordField as recordField } from "./rpc.ts";

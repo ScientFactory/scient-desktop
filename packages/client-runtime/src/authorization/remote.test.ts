@@ -5,15 +5,17 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
 import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
+  resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
 } from "./remote.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
 const isEnvironmentAuthInvalidError = Schema.is(EnvironmentAuthInvalidError);
@@ -297,6 +299,45 @@ describe("remote environment authorization", () => {
         }),
       );
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
+    }),
+  );
+
+  it.effect("keeps analytics out of the handshake when consent is missing or withdrawn", () =>
+    Effect.gen(function* () {
+      let enabled = false;
+      let reads = 0;
+      const connect = resolveDirectBearerWebSocketConnection({
+        wsBaseUrl: "wss://remote.example.com/",
+        bearerToken: "bearer-token",
+        clientMetadata: { label: "Test", surface: "mobile", deviceType: "mobile" },
+        connectionMethod: "direct",
+      }).pipe(
+        Effect.provideService(ClientCapabilities.CloudSession, {
+          identity: Effect.succeedSome({ accountId: "user_connect" }),
+          clerkToken: Effect.succeed("clerk-token"),
+        }),
+        Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+          enabled: () => enabled,
+          id: Effect.gen(function* () {
+            reads++;
+            return yield* Effect.succeedSome("device-1");
+          }),
+        }),
+      );
+      const expected = {
+        socketUrl: "wss://remote.example.com/ws",
+        socketHeaders: { authorization: "Bearer bearer-token" },
+      };
+      expect(yield* connect).toEqual(expected);
+      expect(reads).toBe(0);
+      // SCIENT-FORK:START — with consent, the device ID is still never read or sent.
+      enabled = true;
+      const { searchParams } = new URL((yield* connect).socketUrl);
+      expect(searchParams.get("clientSurface")).toBe("mobile");
+      expect(searchParams.has("clientOwner")).toBe(false);
+      expect(searchParams.has("clientDevice")).toBe(false);
+      expect(reads).toBe(0);
+      // SCIENT-FORK:END
     }),
   );
 });

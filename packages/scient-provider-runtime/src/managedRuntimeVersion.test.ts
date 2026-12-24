@@ -71,33 +71,6 @@ describe("qualified Cursor release order", () => {
     expect(parseManagedCursorVersion(`Cursor Agent ${b}\n`)).toBe(b);
     expect(parseManagedCursorVersion("2026.02.31-abcdef1")).toBeUndefined();
   });
-
-  it("preserves antisymmetry and skipped-release order over all bounded same-day transitions", () => {
-    const releases = Array.from({ length: MAX_CURSOR_SUPERSEDES + 1 }, (_, i) => {
-      const version = `2026.10.01-${i.toString(16).padStart(7, "0")}`;
-      return {
-        version,
-        supersedes: Array.from(
-          { length: i },
-          (_, j) => `2026.10.01-${j.toString(16).padStart(7, "0")}`,
-        ),
-      };
-    });
-    for (let i = 0; i < releases.length; i++) {
-      expect(
-        isValidManagedRuntimeSupersedes("cursor", releases[i]!.version, releases[i]!.supersedes),
-      ).toBe(true);
-      for (let j = 0; j < releases.length; j++) {
-        expect(
-          compareManagedRuntimeReleases({
-            provider: "cursor",
-            current: releases[i]!,
-            candidate: releases[j]!,
-          }),
-        ).toBe(j === i ? "equal" : j > i ? "newer" : "older");
-      }
-    }
-  });
 });
 
 describe("managed runtime version policy", () => {

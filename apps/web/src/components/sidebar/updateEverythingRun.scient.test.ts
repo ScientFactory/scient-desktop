@@ -1,5 +1,6 @@
-import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { serverEnvironment } from "~/state/server";
 
@@ -136,7 +137,7 @@ describe("retryFailedUpdateRunServers after a relaunch", () => {
     );
     setUpdateEverythingRun(() => ({
       localVersion: null,
-      phase: "servers",
+      phase: "updating",
       restartAt: null,
       machines: [
         {

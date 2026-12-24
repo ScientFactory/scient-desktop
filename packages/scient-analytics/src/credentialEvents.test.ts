@@ -1,7 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { credentialAgeBucket, normalizeInheritedEvent } from "./contract.ts";
+import { normalizeInheritedEvent } from "./contract.ts";
 import { eventContractViolation } from "./wireContract.ts";
+
+const hostile = {
+  path: "/Users/someone/private",
+  url: "https://idp.example.ac.il/login?user=someone",
+  error: "PRIVATE-CONTENT",
+  username: "someone",
+  accountName: "My bank",
+  customField: "private-experiment",
+};
 
 const context = { appVersion: "0.6.40", buildChannel: "stable" as const };
 
@@ -20,49 +29,7 @@ const wire = (name: string, properties: Readonly<Record<string, unknown>>) => {
   return rest;
 };
 
-const hostile = {
-  path: "/Users/someone/private",
-  url: "https://idp.example.ac.il/login?user=someone",
-  error: "PRIVATE-CONTENT",
-  username: "someone",
-  accountName: "My bank",
-  customField: "private-experiment",
-};
-
 describe("credential events", () => {
-  it("sends a broken sign-in's closed fields, its site's host and its age bucket only", () => {
-    expect(
-      wire("credential.broke", {
-        credentialKind: "university",
-        site: "IDP.CC.HUJI.AC.IL.",
-        detectedBy: "renewal",
-        state: "needs_2fa",
-        sinceSignInMs: 3 * 86_400_000,
-        ...hostile,
-      }),
-    ).toEqual({
-      credentialKind: "university",
-      credentialOwner: "idp.cc.huji.ac.il",
-      site: "idp.cc.huji.ac.il",
-      detectedBy: "renewal",
-      state: "needs_2fa",
-      sinceSignInBucket: "1-7d",
-    });
-  });
-
-  it("turns values outside each closed list into unknown and leaves out what is not a host", () => {
-    expect(
-      wire("credential.broke", {
-        credentialKind: "bank",
-        credentialOwner: "My Bank Login",
-        site: "https://idp.example.ac.il/login",
-        detectedBy: "the agent noticed",
-        state: "Expired because of 2FA",
-        sinceSignInMs: -5,
-      }),
-    ).toEqual({ credentialKind: "unknown", detectedBy: "unknown", state: "unknown" });
-  });
-
   it.each([
     ["203.0.113.7", "ip"],
     ["[2001:db8::1]", "ip"],
@@ -91,24 +58,6 @@ describe("credential events", () => {
     ["https://idp.example.ac.il/login?user=someone", undefined],
   ])("names a sign-in feature's site %s as a credential event would: %s", (site, expected) => {
     expect(wire("feature.used", { feature: "accounts.browser_window", site }).site).toBe(expected);
-  });
-
-  it("keeps a connector's catalog name as its owner beside the service's host", () => {
-    expect(
-      wire("credential.restored", {
-        credentialKind: "connector",
-        credentialOwner: "scient.curated/notion",
-        site: "mcp.notion.com",
-        via: "person",
-        sinceBrokeMs: 40 * 60_000,
-      }),
-    ).toEqual({
-      credentialKind: "connector",
-      credentialOwner: "scient.curated/notion",
-      site: "mcp.notion.com",
-      via: "person",
-      sinceBrokeBucket: "30m-2h",
-    });
   });
 
   it.each([
@@ -207,23 +156,6 @@ describe("credential events", () => {
     });
   });
 
-  it("records a scheduled check that failed internally and let the run go ahead", () => {
-    expect(
-      wire("credential.check", {
-        credentialKind: "website",
-        outcome: "error",
-        verdict: "internal_error",
-        runProceeds: true,
-        looked: "yes",
-      }),
-    ).toEqual({
-      credentialKind: "website",
-      outcome: "error",
-      verdict: "internal_error",
-      runProceeds: true,
-    });
-  });
-
   it("keeps a key event's listed reason and its consumers as a bucket", () => {
     expect(
       wire("credential.key", {
@@ -243,25 +175,6 @@ describe("credential events", () => {
     expect(
       wire("credential.key", { credentialKind: "api_key", action: "refused", reason: "no_site" }),
     ).not.toHaveProperty("reason");
-  });
-
-  it("keeps a transfer's listed reason only", () => {
-    const reason = (value: string) =>
-      wire("credential.transfer", { credentialKind: "website", stage: "ended", reason: value })
-        .reason;
-    expect(reason("revoked")).toBe("revoked");
-    expect(reason("network_down")).toBeUndefined();
-  });
-
-  it.each([
-    [0, "under-5m"],
-    [5 * 60_000, "5-30m"],
-    [23 * 3_600_000, "2-24h"],
-    [89 * 86_400_000, "30-90d"],
-    [400 * 86_400_000, "over-90d"],
-    [Number.NaN, "unknown"],
-  ])("buckets %s ms as %s", (ms, bucket) => {
-    expect(credentialAgeBucket(ms)).toBe(bucket);
   });
 });
 

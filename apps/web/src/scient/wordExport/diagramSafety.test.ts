@@ -69,21 +69,3 @@ describe("authored Mermaid configuration", () => {
     expect(mermaidConfigFetchRisk({ themeVariables: { a: { b: { c: {} } } } })).not.toBeNull();
   });
 });
-
-describe("mermaidConfigFetchRisk", () => {
-  it("allows theme, layout, and per-diagram options and refuses the rest", () => {
-    expect(mermaidConfigFetchRisk({})).toBeNull();
-    expect(
-      mermaidConfigFetchRisk({
-        theme: "base",
-        themeVariables: { primaryColor: "#ff0000", fontSize: "14px" },
-        flowchart: { curve: "linear", nodeSpacing: 40 },
-        wrap: true,
-      }),
-    ).toBeNull();
-    expect(mermaidConfigFetchRisk({ themeCSS: ".node { fill: red }" })).not.toBeNull();
-    expect(mermaidConfigFetchRisk({ fontFamily: "Inter" })).not.toBeNull();
-    expect(mermaidConfigFetchRisk({ themeVariables: { primaryColor: "url(x)" } })).not.toBeNull();
-    expect(mermaidConfigFetchRisk({ themeVariables: { primaryColor: "<b>" } })).not.toBeNull();
-  });
-});

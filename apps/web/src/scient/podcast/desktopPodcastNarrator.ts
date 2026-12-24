@@ -1,4 +1,7 @@
-import type { DesktopPodcastNarrator, PodcastLanguage } from "@t3tools/contracts";
+import type {
+  DesktopPodcastNarrator,
+  PodcastLanguage,
+} from "@t3tools/contracts/scient/chatGptDictation";
 
 const headers = { "X-Scient-Podcast-Download": "1", "content-type": "application/json" };
 

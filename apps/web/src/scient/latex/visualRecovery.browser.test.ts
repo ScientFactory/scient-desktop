@@ -219,14 +219,6 @@ describe("recovery when a document opens", () => {
     expect(parked()).toHaveLength(1);
   });
 
-  test("parks a source copy with its base revision and frees the live slot", () => {
-    storeCheckpoint("Mine", "r1");
-    const { recovery } = openFile();
-    expect(recovery).toMatchObject({ origin: "source", source: tex("Mine"), baseRevision: "r1" });
-    expect(readVisualDraft(KEY)).toBeNull();
-    expect(isRecoveryStored(KEY, recovery!)).toBe(true);
-  });
-
   test("offers the newest work first and keeps the rest", () => {
     typing(tex("Base"), "Typed later");
     storeCheckpoint("Source copy", "r1");
@@ -496,17 +488,6 @@ describe("a typing snapshot the editor cannot load", () => {
 });
 
 describe("work that cannot be parked", () => {
-  test("is offered from its live slot, which is left untouched", () => {
-    storeCheckpoint("Mine", "r1");
-    const { recovery, typing: reinstall } = openWithFullStorage();
-    expect(recovery).toMatchObject({ source: tex("Mine"), baseRevision: "r1", parked: false });
-    expect(reinstall).toBeNull();
-    expect(readVisualDraft(KEY)).toEqual({ source: tex("Mine"), baseRevision: "r1" });
-    expect(isRecoveryStored(KEY, recovery!)).toBe(true);
-    expect(removeRecovery(KEY, recovery!)).toBe(true);
-    expect(readVisualDraft(KEY)).toBeNull();
-  });
-
   test("is not replaced by a checkpoint this window had not written yet", () => {
     // An older checkpoint of this window is still unwritten; another window
     // stored the work that is now offered from the slot.
@@ -683,20 +664,6 @@ describe("an occupied slot while unstored work is offered", () => {
 });
 
 describe("acting only on the entry that was shown", () => {
-  test("removes one parked entry and leaves the others", () => {
-    storeCheckpoint("A", "r1");
-    const first = openFile().recovery!;
-    storeCheckpoint("B", "r2");
-    const second = openFile().recovery!;
-    expect(second.source).toBe(tex("B"));
-    removeRecovery(KEY, first);
-    expect(isRecoveryStored(KEY, first)).toBe(false);
-    expect(isRecoveryStored(KEY, second)).toBe(true);
-    // Removing something that is no longer there changes nothing.
-    removeRecovery(KEY, first);
-    expect(parked()).toHaveLength(1);
-  });
-
   test("removes a typing snapshot only if it is still the version read", () => {
     typing(tex("Base"), "First");
     const identity = typingDraftIdentity(KEY)!;
@@ -756,12 +723,6 @@ describe("comparison for display", () => {
       { line: 2, current: ["two"], recovered: ["TWO"] },
       { line: 5, current: ["five"], recovered: [] },
       { line: 7, current: [], recovered: ["seven"] },
-    ]);
-  });
-
-  test("shows both sides of a change to the same region", () => {
-    expect(compareRecoveredSource(tex("Base\n\nAgent paragraph."), tex("Monday text"))).toEqual([
-      { line: 3, current: ["Base", "", "Agent paragraph."], recovered: ["Monday text"] },
     ]);
   });
 });

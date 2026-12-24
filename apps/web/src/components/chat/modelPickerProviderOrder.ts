@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
 
 export function prioritizeActiveProviderInstance<

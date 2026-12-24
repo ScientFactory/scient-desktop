@@ -1,12 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  defaultBrowserProfileRecord,
-} from "@t3tools/contracts";
-import { Effect } from "effect";
-import { TestClock } from "effect/testing";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { defaultBrowserProfileRecord } from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeHarness, memoryStore } from "./Accounts.testkit.ts";
 import { issueUnit, withShared } from "./sendLog.ts";
@@ -98,16 +95,6 @@ describe("the send log other computers follow", () => {
       expect((yield* first.service.profileSendLog(WORK)).units).toHaveLength(1);
       const again = yield* makeHarness({ storage });
       expect(yield* again.service.profileResend(WORK)).toBe(2);
-    }),
-  );
-
-  it.effect("keeps no entries while no other computer follows the profile", () =>
-    Effect.gen(function* () {
-      const { service } = yield* makeHarness();
-      yield* service.profileSignedOut(WORK, "github.com");
-      expect(yield* service.profileResend(WORK)).toBe(2);
-      // The revisions move, so a computer that links later is filled or reconciled whole.
-      expect(yield* service.profileSendLog(WORK)).toEqual({ head: 2, jar: 2, units: [] });
     }),
   );
 

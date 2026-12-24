@@ -5,10 +5,9 @@ import type {
   AccountApproval,
   AccountHandoff,
   AccountApprovalDecision,
-  EnvironmentId,
-  ThreadId,
-} from "@t3tools/contracts";
-import { resolveBrowserProfiles } from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
 import { accountHandoffInstruction } from "@t3tools/shared/scientSignInPage";
 import { Button } from "~/components/ui/button";
 import { useClientSettings } from "~/hooks/useSettings";

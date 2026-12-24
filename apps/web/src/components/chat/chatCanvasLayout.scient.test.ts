@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+
 const preview: ChatCanvasPreview = {
   key: "browser:one",
   width: null,
@@ -10,52 +11,37 @@ const preview: ChatCanvasPreview = {
     height: 1000,
   },
 };
-const resolve = (width: number, player: ChatCanvasPreview | null = preview, height = 900) =>
-  resolveChatCanvasLayout({
-    container: {
-      width,
-      height,
-    },
-    preview: player,
-    composerHeight: 180,
-  });
-const expectClear = (result: ReturnType<typeof resolve>) => {
-  const frame = result.frame!;
-  const chat = result.chat;
-  expect(frame.x + frame.width <= chat.left - 12 || frame.x >= chat.left + chat.width + 12).toBe(
-    true,
-  );
-};
-// Scient's compact chat lane (padding 20 instead of upstream's 48) moves these boundaries;
-// the upstream cases they replace are marked in chatCanvasLayout.test.ts.
+
 describe("chat canvas layout", () => {
-  it("stops leftward dragging before the player can push chat to the right", () => {
-    const centered = resolve(1344, null).chat;
-    for (const x of [1100, 800, 672, 600, 400, 12, -100]) {
-      const result = resolve(1344, {
-        ...preview,
-        position: {
-          x,
-          y: 500,
-        },
-      });
-      expect(result.frame!.x).toBeGreaterThanOrEqual(672);
-      expect(result.chat.left).toBeLessThanOrEqual(centered.left);
-      expect(result.chat.insetStart).toBe(0);
-      expect(result.chat.width).toBeGreaterThanOrEqual(640);
-      expectClear(result);
-    }
-    expect(
-      resolve(1344, {
-        ...preview,
-        position: {
-          x: 12,
-          y: 500,
-        },
-      }).frame!.x,
-    ).toBe(672);
+  it("ends the overlap when the composer pushes a dropped player clear of the chat", () => {
+    const result = resolveChatCanvasLayout({
+      container: { width: 1500, height: 900 },
+      preview: { ...preview, position: { x: 150, y: 688 } },
+      composerHeight: 720,
+    });
+    expect(result.frame!.x + result.frame!.width).toBeLessThanOrEqual(result.chat.left);
+    expect(result.overlapsChat).toBe(false);
+  });
+
+  it("tells the controls bubble about the composer and find bar the frame keeps clear of", () => {
+    const findBar = { left: 900, right: 1300, bottom: 60 };
+    const result = resolveChatCanvasLayout({
+      container: { width: 1344, height: 900 },
+      preview: { ...preview, position: { x: 400, y: 100 } },
+      composerHeight: 180,
+      findBar,
+    });
+    expect(result.frameObstacles).toEqual({
+      composer: {
+        left: result.chat.left,
+        right: result.chat.left + result.chat.width,
+        height: 180,
+      },
+      detailsCard: findBar,
+    });
   });
 });
+
 describe("workspace card beside chat", () => {
   const withCard = (width: number, player: ChatCanvasPreview | null = null, maxChatWidth = 736) =>
     resolveChatCanvasLayout({

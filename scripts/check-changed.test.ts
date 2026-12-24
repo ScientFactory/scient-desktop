@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- runs the script with spawnSync against temp git repositories built synchronously
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -265,18 +265,18 @@ it("checks changed source paths through the Windows launcher", () => {
   const result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const calls = project.calls();
-  expect(calls.find(({ args }) => args[0] === "lint")).toEqual({
-    args: ["lint", "--no-error-on-unmatched-pattern", project.source],
+  expect(calls.find(({ args }) => args[0] === "exec")).toEqual({
+    args: ["exec", "effect-tsgo", "vp", "lint", "--no-error-on-unmatched-pattern", project.source],
     cwd: project.root,
   });
   expect(calls.some(({ args }) => args[0] === "fmt" && args.includes(project.source))).toBe(true);
   expect(calls.some(({ args }) => args[0] === "run" && args.includes("typecheck"))).toBe(true);
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
-  expect(result.stdout).toContain("fixture stdout: lint");
-  expect(result.stdout).toContain("fixture stderr: lint");
+  expect(result.stdout).toContain("fixture stdout: exec");
+  expect(result.stdout).toContain("fixture stderr: exec");
 });
 
-it.each(["lint"])("reports a failing %s step with its output", (step) => {
+it.each(["exec"])("reports a failing %s step with its output", (step) => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
   project.write(
@@ -295,7 +295,7 @@ it.each(["lint"])("reports a failing %s step with its output", (step) => {
   expect(result.stdout + result.stderr).toContain(`fixture stdout: ${step}`);
   expect(result.stdout + result.stderr).toContain(`fixture stderr: ${step}`);
   expect(result.stdout).toContain(step === "install" ? "FAIL  unused patches" : "FAIL  lint");
-  if (step === "lint") expect(result.stdout).toContain("pass  unused patches");
+  if (step === "exec") expect(result.stdout).toContain("pass  unused patches");
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
@@ -344,7 +344,7 @@ it("--compact omits passing step output, shows failing diagnostics, preserves ex
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
 
-  const failed = project.run("lint", ["--compact"], { NOISY_STEP: "lint" });
+  const failed = project.run("exec", ["--compact"], { NOISY_STEP: "exec" });
   expect(failed.status, failed.stdout + failed.stderr).toBe(1);
   expect(failed.stdout).not.toContain("fixture stdout: fmt");
   expect(failed.stdout).not.toContain("> vp format");
@@ -405,7 +405,7 @@ it("--format rebuilds the check plan after formatting so concurrent edits are ch
 
   const result = project.run("", ["--format", "--compact"], { FORMAT_ADD_FILE: added });
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  const lintCall = project.calls().find(({ args }) => args[0] === "lint");
+  const lintCall = project.calls().find(({ args }) => args[0] === "exec");
   expect(lintCall?.args).toContain(added);
   const checkFmtCall = project
     .calls()
@@ -419,7 +419,7 @@ it("reports which input category changed when files mutate during a passing run"
   project.write(project.source, "export const value = 2;\n");
 
   const mutated = project.run("", ["--compact"], {
-    MUTATE_STEP: "lint",
+    MUTATE_STEP: "exec",
     MUTATE_FILE: "dist/generated.d.ts",
   });
   expect(mutated.status, mutated.stdout + mutated.stderr).toBe(0);

@@ -1,5 +1,5 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   FORK_RECONNECT_DELAYS_MS,
@@ -214,16 +214,6 @@ describe("durable fork attempts", () => {
       expect(discardDraft).not.toHaveBeenCalled();
     },
   );
-
-  it("opens a ready fork without resending after navigation failed", async () => {
-    const { attempt, store, key } = fixture();
-    const ready = { ...attempt, ready: true };
-    const dispatch = vi.fn();
-    expect(
-      await deliverForkAttempt({ attempt: ready, store, key, discardDraft: vi.fn(), dispatch }),
-    ).toBe(ready);
-    expect(dispatch).not.toHaveBeenCalled();
-  });
 
   it("accepts durable ready evidence even when the RPC reports an error", async () => {
     const { attempt, store, key } = fixture();

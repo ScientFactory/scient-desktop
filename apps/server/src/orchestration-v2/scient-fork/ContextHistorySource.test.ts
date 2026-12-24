@@ -1,3 +1,4 @@
+import * as ServerConfig from "../../config.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -6,25 +7,27 @@ import {
   CheckpointScopeId,
   NodeId,
   ProviderSessionId,
-  ComposerContextId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
-  ProviderDriverKind,
   RunId,
   RuntimeRequestId,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2ProviderThread,
   ThreadId,
   TurnItemId,
+  ContextHandoffId,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProviderThread,
   OrchestrationV2ContextHandoffJson,
   OrchestrationV2TurnItemJson,
-  ContextHandoffId,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { historyCost, selectHistory } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -65,6 +68,8 @@ const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
 const TestLayer = Layer.mergeAll(
   ProjectionReplay.layer.pipe(Layer.provideMerge(StoreLayer)),
   ContextHandoffService.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+    Layer.provide(NodeServices.layer),
     Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
   ),
 );
@@ -434,6 +439,73 @@ it.effect("shares a nested block across a reset and quotes a packed command's co
 );
 
 it.layer(TestLayer)("bounded immutable context sources", (it) => {
+  it.effect("keeps tool and web references alongside imported activity in a deferred handoff", () =>
+    Effect.gen(function* () {
+      const items: OrchestrationV2TurnItem[] = [
+        {
+          ...itemBase(1),
+          type: "dynamic_tool",
+          runId: RunId.make("run"),
+          toolName: "Read",
+          input: { path: "file" },
+          output: "contents".repeat(20_000),
+        },
+        {
+          ...itemBase(2),
+          type: "web_search",
+          results: [{ url: "https://example.com/docs", snippet: "full result".repeat(20_000) }],
+        },
+        {
+          ...itemBase(3),
+          type: "dynamic_tool",
+          id: TurnItemId.make("server:conversation-import:1:item:3"),
+          toolName: "inspect",
+          input: {
+            kind: "activity",
+            summary: "Imported result",
+            tone: "info",
+            payload: "retained",
+          },
+        },
+      ];
+      const { store, handoff } = yield* fixture(items);
+      assert.deepEqual(
+        (yield* store.getContextHistoryCandidates(threadId)).map((item) => item.id),
+        items.map((item) => item.id),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const expected = [
+        "Tool call: Read (arguments and result not included)",
+        "Web search: https://example.com/docs (results not included)",
+        'Imported result\n"retained"',
+      ];
+      const check = Effect.gen(function* () {
+        const chosen = yield* selectContextHistory(sql, {
+          handoffs: [handoff],
+          budget: 8000,
+          coverage: handoff.history!.coverage,
+          alreadyDeliveredItemIds: new Set(),
+        });
+        assert.deepEqual(
+          chosen.messages.map((m) => m.text),
+          expected,
+        );
+        const estimates = yield* store.getNativeHistoryEstimates(threadId);
+        assert.deepEqual(
+          items.map(({ id }) => estimates.find((item) => item.id === id)?.textBytes),
+          expected.map((text) => Buffer.byteLength(text)),
+        );
+      });
+      yield* check;
+      const tool = items[0]!;
+      const packed = yield* packFrame(Buffer.from(yield* encodeItem(tool)));
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json=json_remove(payload_json, '$.output'), scient_packed=${packed}
+        WHERE turn_item_id=${tool.id}`;
+      yield* check;
+    }),
+  );
+
   it.effect(
     "matches whole-item selection while the source greatly exceeds the receiving allowance",
     () =>
@@ -987,6 +1059,37 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps a handoff's history and summary through a delivery update without its body",
+    () =>
+      Effect.gen(function* () {
+        const { store, handoff } = yield* fixture([item(97, "Use dataset A.")]);
+        const stored = Effect.map(
+          store.getThreadRecords(threadId, ["contextHandoffs"]),
+          ({ contextHandoffs }) =>
+            contextHandoffs.find((candidate) => candidate.id === handoff.id)!,
+        );
+        yield* store.apply({
+          id: EventId.make("saved-with-summary"),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...handoff, summaryText: "Saved summary" },
+        });
+        const before = yield* stored;
+        assert.isDefined(before.historySource);
+        const { history: _history, historySource: _source, ...record } = before;
+        yield* store.apply({
+          id: EventId.make("delivered-without-body"),
+          type: "context-handoff.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...record, status: "superseded", summaryText: "", bodyOmitted: true },
+        });
+        assert.deepEqual(yield* stored, { ...before, status: "superseded" });
+      }),
+  );
+
   it.effect("matches eager prompts and receipts through a refused send and retry", () =>
     Effect.gen(function* () {
       const items: OrchestrationV2TurnItem[] = [
@@ -1084,15 +1187,15 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
           actual.receipts.at(-1)?.itemIds,
           actual.offer.messages.map((m) => m.itemId),
         );
-        assert.deepEqual(actual.receipts.at(-1)?.omittedItemIds, [
-          prior,
-          ...items
+        assert.deepEqual(
+          actual.receipts.at(-1)?.omittedItemIds,
+          items
             .filter(
               (source) =>
                 source !== items[1] && !actual.offer.messages.some((m) => m.itemId === source.id),
             )
             .map((source) => source.id),
-        ]);
+        );
         if (budget === 16_000) {
           assert.include(actual.context, "Answer: B");
           assert.include(actual.context, "Imported result");
@@ -1138,6 +1241,8 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
         });
         assert.include(result.context, original.type === "user_message" ? original.text : "");
         assert.notInclude(result.context, "Edited later");
+        assert.deepEqual(delivered, []);
+        yield* result.offered;
         yield* result.delivered;
         assert.deepEqual(delivered, ["pending", "inline"]);
         const kept = yield* sql<{
@@ -1224,6 +1329,39 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
     }),
   );
 
+  it.effect(
+    "resolves pasted text against the receiving server when it selects deferred history",
+    () =>
+      Effect.gen(function* () {
+        const message = item(201, "Read this.");
+        assert.ok(message.type === "user_message");
+        const { store, handoff } = yield* fixture([
+          {
+            ...message,
+            attachments: [
+              {
+                type: "file",
+                id: ChatAttachmentId.make("paste"),
+                name: "pasted-text.txt",
+                mimeType: "text/plain",
+                sizeBytes: 16,
+                source: { _tag: "pasted-text" },
+              },
+            ],
+          },
+        ]);
+        const read = yield* store.resolveContextHistory({
+          handoffs: [handoff],
+          coverage: "Pasted text",
+          budget: 8_000,
+          alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: process.cwd(),
+        });
+        assert.include(read.messages[0]!.text, '[Pasted text: {"path":');
+        assert.include(read.messages[0]!.text, 'paste.txt"}]');
+      }),
+  );
+
   it.effect("names where the agent reads a cited reply in deferred history", () =>
     Effect.gen(function* () {
       const answer = item(200, "Detailed plan.");
@@ -1280,6 +1418,8 @@ const handoffDatabase = (filename: string) =>
   Layer.mergeAll(
     ProjectionStore.layer.pipe(Layer.provideMerge(layerFromPath(filename))),
     ContextHandoffService.layer.pipe(
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+      Layer.provide(NodeServices.layer),
       Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
     ),
   );
@@ -2081,6 +2221,8 @@ it.effect("serves a legacy handoff summary and history after pruning deletes its
       Layer.mergeAll(
         ProjectionMaintenance.layer.pipe(Layer.provideMerge(StoreLayer)),
         ContextHandoffService.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+          Layer.provide(NodeServices.layer),
           Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
         ),
       ),

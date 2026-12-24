@@ -78,7 +78,7 @@ history, notices, retry behavior and filesystem limits.
 
 Two important divisions remain:
 
-- Plain text and code files still use `components/files/fileSaveCoordinator.ts`,
+- Plain text and code files still use `scient/files/workspaceFileSaveCoordinator.ts`,
   with its own retry and conflict choices.
 - LaTeX Visual has additional recovery stores and comparison-first offers.
   An offer that cannot be parked can pause editing to protect its live slot.

@@ -4,8 +4,8 @@ import type {
   ComputeResultRevisionId,
   ComputeResultScript,
   ComputeResultValue,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   resultEnvironmentMayDiffer,
   resultFreshnessIncomplete,

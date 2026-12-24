@@ -1,6 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { canonicalConnectorIdentifier } from "./connectorIdentifiers.ts";
 import { detectSourceIdentifier } from "./identifierInput.ts";
 
 const S2 = "649def34f8be52c8b66281af98ae884c09aef38b";
@@ -19,11 +18,5 @@ describe("connector identifiers", () => {
     ["CorpusId:13756489", "s2", "CorpusId:13756489"],
   ])("reads %s as a %s identifier", (text, scheme, value) => {
     expect(detectSourceIdentifier(text)).toEqual({ scheme, value });
-  });
-
-  it("keeps an agent's spelling of a connector ID to one canonical form", () => {
-    expect(canonicalConnectorIdentifier("openalex", " openalex:w123456 ")).toBe("W123456");
-    expect(canonicalConnectorIdentifier("s2", "corpusid:42")).toBe("CorpusId:42");
-    expect(canonicalConnectorIdentifier("openalex", "not an id")).toBeNull();
   });
 });

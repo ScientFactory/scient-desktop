@@ -1,10 +1,6 @@
-import type {
-  EnvironmentId,
-  LiveVoiceCallEvent,
-  LiveVoicePhase,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { LiveVoiceCallEvent, LiveVoicePhase } from "@t3tools/contracts/scient/liveVoice";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { getMessages, msg } from "gt-react";

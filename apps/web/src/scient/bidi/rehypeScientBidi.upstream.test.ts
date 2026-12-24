@@ -23,20 +23,6 @@ function directed(...blocks: ReturnType<typeof element>[]) {
 }
 
 describe("rehypeScientBidi upstream assertion conservation", () => {
-  it("keeps raw HTML list items apart when counting words", () => {
-    const [list] = directed(
-      element("ul", [element("li", [text("مرحبا")]), element("li", [text("hello world")])]),
-    );
-    expect(list!.properties.dir).toBe("ltr");
-  });
-
-  it("leaves code blocks to their own left-to-right frame", () => {
-    const code = element("code", [text("// احسب المجموع هنا")]);
-    const [pre] = directed(element("pre", [code]));
-    expect(pre!.properties.dir).toBeUndefined();
-    expect(code.properties.dir).toBeUndefined();
-  });
-
   it("keeps authored ltr/rtl dir and replaces other dir values with detected direction", () => {
     const cases = [
       ["rtl", "Hello world", "rtl"],

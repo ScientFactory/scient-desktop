@@ -213,7 +213,7 @@ function DialogPopup({
         )}
         {...scrollScope?.portalProps}
         data-overlay-scroll-scope={scrollScope?.id}
-        data-slot="dialog-popup"
+        data-slot={variant === "media" ? "media-dialog-popup" : "dialog-popup"}
         data-layout={layout}
         initialFocus={initialFocus}
         finalFocus={fallbackFinalFocus}

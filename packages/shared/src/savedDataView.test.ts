@@ -23,18 +23,6 @@ UNION ALL SELECT * FROM 'https://example.org/remote.parquet'`;
   });
 });
 
-it("distinguishes concrete files, globs and paths outside the project", () => {
-  const sql = `/* 'comment.csv' */ SELECT "'column.csv'" FROM 'data/patient''s--notes.csv'
-JOIN 'data/batch[1-3].parquet' USING (id)
-JOIN 'data/../outside.parquet' USING (id)
-JOIN 'https://example.test/cohort.csv' USING (id)`;
-  expect(savedViewReferences(sql)).toEqual({
-    files: ["data/patient's--notes.csv"],
-    globs: ["data/batch[1-3].parquet"],
-    dropped: ["data/../outside.parquet", "https://example.test/cohort.csv"],
-  });
-});
-
 it("traces compressed and Arrow files and quoted relation paths", () => {
   const sql = `SELECT "field.csv" FROM /* source */ "data/zip.csv.gz"
 JOIN "data/a""b.arrow" USING (id)

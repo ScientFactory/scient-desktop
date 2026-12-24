@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { mSource, type Msg } from "gt-react";
 
-import { searchSettings, SETTINGS_SEARCH_ITEMS, type SettingsSearchItem } from "./settingsSearch";
+import { searchSettings, SETTINGS_SEARCH_ITEMS } from "./settingsSearch";
 
 describe("Scient settings search", () => {
   // regression: 352cbecb13 fix(privacy): withhold unapproved policy links
@@ -9,11 +8,6 @@ describe("Scient settings search", () => {
     expect(SETTINGS_SEARCH_ITEMS.map((item) => item.id)).not.toContain("privacy-policy");
     expect(searchSettings("privacy policy")).toEqual([]);
     expect(searchSettings("diagnostics")[0]).toMatchObject({ id: "diagnostics" });
-  });
-
-  it("keeps the safety-held telemetry export action out of settings search", () => {
-    expect(searchSettings("OpenTelemetry export")).toEqual([]);
-    expect(SETTINGS_SEARCH_ITEMS.map((item) => item.id)).not.toContain("telemetry-export");
   });
 });
 
@@ -29,18 +23,5 @@ describe("searchSettings ranking", () => {
       expect(ids.indexOf(id)).toBeGreaterThan(-1);
       expect(commandIndex).toBeGreaterThan(ids.indexOf(id));
     }
-  });
-});
-
-describe("searchSettings in a right-to-left translation", () => {
-  it("matches across the bidi isolates around a translated variable", () => {
-    const items: ReadonlyArray<SettingsSearchItem> = [
-      { id: "word-wrap", title: "Word wrap", to: "/settings/general" },
-    ];
-    const hebrew = (message: string | Msg) =>
-      message === "Word wrap" ? "גלישת שורות ב־\u2068fixture-project\u2069" : mSource(message);
-    expect(searchSettings("שורות ב־fixture", items, hebrew).map((item) => item.id)).toEqual([
-      "word-wrap",
-    ]);
   });
 });

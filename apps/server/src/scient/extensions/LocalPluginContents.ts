@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded, read-only access to provider-owned plugin files.
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded, read-only access to provider-owned plugin files.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -9,7 +9,7 @@ import { pluginKeyHttpServer } from "./PluginKeyHttpServers.ts";
 import { declaredPluginKeys, requiredServerKeys } from "./PluginRequiredKeys.ts";
 import { extensionIconData } from "./ExtensionIconData.ts";
 import { readOpenFileBounded } from "./LocalPluginFiles.ts";
-import type { ExtensionPluginContents } from "@t3tools/contracts";
+import type { ExtensionPluginContents } from "@t3tools/contracts/scient/extensions";
 
 const MAX_BYTES = 256 * 1024;
 const MAX_ENTRIES = 200;

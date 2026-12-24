@@ -213,6 +213,8 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
         awaitRequest: Effect.void,
         request: Effect.void,
         markComplete: Effect.void,
+        // SCIENT-FORK: startup goes on after the install at launch.
+        isRequested: Effect.succeed(false),
       }),
       Layer.mock(DesktopRendererHistory.DesktopRendererHistory, { shutdown: Effect.void }),
       // SCIENT-FORK:START — the keep-awake IPC handler needs its service.
@@ -232,7 +234,7 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
         current: noCustomFrontend,
         start: Effect.void,
       }),
-      Layer.mock(DesktopLifecycle.DesktopLifecycle, { register: Effect.void }),
+      Layer.mock(DesktopLifecycle.DesktopLifecycle, { register: () => Effect.void }),
       Layer.mock(DesktopClerk.DesktopClerk, {
         isPrimaryInstance: true,
         configure: () => Effect.void,
@@ -240,6 +242,8 @@ const runStartup = (env: Record<string, string> = {}, isPackaged = false) =>
       Layer.mock(DesktopApplicationMenu.DesktopApplicationMenu, { configure: Effect.void }),
       Layer.mock(DesktopUpdates.DesktopUpdates, {
         configure: Effect.void,
+        // SCIENT-FORK: no update is ready at launch.
+        installReadyUpdateAtLaunch: () => Effect.succeed("none"),
         subscribe: Effect.succeed({
           latest: createInitialDesktopUpdateState(
             "0.0.0-test",

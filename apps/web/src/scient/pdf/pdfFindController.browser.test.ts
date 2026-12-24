@@ -44,12 +44,22 @@ describe("PDF search across lines", () => {
   });
 
   it.each([
+    ["Wi-\nFi", "wi-fi", ["Wi-Fi"]],
+    ["Wi-Fi only", "wi\u2011fi", ["Wi-Fi"]],
+    ["Wi\u2011Fi only", "wi-fi", ["Wi\u2011Fi"]],
+    ["foo-\n-\nbar", "foo--bar", ["foo--bar"]],
+    ["foo-\n-\nbar", "- bar", []],
     ["p-\nvalue p-value pvalue", "p-value", ["p-value", "p-value"]],
     ["p-\nvalue p-value pvalue", "pvalue", ["p-value", "pvalue"]],
     ["p\u00ad\nvalue", "p-value", ["p\u00advalue"]],
     ["p\u00ad\nvalue", "pvalue", ["p\u00advalue"]],
     ["第3\n章", "第3章", ["第3章"]],
     ["２０２０\n年", "2020年", ["２０２０年"]],
+    // Full-width letters and digits and Latin ligatures, as T3's viewer matches them.
+    ["Part ＸＲ１０７", "xr107", ["ＸＲ１０７"]],
+    ["XR107", "ｘｒ１０７", ["XR107"]],
+    ["an oﬃce job", "office", ["oﬃce"]],
+    ["office", "oﬃce", ["office"]],
     ["mRNA\nの発現 mRNA の発現", "mRNAの発現", ["mRNAの発現"]],
     ["mRNA\nの発現 mRNA の発現", "mRNA の発現", ["mRNAの発現", "mRNA の発現"]],
     ["使用了PCR\n方法", "PCR方法", ["PCR方法"]],

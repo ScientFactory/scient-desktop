@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Bounded loopback listener for one browser sign-in.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Bounded loopback listener for one browser sign-in.
 // SCIENT-FORK:START clerk-sign-in-return
 // @clerk/electron returns the browser to scient://app/, which leaves the sign-in tab frozen on the
 // provider's last page. During a sign-in this listener gives the browser a local page to land on

@@ -1,4 +1,8 @@
-import { type AccountTarget, type AccountUseAction, type AccountSummary } from "@t3tools/contracts";
+import type {
+  AccountTarget,
+  AccountUseAction,
+  AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import { withNeedEnded } from "../../../telemetry/AccountCredentialAnalytics.ts";
 import { AccountsService, fail, type AccountSessionScope } from "../AccountsService.ts";

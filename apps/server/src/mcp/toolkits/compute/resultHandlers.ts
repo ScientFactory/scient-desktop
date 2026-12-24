@@ -4,7 +4,7 @@ import type {
   ComputeResultsCompareInput,
   ComputeResultScript,
   ComputeResultSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import {
   formatResultFigureMarkdown,
   formatResultTableCaption,

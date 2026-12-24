@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Bridges Playwright's WebSocket transport to the desktop's fds.
+// oxlint-disable effecttsgo/node-builtin-import -- Bridges Playwright's WebSocket transport to the desktop's fds.
 /** Playwright needs a CDP WebSocket; the secret loopback endpoint relays desktop debugger frames over bootstrap fds. */
 import * as NodeStream from "@effect/platform-node/NodeStream";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
@@ -6,8 +6,8 @@ import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
-  type PreviewAutomationLoadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBrowser";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -49,7 +49,9 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly attached: Stream.Stream<DesktopTabKey>;
     readonly isAttached: (key: DesktopTabKey) => Effect.Effect<boolean>;
     /** Whether a desktop window draws the tab on screen, which no streamed viewer counts. */
-    readonly isShown: (key: DesktopTabKey) => boolean;
+    readonly isShown: (key: DesktopTabKey, ifUnknown?: boolean) => boolean;
+    /** Whether the desktop app itself records the tab, which it can do while the tab is hidden. */
+    readonly isRecording: (key: DesktopTabKey) => boolean;
     /** Resolves true once the tab is shown, or false on timeout. */
     readonly awaitShown: (key: DesktopTabKey, timeout: Duration.Input) => Effect.Effect<boolean>;
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
@@ -70,17 +72,37 @@ export class DesktopBrowserChannel extends Context.Service<
     ) => Effect.Effect<void>;
     /** Never fails. A failed write means a broken channel; the next backend starts with no turns. */
     readonly turn: (threadId: string, active: boolean) => Effect.Effect<void>;
+    // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+    /** Pop-up windows a tab's page opened, each waiting for `adoptPopup` to name its tab. */
+    readonly popups: Stream.Stream<DesktopPopup>;
+    /** Attaches the pop-up as `key`, which then reports attached like any other tab. */
+    readonly adoptPopup: (key: DesktopTabKey, popupId: string) => Effect.Effect<void>;
+    /** Closes the tab's own window. Only a pop-up has one. */
+    readonly closeWindow: (key: DesktopTabKey) => Effect.Effect<void>;
+    // SCIENT-FORK:END
   }
 >()("t3/preview/DesktopBrowserChannel") {}
+
+// SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+export interface DesktopPopup {
+  readonly opener: DesktopTabKey;
+  readonly popupId: string;
+  readonly url: string;
+}
+// SCIENT-FORK:END
 
 export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(function* <E = never>(
   input: Stream.Stream<Uint8Array, Error>,
   writeLine: (line: string) => Effect.Effect<void, E>,
 ) {
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
+  // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+  const popups = yield* PubSub.unbounded<DesktopPopup>();
+  // SCIENT-FORK:END
   const attachedTabs = new Set<string>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
+  const recordingTabs = new Set<string>();
   const shownReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
@@ -127,6 +149,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         case "detached": {
           attachedTabs.delete(id);
           shownTabs.delete(id);
+          recordingTabs.delete(id);
           loadFailures.delete(id);
           const queue = inbound.get(id);
           return (queue ? Queue.shutdown(queue) : Effect.void).pipe(
@@ -139,12 +162,25 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
           if (!event.shown) activities.get(id)?.leave();
           // SCIENT-FORK:END
           return event.shown ? PubSub.publish(shownReports, id) : Effect.void;
+        // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+        case "popup":
+          return PubSub.publish(popups, {
+            opener: key,
+            popupId: event.popupId,
+            url: event.url,
+          }).pipe(Effect.asVoid);
+        // SCIENT-FORK:END
+        case "recording":
+          if (event.recording) recordingTabs.add(id);
+          else recordingTabs.delete(id);
+          return Effect.void;
       }
     }),
     Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
     Effect.ensuring(
       Effect.sync(() => {
         shownTabs.clear();
+        recordingTabs.clear();
         loadFailures.clear();
       }),
     ),
@@ -204,13 +240,21 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
             Effect.flatMap((frames) =>
               Effect.forEach(
                 frames,
-                // SCIENT-FORK:START — Refuse later keys from a revoked action at dispatch.
+                // SCIENT-FORK:START — Refuse later keys from a revoked action at dispatch, and
+                // hold the agent's input, in order, while the person uses the tab.
                 (frame) => {
                   const message = typeof frame === "string" ? frame : decoder.decode(frame);
-                  const next = activity?.forward(message) ?? { message };
-                  return "rejected" in next
-                    ? Queue.offer(queue, next.rejected).pipe(Effect.asVoid)
-                    : command({ type: "cdp", ...key, message: next.message });
+                  return Effect.promise(async () =>
+                    activity ? activity.forward(message) : { message },
+                  ).pipe(
+                    Effect.flatMap((next) =>
+                      "message" in next
+                        ? command({ type: "cdp", ...key, message: next.message })
+                        : Queue.offer(queue, "reply" in next ? next.reply : next.rejected).pipe(
+                            Effect.asVoid,
+                          ),
+                    ),
+                  );
                 },
                 // SCIENT-FORK:END
                 { discard: true },
@@ -227,7 +271,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     return `ws://127.0.0.1:${address.port}/${secret}`;
   });
 
-  const isShown = (key: DesktopTabKey) => shownTabs.get(keyOf(key)) ?? true;
+  const isShown = (key: DesktopTabKey, ifUnknown = true) => shownTabs.get(keyOf(key)) ?? ifUnknown;
 
   return DesktopBrowserChannel.of({
     available: true,
@@ -258,11 +302,12 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
       return Effect.sync(() => attachedTabs.has(keyOf(key)));
     }),
     isShown,
+    isRecording: (key) => recordingTabs.has(keyOf(key)),
     awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function (key, timeout) {
       return Effect.scoped(
         Effect.gen(function* () {
           const subscription = yield* PubSub.subscribe(shownReports);
-          if (isShown(key)) return true;
+          if (isShown(key, false)) return true;
           return yield* Stream.fromSubscription(subscription).pipe(
             Stream.filter((id) => id === keyOf(key)),
             Stream.runHead,
@@ -284,6 +329,15 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     viewerSize: Effect.fn("DesktopBrowserChannel.viewerSize")(function (key, size) {
       return command({ type: "viewerSize", ...key, size });
     }),
+    // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+    popups: Stream.fromPubSub(popups),
+    adoptPopup: Effect.fn("DesktopBrowserChannel.adoptPopup")(function (key, popupId) {
+      return command({ type: "adoptPopup", ...key, popupId });
+    }),
+    closeWindow: Effect.fn("DesktopBrowserChannel.closeWindow")(function (key) {
+      return command({ type: "close", ...key });
+    }),
+    // SCIENT-FORK:END
   });
 });
 
@@ -316,10 +370,20 @@ const make = Effect.gen(function* () {
         return Effect.void;
       }),
       isShown: () => false,
+      isRecording: () => false,
       awaitShown: Effect.fn("DesktopBrowserChannel.awaitShown")(function () {
         return Effect.succeed(false);
       }),
       loadFailure: () => undefined,
+      // SCIENT-FORK:START — Scient Browser: a page's pop-up window becomes a tab agents can drive.
+      popups: Stream.empty,
+      adoptPopup: Effect.fn("DesktopBrowserChannel.adoptPopup")(function () {
+        return Effect.void;
+      }),
+      closeWindow: Effect.fn("DesktopBrowserChannel.closeWindow")(function () {
+        return Effect.void;
+      }),
+      // SCIENT-FORK:END
     });
   }
 

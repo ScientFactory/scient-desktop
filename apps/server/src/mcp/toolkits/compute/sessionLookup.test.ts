@@ -1,11 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a real project folder for the workspace receipt.
+// oxlint-disable effecttsgo/node-builtin-import -- a real project folder for the workspace receipt.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { initializeScientProject } from "@scientfactory/project-init";
 import { expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

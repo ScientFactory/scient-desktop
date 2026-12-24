@@ -1,4 +1,4 @@
-import type { ServerSettings } from "@t3tools/contracts";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type { SettingsSecret } from "../settingsSecrets.ts";
 
 /** Accounting credentials retain their shipped store identity across settings changes. */

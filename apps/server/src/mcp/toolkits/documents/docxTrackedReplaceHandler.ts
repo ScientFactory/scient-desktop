@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Content hashes name the generated PDF binding.
+// oxlint-disable effecttsgo/node-builtin-import -- Content hashes name the generated PDF binding.
 import * as NodeCrypto from "node:crypto";
 
 import {

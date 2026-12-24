@@ -1,5 +1,5 @@
 import { computeLanguageIdFromName } from "@scientfactory/compute";
-import type { NotebookRevisionSource } from "@t3tools/contracts";
+import type { NotebookRevisionSource } from "@t3tools/contracts/scientNotebook";
 import * as Schema from "effect/Schema";
 
 const QUOTE = 0x22;

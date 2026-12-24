@@ -1,10 +1,8 @@
 import { msg, useMessages } from "gt-react";
-import {
-  PROVIDER_DISPLAY_NAMES,
-  type EnvironmentId,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useEffect, useRef, useState } from "react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";

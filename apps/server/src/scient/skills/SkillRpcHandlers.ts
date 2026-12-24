@@ -4,13 +4,9 @@
  *
  * @module SkillRpcHandlers
  */
-import {
-  type ProjectId,
-  ScientSkillManagementError,
-  type ThreadId,
-  WS_METHODS,
-  WsServerManagementRpcGroup,
-} from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScientSkillManagementError } from "@t3tools/contracts/scientSkills";
+import { WS_METHODS, WsServerManagementRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

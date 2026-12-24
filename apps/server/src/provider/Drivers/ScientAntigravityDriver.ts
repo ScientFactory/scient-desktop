@@ -1,11 +1,11 @@
-import {
-  type AntigravityAuthMethod,
-  type AntigravitySettings,
-  type ProviderInstanceId,
-  ProviderSetupError,
-  type ServerProvider,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type {
+  AntigravityAuthMethod,
+  AntigravitySettings,
+  ServerSettings,
+} from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 

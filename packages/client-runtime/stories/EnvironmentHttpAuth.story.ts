@@ -339,6 +339,43 @@ describe("Spec: Authenticated Environment HTTP Requests", () => {
     },
   );
 
+  // SCIENT-FORK:START — a failed renewal must not hide that the host refused the old credential.
+  it.effect(
+    "keeps an unauthenticated session answer when its renewal fails without a refusal",
+    () => {
+      const host = HttpAuth.host("env-http-session-renewal-fails", {
+        httpBaseUrl: CURRENT_ORIGIN,
+        aliasOrigins: [PREVIOUS_ORIGIN],
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "session-200-unauthenticated-renewal-fails",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [host],
+      })(
+        Story.Relay.linkHost(host, { httpBaseUrl: CURRENT_ORIGIN }),
+        HttpAuth.respond(host, "session", { kind: "ok" }),
+        HttpAuth.fetch(host, "session"),
+
+        HttpAuth.respond(host, "session", {
+          kind: "unauthenticated-once-then-status",
+          status: 503,
+        }),
+        HttpAuth.fetch(host, "session"),
+        HttpAuth.expectFailure(
+          {
+            _tag: "RemoteEnvironmentAuthFetchError",
+            message: "Could not authorize the environment request.",
+          },
+          { deniesScope: "orchestration:read" },
+        ),
+        HttpAuth.expectLastCall({ requestCount: 2, relayConnects: 1 }),
+      );
+    },
+  );
+  // SCIENT-FORK:END
+
   it.effect(
     "aborts hung session requests at 1s timeout while allowing 20s stalls on thread history pages",
     () => {

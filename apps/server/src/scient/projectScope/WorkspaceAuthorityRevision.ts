@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 
 /** The project row and this entry are folded in the same projection transaction. */
 export const PROJECT_WORKSPACE_AUTHORITY_PREFIX = "project-workspace-authority:";

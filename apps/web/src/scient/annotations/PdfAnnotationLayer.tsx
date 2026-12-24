@@ -8,7 +8,7 @@ import {
   type ScientPdfAnnotation,
   type ScientPdfAnnotationAnchor,
   type ScientPdfTextAnchor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
 import {
   createContext,
   useEffect,

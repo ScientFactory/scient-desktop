@@ -5,11 +5,11 @@ import {
   isScientRegionAnchor,
   scientAnnotationPages,
   scientAnnotationQuote,
-  type EnvironmentId,
-  type ScientSourceDetailResult,
   type ScientPdfAnnotation,
   type ScientUnplacedAnnotation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnnotations";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import { TextQuote, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 

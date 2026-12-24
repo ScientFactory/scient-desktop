@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- private kernel folders are named by a hash of the path.
+// oxlint-disable effecttsgo/node-builtin-import -- private kernel folders are named by a hash of the path.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 

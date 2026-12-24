@@ -3,8 +3,8 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   DEFAULT_PROVIDER_STARTING_MESSAGE,
   type ProviderRuntimeOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   CheckCircle2Icon,
   CheckIcon,

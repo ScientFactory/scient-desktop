@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- NCBI requests need a shared, bounded timer lane.
+// oxlint-disable effecttsgo/node-builtin-import -- NCBI requests need a shared, bounded timer lane.
 import * as NodeTimersPromises from "node:timers/promises";
 
 interface SerialRequestLaneOptions {

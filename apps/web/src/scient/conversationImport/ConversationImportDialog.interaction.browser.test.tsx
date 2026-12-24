@@ -2,18 +2,14 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 
 import {
   ConversationImportId,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ScientConversationImportError,
-  ThreadId,
   type ScientConversationImportConfirmRequest,
   type ScientConversationImportPreview,
-  type ServerConfig,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { useSyncExternalStore } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

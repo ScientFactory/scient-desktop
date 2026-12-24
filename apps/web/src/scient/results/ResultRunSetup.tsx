@@ -1,8 +1,8 @@
 import type {
   ComputeResultsSetupResult,
   ComputeResultsRerunInput,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useId, useState } from "react";
 

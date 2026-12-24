@@ -2,12 +2,9 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EnvironmentId,
-  WS_METHODS,
-  type WhatsAppLinkState,
-  type WhatsAppStatus,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { WhatsAppLinkState, WhatsAppStatus } from "@t3tools/contracts/scient/whatsapp";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentSubscription } from "../../state/query";

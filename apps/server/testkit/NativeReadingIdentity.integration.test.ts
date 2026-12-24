@@ -2,16 +2,10 @@ import type { NonNullableUsage, SDKMessage, SDKUserMessage } from "@anthropic-ai
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  ClaudeSettings,
-  CommandId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { ClaudeSettings } from "@t3tools/contracts/settings";
+import { CommandId, EventId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import { EventSinkV2 } from "../src/orchestration-v2/EventSink.ts";
@@ -104,6 +98,8 @@ const usage = {
   server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 },
   service_tier: "standard",
   speed: "standard",
+  fallback_credit: null,
+  output_tokens_details: { thinking_tokens: 0 },
 } satisfies NonNullableUsage;
 const assistantFrame = (text: string): SDKMessage => ({
   type: "assistant",
@@ -120,6 +116,7 @@ const assistantFrame = (text: string): SDKMessage => ({
     stop_sequence: null,
     container: null,
     context_management: null,
+    diagnostics: null,
     stop_details: null,
     usage,
   },
@@ -191,6 +188,7 @@ const makeFixture = Effect.fn("nativeReading.makeFixture")(function* () {
             renameSession: () => Effect.void,
             stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
             backgroundTasks: () => Effect.succeed(false),
+            hasListeningServer: Effect.succeed(false),
             mcpServerStatus: Effect.succeed([]),
             readMcpResource: () => Effect.die("unexpected MCP resource read"),
             mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),

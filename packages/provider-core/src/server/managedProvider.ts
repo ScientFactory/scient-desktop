@@ -1,8 +1,8 @@
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
-  type ServerProvider,
   ServerSettingsError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -38,6 +38,8 @@ interface ProviderSnapshotState {
   readonly checked: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
+  // SCIENT-FORK: the last account list a check read; a failed check has none.
+  readonly accounts: NonNullable<ServerProvider["connection"]>["accounts"];
 }
 
 function withUsageLimits(
@@ -129,6 +131,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly awaitEnrichmentOnRefresh?: boolean;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
+  /** Counts the first interval from the end of the startup check instead of from creation. */
+  readonly delayFirstInterval?: boolean;
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
@@ -156,10 +160,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     usageAuthLabel: undefined,
     checked: false,
     published: true,
+    accounts: initialSnapshot.connection?.accounts,
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
+  const firstCheck = yield* Deferred.make<void>();
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
     readonly generation: number;
@@ -380,7 +386,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : state.snapshot.auth.workspaceId;
           const retainedSnapshot = settingsDiffer
             ? probedSnapshot
-            : retainUnavailableAgentModels(state.snapshot, probedSnapshot);
+            : retainUnavailableAgentModels(state.snapshot, probedSnapshot, state.accounts);
           const usageAuthLabel =
             !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
@@ -409,6 +415,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               usageAuthLabel,
               checked: true,
               published: !deferPublish,
+              accounts:
+                probedSnapshot.connection?.accounts ??
+                (settingsDiffer ? undefined : state.accounts),
             },
           ] as const;
         });
@@ -718,7 +727,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           recheckPending && Duration.toMillis(Duration.fromInputUnsafe(configuredInterval)) > 0
             ? FAILED_CHECK_RECHECK_DELAY
             : configuredInterval;
-        // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - races the interval against a settings-change signal, not a timeout
+        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
         return Effect.raceFirst(
           Effect.sleep(
             Duration.toMillis(Duration.fromInputUnsafe(refreshInterval)) <= 0
@@ -747,6 +756,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(
+    (loop) => (input.delayFirstInterval ? Effect.andThen(Deferred.await(firstCheck), loop) : loop),
     // Runs for the provider's lifetime; under this span every check would join one endless trace.
     Effect.updateContext(Context.omit(Tracer.ParentSpan)<never>),
     Effect.forkScoped,
@@ -763,6 +773,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ),
     ),
     Effect.ignoreCause({ log: true }),
+    Effect.ensuring(Deferred.succeed(firstCheck, undefined)),
     Effect.forkScoped,
   );
 
@@ -770,9 +781,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
-    refresh: input
-      .resolveMaintenance({ fresh: true })
-      .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
+    refresh: Ref.get(snapshotStateRef).pipe(
+      // Resolving can contact the vendor or spawn its CLI, which a disabled instance must not do.
+      Effect.flatMap(({ snapshot }) =>
+        snapshot.enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void,
+      ),
+      Effect.andThen(refreshSnapshot),
+      Effect.tapError(Effect.logError),
+      Effect.orDie,
+    ),
     applyUsageLimits,
     refreshUsage: () => refreshUsage(),
     get streamChanges() {

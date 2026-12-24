@@ -1,14 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
-import { customModelImageInput } from "@t3tools/contracts";
+import { customModelImageInput } from "@t3tools/contracts/customModels";
 import type {
   CustomModel,
   CustomModelConnection,
   CustomModelProtocol,
-  ModelReasoningMetadata,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";

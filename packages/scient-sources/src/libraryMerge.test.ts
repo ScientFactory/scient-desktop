@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Merge tests exercise the real library files.
-// @effect-diagnostics globalDate:off -- Seeded receipts carry fixed ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- Merge tests exercise the real library files.
+// oxlint-disable effecttsgo/global-date -- Seeded receipts carry fixed ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

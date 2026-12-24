@@ -1,11 +1,8 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
-import type {
-  AgentSessionProjectCandidate,
-  EnvironmentId,
-  ProjectId,
-  ScopedProjectRef,
-} from "@t3tools/contracts";
-import { CommandId } from "@t3tools/contracts";
+import type { AgentSessionProjectCandidate } from "@t3tools/contracts/agentSessions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -23,7 +20,7 @@ import { readProjects, useProjects } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { StepShell } from "./StepShell";
@@ -359,7 +356,7 @@ export function ProjectImportStep({
                 {candidate.sources.map(formatSource).join(", ")} ·{" "}
                 {gt`${plural({ count: candidate.threadCount }, { one: part`${{ count: candidate.threadCount }} thread`, other: part`${{ count: candidate.threadCount }} threads` })}`}
                 {candidate.lastActiveAt
-                  ? ` · ${formatRelativeTimeLabel(candidate.lastActiveAt, undefined, messages)}`
+                  ? ` · ${formatRelativeTimeLabel(candidate.lastActiveAt, messages)}`
                   : ""}
               </span>
             </label>

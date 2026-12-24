@@ -1,6 +1,8 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { AccountsSnapshot, EnvironmentId } from "@t3tools/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import type { AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
 import { toastManager } from "~/components/ui/toast";
 import { accountsState } from "./accountsState";

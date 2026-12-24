@@ -44,8 +44,45 @@ index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09e
  	}
  	customElements.define(DIFFS_TAG_NAME, FileDiffContainer);
  }
+diff --git a/dist/dom/ColumnReconciler.js b/dist/dom/ColumnReconciler.js
+index 545a3446a17190214924f5fc445c51bb1a24db52..cff0a2f575febc75b65ceda077c1fce0f607e752 100644
+--- a/dist/dom/ColumnReconciler.js
++++ b/dist/dom/ColumnReconciler.js
+@@ -1,4 +1,5 @@
+ import { attributeFor, hastToHtml } from "../utils/hastToHtml.js";
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/dom/ColumnReconciler.ts
+ /**
+ * Keeps a code column's gutter and content children in step with a list of
+@@ -198,7 +199,7 @@ var ColumnReconciler = class {
+ 		let gutterCell = this.#gutter.firstElementChild;
+ 		let contentCell = this.#content.firstElementChild;
+ 		for (const spec of specs) {
+-			if (!(gutterCell instanceof HTMLElement) || !(contentCell instanceof HTMLElement)) throw new Error("ColumnReconciler: the columns have fewer rows than their specs");
++			if (!isHTMLElement(gutterCell) || !isHTMLElement(contentCell)) throw new Error("ColumnReconciler: the columns have fewer rows than their specs");
+ 			this.#rows.set(spec.key, {
+ 				gutter: gutterCell,
+ 				content: contentCell,
+@@ -224,7 +225,7 @@ function insertRun(parent, cursor, cells) {
+ 	const elements = new Array(cells.length);
+ 	let node = cursor == null ? parent.lastElementChild : cursor.previousElementSibling;
+ 	for (let index = cells.length - 1; index >= 0; index--) {
+-		if (!(node instanceof HTMLElement)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
++		if (!isHTMLElement(node)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
+ 		elements[index] = node;
+ 		node = node.previousElementSibling;
+ 	}
+@@ -236,7 +237,7 @@ function patchCell(element, previous, next) {
+ 		element.insertAdjacentHTML("beforebegin", hastToHtml(next));
+ 		const replacement = element.previousElementSibling;
+ 		element.remove();
+-		if (!(replacement instanceof HTMLElement)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
++		if (!isHTMLElement(replacement)) throw new Error("ColumnReconciler: a row cell did not parse to an element");
+ 		return {
+ 			element: replacement,
+ 			reset: true
 diff --git a/dist/editor/editStack.js b/dist/editor/editStack.js
-index 64cfe074d5945797bdc66b8b32ccd853e1f05761..0642609b56c2ae3cb6a35b6b48756e7f68ff360e 100644
+index 64cfe074d5945797bdc66b8b32ccd853e1f05761..59c1bd751b8f2697e8ccaf1594a6c4f51c931cf0 100644
 --- a/dist/editor/editStack.js
 +++ b/dist/editor/editStack.js
 @@ -1,3 +1,4 @@
@@ -53,11 +90,44 @@ index 64cfe074d5945797bdc66b8b32ccd853e1f05761..0642609b56c2ae3cb6a35b6b48756e7f
  //#region src/editor/editStack.ts
  /** Largest number of undo or redo entries kept; oldest entries drop first once exceeded. */
  const DEFAULT_EDIT_STACK_MAX_ENTRIES = 100;
-@@ -58,6 +59,14 @@ var EditStack = class EditStack {
+@@ -10,14 +11,29 @@ var EditStack = class EditStack {
+ 	#redoStack = [];
+ 	#maxEntries;
+ 	#canCoalesce = false;
++	// Scient: false while an editor whose history lives elsewhere (externalHistory) is attached.
++	#recording = true;
+ 	constructor(options) {
+ 		this.#maxEntries = Math.max(1, options?.maxEntries ?? DEFAULT_EDIT_STACK_MAX_ENTRIES);
+ 	}
+ 	get canUndo() {
+-		return this.#undoStack.length > 0;
++		return this.#recording && this.#undoStack.length > 0;
+ 	}
+ 	get canRedo() {
+-		return this.#redoStack.length > 0;
++		return this.#recording && this.#redoStack.length > 0;
++	}
++	get recording() {
++		return this.#recording;
++	}
++	/**
++	* Scient: stop or resume recording. While stopped nothing is recorded, undone or redone,
++	* and entries recorded before are kept only until the text changes, since they could no
++	* longer apply after it.
++	*/
++	setRecording(recording) {
++		if (this.#recording === recording) return;
++		this.#recording = recording;
++		this.#canCoalesce = false;
+ 	}
+ 	/** Return an independent, developer-editable history snapshot. */
+ 	getState() {
+@@ -57,6 +73,15 @@ var EditStack = class EditStack {
+ 		stack.#canCoalesce = state.canCoalesce;
  		return stack;
  	}
- 	/** Clears both the undo and redo stacks. */
 +	prepareExternal(source, edits) {
++		if (!this.#recording) return () => this.clear();
 +		const prepared = prepareExternalHistory(this.#undoStack, this.#redoStack, source, edits);
 +		return prepared ? () => {
 +			this.#undoStack = prepared.undo;
@@ -65,25 +135,103 @@ index 64cfe074d5945797bdc66b8b32ccd853e1f05761..0642609b56c2ae3cb6a35b6b48756e7f
 +			this.#canCoalesce = false;
 +		} : null;
 +	}
+ 	/** Clears both the undo and redo stacks. */
  	clear() {
  		this.#undoStack.length = 0;
- 		this.#redoStack.length = 0;
+@@ -69,6 +94,10 @@ var EditStack = class EditStack {
+ 	}
+ 	/** Pushes a new entry onto the undo stack. */
+ 	push(entry) {
++		if (!this.#recording) {
++			this.clear();
++			return;
++		}
+ 		this.#undoStack.push(entry);
+ 		this.clearRedo();
+ 		this.#canCoalesce = true;
+@@ -76,11 +105,13 @@ var EditStack = class EditStack {
+ 	}
+ 	/** Sets the selections after the last undo entry. */
+ 	setLastUndoSelectionsAfter(selections) {
++		if (!this.#recording) return;
+ 		const lastEntry = this.#undoStack[this.#undoStack.length - 1];
+ 		if (lastEntry !== void 0) lastEntry.selectionsAfter = selections.map((selection) => ({ ...selection }));
+ 	}
+ 	/** Sets the line annotations after the last undo entry. */
+ 	setLastUndoLineAnnotations(lineAnnotationsBefore, lineAnnotationsAfter) {
++		if (!this.#recording) return;
+ 		const lastEntry = this.#undoStack[this.#undoStack.length - 1];
+ 		if (lastEntry !== void 0) {
+ 			lastEntry.lineAnnotationsBefore = lineAnnotationsBefore.slice();
+@@ -89,6 +120,7 @@ var EditStack = class EditStack {
+ 	}
+ 	/** Returns the last undo entry, or `undefined` if empty. */
+ 	peekUndo() {
++		if (!this.#recording) return;
+ 		return this.#undoStack[this.#undoStack.length - 1];
+ 	}
+ 	/** Returns the last undo entry only while its coalescing group is open. */
+@@ -97,6 +129,10 @@ var EditStack = class EditStack {
+ 	}
+ 	/** Replaces the last undo entry with the given entry. */
+ 	replaceLastUndo(entry) {
++		if (!this.#recording) {
++			this.clear();
++			return;
++		}
+ 		if (this.#undoStack.length === 0) {
+ 			this.push(entry);
+ 			return;
+@@ -107,6 +143,7 @@ var EditStack = class EditStack {
+ 	}
+ 	/** Moves the latest undo entry to the redo stack and returns it, or `undefined` if empty. */
+ 	popUndoToRedo() {
++		if (!this.#recording) return;
+ 		const entry = this.#undoStack.pop();
+ 		if (entry !== void 0) {
+ 			this.#redoStack.push(entry);
+@@ -116,6 +153,7 @@ var EditStack = class EditStack {
+ 	}
+ 	/** Moves the latest redo entry back to the undo stack and returns it, or `undefined` if empty. */
+ 	popRedoToUndo() {
++		if (!this.#recording) return;
+ 		const entry = this.#redoStack.pop();
+ 		if (entry !== void 0) {
+ 			this.#undoStack.push(entry);
 diff --git a/dist/editor/editor.d.ts b/dist/editor/editor.d.ts
-index 30c476c7b7e559644fd8e190f570d25cc5c94eea..edbc1d1e5f1bd5b3c76b6477c6037ccbc18ca937 100644
+index 30c476c7b7e559644fd8e190f570d25cc5c94eea..9dc65d47cff129c9ac94bb7c15318706290b53af 100644
 --- a/dist/editor/editor.d.ts
 +++ b/dist/editor/editor.d.ts
-@@ -185,6 +185,9 @@ declare class Editor<EType extends EditorType = EditorType, LAnnotation = undefi
+@@ -36,6 +36,13 @@ type EditorComponent<EType extends EditorType, LAnnotation, Caret> = EType exten
+ interface EditorOptions<EType extends EditorType, LAnnotation, Caret> {
+   /** The maximum number of entries to keep in the undo stack. */
+   historyMaxEntries?: number;
++  /**
++   * Scient: the document's undo history lives outside the editor. The attached document records
++   * no native undo entries, `canUndo`/`canRedo` are false, native undo and redo do nothing, and
++   * `prepareExternalEdits` never rebases native history. The flag belongs to this editor: a
++   * released keyed document records native history again for its next editor. Defaults to false.
++   */
++  externalHistory?: boolean;
+   /**
+    * Retain and restore the attached component's vertical viewport position.
+    * Defaults to false because scroll views generally contain multiple items.
+@@ -184,6 +191,13 @@ declare class Editor<EType extends EditorType = EditorType, LAnnotation = undefi
+    * collapsed range after the final replacement, without moving focus or scroll.
     */
    replaceSearchMatches(matches: readonly MatchRange[], searchParams: SearchParams): MatchRange | undefined;
-   /** Whether there is an edit to undo. */
-+  /** Scient opt-in: prepare an exact, non-undoable external update, rebasing local history. */
++  /**
++   * Scient opt-in: prepare an exact, non-undoable external update. Rebases native history, or
++   * with `externalHistory` leaves it alone. Null while composing, when the editor does not show
++   * `expectedSource`, or when the result cannot be shown exactly. The commit throws when stale.
++   */
 +  prepareExternalEdits(expectedSource: string, edits: { start: number; end: number; text: string }[]): (() => void) | null;
 +  readonly isComposing: boolean;
+   /** Whether there is an edit to undo. */
    get canUndo(): boolean;
    /** Whether there is an undone edit to redo. */
-   get canRedo(): boolean;
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f63e3f77c 100644
+index b4c280390b52434f63fbe7916d81b150d9006fb4..a051a31c720d7cf960ece613957d2882c0bcb634 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -12,7 +12,7 @@ import { createSpriteElement } from "./sprite.js";
@@ -95,7 +243,15 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  import { EditStack } from "./editStack.js";
  import { getTextDocumentChangeTransaction } from "./textDocumentChangeTransaction.js";
  import { TextDocument } from "./textDocument.js";
-@@ -95,6 +95,8 @@ var Editor = class {
+@@ -71,6 +71,7 @@ var Editor = class {
+ 	#popoverManager;
+ 	#editorEventDisposes;
+ 	#globalEventDisposes;
++	#globalEventDocument;
+ 	#selectEventDisposes;
+ 	#detach;
+ 	#inChangeCallback = false;
+@@ -95,6 +96,8 @@ var Editor = class {
  	#deletionsColumn;
  	#overlayElement;
  	#overlayElements;
@@ -104,7 +260,29 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  	#caretElements;
  	#caretHighlightElements;
  	#primaryCaretElement;
-@@ -125,6 +127,7 @@ var Editor = class {
+@@ -117,6 +120,21 @@ var Editor = class {
+ 	#canMountSelectionAction = true;
+ 	#isPointerOverAnnotation = false;
+ 	#suppressNativeSelectionSync = false;
++	#offscreenCaretFocus = false;
++	/**
++	* Scient: the pointer press on the content whose selection the editor has not adopted yet:
++	* `{ pointerId, pointerType, released }`.
++	*/
++	#pendingPress;
++	/** Scient: the last selection the editor wrote to the browser, until a selectionchange is read. */
++	#writtenWindowSelection;
++	/**
++	* Scient: the browser has moved its selection for the author (a native navigation key or a
++	* mouse press) and that selection's selectionchange has not been read yet.
++	*/
++	#nativeSelectionMoved = false;
++	/** Scient: reads the browser's selection into the editor, as a selectionchange does. */
++	#readNativeSelection;
+ 	#contentHasFocus = false;
+ 	#focusRequest;
+ 	#isComposing = false;
+@@ -125,6 +143,7 @@ var Editor = class {
  	#altColumnDrag;
  	#shiftKeyPressed = false;
  	#selectionStart;
@@ -112,13 +290,43 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  	#deletedSelectionText = "";
  	#reservedSelections;
  	#initSelections;
-@@ -362,6 +365,54 @@ var Editor = class {
+@@ -184,6 +203,7 @@ var Editor = class {
+ 			...this.#options,
+ 			...options
+ 		};
++		this.#applyHistoryMode();
+ 		if (previousRenderCaret !== this.#options.renderCaret) {
+ 			this.#caretElements?.forEach((element) => element.remove());
+ 			this.#caretElements = void 0;
+@@ -244,6 +264,7 @@ var Editor = class {
+ 		const previousDiffSession = editSession.diffSession;
+ 		this.#initialState = void 0;
+ 		this.#editSession = editSession;
++		this.#applyHistoryMode();
+ 		this.#fileInstance = fileInstance;
+ 		this.#trackOwnedViewport();
+ 		this.#isRendering = true;
+@@ -285,10 +306,12 @@ var Editor = class {
+ 			this.cleanUp("recycle");
+ 			if (editSession.type === "file-diff" && editSession.diffSession == null) editSession.diffSession = previousDiffSession;
+ 			if (this.#detach == null && editStateKey != null) {
++				editSession.document?.setHistoryRecording(true);
+ 				if (editor.type === "file") EditStateManager.releaseFile(editStateKey, editor);
+ 				else EditStateManager.releaseFileDiff(editStateKey, editor);
+ 			}
+ 			this.#editSession = previousSession;
++			this.#applyHistoryMode();
+ 			if (this.#detach == null) {
+ 				this.#fileInstance = void 0;
+ 				this.#trackOwnedViewport();
+@@ -361,14 +384,73 @@ var Editor = class {
+ 		}
  		return [replacementEnd, replacementEnd];
  	}
- 	/** Whether there is an edit to undo. */
 +	prepareExternalEdits(expectedSource, edits) {
 +		const document = this.#editSession?.document;
 +		if (!document || this.#isComposing || document.getText() !== expectedSource) return null;
++		this.#applyHistoryMode();
 +		// The document keeps "\n" line breaks and adds the file's line ending only on the way out,
 +		// so each offset drops the "\r\n" pairs before it. An edit inside a pair, or a result
 +		// the document cannot show exactly, such as mixed line endings, declines.
@@ -148,10 +356,11 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
 +			if (start === null || end === null) return null;
 +			internalEdits.push({ start, end, text: normalizeLineBreaks(edit.text) });
 +		}
++		const recordsHistory = document.recordsHistory;
 +		const prepared = internalEdits.length === 0 ? () => void 0 : document.prepareExternalEdits(internalEdits);
 +		if (!prepared) return null;
 +		return () => {
-+			if (this.#editSession?.document !== document || document.getText() !== expectedSource || this.#isComposing)
++			if (this.#editSession?.document !== document || document.getText() !== expectedSource || this.#isComposing || document.recordsHistory !== recordsHistory)
 +				throw new Error("External editor update became stale");
 +			// External updates neither steal focus nor scroll to the caret.
 +			const selections = this.#selections;
@@ -164,10 +373,27 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
 +		};
 +	}
 +	get isComposing() { return this.#isComposing; }
+ 	/** Whether there is an edit to undo. */
  	get canUndo() {
++		if (this.#options.externalHistory === true) return false;
  		return (this.#editSession ?? this.#initialState)?.document?.canUndo ?? false;
  	}
-@@ -536,6 +587,7 @@ var Editor = class {
+ 	/** Whether there is an undone edit to redo. */
+ 	get canRedo() {
++		if (this.#options.externalHistory === true) return false;
+ 		return (this.#editSession ?? this.#initialState)?.document?.canRedo ?? false;
+ 	}
++	/**
++	* Scient: with `externalHistory`, the attached document records no undo history of its own.
++	* The flag belongs to this editor: a released document records again for its next editor.
++	*/
++	#applyHistoryMode() {
++		this.#editSession?.document?.setHistoryRecording(this.#options.externalHistory !== true);
++	}
+ 	/** Undo the last edit. Does nothing when there is nothing to undo. */
+ 	undo() {
+ 		this.__assertOutsideChangeCallback("Editor.undo");
+@@ -536,6 +618,7 @@ var Editor = class {
  		const fileInstance = this.#fileInstance;
  		const recycle = reason === "recycle";
  		this.#virtualizedInstance?.cancelScroll(this.#handleCaretRevealDone);
@@ -175,7 +401,15 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  		this.#cancelEditPrediction(true, false);
  		if (!recycle) this.#editPredictionHistory = [];
  		const editSession = this.#editSession;
-@@ -584,6 +636,7 @@ var Editor = class {
+@@ -553,6 +636,7 @@ var Editor = class {
+ 		}
+ 		this.#globalEventDisposes?.forEach((dispose) => dispose());
+ 		this.#globalEventDisposes = void 0;
++		this.#globalEventDocument = void 0;
+ 		this.#editorEventDisposes?.forEach((dispose) => dispose());
+ 		this.#editorEventDisposes = void 0;
+ 		if (!recycle) {
+@@ -584,6 +668,7 @@ var Editor = class {
  		this.#contentHasFocus = false;
  		this.#overlayElement?.remove();
  		this.#overlayElement = void 0;
@@ -183,7 +417,15 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  		this.#resizeObserver?.disconnect();
  		this.#resizeObserver = void 0;
  		this.#fontRemeasureScheduled = false;
-@@ -657,6 +710,7 @@ var Editor = class {
+@@ -628,6 +713,7 @@ var Editor = class {
+ 		return capturedDiffSession.hasChanges || hasEditorState || document?.canUndo === true || document?.canRedo === true;
+ 	}
+ 	#releaseEditSession(discardDiffState = false) {
++		this.#editSession?.document?.setHistoryRecording(true);
+ 		const editStateKey = this.#editStateKey;
+ 		if (editStateKey == null) return;
+ 		const editor = this.#getTypedEditor;
+@@ -657,6 +743,7 @@ var Editor = class {
  	}
  	/** @internal */
  	__captureFocusForDOMReplacement() {
@@ -191,7 +433,41 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  		const contentElement = this.#contentElement;
  		const shadowActiveElement = this.#fileContainer?.shadowRoot?.activeElement;
  		if (contentElement != null && (this.#contentHasFocus || shadowActiveElement === contentElement || shadowActiveElement != null && contentElement.contains(shadowActiveElement))) {
-@@ -839,7 +893,9 @@ var Editor = class {
+@@ -708,12 +795,16 @@ var Editor = class {
+ 			editSession.editor = void 0;
+ 			editSession.document = new TextDocument(file.name, file.contents, languageId, 0, new EditStack({ maxEntries: this.#options.historyMaxEntries }));
+ 			editSession.diffSession = void 0;
++			this.#applyHistoryMode();
+ 			this.#tokenizer?.cleanUp();
+ 			this.#tokenizer = void 0;
+ 			this.#resetState();
+ 			this.#wrapLineOffsetsCache.clear();
+ 			this.#selections = this.#initSelections;
+-		} else this.#applyExternalDocumentReplacement(editSession, file.contents, lineAnnotations);
++		} else {
++			this.#applyHistoryMode();
++			this.#applyExternalDocumentReplacement(editSession, file.contents, lineAnnotations);
++		}
+ 		editSession.fileInfo = {
+ 			name: file.name,
+ 			lang: file.lang
+@@ -765,6 +856,7 @@ var Editor = class {
+ 			if (this.#themeStyleElement !== void 0) shadowRoot.appendChild(this.#themeStyleElement);
+ 			if (this.#spriteElement !== void 0) shadowRoot.prepend(this.#spriteElement);
+ 		}
++		this.#listenDocument(fileContainer.ownerDocument);
+ 		const languageId = fileOrDiff.lang ?? getFiletypeFromFileName(fileOrDiff.name);
+ 		const contents = "contents" in fileOrDiff ? fileOrDiff.contents : fileOrDiff.additionLines.join("");
+ 		if (editSession.document == null || editSession.fileInfo == null) {
+@@ -784,6 +876,7 @@ var Editor = class {
+ 			this.#selections = this.#initSelections;
+ 			if (typeof process !== "undefined" && process.env.NODE_ENV === "development" && this.#options.__debug === true) console.log("[diffs/editor] text document initialized from", fileOrDiff.name);
+ 		}
++		this.#applyHistoryMode();
+ 		const textDocument = editSession.document;
+ 		if (this.#tokenizer != null && this.#tokenizer.highlighter !== highlighter) {
+ 			this.#tokenizer.cleanUp();
+@@ -839,7 +932,9 @@ var Editor = class {
  				this.#initSelections = void 0;
  				this.#scrollToPrimaryCaret(false, "center");
  			} else if (this.#scrollingToLine !== void 0) this.#scrollToLine(this.#scrollingToLine, this.#scrollingToLineChar, this.#scrollingToLineNoFocus);
@@ -202,7 +478,18 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
  			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
  			if (restoreEditorStateOnSync) {
-@@ -1022,6 +1078,19 @@ var Editor = class {
+@@ -946,6 +1041,10 @@ var Editor = class {
+ 		this.#contentWidthCache = void 0;
+ 		this.#resetSelectionGesture();
+ 		this.#suppressNativeSelectionSync = false;
++		this.#offscreenCaretFocus = false;
++		this.#pendingPress = void 0;
++		this.#nativeSelectionMoved = false;
++		this.#writtenWindowSelection = void 0;
+ 		this.#overlayElements?.forEach((el) => el.remove());
+ 		this.#overlayElements = void 0;
+ 		this.#caretElements?.forEach((element) => element.remove());
+@@ -1022,9 +1121,29 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();
  		this.#overlayElement = h("div", { dataset: "editorOverlay" });
@@ -219,14 +506,33 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
 +			},
 +			textContent: "0"
 +		}, this.#overlayElement);
++	}
++	// The file can be drawn into another window, whose document gets the events and holds the selection.
++	#listenDocument(ownerDocument) {
++		if (this.#globalEventDocument === ownerDocument) return;
++		this.#globalEventDisposes?.forEach((dispose) => dispose());
++		this.#globalEventDocument = ownerDocument;
  		const replacementFocusTargetIsContent = (event) => {
  			const target = event.composedPath()[0];
- 			return target instanceof Node && this.#contentElement?.contains(target) === true;
-@@ -1034,7 +1103,11 @@ var Editor = class {
+-			return target instanceof Node && this.#contentElement?.contains(target) === true;
++			// Rows parsed from HTML in another window are not instances of this window's Node.
++			return target != null && "nodeType" in target && this.#contentElement?.contains(target) === true;
+ 		};
+ 		const cancelReplacementFocus = () => {
+ 			if (this.#focusRequest?.restore == null) return;
+@@ -1032,14 +1151,24 @@ var Editor = class {
+ 			this.#contentHasFocus = false;
+ 		};
  		const finishMouseSelection = (event) => {
++			// Scient: end this pointer's press on the content, for every pointer type. Another
++			// pointer's release leaves it alone.
++			const pendingPress = this.#pendingPress?.pointerId === event.pointerId ? this.#pendingPress : void 0;
++			if (pendingPress !== void 0) this.#finishPendingPress(pendingPress, event.type === "pointercancel");
  			if (event.pointerType !== "mouse") return;
  			const refocusEditor = this.#isGutterMouseDown;
-+			const primarySelection = this.#isContentMouseDown ? this.#selections?.at(-1) : void 0;
++			// Scient: a quick click can end before its selectionchange arrives; until it does, the
++			// editor's selection is the one from before the press and says nothing about this gesture.
++			const primarySelection = this.#isContentMouseDown && pendingPress === void 0 ? this.#selections?.at(-1) : void 0;
 +			const renderRange = this.#renderRange;
 +			const selectionLeavesRenderRange = primarySelection !== void 0 && renderRange !== void 0 && (primarySelection.start.line < renderRange.startingLine || primarySelection.end.line >= renderRange.startingLine + renderRange.totalLines);
  			this.#resetSelectionGesture();
@@ -234,7 +540,29 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  			if (refocusEditor) this.#focus();
  			if (this.#options.enabledSelectionAction === true && this.#selections !== void 0 && this.#selections.length > 0 && !isCollapsedSelection(this.#selections.at(-1))) this.#updateSelections(this.#selections);
  		};
-@@ -1061,15 +1134,17 @@ var Editor = class {
+ 		this.#globalEventDisposes = [
+-			addEventListener(document, "focusin", (event) => {
++			addEventListener(ownerDocument, "focusin", (event) => {
+ 				if (!replacementFocusTargetIsContent(event)) {
+ 					if (this.#focusRequest != null) {
+ 						this.#cancelFocusRequest();
+@@ -1048,28 +1177,41 @@ var Editor = class {
+ 					cancelReplacementFocus();
+ 				}
+ 			}, { passive: true }),
+-			addEventListener(document, "pointerdown", (event) => {
++			addEventListener(ownerDocument, "pointerdown", (event) => {
+ 				if (replacementFocusTargetIsContent(event)) this.#cancelFocusRequest();
+ 				else queueMicrotask(cancelReplacementFocus);
+ 			}, {
+ 				capture: true,
+ 				passive: true
+ 			}),
+-			addEventListener(document, "selectionchange", () => {
++			addEventListener(ownerDocument, "selectionchange", this.#readNativeSelection = () => {
+ 				const shadowRoot = this.#fileContainer?.shadowRoot;
+ 				if (shadowRoot == null || !this.#canReadNativeSelection()) return;
++				this.#nativeSelectionMoved = false;
  				if (this.#selections !== void 0 && this.#selections.length > 1 && !this.#isContentMouseDown) return;
  				const composedRange = getComposedSelectionRange(shadowRoot);
  				if (composedRange === void 0 || !this.#rangeBelongsToEditor(composedRange)) return;
@@ -242,6 +570,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
 +				let selection = convertSelection(composedRange, 0);
 +				if (this.#isContentMouseDown && !this.#shiftKeyPressed && this.#selectionStart !== void 0) selection = this.#resolveMouseDragSelection(composedRange, selection);
  				if (selection === void 0) return;
++				// Scient: the selectionchange for a selection the editor wrote itself (a caret put back
++				// after rows were replaced) can arrive after the editor's own selection has moved on,
++				// for example after Shift+arrows under load. It is an echo, not the author's selection.
++				const written = this.#writtenWindowSelection;
++				this.#writtenWindowSelection = void 0;
++				if (written !== void 0 && !this.#isContentMouseDown && !this.#pressAwaitsSelection() && comparePosition(written.start, selection.start) === 0 && comparePosition(written.end, selection.end) === 0) {
++					const primarySelection = this.#selections?.at(-1);
++					if (primarySelection !== void 0 && (comparePosition(primarySelection.start, written.start) !== 0 || comparePosition(primarySelection.end, written.end) !== 0)) return;
++				}
++				this.#pendingPress = void 0;
  				if (this.#isContentMouseDown && this.#shiftKeyPressed && this.#selections !== void 0 && this.#selections.length > 0) {
  					const primarySelection = this.#selections.at(-1);
  					this.#updateSelections([extendSelection(primarySelection, selection)]);
@@ -255,7 +593,35 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  				else if (this.#selections !== void 0 && this.#selections.length === 1) {
  					const previous = this.#selections[0];
  					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1104,8 +1179,50 @@ var Editor = class {
+@@ -1081,20 +1223,23 @@ var Editor = class {
+ 				if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
+ 				else this.#updateSelections([selection]);
+ 			}, { passive: true }),
+-			addEventListener(document, "pointerup", finishMouseSelection, { passive: true }),
+-			addEventListener(document, "pointercancel", finishMouseSelection, { passive: true }),
+-			addEventListener(document, "keydown", (e) => {
++			addEventListener(ownerDocument, "pointerup", finishMouseSelection, { passive: true }),
++			addEventListener(ownerDocument, "pointercancel", finishMouseSelection, { passive: true }),
++			addEventListener(ownerDocument, "keydown", (e) => {
+ 				if (e.key === "Shift") this.#selectionStart = this.#selections?.at(-1);
+ 				else if (e.key === "Alt" && !e.repeat && this.#contentHasFocus && this.#options.editPrediction?.mode === "subtle") {
+ 					this.#editPredictionRevealed = !this.#editPredictionRevealed;
+ 					this.#updateSelections(this.#selections ?? []);
+ 				}
+ 			}, { passive: true }),
+-			addEventListener(document, "keyup", (e) => {
++			addEventListener(ownerDocument, "keyup", (e) => {
+ 				if (e.key === "Shift") this.#selectionStart = void 0;
+ 			}, { passive: true })
+ 		];
+ 	}
++	#getOwnerDocument() {
++		return this.#fileContainer?.ownerDocument ?? document;
++	}
+ 	#resetSelectionGesture() {
+ 		this.#selectEventDisposes?.forEach((dispose) => dispose());
+ 		this.#selectEventDisposes = void 0;
+@@ -1104,8 +1249,50 @@ var Editor = class {
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -270,7 +636,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
 +		if (!this.#dragAnchorUnmounted) return selection;
 +		let focus;
 +		if (selection !== void 0) {
-+			const direction = window.getSelection()?.direction;
++			const direction = this.#getOwnerDocument().getSelection()?.direction;
 +			if (direction === "backward") focus = selection.start;
 +			else if (direction === "forward") focus = selection.end;
 +			else focus = renderRange !== void 0 && selectionStart.end.line >= renderRange.startingLine + renderRange.totalLines ? selection.start : selection.end;
@@ -306,7 +672,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1130,6 +1247,7 @@ var Editor = class {
+@@ -1130,6 +1317,7 @@ var Editor = class {
  		this.#editorEventDisposes = [
  			addEventListener(contentEl, "focus", () => {
  				this.#contentHasFocus = true;
@@ -314,7 +680,21 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  				onFocus?.();
  				if (!this.#isContentMouseDown && !this.#isComposing && this.#focusRequest == null && this.#selections !== void 0 && this.#selections.length > 0) this.#setWindowSelection(this.#selections.at(-1));
  			}, { passive: true }),
-@@ -1163,6 +1281,7 @@ var Editor = class {
+@@ -1141,7 +1329,13 @@ var Editor = class {
+ 			addEventListener(contentEl, "pointerdown", (e) => {
+ 				this.#canMountSelectionAction = true;
+ 				if (this.#focusRequest?.restore != null) this.#cancelFocusRequest();
++				this.#pendingPress = {
++					pointerId: e.pointerId,
++					pointerType: e.pointerType,
++					released: false
++				};
+ 				this.#suppressNativeSelectionSync = false;
++				this.#offscreenCaretFocus = false;
+ 				if (e.pointerType !== "mouse") return;
+ 				this.#altColumnDrag = void 0;
+ 				if (this.#isDeletedLineTarget(e)) {
+@@ -1163,6 +1357,7 @@ var Editor = class {
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -322,10 +702,101 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1296,6 +1415,14 @@ var Editor = class {
+@@ -1172,7 +1367,7 @@ var Editor = class {
+ 					};
+ 					this.#reservedSelections = void 0;
+ 					this.#updateSelections([]);
+-					selectEventDisposes.push(addEventListener(document, "pointermove", (moveEvent) => {
++					selectEventDisposes.push(addEventListener(this.#getOwnerDocument(), "pointermove", (moveEvent) => {
+ 						const drag = this.#altColumnDrag;
+ 						if (drag === void 0 || moveEvent.pointerType !== "mouse" || moveEvent.pointerId !== drag.pointerId) return;
+ 						drag.clientX = moveEvent.clientX;
+@@ -1182,6 +1377,10 @@ var Editor = class {
+ 						passive: true
+ 					}));
+ 				} else if (e.button === 0 && isPrimaryModifier(e)) this.#reservedSelections = this.#selections?.map((selection) => ({ ...selection }));
++				// Scient: a plain or Shift press places the browser's selection on press. A press that
++				// adds a caret (Cmd/Ctrl) or draws columns (Alt) only takes effect through the editor's
++				// own handling during the press, so its browser selection alone is not the author's.
++				else this.#nativeSelectionMoved = true;
+ 				this.#replaceSelectEventListeners(selectEventDisposes);
+ 				if (e.shiftKey) {
+ 					const primarySelection = this.#selections?.at(-1);
+@@ -1199,8 +1398,18 @@ var Editor = class {
+ 			addEventListener(contentEl, "keydown", (e) => {
+ 				if (!targetIsContentElement(e)) return;
+ 				this.#canMountSelectionAction = true;
+-				this.#suppressNativeSelectionSync = false;
++				this.#pendingPress = void 0;
++				// Scient: while the caret's row is not rendered, the browser's own caret is elsewhere;
++				// it must not replace the editor's caret, whatever key is pressed.
++				const offscreenCaret = this.#offscreenCaretFocus && this.#primaryCaretIsOffscreen();
++				if (!offscreenCaret) {
++					this.#suppressNativeSelectionSync = false;
++					this.#offscreenCaretFocus = false;
++				}
+ 				if (e.isComposing || e.keyCode === 229) return;
++				// Scient: a key the editor handles itself (arrows, Shift+arrows, Tab, commands) starts
++				// from the editor's selection.
++				this.#syncPendingNativeSelection();
+ 				if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.isComposing && !this.#isComposing && (!e.altKey || this.#options.editPrediction?.mode === "subtle") && this.#editPrediction?.rendered === true) {
+ 					this.#acceptEditPrediction();
+ 					e.preventDefault();
+@@ -1238,6 +1447,14 @@ var Editor = class {
+ 					e.preventDefault();
+ 					return;
+ 				}
++				// Scient: a key the browser would move the caret with (Option+arrows, Page Up/Down)
++				// would start from the browser's caret, not the editor's. Reveal the editor's caret
++				// instead; once its row is rendered, the next press moves from it.
++				if (offscreenCaret && isNativeNavigationKey(e)) {
++					e.preventDefault();
++					this.#scrollToPrimaryCaret();
++					return;
++				}
+ 				if ((e.key.length === 1 ? e.key.toLowerCase() : e.key) === "v" && isPrimaryModifier(e)) {
+ 					if (e.repeat) {
+ 						e.preventDefault();
+@@ -1258,6 +1475,17 @@ var Editor = class {
+ 					}
+ 				}
+ 			}),
++			// Scient: registered after the handler above, so it sees whether the editor took the key.
++			// A navigation key the editor leaves to the browser (Page Up/Down, Option+arrows) moves
++			// the browser's selection, and that selection is the author's: read it before the next
++			// edit even if its selectionchange has not arrived yet. A pending focus request
++			// would drop its selectionchange and then put back the editor's earlier selection; focus
++			// is already here and the request set the browser's selection when it was made, so end it.
++			addEventListener(contentEl, "keydown", (e) => {
++				if (!targetIsContentElement(e) || e.defaultPrevented || e.isComposing || this.#isComposing || !isNativeNavigationKey(e)) return;
++				this.#nativeSelectionMoved = true;
++				this.#cancelFocusRequest();
++			}),
+ 			addEventListener(contentEl, "copy", (e) => {
+ 				if (!targetIsContentElement(e)) return;
+ 				e.preventDefault();
+@@ -1267,6 +1495,7 @@ var Editor = class {
+ 			addEventListener(contentEl, "cut", (e) => {
+ 				if (!targetIsContentElement(e)) return;
+ 				e.preventDefault();
++				this.#syncPendingNativeSelection();
+ 				if (this.#isDeletedTextSelectionActive()) e.clipboardData?.setData("text", this.#deletedTextForClipboard());
+ 				else {
+ 					const selectionTexts = this.#getSelectionClipboardTexts();
+@@ -1276,6 +1505,7 @@ var Editor = class {
+ 			addEventListener(contentEl, "paste", (e) => {
+ 				if (!targetIsContentElement(e)) return;
+ 				e.preventDefault();
++				this.#syncPendingNativeSelection();
+ 				const clipboardData = e.clipboardData;
+ 				const textDocument = this.#editSession?.document;
+ 				if (clipboardData === null || textDocument === void 0) return;
+@@ -1296,6 +1526,16 @@ var Editor = class {
  					this.#cancelEditPrediction(true);
  					return;
  				}
++				// Scient: the edit applies to the selection the author made, not the one before it.
++				this.#syncPendingNativeSelection();
 +				// The first beforeinput may precede the browser's selectionchange.
 +				// Adopt only an owned native range when no editor selection exists.
 +				if (!this.#selections?.length) {
@@ -337,7 +808,33 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  				e.preventDefault();
  				this.#handleInput(e.inputType, e.data);
  			}),
-@@ -1397,6 +1524,7 @@ var Editor = class {
+@@ -1305,6 +1545,8 @@ var Editor = class {
+ 			}),
+ 			addEventListener(contentEl, "compositionstart", (e) => {
+ 				if (!targetIsContentElement(e)) return;
++				// Scient: the composition commits at the editor's selection; read it before composing.
++				this.#syncPendingNativeSelection();
+ 				this.#cancelEditPrediction(true);
+ 				this.#setComposing(true);
+ 			}, { passive: true }),
+@@ -1336,6 +1578,7 @@ var Editor = class {
+ 		}, { passive: true }), addEventListener(deletionsCode, "click", this.#moveCaretFromReadOnlyClick, { passive: true }));
+ 		this.#editorEventDisposes.push(addEventListener(contentEl, "click", (e) => {
+ 			if (this.#isDeletedLineTarget(e)) this.#moveCaretFromReadOnlyClick(e);
++			else if (e.pointerType === "touch" || e.pointerType === "pen") this.#adoptTapSelection(e);
+ 		}, { passive: true }));
+ 		if (gutterEl !== void 0) {
+ 			const resolveGutterTarget = (eventTarget, includeContentLine = false) => {
+@@ -1379,7 +1622,7 @@ var Editor = class {
+ 				this.#updateSelections([selection]);
+ 				this.#setWindowSelection(selection);
+ 				this.#focus();
+-				this.#replaceSelectEventListeners([addEventListener(document, "mousemove", (e) => {
++				this.#replaceSelectEventListeners([addEventListener(this.#getOwnerDocument(), "mousemove", (e) => {
+ 					if (!this.#isGutterMouseDown) return;
+ 					const textDocument = this.#editSession?.document;
+ 					const lineIndex = resolveEditableLine(resolveGutterTarget(e.composedPath()[0], true));
+@@ -1397,6 +1640,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -345,7 +842,16 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1852,7 +1980,9 @@ var Editor = class {
+@@ -1628,7 +1872,7 @@ var Editor = class {
+ 	}
+ 	#applyHistoryChange(command) {
+ 		const textDocument = this.#editSession?.document;
+-		if (textDocument == null) return;
++		if (textDocument == null || this.#options.externalHistory === true) return;
+ 		if (command === "undo" && !textDocument.canUndo || command === "redo" && !textDocument.canRedo) return;
+ 		const selections = this.#selections;
+ 		const selectionOffsets = selections?.map((selection) => [textDocument.offsetAt(selection.start), textDocument.offsetAt(selection.end)]);
+@@ -1852,7 +2096,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -356,7 +862,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,12 +1990,12 @@ var Editor = class {
+@@ -1860,12 +2106,12 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -372,22 +878,137 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  		}
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
-@@ -2013,7 +2143,13 @@ var Editor = class {
+@@ -1945,6 +2191,19 @@ var Editor = class {
+ 		}
+ 	}
+ 	#focus(position, preventScroll = true, restore) {
++		// Scient: a caret on a row the virtualizer has not rendered cannot take a window selection.
++		// Focus now, leaving the caret and the scroll where they are, and keep the browser's own
++		// caret placement from replacing it until the caret's row is rendered again.
++		if (position !== void 0) {
++			if (this.#getLineElement(position.line) == null) {
++				// A pointer press is placing the caret: its selection, still to arrive, must be adopted.
++				if (!this.#pressAwaitsSelection()) {
++					this.#suppressNativeSelectionSync = true;
++					this.#offscreenCaretFocus = true;
++				}
++				position = void 0;
++			} else if (this.#offscreenCaretFocus) this.#releaseOffscreenCaretFocus();
++		}
+ 		this.#contentHasFocus = true;
+ 		const contentElement = this.#contentElement;
+ 		const restoreIsAvailable = () => {
+@@ -1980,6 +2239,81 @@ var Editor = class {
+ 		if (restoreIsAvailable()) this.#contentElement?.focus({ preventScroll });
+ 		else this.#contentHasFocus = false;
+ 	}
++	/**
++	* Scient: whether a pointer press is placing a selection the editor has yet to read. A mouse
++	* places it on press; touch and pen place it on release (a tap), so until then their press
++	* leaves the offscreen caret protected.
++	*/
++	#pressAwaitsSelection() {
++		const press = this.#pendingPress;
++		return press !== void 0 && (press.pointerType === "mouse" || press.released);
++	}
++	/** Scient: the press's pointer was released or cancelled. */
++	#finishPendingPress(press, cancelled) {
++		const touchOrPen = press.pointerType !== "mouse";
++		if (cancelled && touchOrPen) {
++			// A cancelled touch or pen press (one the browser turned into a scroll) places no selection.
++			this.#pendingPress = void 0;
++			this.#protectOffscreenCaret();
++			return;
++		}
++		press.released = true;
++		// A tap places its caret now, even if its press let the caret be protected again.
++		if (touchOrPen) {
++			this.#suppressNativeSelectionSync = false;
++			this.#offscreenCaretFocus = false;
++		}
++		// A press that never changes the selection has no selectionchange; stop waiting for one.
++		// Only for this press: a later press keeps waiting for its own.
++		queueRender(() => {
++			if (this.#pendingPress !== press) return;
++			this.#pendingPress = void 0;
++			// A touch or pen lifted without selecting leaves the editor's caret where it was.
++			if (touchOrPen) this.#protectOffscreenCaret();
++		});
++	}
++	/** Scient: keep the browser's caret from replacing the editor's while the caret's row is not rendered. */
++	#protectOffscreenCaret() {
++		if (!this.#primaryCaretIsOffscreen()) return;
++		this.#suppressNativeSelectionSync = true;
++		this.#offscreenCaretFocus = true;
++	}
++	#releaseOffscreenCaretFocus() {
++		if (!this.#offscreenCaretFocus) return;
++		this.#offscreenCaretFocus = false;
++		this.#suppressNativeSelectionSync = false;
++	}
++	/**
++	* Scient: before an edit, a command key or a composition, read the browser's selection if a mouse
++	* press or a native navigation key moved it and its selectionchange has not arrived yet (it comes
++	* as a later task). Not during a mouse press, whose own selectionchange flow is still running.
++	*/
++	#syncPendingNativeSelection() {
++		if (this.#nativeSelectionMoved && !this.#isContentMouseDown) this.#readNativeSelection?.();
++	}
++	/**
++	* Scient: a tap's click. The browser put the tap's caret there with the compatibility mousedown
++	* just before the click; that selectionchange can arrive after the editor protected its
++	* offscreen caret again following the release. A browser selection inside the tapped row is the
++	* tap's own, so the editor takes it; any other browser selection is left alone.
++	*/
++	#adoptTapSelection(event) {
++		const target = event.composedPath()[0];
++		const row = target?.nodeType === 1 ? target.closest("[data-line]") : null;
++		const shadowRoot = this.#fileContainer?.shadowRoot;
++		const range = row != null && shadowRoot != null ? getComposedSelectionRange(shadowRoot) : void 0;
++		if (range === void 0 || !row.contains(range.startContainer) || !row.contains(range.endContainer) || !this.#rangeBelongsToEditor(range)) return;
++		this.#pendingPress = void 0;
++		this.#suppressNativeSelectionSync = false;
++		this.#offscreenCaretFocus = false;
++		this.#cancelFocusRequest();
++		this.#readNativeSelection?.();
++	}
++	/** Scient: whether the primary caret is on a row the virtualizer has not rendered. */
++	#primaryCaretIsOffscreen() {
++		const primarySelection = this.#selections?.at(-1);
++		return primarySelection !== void 0 && this.#getLineElement(getCaretPosition(primarySelection).line) == null;
++	}
+ 	#releaseFocusRequest(request) {
+ 		if (this.#focusRequest === request) this.#focusRequest = void 0;
+ 	}
+@@ -2013,7 +2347,6 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
 -		if (this.#getLineElement(primaryPosition.line) == null) return;
-+		if (this.#getLineElement(primaryPosition.line) == null) {
-+			const request = { restore: void 0 };
-+			this.#cancelFocusRequest();
-+			this.#focusRequest = request;
-+			queueRender(() => this.#releaseFocusRequest(request));
-+			return;
-+		}
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2123,6 +2259,16 @@ var Editor = class {
+@@ -2072,7 +2405,7 @@ var Editor = class {
+ 		else this.#scrollToPrimaryCaret();
+ 	}
+ 	#setWindowSelection(selection) {
+-		const winSelection = window.getSelection();
++		const winSelection = this.#getOwnerDocument().getSelection();
+ 		if (winSelection === null) return;
+ 		let { start, end, direction } = selection;
+ 		if (comparePosition(start, end) > 0) [start, end] = [end, start];
+@@ -2089,6 +2422,10 @@ var Editor = class {
+ 		];
+ 		try {
+ 			winSelection.setBaseAndExtent(anchorNode, clampDomOffset(anchorNode, anchorOffset), focusNode, clampDomOffset(focusNode, focusOffset));
++			this.#writtenWindowSelection = {
++				start,
++				end
++			};
+ 		} catch (err) {
+ 			console.error("[diffs/editor] failed to update window selection:", err);
+ 		}
+@@ -2123,6 +2460,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -404,7 +1025,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2291,19 @@ var Editor = class {
+@@ -2145,6 +2492,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -424,7 +1045,43 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -3370,6 +3529,7 @@ var Editor = class {
+@@ -2246,7 +2606,7 @@ var Editor = class {
+ 		const anchorIndex = rows.indexOf(anchorContent);
+ 		const focusIndex = rows.indexOf(focusContent);
+ 		const [topContent, bottomContent] = focusIndex < anchorIndex ? [focusContent, anchorContent] : [anchorContent, focusContent];
+-		const winSelection = window.getSelection();
++		const winSelection = this.#getOwnerDocument().getSelection();
+ 		if (winSelection !== null) {
+ 			const range = document.createRange();
+ 			range.setStart(topContent, 0);
+@@ -2273,7 +2633,7 @@ var Editor = class {
+ 		const anchorContent = this.#contentRowForGutterRow(gutterRow, contentColumn);
+ 		if (anchorContent === void 0) return false;
+ 		this.#selectDeletedLines(anchorContent, anchorContent, code);
+-		if (isMouse) this.#replaceSelectEventListeners([addEventListener(document, "mousemove", (moveEvent) => {
++		if (isMouse) this.#replaceSelectEventListeners([addEventListener(this.#getOwnerDocument(), "mousemove", (moveEvent) => {
+ 			const moveTarget = moveEvent.composedPath()[0];
+ 			const moveGutter = moveTarget instanceof HTMLElement ? moveTarget.closest("[data-column-number]") : null;
+ 			if (moveGutter instanceof HTMLElement && code.contains(moveGutter)) {
+@@ -2287,7 +2647,7 @@ var Editor = class {
+ 		return this.#fileContainer?.shadowRoot?.querySelector("pre")?.hasAttribute("data-deleted-text-selection") ?? false;
+ 	}
+ 	#deletedTextForClipboard() {
+-		return this.#deletedSelectionText !== "" ? this.#deletedSelectionText : window.getSelection()?.toString() ?? "";
++		return this.#deletedSelectionText !== "" ? this.#deletedSelectionText : this.#getOwnerDocument().getSelection()?.toString() ?? "";
+ 	}
+ 	#setDeletedTextSelectionActive(active) {
+ 		const pre = this.#fileContainer?.shadowRoot?.querySelector("pre");
+@@ -2802,6 +3162,8 @@ var Editor = class {
+ 			}
+ 		}
+ 		if (selectionsChanged) this.#cancelEditPrediction(true);
++		// Scient: the editor's selection is now newer than any browser selection still unread.
++		if (selectionsChanged) this.#nativeSelectionMoved = false;
+ 		this.#syncEditPredictionSpacers();
+ 		this.#primaryCaretElement = void 0;
+ 		this.#setEditorActiveLineSafe(null);
+@@ -3370,6 +3732,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();
@@ -432,6 +1089,18 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1ab6a04125304c0d1fb7eaa2b1473e0f
  	}
  	#searchWithNavigationTarget(textDocument, searchParams) {
  		const viewport = this.#getSearchViewportBounds();
+@@ -3793,6 +4156,11 @@ var Editor = class {
+ 		return this.#getLineElement(line) !== void 0;
+ 	}
+ };
++const NATIVE_NAVIGATION_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]);
++/** Scient: a key the browser moves the caret with, once the editor's own handling has passed. */
++function isNativeNavigationKey(e) {
++	return NATIVE_NAVIGATION_KEYS.has(e.key);
++}
+ function getEditSession({ type, editStateKey, owner, initialState, previousSession }) {
+ 	if (initialState != null && initialState.type !== type) throw new TypeError(`Editor: initialState: a ${initialState.type} state cannot initialize a ${type} editor`);
+ 	const initialSession = initialState;
 diff --git a/dist/editor/externalHistory.js b/dist/editor/externalHistory.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..d86fe62b8dbb4ec7d5ed19afaeb6d1beba5735f6
@@ -545,17 +1214,33 @@ index 0000000000000000000000000000000000000000..d86fe62b8dbb4ec7d5ed19afaeb6d1be
 +  }
 +}
 diff --git a/dist/editor/textDocument.js b/dist/editor/textDocument.js
-index 9f89b03d81eff453c9a9a8ecc3f3fd88db0ba42b..8fb816711a9f5f75316d6bdfa44c75a8f7a8e6a5 100644
+index 9f89b03d81eff453c9a9a8ecc3f3fd88db0ba42b..541702158a923e46978b8ab6f3b909622d074680 100644
 --- a/dist/editor/textDocument.js
 +++ b/dist/editor/textDocument.js
-@@ -144,6 +144,20 @@ var TextDocument = class TextDocument {
+@@ -55,6 +55,14 @@ var TextDocument = class TextDocument {
+ 	get canRedo() {
+ 		return this.#editStack.canRedo;
+ 	}
++	/** Scient: whether edits join this document's own undo history. */
++	get recordsHistory() {
++		return this.#editStack.recording;
++	}
++	/** Scient: stop or resume this document's own undo history; see EditStack.setRecording. */
++	setHistoryRecording(recording) {
++		this.#editStack.setRecording(recording);
++	}
+ 	/** Clear undo and redo history without changing the document contents. */
+ 	clearHistory() {
+ 		this.#editStack.clear();
+@@ -144,6 +152,21 @@ var TextDocument = class TextDocument {
  	setLastUndoSelectionsAfter(selections) {
  		this.#editStack.setLastUndoSelectionsAfter(selections);
  	}
 +	prepareExternalEdits(edits) {
 +		const resolved = this.#sortAndValidateResolvedEdits(edits.map((edit) => ({ ...edit })));
 +		// History offsets count the document's own "\n" text, not the file's line ending.
-+		const commitHistory = this.#editStack.prepareExternal(this.#pieceTable.getText(), resolved);
++		// Without recorded history there is nothing to rebase, so the text is not read.
++		const commitHistory = this.#editStack.recording ? this.#editStack.prepareExternal(this.#pieceTable.getText(), resolved) : () => this.#editStack.clear();
 +		if (!commitHistory) return null;
 +		const version = this.#version;
 +		return () => {
@@ -613,6 +1298,173 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  	}
  	/**
  	* Re-measure the '0' character width against the font that is loaded right
+diff --git a/dist/managers/InteractionManager.d.ts b/dist/managers/InteractionManager.d.ts
+index 8e28854116a0f9319debe280176b6809141da7af..94ed45968823fb532916bfbac41964a924061a8f 100644
+--- a/dist/managers/InteractionManager.d.ts
++++ b/dist/managers/InteractionManager.d.ts
+@@ -77,7 +77,7 @@ declare class InteractionManager<TMode extends InteractionManagerMode> {
+   private interactiveLinesAttr;
+   private interactiveLineNumbersAttr;
+   private hasPointerListeners;
+-  private hasDocumentPointerListeners;
++  private pointerListenersDocument;
+   private selectedRange;
+   private selectedRangeHighlightSide;
+   private selectedRangeLineNumberOnly;
+diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
+index fdf127abf7907e1597005a59ee5b54a9ae29fee6..b316889789dadfaa1a2dba819209cfc26813e8a2 100644
+--- a/dist/managers/InteractionManager.js
++++ b/dist/managers/InteractionManager.js
+@@ -5,6 +5,7 @@ import { hastToHtml } from "../utils/hastToHtml.js";
+ import { areSelectionPointsEqual } from "../utils/areSelectionPointsEqual.js";
+ import { createGutterUtilityElement } from "../utils/createGutterUtilityElement.js";
+ import { isGutterUtilityPath } from "../utils/isGutterUtilityPath.js";
++import { isHTMLElement } from "../utils/isHTMLElement.js";
+ //#region src/managers/InteractionManager.ts
+ var InteractionManager = class {
+ 	mode;
+@@ -19,7 +20,7 @@ var InteractionManager = class {
+ 	interactiveLinesAttr = false;
+ 	interactiveLineNumbersAttr = false;
+ 	hasPointerListeners = false;
+-	hasDocumentPointerListeners = false;
++	pointerListenersDocument;
+ 	selectedRange = null;
+ 	selectedRangeHighlightSide;
+ 	selectedRangeLineNumberOnly = false;
+@@ -630,7 +631,7 @@ var InteractionManager = class {
+ 		const lineIndex = this.mode === "diff" ? `${indexes[0]},${indexes[1]}` : `${indexes[0]}`;
+ 		const candidates = this.pre.querySelectorAll(`[data-column-number="${point.lineNumber}"][data-line-index="${lineIndex}"]`);
+ 		for (const element of candidates) {
+-			if (!(element instanceof HTMLElement)) continue;
++			if (!isHTMLElement(element)) continue;
+ 			const target = this.resolvePointerTarget(getElementPath(element));
+ 			if (!isLinePointerTarget(target)) continue;
+ 			if (this.mode === "diff" && point.side != null && target.side !== point.side) continue;
+@@ -638,18 +639,21 @@ var InteractionManager = class {
+ 		}
+ 	}
+ 	attachDocumentPointerListeners() {
+-		if (this.hasDocumentPointerListeners) return;
+-		document.addEventListener("pointermove", this.handleDocumentPointerMove);
+-		document.addEventListener("pointerup", this.handleDocumentPointerUp);
+-		document.addEventListener("pointercancel", this.handleDocumentPointerCancel);
+-		this.hasDocumentPointerListeners = true;
++		if (this.pointerListenersDocument !== void 0) return;
++		// The lines can be drawn into another window, whose document gets the pointer events.
++		const ownerDocument = this.pre?.ownerDocument ?? document;
++		ownerDocument.addEventListener("pointermove", this.handleDocumentPointerMove);
++		ownerDocument.addEventListener("pointerup", this.handleDocumentPointerUp);
++		ownerDocument.addEventListener("pointercancel", this.handleDocumentPointerCancel);
++		this.pointerListenersDocument = ownerDocument;
+ 	}
+ 	detachDocumentPointerListeners() {
+-		if (!this.hasDocumentPointerListeners) return;
+-		document.removeEventListener("pointermove", this.handleDocumentPointerMove);
+-		document.removeEventListener("pointerup", this.handleDocumentPointerUp);
+-		document.removeEventListener("pointercancel", this.handleDocumentPointerCancel);
+-		this.hasDocumentPointerListeners = false;
++		const ownerDocument = this.pointerListenersDocument;
++		if (ownerDocument === void 0) return;
++		ownerDocument.removeEventListener("pointermove", this.handleDocumentPointerMove);
++		ownerDocument.removeEventListener("pointerup", this.handleDocumentPointerUp);
++		ownerDocument.removeEventListener("pointercancel", this.handleDocumentPointerCancel);
++		this.pointerListenersDocument = void 0;
+ 	}
+ 	clearPointerSession() {
+ 		this.pointerSession = { mode: "idle" };
+@@ -703,7 +707,7 @@ var InteractionManager = class {
+ 	}
+ 	pathFromEventPath(path, excludeUtility) {
+ 		if (excludeUtility && isGutterUtilityPath(path)) return;
+-		for (const element of path) if (element instanceof Element) return this.pathFromElement(element, excludeUtility);
++		for (const element of path) if (element.nodeType === 1) return this.pathFromElement(element, excludeUtility);
+ 	}
+ 	pathFromElement(element, excludeUtility) {
+ 		const path = getElementPath(element);
+@@ -714,7 +718,7 @@ var InteractionManager = class {
+ 	}
+ 	pathFromAnnotationSlot(element) {
+ 		const annotatedLine = annotationRowFromSlot(element)?.previousElementSibling;
+-		if (annotatedLine instanceof HTMLElement && (annotatedLine.hasAttribute("data-line") || annotatedLine.hasAttribute("data-column-number"))) return getElementPath(annotatedLine);
++		if (isHTMLElement(annotatedLine) && (annotatedLine.hasAttribute("data-line") || annotatedLine.hasAttribute("data-column-number"))) return getElementPath(annotatedLine);
+ 		const point = selectionPointFromAnnotationSlotName(getAnnotationSlotName(element));
+ 		if (point == null) return;
+ 		const target = this.targetForSelectionPoint(point);
+@@ -810,7 +814,7 @@ var InteractionManager = class {
+ 			const renderEditorActiveLine = editorActiveLine != null && editorRowRange != null && (editorActiveLine.highlightSide == null || side == null || editorActiveLine.highlightSide === side);
+ 			if (!renderSelectedLines && !renderEditorActiveLine) continue;
+ 			const [gutter, content] = code.children;
+-			if (!(gutter instanceof HTMLElement) || !(content instanceof HTMLElement)) throw new Error("InteractionManager.renderSelection: missing gutter or content element");
++			if (!isHTMLElement(gutter) || !isHTMLElement(content)) throw new Error("InteractionManager.renderSelection: missing gutter or content element");
+ 			if (content.children.length !== gutter.children.length) throw new Error("InteractionManager.renderSelection: gutter and content children dont match, something is wrong");
+ 			columns.push({
+ 				content,
+@@ -856,7 +860,7 @@ var InteractionManager = class {
+ 			for (let i = 0; i < len; i++) {
+ 				const contentElement = content.children[i];
+ 				const gutterElement = gutter.children[i];
+-				if (!(contentElement instanceof HTMLElement) || !(gutterElement instanceof HTMLElement)) continue;
++				if (!isHTMLElement(contentElement) || !isHTMLElement(gutterElement)) continue;
+ 				const lineIndex = this.parseLineIndex(contentElement, split);
+ 				if ((lineIndex ?? 0) > finalLineIndex) break;
+ 				if (lineIndex == null) continue;
+@@ -865,7 +869,7 @@ var InteractionManager = class {
+ 					this.markSelected(gutterElement, attributeValue);
+ 					if (!selectedLines.lineNumberOnly) {
+ 						this.markSelected(contentElement, attributeValue);
+-						if (gutterElement.nextSibling instanceof HTMLElement && contentElement.nextSibling instanceof HTMLElement && (contentElement.nextSibling.hasAttribute("data-line-annotation") || contentElement.nextSibling.hasAttribute("data-merge-conflict-actions"))) {
++						if (isHTMLElement(gutterElement.nextSibling) && isHTMLElement(contentElement.nextSibling) && (contentElement.nextSibling.hasAttribute("data-line-annotation") || contentElement.nextSibling.hasAttribute("data-merge-conflict-actions"))) {
+ 							if (selectedIsSingle) {
+ 								attributeValue = "last";
+ 								this.markSelected(contentElement, "first");
+@@ -970,7 +974,7 @@ var InteractionManager = class {
+ 		let lineNumber;
+ 		let mergeConflictActionTarget;
+ 		for (const element of path) {
+-			if (!(element instanceof HTMLElement)) continue;
++			if (!isHTMLElement(element)) continue;
+ 			if (mergeConflictActionTarget == null && element.hasAttribute("data-merge-conflict-action")) {
+ 				const resolutionValue = element.getAttribute("data-merge-conflict-action") ?? void 0;
+ 				const conflictIndexValue = element.getAttribute("data-merge-conflict-conflict-index") ?? void 0;
+@@ -1158,7 +1162,7 @@ function isMergeConflictResolution(value) {
+ }
+ function queryHTMLElement(parent, query) {
+ 	const element = parent?.querySelector(query);
+-	return element instanceof HTMLElement ? element : void 0;
++	return isHTMLElement(element) ? element : void 0;
+ }
+ function getElementPath(element) {
+ 	const path = [];
+@@ -1171,21 +1175,21 @@ function getElementPath(element) {
+ }
+ function closestSelectableRow(element) {
+ 	const row = element.closest("[data-line], [data-column-number]");
+-	if (row instanceof HTMLElement) return row;
++	if (isHTMLElement(row)) return row;
+ 	const annotationRow = element.closest("[data-line-annotation], [data-gutter-buffer=\"annotation\"]");
+-	if (!(annotationRow instanceof HTMLElement)) return;
++	if (!isHTMLElement(annotationRow)) return;
+ 	const previousRow = annotationRow.previousElementSibling;
+-	return previousRow instanceof HTMLElement && (previousRow.hasAttribute("data-line") || previousRow.hasAttribute("data-column-number")) ? previousRow : void 0;
++	return isHTMLElement(previousRow) && (previousRow.hasAttribute("data-line") || previousRow.hasAttribute("data-column-number")) ? previousRow : void 0;
+ }
+ function annotationRowFromSlot(element) {
+ 	const slotted = element.closest("[slot^=\"annotation-\"]");
+-	const row = (slotted instanceof HTMLElement && slotted.assignedSlot != null ? slotted.assignedSlot : element.tagName === "SLOT" ? element : void 0)?.closest("[data-line-annotation]");
+-	return row instanceof HTMLElement ? row : void 0;
++	const row = (isHTMLElement(slotted) && slotted.assignedSlot != null ? slotted.assignedSlot : element.tagName === "SLOT" ? element : void 0)?.closest("[data-line-annotation]");
++	return isHTMLElement(row) ? row : void 0;
+ }
+ function getAnnotationSlotName(element) {
+ 	const slottedElement = element.closest("[slot^=\"annotation-\"]");
+-	if (slottedElement instanceof HTMLElement) return slottedElement.getAttribute("slot") ?? void 0;
+-	if (element instanceof HTMLElement) {
++	if (isHTMLElement(slottedElement)) return slottedElement.getAttribute("slot") ?? void 0;
++	if (isHTMLElement(element)) {
+ 		const slotName = element.getAttribute("name") ?? void 0;
+ 		return slotName != null && slotName.startsWith("annotation-") ? slotName : void 0;
+ 	}
 diff --git a/dist/react/utils/useFileDiffInstance.js b/dist/react/utils/useFileDiffInstance.js
 index 4f7edfc83853b5fec0e0ea2f7b53943105b2e0f1..9e122dec7b560f7a8f9f217ba67f4d1fdc14acd3 100644
 --- a/dist/react/utils/useFileDiffInstance.js
@@ -724,6 +1576,30 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  function areTokensEqual(a, b) {
  	if (a === b) return true;
  	if (a.length !== b.length) return false;
+diff --git a/dist/utils/getComposedSelectionRange.js b/dist/utils/getComposedSelectionRange.js
+index acdec2ce50fc47572b9fd8db7d630e08e4a54066..46ca2e5abbff92f42f9dde2ce2a5d6db0c75eb64 100644
+--- a/dist/utils/getComposedSelectionRange.js
++++ b/dist/utils/getComposedSelectionRange.js
+@@ -23,7 +23,7 @@ function getShadowRootRange(shadowRoot) {
+ 	};
+ }
+ function getComposedSelectionRange(shadowRoot) {
+-	const selection = document.getSelection();
++	const selection = shadowRoot.ownerDocument.getSelection();
+ 	if (selection == null) return;
+ 	return typeof selection.getComposedRanges === "function" ? getComposedRange(selection, shadowRoot) : getShadowRootRange(shadowRoot);
+ }
+diff --git a/dist/utils/isHTMLElement.js b/dist/utils/isHTMLElement.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab6129b87862493e5370ad493457165ec1c5b6a0
+--- /dev/null
++++ b/dist/utils/isHTMLElement.js
+@@ -0,0 +1,5 @@
++// `instanceof HTMLElement` for an element of any window: one drawn into another window can be that window's class.
++function isHTMLElement(value) {
++	return value?.nodeType === 1 && value.namespaceURI === "http://www.w3.org/1999/xhtml";
++}
++export { isHTMLElement };
 diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
 index 48568bd6f669ba4826de17ba03caad466e1f0000..9c45bcd30c4423e9f28513cb5782d1518be3cff5 100644
 --- a/dist/utils/parsePatchFiles.js

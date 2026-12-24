@@ -6,17 +6,6 @@ const skill = (header: string, body = "Do the thing carefully.") =>
   `---\n${header}\n---\n\n${body}\n`;
 
 describe("prepareSkillDocument", () => {
-  it("keeps a ready skill as it is", () => {
-    const contents = skill("name: lab-notes\ndescription: Keep lab notes.");
-    expect(prepareSkillDocument(contents, "lab-notes")).toEqual({
-      status: "ready",
-      name: "lab-notes",
-      description: "Keep lab notes.",
-      contents,
-      notes: [],
-    });
-  });
-
   it("fixes a missing or unusable name, keeping the rest of the header", () => {
     const missing = prepareSkillDocument(
       skill("# who wrote it\ndescription: Keep lab notes.\nlicense: MIT"),

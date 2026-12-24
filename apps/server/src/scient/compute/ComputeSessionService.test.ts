@@ -28,7 +28,7 @@ import {
 } from "@scientfactory/compute";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { CommandId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -60,6 +60,7 @@ import { workspaceScopeForTest } from "../projectScope/WorkspaceBindingTestUtils
 import { withoutComputeWorkspaceOwners } from "./ComputeWorkspaceLifetime.ts";
 import { PRIVATE_KERNEL_STARTER } from "./KernelSpecs.ts";
 import type { PythonLibraries } from "./PythonLibraries.ts";
+import { makeTestAnalytics } from "../../../testkit/AnalyticsFixtures.ts";
 const OBSERVED_AT = "2026-08-20T09:00:00.000Z";
 const encodeUnknownJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -830,7 +831,7 @@ describe("compute runtime inspection", () => {
 const analyticsFixture = () => {
   const events: { name: string; properties: Readonly<Record<string, unknown>> | undefined }[] = [];
   const service = AnalyticsService.of({
-    recordOwners: () => Effect.void,
+    ...makeTestAnalytics(),
     record: (name, properties) =>
       Effect.sync(() => {
         events.push({ name, properties });

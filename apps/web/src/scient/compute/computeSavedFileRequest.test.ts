@@ -2,8 +2,8 @@ import {
   ComputeLanguageId,
   ComputeSessionGeneration,
   ComputeSessionId,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { computeContextBindingForSurface, ComputeContextId } from "./computeContextStore";

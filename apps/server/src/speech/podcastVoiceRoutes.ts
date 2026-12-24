@@ -1,4 +1,4 @@
-import type { PhononPodcastVoice } from "@t3tools/contracts";
+import type { PhononPodcastVoice } from "@t3tools/contracts/scient/chatGptDictation";
 
 export const PODCAST_SPEECH_ROUTES = {
   openai: { model: "gpt-realtime-2.1-mini", voices: { first: "marin", second: "cedar" } },

@@ -1,8 +1,5 @@
-import {
-  ProjectRenameFileInput,
-  type EnvironmentId,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
+import { ProjectRenameFileInput, type ProjectReadFileResult } from "@t3tools/contracts/project";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -29,7 +26,7 @@ import type {
   MetadataFileRenameIntent,
   MarkdownDraftCheckpointStore,
 } from "~/scient/markdownEditor/persistence/markdownDraftCheckpoint";
-import type { GenericFileRenameJournal } from "./useFileSaveCoordinator";
+import type { GenericFileRenameJournal } from "~/scient/files/useFileSaveCoordinator";
 import {
   documentCurrentMissingReview,
   documentPublicationOutcome,

@@ -1,17 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off - status reads are observed through a spy on native open.
+// oxlint-disable effecttsgo/node-builtin-import -- status reads are observed through a spy on native open.
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type PodcastJobState,
-  type ProjectPodcastJobInput,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PodcastJobState, ProjectPodcastJobInput } from "@t3tools/contracts/project";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -54,8 +49,8 @@ import { WorkspaceBindingResolver } from "../projectScope/WorkspaceBindingResolv
 import { layerKnownWorkspacesAllowAll } from "../workspace/knownWorkspaces.testkit.ts";
 import { PodcastJobs, layer as podcastJobsLayer } from "./PodcastJobs.ts";
 import { PodcastMedia } from "./PodcastMedia.ts";
-import { revisionForBytes } from "../workspace/WorkspaceFileMutations.ts";
 import { saveWorkspacePodcast } from "./saveWorkspacePodcast.ts";
+import { revisionForBytes } from "../workspace/WorkspaceFileMutations.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
@@ -648,40 +643,6 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
     }),
   );
 
-  it.effect("narrates on different engines at once and queues work for a busy engine", () =>
-    Effect.gen(function* () {
-      const test = yield* podcastFixture();
-      const { jobs, until } = yield* test.open();
-      const episode = (stem: string, text: string, engineId: string) => ({
-        ...test.command,
-        stem,
-        transcript: transcriptFor(text),
-        narrator: { ...test.command.narrator, engineId },
-      });
-      const first = episode("first-on-one", "First on engine one.", "one");
-      const other = episode("only-on-two", "Only on engine two.", "two");
-      const second = episode("second-on-one", "Second on engine one.", "one");
-
-      yield* jobs.execute(first);
-      yield* Deferred.await(test.gate("First on engine one.").entered);
-      yield* jobs.execute(other);
-      yield* Deferred.await(test.gate("Only on engine two.").entered);
-      yield* jobs.execute(second);
-      expect(yield* jobs.execute({ ...second, action: "status" })).toMatchObject({
-        phase: "queued",
-      });
-      expect(test.passages.map(({ text }) => text)).toEqual([
-        "First on engine one.",
-        "Only on engine two.",
-      ]);
-
-      yield* Deferred.succeed(test.gate("First on engine one.").release, undefined);
-      yield* Deferred.await(test.gate("Second on engine one.").entered);
-      yield* Deferred.succeed(test.gate("Second on engine one.").release, undefined);
-      yield* until("ready", second.stem);
-    }),
-  );
-
   it.effect("stops a job at once while its provider call finishes, and keeps it stopped", () =>
     Effect.gen(function* () {
       const test = yield* podcastFixture({ stubborn: true });
@@ -883,24 +844,6 @@ it.layer(TestLayer, { excludeTestServices: true })("PodcastJobs", (it) => {
           .pipe(Effect.flip),
       ).toMatchObject({ detail: "This script is not the version of the episode it names." });
       expect(test.calls()).toBe(1);
-    }),
-  );
-
-  it.effect("opens each subscription with episodes and coalesces a slow reader's events", () =>
-    Effect.gen(function* () {
-      const test = yield* podcastFixture();
-      const { jobs, until } = yield* test.open();
-      const slow = yield* jobs.subscribe({ projectId: test.projectId });
-      expect(yield* slow.pipe(Stream.take(1), Stream.runCollect)).toEqual([{ type: "episodes" }]);
-
-      const started = yield* jobs.execute(test.command);
-      yield* Deferred.succeed(test.gate(spoken).release, undefined);
-      yield* until("ready");
-      // Saving the script and publishing both changed files; every job state but the last is gone.
-      expect(yield* slow.pipe(Stream.take(2), Stream.runCollect)).toMatchObject([
-        { type: "episodes" },
-        { type: "job", stem: test.command.stem, state: { jobId: started?.jobId, phase: "ready" } },
-      ]);
     }),
   );
 

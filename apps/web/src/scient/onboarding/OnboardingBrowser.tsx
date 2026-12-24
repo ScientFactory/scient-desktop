@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   Select,
   SelectItem,

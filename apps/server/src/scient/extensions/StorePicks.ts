@@ -1,4 +1,4 @@
-import type { ProviderStoreEntry } from "@t3tools/contracts";
+import type { ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
 
 // Keep the first six useful across several kinds of work. Later choices fill gaps
 // when Discover already has a service or connector for one of the first six.

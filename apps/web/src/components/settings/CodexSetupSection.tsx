@@ -2,7 +2,14 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
-import { AuthProvidersManageScope } from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ChatGptHandoffInput,
+  ChatGptTransferredProfile,
+} from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -13,18 +20,22 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  ChatGptHandoffInput,
-  ChatGptTransferredProfile,
-  EnvironmentId,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
+import {
+  isProviderInstallActive,
+  managedCodexStatus,
+  managedCodexUpdateAvailable,
+} from "@t3tools/client-runtime/provider-install";
+import {
+  CHATGPT_METHOD,
+  chatGptSignInHint,
+  chatGptSignOutWarning,
+  OTHER_CHATGPT_ACCOUNT_METHOD,
+  savedChatGptAccounts,
+} from "@t3tools/client-runtime/chatgpt-accounts";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
-// SCIENT-FORK:START
+// SCIENT-FORK: desktop handoffs respect subscription sharing policy.
 import { SCIENT_CODEX_SUBSCRIPTION_SHARING_ENABLED } from "@t3tools/shared/scientCodexPolicy";
-// SCIENT-FORK:END
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
@@ -170,12 +181,12 @@ function ManagedCodexSetup({
   );
   const auth = handoffQuery.data?.phase === "auth" ? handoffQuery.data.state : authQuery.data;
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
-  const [requestedMethodId, setRequestedMethodId] = useState("chatgpt");
-  const reconnectEmail = auth?.methods?.find((method) => method.id === "chatgpt")?.accountEmail;
-  const requestedAccountEmail = auth?.methods?.find(
-    (method) => method.id === requestedMethodId,
+  const [requestedMethodId, setRequestedMethodId] = useState(CHATGPT_METHOD);
+  const reconnectEmail = auth?.methods?.find(
+    (method) => method.id === CHATGPT_METHOD,
   )?.accountEmail;
-  const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
+  const signInHint = chatGptSignInHint(auth, requestedMethodId);
+  const hasSavedAccount = savedChatGptAccounts(auth?.methods).length > 0;
   const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
   const installation = installQuery.data;
   const local = isLocalConnection(Option.getOrNull(usePreparedConnection(environmentId)));
@@ -225,11 +236,7 @@ function ManagedCodexSetup({
   const [autoStartHandled, setAutoStartHandled] = useState(false);
   const installed = installation?.installedVersion != null;
   const authenticated = provider?.auth.status === "authenticated";
-  const updateAvailable =
-    installed &&
-    installation?.source !== "local" &&
-    installation?.version != null &&
-    installation.version !== installation.installedVersion;
+  const updateAvailable = managedCodexUpdateAvailable(installation);
   const finishingSignIn =
     awaitingProvider !== null &&
     !authenticated &&
@@ -258,10 +265,7 @@ function ManagedCodexSetup({
     auth?.phase === "starting" ||
     auth?.phase === "waiting" ||
     auth?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
+  const installActive = isProviderInstallActive(installation);
   const authActive = startingAutomatically || authInProgress || (pending && !installActive);
   const unavailable =
     readOnly || !enabled || pending || authQuery.error !== null || installQuery.error !== null;
@@ -455,7 +459,7 @@ function ManagedCodexSetup({
     );
   };
 
-  const setup = async (methodId = "chatgpt") => {
+  const setup = async (methodId = CHATGPT_METHOD) => {
     // SCIENT-FORK:START - install requires current provider-management authority.
     if (unavailable || busy || !readEnvironmentScope(environmentId, AuthProvidersManageScope))
       return;
@@ -511,31 +515,13 @@ function ManagedCodexSetup({
     };
   }, [clientCallback, url]);
 
-  const runtimeDescription =
-    installation?.phase === "downloading"
-      ? installation.totalBytes === null
-        ? gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} MB.`
-        : gt`Downloading ${{ downloaded: megabytes.format(installation.downloadedBytes / 1_000_000) }} of ${{ total: megabytes.format(installation.totalBytes / 1_000_000) }} MB.`
-      : installation?.phase === "extracting"
-        ? gt`Installing Codex.`
-        : installation?.phase === "verifying"
-          ? gt`Checking Codex.`
-          : installed
-            ? installation?.installedVersion
-              ? installation?.source === "local"
-                ? gt`Using your installed Codex · v${{ version: installation.installedVersion }}.`
-                : gt`Managed by Scient · v${{ version: installation.installedVersion }}.`
-              : installation?.source === "local"
-                ? gt`Using your installed Codex.`
-                : gt`Managed by Scient.`
-            : (installation?.message ?? gt`Scient downloads and manages Codex for you.`);
   const accountDescription = finishingSignIn ? (
     gt`Finishing sign-in...`
   ) : installActive ? (
-    runtimeDescription
+    managedCodexStatus(installation, megabytes, resolveMessage)
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
-    auth?.phase === "waiting" && requestedAccountEmail ? (
-      gt`Continue as ${{ email: requestedAccountEmail }} on OpenAI.`
+    signInHint !== null ? (
+      resolveMessage(signInHint)
     ) : (
       (auth?.message ?? gt`Finish signing in in your browser.`)
     )
@@ -711,14 +697,13 @@ function ManagedCodexSetup({
         void setup(
           auth?.methods?.some((method) => method.id === methodId)
             ? methodId
-            : "chatgpt-change-account",
+            : OTHER_CHATGPT_ACCOUNT_METHOD,
         );
       }}
     />
   );
 
-  const logoutWarning =
-    auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.") ? auth.message : null;
+  const logoutWarning = chatGptSignOutWarning(auth);
 
   return (
     <section aria-label={gt`Codex setup`} className="divide-y divide-border/50">
@@ -821,7 +806,7 @@ function ManagedCodexSetup({
                     size="sm"
                     variant="ghost"
                     disabled={unavailable || busy}
-                    onClick={() => void setup("chatgpt-change-account")}
+                    onClick={() => void setup(OTHER_CHATGPT_ACCOUNT_METHOD)}
                   >
                     <T>Use a different account</T>
                   </Button>
@@ -891,6 +876,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={gt`Codex binary path`}
+              dir="ltr"
               value={executablePath}
               title={executablePath}
               placeholder={installation.error ? gt`Could not read runtime path` : gt`Not installed`}
@@ -906,6 +892,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={gt`Codex home path`}
+              dir="ltr"
               value={provider?.runtimePaths?.homePath ?? ""}
               title={provider?.runtimePaths?.homePath}
               placeholder={gt({ context: "path cannot be read" })`Unavailable`}
@@ -925,6 +912,7 @@ export function CodexManagedRuntimeFields({
           <div className="w-full sm:w-80">
             <Input
               aria-label={gt`Codex shadow home path`}
+              dir="ltr"
               value={provider?.runtimePaths?.shadowHomePath ?? ""}
               title={provider?.runtimePaths?.shadowHomePath ?? undefined}
               placeholder={

@@ -7,11 +7,11 @@ import {
   type ScientSourcesBulkChange,
   type ScientSourcesOrganization,
 } from "@scientfactory/scient-sources";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesBulkResult,
   ScientSourcesOrganizeRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { msg, plural, part, useMessages } from "gt-react";
 import { useRef, useState } from "react";
 

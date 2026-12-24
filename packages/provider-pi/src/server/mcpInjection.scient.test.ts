@@ -1,15 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- checks the bootstrap file's mode on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- checks the bootstrap file's mode on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  EnvironmentId,
-  McpServerName,
-  ProviderInstanceId,
-  ThreadId,
-  type ResolvedMcpServer,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";

@@ -78,7 +78,6 @@ function layerElectronApp(
 
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    name: Effect.succeed("Scient"),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
@@ -91,8 +90,6 @@ function layerElectronApp(
     setAboutPanelOptions: () => Effect.void,
     setAppUserModelId: () => Effect.void,
     getAppMetrics: Effect.succeed([]),
-    setAsDefaultProtocolClient: () => Effect.succeed(true),
-    setDesktopName: () => Effect.void,
     setDockIcon: () => Effect.void,
     appendCommandLineSwitch: () => Effect.void,
     removeCommandLineSwitch: () => Effect.void,
@@ -198,7 +195,7 @@ describe("Scient DesktopLifecycle background running", () => {
     );
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+        yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
         const state = yield* DesktopState.DesktopState;
         appListeners.get("window-all-closed")?.();
         if (expectQuit) yield* Deferred.await(quitRequested);
@@ -210,17 +207,6 @@ describe("Scient DesktopLifecycle background running", () => {
       }),
     ).pipe(Effect.provide(layer));
   });
-
-  it.effect.each(["darwin", "win32", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
-    "keeps running hidden after the last window closes on %s",
-    (platform) =>
-      Effect.gen(function* () {
-        assert.deepEqual(yield* closeLastWindow(platform, true, false), {
-          background: true,
-          quit: false,
-        });
-      }),
-  );
 
   it.effect.each([
     { platform: "win32", keepRunningInBackground: null, source: "read" },
@@ -290,7 +276,7 @@ describe("Scient DesktopLifecycle background running", () => {
       quitGuard.sources.length = 0;
       yield* Effect.scoped(
         Effect.gen(function* () {
-          yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+          yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
           const desktop = yield* DesktopState.DesktopState;
           if (duringSave) yield* Ref.set(desktop.quitting, true);
           yield* Ref.set(desktop.updateOnQuit, (choice) =>
@@ -365,7 +351,7 @@ describe("Scient DesktopLifecycle background running", () => {
         );
         const result = yield* Effect.scoped(
           Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
             // The backend launch reads it first; its keychain deferral is fixed from then on.
             yield* backgroundRunningInEffect;
             yield* (yield* DesktopAppSettings.DesktopAppSettings).setKeepRunningInBackground(
@@ -469,7 +455,7 @@ describe("Scient DesktopLifecycle background running", () => {
         quitGuard.prompt = "cancelled";
         yield* Effect.scoped(
           Effect.gen(function* () {
-            yield* (yield* DesktopLifecycle.DesktopLifecycle).register;
+            yield* (yield* DesktopLifecycle.DesktopLifecycle).register(Effect.succeed(false));
             yield* Ref.set((yield* DesktopState.DesktopState).background, background);
             appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
             if (shows === "nothing") {

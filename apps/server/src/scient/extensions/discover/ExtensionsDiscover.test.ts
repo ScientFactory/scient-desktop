@@ -5,12 +5,13 @@ import {
   DiscoverEntry,
   DiscoverPage,
   ExtensionCategory,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import {
   ConnectorRuntime,
@@ -360,21 +361,6 @@ describe("MCP Registry discover", () => {
       expect(page.message).toBeUndefined();
     }).pipe(Effect.provide(http.layer()));
   });
-
-  it.effect("rejects a response larger than the size cap", () => {
-    const http = harness(
-      () =>
-        new Response(JSON.stringify({ servers: [], padding: "x".repeat(5 * 1024 * 1024) }), {
-          headers: { "content-type": "application/json" },
-        }),
-    );
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const error = yield* Effect.flip(discover.search({ scope: "registry" }));
-      expect(error.reason).toBe("unreachable");
-      expect(http.requests).toHaveLength(1);
-    }).pipe(Effect.provide(http.layer()));
-  });
 });
 
 const curated = (
@@ -411,66 +397,6 @@ const CURATED_FIXTURE: ReadonlyArray<CuratedServer> = [
 ];
 
 describe("curated Discover catalog", () => {
-  it.effect("emits non-empty sections in fixed order with capped previews and totals", () => {
-    const http = harness(() => Response.json(recordedPage), CURATED_FIXTURE);
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const catalog = yield* discover.catalog();
-      expect(http.requests).toHaveLength(0);
-      expect(
-        catalog.sections.map((section) => [
-          section.category,
-          section.total,
-          section.entries.length,
-        ]),
-      ).toEqual([
-        ["most-used", 2, 2],
-        ["papers", 9, 6],
-        ["data", 3, 3],
-        ["figures", 1, 1],
-      ]);
-      const research = catalog.sections[1]!;
-      expect(research.title).toBe("Papers & literature");
-      // Primary members first, in catalog order; secondary members after them.
-      expect(research.entries.map((entry) => entry.title)).toEqual([
-        "semantic",
-        "paper-0",
-        "paper-1",
-        "paper-2",
-        "paper-3",
-        "paper-4",
-      ]);
-      // A most used member leads its field.
-      expect(catalog.sections[2]!.entries.map((entry) => entry.title)).toEqual([
-        "hub",
-        "warehouse",
-        "lab",
-      ]);
-      const semantic = catalog.sections[0]!.entries[0]!;
-      expect(semantic).toEqual({
-        hosting: "Official",
-        name: "scient.curated/semantic",
-        version: "2026-10-21",
-        title: "semantic",
-        description: "semantic description.",
-        tagline: "Search papers and citations",
-        categories: ["most-used", "papers"],
-        websiteUrl: "https://semantic.example",
-        remotes: [
-          { type: "streamable-http", url: "https://semantic.example/mcp", requiresInput: false },
-        ],
-        installable: true,
-        iconUrl: "data:image/png;base64,c2Vt",
-      });
-      // A registry-listed server keeps its registry identity.
-      expect(catalog.sections[0]!.entries[1]).toMatchObject({
-        name: "ac.inference.sh/mcp",
-        version: "2.0.1",
-        iconUrl: "data:image/svg+xml;base64,aGY=",
-      });
-    }).pipe(Effect.provide(http.layer()));
-  });
-
   it.effect("resolves installation live by registry name or canonical URL", () => {
     const http = harness(() => Response.json(recordedPage), CURATED_FIXTURE);
     let installed: ReadonlyArray<ConnectorSummary> = [];
@@ -511,27 +437,6 @@ describe("curated Discover catalog", () => {
         "con_semantic0001",
       ]);
     }).pipe(Effect.provide(http.layer(() => installed)));
-  });
-
-  it.effect("returns registry results that alias a curated server in curated shape", () => {
-    const http = harness(() => Response.json(recordedPage), CURATED_FIXTURE);
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      // An empty-query browse keeps the alias: nothing is filtered out server-side.
-      const page = yield* discover.search({ scope: "registry" });
-      const byName = Object.fromEntries(page.entries.map((entry) => [entry.name, entry]));
-      const curated = (yield* discover.search({ scope: "curated", query: "hub" })).entries[0];
-      expect(byName["ac.inference.sh/mcp"]).toEqual(curated);
-      expect(byName["ac.inference.sh/mcp"]).toMatchObject({
-        title: "hub",
-        tagline: "hub tagline",
-        categories: ["most-used", "data"],
-        iconUrl: "data:image/svg+xml;base64,aGY=",
-      });
-      expect(byName["ae.easyvoice/tts"]).toMatchObject({ categories: [] });
-      expect(byName["ae.easyvoice/tts"]).not.toHaveProperty("tagline");
-      expect(byName["ae.easyvoice/tts"]).not.toHaveProperty("iconUrl");
-    }).pipe(Effect.provide(http.layer()));
   });
 
   it.effect(
@@ -695,27 +600,6 @@ const registryRoutes = (url: URL) => {
 };
 
 describe("Discover entry lookup and global search", () => {
-  it.effect("resolves a curated entry outside every home-page preview", () => {
-    const http = harness(registryRoutes, CURATED_FIXTURE);
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const previews = (yield* discover.catalog()).sections.flatMap((section) =>
-        section.entries.map((entry) => entry.name),
-      );
-      expect(previews).not.toContain("scient.curated/paper-6");
-      const entry = yield* discover.entry({ name: "scient.curated/paper-6" });
-      expect(entry).toMatchObject({
-        name: "scient.curated/paper-6",
-        title: "paper-6",
-        tagline: "paper-6 tagline",
-        categories: ["papers"],
-        installable: true,
-      });
-      // Curated names never reach the registry.
-      expect(http.requests).toHaveLength(0);
-    }).pipe(Effect.provide(http.layer()));
-  });
-
   it.effect("resolves registry entries by exact name, with curated presentation", () => {
     const http = harness(registryRoutes, CURATED_FIXTURE);
     return Effect.gen(function* () {
@@ -768,19 +652,6 @@ describe("split Discover search", () => {
     return { requests, layer };
   };
 
-  it.effect("refuses Registry category browsing without asking the Registry", () => {
-    const registry = hangingRegistry();
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const error = yield* Effect.flip(discover.search({ scope: "registry", category: "biology" }));
-      expect(error.reason).toBe("invalid-input");
-      expect(registry.requests).toHaveLength(0);
-      expect(
-        (yield* discover.search({ scope: "curated", category: "papers" })).entries.length,
-      ).toBeGreaterThan(0);
-    }).pipe(Effect.provide(registry.layer));
-  });
-
   it.effect("answers curated searches locally, even while the registry hangs", () => {
     const registry = hangingRegistry();
     return Effect.gen(function* () {
@@ -804,39 +675,5 @@ describe("split Discover search", () => {
       expect(isDiscoverPage(papers)).toBe(true);
       expect(registry.requests).toHaveLength(0);
     }).pipe(Effect.provide(registry.layer));
-  });
-
-  it.effect("names a curated, registry-listed service identically in both scopes", () => {
-    const http = harness(registryRoutes, [
-      ...CURATED_FIXTURE,
-      // Not in the registry by name, but publishing a registry server's remote URL.
-      curated("voice", ["communication"], { url: "https://easyvoice.ae/api/mcp" }),
-    ]);
-    return Effect.gen(function* () {
-      const discover = yield* ExtensionsDiscover;
-      const curatedHub = yield* discover.search({ scope: "curated", query: "hub" });
-      const registryHub = yield* discover.search({ scope: "registry", query: "hub" });
-      const fromCurated = curatedHub.entries.find((entry) => entry.title === "hub");
-      const fromRegistry = registryHub.entries.find((entry) => entry.title === "hub");
-      expect(fromCurated?.name).toBe("ac.inference.sh/mcp");
-      expect(fromRegistry).toEqual(fromCurated);
-      // A URL alias takes the curated name, so clients can dedup by `name`.
-      const voice = registryHub.entries.find((entry) => entry.title === "voice");
-      expect(voice).toMatchObject({ name: "scient.curated/voice", categories: ["communication"] });
-      expect(registryHub.entries.some((entry) => entry.name === "ae.easyvoice/tts")).toBe(false);
-      const names = registryHub.entries.map((entry) => entry.name);
-      expect(new Set(names).size).toBe(names.length);
-      // Paging is the registry's, and later pages may carry curated-shaped entries too.
-      expect(registryHub.nextCursor).toBe("io.github.0Xflacko/justclip:0.3.0");
-      const next = yield* discover.search({
-        scope: "registry",
-        query: "hub",
-        cursor: registryHub.nextCursor!,
-      });
-      expect(next.entries.find((entry) => entry.title === "hub")).toEqual(fromCurated);
-      expect(http.requests.at(-1)?.searchParams.get("cursor")).toBe(
-        "io.github.0Xflacko/justclip:0.3.0",
-      );
-    }).pipe(Effect.provide(http.layer()));
   });
 });

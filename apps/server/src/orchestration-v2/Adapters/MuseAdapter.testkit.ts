@@ -2,12 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Connection, type DuplexTransport } from "@muse-code/sdk";
 import {
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderReplayEntry,
   type ProviderReplayEntry as ProviderReplayEntryType,
   type ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { MuseSettings } from "@t3tools/provider-muse/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -447,7 +446,8 @@ export function layer(input: {
 // Pin the recorded guidance so an unknown instruction block cannot be silently
 // replaced by the current host policy.
 const RECORDED_MUSE_PULL_REQUEST_LINKING_INSTRUCTIONS = `<pull_request_linking>
-When the t3-code MCP server exposes link_pull_request, you must use it to register every pull request you create or work on for this thread. Call link_pull_request with the full PR URL immediately after creating a PR or starting work on an existing PR. For a stack, call it for every layer, not just the current branch or the top PR. This applies when creating or updating PRs through gh, gh stack, another CLI, or the host API: those operations do not register the PRs with this thread. Linking an already-linked PR is safe. Before finishing PR work, call list_thread_pull_requests and link any PR from your work that is missing. Do not link unrelated PRs mentioned only as background. If a linking call fails, report that failure instead of claiming the PR is linked. As a delegated child task, do not watch or poll PRs; return PR URLs, head SHA, and pending review/check state to your parent. Otherwise, when asked to monitor, watch, or babysit a PR and watch_pull_request is available, call it and end your turn: T3 Code wakes you when checks finish, someone else comments, or the branch conflicts, so do not poll or run your own watcher. When monitoring is done and you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+Link each PR you create, take over, or push to: link_pull_request, or link_pull_requests for several, full URL, every stack layer, as your next call. Host tools don't link for you. If linking fails, say so. Skip PRs you only read or review and PRs named only as background. Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch. Finish any needed branch update and push first, then watch and end your turn. Otherwise act now or hand back. Delegated children never watch, even if the brief says babysit. After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>. Links and watches persist across pushes. For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch. When pull_request_* tools are listed, use them, ci_logs and ci_rerun for PRs and checks, not forge CLIs, unless the user asks. pull_request_create links for you.
+If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 // The block Scient sends today, from the same composition the adapter uses.
 const SCIENT_PULL_REQUEST_LINKING_INSTRUCTIONS =
@@ -501,14 +501,8 @@ function materializeScientMuseRequests(
           RECORDED_MUSE_PULL_REQUEST_LINKING_INSTRUCTIONS,
           SCIENT_PULL_REQUEST_LINKING_INSTRUCTIONS,
         )
-        .replace(
-          "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup. Before handback, call unwatch_pull_request on any PR you watch. When pull_request_* tools are listed, use them, ci_logs and ci_rerun for PRs and checks, not forge CLIs, unless the user asks.",
-          "For PR waits including CI, use watch_pull_request last unless already watching. No sleep, polling, gh watchers, Monitor or ScheduleWakeup. When monitoring ends, unwatch_pull_request. Prefer Scient PR/CI tools, others if better.",
-        )
         .replace("you are running in T3 Code through ", "you are running in Scient through ")
-        .replace("open it in T3 Code's files viewer.", "open it in Scient's files viewer.")
-        .replace("When the t3-code MCP server exposes ", "When the Scient MCP server exposes ")
-        .replace("T3 Code wakes you when checks finish", "Scient wakes you when checks finish");
+        .replace("open it in T3 Code's files viewer.", "open it in Scient's files viewer.");
       return {
         ...entry,
         frame: {

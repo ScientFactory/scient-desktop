@@ -61,6 +61,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
       const subagentPayload =
         '{"lineage":{"parentThreadId":"subagent-parent","relationshipToParent":"subagent","rootThreadId":"subagent-parent"},"forkedFrom":{"type":"node","nodeId":"node-1"}}';
       const watchedPayload = JSON.stringify({
+        githubRuns: [{ url: "https://github.com/owner/repo/actions/runs/1", watch: { id: "one" } }],
         pullRequests: [
           {
             host: "github.com",
@@ -219,10 +220,15 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             SELECT stream_id FROM orchestration_events ORDER BY stream_id`;
           const sessions = yield* sql<{ provider_session_id: string }>`
             SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`;
-          const [pullRequest] = yield* sql<{ url: string | null; watch: string | null }>`
+          const [pullRequest] = yield* sql<{
+            url: string | null;
+            watch: string | null;
+            githubRuns: string | null;
+          }>`
             SELECT
               json_extract(payload_json, '$.pullRequests[0].url') AS url,
-              json_extract(payload_json, '$.pullRequests[0].watch') AS watch
+              json_extract(payload_json, '$.pullRequests[0].watch') AS watch,
+              json_extract(payload_json, '$.githubRuns') AS githubRuns
             FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
           const [project] = yield* sql<{ scripts_json: string }>`
             SELECT scripts_json FROM projection_projects WHERE project_id = 'project-kept'`;
@@ -257,7 +263,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       );
       assert.deepStrictEqual(
         kept.pullRequest,
-        { url: "https://github.com/owner/repo/pull/7", watch: null },
+        { url: "https://github.com/owner/repo/pull/7", watch: null, githubRuns: null },
         "copied pull request links keep their history but stop being watched",
       );
       assert.deepStrictEqual(

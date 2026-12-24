@@ -1,10 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSkillCatalogItem,
   ScientSkillInventoryDiagnostic,
   ScientSkillInvocationPolicy,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSkills";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { EllipsisIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";

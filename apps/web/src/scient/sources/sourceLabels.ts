@@ -1,5 +1,5 @@
 import type { ScientSourceStudyDesign, ScientSourceType } from "@scientfactory/scient-sources";
-import type { ScientSourceZoteroRefreshField } from "@t3tools/contracts";
+import type { ScientSourceZoteroRefreshField } from "@t3tools/contracts/scientSources";
 import { msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -67,7 +67,7 @@ export interface ListObservation {
  * the first time but imported before (another scope listed, one back from the Trash) does not.
  * With no read before, only an agent's additions of the last `firstReadWindowMs` count.
  */
-export function newlyObservedSourceIds(
+function newlyObservedSourceIds(
   records: ReadonlyArray<ObservableSourceRecord>,
   previous: ListObservation | null,
   now: number,

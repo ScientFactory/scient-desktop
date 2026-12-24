@@ -1,4 +1,5 @@
-import type { ProviderConnectionMethod, ServerProvider } from "@t3tools/contracts";
+import type { ProviderConnectionMethod } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";

@@ -1,11 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- reads stored outputs from the revision vault.
+// oxlint-disable effecttsgo/node-builtin-import -- reads stored outputs from the revision vault.
 import * as NodeFSP from "node:fs/promises";
 
 import type {
   ComputeResultInput,
   ComputeResultRevision,
   ComputeResultsCompareResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import { pairedResultValues } from "@t3tools/shared/computeResults";
 
 import { observedDirectoryInputs, type ResultsReader } from "./resultRevisions.ts";

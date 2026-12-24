@@ -1,21 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type CustomModelsSettings,
-  ProjectId,
-  type ProviderAuthState,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
-  type ServerProvider,
-  type ServerLifecycleStreamEvent,
-  ThreadId,
-  UsageLimitSourceId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { CustomModelsSettings } from "@t3tools/contracts/customModels";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ProviderAuthState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerLifecycleStreamEvent } from "@t3tools/contracts/server";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { assert, it } from "@effect/vitest";
 import { assertTrue } from "@effect/vitest/utils";
 import * as Deferred from "effect/Deferred";
@@ -30,8 +23,10 @@ import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { type ChildProcess, ChildProcessSpawner } from "effect/process";
-import { HttpBody, HttpClient } from "effect/http";
+import type * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
 import { type ProviderAuthController } from "./provider/ProviderAuthService.ts";
 import { AntigravityInstallationError } from "./provider/AntigravityInstallation.ts";
 import { type ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -588,8 +583,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           get orchestrationAdapter(): never {
             throw new Error("Sign-in must not open native sessions");
           },
-          get snapshot(): never {
-            throw new Error("Sign-in must not probe snapshots");
+          // Sign-in reads the provider's sign-in state, as T3's does, and never refreshes it.
+          snapshot: {
+            resolveMaintenance: () => Effect.die("Sign-in must not probe snapshots"),
+            getSnapshot: Effect.succeed({
+              instanceId: providerSetupInstanceId,
+              driver: providerSetupDriver,
+              enabled: true,
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "unauthenticated" },
+              checkedAt: "2026-04-11T00:00:00.000Z",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            } satisfies ServerProvider),
+            refresh: Effect.die("Sign-in must not probe snapshots"),
+            streamChanges: Stream.empty,
+            applyUsageLimits: () => Effect.die("Sign-in must not probe snapshots"),
           },
           get textGeneration(): never {
             throw new Error("Sign-in must not generate text");

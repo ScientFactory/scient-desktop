@@ -1,12 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  MessageId,
   type AssistantCitation,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assistantCitations";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
 import {
+  type MouseEvent,
   use,
   useEffect,
   useEffectEvent,
@@ -28,6 +29,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -48,6 +50,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   preserveSelection = false,
   readFromHere,
   fileActions,
+  container,
 }: {
   isWorking?: boolean;
   fileActions?: FileSelectionActions | undefined;
@@ -69,12 +72,14 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   subscribeSelection?: (changed: () => void) => () => void;
   selectionOwnerId?: string;
   preserveSelection?: boolean;
+  /** Where the bar mounts, in place of the portal container: an editor's own stable host. */
+  container?: HTMLElement | undefined;
 }) {
   const [selection, setSelection] = useState<{
     citation: T;
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft"
+      "bounds" | "selection" | "anchorLeft" | "release"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -143,6 +148,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      release: onCite ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -159,7 +165,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
   useEffect(() => {
     if (!viewport) return;
     const clear = () => setSelection(null);
-    const update = (releaseX: number | null) => {
+    const update = (release: SelectionPoint | null) => {
       const captured = capture();
       if (!captured) {
         clear();
@@ -236,8 +242,9 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
             top: Math.min(...selectionLines.map((line) => line.top)),
             bottom: Math.max(...selectionLines.map((line) => line.bottom)),
           },
-          // SCIENT-FORK: where the mouse let go; a keyboard selection uses the source's own edge.
-          anchorLeft: releaseX ?? captured.sourceAnchor.source.getBoundingClientRect().left,
+          // The message's own edge, so selections without a release point share one column.
+          anchorLeft: captured.sourceAnchor.source.getBoundingClientRect().left,
+          release,
         },
       });
     };
@@ -270,8 +277,21 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
     actionsRef.current?.cancel();
     setSelection(null);
   };
-  const cite = (destination: CitationDestination) => {
-    if (tooLong || !onCite?.(selection.citation, selection.sourceAnchor, destination)) return false;
+  const cite = (destination: CitationDestination, event?: MouseEvent<HTMLButtonElement>) => {
+    let { sourceAnchor } = selection;
+    // Keyboard activation reports detail 0. Keep the editor clear of a tapping finger.
+    if (
+      event &&
+      event.detail > 0 &&
+      !("pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch")
+    ) {
+      const source = sourceAnchor.source.getBoundingClientRect();
+      sourceAnchor = {
+        ...sourceAnchor,
+        clickedAt: { x: event.clientX - source.left, y: event.clientY - source.top },
+      };
+    }
+    if (tooLong || !onCite?.(selection.citation, sourceAnchor, destination)) return false;
     if (!preserveSelection) view.getSelection()?.removeAllRanges();
     dismiss();
     return true;
@@ -306,7 +326,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
             disabled: true,
           }
         : {})}
-      onAskInChat={onCite ? () => cite("chat") : undefined}
+      onAskInChat={onCite ? (event) => cite("chat", event) : undefined}
       onAskInSideChat={onCite && sideChatOffered && !tooLong ? () => cite("side-chat") : undefined}
       fileActions={
         fileActions && {
@@ -325,7 +345,7 @@ export function SelectionCitationToolbar<T extends { readonly text: string }>({
       onReadFromHere={read}
       onKeyDown={dismissOnEscape}
     />,
-    portalContainer ?? document.body,
+    container ?? portalContainer ?? document.body,
   );
 }
 

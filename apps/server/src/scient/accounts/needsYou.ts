@@ -1,4 +1,4 @@
-import type { AccountNeedsYou, AccountSummary } from "@t3tools/contracts";
+import type { AccountNeedsYou, AccountSummary } from "@t3tools/contracts/scient/accounts";
 
 import { readTaskPins, taskNeedId, waitReason } from "./taskPinRules.ts";
 

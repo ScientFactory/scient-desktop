@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off preferSchemaOverJson:off -- Builds a synthetic project and serializes its known test fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a synthetic project and serializes its known test fixture.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
@@ -423,37 +423,6 @@ describe("WordFileExport", () => {
 
     it.live("refuses the swapped file", () => exportWithSwap(false));
     it.live("refuses a swapped parent folder", () => exportWithSwap(true));
-  });
-
-  it.live("on Windows leaves a project bibliography out with a note and still exports", () => {
-    const seen: Array<WordConversionInput> = [];
-    return run(
-      ({ service, project, revisionOf }) =>
-        Effect.gen(function* () {
-          NodeFS.writeFileSync(
-            NodePath.join(project, "notes", "refs.bib"),
-            "@article{local, title={Local}}\n",
-          );
-          NodeFS.writeFileSync(
-            NodePath.join(project, "notes", "report.md"),
-            "---\nbibliography: refs.bib\n---\nSee [@local].\n",
-          );
-          const produced = yield* service
-            .export({
-              cwd: project,
-              relativePath: "notes/report.md",
-              revision: yield* revisionOf("notes/report.md"),
-            })
-            .pipe(Effect.provideService(HostProcess.Platform, "win32"));
-          expect(produced.fileName).toBe("report.docx");
-          expect(seen[0]?.bundle.markdown).toContain("See [@local].");
-          expect(seen[0]?.bibliographySources).toEqual([]);
-          expect(produced.warnings.map((warning) => warning.message)).toContain(
-            "Bibliography “refs.bib” was not used: this platform cannot safely verify workspace file paths during Word export; its citation keys remain as written.",
-          );
-        }),
-      { seen },
-    );
   });
 
   it.live("exports the selected LaTeX root and validates the editor revision", () => {

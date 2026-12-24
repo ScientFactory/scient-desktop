@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -200,6 +200,7 @@ export interface OmpSessionRuntime {
   readonly requestProcessExit: () => Effect.Effect<void>;
   /** Fence autonomous wake-ups before abort; the returned receipt waits for this turn to settle. */
   readonly pause: Effect.Effect<{
+    readonly betweenTurns: boolean;
     readonly settled: Effect.Effect<void>;
   }>;
 }
@@ -1523,9 +1524,14 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       return;
     }
     if (event.type === "extension_error") {
+      const error = clip(event.error);
       yield* publish({
         type: "warning",
-        message: clip(event.error) ?? `${input.target.name} reported an extension error.`,
+        // A tool added after startup fails with its bare cause, such as a timeout.
+        message:
+          text(event.event) === "tool_registration"
+            ? `${input.target.name} could not add a tool${error ? `: ${error}` : "."}`
+            : (error ?? `${input.target.name} reported an extension error.`),
       });
       return;
     }
@@ -1774,8 +1780,10 @@ export const makeOmpSessionRuntime = Effect.fn("makeOmpSessionRuntime")(function
       // publication now; only the actor settles the open turn and its receipt.
       paused = true;
       pauseSettled = settled;
-      if (!turnIsOpen(turn)) yield* Deferred.succeed(settled, undefined);
+      const betweenTurns = !turnIsOpen(turn);
+      if (betweenTurns) yield* Deferred.succeed(settled, undefined);
       return {
+        betweenTurns,
         settled: Deferred.await(settled),
       };
     }),

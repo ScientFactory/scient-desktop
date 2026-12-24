@@ -1,4 +1,5 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 
@@ -66,22 +67,6 @@ describe("servedRouteIds", () => {
     expect(served([claude("claude", "/h/claude"), scientAgent(undefined)])).toEqual([]);
   });
 
-  it("keeps a Claude instance's Add when the Scient Agent reads another Claude's home", () => {
-    const providers = [
-      claude("work", "/h/work"),
-      claude("personal", "/h/personal"),
-      scientAgent("/h/personal"),
-    ];
-    expect(served(providers)).toEqual(["scient"]);
-  });
-
-  it("keeps both rows while the Scient Agent's inventory is still being read", () => {
-    const providers = [claude("claude", "/h/claude"), scientAgent("/h/claude")];
-    const routes = accountServiceRoutes(telegram, providers, (item) => item.driver !== "scient");
-    expect(routes.find((route) => route.driver === "scient")?.state).toBe("checking");
-    expect([...servedRouteIds(routes, providers)]).toEqual([]);
-  });
-
   it("keeps each Add for different packages", () => {
     const providers = [claude("claude", "/h/claude"), scientAgent("/h/claude")];
     const routes = accountServiceRoutes(telegram, providers).map((route) =>
@@ -90,11 +75,6 @@ describe("servedRouteIds", () => {
         : route,
     );
     expect([...servedRouteIds(routes, providers)]).toEqual([]);
-  });
-
-  it("leaves the page's own Add to every row it installs for", () => {
-    const providers = [claude("claude", "/h/claude"), scientAgent("/h/claude")];
-    expect(served(providers, providers[1])).toEqual(["claude", "scient"]);
   });
 
   it("keeps a row whose Add goes into another instance than the page's", () => {

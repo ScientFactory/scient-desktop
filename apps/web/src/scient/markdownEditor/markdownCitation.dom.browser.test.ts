@@ -2,7 +2,7 @@ import { mSource } from "gt-react";
 import { act } from "../../../test/render";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import { captureMarkdownCitation, markdownCitationDomRange } from "./markdownCitation";
 import { ScientMarkdownEditorView } from "./prosemirror/view";
@@ -74,7 +74,7 @@ describe("Markdown citation in the mounted editor", () => {
     expect(
       markdownCitationDomRange(controller, { from: 1, to: view.state.doc.content.size - 1 }),
     ).toBeNull();
-    expect(controller.createSaveIntent()).toBeNull();
+    expect(controller.session.session.draftSource).toBe(controller.session.session.baselineSource);
   });
   it("captures a native selection across inline markup without changing source/history", async () => {
     await using _fixture = _createFixture();
@@ -97,7 +97,7 @@ describe("Markdown citation in the mounted editor", () => {
     expect(captured.sourceAnchor.resolveRange()?.toString()).toBe("important sentence");
     expect(view.state.doc).toBe(doc);
     expect(controller.session.session).toBe(before);
-    expect(controller.createSaveIntent()).toBeNull();
+    expect(controller.session.session.draftSource).toBe(controller.session.session.baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 
@@ -126,7 +126,7 @@ describe("Markdown citation in the mounted editor", () => {
     expect(captured?.citation.text).toBe("  one\n  two");
     expect(captured?.citation.from).toBe(6);
     expect(captured?.citation.to).toBe(17);
-    expect(controller.createSaveIntent()).toBeNull();
+    expect(controller.session.session.draftSource).toBe(controller.session.session.baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 

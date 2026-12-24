@@ -51,8 +51,8 @@ its folder settles (several saves read once). Saves are watched once for the app
 (`overleafSaveWatch`, started by the first chip), not by each chip, so a save that finishes after
 the last linked file's editor closed still counts. It hears both kinds of editor: a document
 session's save is done when it stops being pending or its session closes, and plain text editors
-announce each confirmed save through `scient/fileSurfaces/workspaceFileSaves.ts` (a marked line in
-`useFileSaveCoordinator.ts`). A save also marks the link's status stale; a chip that appears reads
+announce each confirmed save through `scient/files/workspaceFileSaves.ts` (called from
+`scient/files/useFileSaveCoordinator.ts`). A save also marks the link's status stale; a chip that appears reads
 a stale status, or one older than 5 s, again. Every list and
 status read is numbered when it starts, and a response is used only if no read of the same thing
 started after it; a forced load (after an operation) starts afresh rather than joining one already

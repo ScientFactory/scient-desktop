@@ -1,9 +1,9 @@
 import { LegendList } from "@legendapp/list/react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesDuplicateSource,
   ScientSourcesDuplicatesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";

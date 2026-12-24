@@ -1,12 +1,22 @@
-import type { AccountNeedsYou, AccountSignIn, AccountsSnapshot } from "@t3tools/contracts";
+import type {
+  AccountNeedsYou,
+  AccountSignIn,
+  AccountsSnapshot,
+} from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
   type AccountSignal,
   createAccountCredentialObserver,
   renewalOutcome,
+  renewalStop,
   renewalTwoFactor,
 } from "./AccountCredentialAnalytics.ts";
+import {
+  MANAGED_DEVICE_MESSAGE,
+  SIGN_IN_CHOOSE_ACCOUNT,
+  SIGN_IN_TOO_LONG,
+} from "../scient/accounts/signIn/decision.ts";
 
 type Needs = ReadonlyArray<Pick<AccountNeedsYou, "needId" | "since"> & Record<string, string>>;
 
@@ -60,16 +70,6 @@ describe("account credential observer", () => {
     expect(observer.states()).toEqual([]);
   });
 
-  it("credits a transition to the code acting on the row", () => {
-    const observer = createAccountCredentialObserver();
-    observer.observe(snapshot({ state: "signed-in", at: at(0), by: "look" }), 0, () => undefined);
-    expect(
-      observer.observe(snapshot({ state: "needs-you", at: at(1), by: "action" }), 1, (key) =>
-        key === "account:acct-1" ? { detectedBy: "renewal", via: "renewal" } : undefined,
-      ),
-    ).toEqual([{ type: "broke", credential, detectedBy: "renewal", state: "needs_2fa" }]);
-  });
-
   it("counts a key once a use worked, and breaks it as rejected when uses refuse it", () => {
     const refused = { state: "failed", at: at(1), by: "look" } as const;
 
@@ -97,9 +97,10 @@ describe("account credential observer", () => {
 });
 
 describe("Needs you entries", () => {
+  const allowNeed = { needId: "allow:acct-1", accountId: "acct-1", action: "allow", since: at(1) };
+
   const signedIn = { state: "signed-in", at: at(0), by: "look" } as const;
   const signInNeed = { needId: "sign-in:acct-1", accountId: "acct-1", since: at(1) };
-  const allowNeed = { needId: "allow:acct-1", accountId: "acct-1", action: "allow", since: at(1) };
   const none = () => undefined;
   const signals =
     (byKey: Record<string, AccountSignal>) =>
@@ -202,6 +203,15 @@ describe("Needs you entries", () => {
 });
 
 describe("renewal outcomes", () => {
+  const seen = {
+    delivered: undefined,
+    typedKey: false,
+    factor: undefined,
+    metCode: false,
+    sawCodeBox: false,
+    signedIn: false,
+  } as const;
+
   it.each([
     ["signed-in", undefined, undefined, "ok"],
     ["password-rejected", undefined, undefined, "wrong_password"],
@@ -216,14 +226,27 @@ describe("renewal outcomes", () => {
     expect(renewalOutcome(outcome, factor, cause)).toBe(expected);
   });
 
-  const seen = {
-    delivered: undefined,
-    typedKey: false,
-    factor: undefined,
-    metCode: false,
-    sawCodeBox: false,
-    signedIn: false,
-  } as const;
+  it.each([
+    [{ kind: "captcha" }, "Complete the CAPTCHA in the browser.", "captcha"],
+    [{ kind: "other" }, SIGN_IN_CHOOSE_ACCOUNT, "choose_account"],
+    [undefined, MANAGED_DEVICE_MESSAGE, "managed_device"],
+    [undefined, SIGN_IN_TOO_LONG, "too_many_steps"],
+    [undefined, "The page shows another account, not Jane's library login.", "wrong_account"],
+    [
+      undefined,
+      "You signed out of Jane's library login, so Scient won't sign back in.",
+      "signed_out_here",
+    ],
+    [{ kind: "other" }, "It needs you.", "needs_person"],
+    [undefined, "A message only the site wrote: jane@example.org", "other"],
+    [undefined, undefined, "other"],
+  ] as const)(
+    "names where a failed attempt stopped (%o, %s) as %s",
+    (factor, message, expected) => {
+      expect(renewalStop(factor, message)).toBe(expected);
+    },
+  );
+
   it.each([
     [{ delivered: "mail" }, "mail"],
     [{ typedKey: true, delivered: undefined }, "totp"],

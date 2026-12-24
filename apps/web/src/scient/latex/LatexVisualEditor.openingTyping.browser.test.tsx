@@ -322,13 +322,7 @@ describe("typing while a long document loads", () => {
     expect(mounted.shown.source.match(/XYZ/g)).toHaveLength(1);
   }
 
-  it("drops text where the pointer is, though blocks load above it", async (context) => {
-    using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
-    await using mounted = await reopenMidway(context);
-    await dropMidway(mounted);
-  });
-
-  it("keeps the pointed line in place through the layout after a drop", async (context) => {
+  it("drops text at the pointed line and keeps it in place, though blocks load above it", async (context) => {
     using _fonts = { [Symbol.dispose]: stubLatexReadingFonts() };
     await using mounted = await reopenMidway(context);
     await dropMidway(mounted);

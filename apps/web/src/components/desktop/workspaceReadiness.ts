@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 
 /** How long after an update restart's readiness its workspace is observed again. */
 export const RESTART_SETTLE_MS = 1_000;

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The controller talks to this channel over a local socket or named pipe.
+// oxlint-disable effecttsgo/node-builtin-import -- The controller talks to this channel over a local socket or named pipe.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";

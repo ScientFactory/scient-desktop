@@ -44,12 +44,4 @@ describe("resolveSourceIdentifier registry links", () => {
       ],
     });
   });
-
-  it("still finds a work whose registry links have an unexpected shape", async () => {
-    const resolution = await resolveSourceIdentifier([{ scheme: "doi", value: "10.1000/y" }], {
-      request: respond({ title: "Plain", "updated-by": { type: "retraction" }, relation: "x" }),
-    });
-    expect(resolution?.status).toBe("found");
-    expect(resolution?.status === "found" && resolution.metadata.updates).toBeUndefined();
-  });
 });

@@ -1,7 +1,8 @@
 import { LogicalDocumentKey } from "@scientfactory/document-artifacts";
 import { type ExecutionProcessRequest } from "@scientfactory/execution";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, type ScientLatexToolchainStatus } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientLatexToolchainStatus } from "@t3tools/contracts/scientLatex";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Deferred from "effect/Deferred";

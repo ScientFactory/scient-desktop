@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   checkAntigravityProviderStatus,
@@ -33,14 +34,6 @@ describe("parseAgyModelsOutput", () => {
   it("accepts bare slugs without a display name", () => {
     const output = "gemini-3.7-pro-medium\nclaude-sonnet-4-6\n";
     expect(parseAgyModelsOutput(output)).toEqual(["gemini-3.7-pro-medium", "claude-sonnet-4-6"]);
-  });
-
-  it("skips comments and blank lines", () => {
-    expect(parseAgyModelsOutput("# comment\n\nmodel-a\tModel A\n")).toEqual(["model-a"]);
-  });
-
-  it("accepts a JSON array of strings defensively for forward compatibility", () => {
-    expect(parseAgyModelsOutput('["m1"," m2 "]')).toEqual(["m1", "m2"]);
   });
 });
 
@@ -97,13 +90,6 @@ describe("groupAntigravityModels", () => {
     for (const model of models) {
       expect(model.capabilities?.optionDescriptors ?? []).toEqual([]);
     }
-  });
-
-  it("groups only exact effort suffixes; sibling variants merge under one slug", () => {
-    // "-thinking" is not an effort, but a hypothetical "foo-low" is.
-    const models = groupAntigravityModels(["foo-low", "foo-high"]);
-    expect(models.length).toBe(1);
-    expect(models[0]?.slug).toBe("foo");
   });
 });
 

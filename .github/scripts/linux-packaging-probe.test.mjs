@@ -8,6 +8,8 @@ import * as NodeChildProcess from "node:child_process";
 import {
   inspectLinuxPayload,
   compareLinuxPayloads,
+  linuxProcessesHolding,
+  listLinuxProcesses,
   verifyLinuxRuntimeLinkage,
 } from "../../scripts/qualify-linux-packaged-runtime.mjs";
 
@@ -193,3 +195,29 @@ NodeTest.test("external input mode and baseline resource drift cannot silently p
     NodeFS.rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+NodeTest.test(
+  "the launch check names a process still holding the output, and drops it once it ends",
+  linuxNativeOptions,
+  async () => {
+    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "linux-holder-test-"));
+    const output = NodePath.join(scratch, "stdout.log");
+    const fd = NodeFS.openSync(output, "w");
+    const helper = NodeChildProcess.spawn("sleep", ["30"], { stdio: ["ignore", fd, "ignore"] });
+    NodeFS.closeSync(fd);
+    try {
+      const holders = linuxProcessesHolding(listLinuxProcesses(), [NodeFS.realpathSync(output)]);
+      NodeAssert.deepEqual(
+        holders.map(({ pid, cmdline }) => ({ pid, cmdline })),
+        [{ pid: helper.pid, cmdline: "sleep 30" }],
+      );
+      const exited = new Promise((resolve) => helper.once("exit", resolve));
+      helper.kill("SIGKILL");
+      await exited;
+      NodeAssert.ok(!listLinuxProcesses().some(({ pid }) => pid === helper.pid));
+    } finally {
+      helper.kill("SIGKILL");
+      NodeFS.rmSync(scratch, { recursive: true, force: true });
+    }
+  },
+);

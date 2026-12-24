@@ -1,8 +1,6 @@
-import {
-  type DroidSettings,
-  type ModelCapabilities,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import type { DroidSettings } from "@t3tools/contracts/settings";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
@@ -19,7 +17,8 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 // SCIENT-FORK:END
 
 import * as AcpSessionRuntimeType from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 

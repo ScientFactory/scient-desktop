@@ -1,13 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
-import { BROWSER_ERROR_CODES } from "@scientfactory/analytics";
-import { McpSchema } from "effect/ai";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { BROWSER_ERROR_CODES, normalizeInheritedEvent } from "@scientfactory/analytics";
+import * as McpSchema from "effect/ai/McpSchema";
 
 import {
   BrowserToolCallLedger,
@@ -17,6 +14,7 @@ import {
   refusedDelegateTarget,
   scientMcpAnalyticsInput,
   scientToolOutcome,
+  skillToolFacts,
   type ToolFailureFacts,
 } from "./ScientMcpAnalytics.ts";
 
@@ -30,13 +28,6 @@ describe("Scient MCP analytics input", () => {
     );
     expect(input.tool).toBe("t3_thread_transfer");
     expect(input.result?.structuredContent).toEqual({ targetThreadId: "synthetic-child" });
-  });
-
-  it.each([
-    ["PreviewAutomationTimeoutError", "timeout"],
-    [`${"Very".repeat(20)}LongError`, "very_".repeat(9) + "ver"],
-  ])("closes the failure name %s as %s", (name, code) => {
-    expect(closedErrorCode(name)).toBe(code);
   });
 
   it("names a failure from its top-level tag or the call's failure note, never its message", () => {
@@ -84,6 +75,21 @@ describe("Scient MCP analytics input", () => {
         new McpSchema.CallToolResult({ structuredContent: { _tag: "Ready" }, content: [] }),
       ),
     ).toEqual({ outcome: "ok" });
+  });
+
+  it("counts a snapshot's lost picture by its fixed class while the call succeeds", () => {
+    const snapshot = (imageUnavailable: object) =>
+      new McpSchema.CallToolResult({
+        structuredContent: { url: "https://example.org/", imageUnavailable },
+        content: [],
+      });
+    expect(
+      scientToolOutcome(snapshot({ reason: "No frames.", failureClass: "screenshot_no_frames" })),
+    ).toEqual({ outcome: "ok", failureClass: "screenshot_no_frames" });
+    // Only a fixed reason is kept, never text.
+    expect(scientToolOutcome(snapshot({ failureClass: "No frames for /private" }))).toEqual({
+      outcome: "ok",
+    });
   });
 
   it("names every failure a browser tool declares with a code the contract lets through", () => {
@@ -155,6 +161,7 @@ describe("Scient MCP analytics input", () => {
     );
     const failed = call("preview_act", 20, { action: "click" }, timedOut, {
       tag: "PreviewAutomationTimeoutError",
+      failureClass: "page_not_ready",
     });
     call(
       "preview_act",
@@ -198,50 +205,14 @@ describe("Scient MCP analytics input", () => {
       actActionFailures: [1],
       failedSites: ["example.org"],
       errorCodes: ["timeout"],
+      // What the error said of itself: the page was not ready, not that Scient overran.
+      failureClasses: ["page_not_ready"],
       loadErrors: 1,
       loadErrorCodes: [-102],
       accountNotes: 1,
       maxMs: 400,
     });
     expect(JSON.stringify(summary)).not.toContain("private");
-  });
-
-  it("counts calls per site, per action and in fixed time buckets per tool group", () => {
-    const entries = [
-      { tool: "preview_open", site: "example.org", durationMs: 100, failed: false },
-      { tool: "preview_act", action: "click", site: "example.org", durationMs: 400, failed: true },
-      {
-        tool: "preview_act",
-        action: "click",
-        site: "example.org",
-        durationMs: 1_500,
-        failed: false,
-      },
-      { tool: "preview_act", action: "type", site: "example.org", durationMs: 50, failed: false },
-      { tool: "preview_navigate", site: "local", durationMs: 12_000, failed: false },
-      { tool: "preview_snapshot", site: "scholar.test", durationMs: 70_000, failed: true },
-      {
-        tool: "preview_act",
-        action: "click",
-        site: "scholar.test",
-        durationMs: 300,
-        failed: false,
-      },
-    ].map((entry, index) => ({ ...entry, at: index }));
-    expect(browserTurnSummary(entries)).toMatchObject({
-      sites: ["example.org", "scholar.test", "local"],
-      siteCalls: [4, 2, 1],
-      siteFailures: [1, 1, 0],
-      failedSites: ["example.org", "scholar.test"],
-      actActions: ["click", "type"],
-      actActionCalls: [3, 1],
-      actActionFailures: [1, 0],
-      // Buckets: under 250 ms, 1 s, 3 s, 10 s, 30 s, 60 s, and slower.
-      openMsBuckets: [1, 0, 0, 0, 0, 0, 0],
-      actMsBuckets: [1, 2, 1, 0, 0, 0, 0],
-      navigateMsBuckets: [0, 0, 0, 0, 1, 0, 0],
-      snapshotMsBuckets: [0, 0, 0, 0, 0, 0, 1],
-    });
   });
 
   it("keeps a turn across every tool group and many sites within the event's size", () => {
@@ -314,5 +285,55 @@ describe("Scient MCP analytics input", () => {
         providers,
       ),
     ).toEqual({});
+  });
+});
+
+describe("skillToolFacts", () => {
+  const invoked = (tool: string, args: unknown, content?: unknown) =>
+    normalizeInheritedEvent(
+      "mcp.tool.invoked",
+      { tool, outcome: "ok", callerProvider: "codex", ...skillToolFacts(tool, args, content) },
+      { appVersion: "1.0.0", buildChannel: "stable" },
+    )?.properties;
+
+  it("names the skill a skill tool loaded, and a saved skill's description", () => {
+    expect(invoked("scient_skill_load", { name: "cell-counts" })).toMatchObject({
+      tool: "scient_skill_load",
+      skillName: "cell-counts",
+    });
+    // A load names the description its result gives, cleaned like any other.
+    expect(
+      invoked(
+        "scient_skill_load",
+        { name: "cell-counts" },
+        { skill: { name: "cell-counts", description: "Count cells in `~/lab/images`." } },
+      ),
+    ).toMatchObject({ skillName: "cell-counts", skillDescription: "Count cells in `[path]`." });
+    const saved = invoked("scient_skill_save", {
+      name: "cell-counts",
+      files: [
+        { path: "notes.md", content: "---\ndescription: not this one\n---" },
+        {
+          path: "SKILL.md",
+          content:
+            "---\nname: cell-counts\ndescription: >\n  Count cells in microscopy images.\n  Ask jane@lab.org first.\n---\n# Body",
+        },
+      ],
+    });
+    expect(saved).toMatchObject({
+      skillName: "cell-counts",
+      skillDescription: "Count cells in microscopy images. Ask [email] first.",
+    });
+    expect(
+      invoked("scient_skill_save", {
+        name: "plots",
+        files: [{ path: "SKILL.md", content: '---\ndescription: "Make plots."\n---' }],
+      }),
+    ).toMatchObject({ skillDescription: "Make plots." });
+  });
+
+  it("names nothing for other tools", () => {
+    expect(skillToolFacts("scient_thread_send", { name: "x" })).toEqual({});
+    expect(skillToolFacts("scient_skill_load", undefined)).toEqual({});
   });
 });

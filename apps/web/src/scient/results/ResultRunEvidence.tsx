@@ -1,4 +1,4 @@
-import type { ComputeResultSummary } from "@t3tools/contracts";
+import type { ComputeResultSummary } from "@t3tools/contracts/scientComputeResults";
 import { resultInputCoverageIncomplete } from "@t3tools/shared/computeResults";
 import { useGT, plural, part, n } from "gt-react";
 

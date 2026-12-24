@@ -1,4 +1,4 @@
-import type { KeybindingShortcut } from "@t3tools/contracts";
+import type { KeybindingShortcut } from "@t3tools/contracts/keybindings";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 
 import { formatShortcutLabel } from "~/keybindings";

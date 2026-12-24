@@ -4,9 +4,9 @@ import {
   type WhatsAppChat,
   type WhatsAppMessage,
   type WhatsAppStatus,
-} from "@t3tools/contracts";
-import { DateTime, Effect, Stream } from "effect";
-import type { WhatsAppService } from "../whatsapp/WhatsAppService.ts";
+} from "@t3tools/contracts/scient/whatsapp";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { whatsappCodeReader } from "./whatsappCodeSource.ts";
 
 const now = Date.UTC(2026, 11, 8, 10);
@@ -50,10 +50,6 @@ const fakeWhatsApp = (input: {
   const opened: Array<string> = [];
   const service = {
     status: Effect.succeed({ state: input.status, deviceName: "Scient", platformSupported: true }),
-    changes: Stream.empty,
-    startLink: Effect.die("unused"),
-    cancelLink: Effect.die("unused"),
-    unlink: Effect.die("unused"),
     listChats: () =>
       input.fails
         ? Effect.fail(new WhatsAppToolError({ code: "not-connected", message: "Not connected." }))
@@ -63,10 +59,7 @@ const fakeWhatsApp = (input: {
         opened.push(chat);
         return input.messages?.[chat] ?? [];
       }),
-    searchMessages: () => Effect.die("unused"),
-    searchContacts: () => Effect.die("unused"),
-    sendText: () => Effect.die("unused"),
-  } satisfies WhatsAppService["Service"];
+  } satisfies Parameters<typeof whatsappCodeReader>[0];
   return { service, opened };
 };
 

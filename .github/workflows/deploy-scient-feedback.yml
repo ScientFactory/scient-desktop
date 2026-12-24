@@ -43,7 +43,8 @@ jobs:
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
         with:
           node-version-file: package.json
-          cache: true
+          # No store: slower than installing without it, and it evicts CI's caches (docs/internals/ci.md).
+          cache: false
           # A full install: `vp run` loads every package's config, and the server's config
           # imports workspace packages a Worker-only install lacks (as in deploy-relay.yml).
           run-install: true

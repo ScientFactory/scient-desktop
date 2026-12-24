@@ -1,12 +1,10 @@
 import {
   MAX_PODCAST_SCRIPT_CHARACTERS,
-  PhononPodcastVoice,
-  PODCAST_LANGUAGES,
   PodcastJobState,
   PodcastNarrationEngine,
-  TrimmedNonEmptyString,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { PhononPodcastVoice, PODCAST_LANGUAGES } from "@t3tools/contracts/scient/chatGptDictation";
+import { TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import { MAX_PODCAST_MINUTES } from "@t3tools/shared/podcastDocument";
 import * as Schema from "effect/Schema";
 

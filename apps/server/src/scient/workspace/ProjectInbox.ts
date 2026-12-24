@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -9,7 +9,10 @@ import {
   SCIENT_AGENTS_FILE,
   SCIENT_INBOX_MARKER,
 } from "@scientfactory/project-init";
-import type { WorkspaceEntryChange, WorkspaceInboxStatus } from "@t3tools/contracts";
+import type {
+  WorkspaceEntryChange,
+  WorkspaceInboxStatus,
+} from "@t3tools/contracts/scient/workspaceEntryChanges";
 import { isProtectedGitPath, isGitMetadataName } from "./ProtectedGitPath.ts";
 import { workspaceEntryDisposition } from "./WorkspaceEntryPolicy.ts";
 

@@ -7,11 +7,13 @@
 import type {
   ExtensionPluginContents,
   ExtensionSkillDocument,
-  ModelSelection,
   ProviderStoreInstallResult,
   ProviderStoreEntry,
   ProviderStorePage,
   ProviderStoreSearchInput,
+} from "@t3tools/contracts/scient/extensions";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
   ProviderAuthorizationUrlKind,
   ProviderConnectionFailureReason,
   ProviderConnectionMethod,
@@ -20,12 +22,13 @@ import type {
   ProviderRuntimeOperationStatus,
   ProviderRuntimePlan,
   ProviderRuntimeSummary,
-  ServerProviderMcpServer,
-  ServerProviderPlugin,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProviderMcpServer, ServerProviderPlugin } from "@t3tools/contracts/server";
+import type {
   VoiceTranscriptionLanguage,
   VoiceTranscriptCorrectionError,
-  ChatGptDictationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/voice";
+import type { ChatGptDictationError } from "@t3tools/contracts/scient/chatGptDictation";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";

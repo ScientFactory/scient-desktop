@@ -57,24 +57,6 @@ describe("PDF page markers from source offsets", () => {
     });
   });
 
-  it("keeps a page that begins inside the previous page's block at that block", () => {
-    const markers = latexPageMarkersFromSource(doc, blocks, {
-      key: "build",
-      source,
-      pageCount: 3,
-      anchors: [
-        { page: 1, offset: 0 },
-        { page: 2, offset: source.indexOf("continues") },
-        { page: 3, offset: source.indexOf("Third") },
-      ],
-    });
-    expect(markers?.anchors).toEqual([
-      { page: 1, position: positions[0] },
-      { page: 2, position: positions[0] },
-      { page: 3, position: positions[2] },
-    ]);
-  });
-
   it("places nothing when the projection does not describe this document", () => {
     expect(
       latexPageMarkersFromSource(doc, blocks.slice(1), {
@@ -114,7 +96,7 @@ describe("PDF page markers through edits", () => {
   ]);
   const offsets: number[] = [];
   document.forEach((_node, offset) => offsets.push(offset));
-  const [, kept, math, replaced] = offsets as [number, number, number, number];
+  const [, kept, math] = offsets as [number, number, number, number];
   const marked = (anchors: readonly LatexPageAnchor[]) => {
     const state = EditorState.create({ doc: document, plugins: [latexPageMarkers()] });
     return state.apply(
@@ -148,27 +130,5 @@ describe("PDF page markers through edits", () => {
     expect(markers.decorations.find().map((marker) => marker.from)).toEqual(
       markers.anchors.map((anchor) => anchor.position),
     );
-  });
-
-  it("removes a page marker when its block is replaced, but keeps it when the block is retyped", () => {
-    const anchors = [
-      { page: 1, position: kept },
-      { page: 2, position: replaced },
-    ];
-    const retyped = edit(marked(anchors), (tr) =>
-      tr
-        .setBlockType(kept + 1, kept + 1, editing.nodes.heading!, { level: 2 })
-        .replaceWith(replaced, replaced + document.nodeAt(replaced)!.nodeSize, paragraph("New.")),
-    );
-    expect(retyped.doc.nodeAt(kept)?.type.name).toBe("heading");
-    expect(retyped.pages).toEqual([1]);
-  });
-
-  it("keeps an equation's marker through an edit of the same equation, not a replacement", () => {
-    const anchors = [{ page: 1, position: math }];
-    const replace = (sourceId: string | null) =>
-      edit(marked(anchors), (tr) => tr.replaceWith(math, math + 1, equation("z=0", sourceId)));
-    expect(replace("eq-1").pages).toEqual([1]);
-    expect(replace(null).pages).toEqual([]);
   });
 });

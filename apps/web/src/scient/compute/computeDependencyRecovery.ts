@@ -3,7 +3,7 @@ import type {
   ComputeOutput,
   ComputeRuntimeInspection,
   ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 // Import names are not distribution names, and an unknown name is often the
 // person's own module: PyPI may well have an unrelated package by that name.

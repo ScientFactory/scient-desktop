@@ -1,4 +1,5 @@
-import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
 import { cloneElement, useState, type ReactElement } from "react";
 

@@ -3,7 +3,7 @@ import type {
   ProjectDirectoryEntry,
   ProjectDirectoryView,
   ProjectListDirectoryResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import { getMessages, msg } from "gt-react";
 
 type BranchStatus = "idle" | "loading" | "loaded" | "failed";

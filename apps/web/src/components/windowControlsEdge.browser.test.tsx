@@ -93,33 +93,6 @@ function readingDirection(dir: "ltr" | "rtl"): Disposable {
   return { [Symbol.dispose]: () => void (document.documentElement.dir = "") };
 }
 
-it("reads which edge holds the window buttons from the overlay's free area", () => {
-  const stopLeft = stubOverlay("left");
-  expect(document.documentElement.dataset.windowControlsSide).toBe("left");
-  stopLeft();
-  const stopRight = stubOverlay("right");
-  expect(document.documentElement.dataset.windowControlsSide).toBe("right");
-  stopRight();
-});
-
-it("reserves no edge in full screen, where the overlay hides with the buttons", () => {
-  Object.defineProperty(navigator, "windowControlsOverlay", {
-    value: {
-      visible: false,
-      getTitlebarAreaRect: () => new DOMRect(0, 0, 0, 0),
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    },
-    configurable: true,
-  });
-  document.documentElement.dataset.windowControlsSide = "left";
-  const stopSync = syncDocumentWindowControlsOverlayClass();
-  expect(document.documentElement.dataset.windowControlsSide).toBeUndefined();
-  expect(document.documentElement.classList.contains("wco")).toBe(false);
-  stopSync();
-  Reflect.deleteProperty(navigator, "windowControlsOverlay");
-});
-
 // Hebrew on a Mac: buttons on the left, the end edge. English on Windows: buttons on the right, the end edge.
 // English on a Mac: buttons on the left, the start edge, where the sidebar toggle sits.
 // Hebrew on Windows: buttons on the right, the start edge.

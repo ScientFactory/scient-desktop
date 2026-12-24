@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as Schema from "effect/Schema";
-import { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts";
+import { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts/scientOverleaf";
 
 import {
   ensureNativePrivateRetentionDirectory,

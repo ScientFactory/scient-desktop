@@ -13,21 +13,17 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
-import type {
-  ContextMenuItem,
-  EnvironmentId,
-  IssueTrackerKind,
-  PreviewSessionSnapshot,
-  ProjectId,
-  PullRequestState,
-  ResolvedKeybindingsConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 // SCIENT-FORK:START — Incognito browser tabs show no hover-card thumbnail.
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 // SCIENT-FORK:END
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -298,6 +294,7 @@ const SURFACE_DISABLED_REASONS = {
 // Closed keepMounted popups must stop blocking shortcuts once their exit transition ends.
 const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   "dialog-popup",
+  "media-dialog-popup",
   "alert-dialog-popup",
   "command-dialog-popup",
   "menu-popup",
@@ -1474,7 +1471,7 @@ function RightPanelTab(
           "min-w-0 flex-1 truncate text-start",
           isPreviewFileSurface(surface) && "italic",
         )}
-        dir={textDirection(title)}
+        dir={sideChatTitle === null && surface.kind !== "device" ? "auto" : textDirection(title)}
       >
         {title}
       </span>
@@ -1567,11 +1564,15 @@ function RightPanelTab(
       {props.renaming ? (
         <input
           aria-label={gt`Device tab name`}
+          dir={textDirection(title) ?? "auto"}
           className="w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring"
           defaultValue={title}
           ref={(element) => {
             element?.focus();
             element?.select();
+          }}
+          onInput={(event) => {
+            event.currentTarget.dir = textDirection(event.currentTarget.value) ?? "auto";
           }}
           onBlur={(event) => onFinishRename(surface.id, event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -1647,6 +1648,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const browserProfiles = useBrowserDefaults().profiles;
   // SCIENT-FORK:START — the launcher as a New tab, and one for an open, empty panel
   const { activeSurface, activeNewTab, showsLauncher, activeSurfaceKey } = useScientTabStrip(props);
+  const emptyLauncher = props.onAddNewTab && props.activeSurfaceId === null;
   // SCIENT-FORK:END
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -2565,10 +2567,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
+      {/* Positioned for the document panels kept behind the selected tab. */}
       {/* SCIENT-FORK:START — lets Scient's stylesheet even out where pages start; the
           opening tag spreads over lines to carry it */}
       <div
-        className="flex min-h-0 flex-1 flex-col"
+        className="relative flex min-h-0 flex-1 flex-col"
         data-right-panel-surface-content
         data-scient-surface={activeSurfaceKey}
       >
@@ -2580,7 +2583,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             {...props}
             {...(activeNewTab ? { onPicked: () => props.onCloseSurface(activeNewTab) } : {})}
           />
-        ) : /* SCIENT-FORK:END */ props.activeSurfaceId === null ? (
+        ) : null}
+        {/* New tab has no selected tool, but its siblings can hold parked documents. */}
+        {emptyLauncher ? null : /* SCIENT-FORK:END */ props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}
@@ -2637,7 +2642,7 @@ function DeviceTabTooltip(props: {
   const host = target ? state.hosts.find((entry) => entry.id === target.hostId) : undefined;
   return (
     <div className="flex flex-col gap-0.5">
-      <span>{props.title}</span>
+      <span dir={textDirection(props.title)}>{props.title}</span>
       {target ? (
         <span className="text-muted-foreground">
           {host?.label ?? gt`Device host`} ·{" "}
