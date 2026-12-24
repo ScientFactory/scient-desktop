@@ -6,6 +6,8 @@ import type {
   ScientPluginSummary,
 } from "@t3tools/contracts/scient/extensions";
 import type { ServerProviderMcpServer } from "@t3tools/contracts/server";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "../../state/session";
 import { T, useGT, useMessages } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import { RefreshCwIcon } from "lucide-react";
@@ -179,6 +181,7 @@ function YoursTable({
   } | null>(null);
   const { environmentId, canWrite, inventory, inventoryError, providers, providerInventory } =
     useExtensionsEnvironment();
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const { status: whatsApp } = useWhatsAppStatus(canWrite ? environmentId : null);
   const scientServices = ACCOUNT_SERVICES.filter(
     (service) => service.scientSetup === "whatsapp" && isWhatsAppInstalled(whatsApp?.state),
@@ -244,7 +247,7 @@ function YoursTable({
               : serverDialog.edit(name, server)
           }
           onMove={
-            canWrite && inventory?.movesSettingsServers === true
+            canWrite && canManageProviders && inventory?.movesSettingsServers === true
               ? () => setMoved({ name, server })
               : undefined
           }

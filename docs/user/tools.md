@@ -16,10 +16,13 @@ next start.
 
 Choose **⋯ → Move to connectors…** to see which agents could gain access. Tool names can
 change, so an agent may ask for approval again. A command runs in the project folder with
-Scient’s own environment. If the service asks you to sign in, sign in again in Scient.
+Scient’s own environment. Scient stops it after 30 minutes without use, or when more than 8 chats
+use it, and starts it again when needed; what it kept in memory is then lost. A call to a web
+server stops when nothing arrives for 5 minutes. If the service asks you to sign in, sign in again in Scient.
 
 Scient leaves the original server and its keys in settings, turned off. A server that was off
-stays off. To go back, remove the connector, then choose **⋯ → Turn on** in settings.
+stays off. If Scient closes in the middle of a move, both can be off: turn the original on in
+settings. To go back, remove the connector, then choose **⋯ → Turn on** in settings.
 
 If an agent would lose access, a project or thread has its own switch, or Scient can’t keep a
 key or sign-in app private and intact, the server stays in settings. This includes commands

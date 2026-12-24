@@ -100,9 +100,17 @@ export function MoveSettingsServerDialog({
                 ) : null}
                 {transport.type === "stdio" ? (
                   <p>
-                    <T>The command will run in the project folder with Scient's own environment.</T>
+                    <T>
+                      The command will run in the project folder with Scient's own environment.
+                      Scient stops it after 30 minutes without use, or when more than 8 chats use
+                      it, and starts it again when needed. What it kept in memory is then lost.
+                    </T>
                   </p>
-                ) : null}
+                ) : (
+                  <p>
+                    <T>Scient stops a call when the server sends nothing for 5 minutes.</T>
+                  </p>
+                )}
                 {mayAskToSignIn ? (
                   <p>
                     <T>

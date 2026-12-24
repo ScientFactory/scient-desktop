@@ -298,7 +298,11 @@ export interface ConnectorRuntimeShape {
     ExtensionsError
   >;
   /** Undoes the last change to a local connector's folder, a removal included. */
-  readonly undo: (input: ConnectorUndoInput) => Effect.Effect<void, ExtensionsError>;
+  readonly undo: (
+    input: ConnectorUndoInput,
+    /** Names of the settings servers that are on: one moved from there does not come back beside it. */
+    settingsServers?: ReadonlySet<string>,
+  ) => Effect.Effect<void, ExtensionsError>;
   readonly exportLocal: (
     input: ConnectorExportInput,
   ) => Effect.Effect<ConnectorExport, ExtensionsError>;

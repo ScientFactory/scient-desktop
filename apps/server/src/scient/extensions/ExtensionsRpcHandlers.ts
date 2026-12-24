@@ -431,7 +431,15 @@ export const makeExtensionsRpcHandlers = ({
     [WS_METHODS.extensionsConnectorUndo]: (input) =>
       observe(
         WS_METHODS.extensionsConnectorUndo,
-        connectorRuntime.undo(input).pipe(Effect.andThen(inventory())),
+        settings.getSettings.pipe(
+          Effect.map(
+            ({ mcpServers }) =>
+              new Set(Object.keys(mcpServers).filter((name) => mcpServers[name]?.enabled)),
+          ),
+          Effect.orElseSucceed(() => undefined),
+          Effect.flatMap((servers) => connectorRuntime.undo(input, servers)),
+          Effect.andThen(inventory()),
+        ),
       ),
     [WS_METHODS.extensionsConnectorExport]: (input) =>
       observe(WS_METHODS.extensionsConnectorExport, connectorRuntime.exportLocal(input)),

@@ -63,7 +63,7 @@ const connectorOfSettingsServer = (
     };
   if (settings.disabledAgentMcpServers.includes(name))
     return {
-      stays: `An agent’s own server named ${name} is turned off. That would turn this connector off too.`,
+      stays: `An agent’s own server named ${name} is turned off in settings, which could keep this one from your agents. It stays in settings.`,
     };
   if (oauth?.issuer !== undefined || oauth?.tokenEndpoint !== undefined)
     return {
@@ -90,7 +90,7 @@ const connectorOfSettingsServer = (
       };
     if (values.some((entry) => entry.sensitive || isKey(entry)))
       return {
-        stays: "Moving this command would give agents access to a saved key. It stays in settings.",
+        stays: "As a connector, agents could read this command’s key. It stays in settings.",
       };
     return {
       target: {

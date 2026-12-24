@@ -232,9 +232,6 @@ const FORBIDDEN_CREDENTIAL_HEADERS: Readonly<Record<string, true>> = {
 /** A mailbox's search answer is read whole: cut short, it can't be parsed. */
 const CODES_RESULT_CHARS = 64_000;
 
-export const keepEnteredKeyInAccounts = (url: string, moving: boolean) =>
-  !moving && new URL(url).protocol === "https:";
-
 export interface ConnectorRuntimeOptions {
   readonly stateDir: string;
   /** Owner-only files: a signed-in connector's session. */
@@ -2612,7 +2609,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           return Effect.fail(
             extensionsError(
               "unsupported",
-              "A project already chose another connection to this address.",
+              current.connectors.some((existing) => existing.url === record.url)
+                ? "A project uses another connector for this address, so it would not get this one. The server stays in settings."
+                : "A project still counts on a connector for this address that was removed, so it would not get this one. The server stays in settings.",
             ),
           );
         return withNewRecord(
@@ -3065,7 +3064,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const keptId =
         entered.type === "entered" &&
         Option.isSome(accounts) &&
-        keepEnteredKeyInAccounts(url, move !== undefined)
+        move === undefined &&
+        new URL(url).protocol === "https:"
           ? (yield* accounts.value
               .save({
                 name: accountName(displayName),
@@ -5222,9 +5222,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
       return { connector: saved.summary, tools: saved.tools };
     }),
-    undo: Effect.fn("ConnectorRuntime.undo")(function* (input) {
+    undo: Effect.fn("ConnectorRuntime.undo")(function* (input, settingsServers) {
       const entry = yield* tombstoneOf(input.connectorId);
       if (entry !== undefined && !(yield* findRecord(input.connectorId))) {
+        const { record } = entry;
+        if (record.movedFromSettings === true && settingsServers?.has(record.serverName) === true)
+          return yield* extensionsError(
+            "unsupported",
+            `${record.displayName} is on in settings again. Turn it off there, then Undo.`,
+          );
         yield* observed("connectors.undo", { variant: "removed" })(restoreRemoved(entry));
         return;
       }

@@ -59,7 +59,6 @@ import {
   bearerChallengeError,
   type ConnectorRuntimeOptions,
   makeConnectorRuntime,
-  keepEnteredKeyInAccounts,
 } from "./ConnectorRuntime.ts";
 import { CONNECTOR_STATE_FILE } from "./ConnectorStateStore.ts";
 import type { RunTool } from "./PackageSource.ts";
@@ -1383,8 +1382,6 @@ describe("connector extra headers", () => {
       expect(yield* connectorSecrets(harness.config)).toEqual([]);
       const moved = (yield* runtime.add(input, { enabled: true, turnOff })).connector;
       expect(moved).toMatchObject({ enabled: true, auth: { storage: "owned" } });
-      expect(keepEnteredKeyInAccounts("https://example.test", true)).toBe(false);
-      expect(keepEnteredKeyInAccounts("https://example.test", false)).toBe(true);
       yield* runtime.update({
         connectorId: moved.connectorId,
         projectChoice: { projectId: PROJECT, chosen: true },
@@ -1437,7 +1434,10 @@ describe("connector extra headers", () => {
         const [replacement] = (yield* runtime.list()).connectors;
         expect((yield* runtime.list()).connectors.map((row) => row.serverName)).toEqual(["demo_"]);
         yield* runtime.remove({ connectorId: replacement!.connectorId });
-        yield* runtime.undo({ connectorId });
+        // Going back to the settings server is a replacement too.
+        const inSettings = yield* Effect.flip(runtime.undo({ connectorId }, new Set(["demo_"])));
+        expect(inSettings.message).toContain("in settings again");
+        yield* runtime.undo({ connectorId }, new Set());
         expect((yield* runtime.list()).connectors.map((row) => row.serverName)).toEqual(["demo_"]);
       }).pipe(Effect.provide(testLayer)),
   );
