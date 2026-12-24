@@ -593,9 +593,7 @@ const describeFileRun = (run: AnalysisRunSnapshot) => {
       output: [
         run.receipt.failureMessage,
         output.slice(-MAXIMUM_FILE_RUN_OUTPUT),
-        isFinishedRun(run)
-          ? null
-          : fileStillRunning(run.source.relativePath, run.receipt.runId),
+        isFinishedRun(run) ? null : fileStillRunning(run.source.relativePath, run.receipt.runId),
       ]
         .filter((part) => part !== null && part !== undefined && part.length > 0)
         .join("\n"),

@@ -301,32 +301,35 @@ it.effect("refuses to publish a run nobody could repeat", () =>
   }),
 );
 
-const noRoom = { _tag: "ComputeOperationError", reason: "capacity-reached", message: "It is full." };
+const noRoom = {
+  _tag: "ComputeOperationError",
+  reason: "capacity-reached",
+  message: "It is full.",
+};
 
 it.live("waits for room instead of failing while another clean run ends", () =>
   Effect.gen(function* () {
     const { gateway, calls } = fakeGateway();
     let refusals = 0;
-    const result = yield* inProject(
-      runScientComputeFile({ path: "analysis.py", waitSeconds: 5 }),
-      {
-        ...gateway,
-        startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 5 }), {
+      ...gateway,
+      startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+        Effect.suspend(() =>
           refusals++ === 0 ? Effect.fail(noRoom) : gateway.startSession(input),
-      },
-    );
+        ),
+    });
     expect(result._tag).toBe("Success");
     expect(calls.started).toHaveLength(1);
   }),
 );
 
-it.effect("names the chat's own session when a clean run cannot get room", () =>
+it.live("names the chat's own session when a clean run cannot get room", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();
-    const result = yield* inProject(
-      runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }),
-      { ...gateway, startSession: () => Effect.fail(noRoom) },
-    );
+    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), {
+      ...gateway,
+      startSession: () => Effect.fail(noRoom),
+    });
     const message = result._tag === "Failure" ? result.failure.message : "";
     expect(message).toContain("It is full.");
     expect(message).toContain("pass session 'mine-new'");

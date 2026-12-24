@@ -274,7 +274,7 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
 
 const ScientComputeSaveTool = Tool.make("scient_compute_save", {
   description:
-    "Save the code that succeeded in your chat's Compute session, in the order it ran, as a new project script with %% cells (.py, .r, .jl, .sql, .m) or a notebook with outputs (.ipynb). Tidy it, then run it with scient_compute_run_file. Rerunning repeats its writes to outside services.",
+    "Save the code that succeeded in your chat's Compute session, in the order it ran, as a new project script with %% cells (.py, .r, .jl, .sql, .m) or a notebook with outputs (.ipynb). Tidy it, then run it. Rerunning repeats its writes to outside services.",
   parameters: Schema.Struct({
     path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)).annotate({
       description: "The new file, relative to the project root. An existing file is refused.",

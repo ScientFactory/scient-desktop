@@ -347,6 +347,6 @@ it.effect("does not replace a session the agent named, and says how it ended", (
     );
     expect(started).toEqual([]);
     expect(error.message).toContain("Session 'agent-old' ended at 2026-12-18T10:00:00.000Z");
-    expect(error.message).toContain("Omit session".toLowerCase());
+    expect(error.message).toContain("Omit session to run code in this chat's own session");
   }),
 );
