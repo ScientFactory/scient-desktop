@@ -363,6 +363,47 @@ describe("durable open-document rename", () => {
     expect(h.records.size).toBe(0);
   });
 
+  it.each([
+    "the document closed while its intent was stored, and others opened",
+    "the document closed while the server moved the file",
+    "its reply was lost and the person typed on",
+    "its receipt could not be stored",
+  ])("finishes a rename, and saves again, after %s", async (interruption) => {
+    const h = fixture();
+    const registry = h.registry(interruption.includes("others") ? { cleanLimit: 0 } : {});
+    let lease = await registry.open(h.from, {});
+    const closes = interruption.includes("closed");
+    if (interruption.includes("stored, and"))
+      h.controls.beforeReplace = async () => lease.release();
+    else if (closes) h.controls.beforeDispatch = () => lease.release();
+    else if (interruption.includes("receipt"))
+      h.controls.beforeDispatch = () => (h.controls.failure = "quota");
+    else h.controls.lostReply = true;
+    expect((await h.run(lease)).kind).toBe(
+      closes && h.receipts.size === 0 ? "failed" : "attention",
+    );
+    Object.assign(h.controls, {
+      beforeReplace: null,
+      beforeDispatch: null,
+      failure: null,
+      lostReply: false,
+    });
+    if (closes) {
+      h.disk.set("other.md", { source: "other", revision: "other-revision" });
+      (await registry.open({ ...h.from, relativePath: "other.md" }, {})).release();
+      await vi.advanceTimersByTimeAsync(90_000);
+      lease = await registry.open(h.from, {});
+    } else {
+      expect(lease.change("typed on", lease.getSnapshot().editVersion)).toBe(true);
+    }
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await h.run(lease)).kind).toBe("moved");
+    expect(lease.change("typed after", lease.getSnapshot().editVersion)).toBe(true);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(h.disk.get("b.md")?.source).toBe("typed after");
+    lease.release();
+  });
+
   it("forgets a rename refused because another window holds the copy", async () => {
     const h = fixture();
     const lease = await h.registry().open(h.from, {});

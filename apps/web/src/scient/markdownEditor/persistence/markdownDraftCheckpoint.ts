@@ -1006,8 +1006,9 @@ export class MarkdownDraftCheckpointWriter {
     try {
       await this.persist(snapshot, true);
     } catch (error) {
-      // A rename refused here is never sent, so no later copy may call it pending.
-      if (previous === null) this.renameIntent = null;
+      // What is stored still stands: a rename refused here is never sent, and one whose receipt
+      // wasn't stored is replayed as it was.
+      this.renameIntent = previous;
       throw error;
     }
     if (this.retired)

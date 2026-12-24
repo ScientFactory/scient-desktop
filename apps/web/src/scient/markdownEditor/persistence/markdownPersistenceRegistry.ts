@@ -370,6 +370,17 @@ function landedAt(intent: DocumentRenameIntent, key: string): boolean {
   );
 }
 
+/**
+ * A landed rename's receipt is still to be cleared here. An unfinished rename is not kept this
+ * way: only reopening its document from the recovery copy can replay it.
+ */
+function awaitsReceiptCleanup(entry: RegistryEntry): boolean {
+  return (
+    entry.renameIntent !== null &&
+    landedAt(entry.renameIntent, projectFileOperationKey(entry.target))
+  );
+}
+
 export class MarkdownPersistenceRegistry {
   readonly generation = REGISTRY_GENERATION;
   private readonly entries = new Map<string, RegistryEntry>();
@@ -1373,8 +1384,7 @@ export class MarkdownPersistenceRegistry {
       entry.coordinator.pendingOnlyForRename(),
     );
     if (
-      entry.renameIntent &&
-      landedAt(entry.renameIntent, projectFileOperationKey(entry.target)) &&
+      awaitsReceiptCleanup(entry) &&
       !entry.settlingRename &&
       entry.checkpoint &&
       !snapshot.pending &&
@@ -1436,7 +1446,7 @@ export class MarkdownPersistenceRegistry {
         return (
           candidate.leases.size === 0 &&
           candidate.pendingInput === null &&
-          candidate.renameIntent === null &&
+          !awaitsReceiptCleanup(candidate) &&
           !value.pending &&
           !value.currentMissing &&
           !value.reading &&
@@ -1459,7 +1469,7 @@ export class MarkdownPersistenceRegistry {
     if (
       entry.leases.size !== 0 ||
       entry.pendingInput !== null ||
-      entry.renameIntent !== null ||
+      awaitsReceiptCleanup(entry) ||
       snapshot.pending ||
       snapshot.currentMissing ||
       !entry.coordinator.dispose()

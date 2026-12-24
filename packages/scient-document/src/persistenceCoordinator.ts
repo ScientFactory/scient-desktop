@@ -1068,16 +1068,17 @@ export class DocumentPersistenceCoordinator<
       this.disposed ||
       this.renameHold !== null ||
       this.externalUpdateHolds.size > 0 ||
-      this.snapshot.attentionMutationId !== mutationId ||
+      (this.snapshot.attention !== null && this.snapshot.attentionMutationId !== mutationId) ||
       this.snapshot.baselineRevision !== expectedRevision ||
-      this.snapshot.publicationIntent !== null ||
       this.writeOperation !== null ||
-      this.ambiguousIntent !== null ||
+      (this.ambiguousIntent !== null && this.ambiguousIntent === this.mayHaveLanded) ||
       this.readOperation !== null ||
       this.readRequest !== null
     )
       return null;
     this.clearRetry();
+    // Saves wait for the rename, so any since then was refused: the text goes out after it.
+    this.ambiguousIntent = null;
     return this.takeRenameHold();
   }
 
