@@ -21,17 +21,27 @@ type ComputeCapacityRequester = ComputeRequester;
 export interface ComputeCapacityRequest {
   readonly requester?: ComputeCapacityRequester | undefined;
   /**
-   * An agent's one run of a saved script, which ends by itself. It never ends a session to make
-   * room, since that would lose variables; when the host is full it may use one slot of its own,
-   * so a small computer can run a script while the chat's session stays open.
+   * An agent's one run of a saved script. It never ends a session, which would lose variables; on a
+   * full host it may use one slot of its own, so a small computer can still run it.
    */
   readonly oneRun?: boolean | undefined;
 }
 
-/** Ends idle work to make room for the requester. It answers whether anything ended. */
+/** Whether room was made, or how long until an idle agent session has been unused long enough. */
+export type ComputeCapacityReclaimed =
+  | { readonly ended: true }
+  | { readonly ended: false; readonly roomInMs: number | null };
+
+/** Ends idle work to make room for the requester. */
 export type ComputeCapacityReclaim = (
   requester: ComputeCapacityRequester,
-) => Effect.Effect<boolean>;
+) => Effect.Effect<ComputeCapacityReclaimed>;
+
+/** Said to an agent when only recently used agent sessions could give way. */
+const recentlyUsed = (roomInMs: number) => {
+  const minutes = Math.max(1, Math.ceil(roomInMs / 60_000));
+  return `The idle agent sessions were used a few minutes ago, so Scient kept them open. Stop a session you no longer need, or try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+};
 
 /**
  * A small host admission counter shared by session and native batch execution.
@@ -65,17 +75,16 @@ export const layer = Layer.effect(
       () => DEFAULT_COMPUTE_HOST_CAPACITY,
     );
     const leases = new Set<symbol>();
-    let reclaim: ComputeCapacityReclaim = () => Effect.succeed(false);
     let oneRunLease: symbol | null = null;
+    let reclaim: ComputeCapacityReclaim = () => Effect.succeed({ ended: false, roomInMs: null });
+    const full = (advice: string) =>
+      new ComputeOperationError({
+        operation: "start",
+        reason: "capacity-reached",
+        message: `This host has ${limit} active or starting compute sessions, tests, or batch runs. ${advice}`,
+      });
     const take = Effect.suspend(() => {
-      if (leases.size >= limit)
-        return Effect.fail(
-          new ComputeOperationError({
-            operation: "start",
-            reason: "capacity-reached",
-            message: `This host has ${limit} active or starting compute sessions, tests, or batch runs. Stop unused work and try again.`,
-          }),
-        );
+      if (leases.size >= limit) return Effect.fail(full("Stop unused work and try again."));
       const lease = Symbol();
       leases.add(lease);
       return Effect.succeed(
@@ -84,9 +93,9 @@ export const layer = Layer.effect(
         }),
       );
     });
-    const takeOneRun = (full: ComputeOperationError) =>
+    const takeOneRun = (refused: ComputeOperationError) =>
       Effect.suspend(() => {
-        if (oneRunLease !== null) return Effect.fail(full);
+        if (oneRunLease !== null) return Effect.fail(refused);
         const lease = Symbol();
         oneRunLease = lease;
         return Effect.succeed(
@@ -102,9 +111,15 @@ export const layer = Layer.effect(
       }: ComputeCapacityRequest = {}) {
         if (oneRun) return yield* take.pipe(Effect.catch(takeOneRun));
         return yield* take.pipe(
-          Effect.catch((full) =>
+          Effect.catch((refused) =>
             Effect.suspend(() => reclaim(requester)).pipe(
-              Effect.flatMap((ended) => (ended ? take : Effect.fail(full))),
+              Effect.flatMap((room) =>
+                room.ended
+                  ? take
+                  : Effect.fail(
+                      room.roomInMs === null ? refused : full(recentlyUsed(room.roomInMs)),
+                    ),
+              ),
             ),
           ),
         );

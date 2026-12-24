@@ -1194,8 +1194,10 @@ describe("compute session startup", () => {
             owner: { _tag: "agent", threadId: "b" as never },
           });
           // Without the guard the two chats would close each other's session on every call.
-          expect((yield* Effect.flip(service.startSession(second))).reason).toBe(
-            "capacity-reached",
+          const refused = yield* Effect.flip(service.startSession(second));
+          expect(refused.reason).toBe("capacity-reached");
+          expect(refused.message).toContain(
+            "Stop a session you no longer need, or try again in 8 minutes.",
           );
           expect(
             (yield* service.getSession({ projectId: PROJECT_ID, sessionId: first }))?.status,
@@ -1210,47 +1212,68 @@ describe("compute session startup", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("an agent's session closes after an hour idle and a person's sessions stay", () =>
+  it.effect("an idle agent session stays open for as long as nothing needs its slot", () =>
     Effect.gen(function* () {
-      const test = yield* harness();
+      const test = yield* harness({ capacity: 1 });
       yield* test.use(
         Effect.gen(function* () {
           const service = yield* ComputeSessionService;
-          const agent = ComputeSessionId.make("agent");
-          const script = ComputeSessionId.make("script");
           yield* service.startSession(
-            startInput({ sessionId: agent, owner: { _tag: "agent", threadId: "a" as never } }),
+            startInput({ owner: { _tag: "agent", threadId: "a" as never }, requester: "agent" }),
           );
-          yield* service.startSession(
-            startInput({ sessionId: script, owner: { _tag: "file", path: "analysis.py" } }),
-          );
-          yield* service.startSession(startInput({ sessionId: ComputeSessionId.make("console") }));
-          yield* TestClock.adjust("59 minutes");
+          yield* TestClock.adjust("48 hours");
           expect(
-            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: agent }))?.status,
+            (yield* service.getSession({ projectId: PROJECT_ID, sessionId: SESSION_ID }))?.status,
           ).toBe("ready");
-          yield* TestClock.adjust("16 minutes");
-          const closedFor = (session: ComputeSessionRecord | null) =>
-            session?.sessionId === agent && session.closedAt !== null ? session : null;
-          const closed = yield* waitForComputeEvent(
-            service
-              .getSession({ projectId: PROJECT_ID, sessionId: agent })
-              .pipe(Effect.map(closedFor)),
-            (event) => (event._tag === "session-updated" ? closedFor(event.session) : null),
-          );
-          expect(closed).toMatchObject({
-            status: "stopped",
-            lostReason: "Closed after 60 minutes idle to free memory.",
-          });
-          const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
-          expect(
-            sessions
-              .filter((session) => session.sessionId !== agent)
-              .map((session) => session.status),
-          ).toEqual(["ready", "ready"]);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect(
+    "the agent session idle longest gives way first, before a researcher's script tab",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* harness({ capacity: 3 });
+        yield* test.use(
+          Effect.gen(function* () {
+            const service = yield* ComputeSessionService;
+            const script = ComputeSessionId.make("script");
+            const older = ComputeSessionId.make("agent-older");
+            const newer = ComputeSessionId.make("agent-newer");
+            yield* service.startSession(
+              startInput({ sessionId: script, owner: { _tag: "file", path: "analysis.py" } }),
+            );
+            for (const [sessionId, threadId] of [
+              [older, "a"],
+              [newer, "b"],
+            ] as const) {
+              yield* TestClock.adjust("1 minute");
+              yield* service.startSession(
+                startInput({
+                  sessionId,
+                  owner: { _tag: "agent", threadId: threadId as never },
+                  requester: "agent",
+                }),
+              );
+            }
+            yield* TestClock.adjust("15 minutes");
+            yield* service.startSession(
+              startInput({
+                sessionId: ComputeSessionId.make("next"),
+                owner: { _tag: "agent", threadId: "c" as never },
+                requester: "agent",
+              }),
+            );
+            const sessions = yield* service.listSessions({ projectId: PROJECT_ID });
+            const status = (sessionId: ComputeSessionId) =>
+              sessions.find((session) => session.sessionId === sessionId)?.status;
+            expect(status(older)).toBe("stopped");
+            expect(status(newer)).toBe("ready");
+            expect(status(script)).toBe("ready");
+          }),
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("an agent running a notebook leaves another chat's session alone too", () =>
@@ -1278,11 +1301,12 @@ describe("compute session startup", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("keeps an idle agent session open while a package is being added to it", () =>
+  it.effect("never takes an agent session's slot while a package is being added to it", () =>
     Effect.gen(function* () {
       const installing = yield* Deferred.make<void>();
       const finish = yield* Deferred.make<void>();
       const test = yield* harness({
+        capacity: 1,
         adapter: packagesAdapter,
         libraries: {
           folder: () => Effect.succeed("/compute/added"),
@@ -1320,12 +1344,55 @@ describe("compute session startup", () => {
             .pipe(Effect.forkChild);
           yield* Deferred.await(installing);
           yield* TestClock.adjust("2 hours");
-          expect(yield* status).toBe("ready");
+          const next = startInput({
+            sessionId: ComputeSessionId.make("next"),
+            owner: { _tag: "agent", threadId: "b" as never },
+            requester: "agent",
+          });
+          expect((yield* Effect.flip(service.startSession(next))).reason).toBe("capacity-reached");
           yield* Deferred.succeed(finish, undefined);
           yield* Fiber.join(add);
           // Idle counts from the end of the install, not from the last run before it.
-          yield* TestClock.adjust("45 minutes");
+          yield* TestClock.adjust("5 minutes");
+          expect((yield* Effect.flip(service.startSession(next))).message).toContain(
+            "try again in 5 minutes",
+          );
           expect(yield* status).toBe("ready");
+          yield* TestClock.adjust("5 minutes");
+          expect((yield* service.startSession(next)).status).toBe("ready");
+          expect(yield* status).toBe("stopped");
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect("never adds a package for a session whose start chose no Python", () =>
+    Effect.gen(function* () {
+      const adds: Array<string> = [];
+      const test = yield* harness({
+        adapter: packagesAdapter,
+        libraries: {
+          folder: () => Effect.succeed("/compute/added"),
+          add: (target: Parameters<PythonLibraries["add"]>[0]) =>
+            Effect.sync(() => adds.push(target.executable)),
+        } as unknown as PythonLibraries,
+      });
+      yield* test.use(
+        Effect.gen(function* () {
+          const service = yield* ComputeSessionService;
+          yield* Effect.flip(
+            service.startSession(startInput({ requestedExecutable: "/removed/python" })),
+          );
+          const refused = yield* Effect.flip(
+            service.addPythonLibrary({
+              projectId: PROJECT_ID,
+              sessionId: SESSION_ID,
+              distribution: "pandas",
+            }),
+          );
+          expect(refused.reason).toBe("session-not-running");
+          expect(refused.message).toContain("never chose a Python");
+          expect(adds).toEqual([]);
         }),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

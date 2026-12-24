@@ -71,13 +71,13 @@ describe("an agent's compute session", () => {
             identity: {},
             createdAt: "2026-12-18T08:00:00.000Z",
             closedAt: "2026-12-18T09:30:00.000Z",
-            lostReason: "Closed after 60 minutes idle to free memory.",
+            lostReason: "Closed to make room for another session.",
           } as unknown as ComputeSessionRecord,
         ]);
         const scope = { cwd: "/replaced", threadId: "thread", gateway } as unknown as AgentScope;
         const first = yield* ownedSession(scope, "python", owner);
         expect(first.notice).toContain("Your previous one (agent-old) ended");
-        expect(first.notice).toContain("Closed after 60 minutes idle");
+        expect(first.notice).toContain("Closed to make room");
         // A run that failed before its result was returned leaves the notice for the next one.
         expect((yield* ownedSession(scope, "python", owner)).notice).toBe(first.notice);
         yield* first.delivered;
@@ -144,7 +144,7 @@ describe("an agent's compute session", () => {
         ...closing,
         status: "stopped",
         closedAt: "2026-12-18T09:00:00.000Z",
-        lostReason: "Closed after 60 minutes idle to free memory.",
+        lostReason: "Closed to make room for another session.",
       } as ComputeSessionRecord;
       let current = closing;
       const order: string[] = [];
@@ -174,7 +174,7 @@ describe("an agent's compute session", () => {
       const { session, notice } = yield* ownedSession(scope, "python", owner);
       expect(session.sessionId).not.toBe("agent-closing");
       expect(order).toEqual(["released", "started"]);
-      expect(notice).toContain("Closed after 60 minutes idle");
+      expect(notice).toContain("Closed to make room");
     }),
   );
 });
