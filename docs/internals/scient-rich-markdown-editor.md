@@ -828,10 +828,19 @@ each kind is only valid once the one before it is done:
 2. Take the writer's waiting undo and redo presses, in order.
 3. Show a change made to the file.
 
-More urgent work interrupts the rest, which gets another turn after it. An
-outdated round goes again after 100 ms and gives up after eight more in a row.
-While the document keeps changing, showing it waits for a pause. New ways to
-update Rendered belong in this order, not in a caller with its own retries.
+Nothing is shown while the writer composes or more urgent work waits. Check
+this when showing a result, not only when preparing it: the writer can start
+composing or undo during a parse. The document shows an outside change in all
+its editors at once, so one editor can hold a finished result while another
+prepares its own. An editor that may not show it yet defers it, and has the
+document ask again at its turn.
+
+More urgent work that needs the worker interrupts a parse there. What was
+interrupted, or waited for a composition, gets another turn. An outdated round
+goes again after 100 ms and gives up after eight more in a row. Work that
+throws ends with the error, so a view switch can offer Retry. While the
+document keeps changing, showing it waits for a pause. New ways to update
+Rendered belong in this order, not in a caller with its own retries.
 
 The mounted rich surface owns its editor controller and projects the leased persistence snapshot. Save
 acknowledgements update metadata without replacing ProseMirror state, selection, or undo history.
@@ -968,13 +977,14 @@ Keep these external changes out of local undo history.
 During a clean disk refresh, derive changes directly from the verified file.
 For a dirty document, reconcile the draft with disk before preparing the view.
 If preparation needs a worker, defer adoption and read again when the worker
-finishes. Check the old and new text, draft version and editor state before
-applying the result. Typing, a mode change or a newer read can supersede it.
-Retry cancelled work with backoff. A parser refusal hands the document to
-Source. If the document has already accepted new text, for example after
-restoring a draft, keep Rendered read-only while it prepares that text.
-The footer explains the pause until the view shows the accepted version.
-This differs from an ordinary switch, where the origin keeps taking input.
+finishes. Check the old and new text, draft version and editor document before
+applying the result. An edit or a newer file outdates it; moving the caret does
+not. The finished parse is kept, so preparing again does not repeat it. A
+parser refusal hands the document to Source. If the document has already
+accepted new text, for example after restoring a draft, keep Rendered
+read-only while it prepares that text. The footer explains the pause until the
+view shows the accepted version. This differs from an ordinary switch, where
+the origin keeps taking input.
 
 For rich edits, reuse unchanged nodes' source and check the changed blocks,
 their separators and any affected reference definitions. Writeback runs
