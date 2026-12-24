@@ -1664,28 +1664,43 @@ describe("durable publication admission", () => {
   /** Registries that share a disk and recovery storage, as an app's windows do. */
   function windows() {
     const { store, values } = durableStore();
+    let session = 0;
     const world = {
       disk: { source: "one\n\ntwo\n", revision: "r1" },
+      full: false,
       values,
       open: () => registry(),
+      /** Every window so far is gone, with whatever it had not stored. */
+      crash: () => void (session += 1),
     };
-    const registry = () =>
-      new MarkdownPersistenceRegistry({
-        checkpointStore: store,
+    const registry = () => {
+      const started = session;
+      const alive = <T>(run: () => Promise<T>) =>
+        started === session ? run() : new Promise<never>(() => {});
+      return new MarkdownPersistenceRegistry({
+        checkpointStore: {
+          read: (key) => alive(() => store.read(key)),
+          replace: (...args) => alive(() => store.replace(...args)),
+        },
+        keepsCheckpoint: documentKeepsCheckpoint,
         reconcile: documentReconcileStrategy,
         createTransport: () => ({
           ...transport(
-            async (intent) => {
-              if (intent.expectedRevision !== world.disk.revision)
-                throw new Error("revision conflict");
-              world.disk = { source: intent.source, revision: `r:${intent.source}` };
-              return { revision: world.disk.revision };
-            },
-            async () => world.disk,
+            (intent) =>
+              alive(async () => {
+                if (world.full) throw new Error("disk full");
+                if (intent.expectedRevision !== world.disk.revision)
+                  throw new Error("revision conflict");
+                world.disk = { source: intent.source, revision: `r:${intent.source}` };
+                return { revision: world.disk.revision };
+              }),
+            () => alive(async () => world.disk),
           ),
-          classifyFailure: () => "conflict",
+          classifyFailure: () => (world.full ? "transient" : "conflict"),
+          describeOutcome: () => "unchanged",
         }),
       });
+    };
     return world;
   }
 
@@ -1728,11 +1743,13 @@ describe("durable publication admission", () => {
       const world = windows();
       const a = await world.open().open({ ...target, relativePath });
       const b = await world.open().open({ ...target, relativePath });
+      world.full = true;
       a.change("one A\n\ntwo\n", 0);
-      await vi.advanceTimersByTimeAsync(210);
+      await vi.advanceTimersByTimeAsync(600);
       b.change(undone, 0);
       expect(await b.flushNow()).toBe(false);
-      await vi.advanceTimersByTimeAsync(600);
+      world.full = false;
+      await vi.advanceTimersByTimeAsync(200);
       expect(world.disk.source).toBe("one A\n\ntwo\n");
       b.change("one\n\ntwo\n", b.getSnapshot().editVersion);
       await vi.advanceTimersByTimeAsync(60_000);
@@ -1781,6 +1798,26 @@ describe("durable publication admission", () => {
     expect(world.disk.source).toBe("one\n\ntwo B\n");
     expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
     expect(world.values.size).toBe(0);
+  });
+
+  it("takes back a change from elsewhere that was undone while a draft was reopened twice", async () => {
+    const world = windows();
+    const outside = (first: string, revision: string) => {
+      world.crash();
+      world.disk = { source: `${first}\n\nspacer\n\ntwo\n`, revision };
+    };
+    outside("one", "r1");
+    const written = await world.open().open(target);
+    written.change("one A\n\nspacer\n\ntwo B\n", 0);
+    await vi.advanceTimersByTimeAsync(300);
+    outside("one A", "r2");
+    // The draft stays the same text; only what it is based on has changed.
+    await world.open().open(target);
+    await vi.advanceTimersByTimeAsync(300);
+    outside("one", "r3");
+    await world.open().open(target);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one\n\nspacer\n\ntwo B\n");
   });
 
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {

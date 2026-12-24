@@ -775,6 +775,18 @@ function replaceJournal(
   });
 }
 
+type CheckpointCopy = Omit<MarkdownDraftCheckpoint, "token">;
+
+/** `attentionMutationId` aside: a document opened from a copy takes it from the copy's intent. */
+function sameCopy(stored: CheckpointCopy, copy: CheckpointCopy | undefined): boolean {
+  return (
+    copy !== undefined &&
+    (Object.keys(copy) as (keyof CheckpointCopy)[]).every(
+      (field) => field === "attentionMutationId" || copy[field] === (stored[field] ?? null),
+    )
+  );
+}
+
 /** First wait before a failed background copy is tried again, doubling up to the cap. */
 export const CHECKPOINT_RETRY_FIRST_MS = 1_000;
 export const CHECKPOINT_RETRY_MAX_MS = 30_000;
@@ -878,13 +890,7 @@ export class MarkdownDraftCheckpointWriter {
     this.lastAuthorizedCurrentReview = snapshot.authorizedCurrentReview;
     const opened = this.opened;
     this.opened = undefined;
-    if (
-      source === opened?.draftSource &&
-      conflict === opened?.conflict &&
-      snapshot.attention === (opened.attention ?? null) &&
-      snapshot.publicationIntent?.mutationId === opened.publicationIntent?.mutationId
-    )
-      return;
+    if (opened && sameCopy(opened, this.copyOf(snapshot, keep))) return;
     this.latest = { snapshot, keep };
     if (this.blocked) return;
     if (!keep && this.token === undefined && this.writing === undefined) {
@@ -1142,29 +1148,32 @@ export class MarkdownDraftCheckpointWriter {
     }, this.retryDelay);
   }
 
+  private copyOf(snapshot: MarkdownPersistenceSnapshot, keep: boolean): CheckpointCopy | undefined {
+    return keep || this.extensionsHoldRecovery()
+      ? {
+          baselineSource: snapshot.baselineSource,
+          baselineRevision: snapshot.baselineRevision,
+          draftSource: snapshot.draftSource,
+          publicationSource: snapshot.publicationSource,
+          conflict: snapshot.conflict !== null,
+          attention: snapshot.attention,
+          publicationIntent: snapshot.publicationIntent,
+          publicationAttention: snapshot.publicationAttention,
+          publicationOutcome: snapshot.publicationOutcome,
+          attentionMutationId: snapshot.attentionMutationId,
+          currentMissing: snapshot.currentMissing,
+          authorizedCurrentReview: snapshot.authorizedCurrentReview,
+          renameIntent: this.renameIntent,
+          ...(this.genericSaveState === undefined
+            ? {}
+            : { genericSaveState: this.genericSaveState }),
+        }
+      : undefined;
+  }
+
   private persist(snapshot: MarkdownPersistenceSnapshot, keep: boolean): Promise<void> {
-    const next =
-      keep || this.extensionsHoldRecovery()
-        ? {
-            token: randomUUID(),
-            baselineSource: snapshot.baselineSource,
-            baselineRevision: snapshot.baselineRevision,
-            draftSource: snapshot.draftSource,
-            publicationSource: snapshot.publicationSource,
-            conflict: snapshot.conflict !== null,
-            attention: snapshot.attention,
-            publicationIntent: snapshot.publicationIntent,
-            publicationAttention: snapshot.publicationAttention,
-            publicationOutcome: snapshot.publicationOutcome,
-            attentionMutationId: snapshot.attentionMutationId,
-            currentMissing: snapshot.currentMissing,
-            authorizedCurrentReview: snapshot.authorizedCurrentReview,
-            renameIntent: this.renameIntent,
-            ...(this.genericSaveState === undefined
-              ? {}
-              : { genericSaveState: this.genericSaveState }),
-          }
-        : undefined;
+    const copy = this.copyOf(snapshot, keep);
+    const next = copy && { token: randomUUID(), ...copy };
     const write = Promise.resolve().then(async () => {
       if (this.token !== undefined || next !== undefined) {
         if (!(await this.store.replace(this.key, this.token, next))) {
