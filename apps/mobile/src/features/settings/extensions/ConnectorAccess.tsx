@@ -21,13 +21,16 @@ export function ConnectorAccess({
   connector,
   data,
   locked,
+  problem,
   update,
 }: {
   readonly environmentId: EnvironmentId;
   readonly connector: ConnectorSummary;
   readonly data: ExtensionsInventory;
   readonly locked: boolean;
-  readonly update: (patch: Omit<ConnectorUpdateInput, "connectorId">) => void;
+  /** Why the last change in a section failed. */
+  readonly problem: (section: string) => string | undefined;
+  readonly update: (patch: Omit<ConnectorUpdateInput, "connectorId">, section: string) => void;
 }) {
   const gt = useGT();
   const { synced } = useEnvironmentShellReadiness(environmentId);
@@ -47,15 +50,18 @@ export function ConnectorAccess({
     );
   return (
     <>
-      <SettingsSection title={gt`Projects`} separated>
+      <SettingsSection title={gt`Projects`} separated problem={problem("projects")}>
         <ListToggleRow
           label={gt`All projects`}
           value={allProjects}
           disabled={locked || !synced}
           onValueChange={(all) =>
-            update({
-              availability: all ? { type: "all-projects" } : { type: "projects", projectIds: [] },
-            })
+            update(
+              {
+                availability: all ? { type: "all-projects" } : { type: "projects", projectIds: [] },
+              },
+              "projects",
+            )
           }
         />
         {!synced ? (
@@ -73,7 +79,9 @@ export function ConnectorAccess({
                 {...(withheld ? { description: gt`Turn on to use this account instead.` } : {})}
                 value={isConnectorAvailableIn(connector, project.id)}
                 disabled={locked}
-                onValueChange={(on) => update(projectChange(connector, ids, project.id, on))}
+                onValueChange={(on) =>
+                  update(projectChange(connector, ids, project.id, on), "projects")
+                }
               />
             );
           })
@@ -84,28 +92,30 @@ export function ConnectorAccess({
           separated
           title={gt`Account by project`}
           footer={gt`Use only this account for the selected projects.`}
+          problem={problem("accounts")}
         >
           {projects.map((project) => (
             <ListToggleRow
               key={project.id}
               label={project.title}
+              description={gt`Use only this account here`}
               disabled={locked}
               value={connector.chosenIn?.includes(project.id) ?? false}
               onValueChange={(chosen) =>
-                update({ projectChoice: { projectId: project.id, chosen } })
+                update({ projectChoice: { projectId: project.id, chosen } }, "accounts")
               }
             />
           ))}
         </SettingsSection>
       ) : null}
       {agents.length > 1 || selected !== undefined ? (
-        <SettingsSection title={gt`Agents`} separated>
+        <SettingsSection title={gt`Agents`} separated problem={problem("agents")}>
           <ListToggleRow
             label={gt`All agents`}
             value={selected === undefined}
             disabled={locked}
             onValueChange={(all) =>
-              update({ agents: all ? null : agents.map((agent) => agent.instanceId) })
+              update({ agents: all ? null : agents.map((agent) => agent.instanceId) }, "agents")
             }
           />
           {selected &&
@@ -121,7 +131,10 @@ export function ConnectorAccess({
                   value={on}
                   disabled={locked || (on && selected.length === 1)}
                   onValueChange={(checked) =>
-                    update({ agents: toggleSelection(selected, agent.instanceId, checked) })
+                    update(
+                      { agents: toggleSelection(selected, agent.instanceId, checked) },
+                      "agents",
+                    )
                   }
                 />
               );

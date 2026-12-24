@@ -43,8 +43,13 @@ function useAction(disabled: boolean) {
   const gt = useGT();
   const running = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
-  const [error, setError] = useState<string>();
-  const run = async <A,>(name: string, action: () => Promise<AtomCommandResult<A, unknown>>) => {
+  const [error, setError] = useState<{ readonly at: string; readonly message: string }>();
+  /** `name` is the action, and by default the section that shows its failure. */
+  const run = async <A,>(
+    name: string,
+    action: () => Promise<AtomCommandResult<A, unknown>>,
+    at = name,
+  ) => {
     if (disabled || running.current) return;
     running.current = true;
     setPending(name);
@@ -55,11 +60,12 @@ function useAction(disabled: boolean) {
     });
     if (result._tag === "Success") return result.value;
     const cause = squashAtomCommandFailure(result);
-    setError(
-      isExtensionsError(cause)
+    setError({
+      at,
+      message: isExtensionsError(cause)
         ? cause.message
         : gt`Couldn't finish. Check the connection and update Scient on the computer.`,
-    );
+    });
   };
   return { run, pending, error, setError, locked: disabled || pending !== null };
 }
@@ -90,7 +96,7 @@ export function RemovedConnector({
       />
       {error && (
         <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
-          {error}
+          {error.message}
         </Text>
       )}
     </>
@@ -133,9 +139,15 @@ export function ConnectorDetail({
   const [savedRevision, setSavedRevision] = useState<number>();
   const result = tested?.revision === authRevision ? tested.result : undefined;
   const allowed = connectorActions(connector);
-  const updateSettings = async (patch: Omit<ConnectorUpdateInput, "connectorId">) => {
-    const response = await run(patch.credentialValue ? "key" : "update", () =>
-      update({ environmentId, input: { connectorId, ...patch } }),
+  const problem = (section: string) => (error?.at === section ? error.message : undefined);
+  const updateSettings = async (
+    patch: Omit<ConnectorUpdateInput, "connectorId">,
+    section: string,
+  ) => {
+    const response = await run(
+      patch.credentialValue ? "key" : "update",
+      () => update({ environmentId, input: { connectorId, ...patch } }),
+      section,
     );
     return response?.connectors.find((item) => item.connectorId === connectorId);
   };
@@ -144,21 +156,23 @@ export function ConnectorDetail({
     if (locked || !credentialValue) return;
     setKey("");
     setSavedRevision(undefined);
-    const saved = await updateSettings({ credentialValue });
+    const saved = await updateSettings({ credentialValue }, "key");
     if (!saved) return;
     // Older servers can ignore unknown update fields. Only a new generation confirms a change.
     if (saved.authRevision > authRevision) setSavedRevision(saved.authRevision);
-    else setError(gt`Update Scient on the computer to change this key.`);
+    else setError({ at: "key", message: gt`Update Scient on the computer to change this key.` });
   };
   const check = async () => {
     setTested(undefined);
-    const answer = await run("test", () => test(target));
+    const answer = await run("test", () => test(target), "connection");
     if (answer?.connectorId === connectorId) setTested({ revision: authRevision, result: answer });
   };
   const open = async (callbackOrigin: string) => {
     setOpening(undefined);
-    const answer = await run("sign-in", () =>
-      signIn({ environmentId, input: { connectorId, callbackOrigin } }),
+    const answer = await run(
+      "sign-in",
+      () => signIn({ environmentId, input: { connectorId, callbackOrigin } }),
+      "connection",
     );
     if (!answer) return;
     if (
@@ -166,7 +180,11 @@ export function ConnectorDetail({
       (await tryOpenExternalUrl(answer.authorizationUrl, "provider-auth"))
     )
       setOpening(connector.updatedAt);
-    else setError(gt`Couldn't open sign-in. Sign in on the computer.`);
+    else
+      setError({
+        at: "connection",
+        message: gt`Couldn't open sign-in. Sign in on the computer.`,
+      });
   };
   const signInOnComputer =
     (auth.type === "oauth" && !origin) ||
@@ -174,7 +192,7 @@ export function ConnectorDetail({
     local?.signIn?.state === "needs-user";
   return (
     <>
-      <SettingsSection separated title={gt`Connection`} problem={error}>
+      <SettingsSection separated title={gt`Connection`} problem={problem("connection")}>
         <ListRowLayout
           label={connector.accountLabel ?? connector.serverName}
           description={
@@ -186,7 +204,7 @@ export function ConnectorDetail({
           label={gt`Use with agents`}
           value={connector.enabled}
           disabled={locked}
-          onValueChange={(enabled) => void updateSettings({ enabled })}
+          onValueChange={(enabled) => void updateSettings({ enabled }, "connection")}
         />
         {canWrite && canTest && allowed.canTest && (
           <ListActionRow
@@ -210,7 +228,11 @@ export function ConnectorDetail({
             onPress={() => void open(origin)}
             {...(opening === connector.updatedAt
               ? { description: gt`Finish sign-in in your browser.` }
-              : {})}
+              : auth.usesOwnClient
+                ? {
+                    description: gt`This uses your own sign-in app. If the service refuses, sign in on the computer.`,
+                  }
+                : {})}
           />
         )}
         {signInOnComputer && <ListRowLayout label={gt`Sign in on the computer.`} />}
@@ -226,7 +248,7 @@ export function ConnectorDetail({
         )}
       </SettingsSection>
       {auth.type === "credential" && canWrite && (
-        <SettingsSection separated title={gt`Key`}>
+        <SettingsSection separated title={gt`Key`} problem={problem("key")}>
           <ListInputRow
             accessibilityLabel={gt`New key`}
             placeholder={auth.strategy === "basic" ? gt`Username:password` : gt`New key`}
@@ -250,10 +272,11 @@ export function ConnectorDetail({
         connector={connector}
         data={data}
         locked={locked}
+        problem={problem}
         update={updateSettings}
       />
       {canRemove && canWrite && data.removed !== undefined && (
-        <SettingsSection footer={gt`You can undo removal for 30 days.`}>
+        <SettingsSection footer={gt`You can undo removal for 30 days.`} problem={problem("remove")}>
           <ListActionRow
             tone="danger"
             label={gt`Remove`}
