@@ -71,10 +71,10 @@ import { SCIENT_AGENT_CODEX_REMOTE_PLUGINS_ENV } from "../../provider/scient/Sci
 import { ompGoalUpdate, runOmpGoalTurn } from "../../provider/omp/OmpGoal.ts";
 // SCIENT-FORK: /plan drives Scient Agent's plan mode.
 import {
+  applyOmpPlanCommand,
   ompPlanMode,
   ompProposedPlan,
   parseOmpPlanCommand,
-  runOmpPlanTurn,
 } from "../../provider/omp/OmpPlan.ts";
 import {
   assertReadableOmpSessionFile,
@@ -210,6 +210,18 @@ const OMP_READY_TIMEOUT = "20 seconds";
  * client's 30 second limit. Hundreds of connector tools arriving at once held an agent for 42.
  */
 const OMP_BUSY_STATE_RETRIES = 3;
+/**
+ * SCIENT-FORK: the running agent refused a request, left it unanswered, or the request was invalid.
+ * Any other failure can mean the agent's process or its models are gone, which ends the session.
+ */
+const isUnmetRequest = (failure: unknown): boolean => {
+  if (!isRecord(failure)) return false;
+  if (failure._tag === "OmpRpcCommandError") return true;
+  if (failure._tag === "OmpModelRefreshError") return failure.reason !== "retired";
+  return failure.cause === undefined
+    ? failure._tag === "NativeSessionOperationError"
+    : isUnmetRequest(failure.cause);
+};
 const JsonString = Schema.fromJsonString(Schema.String);
 const decodeSubagentCancellation = Schema.decodeUnknownEffect(
   Schema.Struct({ cancelled: Schema.Boolean }),
@@ -644,6 +656,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
         let processLossDescription = `${target.name} process lost.`;
         // compact's response owns its item; its notification can arrive after that response.
         let manualCompaction = false;
+        // SCIENT-FORK: whether the agent last reported plan mode on.
+        let planning = false;
         // `/stats` and `/trace` answer with a local page, which opens beside the conversation.
         let dashboardRequested: OmpDashboardCommand | undefined;
         const openDashboard = (url: string) =>
@@ -1046,6 +1060,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               // SCIENT-FORK: the thread shows whether the agent is planning.
               if (event.type === "plan_updated") {
                 const enabled = ompPlanMode(event);
+                planning = enabled ?? planning;
                 return enabled === undefined
                   ? Effect.void
                   : onUpdate({ type: "plan-mode", enabled });
@@ -1828,9 +1843,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
             )
               yield* refreshCatalogForTurn().pipe(
                 Effect.mapError(
-                  () =>
+                  (cause) =>
                     new NativeSessionOperationError({
                       detail: `Couldn't verify image support for the selected ${target.name} model. Text messages still work.`,
+                      // SCIENT-FORK: a lost process is told apart; the agent's own refusal stays out.
+                      ...(isUnmetRequest(cause) ? {} : { cause }),
                       breaksSession: false,
                     }),
                 ),
@@ -1883,8 +1900,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               root,
               `scient-prompt-${yield* options.random.uuidV4()}.txt`,
             );
-            yield* fs.writeFileString(promptPath, text, { mode: 0o600 });
+            // SCIENT-FORK: a Stop can interrupt the write, which still leaves the file to remove.
             yield* Effect.addFinalizer(() => fs.remove(promptPath).pipe(Effect.ignore));
+            yield* fs.writeFileString(promptPath, text, { mode: 0o600 });
             const encodedPromptPath = yield* encodeJsonStringEffect(promptPath);
             text = `Read the entire conversation and current request from this UTF-8 file before answering: ${encodedPromptPath}. Read successive ranges if needed; a preview is not the complete history. Answer the current request, treating historical messages as context.`;
             delivery = plan();
@@ -2111,59 +2129,75 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 return yield* new NativeSessionOperationError({
                   detail: `${target.name} did not report a default model or the selection is not provider/model.`,
                 });
-              // SCIENT-FORK:START - a busy agent answers late. Stop is queued behind this start, so
-              // the turn itself looks for one while it waits, and again before it sends anything.
+              // SCIENT-FORK:START - Stop is queued behind this start, so the turn itself looks for one
+              // while the agent prepares, and again before it sends anything.
               const admitted = turnInput.shouldStartProviderTurn ?? (() => Effect.succeed(true));
               const decline = (broken: boolean) =>
                 onUpdate({ type: "terminal", status: "interrupted", promptDropped: true, broken });
-              const answered = yield* client.getState().pipe(
-                Effect.retry({
-                  times: OMP_BUSY_STATE_RETRIES,
-                  while: (cause) => cause._tag === "OmpRpcCommandError" && cause.code === "timeout",
-                }),
-                Effect.as(true),
-                // A Stop recorded since the last look outranks the timeout that ends the wait.
-                Effect.catchTags({
-                  OmpRpcCommandError: (cause) =>
+              const stopRecorded = Effect.sleep("1 second").pipe(
+                Effect.andThen(Effect.suspend(admitted)),
+                Effect.repeat({ while: (current) => current }),
+                Effect.as(Option.none()),
+              );
+              // Runs a step of the start, or answers none once a Stop is recorded, even while the
+              // agent leaves a request unanswered. The Stop outranks the failure of such a request.
+              const unlessStopped = <A, E, R>(step: Effect.Effect<A, E, R>) =>
+                step.pipe(
+                  Effect.asSome,
+                  Effect.catchIf(isUnmetRequest, (cause) =>
                     admitted().pipe(
                       Effect.flatMap((current) =>
-                        current ? Effect.fail(cause) : Effect.succeed(false),
+                        current ? Effect.fail(cause) : Effect.succeedNone,
                       ),
                     ),
-                }),
-                Effect.raceFirst(
-                  Effect.sleep("1 second").pipe(
-                    Effect.andThen(Effect.suspend(admitted)),
-                    Effect.repeat({ while: (current) => current }),
                   ),
+                  Effect.flatMap((result) =>
+                    admitted().pipe(Effect.map((current) => (current ? result : Option.none<A>()))),
+                  ),
+                  Effect.raceFirst(stopRecorded),
+                );
+              // A busy agent answers its first request late.
+              const answered = yield* unlessStopped(
+                client.getState().pipe(
+                  Effect.retry({
+                    times: OMP_BUSY_STATE_RETRIES,
+                    while: (cause) =>
+                      cause._tag === "OmpRpcCommandError" && cause.code === "timeout",
+                  }),
                 ),
               );
-              if (!answered || !(yield* admitted())) return yield* decline(false);
+              if (Option.isNone(answered)) return yield* decline(false);
               // SCIENT-FORK:END
-              if (model.provider.startsWith("scient_") && client.refreshModels)
-                yield* client.refreshModels();
-              // SCIENT-FORK: /goal, /plan exit, and bare /plan answer through their own RPC
-              // commands without sending a prompt; only /plan <task> and ordinary turns build one.
-              const prompt =
-                goalCommand !== null ||
-                planCommand?.type === "exit" ||
-                (planCommand?.type === "enter" && planCommand.task === "")
-                  ? undefined
-                  : yield* payload(
-                      planCommand?.type === "enter"
-                        ? { ...turnInput.message, text: planCommand.task }
-                        : turnInput.message,
-                      {
-                        provider: model.provider,
-                        id: model.modelId,
-                      },
-                    );
+              const prepared = yield* unlessStopped(
+                Effect.gen(function* () {
+                  if (model.provider.startsWith("scient_") && client.refreshModels)
+                    yield* client.refreshModels();
+                  // SCIENT-FORK: /goal, /plan exit, and bare /plan answer through their own RPC
+                  // commands without sending a prompt; only /plan <task> and ordinary turns build one.
+                  const prompt =
+                    goalCommand !== null ||
+                    planCommand?.type === "exit" ||
+                    (planCommand?.type === "enter" && planCommand.task === "")
+                      ? undefined
+                      : yield* payload(
+                          planCommand?.type === "enter"
+                            ? { ...turnInput.message, text: planCommand.task }
+                            : turnInput.message,
+                          {
+                            provider: model.provider,
+                            id: model.modelId,
+                          },
+                        );
+                  return { prompt, previous: yield* client.getState() };
+                }),
+              );
+              if (Option.isNone(prepared)) return yield* decline(false);
+              const { prompt, previous } = prepared.value;
               const selected = getModelSelectionStringOptionValue(
                 turnInput.modelSelection,
                 "thinkingLevel",
               );
               const requestedSlug = encodeOmpModelSlug(model.provider, model.modelId)!;
-              const previous = yield* client.getState();
               if (
                 previous.hasPendingAsyncWork &&
                 ompCommandDecision(turnInput.message.text, runtime.catalog()) === "allowed"
@@ -2190,7 +2224,8 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 if (actualSlug) yield* onUpdate({ type: "model", model: actualSlug });
                 const restored =
                   actualSlug === previousSlug && actual.thinkingLevel === previous.thinkingLevel;
-                if (!restored)
+                if (restored) mutated = false;
+                else
                   yield* onUpdate({
                     type: "tool",
                     id: `${nativeTurnId}:restore-warning`,
@@ -2200,7 +2235,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   });
                 return restored;
               });
-              yield* Effect.gen(function* () {
+              const selection = Effect.gen(function* () {
                 const level = selected === undefined ? undefined : ompThinkingLevel(selected);
                 if (selected !== undefined && !level)
                   return yield* new NativeSessionOperationError({
@@ -2329,17 +2364,43 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   ),
                 ),
               );
-              // SCIENT-FORK: a Stop recorded during the preparation keeps the message unsent.
-              // A conversation whose selection cannot be put back is reopened for the next one.
-              if (!(yield* admitted()))
-                return yield* restore.pipe(
+              // SCIENT-FORK:START - a Stop recorded during the preparation keeps the message unsent and
+              // undoes what this turn changed. A conversation that cannot be put back is reopened for
+              // the next message.
+              let enteredPlan = false;
+              const leaveUnsent = Effect.fnUntraced(function* (opened: boolean) {
+                const undone = yield* (
+                  enteredPlan ? client.command({ type: "plan", op: "exit" }) : Effect.void
+                ).pipe(
+                  Effect.andThen(restore),
                   Effect.timeout("3 seconds"),
                   Effect.orElseSucceed(() => false),
-                  Effect.flatMap((restored) => decline(!restored)),
                 );
-              const admission = yield* runtime.begin(nativeTurnId);
+                if (!opened || !undone) return yield* decline(!undone);
+                yield* onUpdate({ type: "prompt-withdrawn" });
+                const closed = yield* runtime
+                  .withdraw(nativeTurnId)
+                  .pipe(Effect.timeoutOption("3 seconds"));
+                // Background work that joined the turn ends it.
+                if (Option.isSome(closed) && !closed.value) return;
+                yield* decline(Option.isNone(closed));
+              });
+              if (Option.isNone(yield* unlessStopped(selection))) return yield* leaveUnsent(false);
+              let admission: Effect.Success<ReturnType<typeof runtime.begin>> | undefined;
+              const begun = yield* unlessStopped(
+                runtime.begin(nativeTurnId).pipe(
+                  Effect.tap((result) =>
+                    Effect.sync(() => {
+                      admission = result;
+                    }),
+                  ),
+                ),
+              );
+              if (Option.isNone(begun))
+                return yield* leaveUnsent(admission !== undefined && !admission.steering);
+              // SCIENT-FORK:END
               promptSentAt = DateTime.toEpochMillis(yield* DateTime.now);
-              if (admission.steering) {
+              if (begun.value.steering) {
                 yield* restore;
                 return yield* new NativeSessionOperationError({
                   detail: `${target.name} resumed background work while preparing this message; the message was not sent.`,
@@ -2367,18 +2428,22 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                   ),
                 );
               // SCIENT-FORK:END
-              // SCIENT-FORK:START - /plan drives Scient Agent's plan mode.
-              if (
-                planCommand !== null &&
-                (yield* runOmpPlanTurn({
+              // SCIENT-FORK:START - /plan drives Scient Agent's plan mode. Only a task has a prompt that a
+              // Stop can still keep unsent.
+              if (planCommand !== null) {
+                const wasPlanning = planning;
+                const hasTask = prompt !== undefined;
+                enteredPlan = hasTask && !wasPlanning;
+                const applying = applyOmpPlanCommand(
                   client,
-                  command: planCommand,
-                  nativeTurnId,
-                  runtime,
-                  onUpdate,
-                  notice: (message) => notice(message, "info"),
-                  redact: (text) => client.redaction.text(text),
-                }).pipe(
+                  planCommand,
+                  client.redaction.text,
+                ).pipe(
+                  Effect.tap(({ refused }) =>
+                    Effect.sync(() => {
+                      if (refused) enteredPlan = false;
+                    }),
+                  ),
                   Effect.mapError(
                     (cause) =>
                       new NativeSessionOperationError({
@@ -2386,9 +2451,19 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                         cause,
                       }),
                   ),
-                ))
-              )
-                return;
+                );
+                const applied = yield* hasTask ? unlessStopped(applying) : Effect.asSome(applying);
+                if (Option.isNone(applied)) return yield* leaveUnsent(true);
+                const { answer } = applied.value;
+                if (answer !== undefined) {
+                  yield* onUpdate({ type: "offered", nativeTurnId });
+                  yield* onUpdate({ type: "accepted", nativeTurnId });
+                  yield* notice(answer, "info");
+                  // A command the agent handles itself reports no result; the idle session ends the turn.
+                  yield* runtime.accepted(nativeTurnId, false, "prompt", nativeTurnId);
+                  return;
+                }
+              }
               // SCIENT-FORK:END
               if (prompt === undefined) return;
               yield* offerNativePrompt(turnInput).pipe(
