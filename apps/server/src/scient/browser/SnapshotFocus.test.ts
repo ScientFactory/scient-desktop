@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { focusSnapshot, selectSnapshotTree, treeBudget } from "./SnapshotFocus.ts";
+import { focusSnapshot, isCramped, selectSnapshotTree, treeBudget } from "./SnapshotFocus.ts";
 
 const screen = { width: 800, height: 800 };
 
@@ -154,9 +154,7 @@ it.each([
 ])("shows all of an %s screen that a plain cut of the page would", (_, word, chars) => {
   const box = (i: number) => `[box=${(i % 10) * 70},${Math.floor(i / 10) * 20},60,18]`;
   const page = [
-    // On screen by the frame's own measure, but the frame is not.
-    '- iframe "" [box=0,9000,500,500]:\n  - button "Framed" [box=0,0,100,20]',
-    "- menu [box=0,0,800,20]:",
+    '- menu "" [box=0,0,800,20]:',
     // Its box is rounded to the edge of the screen it shows at.
     `  - link "${word} edge" [box=800,0,60,18]`,
     ...["menuitemcheckbox", "option", "treeitem", "generic", "cell"].map(
@@ -168,6 +166,8 @@ it.each([
     // The dialog's controls get what room the rest leaves.
     "- dialog [box=0,0,800,400]:",
     ...Array.from({ length: 200 }, (_, i) => `  - button "OK ${i}" ${box(i)}`),
+    // On screen by the frame's own measure, but the frame is not.
+    '- iframe [box=0,9000,500,500]:\n  - button "Framed" [box=0,0,100,20]',
   ].join("\n");
   // Padded so that the cut falls inside a line's box, after its ref.
   const pad = chars - (page.lastIndexOf("[box=", chars - 6) + 6);
@@ -176,7 +176,7 @@ it.each([
   const budget = Buffer.byteLength(JSON.stringify(`${cut}…`));
   const result = selectSnapshotTree(tree, screen, budget);
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(budget);
-  expect(result.split("\n")).toEqual(expect.arrayContaining(cut.split("\n").slice(2, -1)));
+  expect(result.split("\n")).toEqual(expect.arrayContaining(cut.split("\n").slice(0, -1)));
   expect(cut).toMatch(/\] \[box=.$/);
   expect(result).toContain(cut.slice(cut.lastIndexOf("\n"), cut.lastIndexOf(" [box=")));
   expect(result).not.toContain("Framed");
@@ -187,6 +187,7 @@ it("shows links whose empty box doesn't say where they are, unlike a closed list
   const seats = Array.from({ length: 200 }, (_, i) => `- button "Seat ${i}" [box=0,40,20,20]`);
   const tree = [
     '- combobox "Site" [box=0,0,80,20]:\n  - option "Closed" [box=0,0,0,0]\n  - button "Clear" [box=0,0,0,0]',
+    '- combobox "City" [expanded] [box=0,0,80,20]:\n  - option "Open" [box=0,0,0,0]',
     // Its content may be fixed on screen though the menu is not.
     '- navigation [box=0,-900,800,20]:\n  - link "Fixed" [box=0,-900,0,0]:\n    - text: Go',
     "- generic [box=0,20,800,20]:",
@@ -197,6 +198,7 @@ it("shows links whose empty box doesn't say where they are, unlike a closed list
   expect(result.match(/"To /g)).toHaveLength(20);
   expect(result).toContain('"Fixed" [box=0,-900,0,0]:\n    - text: Go');
   expect(result).toContain('button "Clear"');
+  expect(result).toContain('option "Open"');
   expect(result).not.toContain("Closed");
 });
 
@@ -206,6 +208,15 @@ it("says there is more to read when a reply has no room for any of it", () => {
   const room = treeBudget(page, 15_000);
   expect(room).toBeLessThan(0);
   expect(selectSnapshotTree(filler(50), screen, room)).toMatch(/^\.{3} 50 tree lines omitted/);
+});
+
+// regression: a small tree that a reply holds by giving up page text was cut for that text.
+it("knows when a reply gives up page text to hold a tree", () => {
+  const page = { url: "https://example.org/", title: "Example", visibleText: "漢".repeat(3_000) };
+  const tree = `- text: ${"漢".repeat(1_980)}`;
+  expect(isCramped(tree, treeBudget(page))).toBe(false);
+  const long = { ...page, url: page.url + "a".repeat(2_000), title: "題".repeat(2_048) };
+  expect(isCramped(tree, treeBudget(long))).toBe(true);
 });
 
 it("finds one record by its text, never by a ref or position", () => {

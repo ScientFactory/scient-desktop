@@ -36,6 +36,7 @@ import * as Function from "effect/Function";
 import {
   collapsedSections,
   focusSnapshot,
+  isCramped,
   selectSnapshotTree,
   treeBudget,
 } from "../scient/browser/SnapshotFocus.ts";
@@ -1051,19 +1052,19 @@ const capture = async (
   const screenshot = { mimeType: "image/png" as const, ...about.screenshot };
   const text = input.otherBytes === undefined ? visibleText : "";
   const room = treeBudget({ ...about, screenshot, visibleText: text }, input.otherBytes);
+  const screen = {
+    width: rendering.cssWidth,
+    // Rounded up, as a zoomed page's height is not whole and what is at its edge still shows.
+    height: Math.ceil((viewport.height * rendering.cssWidth) / viewport.width),
+  };
   const focused = input.query
     ? focusSnapshot(wholeTree, visibleText, input.query, room)
     : undefined;
   let accessibilityTree =
     focused?.accessibilityTree ??
-    selectSnapshotTree(
-      wholeTree,
-      {
-        width: rendering.cssWidth,
-        height: (viewport.height * rendering.cssWidth) / viewport.width,
-      },
-      room,
-    );
+    (input.otherBytes === undefined && isCramped(wholeTree, room)
+      ? wholeTree.slice(0, MAX_VISIBLE_TEXT_LENGTH)
+      : selectSnapshotTree(wholeTree, screen, room));
   if (input.query && focused?.matches === 0) {
     const sections = await answered(input.page.evaluate(collapsedSections, input.query));
     if (state.generation !== generation) throw pageChanged();

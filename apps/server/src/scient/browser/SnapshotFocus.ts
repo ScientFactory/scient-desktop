@@ -39,10 +39,6 @@ const GENERATED = /\[(?:ref=[\w-]+|box=-?\d+,-?\d+,\d+,\d+)\]/g;
 /** A tree line's role, name and state, with its ref: what an agent needs to use it. */
 const BEFORE_VALUE = /^\s*- '?\w+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*(?:'?: )?/;
 
-/** A line up to its ref, the least that is of use. */
-const upToRef = (line: string) =>
-  /^.*\[ref=[\w-]+\]/.exec(BEFORE_VALUE.exec(line)?.[0] ?? "")?.[0] ?? line;
-
 /** The size of something in a reply's JSON. A line's quotes stand for its escaped line break. */
 export const replyBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
@@ -77,14 +73,21 @@ export const treeBudget = (
   return REPLY_BYTES - otherBytes - (fields - replyBytes(""));
 };
 
-/** How many of a tree's lines McpHttpServer would show, halving the tree until it fits. */
-const linesInPlainCut = (tree: string, budget: number) => {
+/**
+ * Whether a reply has so little room, beside a very long title and address, that McpHttpServer
+ * gives up more of the page's text before it cuts the tree's start.
+ */
+export const isCramped = (tree: string, budget: number) =>
+  replyBytes(cutText(tree, REPLY_TEXT_CHARS)) > budget;
+
+/** The lines McpHttpServer would show of a tree, halving it until it fits. */
+const plainCut = (tree: string, budget: number) => {
   let chars = Math.min(tree.length, REPLY_TREE_CHARS);
   while (chars > 0 && replyBytes(cutText(tree, chars)) > budget) {
     const half = Math.floor(chars / 2);
     chars = chars > REPLY_TEXT_CHARS ? Math.max(REPLY_TEXT_CHARS, half) : half;
   }
-  return tree.slice(0, chars).split("\n").length;
+  return cutText(tree, chars).split("\n");
 };
 
 /** Cuts a line's value to `size` characters around a match. All that comes before it is kept. */
@@ -459,6 +462,8 @@ export const selectSnapshotTree = (
   let aboveSeen = true;
   /** What a line is shown with: its record, or its link's text and address. */
   const unitOf = (node: Node) => node.record ?? closest(node, /^link$/) ?? node;
+  /** Whether a list hides its options. */
+  const isClosed = (list: Node | undefined) => list && !list.line.includes(" [expanded]");
   // A wrapper comes with its children. A line without a box may still say something useful.
   const isWrapper = (node: Node) => node.end > node.index + 1 && !isUseful(node) && !node.record;
   for (const node of nodes) {
@@ -473,8 +478,7 @@ export const selectSnapshotTree = (
         ? onScreen.get(frame)!
         : // Boxes are in whole pixels, so one on the edge may show in part.
           x <= screen.width && y <= screen.height && x + w >= 0 && y + h >= 0;
-    } else if (box && node.role === "option" && closest(node, /^combobox$/)) {
-      // A closed list's options.
+    } else if (box && node.role === "option" && isClosed(closest(node, /^combobox$/))) {
       seen = false;
     } else if (box || (node.parent && unplaced.has(node.parent))) {
       // An empty box, such as a `display: contents` link's, doesn't say where its content is.
@@ -491,12 +495,17 @@ export const selectSnapshotTree = (
   // Whatever of the screen a plain cut would show is shown, so choosing lines only adds to it.
   // Then controls on screen: a dialog's, the page's and its menus'.
   const controls = nodes.filter((node) => onScreen.get(node) && CONTROL.test(node.role));
-  const plainCut = linesInPlainCut(tree, budget);
-  const cut = nodes.slice(0, plainCut).filter((node) => onScreen.get(node) || unplaced.has(node));
-  const last = cut.at(-1);
-  // A plain cut can end within a line, after its ref.
-  if (!selection.hold(cut, 1) && last) {
-    last.line = upToRef(last.line);
+  const lines = plainCut(tree, budget);
+  const cut = nodes.slice(0, lines.length);
+  if (
+    !selection.hold(
+      cut.filter((node) => onScreen.get(node) || unplaced.has(node)),
+      1,
+    )
+  ) {
+    // The cut ends within a line, which has no room but for what the cut shows of it.
+    const last = cut.at(-1)!;
+    last.line = lines.at(-1)!.replace(/ \[[^\]]*$/, "");
     selection.hold([last], 1);
   }
   selection.hold(
@@ -530,11 +539,11 @@ export const selectSnapshotTree = (
       else if (!tried.has(unit)) selection.add(unit, { end: unit.end, reserve: kept });
       tried.add(unit);
     }
-  const lines = selection.render();
+  const shown = selection.render();
   const first = notice(selection.omitted);
   // With no room for any line, the notice still says there is more to read.
-  const fits = lines.length === 0 || replyBytes(first) <= selection.left;
-  return (fits ? [first, ...lines] : lines).join("\n");
+  const fits = shown.length === 0 || replyBytes(first) <= selection.left;
+  return (fits ? [first, ...shown] : shown).join("\n");
 };
 
 /**
