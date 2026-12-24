@@ -43,6 +43,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
+import { replaceUnavailableDefault } from "@t3tools/shared/model"; // SCIENT-FORK
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
   resolveProjectFileBackedSetting,
@@ -574,6 +575,7 @@ const launchesThread = McpToolAccess.startsThreads(
           );
           if (optionCatalogModel === undefined) {
             yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
+            yield* OrchestrationMcp.refuseUnavailableModel(provider, model); // SCIENT-FORK
           }
           const options = yield* OrchestrationMcp.validateModelOptions(
             provider,
@@ -652,17 +654,21 @@ const launchesThread = McpToolAccess.startsThreads(
       // project's effective defaults, as the composer does. Its mode stays
       // within the ceiling it was approved with.
       const projectDefaults = caller === undefined ? projectSettings : undefined;
+      const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
       const modelSelection =
         launchedModel ??
         validatedModelSelection ??
         caller?.modelSelection ??
         (projectDefaults
           ? resolveNewThreadModelSelection({
-              defaultSelection: projectDefaults.defaultModelSelection,
-              fallbackSelection: projectDefaults.fallbackModelSelection,
-              providers: yield* ProviderRegistry.ProviderRegistry.pipe(
-                Effect.flatMap((registry) => registry.getProviders),
+              // SCIENT-FORK: a new thread skips a default known not to run.
+              defaultSelection: replaceUnavailableDefault(
+                projectDefaults.defaultModelSelection,
+                providers,
+                projectDefaults,
               ),
+              fallbackSelection: projectDefaults.fallbackModelSelection,
+              providers,
               settings: projectDefaults,
               projectId,
               now: DateTime.toEpochMillis(yield* DateTime.now),
@@ -682,7 +688,6 @@ const launchesThread = McpToolAccess.startsThreads(
             )
           : runtimeMode;
       if (!replaying) {
-        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
         startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
           modelSelection,
           supportedRuntimeModes: providers.find(
