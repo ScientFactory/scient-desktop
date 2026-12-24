@@ -1,12 +1,10 @@
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 // SCIENT-FORK:START the progress-stream test awaits the whole update result.
-import type {
-  ManagedPolicyDocument,
-  ServerSelfUpdateError,
-  ServerSelfUpdateResult,
-} from "@t3tools/contracts";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { ServerSelfUpdateError, ServerSelfUpdateResult } from "@t3tools/contracts/server";
 // SCIENT-FORK:END
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";

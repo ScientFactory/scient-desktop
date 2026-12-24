@@ -19,7 +19,7 @@ import type {
   ProjectFilePublicationAttention,
   ProjectResolveFileMutationInput,
   ProjectResolveFileMutationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

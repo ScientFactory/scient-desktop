@@ -4,14 +4,12 @@
  * integration test converts each with the real Pandoc, checks the `.docx`
  * structure, and can write the files out for review in Word.
  */
-import {
-  MessageId,
-  ThreadId,
-  TurnId,
-  type ConversationSnapshotV1,
-  type DocumentBundle,
-  type DocumentCitation,
-} from "@t3tools/contracts";
+import { MessageId, ThreadId, TurnId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ConversationSnapshotV1,
+  DocumentBundle,
+  DocumentCitation,
+} from "@t3tools/contracts/scientConversationExport";
 import { buildConversationDocument } from "@scientfactory/conversation";
 
 import { mermaidDiagramAssetId } from "./pandocPreparation.ts";

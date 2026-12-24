@@ -2,10 +2,10 @@ import { expect, it } from "@effect/vitest";
 import type {
   PreviewAutomationSnapshotInput,
   PreviewAutomationSnapshotMetadata,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import { observeAfterAction } from "./observation.ts";
 

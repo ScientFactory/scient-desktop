@@ -1,4 +1,5 @@
-import type { ProviderConnectionMethod, ServerProvider } from "@t3tools/contracts";
+import type { ProviderConnectionMethod } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 /**
  * Methods that start a browser login directly, with nothing to choose or

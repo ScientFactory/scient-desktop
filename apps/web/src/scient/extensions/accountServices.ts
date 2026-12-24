@@ -2,9 +2,8 @@ import type {
   ExtensionAudience,
   ExtensionCategory,
   ProviderStoreEntry,
-  ServerProvider,
-  ServerProviderMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider, ServerProviderMcpServer } from "@t3tools/contracts/server";
 import { mSource, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

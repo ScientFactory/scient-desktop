@@ -10,12 +10,12 @@ import type {
 } from "@scientfactory/scient-markdown";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 
 import { environmentCatalog } from "~/connection/catalog";
 import { setProjectFileQueryData } from "~/components/files/projectFilesQueryState";
@@ -24,7 +24,6 @@ import { confirmSavedProjectFile } from "~/scient/files/confirmSavedProjectFile"
 import { projectEnvironment } from "~/state/projects";
 import { normalizeMarkdownReadSnapshot } from "./markdownReadSnapshot";
 import {
-  describeDocumentPublicationAttention,
   documentCurrentMissingReview,
   documentPublicationOutcome,
   isProjectFileFailure,
@@ -103,7 +102,6 @@ export interface MarkdownPersistenceTransport {
   readonly read: () => Promise<DocumentPersistenceReadResult>;
   readonly readForReview?: () => Promise<DocumentPersistenceCurrentReview>;
   readonly resolve?: DocumentPersistenceOptions["resolve"];
-  readonly describeAttention?: DocumentPersistenceOptions["describeAttention"];
   readonly describeOutcome?: DocumentPersistenceOptions["describeOutcome"];
   readonly classifyFailure: typeof classifyMarkdownPersistenceFailure;
   readonly subscribe: (callbacks: {
@@ -188,7 +186,6 @@ export function createMarkdownPersistenceTransport(
       if (result._tag === "Failure") throw result.cause;
       return { revision: result.value.revision };
     },
-    describeAttention: describeDocumentPublicationAttention,
     describeOutcome: documentPublicationOutcome,
     classifyFailure: classifyMarkdownPersistenceFailure,
     subscribe(callbacks) {

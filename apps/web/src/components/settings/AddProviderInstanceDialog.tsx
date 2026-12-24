@@ -5,24 +5,29 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import type { MessageResolver } from "../../i18n/messages";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   deriveAvailableInstanceId,
   deriveInstanceId,
 } from "@t3tools/client-runtime/provider-instance-ids";
+import { acpRegistryAgentConfig } from "@t3tools/client-runtime/acp-agents";
+import {
+  newProviderInstance,
+  newProviderInstanceId,
+  newProviderInstanceIdProblem,
+  takenProviderInstanceIds,
+} from "@t3tools/client-runtime/new-provider";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import type { AcpRegistrySearchAgent } from "@t3tools/contracts/acpRegistry";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
-  type AcpRegistrySearchAgent,
-  AuthProvidersManageScope,
   ProviderInstanceId,
   ProviderDriverKind,
-  type EnvironmentId,
-  type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
-  isManagedDriverAllowed,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
 
 import {
   useEnvironmentSettings,
@@ -30,8 +35,8 @@ import {
 } from "../../hooks/useSettings";
 
 import { cn } from "../../lib/utils";
-import { normalizeProviderAccentColor } from "../../providerInstances";
-import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
+import { managedInstanceLocks } from "@t3tools/client-runtime/provider-instance-settings";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { Gemini, GithubCopilotIcon, type Icon } from "../Icons";
@@ -45,7 +50,8 @@ import { DRIVER_OPTIONS as SCIENT_DRIVER_OPTIONS, providerClients } from "./prov
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./settingsLayout";
-import { ProviderSettingsForm, deriveProviderSettingsFields } from "./ProviderSettingsForm";
+import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
+import { ProviderSettingsForm } from "./ProviderSettingsForm";
 import { WizardPanel, WizardPopup, WizardHeader, WizardFooter } from "../ui/wizard";
 import {
   ADD_PROVIDER_WIZARD_STEPS,
@@ -60,17 +66,15 @@ import {
 import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps";
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
-import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 // SCIENT-FORK:START — Scient Accounts: offer the keys kept from an earlier agent of this kind.
-import { keptAgentOf } from "@t3tools/contracts";
+import { keptAgentOf } from "@t3tools/contracts/scient/accounts";
 import { KeptAgentKeysRow, useKeptAgentKeys } from "../../scient/accounts/KeptAgentKeys";
 // SCIENT-FORK:END
 
-const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 // SCIENT-FORK:START — Scient's provider order, including Scient-only drivers.
@@ -104,22 +108,6 @@ const COMING_SOON_DRIVER_OPTIONS: readonly ComingSoonDriverOption[] = [
   // SCIENT-FORK: ACP Registry is absent here because upstream ships it as a real
   // driver (selectable from DRIVER_OPTIONS and configured in the registry step).
 ];
-
-function validateInstanceId(
-  id: string,
-  existing: ReadonlySet<string>,
-  resolve: MessageResolver,
-): string | null {
-  if (id.length === 0) return resolve(msg("Instance ID is required."));
-  if (id.length > 64) return resolve(msg("Instance ID must be 64 characters or fewer."));
-  if (!INSTANCE_ID_PATTERN.test(id)) {
-    return resolve(
-      msg("Instance ID must start with a letter and use only letters, digits, '-', or '_'."),
-    );
-  }
-  if (existing.has(id)) return resolve(msg`An instance named '${{ id }}' already exists.`);
-  return null;
-}
 
 function ProviderOptionGrid({
   options,
@@ -241,13 +229,7 @@ export function AddProviderInstanceDialog({
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
 
-  // Reserve Codex/Claude default ids because they run before configuration; other unconfigured slots are
-  // available.
-  const existingIds = new Set([
-    "codex",
-    "claudeAgent",
-    ...Object.keys(settings.providerInstances ?? {}),
-  ]);
+  const existingIds = takenProviderInstanceIds(settings);
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
@@ -265,19 +247,13 @@ export function AddProviderInstanceDialog({
     instanceIdOverride: null,
   };
   const { label, accentColor, instanceIdOverride } = identityByDriver[driver] ?? defaultIdentity;
-  const instanceId =
-    instanceIdOverride ??
-    deriveAvailableInstanceId(
-      (candidateLabel) => {
-        const fallback = isAcpRegistry ? `${driver}_custom` : driver;
-        if (candidateLabel === driverOption.label) return fallback;
-        return deriveInstanceId(driver, candidateLabel) || fallback;
-      },
-      label,
-      existingIds,
-    );
+  // SCIENT-FORK: the shared registry does not know every Scient driver's default label.
+  const instanceId = newProviderInstanceId(
+    { driver, label: label === driverOption.label ? "" : label, instanceIdOverride },
+    existingIds,
+  );
   const driverSettingsFields = deriveProviderSettingsFields(driverOption, undefined, m);
-  const instanceIdError = validateInstanceId(instanceId, existingIds, m);
+  const instanceIdError = newProviderInstanceIdProblem(instanceId, existingIds, m);
   const showInstanceIdError = hasAttemptedSubmit && instanceIdError !== null;
   const identityStep = 1;
   const previewLabel = label.trim() || gt`${{ provider: driverOption.label }} Workspace`;
@@ -360,7 +336,6 @@ export function AddProviderInstanceDialog({
   const handleAcpPrepared = (agent: AcpRegistrySearchAgent) => {
     setDriver(ACP_REGISTRY_DRIVER_KIND);
     const nextLabel = agent.name;
-    const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
     const nextInstanceId = deriveAvailableInstanceId(
       (candidateLabel) => deriveInstanceId(ACP_REGISTRY_DRIVER_KIND, candidateLabel),
       nextLabel,
@@ -376,11 +351,7 @@ export function AddProviderInstanceDialog({
     );
     setConfigByDriver((existing) => ({
       ...existing,
-      [ACP_REGISTRY_DRIVER_KIND]: {
-        agentId: agent.id,
-        distribution: "auto",
-        ...(registryIconUrl ? { registryIconUrl } : {}),
-      },
+      [ACP_REGISTRY_DRIVER_KIND]: acpRegistryAgentConfig(agent),
     }));
     setHasAttemptedSubmit(false);
     setWizardStep(1);
@@ -432,21 +403,14 @@ export function AddProviderInstanceDialog({
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
-    const config =
-      driver === "codex"
-        ? { ...configByDriver[driver], setupMode: "existing" }
-        : (configByDriver[driver] ?? {});
-    const hasConfig = Object.keys(config).length > 0;
-    const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
-
-    const nextInstance: ProviderInstanceConfig = {
+    const nextInstance = newProviderInstance({
       driver,
-      enabled: true,
-      ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
-      ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
-      ...(hasConfig ? { config } : {}),
-      ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
-    };
+      label,
+      accentColor,
+      instanceIdOverride,
+      config: configByDriver[driver],
+      environment: isLocalAcp ? localEnvironment : [],
+    });
     const brandedId = ProviderInstanceId.make(instanceId);
     setIsSaving(true);
     const result = await persistProviderInstance({

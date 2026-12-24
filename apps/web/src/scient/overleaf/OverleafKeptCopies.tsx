@@ -1,11 +1,11 @@
 // SCIENT-OWNED: Overleaf's kept copies of one file, inside its "Retained file
 // versions" menu. A sync keeps the bytes it replaces; Restore puts one back as
 // an ordinary local change for the next sync.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientOverleafKeptCopies,
   ScientOverleafRestoreResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 

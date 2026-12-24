@@ -7,13 +7,9 @@ import {
   type ThreadMeta,
 } from "@scientfactory/scient-cloud/api";
 import { DEFAULT_CLOUD_LIMITS } from "@scientfactory/scient-cloud/limits";
-import type {
-  ConversationSnapshotV1,
-  EnvironmentId,
-  ScientCloudPauseReason,
-  ScientCloudSyncState,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { ConversationSnapshotV1 } from "@t3tools/contracts/scientConversationExport";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScientCloudPauseReason, ScientCloudSyncState } from "@t3tools/contracts/scientCloud";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

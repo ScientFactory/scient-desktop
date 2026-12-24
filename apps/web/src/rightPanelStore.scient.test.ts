@@ -7,7 +7,7 @@ import {
   PdfSourceDescriptor,
 } from "@scientfactory/document-artifacts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import type { PreviewStaticImageSurfaceDescriptor } from "./previewStaticImageSurface";

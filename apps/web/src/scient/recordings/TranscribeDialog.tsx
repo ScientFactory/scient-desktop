@@ -1,7 +1,7 @@
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
 import { Radio, RadioGroup } from "../../components/ui/radio-group";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
-import type { ModelSelection } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { CorrectionModelPicker } from "./CorrectionModelPicker";
 import {
   downloadEnvironmentSpeechModel,

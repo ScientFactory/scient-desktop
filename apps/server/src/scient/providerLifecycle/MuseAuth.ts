@@ -1,10 +1,7 @@
-import {
-  ProviderDriverKind,
-  ProviderSetupError,
-  TextGenerationError,
-  type ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";

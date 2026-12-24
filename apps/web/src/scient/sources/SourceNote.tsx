@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { ScientSourceDetailResult } from "@t3tools/contracts";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import {
   $convertFromMarkdownString,
   $convertToMarkdownString,

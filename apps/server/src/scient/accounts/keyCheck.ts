@@ -1,4 +1,4 @@
-import type { AccountId, AccountKeyCheck, AccountsError } from "@t3tools/contracts";
+import type { AccountId, AccountKeyCheck, AccountsError } from "@t3tools/contracts/scient/accounts";
 import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";

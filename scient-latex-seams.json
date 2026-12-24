@@ -150,8 +150,8 @@
       "purpose": "Register the LaTeX endpoint group in the shared environment HTTP API."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientLatex.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientLatex.ts",
       "purpose": "Export the additive Scient LaTeX contract from the inherited contract package."
     },
     {

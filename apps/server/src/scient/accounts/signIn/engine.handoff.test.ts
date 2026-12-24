@@ -1,16 +1,16 @@
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  PreviewAutomationUnavailableError,
-  ThreadId,
   defaultBrowserProfileRecord,
   type AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  PreviewAutomationUnavailableError,
   type PreviewAutomationStatus,
-  type PreviewEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";

@@ -10,7 +10,8 @@ import type {
   DocumentSaveIntent,
 } from "@scientfactory/scient-document";
 import type { MarkdownPersistenceSnapshot } from "@scientfactory/scient-markdown";
-import { EnvironmentId, ProjectFilePublicationAttention } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectFilePublicationAttention } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
 import {
@@ -803,7 +804,6 @@ export class MarkdownDraftCheckpointWriter {
   private blocked: RecoveryCopyFailure | undefined;
   /** The wait before the next background retry; 0 while the last write succeeded. */
   private retryDelay = 0;
-  private keepRecovery = false;
   private renameIntent: DocumentRenameIntent | null;
   private readonly genericSaveState: GenericFileSaveCheckpointState | undefined;
 
@@ -830,7 +830,6 @@ export class MarkdownDraftCheckpointWriter {
     this.onStatus = options.onStatus;
     this.status = options.unreadable?.kind ?? null;
     this.token = initial?.token;
-    this.keepRecovery = initial !== undefined && !checkpointHoldsNothing(initial);
     this.renameIntent = initial?.renameIntent ?? null;
     this.genericSaveState = initial?.genericSaveState;
     this.lastAuthorizedCurrentReview = initial?.authorizedCurrentReview ?? null;
@@ -843,7 +842,6 @@ export class MarkdownDraftCheckpointWriter {
   update(snapshot: MarkdownPersistenceSnapshot, pendingOnlyForRename = false): void {
     if (this.disabled || this.retired) return;
     const keep = (snapshot.pending && !pendingOnlyForRename) || this.extensionsHoldRecovery();
-    this.keepRecovery = keep;
     const source = keep ? snapshot.draftSource : undefined;
     const conflict = snapshot.conflict !== null;
     if (
@@ -924,7 +922,6 @@ export class MarkdownDraftCheckpointWriter {
     const current = this.latest?.snapshot;
     const publication =
       current?.publicationIntent === snapshot.publicationIntent ? current : snapshot;
-    this.keepRecovery = true;
     this.latest = undefined;
     await this.persist(publication, true);
     if (this.retired) throw new Error("This file's recovery checkpoint retired during admission.");
@@ -1006,7 +1003,6 @@ export class MarkdownDraftCheckpointWriter {
         "The rename acknowledgement does not match its frozen destination and revision.",
       );
     this.renameIntent = intent;
-    this.keepRecovery = true;
     this.latest = undefined;
     await this.persist(snapshot, true);
     if (this.retired)
@@ -1030,7 +1026,6 @@ export class MarkdownDraftCheckpointWriter {
     this.latest = undefined;
     try {
       await this.persist(snapshot, snapshot.pending);
-      this.keepRecovery = snapshot.pending || this.extensionsHoldRecovery();
     } catch (error) {
       this.renameIntent = previous;
       throw error;
@@ -1043,31 +1038,6 @@ export class MarkdownDraftCheckpointWriter {
       this.lastAuthorizedCurrentReview !== null ||
       genericStateHoldsRecovery(this.genericSaveState)
     );
-  }
-
-  /**
-   * Before an in-place rename: waits for a copy being written, then removes
-   * this writer's copy, which must not outlive the old name. True once no copy
-   * of this writer remains; false if one with unsaved work is due, or removal
-   * failed (the caller then renames the ordinary way).
-   */
-  async settle(): Promise<boolean> {
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    while (this.writing !== undefined) await this.writing;
-    if (this.disabled || this.blocked || this.keepRecovery || this.extensionsHoldRecovery())
-      return false;
-    this.latest = undefined;
-    if (this.token === undefined) return true;
-    try {
-      if (await this.store.replace(this.key, this.token, undefined)) {
-        this.token = undefined;
-        return true;
-      }
-    } catch (error) {
-      console.error("Markdown recovery checkpoint could not be removed before a rename:", error);
-    }
-    return false;
   }
 
   /**

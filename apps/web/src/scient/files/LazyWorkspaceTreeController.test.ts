@@ -3,8 +3,8 @@ import type {
   ProjectDirectoryEntry,
   ProjectDirectoryView,
   ProjectListDirectoryResult,
-} from "@t3tools/contracts";
-import { EnvironmentId } from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {

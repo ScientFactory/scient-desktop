@@ -3,7 +3,7 @@ import {
   PdfTarget,
   type PdfSourceDescriptor,
 } from "@scientfactory/document-artifacts";
-import type { ScientSourcesFullTextSearchResult } from "@t3tools/contracts";
+import type { ScientSourcesFullTextSearchResult } from "@t3tools/contracts/scientSources";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { pdfDocumentIdentity, pdfDocumentMaterial } from "../pdf/anchors/pdfTextTarget";

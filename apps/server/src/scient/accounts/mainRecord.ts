@@ -1,9 +1,9 @@
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 import {
-  DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   type AccountSummary,
   type BrowserProfileRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 
 import { siteUnder, sitesNest } from "@t3tools/shared/scientSiteMatch";
 

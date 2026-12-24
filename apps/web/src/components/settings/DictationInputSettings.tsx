@@ -1,4 +1,4 @@
-import type { VoiceShortcutMode } from "@t3tools/contracts";
+import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

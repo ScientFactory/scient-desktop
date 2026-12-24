@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { Sha256Digest } from "@t3tools/contracts";
+import type { Sha256Digest } from "@t3tools/contracts/scientConversationExport";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import { copyVerified, type CopyDurability } from "./stagedAttachmentCopy.ts";

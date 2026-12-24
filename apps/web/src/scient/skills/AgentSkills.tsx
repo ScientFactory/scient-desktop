@@ -18,12 +18,9 @@ import { skillCountLabel } from "./skillCategoryCopy";
 import { OPENABLE_ROW_CLASS, openFromRow } from "./skillRowOpen";
 import { matchesQuery } from "../extensions/extensionsView";
 import { useEnvironmentQuery } from "../../state/query";
-import {
-  type EnvironmentId,
-  type ServerProvider,
-  type ServerProviderSkill,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts/server";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { providerSkillDocument, setProviderSkillEnabled } from "./scientSkillsState";
 import {
   SettingsSourcePanel,

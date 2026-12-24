@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, NodeId } from "@t3tools/contracts";
+import { EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   makePiRpcConnection,
@@ -24,7 +24,7 @@ import {
   THREAD_ID,
 } from "./PiAdapter.fixture.ts";
 
-import { RunId } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { piContextErrorMessage } from "@t3tools/provider-pi/server/contextError";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
@@ -34,16 +34,13 @@ import * as Duration from "effect/Duration";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 // Scient's PiAdapter cases, run through the Scient composition (makeScientPiAdapterV2).
 // Upstream behavior of the shared Pi adapter is tested in packages/provider-pi/src/server/adapter.test.ts.
-import {
-  DEFAULT_SERVER_SETTINGS,
-  MessageId,
-  RunAttemptId,
-  type ChatAttachment,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { MessageId, RunAttemptId } from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { type ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderContinuationRequest } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -54,7 +51,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ServerConfig from "../../config.ts";
 import type { ResolvedModelConnection } from "../../customModels.ts";
 import { makePiCustomModelsConnectionFactory } from "../../provider/pi/PiCustomModelsConnection.ts";

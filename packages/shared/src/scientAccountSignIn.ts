@@ -1,11 +1,11 @@
-import {
-  DEFAULT_BROWSER_PROFILE_ID,
-  type AccountSignIn,
-  type AccountSignInState,
-  type AccountsSnapshot,
-  type AccountSummary,
-  type AutomaticSignInBlock,
-} from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  AccountSignIn,
+  AccountSignInState,
+  AccountsSnapshot,
+  AccountSummary,
+  AutomaticSignInBlock,
+} from "@t3tools/contracts/scient/accounts";
 import {
   hujiAccount,
   hujiEmail,

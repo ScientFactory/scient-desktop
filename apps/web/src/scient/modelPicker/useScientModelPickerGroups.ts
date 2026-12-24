@@ -3,7 +3,7 @@ import {
   groupAntigravityModelRows,
 } from "@t3tools/client-runtime/antigravity-model-presentation";
 import { groupDroidModelRows } from "@t3tools/client-runtime/droid-model-presentation";
-import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useState } from "react";
 
 import type { ModelPickerItem } from "~/components/chat/ModelPickerContent";

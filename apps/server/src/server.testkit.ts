@@ -13,28 +13,30 @@ import { migratedDatabase } from "./testUtils/migratedSqliteTemplate.ts";
 import * as NodeHttp from "node:http";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import type { DeviceServiceState } from "@t3tools/contracts/device";
 import {
-  type DeviceServiceState,
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
+} from "@t3tools/contracts/auth";
+import {
   CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  DEFAULT_SERVER_SETTINGS,
   type DpopFailureReason,
   EnvironmentId,
   EventId,
-  type PreviewEvent,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_PROTOCOL_VERSION,
+} from "@t3tools/contracts/environment";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import type { PreviewEvent } from "@t3tools/contracts/preview";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import {
   computeDpopAccessTokenHash,
   computeDpopJwkThumbprint,
@@ -54,16 +56,15 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
-import {
-  FetchHttpClient,
-  HttpClient,
-  HttpClientRequest,
-  HttpClientResponse,
-  HttpRouter,
-  HttpServer,
-} from "effect/http";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Socket from "effect/socket/Socket";
 import * as SqlClient from "effect/sql/SqlClient";

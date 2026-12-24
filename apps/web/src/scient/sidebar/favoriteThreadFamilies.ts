@@ -3,9 +3,9 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import type { VisibleThreadListThread } from "@t3tools/client-runtime/state/thread-list";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useEffect } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";

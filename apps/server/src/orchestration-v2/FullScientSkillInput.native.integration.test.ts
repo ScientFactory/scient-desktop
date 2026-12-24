@@ -8,18 +8,18 @@ import { assert, it } from "@effect/vitest";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
+import { CodexSettings } from "@t3tools/contracts/settings";
 import {
-  CodexSettings,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-  type ChatAttachment,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexSchema from "effect-codex-app-server/schema";
@@ -35,7 +35,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 import {
   issueAttachmentUploadUrl,

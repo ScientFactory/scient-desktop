@@ -5,11 +5,11 @@ import {
   installEnvironmentWordExportTool,
   prepareEnvironmentWordFileDiagrams,
 } from "@t3tools/client-runtime/state/scient-word-export";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientWordFileExportRequest,
   ScientWordLatexExportRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientPandoc";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";

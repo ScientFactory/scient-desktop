@@ -2,7 +2,7 @@ import {
   PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotInput,
   type PreviewAutomationSnapshotMetadata,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -6,7 +6,7 @@ import {
   scientPrismaMermaid,
   type ScientSystematicReview,
 } from "@scientfactory/scient-sources";
-import type { ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type { ScientSourcesOverviewResult } from "@t3tools/contracts/scientSources";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

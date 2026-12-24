@@ -21,7 +21,7 @@ import {
   SCIC_FILE_EXTENSION,
   SCIC_MEDIA_TYPE,
   SCIENT_CONVERSATION_IMPORT_UPLOAD_PATH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

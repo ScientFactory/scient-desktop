@@ -6,14 +6,14 @@ import * as NodePath from "node:path";
 import {
   overleafFilesystemRefusalText,
   ScientOverleafFilesystemRefusalReason,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 
 import type {
   ScientOverleafKeptCopies,
   ScientOverleafManageResult,
   ScientOverleafPreviewResult,
-  SecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
+import type { SecretRef } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

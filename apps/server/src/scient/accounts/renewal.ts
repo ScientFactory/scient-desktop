@@ -2,8 +2,8 @@ import {
   GOOGLE_SITE,
   type AccountId,
   type AccountSummary,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import {
   hasSavedSignIn,
   loginHeld,

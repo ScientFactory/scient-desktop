@@ -370,6 +370,10 @@ describe("image context menu", () => {
       view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position))),
     );
     expect(showImageContextMenu).toHaveBeenCalledOnce();
+    // The menu key opens it again, for the image the writer selected.
+    const key = { key: "F10", shiftKey: true, bubbles: true, cancelable: true };
+    await act(() => view.dom.dispatchEvent(new KeyboardEvent("keydown", key)));
+    expect(showImageContextMenu).toHaveBeenCalledTimes(2);
   });
 
   it("drops a request for an image that changes before its controls mount", async () => {
@@ -988,6 +992,27 @@ describe("moves to the document's edges", () => {
       await vi.waitFor(() => expect(controller.session.session.draftSource).toBe(typed));
     },
   );
+});
+
+// Firefox reports AltGraph with every Option key press on macOS.
+it.each([false, true])("moves a block with Alt+Down, AltGraph reported: %s", async (altGraph) => {
+  await using fixture = createFixture();
+  const controller = createController(fixture, "one\n\ntwo\n");
+  const { view } = mountInScroller(fixture, controller);
+  const press = new KeyboardEvent("keydown", {
+    key: "ArrowDown",
+    code: "ArrowDown",
+    altKey: true,
+    modifierAltGraph: altGraph,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+    view.dom.dispatchEvent(press);
+  });
+  expect(press.defaultPrevented).toBe(true);
+  expect(controller.session.session.draftSource).toBe("two\n\none\n");
 });
 
 describe("refused rich edits", () => {

@@ -1,15 +1,16 @@
+import type {
+  OrchestrationV2Notification,
+  OrchestrationV2ProviderRuntimePolicy,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type OrchestrationV2Notification,
-  type OrchestrationV2ProviderRuntimePolicy,
-  type ModelSelection,
   MessageId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

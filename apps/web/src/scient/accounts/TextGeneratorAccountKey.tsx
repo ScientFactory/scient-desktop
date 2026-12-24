@@ -2,12 +2,12 @@ import {
   AccountId,
   accountKeyReference,
   acceptsTextGeneratorKey,
-  type EnvironmentId,
   referencedAccountId,
   ACCOUNTS_PROTOCOL_2,
-  type SettingsSecretValue,
-  type TextGeneratorKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
+import type { TextGeneratorKind } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 import { keyOptions } from "./ApiKeyAccountPicker";
 import { SavedKeyPicker } from "./SavedKeyPicker";

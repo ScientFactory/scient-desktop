@@ -3,16 +3,16 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   roomPeople,
   type RoomAccessDuration,
   type RoomParticipant,
   type RoomRole,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { CheckIcon, CopyIcon, RotateCwIcon, UsersIcon, XIcon } from "lucide-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 

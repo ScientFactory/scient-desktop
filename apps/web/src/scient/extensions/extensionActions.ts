@@ -1,26 +1,25 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  AuthProvidersManageScope,
-  isManagedSettingPath,
-  type McpServerConfig,
-  type McpServerTransport,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
+import type { McpServerConfig, McpServerTransport } from "@t3tools/contracts/agentTools";
 import type {
   ConnectorAddInput,
   ConnectorAddResult,
   ConnectorSummary,
   ConnectorTestResult,
   DiscoverEntry,
-  EnvironmentId,
-  GrantScope,
-  ProviderInstanceId,
   ScientPluginSummary,
+} from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { GrantScope } from "@t3tools/contracts/scient/secrets";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
   ServerProvider,
   ServerProviderMcpServer,
   ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type { AtomRegistry } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { msg, useMessages } from "gt-react";
 import { useContext, useEffect, useRef, useState } from "react";
 

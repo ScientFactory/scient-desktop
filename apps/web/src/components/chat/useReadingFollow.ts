@@ -1,4 +1,4 @@
-import type { MessageId } from "@t3tools/contracts";
+import type { MessageId } from "@t3tools/contracts/baseSchemas";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type ChatMessage } from "../../types";
@@ -16,6 +16,7 @@ import { type TimelineFollowPolicy, useTimelineFollow } from "./useTimelineFollo
 type TimelineFollowInput = Parameters<typeof useTimelineFollow>[0];
 
 interface ReadingFollowInput extends Omit<TimelineFollowInput, "policy"> {
+  readonly runs?: Parameters<typeof useResponseFollow>[0]["runs"];
   readonly composerOverlayElement: HTMLElement | null;
   readonly timelineMessages: ReadonlyArray<ChatMessage>;
   readonly isDraftHeroState: boolean;
@@ -65,7 +66,8 @@ export function useReadingFollow(input: ReadingFollowInput) {
     routeThreadKey,
     activeThreadKey,
     isServerThread,
-    serverProjection,
+    runs,
+    detailLoaded,
     timelineMessages,
     isDraftHeroState,
     hasLatestRun,
@@ -99,9 +101,9 @@ export function useReadingFollow(input: ReadingFollowInput) {
   const navigationGenerationRef = useRef(0);
   const responseFollow = useResponseFollow({
     threadKey: routeThreadKey,
-    runs: serverProjection?.runs,
+    runs,
     messages: timelineMessages,
-    loaded: !isServerThread || serverProjection !== null,
+    loaded: !isServerThread || detailLoaded,
   });
   const {
     start: startResponseFollow,

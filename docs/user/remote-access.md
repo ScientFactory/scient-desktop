@@ -176,6 +176,13 @@ Run `scient connect request status` to check progress or
 
 Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `scient environment name "Big Box"` on the host, or set `"environmentName"` in its `~/.scient-next/userdata/settings.json`. Connected devices show the new name right away.
 
+### Review connected devices
+
+With several environments connected, open **Settings → Sharing & access → Clients**.
+Each device appears once. Open it to see when it last connected to each
+environment. Revoking it applies to the connected environments you can manage.
+Check the result for any environment that still needs attention.
+
 ### Approve new devices
 
 By default, any device signed in to your Scient Connect account can open a linked

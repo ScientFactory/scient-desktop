@@ -1,5 +1,6 @@
 import type { EnvironmentRpcInput } from "@t3tools/client-runtime/rpc";
-import type { ServerProvider, ServerProviderUpdatedPayload, WS_METHODS } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderUpdatedPayload } from "@t3tools/contracts/server";
+import type { WS_METHODS } from "@t3tools/contracts/rpc";
 
 export interface ProviderInventoryView {
   readonly readDenied?: true;

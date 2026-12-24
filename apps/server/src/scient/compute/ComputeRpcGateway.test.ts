@@ -11,7 +11,8 @@ import {
 } from "@scientfactory/compute";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { WorkspaceAuthorityGeneration } from "@scientfactory/operations";
-import { DEFAULT_SERVER_SETTINGS, NotebookError } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { NotebookError } from "@t3tools/contracts/scientNotebook";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

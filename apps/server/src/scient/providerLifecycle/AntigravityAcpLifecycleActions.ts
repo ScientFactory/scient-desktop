@@ -1,14 +1,15 @@
+import type { AntigravityAuthMethod, AntigravitySettings } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  type AntigravityAuthMethod,
-  type AntigravitySettings,
-  ProviderInstanceId,
   type ProviderAuthState,
-  type ProviderConnectionFailureReason,
   type ProviderInstallState,
-  type ProviderManagedRuntimeAction,
-  type ProviderRuntimeSummary,
   ProviderSetupError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerSetup";
+import type {
+  ProviderConnectionFailureReason,
+  ProviderManagedRuntimeAction,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";

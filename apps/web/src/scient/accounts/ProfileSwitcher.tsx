@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { INCOGNITO_BROWSER_PROFILE_ID, type ScopedThreadRef } from "@t3tools/contracts";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   pageSite,
   pickBrowserProfile,
@@ -10,6 +11,7 @@ import {
 import { CheckIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
+import { EnvironmentMachineIcon } from "~/components/EnvironmentMachineIcon";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { Button } from "~/components/ui/button";
 import {
@@ -68,11 +70,15 @@ export function ProfileSwitcher({
   threadRef,
   url,
   activeProfileId,
+  location,
+  machine,
   onOpenInProfile,
 }: {
   threadRef: ScopedThreadRef;
   url: string;
   activeProfileId: string;
+  location?: string | null;
+  machine?: EnvironmentMachineKind | null;
   onOpenInProfile: (profileId: string) => void;
 }) {
   const environmentId = threadRef.environmentId;
@@ -113,7 +119,8 @@ export function ProfileSwitcher({
       })
     : undefined;
   const reason = pick?.profileId === active.id ? pickReason(pick, url, messages) : undefined;
-  const label = reason ? `${active.name} · ${reason}` : active.name;
+  const label = [active.name, location, reason].filter(Boolean).join(" · ");
+  const name = location ? `${active.name} · ${location}` : active.name;
   return (
     <>
       <Menu>
@@ -123,9 +130,9 @@ export function ProfileSwitcher({
               <MenuTrigger
                 render={
                   <Button
-                    size="icon-xs"
+                    size={machine ? "xs" : "icon-xs"}
                     variant="ghost"
-                    aria-label={gt`Profile: ${{ name: active.name }}`}
+                    aria-label={gt`Profile: ${{ name }}`}
                   />
                 }
               >
@@ -137,6 +144,7 @@ export function ProfileSwitcher({
                   id={active.id}
                   browser={active.record.source?.browser}
                 />
+                {machine ? <EnvironmentMachineIcon aria-hidden kind={machine} /> : null}
               </MenuTrigger>
             }
           />

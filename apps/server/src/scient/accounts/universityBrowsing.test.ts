@@ -1,17 +1,16 @@
 import {
   AccountId,
-  BrowserProfileId,
-  EnvironmentId,
-  PreviewAutomationNoAvailableHostError,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationNoAvailableHostError } from "@t3tools/contracts/previewAutomation";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import { publisherOf } from "@t3tools/shared/scientPaperLinks";

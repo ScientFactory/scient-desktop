@@ -9,24 +9,18 @@ import {
   ACCOUNT_SECRET_FIELDS,
   BACKUP_CODE_ID,
   SAVED_KEY_CODE_ID,
-  DEFAULT_BROWSER_PROFILE_ID,
   defaultBrowserProfileRecord,
   verificationCheckboxEnabled,
-  isBuiltInBrowserProfileId,
-  INCOGNITO_BROWSER_PROFILE_ID,
   SessionCookie,
   type ProfileOperation,
   type ProfileStoreOutcome,
-  type ProjectId,
   type ProfileOperateResult,
-  type ThreadId as ProfileThreadId,
   AccountId,
   acceptsCustomModelKey,
   accountName,
   acceptsTextGeneratorKey,
   sameAuthStyle,
   acceptsSpeechKey,
-  type CustomModelProtocol,
   AccountSaveInput,
   AccountMatchSignInInput,
   AccountsError,
@@ -53,32 +47,37 @@ import {
   isSpeechAccountOrigin,
   keyServesUse,
   type AccountTarget,
-  type BrowserProfileId,
   type BrowserProfileRecord,
   type BrowserProfileSource,
   type AccountValueSource,
   type AccountWriteStore,
   linksBrowserProfile,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import {
-  Cache,
-  Clock,
-  DateTime,
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  Layer,
-  Option,
-  PubSub,
-  Queue,
-  Redacted,
-  Schema,
-  Scope,
-  Semaphore,
-  Stream,
-} from "effect";
+  DEFAULT_BROWSER_PROFILE_ID,
+  isBuiltInBrowserProfileId,
+  INCOGNITO_BROWSER_PROFILE_ID,
+  type BrowserProfileId,
+} from "@t3tools/contracts/browserProfile";
+import type { ProjectId, ThreadId as ProfileThreadId } from "@t3tools/contracts/baseSchemas";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import { SourceControlProviderRegistry } from "../../sourceControl/SourceControlProviderRegistry.ts";
 import { GitHubSourceControlCredential } from "../extensions/connectors/GitHubSourceControlCredential.ts";
 import {

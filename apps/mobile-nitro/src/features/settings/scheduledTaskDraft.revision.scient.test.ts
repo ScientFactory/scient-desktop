@@ -1,12 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { scheduledTaskEditRevision } from "@t3tools/client-runtime/scient-scheduled-task-edits";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  type ScheduledTask,
-  ScheduledTaskId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
 import { editDraft, rebaseScheduledTaskEditorSession } from "./scheduledTaskDraft.ts";
 

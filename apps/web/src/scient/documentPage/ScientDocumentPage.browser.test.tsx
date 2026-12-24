@@ -5,7 +5,7 @@ import {
   act,
 } from "../../../test/render";
 
-import type { ScientDocumentPageInput } from "@t3tools/contracts";
+import type { ScientDocumentPageInput } from "@t3tools/contracts/scientDocumentExport";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 

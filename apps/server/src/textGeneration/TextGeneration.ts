@@ -5,11 +5,10 @@ import {
   OMP_DEFAULT_TEXT_GENERATION_MODEL,
   PI_DEFAULT_TEXT_GENERATION_MODEL,
   SCIENT_DEFAULT_TEXT_GENERATION_MODEL,
-  TextGenerationError,
-  isProviderAvailable,
-  isProviderTextGenerationCapable,
-  resolveProjectProviderInstanceEnabled,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/model";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { isProviderAvailable, isProviderTextGenerationCapable } from "@t3tools/contracts/server";
+import { resolveProjectProviderInstanceEnabled } from "@t3tools/contracts/settings";
 import { resolveAutomaticModel, resolveInstanceAutomaticModel } from "@t3tools/shared/model";
 import { publishProviderSnapshot } from "../provider/publishProviderSnapshot.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -20,12 +19,10 @@ import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 
-import type {
-  ModelSelection,
-  ProjectId,
-  ServerProvider,
-  ServerSettings as ServerSettingsData,
-} from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsData } from "@t3tools/contracts/settings";
 
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -39,6 +36,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as Deferred from "effect/Deferred";
 
 export type {
   BranchNameGenerationInput,
@@ -332,13 +330,26 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
       );
     }),
-    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function (input) {
-      return generate(
+    generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function* (input) {
+      // The provider starts its own limit only once the installation gate lets the call in, so the
+      // wait for a provider update needs one too.
+      const admitted = yield* Deferred.make<void>();
+      const admissionTimeout = Deferred.await(admitted).pipe(
+        TextGenerationOperations.timeoutResponse({
+          operation: "generateBranchName",
+          responseTimeout: input.responseTimeout,
+        }),
+        Effect.andThen(Effect.never),
+      );
+      return yield* generate(
         "generateBranchName",
         input.modelSelection,
         input.projectId,
-        (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
-      );
+        (service, modelSelection) =>
+          Deferred.succeed(admitted, undefined).pipe(
+            Effect.andThen(service.generateBranchName({ ...input, modelSelection })),
+          ),
+      ).pipe(Effect.raceFirst(admissionTimeout));
     }),
     generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
       return generate(

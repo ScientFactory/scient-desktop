@@ -1,4 +1,4 @@
-import { AccountId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 

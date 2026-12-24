@@ -1,7 +1,7 @@
 import { getMessages, msg } from "gt-react";
 
 import { randomUUID } from "~/lib/utils";
-import type { ScientPdfEditSaveResult } from "@t3tools/contracts";
+import type { ScientPdfEditSaveResult } from "@t3tools/contracts/scientPdfEdits";
 import {
   PDF_EDIT_MAX_BYTES,
   PDF_EDIT_TAGGED_MESSAGE,

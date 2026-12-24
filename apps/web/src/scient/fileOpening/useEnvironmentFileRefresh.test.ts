@@ -1,4 +1,7 @@
-import { EnvironmentFilePath, type EnvironmentFileChangeEvent } from "@t3tools/contracts";
+import {
+  EnvironmentFilePath,
+  type EnvironmentFileChangeEvent,
+} from "@t3tools/contracts/fileOpening";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

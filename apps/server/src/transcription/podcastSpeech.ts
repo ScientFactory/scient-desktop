@@ -6,7 +6,7 @@ type Section = {
   provider: "openai" | "xai" | "openrouter";
   text: string;
   speaker: "first" | "second";
-  language?: import("@t3tools/contracts").PodcastLanguage;
+  language?: import("@t3tools/contracts/scient/chatGptDictation").PodcastLanguage;
 };
 const MAX_SECTION_BYTES = 8 * 1024 * 1024;
 

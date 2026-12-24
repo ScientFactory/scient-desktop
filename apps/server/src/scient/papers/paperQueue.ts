@@ -4,20 +4,17 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   AccountsError,
-  EnvironmentId,
   PaperItem,
   PaperRoute,
   PaperVersion,
-  ProjectId,
-  RunId,
-  ThreadId,
   type AccountId,
   type PaperAsked,
   type PaperQueueSummary,
   type PaperQueueContinueInput,
-  type PreviewTabId,
   type PaperRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";

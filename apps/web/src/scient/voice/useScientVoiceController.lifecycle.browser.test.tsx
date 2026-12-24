@@ -1,6 +1,7 @@
 import type { VoiceSetupSnapshot } from "./voiceClient";
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, type VoiceDictationEngine, type VoiceTranscript } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VoiceDictationEngine, VoiceTranscript } from "@t3tools/contracts/voice";
 import { useLayoutEffect } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

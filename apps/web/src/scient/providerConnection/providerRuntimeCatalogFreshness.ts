@@ -1,4 +1,4 @@
-import type { ProviderRuntimeSummary } from "@t3tools/contracts";
+import type { ProviderRuntimeSummary } from "@t3tools/contracts/providerLifecycle";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

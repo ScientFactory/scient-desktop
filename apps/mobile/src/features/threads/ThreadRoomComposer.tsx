@@ -1,4 +1,5 @@
-import { RoomMessageId, type ScopedThreadRef } from "@t3tools/contracts";
+import { RoomMessageId } from "@t3tools/contracts/scient/threadRoom";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";

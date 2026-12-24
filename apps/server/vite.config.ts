@@ -169,12 +169,14 @@ export default mergeConfig(
         },
       ],
       // SEA embeds one entry; expose the workers as hidden subcommands.
+      // Desktop precompiles server.mjs. Shared chunks can also be named server-<hash>.mjs.
       entry: packBootstrap
         ? ["src/bin.ts"]
         : packExecutable
           ? ["src/binMain.ts"]
           : [
               "src/bin.ts",
+              "src/server.ts",
               // SCIENT-FORK:START — execute the real bundled engine from installed qualification.
               "src/overleaf-packaging-probe.ts",
               "src/speech-packaging-probe.ts",

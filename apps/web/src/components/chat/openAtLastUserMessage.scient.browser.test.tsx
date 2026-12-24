@@ -1,7 +1,8 @@
 // Opening a thread at its last user message (openThreadsAtLastUserMessage) composed into Scient's
 // reading restore, measured in the real browser. Upstream's own case stays in
 // MessagesTimeline.browser.test.tsx.
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { LegendListRef } from "@legendapp/list/react";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { createRef, type ComponentProps, type ReactElement } from "react";

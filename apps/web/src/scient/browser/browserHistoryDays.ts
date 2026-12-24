@@ -1,4 +1,4 @@
-import type { BrowserHistoryPage } from "@t3tools/contracts";
+import type { BrowserHistoryPage } from "@t3tools/contracts/scient/browserHistoryRpcs";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

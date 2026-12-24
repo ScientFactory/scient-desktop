@@ -1,9 +1,6 @@
-import {
-  isProviderTextGenerationCapable,
-  type ModelSelection,
-  type ProjectId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { isProviderTextGenerationCapable, type ServerProvider } from "@t3tools/contracts/server";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
   getTextGenerationModelOptionsByInstance,

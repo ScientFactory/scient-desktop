@@ -521,6 +521,20 @@ export default defineConfig(({ command, mode }) => {
           command: "effect-tsgo tsrs --noEmit",
           cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
         },
+        test: {
+          // SCIENT-FORK: Include the shared unit-pure project in the full test run.
+          command: "vp test run --passWithNoTests",
+          cache: {
+            // Vitest reads and rewrites these caches while running otherwise unchanged tests.
+            input: [
+              { auto: true },
+              "!**/node_modules/.vite/**",
+              "!**/node_modules/.vitest-cache/**",
+            ],
+            output: [],
+            untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+          },
+        },
       },
     },
     assetsInclude: ["**/*.wasm"],

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { NotebookCellView } from "@t3tools/contracts";
+import type { NotebookCellView } from "@t3tools/contracts/scientNotebook";
 
 import { definedNames, notebookCodeHash, staleNotebookCells } from "./notebookStaleness.ts";
 

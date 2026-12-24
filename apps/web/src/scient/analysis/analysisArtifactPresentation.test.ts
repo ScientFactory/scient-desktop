@@ -9,8 +9,8 @@ import {
   type AnalysisArtifactMediaType,
   type AnalysisArtifactPresentation,
   type AnalysisRunSummary,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

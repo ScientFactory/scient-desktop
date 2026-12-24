@@ -4,8 +4,9 @@ import {
   type WhatsAppChat,
   type WhatsAppMessage,
   type WhatsAppStatus,
-} from "@t3tools/contracts";
-import { DateTime, Effect } from "effect";
+} from "@t3tools/contracts/scient/whatsapp";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { whatsappCodeReader } from "./whatsappCodeSource.ts";
 
 const now = Date.UTC(2026, 11, 8, 10);

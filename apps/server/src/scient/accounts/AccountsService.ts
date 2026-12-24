@@ -147,7 +147,6 @@ import type {
   ProfileStoreDoneInput,
   SessionCookie,
   AccountKeyUse,
-  TextGeneratorConfig,
   AccountPrivateUse,
   ApiKeyAuth,
   AccountSignIn,
@@ -172,7 +171,6 @@ import type {
   AccountApprovalDecision,
   AccountFillValues,
   AccountFilledTab,
-  CustomModelProtocol,
   AccountSaveInput,
   AccountSaveResult,
   AccountPendingInput,
@@ -185,27 +183,26 @@ import type {
   AccountSummary,
   AccountTarget,
   BrowserProfileRecord,
-  EnvironmentId,
   ProfileReceived,
   ProfileSendLog,
   ProfileSharedWith,
   SentProfileControls,
   AccountUseAction,
-  BrowserProfileId,
   BrowserProfileRecordUpdateInput,
   KeychainCandidatesResult,
   OnePasswordConnectInput,
   PasswordImportInput,
   PasswordImportResult,
-  ProjectId,
-  RunId,
-  ThreadId,
-  VaultSecretRef,
-  ConnectorId,
   DesktopWriteCheckInput,
   DesktopWriteCheckResult,
-} from "@t3tools/contracts";
-import { AccountId, AccountsError } from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { TextGeneratorConfig } from "@t3tools/contracts/settings";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
+import type { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { AccountId, AccountsError } from "@t3tools/contracts/scient/accounts";
 // oxlint-disable effecttsgo/node-builtin-import -- Stable ids and digests for kept keys.
 import * as NodeCrypto from "node:crypto";
 import type { AccountAuthorization } from "@t3tools/shared/scientAccountAuthorization";

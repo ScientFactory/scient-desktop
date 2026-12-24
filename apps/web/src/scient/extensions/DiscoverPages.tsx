@@ -6,8 +6,8 @@ import {
   EXTENSION_CATEGORIES_BEFORE_KNOWN_CATEGORIES,
   type ExtensionCategory,
   type ProviderStoreEntry,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { AccountServiceItem, accountServicesFor } from "./AccountServicePages";
 import { isAccountServiceStoreEntry, storeEntryAudience } from "./accountServices";
 import { extensionCategoryDescription, extensionCategoryTitle } from "./extensionCategoryCopy";
@@ -27,7 +27,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "../../components/u
 import { useDebouncedValue } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { AddYourOwn } from "./AddYourOwn";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";

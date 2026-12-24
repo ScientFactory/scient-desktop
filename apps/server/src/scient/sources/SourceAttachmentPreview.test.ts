@@ -9,7 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
 import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
 import { attachScientSourcePdf, importScientSource } from "@scientfactory/scient-sources/store";
-import type { ScientAnnotationCommand } from "@t3tools/contracts";
+import type { ScientAnnotationCommand } from "@t3tools/contracts/scientAnnotations";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

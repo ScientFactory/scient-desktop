@@ -1,18 +1,14 @@
 // SCIENT-FORK:START — Scient Accounts: declare profile authorization dependencies and safe denials.
-import { AccountsError } from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
 import { PreviewAccountCheckTimeoutError } from "../../../scient/accounts/agent/previewProfileAccess.ts";
 import { ObservationFields } from "./observation.ts";
 // SCIENT-FORK:END
 import {
   BrowserNavigationTarget,
-  OrchestratorMcpFailure,
-  ToolActivityIcon,
   PreviewAutomationActInput,
-  // SCIENT-FORK:START
   PreviewAutomationCopyResult,
   PreviewAutomationPasteResult,
   PreviewAutomationScrollResult,
-  // SCIENT-FORK:END
   PreviewAutomationDialogInput,
   PreviewAutomationError,
   PreviewAutomationEvaluateInput,
@@ -32,13 +28,17 @@ import {
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
   PreviewAutomationWaitForInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 // SCIENT-FORK:START
 import * as Path from "effect/Path";
 // SCIENT-FORK:END
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";

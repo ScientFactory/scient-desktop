@@ -6,12 +6,14 @@ import type {
   ConnectorTestResult,
   DiscoverEntry,
   ScientPluginSummary,
+  ProviderStoreApp,
+} from "@t3tools/contracts/scient/extensions";
+import type {
   ServerProvider,
   ServerProviderMcpServer,
   ServerProviderPlugin,
-  ProviderStoreApp,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";

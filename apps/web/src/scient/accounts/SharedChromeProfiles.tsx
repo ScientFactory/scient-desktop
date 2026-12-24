@@ -1,9 +1,9 @@
 import {
   defaultBrowserProfileRecord,
   type BrowserProfileRecord,
-  type DesktopChromeProfile,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { DesktopChromeProfile } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T } from "gt-react";
 import { SettingsRow } from "~/components/settings/settingsLayout";
 import { AccessChip, ControlsMenu, ScopeSubmenu } from "./AccountControls";

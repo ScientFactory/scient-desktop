@@ -1,12 +1,9 @@
-import {
-  AuthOrchestrationOperateScope,
-  type ChatAttachment,
-  type EnvironmentId,
-  type OrchestrationV2TurnItem,
-  type RoomAuthor,
-  type RoomMessageAttribution,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { RoomAuthor, RoomMessageAttribution } from "@t3tools/contracts/scient/threadRoom";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, XIcon } from "lucide-react";
 import { type ComponentType, createContext, use, useState } from "react";

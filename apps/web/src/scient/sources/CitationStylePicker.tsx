@@ -1,5 +1,5 @@
 import { T, useGT, useMessages } from "gt-react";
-import type { ScientCitationStyleSummary } from "@t3tools/contracts";
+import type { ScientCitationStyleSummary } from "@t3tools/contracts/scientBibliography";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 

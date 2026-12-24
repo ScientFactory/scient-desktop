@@ -2,11 +2,11 @@ import {
   checkEnvironmentReferences,
   listEnvironmentReferenceDocuments,
 } from "@t3tools/client-runtime/state/scient-references";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientReferenceCheckRequest,
   ScientReferenceResolveRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientReferences";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";

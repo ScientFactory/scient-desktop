@@ -1,4 +1,7 @@
-import { isExtensionIconDataUri, type ExtensionIconDataUri } from "@t3tools/contracts";
+import {
+  isExtensionIconDataUri,
+  type ExtensionIconDataUri,
+} from "@t3tools/contracts/scient/extensions";
 import { normalizeBrandIconName } from "./BrandIconNames.ts";
 import aliases from "./brandIcons/aliases.json" with { type: "json" };
 import icons from "./brandIcons/brandIcons.json" with { type: "json" };

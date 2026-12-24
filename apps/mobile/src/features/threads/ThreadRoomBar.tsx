@@ -4,9 +4,9 @@ import {
   type RoomAccessDuration,
   type RoomParticipant,
   type RoomRole,
-  type ScopedThreadRef,
   type ThreadRoomOwnerAction,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Clipboard from "expo-clipboard";
 import { msg, useGT, useMessages, plural, part } from "gt-react-native";
 import { useRef, useState } from "react";

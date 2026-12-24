@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  EnvironmentId,
-  WS_METHODS,
   ProjectWriteFileError,
   type ProjectWriteFileInput,
   type ProjectWriteFileResult,
@@ -9,15 +9,15 @@ import {
   type ProjectDeleteFileResult,
   type ProjectFileWatchEvent,
   type PodcastJobEvent,
-  AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
-  ProjectId,
   ProjectReadFileError,
   ProjectReadFileResult,
-  ThreadId,
+} from "@t3tools/contracts/project";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   type AuthSessionState,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { vi } from "vite-plus/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
@@ -27,8 +27,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 import * as Queue from "effect/Queue";
 

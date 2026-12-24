@@ -16,8 +16,7 @@
     "./server/v2/textGeneration": "./src/server/v2/textGeneration.ts"
   },
   "scripts": {
-    "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
     "@opencode-ai/sdk": "^1.3.15",

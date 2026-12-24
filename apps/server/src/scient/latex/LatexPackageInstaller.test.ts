@@ -15,7 +15,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { processOutput, spawnFailure } from "./latexProcess.testkit.ts";
 import * as ProcessRunner from "../../processRunner.ts";

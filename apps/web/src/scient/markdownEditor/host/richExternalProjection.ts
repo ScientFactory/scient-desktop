@@ -86,15 +86,15 @@ function resumeLater(slot: EditorSlot, delay: number): void {
 /**
  * Outside changes wait while Rendered catches up, a worker parses the file, or the writer's undo
  * or redo waits for its parse (`historyHoldsChanges`, which asks the document again after). Read
- * the file again before applying the result. On refusal, paired views hand off to Source
- * through `onRefused`. An unpaired view returns `null` for ordinary conflict handling.
+ * the file again before applying the result. On refusal, Source takes the document through
+ * `onRefused`.
  */
 export function registerRichExternalProjection(
   controller: ScientMarkdownEditorView,
   persistence: MarkdownPersistenceLease,
   onShown: (editVersion: number) => void,
-  onRefused?: (error: MarkdownLedgerRefusedError) => void,
-  historyHoldsChanges?: () => boolean,
+  onRefused: (error: MarkdownLedgerRefusedError) => void,
+  historyHoldsChanges: () => boolean,
 ): () => void {
   let slot = slots.get(controller);
   if (slot === undefined) {
@@ -128,7 +128,6 @@ export function registerRichExternalProjection(
 
   let refused = false;
   const refuse = (reason: string) => {
-    if (onRefused === undefined) return null;
     if (!refused) {
       refused = true;
       // After this round: Source takes the document and asks again with its own projection.
@@ -143,7 +142,7 @@ export function registerRichExternalProjection(
   const unregister = persistence.registerExternalProjection((update) => {
     if (detached) return null;
     // The writer's step goes first: a parse for this change would cancel the step's.
-    if (historyHoldsChanges?.() === true) return "defer";
+    if (historyHoldsChanges()) return "defer";
     if (controller.isComposing()) {
       waitingForComposition = true;
       // Recheck even if the browser removes a composing field without a final event.

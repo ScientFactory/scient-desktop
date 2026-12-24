@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { WorkflowDefinitionFiles } from "@t3tools/contracts";
+import { WorkflowDefinitionFiles } from "@t3tools/contracts/workflow";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

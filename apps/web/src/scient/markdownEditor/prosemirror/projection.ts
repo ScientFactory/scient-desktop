@@ -421,11 +421,6 @@ export function projectScientMarkdownSource(
   return writebackOf(projection).project(document).projected;
 }
 
-/** Kept for callers; reference checks no longer hold state a refused edit must discard. */
-export function discardScientMarkdownReferenceRefresh(
-  _projection: ScientMarkdownProjection,
-): void {}
-
 export type ScientMarkdownWritebackResult =
   | { readonly status: "accepted"; readonly projected: ScientMarkdownProjectedSource }
   | { readonly status: "refused"; readonly reason: string; readonly proposedSource: string };

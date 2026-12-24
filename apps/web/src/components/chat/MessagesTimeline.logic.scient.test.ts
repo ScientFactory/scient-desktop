@@ -1,15 +1,12 @@
 // Scient timeline row derivation: fork markers, worktree setup, Scient tools, imported history,
 // reading direction and the minimap. Upstream's own cases stay in MessagesTimeline.logic.test.ts.
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
-  MessageId,
-  RunId,
-  ThreadId,
-  TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
-  type WorktreeSetupSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";

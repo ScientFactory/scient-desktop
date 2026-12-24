@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { Element as HastElement } from "hast";
 import { use, type Context, type JSX, type ReactNode } from "react";
 

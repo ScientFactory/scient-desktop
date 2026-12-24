@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { BrowserProfileId } from "@t3tools/contracts";
-import { Effect } from "effect";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import * as Effect from "effect/Effect";
 import { makeHarness, website } from "./Accounts.testkit.ts";
 import type { ProfileStore } from "./AccountsService.ts";
 

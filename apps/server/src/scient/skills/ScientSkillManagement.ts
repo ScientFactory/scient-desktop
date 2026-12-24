@@ -5,12 +5,12 @@ import {
   type SkillInvocationPolicy,
   type SkillRelease,
 } from "@scientfactory/scient-skills";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderDriverKind,
   ScientSkillManagementError,
   type ScientSkillDocument,
   type ScientSkillInventory,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSkills";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

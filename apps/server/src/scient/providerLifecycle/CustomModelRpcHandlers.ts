@@ -7,13 +7,12 @@
 import {
   CustomModelError,
   CustomModelTestInput,
-  PROVIDER_DISPLAY_NAMES,
-  type ProviderDriverKind,
   supportsModelConnections,
-  TextGenerationError,
-  WS_METHODS,
-  WsServerManagementRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import { WS_METHODS, WsServerManagementRpcGroup } from "@t3tools/contracts/rpc";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as EffectAcpErrors from "effect-acp/errors";
 import * as Duration from "effect/Duration";

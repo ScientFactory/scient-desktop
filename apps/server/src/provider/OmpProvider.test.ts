@@ -9,9 +9,9 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { OmpSettings } from "@t3tools/contracts";
+import { OmpSettings } from "@t3tools/contracts/settings";
 
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
 import { OmpRpcProcessExitedError } from "effect-omp-rpc/errors";

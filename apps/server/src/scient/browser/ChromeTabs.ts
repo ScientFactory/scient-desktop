@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Local Playwright tab and WebSocket lifetimes.
-import type * as Preview from "@t3tools/contracts";
-import { PreviewAutomationActInputs } from "@t3tools/contracts";
+import type * as Preview from "@t3tools/contracts/previewAutomation";
+import { PreviewAutomationActInputs } from "@t3tools/contracts/previewAutomation";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";

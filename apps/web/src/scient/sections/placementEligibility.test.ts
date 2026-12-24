@@ -1,4 +1,5 @@
-import { MessageId, ProviderInstanceId, RunId, TurnId } from "@t3tools/contracts";
+import { MessageId, RunId, TurnId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/models";
 import { expect, it } from "vitest";
 import { placementEligible } from "./placementEligibility";

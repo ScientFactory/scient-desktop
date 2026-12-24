@@ -1,12 +1,12 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   RecordingSessionCommand,
   RecordingSessionResult,
   RecordingSessionType,
-  ProviderInstanceId,
-  ThreadId,
-  TranscriptionWord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/recordingSession";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { TranscriptionWord } from "@t3tools/contracts/transcriptionWords";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 

@@ -1,4 +1,4 @@
-import type { AccountDetails, AccountSummary } from "@t3tools/contracts";
+import type { AccountDetails, AccountSummary } from "@t3tools/contracts/scient/accounts";
 
 /**
  * One saved login, however many rows hold it: rows are grouped for display and for updates, never

@@ -1,6 +1,5 @@
 import type {
   AgentMessage,
-  AgentOptions,
   InteractionUpdate,
   McpServerConfig,
   RunResult,
@@ -15,9 +14,6 @@ import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/tool
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   isOrchestrationV2WorkActive,
-  defaultInstanceIdForDriver,
-  type ChatAttachment,
-  type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
@@ -28,13 +24,16 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderThreadId,
-  mcpServerVariableRecord,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  defaultInstanceIdForDriver,
   type ProviderInstanceId,
-  type RunId,
-  type ServerProviderModel,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -133,15 +132,6 @@ const cursorNeedsMissingSandbox = (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   platform: NodeJS.Platform,
 ) => platform === "win32" && cursorRuntimeAgentPolicy(runtimePolicy, platform).sandboxEnabled;
-
-class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnavailableError>()(
-  "CursorSandboxUnavailableError",
-  {},
-) {
-  override get message(): string {
-    return "Grok Build can't restrict file access on Windows, so it can't start with these permissions. Choose other permissions or another provider.";
-  }
-}
 // SCIENT-FORK:END
 
 const T3_MCP_SERVER = "scient";
@@ -291,7 +281,7 @@ export function makeCursorAgentOptions(input: {
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly threadId: ThreadId;
   readonly platform: NodeJS.Platform;
-}): AgentOptions {
+}): CursorAgentSdk.CursorAgentSdkOpenInput["options"] {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
     model: cursorSdkModelSelection(input.modelSelection, input.models, input.sdkModels),
@@ -343,13 +333,33 @@ function cursorBlockedMcpServersNotice(servers: ReadonlyArray<string>): string {
   ].join("\n\n");
 }
 
-// Uncoded SDK model rejections are identifiable only by message prefix.
-const classifyCursorModelRejection =
-  (modelSelection: ModelSelection) => (error: CursorAgentSdk.CursorAgentSdkRunnerError) =>
-    isCursorSdkError(error.cause, "ConfigurationError") &&
-    error.cause.message.startsWith("Cannot use this model:")
+class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnavailableError>()(
+  "CursorSandboxUnavailableError",
+  {
+    platform: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    // SCIENT-FORK: an explicit sandbox policy can apply even in Full access.
+    return this.platform === "win32"
+      ? "Grok Build can't restrict file access on Windows, so it can't start with these permissions. Choose other permissions or another provider."
+      : 'Grok Build could not start its command sandbox on this host. On Ubuntu 23.10 and later, AppArmor blocks it until you add a profile: follow "Sandbox blocked on Ubuntu" in https://github.com/pingdotgg/t3code/blob/main/docs/user/providers-grok.md, then restart Scient. Full access runs without the sandbox.';
+  }
+}
+
+// Uncoded SDK rejections are identifiable only by message text.
+const classifyCursorRejection =
+  (modelSelection: ModelSelection, platform: NodeJS.Platform) =>
+  (error: CursorAgentSdk.CursorAgentSdkRunnerError) => {
+    if (CursorAgentSdk.cursorSandboxUnsupported(error.cause)) {
+      return new CursorSandboxUnavailableError({ platform, cause: error.cause });
+    }
+    return isCursorSdkError(error.cause, "ConfigurationError") &&
+      error.cause.message.startsWith("Cannot use this model:")
       ? new CursorModelUnavailableError({ model: modelSelection.model, cause: error.cause })
       : error;
+  };
 
 function stableJson(value: unknown): string {
   try {
@@ -438,10 +448,13 @@ function cursorToolFileName(toolCall: ToolCall): string {
     case "delete":
     case "read":
     case "edit":
-    case "ls":
-      return toolCall.args.path;
+    case "ls": {
+      // Models sometimes emit these without a path; the wire schema needs a non-blank name.
+      const filePath: unknown = toolCall.args.path;
+      return typeof filePath === "string" && filePath.trim().length > 0 ? filePath : toolCall.type;
+    }
     case "generateImage":
-      return toolCall.args.filePath ?? "generated-image";
+      return toolCall.args.filePath?.trim() || "generated-image";
     default:
       return cursorToolName(toolCall);
   }
@@ -1834,7 +1847,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             case "read":
               turnItem = {
                 ...base,
-                title: formatReadToolLabel(toolCall.args.path),
+                title: formatReadToolLabel(toolCall.args.path ?? ""),
                 type: "dynamic_tool",
                 toolName: "Read",
                 input: toolCall.args,
@@ -3006,7 +3019,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         }) {
           // SCIENT-FORK:START — refuse before any agent is reused, closed or opened.
           if (cursorNeedsMissingSandbox(openInput.runtimePolicy, platform)) {
-            return yield* new CursorSandboxUnavailableError();
+            return yield* new CursorSandboxUnavailableError({ platform, cause: undefined });
           }
           // SCIENT-FORK:END
           const existing = yield* Ref.get(liveAgent);
@@ -3066,7 +3079,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             .pipe(
               // The SDK session lives until this session closes it, not until the caller's scope ends.
               Scope.provide(sessionScope),
-              Effect.mapError(classifyCursorModelRejection(openInput.modelSelection)),
+              Effect.mapError(classifyCursorRejection(openInput.modelSelection, platform)),
               Effect.onError(() => emitStartupPhase(undefined)),
             );
           const next = {
@@ -3262,12 +3275,18 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               runtimePolicy: turnInput.runtimePolicy,
               reportLaunch: true,
             });
-            // SCIENT-FORK:START — disabled MCP stays disabled for the turn.
-            const mcpSession =
+            const mcpSession = yield* McpProviderSession.withCommandsOnFirstUse(
               input.configureMcp === false
                 ? undefined
-                : yield* mcpSessions.read(turnInput.threadId);
-            // SCIENT-FORK:END
+                : yield* mcpSessions.read(turnInput.threadId), // SCIENT-FORK
+              {
+                agent: "cursor",
+                cwd: turnInput.runtimePolicy.cwd ?? process.cwd(),
+                environment: {
+                  ...adapterOptions.environment,
+                },
+              },
+            );
             const known = yield* Ref.get(told);
             // SCIENT-FORK:START — host copy depends on the session's grants, so they are delivered state.
             // Only host copy reads the grants; upstream's default composer does not.
@@ -3411,6 +3430,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   },
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
+                  ...(turnInput.onPromptOffer === undefined
+                    ? {}
+                    : { onPromptReady: turnInput.onPromptOffer }),
                 })
                 .pipe(
                   // SCIENT-FORK:START — a failed send keeps its offered turn as its receipt.
@@ -3422,7 +3444,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                         providerThreadId: turnInput.providerThread.id,
                         runId: turnInput.runId,
                         providerTurn: offered,
-                        cause: classifyCursorModelRejection(turnInput.modelSelection)(cause),
+                        cause: classifyCursorRejection(turnInput.modelSelection, platform)(cause),
                       }),
                   ),
                   // SCIENT-FORK:END

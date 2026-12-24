@@ -1,4 +1,5 @@
-import type { EnvironmentId, GuestSignInResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { GuestSignInResult } from "@t3tools/contracts/scient/accounts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { T } from "gt-react";
 import { LockKeyholeIcon } from "lucide-react";

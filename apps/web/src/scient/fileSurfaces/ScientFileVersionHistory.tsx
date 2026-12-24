@@ -1,10 +1,10 @@
 import {
   ProjectWriteFileInput,
-  type EnvironmentId,
   type ProjectFilePublicationAttention,
   type ProjectListFileVersionsResult,
   type ProjectReadFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import type { DocumentPersistenceCurrentReview } from "@scientfactory/scient-document";
 import { History } from "lucide-react";

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { parseGoalCommand } from "@t3tools/contracts";
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 

@@ -1,7 +1,7 @@
 import type {
   ScientLatexManagedInstallState,
   ScientLatexToolchainReport,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 

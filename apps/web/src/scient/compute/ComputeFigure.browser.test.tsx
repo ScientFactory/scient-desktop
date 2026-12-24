@@ -5,10 +5,10 @@ import {
   ComputeProjectId,
   ComputeSessionId,
   ComputeExecutionId,
-  EnvironmentId,
-  type AssetResource,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { AssetUrlState } from "~/assets/assetUrls";
 import type { ComputeFigurePresentation } from "./computeFigurePresentation";
 

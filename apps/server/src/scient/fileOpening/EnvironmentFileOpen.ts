@@ -9,7 +9,7 @@ import {
   type EnvironmentFilePrepareResult,
   type EnvironmentFilePresentation,
   type EnvironmentFileTextEncoding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileOpening";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

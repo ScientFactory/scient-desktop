@@ -1,5 +1,5 @@
 import type { ScientSourceStudyDesign, ScientSourceType } from "@scientfactory/scient-sources";
-import type { ScientSourceZoteroRefreshField } from "@t3tools/contracts";
+import type { ScientSourceZoteroRefreshField } from "@t3tools/contracts/scientSources";
 import { msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

@@ -1,4 +1,4 @@
-import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts";
+import type { AccountsSnapshot, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { universityGroups } from "@t3tools/shared/scientUniversityGroups";
 import { describe, expect, it } from "vite-plus/test";
 import {

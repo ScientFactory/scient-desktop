@@ -1,4 +1,7 @@
-import type { AccountHandoffAccess, AccountHandoffAccessInput } from "@t3tools/contracts";
+import type {
+  AccountHandoffAccess,
+  AccountHandoffAccessInput,
+} from "@t3tools/contracts/scient/accounts";
 
 type Details = Exclude<AccountHandoffAccess, { state: "unavailable" }>;
 type Claim = Extract<Details, { state: "claimed" }>;

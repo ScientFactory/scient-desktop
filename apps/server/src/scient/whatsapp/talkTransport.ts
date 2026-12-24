@@ -4,11 +4,8 @@
  * `--read-only` wacli commands, sends go through the running sync's delegate, and a download never
  * logs in: nothing opens a second WhatsApp session. See docs/internals/scient-whatsapp.md.
  */
-import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  WhatsAppToolError,
-  type WhatsAppMessage,
-} from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
+import { WhatsAppToolError, type WhatsAppMessage } from "@t3tools/contracts/scient/whatsapp";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

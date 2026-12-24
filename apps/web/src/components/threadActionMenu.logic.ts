@@ -1,4 +1,6 @@
-import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 // SCIENT-FORK:START — keep the computer awake until a thread is done.
 import { keepAwakeMenu, type KeepAwakeMenuId } from "../scient/keepAwake/menu";
 // SCIENT-FORK:END

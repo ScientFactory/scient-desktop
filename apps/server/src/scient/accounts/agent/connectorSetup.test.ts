@@ -2,12 +2,10 @@ import {
   type ConnectorAuthSummary,
   ConnectorId,
   type ConnectorSummary,
-  type OrchestratorMcpRequestSecretInput,
-  ProjectId,
-  ProviderInstanceId,
-  SecretRef,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { OrchestratorMcpRequestSecretInput } from "@t3tools/contracts/orchestratorMcp";
+import { ProjectId, SecretRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

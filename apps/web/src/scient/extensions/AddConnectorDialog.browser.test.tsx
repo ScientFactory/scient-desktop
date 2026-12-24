@@ -1,17 +1,18 @@
 import {
   ConnectorId,
+  type ConnectorSummary,
+  type DiscoverEntry,
+  ExtensionsError,
+} from "@t3tools/contracts/scient/extensions";
+import {
   AccountId,
   type AccountsSnapshot,
   type AccountSummary,
   defaultAccountControls,
-  type ConnectorSummary,
-  type DiscoverEntry,
-  EnvironmentId,
-  ExtensionsError,
-  ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { act, render as renderScreen, type Screen } from "../../../test/render";

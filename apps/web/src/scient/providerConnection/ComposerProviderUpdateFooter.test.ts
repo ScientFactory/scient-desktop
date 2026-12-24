@@ -1,10 +1,9 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderRuntimeOperation,
-  type ProviderRuntimeSource,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderRuntimeOperation,
+  ProviderRuntimeSource,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";

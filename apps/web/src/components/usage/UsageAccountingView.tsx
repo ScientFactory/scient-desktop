@@ -4,7 +4,7 @@ import type {
   UsageAccountingMetrics,
   UsageAccountingSourceSummary,
   UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { ChartNoAxesCombinedIcon, ChevronDownIcon, CircleAlertIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";

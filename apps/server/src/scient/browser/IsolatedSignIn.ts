@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date -- browser cookies use wall time.
-import type { ThreadId } from "@t3tools/contracts";
-import type { Effect } from "effect";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type * as Effect from "effect/Effect";
 import type { BrowserContext, Page } from "playwright-core";
 import { getDomain } from "tldts";
 import { keptCookies } from "../accounts/keepServerSessionCookies.ts";

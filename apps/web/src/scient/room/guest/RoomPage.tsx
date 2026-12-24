@@ -1,4 +1,5 @@
-import { GUEST_NAME_MAX_LENGTH, ROOM_PAGE_PARAM, ROOM_PAGE_PATH } from "@t3tools/contracts";
+import { GUEST_NAME_MAX_LENGTH } from "@t3tools/contracts/guestShare";
+import { ROOM_PAGE_PARAM, ROOM_PAGE_PATH } from "@t3tools/contracts/scient/threadRoom";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useReducer, useState, type FormEvent } from "react";
 

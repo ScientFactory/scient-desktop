@@ -2,11 +2,10 @@ import "~/index.css";
 import {
   ACCOUNT_CONNECTION_THREAD,
   AccountId,
-  EnvironmentId,
   SAVED_KEY_CODE_ID,
-  ThreadId,
   defaultAccountControls,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useSyncExternalStore } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";

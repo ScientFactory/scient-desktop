@@ -1,18 +1,17 @@
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
-import { Deferred, Effect, Fiber } from "effect";
-import { TestClock } from "effect/testing";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { AccountId, type GuestSignInInput } from "@t3tools/contracts/scient/accounts";
+import { AuthSessionId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AccountId,
-  type GuestSignInInput,
-  AuthSessionId,
   AuthStandardClientScopes,
   AuthPreviewOperateScope,
   AuthSettingsWriteScope,
-  PreviewTabId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { PreviewTabId } from "@t3tools/contracts/preview";
 import { PrivateSignIns } from "./PrivateSignIns.ts";
 import { trustedSignInDevice } from "./signInDevice.ts";
 

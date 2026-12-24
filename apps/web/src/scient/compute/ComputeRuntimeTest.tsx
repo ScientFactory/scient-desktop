@@ -1,7 +1,8 @@
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { CheckIcon, LoaderCircleIcon } from "lucide-react";
-import type { ComputeLanguageId, EnvironmentId } from "@t3tools/contracts";
+import type { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { computeEnvironment } from "~/state/compute";

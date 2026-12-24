@@ -1,5 +1,6 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import { EnvironmentId, type ScientPandocToolStatus } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientPandocToolStatus } from "@t3tools/contracts/scientPandoc";
 import { useLayoutEffect, type ReactNode } from "react";
 
 import { mSource } from "gt-react";

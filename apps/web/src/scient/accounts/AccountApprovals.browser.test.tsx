@@ -1,7 +1,8 @@
 import "../../index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { AccountId, EnvironmentId, ThreadId, type AccountHandoff } from "@t3tools/contracts";
+import { AccountId, type AccountHandoff } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { render } from "../../../test/render";
 import { AccountHandoffs } from "./AccountApprovals";
 import { accountsState } from "./accountsState";

@@ -1,4 +1,4 @@
-import type { ScientLatexBuildFailureClass } from "@t3tools/contracts";
+import type { ScientLatexBuildFailureClass } from "@t3tools/contracts/scientLatex";
 import type { FailureCategory, FailureOwner } from "@scientfactory/analytics";
 import type { ComputeCaptureReason } from "../scient/compute/ComputeCaptureStatus.ts";
 

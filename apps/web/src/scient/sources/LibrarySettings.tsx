@@ -2,7 +2,8 @@
  * Library (Sources) preferences. SCIENT-OWNED; the contact email reaches only Crossref, OpenAlex
  * and Unpaywall, and only when set.
  */
-import { type EnvironmentId, usableRegistryContactEmail } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { usableRegistryContactEmail } from "@t3tools/contracts/scient/sourcesSettings";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react";
 import { useState } from "react";

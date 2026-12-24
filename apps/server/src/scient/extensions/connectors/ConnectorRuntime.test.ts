@@ -10,18 +10,14 @@ import * as NodeStreamPromises from "node:stream/promises";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "@effect/vitest";
+import { type AccountSummary, AccountsError, AccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  type AccountSummary,
-  AccountsError,
-  AccountId,
   type ConnectorId,
-  EnvironmentId,
   ExtensionsError,
-  ProjectId,
-  ProviderInstanceId,
   resolveConnectorReference,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,7 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as yazl from "yazl";
 
 import * as ServerSecretStore from "../../../auth/ServerSecretStore.ts";

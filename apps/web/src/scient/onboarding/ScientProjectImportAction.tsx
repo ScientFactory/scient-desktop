@@ -1,9 +1,6 @@
-import {
-  AuthOrchestrationOperateScope,
-  sessionGrantsScope,
-  type ScopedProjectRef,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, plural, part } from "gt-react";
 import { ArrowRightIcon, ImportIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";

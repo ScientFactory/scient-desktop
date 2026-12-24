@@ -1,4 +1,4 @@
-import type { AccountSetupPage } from "@t3tools/contracts";
+import type { AccountSetupPage } from "@t3tools/contracts/scient/accounts";
 import jsQR from "jsqr";
 
 /** Reads a QR from the page's dark-or-light pixels, one bit each, as the setup script sends them. */

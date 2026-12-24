@@ -6,7 +6,7 @@
 import type {
   ScientLatexManagedInstallState,
   ScientLatexUnusableToolchain,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import { Download, LoaderCircle, RotateCw, TriangleAlert } from "lucide-react";
 import { useGT, useMessages } from "gt-react";
 

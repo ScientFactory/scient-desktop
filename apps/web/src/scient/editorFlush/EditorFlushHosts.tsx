@@ -5,12 +5,12 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  type EditorFlushRequest,
-  type EditorFlushResponse,
-  type EnvironmentId,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import type {
+  EditorFlushRequest,
+  EditorFlushResponse,
+} from "@t3tools/contracts/scient/editorFlush";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Stream from "effect/Stream";
 import { useState } from "react";
 

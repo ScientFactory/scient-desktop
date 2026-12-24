@@ -4,9 +4,9 @@ import {
   isDroidSteerDeferred,
   isDroidSteerUncertain,
 } from "./Adapters/DroidSteerSafety.ts";
-import { CommandId, type RunAttemptId, type RunId } from "@t3tools/contracts";
+import { CommandId, type RunAttemptId, type RunId } from "@t3tools/contracts/baseSchemas";
 // SCIENT-FORK: a replacement start names the refused owner it supersedes.
-import type { ProviderSessionId } from "@t3tools/contracts";
+import type { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -460,6 +460,12 @@ export const layerExecutor: Layer.Layer<
                       threadId: effect.threadId,
                       providerThreadId: request.providerThreadId,
                       providerTurnId: request.providerTurnId,
+                      // SCIENT-FORK:START — only a confirmed interruption can settle ahead of a receipt.
+                      ...(request.subagent === undefined &&
+                      (outcome === "adapter-stopped" || outcome === "session-absent")
+                        ? { interruptedBy: effect.commandId }
+                        : {}),
+                      // SCIENT-FORK:END
                       ...(request.subagent === undefined
                         ? {}
                         : {
@@ -554,6 +560,8 @@ export const layerExecutor: Layer.Layer<
                     const message = projection.messages.find((item) => item.id === messageId);
                     const run = projection.runs.find((item) => item.id === message?.runId);
                     if (message === undefined || run === undefined) return yield* error;
+                    // The end of the turn already requeued this steer as its own run.
+                    if (run.userMessageId === message.id) return;
                     // A turn can complete while Stop is in flight. Keep the source run so the
                     // orchestrator checks its Stop marker instead of treating this as a new send.
                     yield* threads
@@ -1375,7 +1383,10 @@ export const layerWithOptions = (
                   .retry({
                     effectId: effect.id,
                     workerId,
-                    error,
+                    // SCIENT-FORK: only a receipt wait lets the same Stop reach delegated tasks.
+                    error: awaitingNativeReceipt
+                      ? EffectOutbox.WAITING_FOR_PROVIDER_RECEIPT
+                      : error,
                     // SCIENT-FORK:START rollback-prune-backoff — a rollback prune can wait
                     // indefinitely for a native reader to release its files; it only frees disk,
                     // so retry it rarely.

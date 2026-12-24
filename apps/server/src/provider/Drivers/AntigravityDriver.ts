@@ -1,13 +1,11 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  AntigravitySettings,
-  ProviderDriverKind,
-  ProviderSetupError,
-  RuntimeMode,
-  settingsSecretLiteral,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   createProviderVersionAdvisory,
   homebrewOwnershipFromCommandPath,
@@ -44,7 +42,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // SCIENT-FORK: Marketplace plugin actions and the usage-limit probe read over HTTP.
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import * as AcpErrors from "effect-acp/errors";
 
 import {
@@ -1265,6 +1263,7 @@ export const AntigravityDriver: ScientProviderDriver<
         return yield* makeAntigravityAdapter({
           instanceId,
           selfInvocation,
+          environment: processEnvironment,
           makeRuntime,
           withProcess: authFlow.withProcess,
           defaultModel,

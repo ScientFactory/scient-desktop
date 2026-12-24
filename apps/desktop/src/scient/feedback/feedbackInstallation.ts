@@ -1,8 +1,8 @@
 import {
   DESKTOP_UPDATE_FACTS_HTTP_PATH,
   DesktopUpdateFactsHttpResponse,
-  FeedbackInstallationId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/resourceTelemetry";
+import { FeedbackInstallationId } from "@t3tools/contracts/scient/feedback";
 import { feedbackInstallationId } from "@t3tools/shared/scientFeedbackInstallation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

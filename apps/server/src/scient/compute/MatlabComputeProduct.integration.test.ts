@@ -12,11 +12,11 @@ import {
   type ComputeOperationError,
   type ComputeSessionGeneration,
   ComputeSessionId,
-  DEFAULT_SERVER_SETTINGS,
   INITIAL_COMPUTE_SESSION_GENERATION,
   projectComputeOutputs,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

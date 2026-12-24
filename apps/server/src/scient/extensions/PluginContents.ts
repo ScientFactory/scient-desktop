@@ -2,7 +2,7 @@ import {
   ExtensionsError,
   type ExtensionPluginContentsInput,
   type ExtensionSkillDocumentInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ProviderRegistryShape } from "../../provider/ProviderRegistry.ts";

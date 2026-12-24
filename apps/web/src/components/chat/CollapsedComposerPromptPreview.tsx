@@ -1,6 +1,6 @@
 import "../../composer-markdown-math";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 // SCIENT-FORK: Scient quotes also name files, PDFs, Compute outputs and Office documents.
 import { composerCitationLabel } from "@t3tools/shared/composerCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";

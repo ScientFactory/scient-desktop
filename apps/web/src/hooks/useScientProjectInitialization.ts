@@ -1,5 +1,6 @@
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId, ScientProjectInspection } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientProjectInspection } from "@t3tools/contracts/scientProject";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 

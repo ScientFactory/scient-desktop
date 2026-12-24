@@ -1,14 +1,12 @@
 import { PdfTarget } from "@scientfactory/document-artifacts";
 import type { CitationItem } from "@scientfactory/scient-sources";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthFilesystemReadScope,
-  isScientRegionAnchor,
-  type ContextMenuItem,
-  type EnvironmentId,
-  type ScientSourceDetailResult,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { isScientRegionAnchor } from "@t3tools/contracts/scientAnnotations";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { getMessages, msg } from "gt-react";

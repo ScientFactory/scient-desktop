@@ -7,22 +7,23 @@ import {
   ACCOUNTS_PROTOCOL_10,
   ACCOUNTS_PROTOCOL_1,
   ACCOUNTS_PROTOCOL_2,
-  AuthOrchestrationReadScope,
-  DEFAULT_BROWSER_PROFILE_ID,
   GOOGLE_SITE,
   AccountId,
-  PROVIDER_DISPLAY_NAMES,
-  resolveBrowserProfiles,
   type AccountCodeSources,
   type AccountConnectedCodeSource,
   type AccountPlainKey,
   type AccountSummary,
   type AccountsSnapshot,
-  type ConnectorId,
-  type ConnectorSummary,
-  type EnvironmentId,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import type { ConnectorId, ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   CheckIcon,

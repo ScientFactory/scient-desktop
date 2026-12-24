@@ -1,10 +1,10 @@
-import {
-  type EnvironmentId,
-  type ProviderConnectionMethod,
-  type ProviderManagedRuntimeAction,
-  type ProviderRuntimePlan,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderConnectionMethod,
+  ProviderManagedRuntimeAction,
+  ProviderRuntimePlan,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,

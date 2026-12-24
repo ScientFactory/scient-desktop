@@ -19,7 +19,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 
 import {
@@ -791,6 +792,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
       for (const archive of ["app.asar", "server.asar"]) {
         const asarPath = path.join(root, archive);
         if (archive === "server.asar") {
+          // The server sidecar must also unpack a native binary. A bridge alone cannot satisfy that check.
+          const native = path.join(source, "node_modules", "native");
+          yield* fs.makeDirectory(native, { recursive: true });
+          yield* fs.writeFileString(path.join(native, "addon.node"), "MZ native-binary");
           yield* packWindowsServerAsar({ sourceDir: source, asarPath, arch: "x64" });
         } else {
           yield* Effect.promise(() =>
@@ -1162,35 +1167,37 @@ it.layer(NodeServices.layer)("build-desktop-artifact (Scient packaging)", (it) =
     ),
   );
 
-  it.effect("enforces the original core budget after validating component inventories", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
-        // Fixture has ten core files, plus the 35 approved component files.
-        for (let index = 0; index < 70; index += 1) {
-          yield* fs.writeFileString(
-            path.join(fixture.packagedAppDir, `padding-${index}.txt`),
-            "core",
-          );
-        }
-        const options = {
-          stageDistDir: fixture.stageDistDir,
-          appExecutableName: fixture.appExecutableName,
-          targetArch: "x64" as const,
-        };
-        const valid = yield* validateWindowsPackagedPayload(options);
-        assert.equal(valid.fileCount, 115);
-        yield* fs.writeFileString(path.join(fixture.packagedAppDir, "spill.txt"), "core");
-        const error = yield* validateWindowsPackagedPayload(options).pipe(Effect.flip);
-        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
-        assert.equal(error.reason, "file-limit-exceeded");
-        assert.equal(error.fileCount, 116);
-        assert.equal(error.fileLimit, 115);
-        assert.include(error.message, "core=81");
-      }),
-    ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
+  it.effect(
+    "enforces the core budget including large web assets after validating component inventories",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+          // Ten core files plus 80 reach T3's new 90-file limit. Components have a separate allowance of 35.
+          for (let index = 0; index < 80; index += 1) {
+            yield* fs.writeFileString(
+              path.join(fixture.packagedAppDir, `padding-${index}.txt`),
+              "core",
+            );
+          }
+          const options = {
+            stageDistDir: fixture.stageDistDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64" as const,
+          };
+          const valid = yield* validateWindowsPackagedPayload(options);
+          assert.equal(valid.fileCount, 125);
+          yield* fs.writeFileString(path.join(fixture.packagedAppDir, "spill.txt"), "core");
+          const error = yield* validateWindowsPackagedPayload(options).pipe(Effect.flip);
+          assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+          assert.equal(error.reason, "file-limit-exceeded");
+          assert.equal(error.fileCount, 126);
+          assert.equal(error.fileLimit, 125);
+          assert.include(error.message, "core=91");
+        }),
+      ).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   it.effect.each([

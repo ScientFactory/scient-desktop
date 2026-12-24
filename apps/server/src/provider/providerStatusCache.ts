@@ -1,10 +1,12 @@
+import { compareProviderDriverKinds } from "@t3tools/contracts/model";
 import {
-  compareProviderDriverKinds,
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

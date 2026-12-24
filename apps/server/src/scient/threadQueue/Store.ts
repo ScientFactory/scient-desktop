@@ -6,9 +6,9 @@ import {
   SCIENT_THREAD_QUEUE_MAX_BYTES_PER_THREAD,
   SCIENT_THREAD_QUEUE_MAX_ITEMS_PER_THREAD,
   ScientThreadQueueItem,
-  ThreadId,
   type ScientThreadQueueSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientThreadQueue";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 const LegacyQueue = Schema.Struct({

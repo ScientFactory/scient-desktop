@@ -1,6 +1,7 @@
 import { render } from "../../test/render";
-import { EnvironmentId, ThreadId, type AssetResource } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({ mint: vi.fn() }));

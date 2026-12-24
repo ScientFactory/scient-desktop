@@ -1,17 +1,17 @@
-import { pipe } from "effect/Function";
+import { compareProviderDriverKinds } from "@t3tools/contracts/model";
 import {
-  compareProviderDriverKinds,
   defaultInstanceIdForDriver,
-  resolveReportedProviderEnabled,
-  type ModelSelection,
-  type ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderModel,
-  type ServerSettings,
-  type ServerProviderState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled, type ServerSettings } from "@t3tools/contracts/settings";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderState,
+} from "@t3tools/contracts/server";
 import {
   readCustomModelEntries, // SCIENT-FORK
   resolveAutomaticModel,
@@ -26,6 +26,7 @@ import {
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import * as Function from "effect/Function";
 
 export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 
@@ -189,7 +190,7 @@ export function providerInstanceEntriesFor(
     Partial<Pick<ServerSettings, "providerModelPreferences" | "favorites">>,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
-  return pipe(
+  return Function.pipe(
     deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     (entries) => withPickerModels(entries, settings), // SCIENT-FORK

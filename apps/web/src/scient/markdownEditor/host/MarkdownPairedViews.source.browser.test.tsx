@@ -2,7 +2,7 @@ import { render } from "../../../../test/render";
 import "../../../index.css";
 
 import { VirtualizedFile } from "@pierre/diffs";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
@@ -15,7 +15,6 @@ import {
 } from "../persistence/markdownPersistenceRegistry";
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { MarkdownPairedViews, type MarkdownViewBinding } from "./MarkdownPairedViews";
-import { leaseSharesHistory } from "./sharedHistoryLease";
 import type {
   MarkdownViewAnchor,
   MarkdownViewParticipant,
@@ -86,21 +85,6 @@ function acquire(name: string, source: string) {
   return { target, lease };
 }
 
-/** The same lease as older code built it, before the document's shared history existed. */
-function olderLease(lease: MarkdownPersistenceLease): MarkdownPersistenceLease {
-  const {
-    applyEdit: _applyEdit,
-    undo: _undo,
-    redo: _redo,
-    closeHistoryGroup: _closeHistoryGroup,
-    getChangesSince: _getChangesSince,
-    subscribeChanges: _subscribeChanges,
-    getDraftText: _getDraftText,
-    ...older
-  } = lease;
-  return older as MarkdownPersistenceLease;
-}
-
 type StandInBehaviour = Partial<
   Pick<
     MarkdownViewParticipant,
@@ -137,7 +121,6 @@ async function renderPaired(
   name: string,
   source: string,
   options: {
-    readonly older?: boolean;
     readonly rendered?: StandInBehaviour;
     readonly wordWrap?: boolean;
   } = {},
@@ -146,9 +129,7 @@ async function renderPaired(
   viewSwitch: () => MarkdownViewSwitch;
   [Symbol.asyncDispose]: () => PromiseLike<void>;
 }> {
-  const acquired = acquire(name, source);
-  const { target } = acquired;
-  const lease = options.older ? olderLease(acquired.lease) : acquired.lease;
+  const { target, lease } = acquire(name, source);
   const behaviour = options.rendered ?? {};
   let handle: MarkdownViewSwitch | null = null;
   const host = document.createElement("div");
@@ -193,7 +174,7 @@ async function renderPaired(
     viewSwitch,
     [Symbol.asyncDispose]: async () => {
       await screen[Symbol.asyncDispose]();
-      acquired.lease.release();
+      lease.release();
     },
   };
 }
@@ -791,35 +772,6 @@ describe("a line reveal Rendered holds back", () => {
   );
 });
 
-describe("a lease from older code (kept across a hot reload)", () => {
-  it("edits, switches and takes undo keys without the shared history", async () => {
-    const errors: unknown[] = [];
-    const onError = (event: ErrorEvent) => errors.push(event.error);
-    window.addEventListener("error", onError);
-    try {
-      await using screen = await renderPaired("older", "plain\n", { older: true });
-      const { lease } = screen;
-      expect(leaseSharesHistory(lease)).toBe(false);
-      await show(screen.viewSwitch(), "source");
-      const editor = sourceEditor();
-      await userEvent.click(editor);
-      // Edits go through `change`, the path older leases have.
-      await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}more");
-      await expect.poll(() => lease.getSnapshot().draftSource).toBe("plain\nmore");
-      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
-      historyInput("historyUndo");
-      await show(screen.viewSwitch(), "rendered");
-      await show(screen.viewSwitch(), "source");
-      await userEvent.click(editor);
-      await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}!");
-      await expect.poll(() => lease.getSnapshot().draftSource).toMatch(/!$/);
-      expect(errors).toEqual([]);
-    } finally {
-      window.removeEventListener("error", onError);
-    }
-  });
-});
-
 describe("unpaired Markdown Source", () => {
   it("keeps the editor's own undo", async () => {
     const { target, lease } = acquire("unpaired", "plain\n");
@@ -892,7 +844,8 @@ describe("unpaired Markdown Source", () => {
     expect(signal!.aborted).toBe(true);
     expect(document.querySelector("[data-markdown-switch-status]")).toBeNull();
     expect(document.querySelector("[data-markdown-switch-announcement]")?.textContent).toBe("");
-    // The writer is back where they were typing.
+    // Pierre can focus the textbox in its shadow root after Stop has disappeared.
+    await vi.waitFor(() => expect(editor.element().matches(":focus")).toBe(true));
     await userEvent.keyboard("y");
     await expect.poll(() => lease.getSnapshot().draftSource).toBe("alpha\nxy");
   });

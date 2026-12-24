@@ -3,8 +3,8 @@ import {
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeSessionRecord,
   type ComputeVariableSnapshot,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

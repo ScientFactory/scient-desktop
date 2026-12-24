@@ -1,4 +1,5 @@
-import { ComputeCitation, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ComputeCitation } from "@t3tools/contracts/fileCitations";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

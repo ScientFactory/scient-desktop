@@ -1,4 +1,4 @@
-import type { DesktopProfileSignedInSite } from "@t3tools/contracts";
+import type { DesktopProfileSignedInSite } from "@t3tools/contracts/scient/desktopAccountsBridge";
 import { inSignOutTarget, siteOf } from "@t3tools/shared/scientSiteMatch";
 
 /** A cookie domain's registrable site, or undefined for a domain no site could have. */

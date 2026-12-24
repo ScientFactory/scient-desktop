@@ -1,6 +1,6 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { msg, type Msg } from "gt-react";
-import type { ProjectFilePublicationAttention } from "@t3tools/contracts";
+import type { ProjectFilePublicationAttention } from "@t3tools/contracts/project";
 import type {
   DocumentRenameIntent,
   MarkdownDraftCheckpointStore,

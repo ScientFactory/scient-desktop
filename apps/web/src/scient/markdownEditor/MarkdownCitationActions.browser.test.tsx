@@ -4,7 +4,7 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { createRef, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EditorView as CodeMirrorView } from "@codemirror/view";
 import {
   collectComposerCitations,
@@ -169,7 +169,8 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
     ).not.toBeNull();
     expect(_fixture.host.querySelectorAll("[data-file-citation-chip]")).toHaveLength(1);
     expect(expandComposerCitationsForProvider(value)).toContain('"text": "selected"');
-    expect(_fixture.controller.createSaveIntent()).toBeNull();
+    const { draftSource, baselineSource } = _fixture.controller.session.session;
+    expect(draftSource).toBe(baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
     const addToChat = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.firstChild?.textContent?.trim() === "Add to chat",
@@ -298,7 +299,8 @@ describe("select Markdown -> Ask in chat -> real composer", () => {
       path: "notes.md",
       text: "one",
     });
-    expect(_fixture.controller.createSaveIntent()).toBeNull();
+    const { draftSource, baselineSource } = _fixture.controller.session.session;
+    expect(draftSource).toBe(baselineSource);
     expect(onUserSourceChange).not.toHaveBeenCalled();
   });
 });
