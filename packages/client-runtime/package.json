@@ -92,6 +92,7 @@
     "./scheduled-task-time-zone": "./src/scheduledTaskTimeZone.ts",
     "./scheduled-task-model": "./src/scheduledTaskModel.ts",
     "./scheduled-task-worktree": "./src/scheduledTaskWorktree.ts",
+    "./scient-extensions": "./src/scientExtensions.ts",
     "./scient-scheduled-task-edits": "./src/scientScheduledTaskEdits.ts",
     "./connection": "./src/connection/index.ts",
     "./authorization": "./src/authorization/index.ts",

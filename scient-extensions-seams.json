@@ -1,8 +1,13 @@
 {
   "schemaVersion": 2,
   "owner": "ScientFactory",
-  "ownedRoots": ["apps/server/src/scient/extensions", "apps/web/src/scient/extensions"],
+  "ownedRoots": [
+    "apps/mobile/src/features/settings/extensions",
+    "apps/server/src/scient/extensions",
+    "apps/web/src/scient/extensions"
+  ],
   "ownedFiles": [
+    "packages/client-runtime/src/scientExtensions.ts",
     "apps/server/scripts/connector-skills-pilot.ts",
     "apps/server/src/scient/skills/BuiltInDocumentLabSkillSources.ts",
     "apps/web/src/scient/skills/skillCategoryCopy.ts",
@@ -85,6 +90,21 @@
     }
   ],
   "upstreamMounts": [
+    {
+      "path": "apps/mobile/src/Stack.tsx",
+      "anchor": "screen: SettingsExtensionsRouteScreen,",
+      "purpose": "Register connector list and detail pages for a saved environment."
+    },
+    {
+      "path": "apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx",
+      "anchor": "navigation.navigate(\"SettingsExtensions\"",
+      "purpose": "Open Extensions for this environment."
+    },
+    {
+      "path": "packages/client-runtime/package.json",
+      "anchor": "./scient-extensions",
+      "purpose": "Share connector status and agent eligibility with mobile."
+    },
     {
       "path": "apps/web/src/components/chat/TimelineWorkEntryRow.tsx",
       "anchor": "connectorRecoveryTarget",
