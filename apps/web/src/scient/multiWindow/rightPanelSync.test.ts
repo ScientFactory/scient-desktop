@@ -9,11 +9,12 @@ import {
 } from "../../../test/scientAppWindows";
 import type { ThreadRightPanelState } from "../../rightPanelStore";
 
-// Each window reloads the panel store, but the preview schema is immutable.
-const shared = vi.hoisted(() => ({
+// Rebuilding the immutable preview schema for every window slows these tests.
+// Keep the mock local. Chromium users of the shared helper already loaded the module.
+const schemas = vi.hoisted(() => ({
   preview: undefined as Promise<typeof import("@t3tools/contracts/preview")> | undefined,
 }));
-vi.mock(import("@t3tools/contracts/preview"), (load) => (shared.preview ??= load()));
+vi.mock(import("@t3tools/contracts/preview"), (load) => (schemas.preview ??= load()));
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const threadA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));

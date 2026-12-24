@@ -20,8 +20,8 @@ import {
 } from "../../composerDraftStore";
 import { parseStoredState } from "./crossWindowMerge";
 
-// Windows reload their stores independently. Reuse the real, immutable contract
-// schemas across module resets, loading each only when a store needs it.
+// Reuse immutable schemas to keep store reloads fast. The shared window helper
+// also runs in Chromium, where mocking an already loaded module fails.
 const schemas = vi.hoisted(() => ({
   orchestration: undefined as
     | Promise<typeof import("@t3tools/contracts/orchestrationV2")>
