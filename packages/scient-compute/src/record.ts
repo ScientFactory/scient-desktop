@@ -142,6 +142,8 @@ export const ComputeSessionRecord = Schema.Struct({
   owner: Schema.optional(ComputeSessionOwner),
   /** Absent on historical and persistent sessions. Fresh is a lifetime, not a sandbox. */
   lifetime: Schema.optional(Schema.Literal("fresh")),
+  /** The run a one-run session exists for, known before its runtime starts. Absent on older records. */
+  runOnceExecutionId: Schema.optional(ComputeExecutionId),
   languageId: ComputeLanguageId,
   transportKind: ComputeTransportKind,
   workingDirectory: ShortText,

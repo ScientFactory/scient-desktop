@@ -2,10 +2,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { isNetworkPath } from "@t3tools/shared/path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { fromGitBashDrive } from "../../../workspace/hostDrivePath.ts";
 import { toolError, type AgentScope } from "./agentComputeScope.ts";
 
 /**
@@ -17,9 +19,18 @@ export type AgentProjectPath =
   | { readonly _tag: "inside"; readonly relativePath: string }
   | { readonly _tag: "outside"; readonly absolutePath: string };
 
-const realpathOrNull = (path: string) => NodeFSP.realpath(path).catch(() => null);
+/** The host's path rules and link resolution; tests pass Windows rules on any host. */
+interface PathHost {
+  readonly path: NodePath.PlatformPath;
+  readonly realpath: (path: string) => Promise<string>;
+}
+const thisHost: PathHost = { path: NodePath, realpath: (path) => NodeFSP.realpath(path) };
 
 const hasParentSegment = (path: string) => path.split(/[\\/]/u).includes("..");
+
+/** `\\server\share` of a network path, in one spelling. */
+const networkShare = (path: string) =>
+  NodePath.win32.parse(NodePath.win32.normalize(path)).root.toLowerCase();
 
 /**
  * A plain path under the root is shortened as written. Folding a `..` lexically could pass
@@ -34,31 +45,39 @@ export function projectRelativePath(root: string, path: string, separator = Node
 
 export async function resolveAgentProjectPath(
   root: string,
-  requested: string,
+  requestedPath: string,
+  { path, realpath }: PathHost = thisHost,
 ): Promise<AgentProjectPath> {
-  if (!NodePath.isAbsolute(requested)) return { _tag: "inside", relativePath: requested };
-  const plain = projectRelativePath(root, requested);
-  if (!NodePath.isAbsolute(plain)) return { _tag: "inside", relativePath: plain };
+  const windows = path.sep === "\\";
+  // Git Bash, where many agents run commands on Windows, names C:\x as /c/x.
+  const requested = windows ? fromGitBashDrive(requestedPath) : requestedPath;
+  if (!path.isAbsolute(requested)) return { _tag: "inside", relativePath: requested };
+  const plain = projectRelativePath(root, requested, path.sep);
+  if (!path.isAbsolute(plain)) return { _tag: "inside", relativePath: plain };
+  const outside = { _tag: "outside", absolutePath: requestedPath } as const;
+  // Resolving a network path signs Windows in to its host, so only the workspace's own share may.
+  if (windows && isNetworkPath(requested) && networkShare(requested) !== networkShare(root)) {
+    return outside;
+  }
+  const realpathOrNull = (target: string) => realpath(target).catch(() => null);
   const realRoot = (await realpathOrNull(root)) ?? root;
   // A file not written yet still has a folder the host can resolve.
-  const realParent = await realpathOrNull(NodePath.dirname(requested));
+  const realParent = await realpathOrNull(path.dirname(requested));
   const target =
     (await realpathOrNull(requested)) ??
     (realParent !== null
-      ? NodePath.join(realParent, NodePath.basename(requested))
+      ? path.join(realParent, path.basename(requested))
       : hasParentSegment(requested)
         ? null
-        : NodePath.resolve(requested));
-  if (target === null) return { _tag: "outside", absolutePath: requested };
-  const relative = NodePath.relative(realRoot, target);
+        : path.resolve(requested));
+  if (target === null) return outside;
+  const relative = path.relative(realRoot, target);
   const inside =
     relative !== "" &&
-    !NodePath.isAbsolute(relative) &&
+    !path.isAbsolute(relative) &&
     relative !== ".." &&
-    !relative.startsWith(`..${NodePath.sep}`);
-  return inside
-    ? { _tag: "inside", relativePath: relative.split(NodePath.sep).join("/") }
-    : { _tag: "outside", absolutePath: requested };
+    !relative.startsWith(`..${path.sep}`);
+  return inside ? { _tag: "inside", relativePath: relative.split(path.sep).join("/") } : outside;
 }
 
 export const outsideWorkspaceMessage = (scope: AgentScope, path: string, what = "") =>
