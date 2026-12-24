@@ -275,7 +275,7 @@ const closedOld = session("agent-old", {
   status: "stopped",
   identity: {},
   closedAt: "2026-12-18T10:00:00.000Z",
-  lostReason: "Closed after 60 minutes idle to free memory.",
+  lostReason: "Closed to make room for another session.",
 });
 
 /** A gateway whose idle session closes as soon as code is submitted to it. */
@@ -334,7 +334,7 @@ it.effect("runs in a new session when the idle one closes as the code arrives, a
     expect(started[0]).toMatchObject({ requester: "agent" });
     expect(result.session).toMatchObject({
       session: submitted[1]?.sessionId,
-      notice: expect.stringContaining("Closed after 60 minutes idle"),
+      notice: expect.stringContaining("Closed to make room"),
     });
   }),
 );

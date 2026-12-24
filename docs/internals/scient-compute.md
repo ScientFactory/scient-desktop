@@ -17,16 +17,21 @@ project files: scripts with `%%` cells (`.py`, `.m`) and Jupyter notebooks (`.ip
   per-execution request/result/output, content-addressed resources). Reopening history never starts
   a kernel.
 - **Room on the host.** `ComputeHostCapacity` admits `floor(total memory / 4 GiB)` live sessions,
-  fresh runs and batch runs (1–16, or `SCIENT_COMPUTE_MAX_LIVE_SESSIONS`). When it is full, the
-  idle session used longest ago gives way: a script tab, or an agent's session. A Console or a
-  notebook never does, because it holds work built by hand. A person's request may close any idle
-  agent session; an agent's request leaves alone an agent session used in the last 10 minutes, or
-  two chats on a small machine take turns closing each other's work.
-- **Idle agent sessions close after 60 minutes** (`agentIdleTimeoutMs`); people's sessions never
-  close for being idle. A closed or lost session keeps its `lostReason`. The next agent call that
-  starts a replacement says so in `session.notice`: variables are gone, files are unchanged. The
-  first call after a restart says the same. A session named by ID that has ended is refused with its
-  reason.
+  fresh runs and batch runs (1–16, or `SCIENT_COMPUTE_MAX_LIVE_SESSIONS`). Only when it is full
+  and something needs a slot does an idle session give way: the agent session idle longest, or else
+  the script tab idle longest. A Console or a notebook never does, because it holds work built by
+  hand, nor does a session that is running, starting, stopping or getting a package. A person's
+  request may take any idle agent session. An agent's request takes only one unused for 10 minutes
+  (`AGENT_SESSION_IN_USE_MS`), a safety minimum so two chats don't keep closing each other's
+  session; until then it is refused with how long to wait.
+- **No idle timer.** The owner decided on 2026-12-24 that Scient may close an idle agent session only
+  when another session needs the slot, and that saving and restoring session variables will not be
+  built for now. So idle agent sessions hold their memory until a slot is needed, and an agent whose
+  session was closed must rerun its code. Do not add a timer without a new decision.
+- **Ended sessions explain themselves.** A closed or lost session keeps its `lostReason`. The next
+  agent call that starts a replacement says so in `session.notice`: variables are gone, files are
+  unchanged. The first call after a restart says the same. A session named by ID that has ended is
+  refused with its reason.
 - **Recovery** settles sessions an earlier server left open, first when a project is used and for
   every project a few seconds after startup, so no record claims `ready` without a process.
 
