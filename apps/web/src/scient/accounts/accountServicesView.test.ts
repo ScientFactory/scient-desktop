@@ -157,6 +157,15 @@ describe("sorting", () => {
     expect(second.undo.sets).toEqual(sets);
     expect([second.change.was, second.undo.was]).toEqual([sets, second.change.sets]);
     expect(second.undo.ways).toContainEqual(refOf(main));
+
+    // Someone else's by now, the sign-in named takes none of the ways it was the same as before.
+    const noa = { ...main, details: { ...main.details, username: "noa" } } as AccountSummary;
+    const later = { ...input, accounts: [noa, mail], sets: second.change.sets };
+    const third = sameAccount(later, wayOfDrive, refOf(noa))!;
+    expect(confirmedWays({ ...later, sets: third.change.sets })(refOf(noa))).toEqual([
+      refOf(noa),
+      wayOfDrive,
+    ]);
   });
 
   it("sets one apart, and says nothing for a way that is gone", () => {

@@ -59,6 +59,7 @@ function sorting(
 /**
  * "Same account as…": `way` joins the account `target` is a way into. Only the two the person
  * named are said to be one, with what they had said of `target` before; a guess stays a guess.
+ * What they said when `target` was someone else goes: it was never said of who it is now.
  */
 export function sameAccount(
   input: Sortable,
@@ -69,7 +70,9 @@ export function sameAccount(
   if (!one || !other) return undefined;
   const pair = [wayKey(way), wayKey(target)];
   const said =
-    input.sets.find((set) => set.ways.some((each) => wayKey(each.way) === pair[1]))?.ways ?? [];
+    input.sets.find(({ ways }) =>
+      ways.some((each) => wayKey(each.way) === pair[1] && each.as === other.as),
+    )?.ways ?? [];
   return sorting(input.sets, [way, target], {
     ways: [...said.filter((each) => !pair.includes(wayKey(each.way))), other, one],
   });

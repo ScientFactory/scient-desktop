@@ -2049,7 +2049,8 @@ task live in two stores, so while both are written the pin is `held`: an entry t
 which reads as one that can't be read and blocks the task. A refused save puts the old pin back; a stop
 half way, or a pin that can't be written, leaves the task waiting to be pinned, never running as the
 wrong account. A save that lets go of the account writes the task first (`LettingGo` lets it become
-webhook-run) and drops the pin after.
+webhook-run) and drops the pin after. It takes the settings permission and the one an ordinary task
+save takes.
 
 Changing only how a task runs as its sign-in ("Only with…") edits its pin, so a run still waiting for
 that sign-in goes on waiting. Every pin write waits for a save going on (`updateTaskPin` runs in the
@@ -2107,7 +2108,8 @@ run's tabs, existing ones included, are in it. Papers the run asks for carry the
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
 signs in. A connector the person put with another account at the pin's service is refused
-(`connectorIsSomeoneElse`; the same username at another tenant is another account); one nobody sorted
+(`connectorIsSomeoneElse`; the same username at another tenant is another account, and the pin says who, so its row being removed
+or someone else's by now changes nothing); one nobody sorted
 may be anyone's and stays usable. With a pin or a run that can't be read, every sorted one is refused. A run whose records
 the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 

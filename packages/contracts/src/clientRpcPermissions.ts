@@ -298,6 +298,9 @@ export function clientRpcRequiredScopes(
   // SCIENT-FORK: remote chat both changes settings and operates conversations.
   if (method === WS_METHODS.whatsappTalk)
     return [AuthSettingsWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+  // SCIENT-FORK: it saves a scheduled task too, which `scheduledTasksUpsert` needs this for.
+  if (method === WS_METHODS.accountsSaveTask)
+    return [AuthSettingsWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.projectsFolderCopyWrite)
     return [AuthFilesystemWriteScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.voiceSavedKeys)

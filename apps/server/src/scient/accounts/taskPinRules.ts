@@ -9,7 +9,6 @@ import {
 } from "@t3tools/contracts";
 import {
   confirmedWays,
-  rowMark,
   serviceOf,
   signInAddress,
   type IdentityConnector,
@@ -144,13 +143,16 @@ export function connectorIsSomeoneElse(
   { accounts, accountSets }: PinnedAmong,
   connector: IdentityConnector,
 ): boolean {
-  if (pin === "unreadable")
-    return !!accountSets?.some(({ ways }) =>
-      ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
-    );
-  const chosen = accounts.find((row) => row.accountId === pin.accountId);
-  if (chosen?.details.kind !== "website" || !chosen.details.sites[0]) return false;
-  const service = serviceOf(chosen.details.sites[0]);
+  const sorted = !!accountSets?.some(({ ways }) =>
+    ways.some(({ way }) => way.type === "connector" && way.connectorId === connector.connectorId),
+  );
+  if (pin === "unreadable") return sorted;
+  // Who the task is, not who its row is by now: that one may be gone, or someone else.
+  const row = accounts.find((each) => each.accountId === pin.accountId);
+  const who = pin.address === undefined && stillPinned(pin, row) ? pinnedAs(row) : pin;
+  const site = who.sites?.[0];
+  if (who.address === undefined || site === undefined) return sorted;
+  const service = serviceOf(site);
   const theirs = confirmedWays({ accounts, connectors: [connector], sets: accountSets })({
     type: "connector",
     connectorId: connector.connectorId,
@@ -166,7 +168,11 @@ export function connectorIsSomeoneElse(
       : [];
   });
   // One username can be another person at another address of the service.
-  return theirs.length > 0 && !theirs.some((row) => rowMark(row) === rowMark(chosen));
+  const isWho = (each: AccountSummary) =>
+    each.details.kind === "website" &&
+    loginUserKey(each.details.username) === loginUserKey(who.username) &&
+    signInAddress(each.details) === who.address;
+  return theirs.length > 0 && !theirs.some(isWho);
 }
 
 /**

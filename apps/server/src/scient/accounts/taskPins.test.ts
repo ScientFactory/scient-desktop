@@ -141,11 +141,12 @@ describe("connectorIsSomeoneElse", () => {
     account: AccountSummary | undefined,
     authRevision = 3,
     of: TaskPin | "unreadable" = pin,
+    chosen: ReadonlyArray<AccountSummary> = [row()],
   ) =>
     connectorIsSomeoneElse(
       of,
       {
-        accounts: [row(), noa, elsewhere, tenant],
+        accounts: [...chosen, noa, elsewhere, tenant],
         accountSets: account && [
           {
             ways: [
@@ -166,6 +167,9 @@ describe("connectorIsSomeoneElse", () => {
     // Another service's account says nothing of this one; signed in again, it may be anyone's.
     expect(refused(elsewhere)).toBe(false);
     expect(refused(noa, 4)).toBe(false);
+    // Its own sign-in gone, or someone else's by now, a run going on still is who it was.
+    expect(refused(noa, 3, pin, [])).toBe(true);
+    expect(refused(noa, 3, pin, [row({}, { username: "noa@example.test" })])).toBe(true);
     // Whose the task is can't be read: only one nobody said anything of is let through.
     expect(refused(row(), 3, "unreadable")).toBe(true);
     expect(refused(undefined, 3, "unreadable")).toBe(false);

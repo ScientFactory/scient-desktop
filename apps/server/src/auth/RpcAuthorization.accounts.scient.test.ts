@@ -2,6 +2,8 @@ import { expect, it } from "@effect/vitest";
 import {
   AccountId,
   PreviewTabId,
+  ProjectId,
+  ProviderInstanceId,
   ThreadId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -122,6 +124,25 @@ it.effect(
       expect(yield* writer[WS_METHODS.accountsSnapshot]({}).pipe(Effect.flip)).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
         requiredPermission: AuthOrchestrationReadScope,
+      });
+      // Saving a task with its account is saving a task, so it takes what that takes too.
+      const task = {
+        title: "Hours",
+        prompt: "Read the hours",
+        enabled: true,
+        schedule: { type: "interval" as const, everyMs: 3_600_000 },
+        projectId: ProjectId.make("project"),
+        threadId: null,
+        workspaceStrategy: { type: "root" as const },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "synthetic" },
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        creationSource: "web" as const,
+      };
+      const saveTask = writer[WS_METHODS.accountsSaveTask]({ task, accountId, was: null });
+      expect(yield* saveTask.pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
       });
     }).pipe(Effect.scoped),
 );
