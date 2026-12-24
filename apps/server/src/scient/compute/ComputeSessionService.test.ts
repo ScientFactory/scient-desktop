@@ -1256,7 +1256,8 @@ describe("compute session analytics", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect(
+  // The real store may wait before retrying a locked file on Windows.
+  it.live(
     "reports an agent's notebook session as the agent's, and a finished run as completed",
     () =>
       Effect.gen(function* () {

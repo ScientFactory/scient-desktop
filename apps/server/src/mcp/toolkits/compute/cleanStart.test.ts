@@ -371,13 +371,21 @@ it.live("keeps why a full host refused, through the real handlers", () =>
 it.live("names the chat's own session when a clean run cannot get room", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();
-    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), {
+    const full = {
       ...gateway,
       startSession: () => Effect.fail(noRoom),
-    });
+    };
+    const options = { path: "analysis.py", waitSeconds: 0 };
+    const result = yield* inProject(runScientComputeFile(options), full);
     const message = result._tag === "Failure" ? result.failure.message : "";
     expect(message).toContain("It is full.");
     expect(message).toContain("pass session 'mine-new'");
+    for (const extra of [{ publish: true }, { inputs: ["data.csv"] }, { parameters: { x: 1 } }]) {
+      const refused = yield* inProject(runScientComputeFile({ ...options, ...extra }), full);
+      const advice = refused._tag === "Failure" ? refused.failure.message : "";
+      expect(advice).not.toContain("pass session");
+      expect(advice).toContain("try again");
+    }
   }),
 );
 

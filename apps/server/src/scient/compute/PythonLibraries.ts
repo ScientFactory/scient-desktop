@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
+import * as NodeUtil from "node:util";
 
 import { ComputeRuntimeError } from "@scientfactory/compute";
 import * as Clock from "effect/Clock";
@@ -22,7 +23,6 @@ import {
   runOwnedProcess,
 } from "./ManagedPythonProvisioner.ts";
 import {
-  decodeRequirements,
   normalizedName,
   parseRequirements,
   readProjectRequirements,
@@ -518,8 +518,12 @@ export function makePythonLibraries(input: {
                   "validate",
                 ),
             })
-          : { texts: [], keep: null };
-        const { listed, constraints, options } = parseRequirements(project.texts, distribution);
+          : { texts: [], constraintTexts: [], keep: null };
+        const { listed, constraints, options } = parseRequirements(
+          project.texts,
+          distribution,
+          project.constraintTexts,
+        );
         const files = {
           request: NodePath.join(work, "request.in"),
           pins: NodePath.join(work, "pins.txt"),
@@ -571,6 +575,17 @@ export function makePythonLibraries(input: {
             "package-conflict",
             "resolve",
           );
+        const wanted = normalizedName(distribution);
+        const pin = missing.find((line) => normalizedName(line.split(/==| @ /u)[0]!) === wanted);
+        const present = presentVersions(installed.present).get(wanted);
+        if (pin === undefined && present === undefined)
+          return yield* marked(
+            librariesError(
+              `The resolver did not select ${distribution} for this Python. Check the environment markers in the project requirements.`,
+            ),
+            "package-conflict",
+            "resolve",
+          );
         if (missing.length > 0) {
           yield* write(files.install, [...options, ...missing]);
           yield* run(
@@ -581,17 +596,15 @@ export function makePythonLibraries(input: {
             projectEnvironment(),
           ).pipe(Effect.mapError(failed("download")));
         }
-        const version =
-          missing
-            .find((pin) => normalizedName(pin.split("==")[0]!) === normalizedName(distribution))
-            ?.split("==")[1] ??
-          presentVersions(installed.present).get(normalizedName(distribution)) ??
-          null;
+        const version = pin?.split("==")[1] ?? present ?? null;
         const record = Effect.tryPromise({
           try: async () => {
-            const bytes = await NodeFSP.readFile(file);
-            const { text, keep } = decodeRequirements(bytes);
-            if (keep !== null) return keep;
+            if (project.keep !== null) return project.keep;
+            const current = await readProjectRequirements(root, file);
+            if (current.keep !== null) return current.keep;
+            if (!NodeUtil.isDeepStrictEqual(current, project))
+              return "the project requirements changed during installation";
+            const text = current.texts[0]!;
             // Appends, so every byte the person wrote stays.
             await NodeFSP.appendFile(file, requirementAddition(text, distribution, version));
             return null;
@@ -616,13 +629,7 @@ export function makePythonLibraries(input: {
     );
   });
 
-  const readOrNull = (path: string) => NodeFSP.readFile(path).catch(() => null);
-
-  /**
-   * Adds the package to a uv project. uv syncs `.venv` to the lock, which can replace packages the
-   * researcher installed another way, so each step is dry-run first: a lock that already differs is
-   * refused before any file changes, and one the new package would change is put back.
-   */
+  /** Resolve against a copy before publishing either project file. */
   const addToUvProject = Effect.fn("PythonLibraries.addToUvProject")(function* (
     target: EnvironmentTarget,
   ) {
@@ -630,38 +637,39 @@ export function makePythonLibraries(input: {
     const failed = environmentFailure(target);
     const uv = yield* ensureUv;
     const options = projectOptions(executable);
-    const wouldChange = run(
-      "project-check",
-      uv,
-      [
-        "sync",
-        "--inexact",
-        "--frozen",
-        "--dry-run",
-        "--quiet",
-        "--output-format",
-        "json",
-        ...options,
-      ],
-      root,
-      projectEnvironment(),
-      true,
-    ).pipe(
-      Effect.mapError(failed("resolve")),
-      Effect.flatMap((json) =>
-        decodeUvSyncPlan(json).pipe(
-          Effect.mapError((cause) =>
-            marked(
-              librariesError("uv gave an unexpected answer, so nothing was changed.", cause),
-              undefined,
-              "resolve",
+    const wouldChange = (cwd: string) =>
+      run(
+        "project-check",
+        uv,
+        [
+          "sync",
+          "--inexact",
+          "--frozen",
+          "--dry-run",
+          "--quiet",
+          "--output-format",
+          "json",
+          ...options,
+        ],
+        cwd,
+        { ...projectEnvironment(), UV_PROJECT_ENVIRONMENT: target.prefix },
+        true,
+      ).pipe(
+        Effect.mapError(failed("resolve")),
+        Effect.flatMap((json) =>
+          decodeUvSyncPlan(json).pipe(
+            Effect.mapError((cause) =>
+              marked(
+                librariesError("uv gave an unexpected answer, so nothing was changed.", cause),
+                undefined,
+                "resolve",
+              ),
             ),
           ),
         ),
-      ),
-      Effect.map((plan) => planSync(plan.sync.changes)),
-    );
-    const before = yield* wouldChange;
+        Effect.map((plan) => planSync(plan.sync.changes)),
+      );
+    const before = yield* wouldChange(root);
     if (before.replaced.length > 0)
       return yield* marked(
         librariesError(
@@ -670,66 +678,150 @@ export function makePythonLibraries(input: {
         "package-conflict",
         "resolve",
       );
-    const manifests = [NodePath.join(root, "pyproject.toml"), NodePath.join(root, "uv.lock")];
-    const readManifests = Effect.forEach(manifests, (path) =>
-      Effect.promise(() => readOrNull(path)),
-    );
-    const original = yield* readManifests;
-    let written = original;
-    // Only what uv wrote is put back, never an edit the person made meanwhile.
-    const restore = Effect.gen(function* () {
-      const current = yield* readManifests;
-      yield* Effect.forEach(manifests, (path, index) => {
-        const bytes = original[index];
-        const ours = written[index];
-        return bytes && ours && current[index]?.equals(ours) && !bytes.equals(ours)
-          ? Effect.promise(() => NodeFSP.writeFile(path, bytes).catch(() => undefined))
-          : Effect.void;
-      });
-    });
-    return yield* Effect.gen(function* () {
-      yield* run(
-        "project-add",
-        uv,
-        ["add", "--no-sync", ...options, distribution],
-        root,
-        projectEnvironment(),
-      ).pipe(
-        Effect.mapError(failed("resolve")),
-        Effect.ensuring(
-          readManifests.pipe(
-            Effect.map((now) => {
-              written = now;
-            }),
-          ),
-        ),
-      );
-      const plan = yield* wouldChange;
-      if (plan.replaced.length > 0)
-        return yield* marked(
-          librariesError(
-            `${distribution} was not added, and nothing was changed: ${plan.replaced.join("; ")}. ${conflictHint(distribution, "environment")}`,
-          ),
-          "package-conflict",
-          "resolve",
+    return yield* scratch((work) =>
+      Effect.gen(function* () {
+        const manifests = yield* Effect.tryPromise({
+          try: async () => {
+            const config = NodePath.join(root, "uv.toml");
+            if (await exists(config))
+              await NodeFSP.copyFile(config, NodePath.join(work, "uv.toml"));
+            const snapshots = [];
+            for (const name of ["pyproject.toml", "uv.lock"]) {
+              const path = NodePath.join(root, name);
+              const staged = NodePath.join(work, name);
+              const stat = await NodeFSP.lstat(path);
+              if (!stat.isFile()) throw new Error("Expected a regular project file.");
+              const original = await NodeFSP.readFile(path);
+              await NodeFSP.writeFile(staged, original);
+              snapshots.push({ path, staged, original, mode: stat.mode });
+            }
+            return snapshots;
+          },
+          catch: (cause) =>
+            marked(
+              librariesError(
+                "Scient could not copy pyproject.toml and uv.lock to check the addition.",
+                cause,
+              ),
+              "filesystem",
+              "resolve",
+            ),
+        });
+        yield* run(
+          "project-add",
+          uv,
+          ["add", "--no-sync", ...options, distribution],
+          work,
+          projectEnvironment(),
+        ).pipe(Effect.mapError(failed("resolve")));
+        const plan = yield* wouldChange(work);
+        if (plan.replaced.length > 0)
+          return yield* marked(
+            librariesError(
+              `${distribution} was not added, and nothing was changed: ${plan.replaced.join("; ")}. ${conflictHint(distribution, "environment")}`,
+            ),
+            "package-conflict",
+            "resolve",
+          );
+        const files = yield* Effect.forEach(manifests, (file) =>
+          Effect.tryPromise({
+            try: async () => ({ ...file, proposed: await NodeFSP.readFile(file.staged) }),
+            catch: (cause) =>
+              marked(
+                librariesError("Scient could not read the proposed uv project.", cause),
+                "filesystem",
+                "resolve",
+              ),
+          }),
         );
-      yield* run(
-        "project-sync",
-        uv,
-        ["sync", "--inexact", "--frozen", ...options],
-        root,
-        projectEnvironment(),
-      ).pipe(Effect.mapError(failed("download")));
-      const pin = plan.missing.find(
-        (entry) => normalizedName(entry.split("==")[0]!) === normalizedName(distribution),
-      );
-      return {
-        missing: plan.missing,
-        version: pin?.split("==")[1] ?? null,
-        recorded: "pyproject.toml and uv.lock",
-        recordNote: "It is recorded in pyproject.toml and uv.lock.",
-      };
-    }).pipe(Effect.onError(() => restore));
+        type Manifest = (typeof files)[number];
+        const published: Array<Manifest> = [];
+        const replace = async (file: Manifest, restore: boolean) => {
+          const temporary = file.path + "." + NodeCrypto.randomUUID() + ".tmp";
+          try {
+            await NodeFSP.writeFile(temporary, restore ? file.original : file.proposed, {
+              flag: "wx",
+              mode: file.mode,
+            });
+            const current = await NodeFSP.readFile(file.path);
+            if (!current.equals(restore ? file.proposed : file.original))
+              throw new Error("File changed during installation.");
+            await filesystem.rename(temporary, file.path);
+          } finally {
+            await NodeFSP.unlink(temporary).catch(() => undefined);
+          }
+        };
+        const publish = Effect.tryPromise({
+          try: async () => {
+            for (const file of files) {
+              if (!(await NodeFSP.readFile(file.path)).equals(file.original))
+                throw new Error("File changed during installation.");
+            }
+            for (const file of files) {
+              if (file.original.equals(file.proposed)) continue;
+              await replace(file, false);
+              published.push(file);
+            }
+          },
+          catch: (cause) =>
+            marked(
+              librariesError(
+                "The project's pyproject.toml or uv.lock changed or could not be updated. Check both files and try again.",
+                cause,
+              ),
+              "filesystem",
+              "resolve",
+            ),
+        });
+        const restore = Effect.tryPromise({
+          try: async () => {
+            let incomplete = false;
+            for (const file of published) {
+              try {
+                await replace(file, true);
+              } catch {
+                incomplete = true;
+              }
+            }
+            if (incomplete) throw new Error("Could not restore both manifests.");
+          },
+          catch: (cause) =>
+            marked(
+              librariesError(
+                "The install failed and Scient could not restore all project files. Check pyproject.toml and uv.lock before running uv again.",
+                cause,
+              ),
+              "filesystem",
+              "resolve",
+            ),
+        }).pipe(Effect.uninterruptible);
+        yield* publish.pipe(
+          Effect.uninterruptible,
+          Effect.andThen(
+            run(
+              "project-sync",
+              uv,
+              ["sync", "--inexact", "--frozen", ...options],
+              root,
+              projectEnvironment(),
+            ).pipe(Effect.mapError(failed("download"))),
+          ),
+          Effect.tapError(() => restore),
+          Effect.onInterrupt(() =>
+            restore.pipe(Effect.catch((failure) => Effect.logWarning(failure.message))),
+          ),
+        );
+        const pin = plan.missing.find(
+          (entry) => normalizedName(entry.split("==")[0]!) === normalizedName(distribution),
+        );
+        return {
+          missing: plan.missing,
+          version: pin?.split("==")[1] ?? null,
+          recorded: "pyproject.toml and uv.lock",
+          recordNote: "It is recorded in pyproject.toml and uv.lock.",
+        };
+      }),
+    );
   });
 
   /** Adds the package to the project's own environment and says what records it. */
