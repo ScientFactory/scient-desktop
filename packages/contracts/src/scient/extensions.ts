@@ -24,6 +24,7 @@ export {
 export * from "./agentPlugin.ts";
 export * from "./providerStore.ts";
 export { storeCategories } from "./storeCategories.ts";
+import { ConnectorToolSummary } from "./pluginContents.ts";
 export * from "./pluginContents.ts";
 export * from "./pluginKeys.ts";
 
@@ -753,25 +754,6 @@ export type ConnectorRemoveInput = typeof ConnectorRemoveInput.Type;
 
 export const ConnectorTestInput = Schema.Struct({ connectorId: ConnectorId });
 export type ConnectorTestInput = typeof ConnectorTestInput.Type;
-
-export const ConnectorToolSummary = Schema.Struct({
-  name: TrimmedNonEmptyString,
-  title: Schema.optional(TrimmedNonEmptyString),
-  description: Schema.optional(Schema.String),
-  readOnly: Schema.optional(Schema.Boolean),
-  destructive: Schema.optional(Schema.Boolean),
-  parameters: Schema.optional(
-    Schema.Array(
-      Schema.Struct({
-        name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
-        type: Schema.optional(Schema.String.check(Schema.isMaxLength(100))),
-        required: Schema.Boolean,
-        description: Schema.optional(Schema.String.check(Schema.isMaxLength(2_000))),
-      }),
-    ).check(Schema.isMaxLength(50)),
-  ),
-});
-export type ConnectorToolSummary = typeof ConnectorToolSummary.Type;
 
 export const ConnectorTestResult = Schema.Struct({
   connectorId: ConnectorId,

@@ -205,6 +205,7 @@ describe("Codex provider store", () => {
         );
         const first = yield* store.search({ limit: 1 });
         expect(first.entries[0]?.id).toBe("app-c");
+        expect(first.order).toBe("featured");
         expect(
           (yield* store.search({ cursor: first.nextCursor! })).entries.map((x) => x.id),
         ).toEqual(["app-a", "app-b"]);

@@ -17,6 +17,7 @@ import * as ExtensionDeliveryReceipts from "./ExtensionDeliveryReceipts.ts";
 import { changeFeedLayer } from "./ExtensionsRpcHandlers.ts";
 import * as AgentPluginRouting from "./plugins/AgentPluginRouting.ts";
 import * as PluginConnectorEligibility from "./plugins/PluginConnectorEligibility.ts";
+import { optionalToolkitsLayer } from "./plugins/BuiltInPluginContents.ts";
 import * as ScientPluginRegistry from "./plugins/ScientPluginRegistry.ts";
 import * as PluginKeyBindings from "./PluginKeyBindings.ts";
 import * as ProviderPluginManagement from "./ProviderPluginManagement.ts";
@@ -34,7 +35,7 @@ const ConnectorCoreLive = Layer.merge(
 ).pipe(Layer.provideMerge(Layer.merge(PluginConnectorEligibility.layer, AgentPluginRouting.layer)));
 
 const ExtensionOwnersLive = Layer.mergeAll(
-  ScientPluginRegistry.layer,
+  ScientPluginRegistry.layer.pipe(Layer.provide(optionalToolkitsLayer)),
   PluginKeyBindings.layer,
   ExtensionsDiscover.layer,
   ProviderPluginManagement.layer,

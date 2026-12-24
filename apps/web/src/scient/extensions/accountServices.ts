@@ -51,6 +51,8 @@ export interface AccountService {
    * Absent, Claude has no route to it and none is offered.
    */
   readonly claude?: { readonly name: string; readonly page: string } | undefined;
+  /** What stores call the same app when that is not `name`, so their shelves leave it out too. */
+  readonly storeName?: string | undefined;
   /**
    * Store plugins for agents without an account app for it, by store entry id: Claude Code's
    * `<plugin>@<marketplace>` (Claude, and Scient Agent through Claude's plugins), Codex's plugin
@@ -193,6 +195,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {
     id: "microsoft-teams",
     name: "Microsoft Teams",
+    storeName: "Teams",
     tagline: msg("Read chats and channels, and send messages"),
     description: msg(
       "Codex and Scient Agent reach Microsoft Teams through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
@@ -613,6 +616,7 @@ export function isAccountServiceStoreEntry(
       ) ||
       (coversStore(service, entry.kind) &&
         (names.includes(service.name.toLowerCase()) ||
+          (service.storeName !== undefined && names.includes(service.storeName.toLowerCase())) ||
           names.includes(service.id) ||
           (service.chatgptAppId !== undefined &&
             entry.apps.some((app) => app.id === service.chatgptAppId)))),
@@ -631,6 +635,10 @@ interface RouteAgent {
 export interface AccountAppRoute extends RouteAgent {
   /** ChatGPT apps reach Codex and Scient Agent; claude.ai connectors reach Claude. */
   readonly family: "chatgpt" | "claude";
+  /** The email of the account it uses, which tells two agents of one kind apart. */
+  readonly account?: string | undefined;
+  /** The agent has it but could not reach it, so it is `connect` again. */
+  readonly failed?: true;
   /**
    * `off`: the agent has it but the person turned it off there. `checking`: the agent's
    * inventory is not read yet, so nothing is claimed.
@@ -846,6 +854,7 @@ function accountServiceRoutesFromInventory(
     const chatgptRoute = (id: string) => ({
       ...base,
       family: "chatgpt" as const,
+      account: chatGptEmail(provider),
       page: chatGptServicePage(service, id),
     });
     /** Connected, or one step from it: connecting the app in ChatGPT. */
@@ -943,7 +952,9 @@ function accountServiceRoutesFromInventory(
     if (provider.driver !== "claudeAgent") return [];
     // claude.ai's connector when it has one, with Anthropic's own page for it.
     if (!service.claude) return fromStore("claude-store", service.stores?.claude);
-    const claude = { ...base, family: "claude" as const, page: service.claude.page };
+    // Each Claude instance signs in to its own claude.ai account.
+    const account = provider.auth.email;
+    const claude = { ...base, family: "claude" as const, account, page: service.claude.page };
     if (provider.accountAppsAvailable !== true)
       return [
         {
@@ -957,14 +968,13 @@ function accountServiceRoutesFromInventory(
     );
     if (listed.some((server) => server.status === "connected"))
       return [{ ...claude, state: "connected" }];
-    // Which claude.ai account to use: each Claude instance signs in to its own.
-    const account = provider.auth.email;
     // Signed in on claude.ai, but Claude Code could not reach it: reconnecting there fixes it.
     if (listed.length > 0 && listed.every((server) => server.status === "failed"))
       return [
         {
           ...claude,
           state: "connect",
+          failed: true,
           reason: resolve(
             msg`${{ service: service.claude.name }} is on claude.ai but failed to connect; reconnect it there`,
           ),
@@ -991,23 +1001,6 @@ function accountServiceRoutesFromInventory(
       },
     ];
   });
-}
-
-/**
- * The route to connect next for an agent still without the service: ChatGPT first, since one
- * ChatGPT connection serves both Codex and Scient Agent, then a Claude store plugin, which one
- * install gives Claude and Scient Agent, then the rest.
- */
-export function nextAccountServiceStep(
-  routes: ReadonlyArray<AccountServiceRoute>,
-): AccountServiceRoute | undefined {
-  const pending = routes.filter((route) => route.state === "connect" || route.state === "add");
-  return (
-    pending.find((route) => route.family === "chatgpt") ??
-    pending.find((route) => route.family === "claude-store") ??
-    pending.find((route) => route.family === "codex-store" && route.driver === "codex") ??
-    pending[0]
-  );
 }
 
 /** Who has the service (an account app connected, a store plugin added) and who is a step away. */

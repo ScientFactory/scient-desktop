@@ -578,7 +578,9 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
             .includes(term),
         ),
     );
-    if (input.preview && !terms.length)
+    const suggested =
+      input.preview === true &&
+      !terms.length &&
       prioritizeStorePicks(
         matching,
         antigravityPicks,
@@ -604,6 +606,7 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
         : {}),
       ...(offset + limit < matching.length ? { nextCursor: String(offset + limit) } : {}),
       ...(message ? { message } : {}),
+      ...(suggested ? { order: "suggested" as const } : {}),
     } satisfies ProviderStorePage;
   });
 

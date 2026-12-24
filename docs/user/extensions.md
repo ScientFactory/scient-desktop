@@ -19,7 +19,9 @@ extensions.
   sections. Each section shows its
   most useful picks, up to eight and in full rows; select its title to see the whole category,
   including the matching plugins from each agent's store. After them come the features built into Scient,
-  each agent's store in its own section (**From Claude's store**, **From Codex's store**, **From Antigravity's store**), and **Browse all MCP servers**, which lists the public MCP Registry. Sections and categories list
+  each agent's store in its own section, which says how its first plugins are chosen:
+  **Most installed** for Claude Code, **Featured by OpenAI** for Codex and **Suggested by
+  Scient** for Antigravity. Last is **Browse all MCP servers**, which lists the public MCP Registry. Sections and categories list
   official services, run by the service itself or by Anthropic for it. Community
   servers and MCP Registry servers appear only when you search. Search covers the
   catalog, the registry, and what you have already installed.
@@ -37,10 +39,10 @@ To give your agents access to your messages, see [Link WhatsApp as a device](./w
 A connected service is a remote MCP server: a service that offers tools to AI
 agents over the internet.
 
-1. In **Discover**, choose **+** on a service's row, or **Add** on its page.
+1. In **Discover**, choose **Connect** on a service's row or page.
 2. When more than one of your agents can use it, a small card asks which agents
    get it. Every agent is ticked; untick the ones that should not have it and
-   choose **Add**.
+   choose **Connect**.
 3. If the service asks you to sign in, Scient opens its sign-in page in your
    browser. Complete it there, then return to Scient.
 
@@ -119,7 +121,7 @@ own**. Then:
   environment variables. Tick **Key** on a variable that holds a key.
 
 Servers in **Browse all MCP servers** that are published as npm or PyPI packages
-can be added with **+** too. They run through `npx` (Node.js) or `uvx` (uv), which
+can be added with **Connect** too. They run through `npx` (Node.js) or `uvx` (uv), which
 must be installed on that computer.
 
 After adding, Scient starts the connector once and shows **Ready** with its tools,
@@ -263,8 +265,8 @@ offers **Fix with an agent**.
 ## Scient plugins and agents' own items
 
 **Scient plugins** on **Installed** lists the features built into Scient, such
-as Library and Documents, and any plugins you
-have added. A built-in plugin's page describes what it adds and links to
+as Library and Documents, and any plugins you have installed. A built-in
+plugin's page lists the skills and tools it gives your agents and links to
 its settings.
 
 Choose **Add your own** and select a plugin folder on the computer running
@@ -322,7 +324,7 @@ If a service and its Codex plugin share a row, open the service and choose
 available on the selected computer. If an agent needs setup, choose **Set up**
 beside its name. This opens that agent in **Settings → Providers**, where you
 can install it, update it or sign in. Return to the plugin page to add it.
-If another agent can already add the plugin, use its **Add** button.
+If another agent can already use the plugin, choose its **Connect** button.
 
 ## Plugins for Claude and Scient Agent
 
@@ -332,14 +334,14 @@ list. A plugin's page shows its contents when available and the store's review
 state, such as **Reviewed by Anthropic** or **Reviewed by a partner**. When other
 agents' stores have the same service, such as Stripe in Claude's, Codex's and
 Antigravity's stores, Discover lists it once and its page shows **Your agents**,
-with an Add for each agent's own copy. The store shelves leave out a plugin that
+with a Connect for each agent's own copy. The store shelves leave out a plugin that
 is the same service as one of Scient's connectors, which every agent gets from
-one Add.
+one Connect.
 
-Choose **Install in Claude Code** when Claude is available. Scient uses Claude
-Code's own installer; if the store was configured only in Scient Agent,
-Scient asks Claude Code to add that store first. With no Claude instance,
-choose **Install in Scient Agent**. **Add Claude Code's store** adds the official
+Choose **Connect** for the agent that should have the plugin. For Claude, Scient uses
+Claude Code's own installer; if that Claude does not have the store yet, Scient asks
+it to add the store first, and stops if it has a different store of the same name.
+With no Claude instance, Scient Agent installs the plugin itself. **Add Claude Code's store** adds the official
 store to Scient Agent only when you choose it.
 
 Shared plugins can include hooks, local MCP servers, and extension modules,
@@ -363,11 +365,11 @@ and marks them **Added**. Select the store heading to browse the full store. App
 services appear through the wider Scient version in Discover.
 
 To install a Codex plugin, sign in to Codex with ChatGPT in **Providers**,
-then choose **Add to Codex** on the plugin page. Signing in to Scient Agent
+then choose **Connect** on the plugin's row and again for Codex. Signing in to Scient Agent
 alone does not install Codex. If Codex takes more than three minutes to
 confirm the install, check **Installed** before trying again.
 
-On an app's page, choose **Add to Codex**, then **Connect <app>** when
+On an app's page, choose **Connect to Codex**, then **Connect <app>** when
 sign-in is required. Complete sign-in on ChatGPT and return to Scient. The
 connection status updates after Codex confirms it. Some apps **connect the
 first time Codex uses them**. Plan and administrator restrictions appear beside
@@ -404,18 +406,19 @@ state and action, so one page connects every agent:
   ChatGPT sign-in. Choose **Set up** to sign in through Providers.
 - **Connect on claude.ai** for Claude, when claude.ai has a connector for that
   app. It opens that connector's own page. Where claude.ai names it differently
-  (Outlook, Teams and SharePoint are part of Microsoft 365), the row says the
-  name to look for. An app claude.ai does not have shows no Claude row.
-- **Add to Claude Code** or **Add to Codex** for a service an agent has no
-  account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
+  (Outlook, Teams and SharePoint are part of Microsoft 365), the button uses
+  that name. An app claude.ai does not have shows no Claude row.
+- **Connect** for a service an agent has no account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
   Scient Agent, OpenAI's Messages plugin for Codex) and Telegram (Anthropic's
   Telegram plugin). It installs the plugin from that agent's store right there.
   One Claude Code plugin serves Claude and Scient Agent. The row then says
   **Added**, not Connected: any setup the plugin needs, such as a Telegram bot
   token, happens in chat.
 
-The **+** on a service's Discover row takes the next of these steps. Return to
-Scient after a provider page and the rows update. Under the Installed table,
+**Connect** on a service's or a store plugin's row opens the same list in a small card, so you
+choose the agent before anything opens or installs. Once an agent has the service,
+the same button shows where each agent stands. Under each agent's action is the account it
+uses, so you can tell two Claude agents apart. Return to Scient after a provider page and the rows update. Under the Installed table,
 **Add apps on ChatGPT** and **Add connectors on claude.ai** open each account's
 own page. Scient does not add Google's official MCP servers itself.
 
@@ -426,20 +429,19 @@ partner plugins from other developers. It needs an Antigravity agent that uses
 the agy command-line runtime; otherwise the store explains what to change.
 Category pages show these plugins in **From Antigravity's store**.
 
-Choose **Add to Antigravity**. A partner plugin first says which developer makes
+Choose **Connect**, then **Connect** for Antigravity. A partner plugin first says which developer makes
 it; add it only if you trust them. The plugin goes into Antigravity's plugins
 for your user account on the computer Scient runs on, so the Antigravity app
 there gets it too. Installed lists it with an On/Off switch and **Remove from
 Antigravity**.
 
 Gmail, Google Drive, Google Calendar, Google Docs, Sheets and Slides list
-Antigravity under **Your agents** on their page, with **Add to Antigravity**
-right there. Once added, the row says the plugin signs in the first time a chat
+Antigravity under **Your agents** on their page, with **Connect** right there. Once added, the row says the plugin signs in the first time a chat
 uses it; Scient does not see that sign-in. If this version of
 Antigravity cannot add plugins, choose **Set up** to open its settings.
 Depending on the installation, you can update Antigravity, switch to
 Scient-managed Antigravity or change its custom path. Then return to the
-plugin and choose **Add to Antigravity**. Partner plugins that connect through
+plugin and choose **Connect**. Partner plugins that connect through
 their own MCP server, such as Notion, Linear, Figma or Canva, stay in the
 Antigravity Marketplace and are not offered on service pages: Antigravity signs
 their connection in only in its own plugin manager, so in Scient's chats they

@@ -16,7 +16,7 @@ import type {
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { EllipsisIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -358,7 +358,7 @@ export function ConnectorItem({
 
 /**
  * A registry or curated server. Once added it is its connector; until then
- * "+" adds it in one step, or opens its page when it cannot be added here.
+ * Connect adds it, or opens its page when it cannot be added here.
  */
 export function EntryItem({ entry }: { readonly entry: DiscoverEntry }) {
   const { inventory } = useExtensionsEnvironment();
@@ -388,7 +388,7 @@ function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
         name={name}
         iconUrl={entry.iconUrl}
         tagline={entryTagline(entry)}
-        status={actions.busy === "add" ? gt`Adding…` : null}
+        status={actions.busy === "add" ? gt`Connecting…` : null}
         trailing={
           entry.installedConnectorId === undefined ? (
             actions.canAdd || entryNeedsSetup(entry) ? (
@@ -401,19 +401,20 @@ function NewEntryItem({ entry }: { readonly entry: DiscoverEntry }) {
                     : void actions.add(agents)
                 }
                 trigger={
-                  <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Add ${{ name }}`}>
-                    <PlusIcon aria-hidden />
+                  <Button size="sm" variant="outline" aria-label={gt`Connect ${{ name }}`}>
+                    {gt({ context: "verb, connects a service" })`Connect`}
                   </Button>
                 }
               />
             ) : (
+              // Its page says why Scient can't connect it.
               <Button
-                size="icon-sm"
+                size="sm"
                 variant="ghost-muted"
-                aria-label={gt`Why ${{ name }} can't be added`}
+                aria-label={gt`Details for ${{ name }}`}
                 onClick={() => open(target)}
               >
-                <PlusIcon aria-hidden />
+                {gt`Details`}
               </Button>
             )
           ) : null

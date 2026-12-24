@@ -118,6 +118,51 @@ describe("shared marketplace store", () => {
     ),
   );
 
+  it.effect("leads a shelf with the most installed plugins it can still offer", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { home } = yield* fixture;
+        const id = "other@claude-plugins-official";
+        let counted = id;
+        let installed = false;
+        const store = yield* makeSharedPluginStore({
+          kind: "claude",
+          claudeHome: home,
+          installed: () =>
+            Effect.succeed({
+              sequence: 1,
+              plugins: installed
+                ? [{ id, name: id, source: "local" as const, enabled: true, scope: "user" }]
+                : [],
+            }),
+          run: () => Effect.die("read only"),
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ plugins: { [counted]: { unique_installs: 7 } } }),
+                ),
+              ),
+            ),
+          ),
+        );
+        const shelf = store
+          .search({ preview: true })
+          .pipe(Effect.map((page) => [page.order, page.entries.map((entry) => entry.name)]));
+        expect(yield* shelf).toEqual(["installs", ["other", "review"]]);
+        installed = true;
+        // Nothing left on it is ranked, so it claims no order.
+        expect(yield* shelf).toEqual([undefined, ["review", "other"]]);
+        counted = "review@claude-plugins-official";
+        yield* TestClock.adjust("61 minutes");
+        expect(yield* shelf).toEqual(["installs", ["review", "other"]]);
+      }).pipe(Effect.provide(services)),
+    ),
+  );
+
   it.effect("preserves manifest categories and filters before paging", () =>
     Effect.scoped(
       Effect.gen(function* () {

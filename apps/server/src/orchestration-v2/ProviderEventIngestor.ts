@@ -1136,6 +1136,9 @@ export const layer: Layer.Layer<
                   // SCIENT-FORK:END
                   // SCIENT-FORK: do not store output under a missing or deleted child.
                   ...(childThreadIds.length > 0 ? { requireLiveThreadIds: childThreadIds } : {}),
+                  // SCIENT-FORK: a session's own update must not reselect a provider the thread left.
+                  ...(input.event.type === "provider_thread.updated" &&
+                    input.event.sessionScoped && { keepNewerRunSelected: true }),
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                   ...(input.event.type === "steer.updated" &&
                   input.event.status === "completed" &&

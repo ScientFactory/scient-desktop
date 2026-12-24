@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { AccountServiceItem, accountServicesFor } from "./AccountServicePages";
-import { isAccountServiceStoreEntry, storeEntryAudience } from "./accountServices";
+import { isAccountServiceStoreEntry } from "./accountServices";
 import { extensionCategoryDescription, extensionCategoryTitle } from "./extensionCategoryCopy";
 import { Link, Navigate } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
@@ -32,8 +32,8 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { AddYourOwn } from "./AddYourOwn";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
-import { ProviderStoreShelves } from "./ProviderStorePages";
-import { StoreInstall, storeProviders } from "./StoreInstall";
+import { ProviderStoreShelves, StoreEntryRow } from "./ProviderStorePages";
+import { storeProviders } from "./StoreInstall";
 import { ConnectorItem, EntryItem, PluginItem } from "./ExtensionItems";
 import {
   BackLink,
@@ -45,7 +45,7 @@ import {
   SectionTitleChevron,
   useExtensionsEnvironment,
 } from "./ExtensionsPage";
-import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
+import { ExtensionGrid } from "./ExtensionRow";
 import { extensionsDiscoverPage, extensionsProviderStorePage } from "./extensionsState";
 import {
   catalogEntries,
@@ -550,13 +550,11 @@ function StoreSection({
   readonly rows: ReadonlyArray<{
     provider: ServerProvider;
     entry: ProviderStoreEntry;
-    refresh: () => void;
   }>;
   readonly more: Readonly<Record<string, readonly string[]>>;
   readonly onMore: (cursors: ReadonlyArray<readonly [string, string]>) => void;
 }) {
   const gt = useGT();
-  const { providers } = useExtensionsEnvironment();
   // Each store's latest page says whether it has more; one button asks every store in the group.
   const next = group.providers.flatMap((provider): Array<readonly [string, string]> => {
     const latest = pages.filter((page) => page.provider === provider).at(-1);
@@ -591,22 +589,8 @@ function StoreSection({
       ))}
       <ExtensionGrid label={group.title}>
         {ready
-          ? rows.map(({ provider, entry, refresh }) => (
-              <ExtensionRow
-                key={`${entry.kind}:${entry.id}`}
-                target={{
-                  kind: "provider-store",
-                  instanceId: provider.instanceId,
-                  entryId: entry.id,
-                }}
-                name={entry.displayName}
-                iconUrl={entry.iconUrl}
-                tagline={entry.description}
-                audience={storeEntryAudience(provider, entry, providers)}
-                trailing={
-                  <StoreInstall provider={provider} entry={entry} refresh={refresh} compact />
-                }
-              />
+          ? rows.map(({ provider, entry }) => (
+              <StoreEntryRow key={`${entry.kind}:${entry.id}`} provider={provider} entry={entry} />
             ))
           : null}
       </ExtensionGrid>
@@ -705,7 +689,6 @@ function CategoryContents({
   const gt = useGT();
   const messages = useMessages();
   const { environmentId, providers, catalog } = useExtensionsEnvironment();
-  const registry = useContext(RegistryContext);
   const slow = useAfterDelay(LOADING_NOTE_DELAY_MS);
   const picks = useEnvironmentQuery(
     extensionsDiscoverPage({ environmentId, input: { scope: "curated", category } }),
@@ -731,16 +714,15 @@ function CategoryContents({
   const stores: Array<{
     provider: ServerProvider;
     entry: ProviderStoreEntry;
-    refresh: () => void;
   }> = [];
   const seen = new Set<string>();
-  for (const { provider, atom, result } of pages) {
+  for (const { provider, result } of pages) {
     const data = Option.getOrNull(AsyncResult.value(result));
     for (const entry of data?.entries ?? []) {
       const key = `${entry.kind}:${entry.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      stores.push({ provider, entry, refresh: () => registry.refresh(atom) });
+      stores.push({ provider, entry });
     }
   }
   // Until the full list arrives, the picks the Discover page already showed stand in for it.

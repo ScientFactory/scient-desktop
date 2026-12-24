@@ -4,7 +4,6 @@ import type {
   ProviderStoreApp,
 } from "@t3tools/contracts/scient/extensions";
 import type { ServerProviderMcpServer, ServerProviderPlugin } from "@t3tools/contracts/server";
-import { codexPicks } from "./StorePicks.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import { storeCategories } from "@t3tools/contracts/scient/extensions";
@@ -137,23 +136,10 @@ function lookup(index: Index, id: string) {
   return item && remoteKey(item) === id ? item : undefined;
 }
 
-// Resolve the short list through the existing index. No second full catalog or
-// whole-directory sort on each keystroke. Picks and the remainder share a cursor.
+// Resolve the featured list through the existing index. No second full catalog or
+// whole-directory sort on each keystroke. It and the remainder share a cursor.
 function* browsePlugins(index: Index, featured: readonly Summary[], preview: boolean) {
   const promoted = new Set<CachedPlugin>();
-  for (const [name, remoteId] of preview ? codexPicks : []) {
-    const id = name + "@openai-curated-remote";
-    const item = lookup(index, "codex:" + encodeURIComponent(remoteId) + ":" + id);
-    if (
-      !item ||
-      item.marketplace !== "openai-curated-remote" ||
-      item.plugin.remotePluginId !== remoteId ||
-      item.disabledReason ||
-      item.installed
-    )
-      continue;
-    promoted.add(item);
-  }
   for (const listing of featured) {
     const item = lookup(index, remoteKey(listing));
     // The installed copy may have claimed the native ID since the directory read.
@@ -680,6 +666,9 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             ),
           ),
           total,
+          ...(!query && current.featured.some((listing) => listing.plugin === page[0]?.plugin)
+            ? { order: "featured" as const }
+            : {}),
           ...(cursor + limit < total ? { nextCursor: String(cursor + limit) } : {}),
         };
       }),

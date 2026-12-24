@@ -33,6 +33,7 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
+import { ConnectStoreEntry } from "./ConnectService";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
 import { PluginSetup } from "./PluginSetup";
 import {
@@ -70,10 +71,35 @@ const storePageInput = (
   instanceId,
   query,
   preview,
-  // A preview shelf shows six; spares replace entries a service row already lists.
-  limit: preview ? 12 : 30,
+  // A preview shelf shows six; spares replace entries Discover already lists above.
+  limit: preview ? 24 : 30,
   ...(cursor ? { cursor } : {}),
 });
+
+/** A plugin in an agent's store, on a shelf, in the full store or on a category page. */
+export function StoreEntryRow({
+  provider,
+  entry,
+}: {
+  readonly provider: ServerProvider;
+  readonly entry: ProviderStoreEntry;
+}) {
+  const gt = useGT();
+  const { providers } = useExtensionsEnvironment();
+  // The agent's own list knows of a plugin just connected before the store is read again.
+  const installed = entry.installed || installedStorePlugin(provider, entry.id) !== undefined;
+  return (
+    <ExtensionRow
+      target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
+      audience={storeEntryAudience(provider, entry, providers)}
+      name={entry.displayName}
+      iconUrl={entry.iconUrl}
+      tagline={entry.description}
+      status={installed ? gt`Added` : null}
+      trailing={<ConnectStoreEntry provider={provider} entry={entry} installed={installed} />}
+    />
+  );
+}
 
 interface HomeRows {
   readonly services: readonly AccountService[];
@@ -98,12 +124,7 @@ function StoreList({
 }) {
   const gt = useGT();
   const title = storeTitle(kind, useMessages());
-  const {
-    environmentId,
-    providers: allProviders,
-    catalog,
-    catalogError,
-  } = useExtensionsEnvironment();
+  const { environmentId, catalog, catalogError } = useExtensionsEnvironment();
   const connectors =
     shown?.entries ?? catalog?.sections.flatMap((section) => section.entries) ?? [];
   const registry = useContext(RegistryContext);
@@ -201,6 +222,13 @@ function StoreList({
   const empty = !loading && rows.length === 0 && messages.length === 0;
   if (preview && empty && addStoreTo === undefined && !shown) return null;
   const visible = waitingForHome ? [] : preview ? rows.slice(0, 6) : rows;
+  // The page the first plugin came from says how it was chosen; another agent's may differ.
+  const order = Option.getOrNull(
+    AsyncResult.value(
+      pages.find(({ provider }) => provider === visible[0]?.provider)?.result ??
+        AsyncResult.initial(),
+    ),
+  )?.order;
   const contents = (
     <>
       {loading && visible.length === 0 ? (
@@ -236,15 +264,7 @@ function StoreList({
       <ActionFeedback feedback={lock.feedback} />
       <ExtensionGrid label={title}>
         {visible.map(({ provider, entry }) => (
-          <ExtensionRow
-            key={`${entry.kind}:${entry.id}`}
-            target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
-            audience={storeEntryAudience(provider, entry, allProviders)}
-            name={entry.displayName}
-            iconUrl={entry.iconUrl}
-            tagline={entry.description}
-            status={entry.installed ? gt`Added` : null}
-          />
+          <StoreEntryRow key={`${entry.kind}:${entry.id}`} provider={provider} entry={entry} />
         ))}
       </ExtensionGrid>
       {empty && !shown ? (
@@ -275,6 +295,15 @@ function StoreList({
   if (!preview) return contents;
   return (
     <ExtensionsSection
+      note={
+        searching || order === undefined || !visible.length
+          ? undefined
+          : order === "installs"
+            ? gt`Most installed`
+            : order === "featured"
+              ? gt`Featured by OpenAI`
+              : gt`Suggested by Scient`
+      }
       action={
         <StoreCompatibility
           kind={kind}
