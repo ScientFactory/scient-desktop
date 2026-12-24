@@ -88,15 +88,20 @@ function write(
  * draft of its file first. From then on, an earlier one can still get answers but no longer changes what is kept.
  */
 export const sheetDrafts = {
-  claim: (key: string, owner: string): Promise<SheetDraft | undefined> =>
+  /** The draft of the file, and the session that had it before. */
+  claim: (
+    key: string,
+    owner: string,
+  ): Promise<{ readonly draft: SheetDraft | undefined; readonly last: unknown }> =>
     transact(async (transaction) => {
+      const last = answer<unknown>(transaction.objectStore("states").get(ownerOf(key)));
       transaction.objectStore("states").put(owner, ownerOf(key));
       const [base, state, commands] = await Promise.all([
         answer<ArrayBuffer | undefined>(transaction.objectStore("bases").get(key)),
         answer<DraftState | undefined>(transaction.objectStore("states").get(key)),
         answer<SheetCommand[]>(transaction.objectStore("commands").getAll(commandsOf(key))),
       ]);
-      return base && state ? { base, state, commands } : undefined;
+      return { draft: base && state ? { base, state, commands } : undefined, last: await last };
     }),
   owned: (key: string, owner: string) => write(key, owner, () => undefined),
   begin: (key: string, owner: string, { base, state, commands }: SheetDraft) =>

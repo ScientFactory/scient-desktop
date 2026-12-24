@@ -18,7 +18,7 @@ import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 
 import { randomUUID } from "~/lib/utils";
 import { officeRevision, saveOfficeFile } from "../office/saveOfficeFile";
-import { type DraftState, type OutsideChanges, sheetDrafts } from "./sheetDrafts";
+import { type DraftState, type OutsideChanges, type SheetDraft, sheetDrafts } from "./sheetDrafts";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
 
@@ -104,6 +104,14 @@ const opening: SheetState = {
 
 const isOfficeSaveError = Schema.is(OfficeSaveError);
 const digitsOfYear = new Intl.DateTimeFormat("en-US", { year: "numeric", calendar: "gregory" });
+
+/**
+ * What the draft store should hold for a file but could not take, for when the file is opened again in this window.
+ * One without unsaved edits stands for a draft that should be gone.
+ */
+const unstored = new Map<string, { readonly owner: string; readonly draft: SheetDraft }>();
+/** What documents of each file still have to do after they were closed. */
+const closing = new Map<string, Promise<void>>();
 
 /**
  * One project workbook open for editing: its edits, the copy of them kept on this computer, and saving. The workbook
@@ -204,6 +212,9 @@ export class SheetDocument {
   async open(engine: Engine, input: OpenInput, signal: AbortSignal): Promise<OpenOutput> {
     this.closed = false;
     this.engine = engine;
+    // The view this one replaces may still be putting its edits away.
+    await closing.get(this.key);
+    signal.throwIfAborted();
     const free = await this.lock(signal);
     signal.throwIfAborted();
     if (!free) {
@@ -255,7 +266,7 @@ export class SheetDocument {
         outside: lasting ? { ...outside, edits: this.commands.length } : undefined,
       };
       if (this.commands.length > 0) await this.keepAll();
-      else await this.queue(() => sheetDrafts.remove(this.key, this.owner));
+      else await this.drop();
       this.update({
         ...can,
         mode: "editing",
@@ -321,7 +332,12 @@ export class SheetDocument {
     const revision = await officeRevision(new Uint8Array(this.original));
     const { locale, year } = this.draft;
     const fresh = { revision, saved: 0, locale, year };
-    const found = await sheetDrafts.claim(this.key, this.owner).catch(() => undefined);
+    const stored = await sheetDrafts.claim(this.key, this.owner).catch(() => undefined);
+    // A window that had the file since then left what it did there, and that goes first.
+    const left = unstored.get(this.key);
+    const live = !stored?.draft || stored.last === left?.owner ? left?.draft : undefined;
+    const found = live ?? stored?.draft;
+    if (live) unstored.set(this.key, { owner: this.owner, draft: live });
     this.draft = fresh;
     this.base = this.original;
     this.commands = [];
@@ -345,18 +361,21 @@ export class SheetDocument {
           }
         : found.state;
     const changed = state.changed === true || state.revision !== revision;
-    const left = changed
+    const unsaved = changed
       ? unsavedAfter(found.commands, state.saved)
       : found.commands.length > state.saved;
-    if (!left || this.resolve === "discard") {
-      await sheetDrafts.remove(this.key, this.owner).catch(() => undefined);
+    if (!unsaved || this.resolve === "discard") {
+      await this.drop();
       return;
     }
     if (!changed) {
       this.base = found.base;
       this.commands = [...found.commands];
-      this.kept = true;
-      if (state === found.state) this.draft = state;
+      this.kept = !live;
+      if (live) {
+        this.draft = state;
+        await this.keepAll();
+      } else if (state === found.state) this.draft = state;
       else await this.setDraft(state);
       return;
     }
@@ -366,10 +385,14 @@ export class SheetDocument {
       commands: found.commands,
       saved: state.saved,
     };
-    if (!state.changed) {
-      const known = { ...state, changed: true };
+    const known = { ...state, changed: true };
+    if (live) {
+      const draft = { ...live, state: known };
+      const kept = await sheetDrafts.begin(this.key, this.owner, draft).catch(() => false);
+      if (kept) this.forget();
+      else this.update({ message: { kind: "unkept" } });
+    } else if (!state.changed)
       await sheetDrafts.update(this.key, this.owner, known).catch(() => false);
-    }
     this.update({ changed: true });
   }
 
@@ -554,8 +577,10 @@ export class SheetDocument {
     const commands = [...this.commands];
     return this.queue(async () => {
       const kept = await sheetDrafts.begin(this.key, this.owner, { base, state, commands });
-      if (kept) this.outdated = false;
-      return kept;
+      if (!kept) return false;
+      this.outdated = false;
+      this.forget();
+      return true;
     });
   }
 
@@ -577,6 +602,11 @@ export class SheetDocument {
     return this.keeping;
   }
 
+  /** Lets go of what this session had to hold because it could not be stored. */
+  private forget() {
+    if (unstored.get(this.key)?.owner === this.owner) unstored.delete(this.key);
+  }
+
   /** Whether the store still holds the draft that these edits were brought from, because they did not fit. */
   private outdated = false;
   /** Leaves in the store what the file does not have. Only for once a save is confirmed. */
@@ -584,13 +614,27 @@ export class SheetDocument {
     if (!this.kept && this.unsaved) await this.keepAll();
     // What this session stored itself may hold more than the file does.
     if (this.kept || (this.unsaved && !this.outdated)) return;
+    await this.drop();
+  }
+
+  /** Removes the stored draft. The window remembers it as gone if the store does not take that. */
+  private drop(): Promise<void> {
     this.keeping = this.keeping
       .then(() => sheetDrafts.remove(this.key, this.owner))
       .then(
-        () => void (this.outdated = false),
-        () => undefined,
+        () => {
+          this.outdated = false;
+          this.forget();
+        },
+        () => this.hold(),
       );
-    await this.keeping;
+    return this.keeping;
+  }
+
+  private hold() {
+    const { base, draft: state, owner } = this;
+    if ((unstored.get(this.key)?.owner ?? owner) !== owner) return;
+    unstored.set(this.key, { owner, draft: { base, state, commands: [...this.commands] } });
   }
 
   private setDraft(state: DraftState): Promise<void> {
@@ -720,8 +764,19 @@ export class SheetDocument {
     return false;
   }
 
-  /** Called before the worker is closed. Edits that are not saved stay in the draft store. */
-  async close(): Promise<void> {
+  /**
+   * Called before the worker is closed. Edits that are not saved stay in the draft store. Those that it does not take
+   * stay in this window, for when the file is opened again: by Keep, a reload, or coming back to it.
+   */
+  close(): Promise<void> {
+    const closed = Promise.all([closing.get(this.key), this.leave()]).then(() => {
+      if (closing.get(this.key) === closed) closing.delete(this.key);
+    });
+    closing.set(this.key, closed);
+    return closed;
+  }
+
+  private async leave(): Promise<void> {
     this.closed = true;
     this.engine = undefined;
     const release = this.unlock;
@@ -730,13 +785,22 @@ export class SheetDocument {
     await new Promise((resolve) => setTimeout(resolve));
     if (this.closed) {
       while (this.running.size > 0) await Promise.all(this.running);
-      if (this.kept && !this.unsaved && !this.attempt) {
-        this.kept = false;
-        void this.queue(() => sheetDrafts.remove(this.key, this.owner));
-      } else if (!this.kept && this.draft.saved > 0) await this.tidy();
       await this.keeping;
+      if (this.commands.length > 0) await this.putAway();
     }
     release?.();
+  }
+
+  /** Tries once more to store what is left, and holds it in this window if that fails. */
+  private async putAway(): Promise<void> {
+    if (!this.unsaved && !this.attempt) {
+      this.kept = false;
+      return this.drop();
+    }
+    if (this.kept) return;
+    if (this.draft.saved > 0) await this.tidy();
+    else await this.keepAll();
+    if (!this.kept) this.hold();
   }
 }
 

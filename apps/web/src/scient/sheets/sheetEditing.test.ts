@@ -37,6 +37,8 @@ type Sent = Parameters<typeof saveOfficeFile>[0];
 let disk: Uint8Array<ArrayBuffer>;
 let name = 0;
 beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.stubGlobal("window", { desktopBridge: { getSystemLocale: () => "en-US" } });
   name++;
 });
@@ -1053,11 +1055,12 @@ describe("keeping edits when the file changed", () => {
     else expect(next).toMatchObject({ kind: "clashes", cells, titles });
     await document.close();
     expect(disk).toEqual(outside);
-    // Nothing was kept, so the earlier decision is still open.
+    // The decision was made, so it is not asked for again.
     const again = await open();
-    expect(again.snapshot()).toMatchObject({ changed: true, editable: false });
+    expect(again.waits).toBe(false);
+    expect(again.snapshot()).toMatchObject({ dirty: true, changed: false });
+    await again.save();
     await again.close();
-    await keep();
     expect(cell("C3")).toContain("<v>99</v>");
   });
 
@@ -1149,6 +1152,218 @@ describe("keeping edits when the file changed", () => {
     },
   );
 
+  describe("when this window alone has them", () => {
+    const note = { H20: "a note" };
+    type Write = "begin" | "append" | "update" | "claim" | "remove";
+    /** Every one of these writes fails until storing works again. */
+    const broken = (...writes: readonly Write[]) => {
+      const spies = writes.map((write) =>
+        vi
+          .spyOn(sheetDrafts, write)
+          .mockRejectedValue(new DOMException("full", "QuotaExceededError")),
+      );
+      return () => spies.forEach((spy) => spy.mockRestore());
+    };
+    const changes = async (document: SheetDocument, change: Changes = note) => {
+      disk = new Uint8Array(book(change));
+      expect(document.noticed(await officeRevision(disk))).toBe(false);
+      expect(document.snapshot()).toMatchObject({ changed: true, dirty: true });
+    };
+    /** Opens the file again as the surface does: the new view does not wait for the old one to finish. */
+    const again = async (from: SheetDocument, resolve: Resolve = "ask", save = store) => {
+      const outside = disk;
+      const closing = from.close();
+      const next = await open(resolve, save);
+      await closing;
+      expect(disk).toEqual(outside);
+      return next;
+    };
+    const arrives = async (document: SheetDocument, value = "99") => {
+      expect(document.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await document.save();
+      expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+      await document.close();
+      expect(cell("C3")).toContain(`<v>${value}</v>`);
+      const later = await open();
+      expect(later.waits).toBe(false);
+      expect(later.snapshot()).toMatchObject({ dirty: false, changed: false, message: undefined });
+      await later.close();
+    };
+
+    it.each<[string, readonly Write[], boolean]>([
+      ["the first edit does not fit", ["begin"], false],
+      ["a later edit does not fit", ["begin", "append"], true],
+      ["nothing can be written", ["begin", "append", "update", "remove"], true],
+      ["the store does not even open", ["claim", "begin", "append", "update", "remove"], false],
+    ])("Keep takes the latest edits along when %s", async (_, writes, earlier) => {
+      for (const recovers of [false, true]) {
+        name++;
+        disk = new Uint8Array(book());
+        const document = await open();
+        if (earlier) await run(document, enter("C3", "55"));
+        const works = broken(...writes);
+        await run(document, enter("C3", "99"));
+        await vi.waitFor(() => expect(document.snapshot().message?.kind).toBe("unkept"));
+        await changes(document);
+        if (recovers) works();
+        const next = await again(document, "keep");
+        if (!recovers) expect(next.snapshot().message?.kind).toBe("unkept");
+        await arrives(next);
+        works();
+        expect(cell("H20")).toContain(">a note<");
+      }
+    });
+
+    it("waits for writes that are still under way", async () => {
+      // The lock of the file is only waited for so long, so the order must not hang on it.
+      vi.stubGlobal("navigator", { language: "en-US" });
+      disk = new Uint8Array(book());
+      const document = await open();
+      const { begin } = sheetDrafts;
+      let go = () => {};
+      const waits = new Promise<void>((resolve) => (go = resolve));
+      const slow = vi.spyOn(sheetDrafts, "begin").mockImplementationOnce(async (...input) => {
+        await waits;
+        return begin(...input);
+      });
+      await run(document, enter("C3", "99"));
+      await changes(document);
+      const closing = document.close();
+      const opening = open("keep");
+      go();
+      const next = await opening;
+      await closing;
+      slow.mockRestore();
+      await arrives(next);
+      expect(cell("H20")).toContain(">a note<");
+    });
+
+    it("takes along what is typed at that moment, and names what the workbook refuses", async () => {
+      disk = new Uint8Array(book());
+      const document = await open();
+      const works = broken("begin", "append");
+      await run(document, enter("C3", "55"));
+      await changes(document);
+      const typing = document.enterLeft({ kind: "enter", sheet: 0, at: at("C3"), text: "99" });
+      const next = await again(document, "keep");
+      await typing;
+      works();
+      await arrives(next);
+    });
+
+    it("keeps them within reach when they no longer fit, and offers a copy", async () => {
+      disk = new Uint8Array(book());
+      const document = await open();
+      const works = broken("begin", "append", "update");
+      await run(document, enter("C3", "99"));
+      await changes(document, { A3: "S9" });
+      let next = await again(document, "keep");
+      for (const resolve of ["ask", "keep"] as const) {
+        expect(next.waits).toBe(true);
+        expect(next.snapshot()).toMatchObject({ changed: true, editable: false });
+        expect(cell("C3", 1, await next.mine())).toContain("<v>99</v>");
+        next = await again(next, resolve);
+      }
+      expect(next.snapshot().message).toMatchObject({ kind: "unplaced", changed: ["Data!A3"] });
+      works();
+      // Once it fits, it is in the store, for a window that knows nothing of this one.
+      next = await again(next);
+      expect(next.waits).toBe(true);
+      expect((await sheetDrafts.claim(next["key"], "another")).draft?.commands).toHaveLength(1);
+      await next.close();
+    });
+
+    it("lets go of them on Discard, and only then", async () => {
+      for (const works of [true, false]) {
+        name++;
+        disk = new Uint8Array(book());
+        const document = await open();
+        const restore = broken("begin", "append");
+        await run(document, enter("C3", "99"));
+        await changes(document);
+        if (works) restore();
+        const next = await again(document, "discard");
+        expect(next.waits).toBe(false);
+        expect(next.snapshot()).toMatchObject({ dirty: false, changed: false });
+        await next.close();
+        restore();
+        const later = await open();
+        expect(later.waits).toBe(false);
+        expect(later.snapshot().dirty).toBe(false);
+        await later.close();
+        expect(cell("C3")).toContain("<v>10</v>");
+      }
+    });
+
+    it("has them after leaving the file and coming back, and not once they are undone or saved", async () => {
+      disk = new Uint8Array(book());
+      const works = broken("begin", "append", "update");
+      let document = await open();
+      await run(document, enter("C3", "99"));
+      document = await again(document);
+      expect(document.snapshot()).toMatchObject({ dirty: true, message: { kind: "unkept" } });
+      await run(document, enter("B14", "8"));
+      document = await again(document);
+      await run(document, undo, undo);
+      document = await again(document);
+      expect(document.snapshot()).toMatchObject({ dirty: false, message: undefined });
+      await run(document, enter("C3", "98"));
+      document = await again(document);
+      await arrives(document, "98");
+      works();
+      expect(cell("B14")).toContain("<v>6</v>");
+    });
+
+    it("knows a save that arrives after the file was left", async () => {
+      disk = new Uint8Array(book());
+      const works = broken("begin", "append", "update");
+      let answer = () => {};
+      const waits = new Promise<void>((resolve) => (answer = resolve));
+      const document = await open("ask", async (input) => {
+        const saved = await store(input);
+        await waits;
+        return saved;
+      });
+      await run(document, enter("C3", "99"));
+      const saving = document.save();
+      await vi.waitFor(() => expect(cell("C3")).toContain("<v>99</v>"));
+      await document.close();
+      answer();
+      await saving;
+      disk = new Uint8Array(book({ C3: 84 }));
+      const later = await open();
+      expect(later.waits).toBe(false);
+      expect(later.snapshot()).toMatchObject({ dirty: false, changed: false });
+      await later.close();
+      works();
+    });
+
+    it("lets another window's newer draft go first, and still has its own after", async () => {
+      disk = new Uint8Array(book());
+      const document = await open();
+      const works = broken("begin", "append");
+      await run(document, enter("C3", "99"));
+      await document.close();
+      works();
+      const key = document["key"];
+      const { base, state } = { base: document["base"], state: document["draft"] };
+      await sheetDrafts.claim(key, "another");
+      const commands = [enter("B14", "8")];
+      await sheetDrafts.begin(key, "another", { base, state, commands });
+      let next = await open();
+      expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await next.save();
+      await next.close();
+      expect(cell("B14")).toContain("<v>8</v>");
+      expect(cell("C3")).toContain("<v>10</v>");
+      next = await open();
+      expect(next.waits).toBe(true);
+      next = await again(next, "keep");
+      await arrives(next);
+      expect(cell("B14")).toContain("<v>8</v>");
+    });
+  });
+
   describe("when they could not be stored, but were saved", () => {
     const outside = { A1: "Mass (g)", C3: 77 };
     const unstored = async (save?: typeof saveOfficeFile) => {
@@ -1204,9 +1419,10 @@ describe("keeping edits when the file changed", () => {
       failing.mockRestore();
       expect(cell("C3")).toContain("<v>77</v>");
       const again = await open();
-      expect(again.waits).toBe(true);
+      expect(again.waits).toBe(false);
+      expect(again.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await again.save();
       await again.close();
-      await keep();
       expect(cell("C3")).toContain("<v>99</v>");
     });
 
@@ -1291,7 +1507,6 @@ describe("keeping edits when the file changed", () => {
     it("adds nothing to the earlier draft, though it was entered before storing failed", async () => {
       disk = new Uint8Array(book());
       await leave([enter("C3", "99")], book(outside));
-      const { begin } = sheetDrafts;
       const document = await open("keep");
       await document.close();
       disk = new Uint8Array(book({ ...outside, C3: 84 }));
@@ -1307,15 +1522,12 @@ describe("keeping edits when the file changed", () => {
       const next = await opening;
       failing.mockImplementationOnce(() => Promise.reject(new Error("full")));
       await Promise.all([run(next, enter("B14", "8")), run(next, enter("B15", "9"))]);
-      await next.close();
       failing.mockRestore();
-      expect(sheetDrafts.begin).toBe(begin);
-      const again = await open();
-      expect(again.waits).toBe(true);
-      const mine = await again.mine();
-      expect(cell("C3", 1, mine)).toContain("<v>99</v>");
-      expect(cell("B15", 1, mine)).not.toContain("<v>9</v>");
-      await again.close();
+      // What another window would find if this one stopped now.
+      const { draft } = await sheetDrafts.claim(next["key"], "another");
+      expect(draft?.state.changed).toBe(true);
+      expect(draft?.commands).toMatchObject([{ kind: "put" }]);
+      await next.close();
     });
 
     it("leaves the draft of a later window alone", async () => {
