@@ -265,7 +265,13 @@ function bareName(service: string, username: string): string {
  * says no name is an account of its own.
  */
 export function accountServices(input: IdentityInput): AccountService[] {
-  const saidOf = sorting(input);
+  // A saved row put with others that is someone else since isn't theirs any more, even to look at.
+  // A connector says no name, so one signed in again stays where the person put it, as a guess.
+  const saidOf = new Map(
+    [...sorting(input)].filter(
+      ([key, { set, current }]) => current || set.ways.length === 1 || key.startsWith("connector:"),
+    ),
+  );
   const firstOf = new Map(
     (input.sameKeys ?? []).flatMap(([first, ...rest]) =>
       rest.map((id) => [id, `account:${first}`] as const),

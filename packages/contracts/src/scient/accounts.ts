@@ -960,7 +960,7 @@ export type AccountsSortInput = typeof AccountsSortInput.Type;
 /** A scheduled task that runs as one account, as Accounts and the task show it. */
 export const AccountTaskPin = Schema.Struct({
   scheduledTaskId: TrimmedNonEmptyString,
-  /** Absent for a pin that couldn't be read: its task stays blocked until it is pinned again. */
+  /** Absent when it can't be read or the row is someone else's now: blocked until pinned again. */
   accountId: Schema.optional(AccountId),
   /** It may use any confirmed way into the account; otherwise only this row. */
   anyWay: Schema.Boolean,

@@ -244,6 +244,18 @@ describe("accountServices", () => {
     // One set apart is alone, and takes no later copy with it.
     const apart = accountServices({ accounts: [a, late, other], sets: [set(a)] });
     expect(apart[0]!.accounts.map(({ ways }) => names(ways))).toEqual([["a"], ["late"], ["other"]]);
+    // Someone else's by now, a sign-in leaves who it was put with; a connector, naming no one, stays.
+    const noa = row("a", { username: "noa@example.com" });
+    const again = { ...drive, authRevision: 2 };
+    const later = accountServices({
+      accounts: [noa, late],
+      connectors: [again],
+      sets: [set(a, drive, late)],
+    });
+    expect(later.flatMap(({ accounts }) => accounts.map(({ ways }) => names(ways)))).toEqual([
+      ["drive", "late"],
+      ["a"],
+    ]);
   });
 
   it("shows every way exactly once, whatever the sorting says", () => {

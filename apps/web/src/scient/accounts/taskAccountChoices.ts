@@ -5,7 +5,7 @@ import {
   type AccountTaskPin,
   type AccountsSnapshot,
 } from "@t3tools/contracts";
-import { confirmedWays, serviceOf } from "@t3tools/shared/scientAccountIdentity";
+import { confirmedWays, serviceOf, signInAddress } from "@t3tools/shared/scientAccountIdentity";
 import { siteHost } from "@t3tools/shared/scientSiteMatch";
 
 /** One thing a task may run as: an account, by any sign-in into it, or one sign-in alone. */
@@ -73,14 +73,19 @@ export function taskAccountChoices(
     .sort(
       ([a], [b]) => a!.service.localeCompare(b!.service) || a!.username.localeCompare(b!.username),
     );
-  const labels = groups.map(([first]) => labelOf(first!.row));
+  const rowsOf = groups.map(([first]) => first!.row);
   return groups.flatMap((group, index) => {
-    const alike = labels.some((label, other) => other !== index && label === labels[index]);
-    return alike
-      ? group.map((choice) => ({ ...choice, place: `${choice.place} · ${siteName(choice.row)}` }))
-      : group;
+    const row = rowsOf[index]!;
+    const alike = rowsOf.filter((other) => other !== row && labelOf(other) === labelOf(row));
+    if (alike.length === 0) return group;
+    // Two tenants of one site differ only by where they sign in.
+    const where = alike.some((other) => siteName(other) === siteName(row)) ? addressOf : siteName;
+    return group.map((choice) => ({ ...choice, place: `${choice.place} · ${where(choice.row)}` }));
   });
 }
+
+const addressOf = ({ details }: AccountSummary) =>
+  details.kind === "website" ? signInAddress(details).replace(/^https?:\/\//, "") : "";
 
 const siteName = ({ details }: AccountSummary) =>
   "sites" in details ? siteHost(details.sites[0] ?? "") : "";

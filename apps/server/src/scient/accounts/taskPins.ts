@@ -44,6 +44,7 @@ import {
   UNREADABLE_PIN,
   usernameOf,
   waitReason,
+  WAITS_FOR_CHECK,
 } from "./taskPinRules.ts";
 import {
   withCredentialAnalytics,
@@ -387,8 +388,7 @@ export const scheduledRunGateLayer = Layer.effect(
         started = { ...rest, waiting: at, waitingFor: "check" };
         return started;
       });
-      if (started !== undefined)
-        yield* taskNeed(task, started.accountId, "Waiting: Scient couldn't check its sign-in");
+      if (started !== undefined) yield* taskNeed(task, started.accountId, WAITS_FOR_CHECK);
     }, Effect.exit);
     const checkPinned = Effect.fn("ScheduledRunGate.checkPinned")(function* (
       task: Pick<ScheduledTask, "id" | "projectId" | "threadId" | "title">,

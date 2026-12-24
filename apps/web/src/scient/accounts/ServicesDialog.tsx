@@ -46,11 +46,12 @@ import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { ControlsMenu } from "./AccountControls";
 import { AccountLogo, SiteFavicon } from "./AccountLogo";
-import { ownAccount, sameAccount, type Sorting } from "./accountSorting";
+import { ownAccount, sameAccount, wayMark, type Sorting } from "./accountSorting";
 import {
   controllableWays,
   matchesServiceAccount,
   matchingServices,
+  namingWay,
   serviceAccountName,
   serviceNames,
   wayIsOff,
@@ -77,6 +78,8 @@ type RenderAccount = (
 /** Whose way `way` is, to be said by choosing an account. */
 interface Choosing {
   readonly way: AccountWayRef;
+  /** Who it was when the person began. */
+  readonly as: string | undefined;
   readonly name: string;
   readonly service: string;
 }
@@ -111,13 +114,15 @@ export function ServicesDialog({
   const m = useMessages();
   const [query, setQuery] = useState(initialQuery);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [choosing, setChoosing] = useState<Choosing | null>(null);
+  const [chosen, setChoosing] = useState<Choosing | null>(null);
   const sort = useAccountCommand(accountsState.sort, environmentId);
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   ).data?.tasks;
   const sets: ReadonlyArray<AccountSet> = snapshot.accountSets ?? [];
   const sortable = { accounts: snapshot.accounts, connectors, sets };
+  // Someone else's meanwhile, it is no longer what the person is sorting.
+  const choosing = chosen && wayMark(sortable, chosen.way) === chosen.as ? chosen : null;
   const apply = async (sorting: Sorting | undefined, title: string) => {
     if (!sorting || !(await sort(sorting.change)).ok) return;
     toastManager.add({
@@ -194,11 +199,11 @@ export function ServicesDialog({
                 renderItem={({ item: { service, account } }) => (
                   <SettingsRow
                     {...clickableAccountRow(() => {
-                      const target = account.ways.find((way) => way.type !== "source-control");
+                      const target = namingWay(account);
                       if (!target) return;
                       setChoosing(null);
                       void apply(
-                        sameAccount(sortable, choosing.way, target.ref),
+                        sameAccount(sortable, choosing.way, target),
                         m(
                           msg`${{ name: choosing.name }} is the same account as ${{ account: serviceAccountName(account) }}`,
                         ),
@@ -264,7 +269,12 @@ export function ServicesDialog({
                               renderAccount={renderAccount}
                               onSame={(way) => {
                                 setQuery("");
-                                setChoosing({ way: way.ref, name: wayName(way), service });
+                                setChoosing({
+                                  way: way.ref,
+                                  as: wayMark(sortable, way.ref),
+                                  name: wayName(way),
+                                  service,
+                                });
                               }}
                               onOwn={(way) =>
                                 void apply(

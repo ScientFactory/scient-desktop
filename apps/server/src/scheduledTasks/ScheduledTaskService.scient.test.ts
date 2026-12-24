@@ -1498,6 +1498,8 @@ it.effect("a task and the account it runs as are saved together or not at all", 
       const stale2 = { ...(yield* now).pin!, username: "noa" };
       yield* accounts.updateTaskPin(hourly.id, () => stale2);
       expect((yield* toggle.pipe(Effect.flip)).message).toContain("changed since");
+      // Shown as nobody's until then, never as whoever the row is now.
+      expect((yield* accounts.snapshot).taskPins?.[0]?.accountId).toBeUndefined();
       yield* saveTaskAs({
         task: only,
         account: one,

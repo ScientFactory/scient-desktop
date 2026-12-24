@@ -1,7 +1,9 @@
 /** What a task pin allows, read wherever an account is used: the scheduler and Accounts alike. */
 import {
   DEFAULT_BROWSER_PROFILE_ID,
+  type AccountNeedsYou,
   type AccountSet,
+  type AccountSignInState,
   type AccountSummary,
   type AccountTarget,
   type AccountTaskPin,
@@ -186,16 +188,27 @@ export function pinInUse(pin: TaskPin, among: PinnedAmong): TaskPin | undefined 
   return stillPinned(using, row) ? { ...chosen, ...using } : undefined;
 }
 
+const SIGNED_OUT: ReadonlySet<AccountSignInState | undefined> = new Set([
+  "signed-out",
+  "needs-you",
+  "password-rejected",
+  "code-rejected",
+] as const);
+/** What a task's Needs you says while a look at its sign-in is still owed. */
+export const WAITS_FOR_CHECK = "Waiting: Scient couldn't check its sign-in";
+
 /**
  * Pins whose chosen sign-in this write removed, moved to another way into the same account when
  * the person allowed any. One with none stays, and its task stops, as a locked one does. A run
  * going on now stays bound to what was checked for it: only a check lets one use the new sign-in.
+ * What still asks the person about a wait asks about the new one; what they dismissed stays so.
  */
 export function withPinsMoved<
   S extends {
     readonly accounts: ReadonlyArray<{ readonly summary: AccountSummary }>;
     readonly accountSets?: ReadonlyArray<AccountSet> | undefined;
     readonly taskPins?: ReadonlyArray<unknown> | undefined;
+    readonly needsYou?: ReadonlyArray<AccountNeedsYou> | undefined;
   },
 >(before: S, after: S): S {
   if (!after.taskPins?.length || before.accounts === after.accounts) return after;
@@ -205,6 +218,7 @@ export function withPinsMoved<
     accountSets: before.accountSets,
   };
   let moved = false;
+  let needsYou = after.needsYou ?? [];
   const taskPins = after.taskPins.map((entry) => {
     const pin = Option.getOrUndefined(decodePin(entry));
     if (!pin?.anyWay || kept.has(pin.accountId)) return entry;
@@ -212,6 +226,26 @@ export function withPinsMoved<
     const next = ways.find(({ accountId }) => accountId === pin.using?.accountId) ?? ways[0];
     if (next === undefined) return entry;
     moved = true;
+    // Seen signed out, the new one is what the task waits for. Not looked at yet, a look comes first.
+    const signInWait = waitReason(pin) === "sign-in";
+    const toCheck = signInWait && !SIGNED_OUT.has(next.signIn?.state);
+    const taskNeed = taskNeedId(pin.scheduledTaskId);
+    const asked = before.needsYou?.find(
+      ({ needId }) => needId === (signInWait ? `sign-in:${pin.accountId}` : taskNeed),
+    );
+    if (asked) {
+      const needId = signInWait && !toCheck ? `sign-in:${next.accountId}` : taskNeed;
+      needsYou = [
+        ...needsYou.filter((need) => need.needId !== needId),
+        {
+          ...asked,
+          needId,
+          accountId: next.accountId,
+          ...(signInWait ? { name: next.name } : {}),
+          ...(toCheck ? { detail: WAITS_FOR_CHECK } : {}),
+        },
+      ];
+    }
     const { using, ...rest } = pin;
     const checked = using ?? {
       accountId: pin.accountId,
@@ -224,9 +258,10 @@ export function withPinsMoved<
       ...rest,
       ...pinnedAs(next),
       ...(checked.accountId === next.accountId ? {} : { using: checked }),
+      ...(toCheck ? { waitingFor: "check" as const } : {}),
     };
   });
-  return moved ? { ...after, taskPins } : after;
+  return moved ? { ...after, taskPins, ...(needsYou.length ? { needsYou } : {}) } : after;
 }
 
 /**
@@ -324,21 +359,22 @@ export function shownTaskPins(
   stored: ReadonlyArray<unknown>,
   accounts: ReadonlyArray<AccountSummary>,
 ): ReadonlyArray<AccountTaskPin> {
-  // One an earlier build made reads as it would be made now, while it still is that sign-in.
-  const markOf = (pin: TaskPin) => {
-    const row = accounts.find((each) => each.accountId === pin.accountId);
-    return pinMark(stillPinned(pin, row) ? { ...pin, ...pinnedAs(row) } : pin);
-  };
   const { pins, unreadable } = readTaskPins(stored);
   return [
-    ...pins.map((pin) => ({
-      scheduledTaskId: pin.scheduledTaskId,
-      accountId: pin.accountId,
-      anyWay: pin.anyWay === true,
-      mark: markOf(pin),
-      environmentId: pin.environmentId,
-      ...(pin.waiting === undefined ? {} : { waiting: pin.waiting }),
-    })),
+    ...pins.map((pin) => {
+      const row = accounts.find((each) => each.accountId === pin.accountId);
+      const still = stillPinned(pin, row);
+      return {
+        scheduledTaskId: pin.scheduledTaskId,
+        // Someone else's by now, the row is not who the task runs as.
+        ...(row === undefined || still ? { accountId: pin.accountId } : {}),
+        anyWay: pin.anyWay === true,
+        // One an earlier build made reads as it would be made now.
+        mark: pinMark(still ? { ...pin, ...pinnedAs(row) } : pin),
+        environmentId: pin.environmentId,
+        ...(pin.waiting === undefined ? {} : { waiting: pin.waiting }),
+      };
+    }),
     ...unreadable.map(({ scheduledTaskId }) => ({ scheduledTaskId, anyWay: false, mark: "" })),
   ];
 }

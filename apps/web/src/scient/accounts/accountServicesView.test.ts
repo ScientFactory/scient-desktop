@@ -14,6 +14,7 @@ import { ownAccount, sameAccount } from "./accountSorting";
 import {
   controllableWays,
   matchingServices,
+  namingWay,
   serviceAccountName,
   serviceNames,
   serviceViews,
@@ -28,9 +29,9 @@ function site(
   name: string,
   username: string | undefined,
   host: string,
-  more: Partial<AccountSummary> & { profileId?: string } = {},
+  more: Partial<AccountSummary> & { profileId?: string; loginUrl?: string } = {},
 ): AccountSummary {
-  const { profileId, ...rest } = more;
+  const { profileId, loginUrl, ...rest } = more;
   made += 1;
   return {
     accountId: AccountId.make(`acc_${String(made).padStart(8, "0")}`),
@@ -40,6 +41,7 @@ function site(
       sites: [`https://${host}`],
       ...(username ? { username } : {}),
       ...(profileId ? { profileId } : {}),
+      ...(loginUrl ? { loginUrl } : {}),
     } as AccountSummary["details"],
     secrets: {},
     controls: defaultAccountControls("website"),
@@ -166,6 +168,17 @@ describe("sorting", () => {
       refOf(noa),
       wayOfDrive,
     ]);
+
+    // What the person picks is the way that names the account, not one shown first beside it.
+    const token = site("Token", undefined, "github.com", { createdAt: at(0) });
+    const { change } = sameAccount(
+      { ...input, accounts: [token, main] },
+      refOf(main),
+      refOf(token),
+    )!;
+    const [shown] = viewOf([token, main], { sets: change.sets })[0]!.accounts;
+    expect([serviceAccountName(shown!), wayName(shown!.ways[0]!)]).toEqual(["ada-lab", "Token"]);
+    expect(namingWay(shown!)).toEqual(refOf(main));
   });
 
   it("sets one apart, and says nothing for a way that is gone", () => {
@@ -206,6 +219,12 @@ describe("what a task can run as", () => {
       [`any:${moodle.accountId}`, "Campus · moodle.northfield.edu"],
       [`any:${library.accountId}`, "Campus · library.northfield.edu"],
     ]);
+    // Two tenants of one site are told apart by where they sign in.
+    const tenants = ["north", "south"].map((name) =>
+      site("Lab", "ada", "example.com", { loginUrl: `https://example.com/login/${name}` }),
+    );
+    const places = taskAccountChoices(snapshot(tenants), undefined).map(({ place }) => place);
+    expect(new Set(places).size).toBe(2);
   });
 
   it("always lists the one it runs as now", () => {

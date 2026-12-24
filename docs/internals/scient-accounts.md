@@ -330,8 +330,10 @@ about identity is written on a row, and two relations are never mixed:
 
 The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
 set is no longer guessed about; a set of one is an account of its own. Each member keeps what it was
-(`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is still shown
-there, but confirmed no longer. A sorting names the sets it saw (`was`) and is refused when they
+(`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is confirmed no
+longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
+says no name, is still shown there. "Same account as…" joins the way that names the account
+(`namingWay`), and keeps what was said of it only while it is who that was said of. A sorting names the sets it saw (`was`) and is refused when they
 changed since, so an Undo pressed late never overwrites a newer choice.
 
 **Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
@@ -2039,7 +2041,9 @@ written with the verdict. Only a look that worked changes `using`; a failed one 
 below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
 swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
 saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`), and a run
-already going stops, since nothing has looked at that way for it. Earlier builds ignore these fields
+already going stops, since nothing has looked at that way for it. A wait for the removed row, and what
+still asks the person about it, goes to the new one if it was seen signed out; otherwise the task waits
+for a `check` of it. Earlier builds ignore these fields
 and hold the task to its chosen row. They also drop `accountSets` when they save, so what the person
 sorted has to be sorted again after going back to one.
 
@@ -2060,7 +2064,8 @@ Every change from the person's own screens names the pin it replaces (`was`, an 
 and is refused once it is another, as a save over a newer task revision is. Undo of an unpin also names
 the pin it gives back (`undo`) and is refused when the sign-in is by then someone else's, and a new
 choice who the sign-in was when it was chosen (`as`, its `rowMark`). One that names nobody only changes
-how the task runs as who it already does. A task edited
+how the task runs as who it already does. A pin whose row is someone else's by now is shown with no
+account ("Sign-in unavailable"), never under whoever the row is. A task edited
 or paused while its gate looked never starts with what was read before: the row's `updated_at` is
 compared as the run is marked started, and the task is read and looked at again. One that became
 webhook-run by then sends nothing: only a delivery runs it.

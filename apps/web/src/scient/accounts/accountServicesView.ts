@@ -115,6 +115,12 @@ export const wayName = (way: ServiceWay): string =>
 export const serviceAccountName = ({ username, ways }: ServiceAccountView): string =>
   username ?? (ways[0] ? wayName(ways[0]) : "");
 
+/** The way that says who an account is, not another shown beside it. None for Source Control's. */
+export const namingWay = ({ id, ways }: ServiceAccountView): AccountWayRef | undefined =>
+  ways.flatMap((way) =>
+    way.type !== "source-control" && wayKey(way.ref) === id ? [way.ref] : [],
+  )[0];
+
 export function matchesServiceAccount(
   service: string,
   account: ServiceAccountView,

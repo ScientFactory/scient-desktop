@@ -36,6 +36,9 @@ function named({ accounts, connectors }: Sortable, way: AccountWayRef) {
   return connector && { way, as: connectorMark(connector) };
 }
 
+/** Who `way` is now, to tell whether it still is when the person has chosen. */
+export const wayMark = (input: Sortable, way: AccountWayRef) => named(input, way)?.as;
+
 function sorting(
   sets: ReadonlyArray<AccountSet>,
   ways: ReadonlyArray<AccountWayRef>,

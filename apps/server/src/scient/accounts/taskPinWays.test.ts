@@ -323,11 +323,38 @@ describe("a task's other ways into its account", () => {
     }).pipe(Effect.scoped),
   );
 
+  /** The chosen sign-in removed while the task waits for it, and the person was asked. */
+  const removedWhileWaiting = Effect.fnUntraced(function* (
+    service: AccountsServiceShape,
+    first: AccountId,
+  ) {
+    const waiting = { waiting: "2026-11-01T07:00:00.000Z", waitingFor: "sign-in" as const };
+    yield* service.updateTaskPin(TASK, (pin) => ({ ...pin!, ...waiting }));
+    yield* service.setNeedsYou({
+      needId: `sign-in:${first}`,
+      name: "Hours",
+      detail: "Waiting for you to sign in",
+      action: "sign-in",
+      accountId: first,
+    });
+    yield* service.remove(first);
+    return { needsYou: (yield* service.snapshot).needsYou, pin: (yield* service.taskPins)[0] };
+  });
+
   it.effect("moves with the account when its chosen sign-in is removed", () =>
     Effect.gen(function* () {
-      const { service, first, second, uses, now } = yield* twoWays();
-      yield* service.remove(first);
-      expect(yield* now).toMatchObject({ accountId: second, profileId: "second", anyWay: true });
+      const { service, first, second, uses } = yield* twoWays();
+      const { needsYou, pin } = yield* removedWhileWaiting(service, first);
+      expect(pin).toMatchObject({ accountId: second, profileId: "second", anyWay: true });
+      // Nobody has looked at the one it waits for now, so that is what it waits for.
+      expect(pin).toMatchObject({ waitingFor: "check" });
+      expect(needsYou).toMatchObject([{ needId: `scheduled-task:${TASK}`, accountId: second }]);
+      // One already seen signed out is asked for by name.
+      const out = yield* twoWays();
+      yield* out.service.recordCheck(out.second, { state: "signed-out" });
+      const asked = yield* removedWhileWaiting(out.service, out.first);
+      expect(asked.pin).toMatchObject({ accountId: out.second, waitingFor: "sign-in" });
+      expect(asked.needsYou).toMatchObject([{ needId: `sign-in:${out.second}` }]);
       // Moved, not checked: a run going on doesn't follow it there.
       expect(yield* uses(second, "second")).toBe(WAY_GONE);
       const gate = yield* gateOf(service, browser({ second: ME }).service);
