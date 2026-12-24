@@ -50,22 +50,9 @@ export function replaceFieldText(field: TextField, next: string): void {
 }
 
 /**
- * The field's edit of `base` into `typed`, made to `current` instead: the new text and the caret
- * after the edit. Where both changed the same words, both new texts stay.
- */
-function rebaseFieldEdit(base: string, typed: string, current: string) {
-  const { start, end, afterEnd } = sourceStringChange(base, typed);
-  const insert = typed.slice(start, afterEnd);
-  const mapped = mapFieldSelection(base, current, { anchor: start, head: end });
-  return {
-    value: current.slice(0, mapped.anchor) + insert + current.slice(mapped.head),
-    caret: mapped.anchor + insert.length,
-  };
-}
-
-/**
  * The node's text became `current` while an input method held the field, which still shows an
  * edit of `base`: only the writer's own edit goes onto the new text, never the old text around it.
+ * It replaces what the writer typed over if that is still whole, else goes in where that began.
  */
 export function rebaseFieldText(field: TextField, base: string, current: string): void {
   const typed = field.value;
@@ -74,8 +61,13 @@ export function rebaseFieldText(field: TextField, base: string, current: string)
     replaceFieldText(field, current);
     return;
   }
-  const { value, caret } = rebaseFieldEdit(base, typed, current);
-  field.value = value;
+  const { start, end, afterEnd } = sourceStringChange(base, typed);
+  const insert = typed.slice(start, afterEnd);
+  let over = mapFieldSelection(base, current, { anchor: start, head: end });
+  if (over.head - over.anchor < end - start)
+    over = mapFieldSelection(base, current, { anchor: start, head: start });
+  field.value = current.slice(0, over.anchor) + insert + current.slice(over.head);
+  const caret = over.anchor + insert.length;
   field.setSelectionRange(caret, caret);
 }
 

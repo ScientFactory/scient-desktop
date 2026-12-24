@@ -181,6 +181,8 @@ describe("Scient reference node view", () => {
     ["right before what it typed over", "see old", "see ש", 5, "see my old", "see my ש", 8],
     ["before it, starting alike", "see old", "see ש", 5, "see ol/old", "see ol/ש", 8],
     ["over it", "@old", "@oשld", 3, "@new", "@שnew", 2],
+    ["over the start of what it typed over", "cat", "ש", 1, "car", "שcar", 1],
+    ["over all but the end of what it typed over", "cat", "ש", 1, "out", "שout", 1],
     ["to nothing it typed over", "@old", "@old", 4, "@new", "@new", 4],
   ])(
     "keeps IME text and a change that came while it composed, %s",
