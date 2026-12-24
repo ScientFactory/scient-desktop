@@ -1067,7 +1067,9 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   requests. The first machine listing can publish before app details arrive.
   Up to four plugin detail reads run concurrently per listing.
   The store keeps one browsing client per provider. Codex returns the whole directory
-  in one `plugin/list` response. Scient indexes compact summaries, reads full details
+  in one `plugin/list` response, over 24,000 plugins and 200 MB in December 2026.
+  `CodexCatalogStream.ts` drops each plugin's unused search keywords as they arrive, so the
+  rest fits the client's 128 MiB message limit. Scient indexes compact summaries, reads full details
   on demand and projects only the requested page. When remote listings share a native
   ID, store links distinguish them by remote ID. An installed copy keeps its native ID.
   Catalogs expire after an hour. Installed membership refreshes after 30 seconds or
