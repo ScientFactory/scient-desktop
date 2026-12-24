@@ -204,6 +204,8 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
   };
 
   const work: RenderedUpdateWork = {
+    // The writer who composes has moved on from the press.
+    endsWhileComposing: true,
     round: () => {
       const controller = steppable();
       const lease = bindings.persistence();

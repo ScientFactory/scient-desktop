@@ -2,7 +2,7 @@ import { render } from "../../../../test/render";
 import "../../../index.css";
 
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { TextSelection } from "prosemirror-state";
+import { NodeSelection, TextSelection } from "prosemirror-state";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";
 
@@ -12,7 +12,12 @@ import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurfac
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
-import { heldParses, longDocument, type HeldParses } from "./heldParses.testkit";
+import {
+  followPreparedUpdates,
+  heldParses,
+  longDocument,
+  type HeldParses,
+} from "./heldParses.testkit";
 import { MarkdownPairedViews } from "./MarkdownPairedViews";
 import type { MarkdownViewSwitch } from "./markdownViewSwitch";
 
@@ -340,6 +345,50 @@ describe("an outside change a shown paired Rendered view prepares in the worker"
     await expect.poll(() => controller.session.session.draftSource).toBe(merged);
     expect(lease.getSnapshot()).toMatchObject({ draftSource: merged, conflict: null });
     expect(lease.getSnapshot().recoverySource ?? null).toBeNull();
+    expect(screen.mainThreadParses).toEqual([]);
+  });
+
+  it("waits for a composition begun in an equation during its parse, losing none of it", async () => {
+    const parses = heldParses();
+    const source = `Line with $x^2$ math.\n\n${longDocument("Kept")}`;
+    await using screen = await renderRendered("composing", source, parses);
+    const { lease, controller } = screen;
+    const view = controller.view!;
+    let math = -1;
+    view.state.doc.descendants((node, position) => {
+      if (node.type.name === "inline_math") math = position;
+    });
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, math)));
+    const field = await vi.waitFor(() => {
+      const found = view.dom.querySelector<HTMLTextAreaElement>(".scient-markdown-math-source");
+      if (found === null || found.hidden) throw new Error("The equation field is not open yet.");
+      return found;
+    });
+    field.focus();
+    const prepared = followPreparedUpdates(controller.session);
+    parses.hold();
+    // The equation's own paragraph changes too, so showing the change rebuilds its field.
+    const outside = source
+      .replace("Line with", "A line with")
+      .replace("Paragraph 299 ", "Paragraph last ");
+    screen.changeOnDisk(outside);
+    await expect.poll(() => parses.state.waiting.length).toBe(1);
+
+    field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    field.setRangeText("y", field.value.length, field.value.length, "end");
+    parses.release();
+    await prepared();
+    // The change is ready, but the field and its text stay.
+    expect(field.isConnected && document.activeElement === field).toBe(true);
+    expect(field.value).toBe("x^2y");
+    expect(lease.getSnapshot().draftSource).toBe(source);
+
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "y" }));
+    // Both changed the paragraph: the writer's text stays, and the file's is kept to restore.
+    await expect.poll(() => lease.getSnapshot().recoverySource).toBe(outside);
+    const composed = source.replace("x^2", "x^2y");
+    expect(lease.getSnapshot()).toMatchObject({ draftSource: composed, conflict: null });
+    expect(controller.session.session.draftSource).toBe(composed);
     expect(screen.mainThreadParses).toEqual([]);
   });
 });

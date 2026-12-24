@@ -124,6 +124,7 @@ function setup(initial: string) {
   const controller = {
     session,
     isComposing: () => composing,
+    isActive: true,
     onCompositionSettled: (listener: () => void) => {
       settled.add(listener);
       return () => settled.delete(listener);
@@ -167,9 +168,9 @@ function setup(initial: string) {
     setDisk: (source: string) => {
       disk = { source, revision: `d${source.length}` };
     },
-    setComposing: (value: boolean) => {
+    setComposing: (value: boolean, notice: "noticed" | "unnoticed" = "noticed") => {
       composing = value;
-      if (!value) for (const listener of settled) listener();
+      if (!value && notice === "noticed") for (const listener of settled) listener();
     },
     settledListeners: () => settled.size,
     [Symbol.dispose]: () => {
@@ -258,6 +259,36 @@ describe("outside changes in the Rendered view", () => {
     h.updates.dispose();
     expect(h.settledListeners()).toBe(0);
   });
+
+  it.each(["during its parse", "while another editor of the document prepares it"] as const)(
+    "shows nothing under a composition begun %s, and the change once it ends",
+    async (begun) => {
+      using h = setup(LONG);
+      const detach = attach(h);
+      let answer: () => "defer" | (() => void) = () => () => {};
+      const other = h.lease.registerExternalProjection(() => answer());
+      if (begun !== "during its parse") answer = () => "defer";
+      h.setDisk(BOTH_ENDS);
+      const refreshed = h.lease.refresh();
+      await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
+      if (begun === "during its parse") h.setComposing(true);
+      h.gate.finish();
+      await settle();
+      h.setComposing(true);
+      answer = () => () => {};
+      h.lease.resumeExternalUpdates();
+      await settle();
+      expect(h.applies()).toBe(0);
+      expect(h.session.session.draftSource).toBe(LONG);
+      // Its field was removed: it ends without a notice.
+      h.setComposing(false, "unnoticed");
+      await vi.waitFor(() => expect(h.session.session.draftSource).toBe(BOTH_ENDS));
+      await expect(refreshed).resolves.toBe(true);
+      expect(h.gate.calls).toHaveLength(1);
+      other();
+      detach();
+    },
+  );
 
   it("keeps the parse the writer outdated, and shows both edits without parsing again", async () => {
     using h = setup(LONG);

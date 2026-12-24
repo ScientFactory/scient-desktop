@@ -7,10 +7,10 @@ import type { ScientMarkdownEditorView } from "../prosemirror/view";
 import type { RenderedUpdates, RenderedUpdateWork } from "./renderedUpdates";
 
 /**
- * Shows changes to the file in Rendered. The document asks for each one. While more urgent work
- * goes first, a composition runs or the worker parses, the change is deferred, and the document
- * then asks again with the file as it is by then. On refusal, Source takes the document through
- * `onRefused`.
+ * Shows changes to the file in Rendered. The document asks for each one and shows it in all its
+ * editors at once, so a result is kept here until every editor has one. A deferred change is work
+ * of the owner, which has the document ask again, with the file as it is by then, once this
+ * editor may take it. On refusal, Source takes the document through `onRefused`.
  */
 export function registerRichExternalProjection(
   controller: ScientMarkdownEditorView,
@@ -20,27 +20,24 @@ export function registerRichExternalProjection(
   onRefused: (error: Error) => void,
 ): () => void {
   const { session } = controller;
-  /** The change the document asks for, until its round. */
+  /** The change the document is asking for right now; prepared then or not at all. */
   let asked: MarkdownExternalUpdate | null = null;
   /** The change last prepared, and the editor document it was prepared against. */
   let attempt: { readonly update: MarkdownExternalUpdate; readonly doc: ProseMirrorNode } | null =
     null;
   /** What came of it, kept until the document asks for it again. */
   let result: ScientReadySourceUpdate | Error | null = null;
-  /** The document is asking right now: it need not be told to ask again. */
-  let asking = false;
   let refused = false;
   let detached = false;
 
   const work: RenderedUpdateWork = {
     round: () => {
-      const update = asked;
-      // Prepared in this round or not at all: after a wait the file is read again.
-      asked = null;
-      const behind = session.session.draftSource !== persistence.getSnapshot().draftSource;
-      if (behind || controller.isComposing()) return "wait";
-      if (update !== null) attempt = { update, doc: session.state.doc };
-      return update;
+      if (session.session.draftSource !== persistence.getSnapshot().draftSource) return "wait";
+      if (asked !== null) {
+        attempt = { update: asked, doc: session.state.doc };
+        result = null;
+      }
+      return asked;
     },
     show: (ready) => {
       result = ready;
@@ -48,12 +45,13 @@ export function registerRichExternalProjection(
     },
     ended: (error) => {
       if (error !== null) result = error;
-      if (!asking) persistence.resumeExternalUpdates();
+      if (asked === null) persistence.resumeExternalUpdates();
     },
   };
 
-  /** The result for `update`, if the editor has not changed since. */
+  /** The result for `update`, if the editor may take it now and has not changed since. */
   const resultFor = (update: MarkdownExternalUpdate) =>
+    updates.mayShow("outside") &&
     attempt !== null &&
     attempt.doc === session.state.doc &&
     attempt.update.editVersion === update.editVersion &&
@@ -76,14 +74,11 @@ export function registerRichExternalProjection(
   const unregister = persistence.registerExternalProjection((update) => {
     if (detached || session.pendingWriteback !== null) return null;
     if (resultFor(update) === null) {
-      if (updates.has("outside")) return "defer";
-      result = null;
       asked = update;
-      asking = true;
       try {
         updates.run("outside", work);
       } finally {
-        asking = false;
+        asked = null;
       }
     }
     const ready = resultFor(update);

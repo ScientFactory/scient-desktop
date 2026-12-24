@@ -19,8 +19,8 @@ const MAX_OUTDATED_ROUNDS = 8;
 
 export interface RenderedUpdateWork {
   /**
-   * The change to prepare now, read again for every round. `"wait"`: not yet (a composition, a
-   * document still changing). Null: nothing is left to do.
+   * The change to prepare now, read again for every round. `"wait"`: not yet (a document still
+   * changing). Null: nothing is left to do.
    */
   round(): MarkdownExternalUpdate | "wait" | null;
   /** The round needs a parse in the worker, so the change is shown later. */
@@ -32,6 +32,8 @@ export interface RenderedUpdateWork {
   show(ready: ScientReadySourceUpdate, change: MarkdownExternalUpdate): "done" | "next" | "again";
   /** Over, unless stopped: with an error when the text is refused or rounds stay outdated. */
   ended(error: Error | null): void;
+  /** Given up, not kept waiting, when its turn comes while the writer is composing. */
+  readonly endsWhileComposing?: true;
 }
 
 export interface RenderedUpdates {
@@ -40,13 +42,19 @@ export interface RenderedUpdates {
   /** Drops this kind of work without `ended`. */
   stop(kind: RenderedUpdateKind): void;
   has(kind: RenderedUpdateKind): boolean;
+  /**
+   * Whether this kind may change the editor right now: nothing more urgent waits or runs, and the
+   * writer is not composing. Work the owner shows has been checked; ask before showing any other.
+   */
+  mayShow(kind: RenderedUpdateKind): boolean;
   dispose(): void;
 }
 
 /**
  * The one owner of a Rendered editor's updates: one round at a time, most urgent work first.
- * A round that needs the worker replaces a less urgent one there, which gets another turn after
- * it.
+ * Whether work may go on is asked before its round and again when its result is shown: a parse
+ * leaves the writer time to compose or undo. Waiting work always has a next turn: from its own
+ * round, a timer, or the end of the more urgent work it waits for.
  */
 export function createRenderedUpdates(controller: ScientMarkdownEditorView): RenderedUpdates {
   interface Entry {
@@ -76,8 +84,14 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
     running = null;
     round?.cancel();
   };
+  /** A view without input has none to interrupt, whatever an input method left unfinished. */
+  const composing = () => controller.isActive && controller.isComposing();
+  const mayShow = (kind: RenderedUpdateKind) =>
+    !composing() && !ORDER.slice(0, ORDER.indexOf(kind)).some((urgent) => entries.has(urgent));
+
   const end = (entry: Entry, error: Error | null) => {
     entries.delete(entry.kind);
+    if (running?.entry === entry) cancelRound();
     entry.work.ended(error);
     // Unless it started new work that already waits.
     if (timer === null) go();
@@ -88,6 +102,11 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
     change: MarkdownExternalUpdate,
     outcome: ScientSourceUpdateOutcome,
   ) => {
+    if (!mayShow(entry.kind)) {
+      // Dropped, and prepared again at its turn; the session keeps the parse.
+      if (timer === null) go();
+      return;
+    }
     if (outcome.kind === "failed")
       return end(entry, new MarkdownLedgerRefusedError(outcome.reason));
     const shown = outcome.kind === "ready" ? entry.work.show(outcome, change) : "again";
@@ -100,14 +119,8 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
     later(shown === "again" ? RETRY_MS : 0);
   };
 
-  /**
-   * Runs the most urgent work's next round, unless that is what runs. A round of less urgent work
-   * goes on until this one needs the worker.
-   */
-  function go(): void {
-    clearTimer();
-    const entry = first();
-    if (entry === undefined || running?.entry === entry) return;
+  /** The entry's next round. One of less urgent work goes on until this one needs the worker. */
+  const startRound = (entry: Entry) => {
     const change = entry.work.round();
     if (change === null) return end(entry, null);
     if (change === "wait") return later(RETRY_MS);
@@ -116,16 +129,26 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
     // The session has cancelled the round this replaces.
     const round = { entry, cancel: prepared.cancel };
     running = round;
-    entry.work.pending?.();
     void prepared.ready.then((outcome) => {
       if (running !== round) return;
       running = null;
       settle(entry, change, outcome);
     });
+    entry.work.pending?.();
+  };
+
+  /** Gives the most urgent work its turn, unless that is what runs. */
+  function go(): void {
+    clearTimer();
+    const entry = first();
+    if (entry === undefined || running?.entry === entry) return;
+    if (!composing()) return startRound(entry);
+    if (entry.work.endsWhileComposing) return end(entry, null);
+    // A composition can end without its notice (its field was removed), so this looks again.
+    later(RETRY_MS);
   }
 
-  // Work that waited for a composition goes on as it settles. One that ends without this notice
-  // (its field was removed) is seen by the next wait.
+  // Work that waited for a composition goes on as it settles.
   const unsubscribe = controller.onCompositionSettled(() => {
     if (timer !== null) go();
   });
@@ -147,6 +170,7 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
       if (entries.size > 0) later(0);
     },
     has: (kind) => entries.has(kind),
+    mayShow,
     dispose: () => {
       disposed = true;
       entries.clear();

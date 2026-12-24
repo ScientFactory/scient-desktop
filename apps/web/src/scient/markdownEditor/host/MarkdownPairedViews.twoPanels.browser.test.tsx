@@ -10,11 +10,13 @@ import { MarkdownSourceSurface } from "~/components/files/FilePreviewPanel";
 import { RetainedSourceUndoContext } from "~/scient/fileSurfaces/retainedSourceUndo";
 
 import { ScientMarkdownWorkspaceSurface } from "../ScientMarkdownWorkspaceSurface";
+import type { MarkdownLedgerParser } from "../parsing/markdownLedgerWorker";
 import { createTestCheckpointStore } from "../persistence/markdownDraftCheckpointTestkit";
 import { MarkdownPersistenceRegistry } from "../persistence/markdownPersistenceRegistry";
 import { markdownViewGroup } from "../persistence/useMarkdownPersistenceLease";
 import { scientMarkdownSchema } from "../prosemirror/schema";
 import { ScientMarkdownEditorView } from "../prosemirror/view";
+import { followPreparedUpdates, heldParses, longDocument } from "./heldParses.testkit";
 import { MarkdownPairedViews } from "./MarkdownPairedViews";
 import type { MarkdownViewKind, MarkdownViewSwitch } from "./markdownViewSwitch";
 
@@ -26,6 +28,7 @@ function openDocument(name: string, source: string) {
     relativePath: "notes.md",
   };
   const disk = { source, revision: "initial" };
+  const hints = new Set<(reason: string) => void>();
   const registry = new MarkdownPersistenceRegistry({
     checkpointStore: createTestCheckpointStore(),
     createTransport: () => ({
@@ -36,7 +39,10 @@ function openDocument(name: string, source: string) {
       },
       read: async () => ({ ...disk }),
       classifyFailure: () => "terminal",
-      subscribe: () => () => {},
+      subscribe: ({ hint }) => {
+        hints.add(hint);
+        return () => hints.delete(hint);
+      },
       project: () => {},
     }),
   });
@@ -48,7 +54,16 @@ function openDocument(name: string, source: string) {
     truncated: false,
   };
   const acquire = () => registry.acquire(target, initial, undefined, markdownViewGroup(name))!;
-  return { target, disk, acquire };
+  return {
+    target,
+    disk,
+    acquire,
+    /** Another program writes the file. */
+    changeOnDisk: (next: string) => {
+      Object.assign(disk, { source: next, revision: `${disk.revision}*` });
+      for (const hint of hints) hint("changed");
+    },
+  };
 }
 
 async function openPanel(
@@ -56,6 +71,7 @@ async function openPanel(
   kind: "panel" | "dialog",
   initial: MarkdownViewKind,
   container = document.createElement("div"),
+  ledgerParser?: MarkdownLedgerParser,
 ) {
   const { target } = document_;
   const lease = document_.acquire();
@@ -79,6 +95,7 @@ async function openPanel(
             persistence={lease}
             viewBinding={binding}
             ariaLabel={`Rendered ${kind}`}
+            {...(ledgerParser ? { ledgerParser } : {})}
           />
         )}
         source={(binding) => (
@@ -253,6 +270,60 @@ describe("one Markdown document open in the side panel and the file dialog", () 
     await undo();
     await expect.poll(draft).toBe("alpha\n\nSecond paragraph.\n");
     await expect.poll(() => document_.disk.source, { timeout: 5_000 }).toBe(draft());
+  });
+
+  it("takes an undo in the dialog before an outside change the panel is still preparing", async () => {
+    const before = longDocument("Before");
+    const after = longDocument("After", "Section");
+    const document_ = openDocument("undo-first", before);
+    const inPanel = heldParses();
+    const inDialog = heldParses();
+    await using panel = await openPanel(document_, "panel", "rendered", undefined, inPanel.parser);
+    await using dialog = await openPanel(
+      document_,
+      "dialog",
+      "rendered",
+      undefined,
+      inDialog.parser,
+    );
+    await expect.poll(() => [panel.rich(), dialog.rich()]).not.toContain(null);
+    const { lease } = panel;
+    // A document-wide step, saved: the file and the document agree on it.
+    const { accepted } = lease.applyEdit({
+      basedOnVersion: lease.getSnapshot().editVersion,
+      patches: [{ start: 0, end: before.length, replacement: after }],
+      origin: "source",
+      history: "new",
+    });
+    expect(accepted).toBe(true);
+    const shown = () => [panel, dialog].map((view) => view.rich()!.session.session.draftSource);
+    await expect.poll(shown).toEqual([after, after]);
+    await expect(lease.flushNow()).resolves.toBe(true);
+
+    const panelPrepared = followPreparedUpdates(panel.rich()!.session);
+    const dialogPrepared = followPreparedUpdates(dialog.rich()!.session);
+    inPanel.hold();
+    inDialog.hold();
+    // It overlaps the step, so what is taken first decides which text the document has.
+    const outside = longDocument("After", "Part");
+    document_.changeOnDisk(outside);
+    await expect
+      .poll(() => [inPanel.state.waiting.length, inDialog.state.waiting.length])
+      .toEqual([1, 1]);
+    // The dialog has its result; the document still waits for the panel's.
+    inDialog.finishHeld();
+    await dialogPrepared();
+    dialog.rich()!.view!.focus();
+    await undo();
+    await expect.poll(() => inDialog.state.waiting.length).toBe(1);
+    inPanel.release();
+    await panelPrepared();
+    expect(lease.getSnapshot().draftSource).toBe(after);
+    inDialog.release();
+    // The writer's undo is taken, and the other program's text kept to restore.
+    await expect.poll(() => lease.getSnapshot().recoverySource).toBe(outside);
+    expect(lease.getSnapshot().draftSource).toBe(before);
+    await expect.poll(shown).toEqual([before, before]);
   });
 
   it.each(["rendered", "source", "source opened after it"] as const)(

@@ -66,6 +66,7 @@ function setup() {
   const controller = {
     session,
     isComposing: () => composing,
+    isActive: true,
     onCompositionSettled: (listener: () => void) => {
       settledListeners.add(listener);
       return () => settledListeners.delete(listener);

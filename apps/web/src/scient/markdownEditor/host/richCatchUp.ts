@@ -72,9 +72,6 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
       const { draftSource: source, editVersion } = accepted();
       // A refused rich edit is held until it is corrected or undone; the document waits for it.
       if (isShown() || controller.session.pendingWriteback !== null) return null;
-      // Read-only now would end the composition; its text is refused (an older version) and the
-      // view catches up once it has settled.
-      if (preparing === null && controller.isComposing()) return "wait";
       const moved = seen !== null && seen !== editVersion;
       seen = editVersion;
       if (moved) return "wait";
