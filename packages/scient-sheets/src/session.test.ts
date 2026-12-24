@@ -1,0 +1,430 @@
+// oxlint-disable effecttsgo/node-builtin-import -- The engine's WASM file is read straight from its package.
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+
+import { initWasm, openWorkbook } from "@betteroffice/xlsx";
+import { strFromU8, unzipSync } from "fflate";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
+
+import {
+  cellName,
+  parseCell,
+  type Region,
+  regionFromLocale,
+  type SetValue,
+  SheetSession,
+  type SheetResult,
+} from "./index.ts";
+import { makeWorkbook, numberCell, textCell } from "./testWorkbook.ts";
+
+beforeAll(async () => {
+  const entry = NodeModule.createRequire(import.meta.url).resolve("@betteroffice/xlsx");
+  await initWasm(
+    NodeFS.readFileSync(NodePath.join(NodePath.dirname(entry), "generated/xlsx_wasm_bg.wasm")),
+  );
+});
+
+const us = regionFromLocale("en-US");
+const israel = regionFromLocale("he-IL");
+
+// Identifiers as text in A, day-first dates in B, a drop-down in C, a limit in D, bold 0.00 numbers in E,
+// percents in F, a formula in G, and a column marked as text in H.
+const samples = makeWorkbook({
+  Samples: `<cols><col min="8" max="8" width="12" style="1" customWidth="1"/></cols><sheetData>
+<row r="1">${textCell("A1", "ID")}${textCell("B1", "Collected")}</row>
+<row r="2" ht="20" customHeight="1">${textCell("A2", "00012")}${numberCell("B2", 46085, 2)}${textCell("C2", "Control")}${numberCell("D2", 30)}${numberCell("E2", 1.5, 3)}${numberCell("F2", 0.5, 4)}<c r="G2"><f>D2*2</f><v>60</v></c></row>
+<row r="3">${textCell("A3", "00013")}${numberCell("B3", 46086, 2)}${textCell("C3", "Treated")}${numberCell("D3", 40)}${numberCell("E3", 2.5, 3)}${numberCell("F3", 0.25, 4)}</row>
+</sheetData><mergeCells count="1"><mergeCell ref="J1:K2"/></mergeCells><dataValidations count="2"><dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="C2:C100"><formula1>Lists!$A$1:$A$3</formula1></dataValidation><dataValidation type="whole" allowBlank="1" showErrorMessage="1" sqref="D2:D100"><formula1>0</formula1><formula2>120</formula2></dataValidation></dataValidations>`,
+  Lists: `<sheetData><row r="1">${textCell("A1", "Control")}</row><row r="2">${textCell("A2", "Treated")}</row><row r="3">${textCell("A3", "1/2")}</row></sheetData>`,
+});
+
+function open(bytes: Uint8Array = samples, region: Region = us) {
+  const workbook = openWorkbook(new Uint8Array(bytes));
+  const session = new SheetSession(workbook, bytes, { region, year: 2026 });
+  const point = (name: string) => {
+    const at = parseCell(name);
+    if (!at) throw new Error(name);
+    return at;
+  };
+  const cell = (name: string) => {
+    const at = point(name);
+    const result = workbook.readCells({
+      ranges: [
+        {
+          sheetId: workbook.sheetInfo().sheetIds[0] ?? "",
+          range: { kind: "rowCol", start: at, end: at },
+        },
+      ],
+    });
+    if (!result.ok) throw new Error(result.failure.message);
+    return result.ranges[0]?.cells[0]?.[0];
+  };
+  return {
+    workbook,
+    session,
+    type: (name: string, text: string) =>
+      session.run({ kind: "enter", sheet: 0, at: point(name), text }),
+    paste: (name: string, rows: string[][]) =>
+      session.run({ kind: "paste", sheet: 0, at: point(name), rows }),
+    set: (name: string, rows: SetValue[][]) =>
+      session.run({ kind: "set", sheet: 0, at: point(name), rows }),
+    value: (name: string) => {
+      const value = cell(name)?.value;
+      return value && "value" in value ? value.value : null;
+    },
+    shown: (name: string) => cell(name)?.displayText,
+    formula: (name: string) => cell(name)?.formula,
+    column: (from: string, rows: number) => {
+      const { row, col } = point(from);
+      return Array.from({ length: rows }, (_, index) => {
+        const value = cell(cellName({ row: row + index, col }))?.value;
+        return value && "value" in value ? value.value : null;
+      });
+    },
+    /** The cell as the saved file has it, and its style's XML. */
+    saved: (name: string) => {
+      const outcome = session.save();
+      if (!outcome.ok) throw new Error(JSON.stringify(outcome.problems));
+      const parts = unzipSync(outcome.bytes);
+      const sheet = strFromU8(parts["xl/worksheets/sheet1.xml"] ?? new Uint8Array());
+      const xml = new RegExp(`<c r="${name}"[^>]*?(?:/>|>.*?</c>)`).exec(sheet)?.[0];
+      const styles = strFromU8(parts["xl/styles.xml"] ?? new Uint8Array());
+      const list = /<cellXfs[^>]*>(.*)<\/cellXfs>/s.exec(styles)?.[1] ?? "";
+      const index = Number(/ s="(\d+)"/.exec(xml ?? "")?.[1] ?? 0);
+      return { xml, style: list.match(/<xf .*?(?:\/>|<\/xf>)/gs)?.[index] ?? "" };
+    },
+  };
+}
+
+function reasons(result: SheetResult): string[] {
+  if (result.ok) throw new Error("It was accepted");
+  return result.refused.map((one) => `${one.cell}: ${one.reason}`);
+}
+
+describe("typing", () => {
+  it("keeps identifiers, and marks them so that Excel keeps them too", () => {
+    const book = open();
+    for (const [cell, text] of [
+      ["M5", "00123"],
+      ["M6", "2310009E13"],
+      ["M7", "SEPT2"],
+    ] as const) {
+      expect(book.type(cell, text).ok).toBe(true);
+      expect(book.value(cell)).toBe(text);
+      const { xml, style } = book.saved(cell);
+      expect(xml).toContain(`>${text}</t>`);
+      expect(style).toContain('quotePrefix="1"');
+    }
+  });
+
+  it("follows the column's own dates and format", () => {
+    const book = open();
+    const result = book.type("B4", "4/3/2026");
+    expect(book.value("B4")).toBe(46085);
+    expect(book.shown("B4")).toBe("04/03/2026");
+    expect(result).toMatchObject({
+      notes: [{ label: "4 Mar 2026", others: [{ label: "3 Apr 2026" }, { as: "text" }] }],
+    });
+  });
+
+  it("shows a date in a new column with the month as a word", () => {
+    const book = open(samples, israel);
+    book.type("M5", "4/3/2026");
+    expect(book.shown("M5")).toBe("4 Mar 2026");
+  });
+
+  it("takes another reading with one step to undo", () => {
+    const book = open();
+    const box = { top: 4, left: 12, bottom: 4, right: 12 };
+    book.type("M5", "4/3/2026");
+    expect(book.value("M5")).toBe(46115);
+    book.session.run({ kind: "choose", sheet: 0, box, other: 0 });
+    expect(book.value("M5")).toBe(46085);
+    book.session.run({ kind: "choose", sheet: 0, box, other: 1 });
+    expect(book.value("M5")).toBe("4/3/2026");
+    book.session.run({ kind: "undo" });
+    book.session.run({ kind: "undo" });
+    expect(book.value("M5")).toBe(46115);
+  });
+
+  it("starts from the cell's own format when it is typed in again", () => {
+    const book = open();
+    book.type("M5", "2026-03-04");
+    book.type("M5", "12%");
+    expect(book.shown("M5")).toBe("12%");
+    book.type("M5", "5");
+    expect(book.shown("M5")).toBe("5");
+    book.type("M5", "00123");
+    book.type("M5", "7.5");
+    expect(book.saved("M5").style).not.toContain('quotePrefix="1"');
+  });
+
+  it("keeps everything else about the cell's format", () => {
+    const book = open();
+    book.type("E2", "7");
+    expect(book.shown("E2")).toBe("7.00");
+    book.type("E3", "00123");
+    expect(book.saved("E2").style).toContain('fontId="1"');
+    expect(book.saved("E3").style).toContain('fontId="1"');
+  });
+
+  it("a column the file marks as text keeps everything as typed, in empty cells too", () => {
+    const book = open();
+    book.type("H9", "123");
+    expect(book.value("H9")).toBe("123");
+    expect(book.saved("H9").style).toContain('numFmtId="49"');
+  });
+
+  it("a short number among identifiers stays text", () => {
+    const book = open();
+    book.type("A4", "14");
+    expect(book.value("A4")).toBe("14");
+  });
+
+  it("opening a cell and entering it unchanged changes nothing", () => {
+    const book = open();
+    for (const cell of ["A2", "B2", "D2", "E2", "F2", "G2"]) {
+      const at = parseCell(cell);
+      if (at) book.type(cell, book.session.editText(0, at));
+    }
+    expect(book.session.canUndo).toBe(false);
+  });
+
+  it("clears a cell and keeps its format", () => {
+    const book = open();
+    book.type("B2", "");
+    expect(book.value("B2")).toBeNull();
+    expect(book.saved("B2").xml).toMatch(/^<c r="B2" s="2"(?:\/>|><\/c>)$/);
+  });
+});
+
+describe("rules in the file", () => {
+  it("refuse what the file does not allow, whichever way it comes", () => {
+    const book = open();
+    expect(reasons(book.type("C4", "Contrl"))).toEqual(["C4: Allowed: Control, Treated, 1/2"]);
+    expect(reasons(book.type("D4", "150"))).toEqual(["D4: Allowed: a whole number 0–120"]);
+    expect(
+      reasons(
+        book.paste("C4", [
+          ["Control", "5"],
+          ["x", "500"],
+        ]),
+      ),
+    ).toHaveLength(2);
+    expect(reasons(book.set("D4", [[{ number: 500 }]]))).toHaveLength(1);
+    expect(
+      reasons(
+        book.session.run({
+          kind: "replace",
+          sheet: 0,
+          find: "Control",
+          replacement: "Other",
+        }),
+      ),
+    ).toEqual(["C2: Allowed: Control, Treated, 1/2"]);
+    expect(book.session.canUndo).toBe(false);
+    expect(book.value("C4")).toBeNull();
+  });
+
+  it("accept the file's own items as they are written", () => {
+    const book = open();
+    expect(book.type("C4", "1/2").ok).toBe(true);
+    expect(book.value("C4")).toBe("1/2");
+    expect(book.session.dropDown(0, { row: 3, col: 2 })).toEqual(["Control", "Treated", "1/2"]);
+  });
+
+  it("refuse the covered part of a merged cell", () => {
+    expect(reasons(open().type("K2", "x"))).toEqual(["K2: K2 follows a merged cell"]);
+  });
+});
+
+describe("pasting", () => {
+  it("reads each column as a whole, in one step to undo", () => {
+    const book = open();
+    book.paste("M5", [
+      ["00123", "4/3/2026", "1.5"],
+      ["10000", "25/3/2026", "2"],
+    ]);
+    expect([book.value("M5"), book.value("M6")]).toEqual(["00123", "10000"]);
+    expect([book.value("N5"), book.value("N6")]).toEqual([46085, 46106]);
+    expect([book.value("O5"), book.value("O6")]).toEqual([1.5, 2]);
+    book.session.run({ kind: "undo" });
+    expect(book.value("M5")).toBeNull();
+    expect(book.session.canUndo).toBe(false);
+    book.session.run({ kind: "redo" });
+    expect(book.value("N6")).toBe(46106);
+  });
+
+  it("changes a whole doubtful column at once", () => {
+    const book = open();
+    const result = book.paste("M5", [["4/3/2026"], ["5/3/2026"], ["6/6/2026"]]);
+    expect(result).toMatchObject({ notes: [{ cells: 2, label: "3 Apr 2026" }] });
+    if (!result.ok || !result.notes[0]) throw new Error("no note");
+    book.session.run({ kind: "choose", sheet: 0, box: result.notes[0].box, other: 0 });
+    expect(book.column("M5", 3)).toEqual([46085, 46086, 46179]);
+  });
+
+  it("10,000 cells are one step to undo", () => {
+    const book = open();
+    const rows = Array.from({ length: 1000 }, (_, row) =>
+      Array.from({ length: 10 }, (_, col) => (col === 0 ? `S${row}` : String(row * col))),
+    );
+    book.paste("M5", rows);
+    expect(book.value("V1004")).toBe(8991);
+    book.session.run({ kind: "undo" });
+    expect(book.value("V1004")).toBeNull();
+    expect(book.workbook.historyState().canUndo).toBe(false);
+  });
+});
+
+describe("what agents say outright", () => {
+  it("is not read again", () => {
+    const book = open();
+    const result = book.set("M5", [
+      [
+        { text: "123" },
+        { number: 7 },
+        { date: "2026-03-04" },
+        { logical: true },
+        { formula: "D2+1" },
+        "00123",
+      ],
+    ]);
+    expect(result.ok ? [] : result.refused).toEqual([]);
+    expect([
+      book.value("M5"),
+      book.value("N5"),
+      book.value("O5"),
+      book.value("P5"),
+      book.value("Q5"),
+      book.value("R5"),
+    ]).toEqual(["123", 7, 46085, true, 31, "00123"]);
+    expect(book.shown("O5")).toBe("4 Mar 2026");
+    expect(reasons(book.set("M5", [[{ date: "4/3/2026" }]]))).toHaveLength(1);
+  });
+});
+
+describe("filling", () => {
+  it("continues numbers, codes, dates and formulas", () => {
+    const book = open();
+    book.paste("M5", [
+      ["1", "S01"],
+      ["2", "S02"],
+    ]);
+    const box = (name: string) => {
+      const [a, b] = name.split(":").map((one) => parseCell(one));
+      if (!a || !b) throw new Error(name);
+      return { top: a.row, left: a.col, bottom: b.row, right: b.col };
+    };
+    book.session.run({ kind: "fill", sheet: 0, from: box("M5:N6"), to: box("M7:N8") });
+    expect(book.column("M5", 4)).toEqual([1, 2, 3, 4]);
+    expect(book.column("N5", 4)).toEqual(["S01", "S02", "S03", "S04"]);
+    book.session.run({ kind: "fill", sheet: 0, from: box("A2:B3"), to: box("A4:B5") });
+    expect(book.column("A2", 4)).toEqual(["00012", "00013", "00014", "00015"]);
+    expect(book.shown("B5")).toBe("07/03/2026");
+    book.session.run({ kind: "fill", sheet: 0, from: box("G2:G2"), to: box("G3:G3") });
+    expect(book.formula("G3")).toBe("D3*2");
+    expect(book.value("G3")).toBe(80);
+  });
+
+  it("does not go past a limit in the file", () => {
+    const book = open();
+    const result = book.session.run({
+      kind: "fill",
+      sheet: 0,
+      from: { top: 1, left: 3, bottom: 2, right: 3 },
+      to: { top: 3, left: 3, bottom: 20, right: 3 },
+    });
+    expect(reasons(result)[0]).toBe("D12: Allowed: a whole number 0–120");
+  });
+});
+
+describe("find and replace", () => {
+  it("text stays text, numbers are read again", () => {
+    const book = open();
+    book.paste("M5", [["x5"], ["15"], ["S-1"]]);
+    book.session.run({ kind: "replace", sheet: 0, find: "x", replacement: "" });
+    expect(book.value("M5")).toBe("5");
+    book.session.run({
+      kind: "replace",
+      sheet: 0,
+      find: "15",
+      replacement: "0015",
+      box: { top: 5, left: 12, bottom: 5, right: 12 },
+    });
+    expect(book.value("M6")).toBe("0015");
+  });
+});
+
+describe("a column marked as text", () => {
+  it("keeps what is there and everything entered later", () => {
+    const book = open();
+    book.paste("M1", [["ID"], ["5"], ["6"]]);
+    book.session.run({ kind: "markText", sheet: 0, col: 12 });
+    expect(book.column("M1", 3)).toEqual(["ID", 5, 6]);
+    book.type("M4", "123");
+    book.type("M900", "4/3/2026");
+    book.type("M1500", "77");
+    expect(book.value("M4")).toBe("123");
+    expect(book.value("M900")).toBe("4/3/2026");
+    expect(book.saved("M4").style).toContain('numFmtId="49"');
+  });
+});
+
+describe("formulas", () => {
+  it("refuses what Excel would work out differently or could not read", () => {
+    const book = open();
+    for (const text of [
+      "=SEQUENCE(3,2)",
+      "=SORT(UNIQUE(A2:A3))",
+      "=D2:D3*2",
+      "=SUM(D2:D3*2)",
+      "=D2:D3",
+    ])
+      expect(reasons(book.type("M5", text))[0], text).toContain("cannot be saved for Excel yet");
+    expect(book.type("M5", "=LAMBDA(x,x^2)(5)").ok).toBe(false);
+    for (const text of [
+      "=SUM(D2:D3)",
+      "=SUM(D2:D3)*2",
+      "=SUMPRODUCT(D2:D3*2)",
+      '=COUNTIF(D2:D3,">5")',
+      "=SUM(D:D)",
+    ])
+      expect(book.type("M5", text).ok, text).toBe(true);
+  });
+});
+
+describe("saving", () => {
+  it("an unchanged workbook, and one with every kind of change, passes the check", () => {
+    const book = open();
+    expect(book.session.save().ok).toBe(true);
+    book.type("M5", "00123");
+    book.type("D2", "31");
+    book.type("M6", "=D2");
+    book.type("M7", "TRUE");
+    book.type("M8", "#N/A");
+    book.type("A3", "");
+    book.type("B4", "2026-03-04");
+    const outcome = book.session.save();
+    expect(outcome.ok ? [] : outcome.problems).toEqual([]);
+  });
+
+  it("checks undone cells against the original again", () => {
+    const book = open();
+    book.type("D2", "31");
+    expect(book.session.save().ok).toBe(true);
+    book.session.run({ kind: "undo" });
+    expect(book.session.save().ok).toBe(true);
+    expect(book.value("D2")).toBe(30);
+  });
+
+  it("stops when something went round the session", () => {
+    const book = open();
+    book.workbook.editCell(0, 1, 0, "00123");
+    expect(book.session.save()).toEqual({
+      ok: false,
+      problems: [{ part: "Samples", what: "A2 has another value" }],
+    });
+  });
+});

@@ -18,6 +18,7 @@
     "fflate": "0.8.3"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "vite-plus": "catalog:"
   }
 }
