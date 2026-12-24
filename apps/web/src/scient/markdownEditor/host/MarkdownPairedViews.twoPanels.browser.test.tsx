@@ -326,6 +326,63 @@ describe("one Markdown document open in the side panel and the file dialog", () 
     await expect.poll(shown).toEqual([before, before]);
   });
 
+  it.each([
+    { press: "undo", refusing: "the same view" },
+    { press: "redo", refusing: "the other panel" },
+  ])(
+    "gives up a waiting $press once $refusing holds a refused edit",
+    async ({ press, refusing }) => {
+      const first = longDocument("First");
+      const math = `Result \\(x\n+y\\).\n\n${longDocument("Second", "Section")}`;
+      const document_ = openDocument(`refused-${press}`, first);
+      const held = heldParses();
+      await using panel = await openPanel(document_, "panel", "rendered", undefined, held.parser);
+      await using dialog = await openPanel(document_, "dialog", "rendered");
+      await expect.poll(() => [panel.rich(), dialog.rich()]).not.toContain(null);
+      const { lease } = panel;
+      const draft = () => lease.getSnapshot().draftSource;
+      const shows = (text: string) =>
+        expect
+          .poll(() => [panel, dialog].map((view) => view.rich()!.session.session.draftSource))
+          .toEqual([text, text]);
+      const replaceAll = async (text: string) => {
+        const { accepted } = lease.applyEdit({
+          basedOnVersion: lease.getSnapshot().editVersion,
+          patches: [{ start: 0, end: draft().length, replacement: text }],
+          origin: "source",
+          history: "new",
+        });
+        expect(accepted).toBe(true);
+        await shows(text);
+      };
+      await replaceAll(math);
+      if (press === "redo") {
+        await replaceAll(first);
+        expect(lease.undo({ origin: "source" }).applied).toBe(true);
+        await shows(math);
+      }
+      await expect(lease.flushNow()).resolves.toBe(true);
+
+      const prepared = followPreparedUpdates(panel.rich()!.session);
+      held.hold();
+      panel.rich()!.view!.focus();
+      await (press === "undo" ? undo() : redo());
+      expect(held.state.waiting.length).toBe(1);
+      const refuser = refusing === "the same view" ? panel : dialog;
+      await makeRefusedHeading(refuser);
+      held.release();
+      await prepared();
+      refuser.rich()!.view!.focus();
+      await undo();
+      expect(lease.getPendingInput()).toBeNull();
+      // An outside change comes after waiting presses, so it is taken as it is only without one.
+      const outside = `${math}\nFrom outside.\n`;
+      document_.changeOnDisk(outside);
+      await expect.poll(draft).not.toBe(math);
+      expect(draft()).toBe(outside);
+    },
+  );
+
   it.each(["rendered", "source", "source opened after it"] as const)(
     "takes over an edit the closed dialog could not write (panel in %s)",
     async (start) => {

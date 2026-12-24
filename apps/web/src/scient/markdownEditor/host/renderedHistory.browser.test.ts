@@ -52,6 +52,7 @@ function historyLease(
   const members: Partial<MarkdownPersistenceLease> = {
     getSnapshot: coordinator.getSnapshot,
     subscribe: coordinator.subscribe,
+    getPendingInput: () => null,
     change: (source, version, options) => coordinator.change(source, version, options),
     applyEdit: (edit) => coordinator.applyEdit(edit),
     ...coordinatorHistoryLeaseMembers(coordinator),

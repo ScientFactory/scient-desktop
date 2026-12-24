@@ -119,13 +119,22 @@ export function renderedViewHistory(bindings: RenderedViewHistoryBindings): Rend
   };
 
   /**
-   * Anything edited, undone or redone elsewhere while steps wait or are queued gives them up: a
-   * press is for the step it was made at, never another one.
+   * Anything edited, undone or redone elsewhere while steps wait or are queued gives them up, also
+   * an edit held back because its text was refused: a press is for the step it was made at, never
+   * another one.
    */
   const listen = () => {
-    stopListening ??= bindings.persistence().subscribeChanges((change) => {
-      if (change.kind === "edit" || (change.kind !== "external" && !taking)) stop();
-    });
+    if (stopListening !== null) return;
+    const lease = bindings.persistence();
+    const stops = [
+      lease.subscribeChanges((change) => {
+        if (change.kind === "edit" || (change.kind !== "external" && !taking)) stop();
+      }),
+      lease.subscribe(() => {
+        if (lease.getPendingInput() !== null) stop();
+      }),
+    ];
+    stopListening = () => stops.forEach((unsubscribe) => unsubscribe());
   };
 
   /** The editor, unless the writer moved to the other view or is composing: no step then. */

@@ -837,7 +837,8 @@ document ask again at its turn.
 
 More urgent work that needs the worker interrupts a parse there. What was
 interrupted, or waited for a composition, gets another turn. An outdated round
-goes again after 100 ms and gives up after eight more in a row. Work that
+goes again after 100 ms and gives up after eight more in a row; an outside
+change starts over each time the document asks for it again. Work that
 throws ends with the error, so a view switch can offer Retry. While the
 document keeps changing, showing it waits for a pause. New ways to update
 Rendered belong in this order, not in a caller with its own retries.
