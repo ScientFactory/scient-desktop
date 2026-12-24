@@ -128,9 +128,12 @@ describe("Pi captured work admission fences", () => {
               return false;
             }),
         },
-      ).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(cancelled));
-      if (Exit.isFailure(cancelled)) assert.isTrue(Cause.hasInterruptsOnly(cancelled.cause));
+      ).pipe(Effect.flip);
+      // A typed refusal, so the server can take back history offered with this prompt.
+      assert.isTrue(
+        cancelled._tag === "ProviderAdapterTurnStartError" &&
+          cancelled.refusedBeforePrompt === true,
+      );
       assert.equal(checks, 1);
       assert.lengthOf(
         fake.allRequests().filter((r) => r.type === "prompt"),
