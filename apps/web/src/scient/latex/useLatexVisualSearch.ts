@@ -159,12 +159,12 @@ export function useLatexVisualSearch(
     },
     replaceFind: (replacement, all) => {
       if (!editor || !editable) return false;
-      const search = scientMarkdownSearchState(editor.state);
+      const { matches, target } = scientMarkdownSearchState(editor.state);
       const doc = editor.state.doc;
       // Found matches already skip locked atoms; checked again against the current document.
-      const targets = (
-        all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1)
-      ).filter((match) => unlocked(doc, match));
+      const targets = (all ? matches : target ? [target] : []).filter((match) =>
+        unlocked(doc, match),
+      );
       if (targets.length === 0) return false;
       stopReplacing.current();
       stopReplacing.current = replaceByBlock(editor, targets, replacement, commit);

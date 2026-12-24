@@ -15,6 +15,8 @@ export interface ScientMarkdownSearchState {
   readonly decorations: DecorationSet;
   readonly matches: ReadonlyArray<ScientMarkdownSearchMatch>;
   readonly query: string;
+  /** What a single replace takes: the active match, or one the replacement before it uncovered. */
+  readonly target: ScientMarkdownSearchMatch | null;
   readonly wholeWord: boolean;
 }
 
@@ -70,22 +72,24 @@ function decorationsFor(
   doc: ProseMirrorNode,
   matches: ReadonlyArray<ScientMarkdownSearchMatch>,
   activeIndex: number,
+  target = matches[activeIndex],
 ): DecorationSet {
   return DecorationSet.create(
     doc,
-    matches.map((match, index) =>
-      Decoration.inline(match.from, match.to, {
+    matches.map((match, index) => {
+      const { from, to } = index === activeIndex ? target! : match;
+      return Decoration.inline(from, to, {
         class:
           index === activeIndex
             ? "scient-markdown-search-match is-active"
             : "scient-markdown-search-match",
         "data-scient-markdown-search-match": index === activeIndex ? "active" : "match",
-      }),
-    ),
+      });
+    }),
   );
 }
 
-/** After a replacement ending at `replacedEnd`, the first match from there on becomes active. */
+/** After a replacement ending at `replacedEnd`, the first match from there on is next. */
 function configuredState(
   doc: ProseMirrorNode,
   input: {
@@ -98,25 +102,23 @@ function configuredState(
   replacedEnd?: number,
 ): ScientMarkdownSearchState {
   const { query, caseSensitive, wholeWord } = input;
-  let matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts);
+  const matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts);
   let activeIndex =
     matches.length === 0 ? 0 : Math.min(Math.max(0, input.activeIndex), matches.length - 1);
+  let target = matches[activeIndex];
   if (replacedEnd !== undefined) {
-    const rest = documentMatches(doc, query, caseSensitive, wholeWord, accepts, replacedEnd);
-    const next = rest[0];
-    activeIndex = next ? matches.findIndex((match) => match.from === next.from) : 0;
-    if (activeIndex < 0) {
-      // A match running from the new text into the old hides the next one: that one is listed.
-      const before = matches.filter((match) => match.to <= replacedEnd);
-      matches = [...before, ...rest];
-      activeIndex = before.length;
-    }
+    const [next] = documentMatches(doc, query, caseSensitive, wholeWord, accepts, replacedEnd);
+    activeIndex = Math.max(0, next ? matches.findIndex((match) => match.to > next.from) : 0);
+    target = matches[activeIndex];
+    // A match running from the new text into the old can stand in the list for the next one.
+    if (next && target && target.from < next.to && target.to > next.from) target = next;
   }
   return {
     ...input,
     activeIndex,
     matches,
-    decorations: decorationsFor(doc, matches, activeIndex),
+    target: target ?? null,
+    decorations: decorationsFor(doc, matches, activeIndex, target),
   };
 }
 
@@ -167,6 +169,7 @@ export function scientMarkdownSearchPlugin(
           return {
             ...previous,
             activeIndex,
+            target: previous.matches[activeIndex] ?? null,
             decorations: decorationsFor(transaction.doc, previous.matches, activeIndex),
           };
         }
@@ -236,6 +239,7 @@ export function scientMarkdownSearchState(state: EditorState): ScientMarkdownSea
       decorations: DecorationSet.empty,
       matches: [],
       query: "",
+      target: null,
       wholeWord: false,
     }
   );

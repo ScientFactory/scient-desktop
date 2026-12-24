@@ -927,8 +927,7 @@ export class ScientMarkdownEditorView {
     const { selection } = view.state;
     if (selection.empty || !(selection instanceof TextSelection)) return null;
     if (this.findOpen) {
-      const search = scientMarkdownSearchState(view.state);
-      const match = search.matches[search.activeIndex];
+      const { target: match } = scientMarkdownSearchState(view.state);
       if (match?.from === selection.from && match.to === selection.to) return null;
     }
     const fromCoords = view.coordsAtPos(selection.from);
@@ -1673,8 +1672,7 @@ export class ScientMarkdownEditorView {
   }
 
   private selectActiveFindMatch(view: EditorView): void {
-    const search = scientMarkdownSearchState(view.state);
-    const match = search.matches[search.activeIndex];
+    const { target: match } = scientMarkdownSearchState(view.state);
     if (!match) return;
     view.dispatch(
       view.state.tr
@@ -1688,8 +1686,8 @@ export class ScientMarkdownEditorView {
   replaceFind(replacement: string, all: boolean): boolean {
     const view = this.editorView;
     if (!view || !modeIsEditable(this.mode)) return false;
-    const search = scientMarkdownSearchState(view.state);
-    const targets = all ? search.matches : search.matches.slice(search.activeIndex).slice(0, 1);
+    const { matches, target } = scientMarkdownSearchState(view.state);
+    const targets = all ? matches : target ? [target] : [];
     if (targets.length === 0) return false;
     view.dispatch(
       replaceScientMarkdownSearchMatches(view.state.tr, targets, replacement).scrollIntoView(),

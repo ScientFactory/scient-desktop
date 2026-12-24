@@ -28,7 +28,7 @@ describe("Markdown search work", () => {
 
   // regression: "cat" → "cats" matched its own result, giving "catss dog cat".
   // "aa" → "aaba" matched from its own last letter, skipping the rest of the text.
-  // A match that the text around a replacement now makes was not listed.
+  // The matches listed are always a new search's, also while the next one starts inside one.
   it.each([
     [
       "cat dog cat\n\nlast cat\n",
@@ -44,6 +44,8 @@ describe("Markdown search work", () => {
     ["aaaa\n", "aa", "aaba", ["aabaaa", "aabaaaba"]],
     ["aabb cab\n", "ab", "", ["ab cab", "ab c", " c"]],
     ["aaa cat aaa\n", "aa", "a", ["aa cat aa", "a cat a"], "all"],
+    ["aaaaa\n", "aa", "a", ["aaaa", "aaa", "aa", "a"]],
+    ["aaabaab\n", "aa", "a", ["aabaab", "aabab", "abab"]],
   ])(
     "replaces each match in %j once before returning",
     (source, query, replacement, steps, all?: string) => {
@@ -61,12 +63,14 @@ describe("Markdown search work", () => {
         );
       state = find();
       const replaceNext = () => {
-        const { matches, activeIndex } = scientMarkdownSearchState(state);
-        const replaced = all ? matches : matches.slice(activeIndex, activeIndex + 1);
+        const { matches, target } = scientMarkdownSearchState(state);
+        const replaced = all ? matches : [target!];
         state = state.apply(replaceScientMarkdownSearchMatches(state.tr, replaced, replacement));
-        expect(scientMarkdownSearchState(state).matches).toHaveLength(
-          scientMarkdownSearchState(find()).matches.length,
-        );
+        const next = scientMarkdownSearchState(state);
+        expect(next.matches).toEqual(scientMarkdownSearchState(find()).matches);
+        // The bar's position is at what the next replace takes.
+        const active = next.matches[next.activeIndex];
+        if (active) expect(active.to).toBeGreaterThan(next.target!.from);
         return state.doc.textBetween(0, state.doc.content.size, "|");
       };
 
