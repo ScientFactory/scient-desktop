@@ -45,10 +45,13 @@ describe("an imported server's keys", () => {
     expect(isKey("REGION", "eu", ["API_TOKEN"])).toBe(true);
     expect(isKey("X-Org", "ab12", ["SESSION"])).toBe(true);
     expect(isKey("LAB", "a1b2c3d4", ["LAB"])).toBe(true);
+    expect(isKey("X-Lab", "3f2a9c1e-7b4d-4e8a-9c3f-1a2b3c4d5e6f")).toBe(true);
+    expect(isKey("X-Lab", "ab12-cd34-ef56-gh78-ij90")).toBe(true);
     // Hidden, these would blank out ordinary results.
     expect(isKey("REGION", "us-east-1", ["AWS_REGION"])).toBe(false);
     expect(isKey("ROOT", "/Users/lab/projects/study-2026/data")).toBe(false);
-    expect(isKey("PROJECT", "study-project-2026-release", ["PROJECT"])).toBe(false);
+    for (const plain of ["study-project-2026-release", "eastus2", "python3", "us-central1"])
+      expect(isKey("PLAIN", plain, ["PLAIN"])).toBe(false);
   });
 
   it("neither lists nor takes along a key in an address", () => {
@@ -61,7 +64,7 @@ describe("an imported server's keys", () => {
     });
     const env = {
       LAB_KEY: "k-1",
-      LAB_HOST: "lab.example",
+      LAB_HOST: "cluster1.example",
       SESSION: "ab12",
       ENDPOINT: "https://lab.example/mcp?key=k-1",
     };
@@ -71,14 +74,17 @@ describe("an imported server's keys", () => {
       "https://lab:pa55@lab.example/mcp",
       "https://lab.example/${SESSION}/mcp",
       "${ENDPOINT}",
+      "https://lab.example/mcp?api_key=k-1",
+      "https://lab.example/mcp?lab=3f2a9c1e-7b4d-4e8a-9c3f-1a2b3c4d5e6f",
+      "https://lab.example/${LAB:-3f2a9c1e-7b4d-4e8a-9c3f-1a2b3c4d5e6f}/mcp",
     ])
       expect(importedRemoteInput(server(url), env)).toEqual({ keyInAddress: true });
     expect(importedRemoteInput(server("https://${LAB_HOST}/mcp"), env)).toEqual({
-      url: "https://lab.example/mcp",
+      url: "https://cluster1.example/mcp",
     });
-    expect(importableSummary(server("https://lab:pa55@lab.example/mcp?k=1")).commandLine).toBe(
-      "https://lab.example/mcp",
-    );
+    expect(
+      importableSummary(server("https://lab:pa55@lab.example/${LAB:-k-1}/mcp?k=1")).commandLine,
+    ).toBe("https://lab.example/${LAB}/mcp");
   });
 });
 

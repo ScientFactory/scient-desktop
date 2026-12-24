@@ -88,11 +88,19 @@ export const looksLikeKey = (name: string) => KEY_NAME.test(name.replaceAll("-",
 /** A URL's part before its host that holds a password. */
 const URL_PASSWORD = /^[a-z][\w+.-]*:\/\/[^/\s]*:[^/\s]*@/i;
 
-/** Whether `value` has a run of at least `length` letters and digits that mixes both. */
-const hasMixedRun = (value: string, length: number) =>
-  (value.match(/[A-Za-z0-9]+/g) ?? []).some(
-    (run) => run.length >= length && /\d/.test(run) && /[A-Za-z]/.test(run),
+/** The letters-and-digits groups of `value` that switch between the two at least `times` times. */
+const switchingGroups = (value: string, times: number) =>
+  (value.match(/[A-Za-z0-9]+/g) ?? []).filter(
+    (group) => (group.match(/[A-Za-z](?=\d)|\d(?=[A-Za-z])/g) ?? []).length >= times,
   );
+
+/**
+ * A long random token, whole or in groups, such as a UUID. Ordinary words carry at most a number
+ * at their end (`us-central1`, `study-project-2026`).
+ */
+const looksRandom = (value: string) =>
+  /^\S{20,}$/.test(value) &&
+  (switchingGroups(value, 3).length > 0 || switchingGroups(value, 1).length >= 4);
 
 /**
  * Whether a variable or header another app sets is a key, by its names or its value. A value the
@@ -106,19 +114,24 @@ export const isImportedKey = (
   [name, ...filled.names].some((each) => looksLikeKey(each) || SESSION_NAME.test(each)) ||
   URL_PASSWORD.test(filled.value.trim()) ||
   (!/^(?:[~/\\]|[A-Za-z]:\\)/.test(filled.value.trim()) &&
-    hasMixedRun(filled.value, filled.names.length > 0 ? 6 : 16));
+    (looksRandom(filled.value.trim()) ||
+      (filled.names.length > 0 &&
+        switchingGroups(filled.value, 2).some((group) => group.length >= 8))));
 
 /** `text` with its `${NAME}` references filled in from `env`, and what they name. */
 export const fillReferences = (text: string, env: Readonly<Record<string, string | undefined>>) => {
   const names: string[] = [];
   const missing: string[] = [];
+  /** Each reference with what it became, its default included. */
+  const used: Array<{ readonly name: string; readonly value: string }> = [];
   const value = text.replace(REFERENCE, (_match, name: string, fallback: string | undefined) => {
     names.push(name);
     const found = env[name] || fallback;
     if (found === undefined) missing.push(name);
+    used.push({ name, value: found ?? "" });
     return found ?? "";
   });
-  return { value, names, missing };
+  return { value, names, missing, used };
 };
 
 const KEY_FLAG =
@@ -155,7 +168,7 @@ const maskedArgs = (args: ReadonlyArray<string>) =>
       !previous.includes("=") &&
       !arg.startsWith("-")
       ? "…"
-      : arg;
+      : withoutDefaults(arg);
   });
 
 const APP_LABELS = {
@@ -417,9 +430,21 @@ export const importableSummary = (server: ImportedServer): LocalImportableServer
 
 const isKeyHeader = (name: string) => looksLikeKey(name) || SESSION_NAME.test(name);
 
-/** An address without its query or sign-in, for display. */
+/** `text` with its references by name only: a default may be a key. */
+const withoutDefaults = (text: string) =>
+  text.replace(REFERENCE, (_match, name: string) => `\${${name}}`);
+
+/** Whether a query holds a key, by a parameter's name or its value. */
+const hasKeyInQuery = (address: string) =>
+  [...new URLSearchParams(address.split("#")[0]!.split("?").slice(1).join("?"))].some(
+    ([name, value]) => value !== "" && isImportedKey(name, { value, names: [] }),
+  );
+
+/** An address without its query, sign-in or defaults, for display. */
 const shownAddress = (url: string) =>
-  url.split(/[?#]/u)[0]!.replace(/^([\w+.-]+:\/\/)[^/]*@/u, "$1");
+  withoutDefaults(url)
+    .split(/[?#]/u)[0]!
+    .replace(/^([\w+.-]+:\/\/)[^/]*@/u, "$1");
 
 type HostedAccess = Pick<ConnectorAddInput, "credential" | "headers">;
 
@@ -474,7 +499,8 @@ export const importedRemoteInput = (
   if (
     // A query comes along only as the app's settings spell it out.
     address.value.split("?").slice(1).join("?") !== server.url.split("?").slice(1).join("?") ||
-    address.names.some((name) => isImportedKey(name, { value: env[name] ?? "", names: [name] })) ||
+    address.used.some(({ name, value }) => isImportedKey(name, { value, names: [name] })) ||
+    hasKeyInQuery(address.value) ||
     shownAddress(address.value) !== address.value.split(/[?#]/u)[0]
   )
     return { keyInAddress: true };
