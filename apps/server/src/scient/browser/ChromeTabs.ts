@@ -177,7 +177,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
   check?.();
   switch (request.operation) {
     case "snapshot": {
-      const options = input as Preview.PreviewAutomationSnapshotInput;
+      const options = input as Page.SnapshotRequest;
       const render = {
         page,
         cdp,
@@ -186,6 +186,7 @@ async function act(loan: Loan, request: Request, deadline: number, check?: () =>
         networkEntries: [],
         actionTimeline: [],
         query: options.query,
+        otherBytes: options.otherBytes,
         fullScreenshot: options.fullScreenshot,
       };
       return options.pixelsRequired === false

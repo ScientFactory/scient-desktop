@@ -47,7 +47,6 @@ import {
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSetColorSchemeInput,
-  type PreviewAutomationSnapshotInput,
   type PreviewAutomationStatus,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
@@ -4539,12 +4538,14 @@ const make = Effect.gen(function* () {
         return { tabId: tab.tabId, colorScheme };
       }
       case "snapshot": {
-        const snapshotInput = input as PreviewAutomationSnapshotInput | undefined;
+        // SCIENT-FORK
+        const snapshotInput = input as ServerBrowserPage.SnapshotRequest | undefined;
         const rendering = {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
           // SCIENT-FORK
           query: snapshotInput?.query,
+          otherBytes: snapshotInput?.otherBytes,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
         const snapshot = await withScreencastsPaused(tab, () =>

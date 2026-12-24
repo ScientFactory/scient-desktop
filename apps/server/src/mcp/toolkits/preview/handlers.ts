@@ -23,6 +23,7 @@ import type {
   PreviewAutomationExecutionError,
 } from "@t3tools/contracts/previewAutomation";
 import { TARGET_WAIT_MS } from "../../../preview/ServerBrowserPage.ts";
+import { replyBytes } from "../../../scient/browser/SnapshotFocus.ts";
 import { monotonicMillis, observeAfterAction } from "./observation.ts";
 import * as Clock from "effect/Clock";
 import * as Path from "effect/Path";
@@ -632,7 +633,7 @@ const handlers = {
             (fields, budgetMs) =>
               invoke<PreviewAutomationSnapshotMetadata>(
                 "snapshot",
-                fields,
+                { ...fields, otherBytes: replyBytes(result) },
                 budgetMs,
                 input.tabId,
               ).pipe(Effect.map((read) => read.result)),

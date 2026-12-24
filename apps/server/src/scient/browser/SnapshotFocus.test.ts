@@ -9,17 +9,14 @@ const filler = (count: number) =>
 
 it("keeps whole on-screen records and some navigation of a page with more than fits", () => {
   const links = Array.from(
-    { length: 60 },
+    { length: 20 },
     (_, i) => `  - link "Category ${i}" [ref=e${2000 + i}] [box=0,${i * 10},80,10]`,
   );
   const items = Array.from({ length: 500 }, (_, i) => {
-    const y = (i - 250) * 30;
+    const y = (i - 250) * 36;
     return `  - listitem [box=100,${y},500,25]:\n    - heading "Study ${i}" [box=100,${y},50,25]\n    - button "Open" [ref=e${i}] [box=400,${y},50,25]`;
   });
   const tree = [
-    // On screen by the frame's own measure, but the frame is not.
-    "- iframe [box=0,9000,500,500]:",
-    '  - paragraph [box=0,0,100,20]: "Framed text"',
     "- navigation:",
     ...links,
     "- list:",
@@ -32,7 +29,6 @@ it("keeps whole on-screen records and some navigation of a page with more than f
   expect(result).toMatch(/^\.\.\. \d+ tree lines omitted; preview_snapshot with query/);
   expect(result).toContain('heading "Study 250"');
   expect(result).not.toContain('"Study 249"');
-  expect(result).not.toContain("Framed text");
   expect(result).toContain('button "Export" [ref=e999]');
   expect(result).toContain('link "Category 0"');
   // A record is shown whole or not at all, so every heading comes with its button.
@@ -98,8 +94,9 @@ it("shows the controls beside a focused select with more options than fit", () =
 // regression: a field holding more than fits was left out, focus and all.
 it.each([
   ["focused", "[active] ", "a".repeat(20_000)],
-  ["unfocused", "", "漢".repeat(7_000)],
+  ["unfocused", "", "a".repeat(20_000)],
   ["just small enough to fit", "[active] ", "a".repeat(15_500)],
+  ["focused Chinese", "[active] ", "漢".repeat(5_000)],
 ])("shortens a %s field's long text, keeping its ref and what is beside it", (_, state, text) => {
   // Quoted whole, as Playwright writes a name holding ": ".
   const label = "Abstract: as it should appear in the programme, without its references";
@@ -116,6 +113,9 @@ it.each([
   const found = focusSnapshot(tree.replace(text, `${text} needle ${text}`), "", "needle");
   expect(found.accessibilityTree).toContain(`${field}…`);
   expect(found.accessibilityTree).toContain(" needle ");
+  expect(focusSnapshot(tree.replace(text, `${text}結論`), "", "結論").accessibilityTree).toContain(
+    "結論",
+  );
   expect(found.accessibilityTree).toContain('button "Save"');
 });
 
@@ -144,6 +144,27 @@ it("shows every control on screen, whatever else is too large to come with it", 
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(15_000);
   for (const shown of ["[ref=f1]", "[ref=n0]", "[ref=n3]", 'button "Edit" [ref=e9]', ...names])
     expect(result).toContain(shown);
+});
+
+it("never shows fewer of a crowded screen's controls than its first characters hold", () => {
+  const menu = Array.from({ length: 35 }, (_, i) => `link "Section ${i}" [ref=s${i}]`);
+  const rows = Array.from(
+    { length: 100 },
+    (_, i) =>
+      `  - row [box=200,${i * 8},800,8]:\n    - cell "Order ${i} ${"note ".repeat(20)}" [box=200,${i * 8},90,8]\n    - button "Refund ${i}" [ref=r${i}] [box=700,${i * 8},50,8]`,
+  );
+  const tree = [
+    // On screen by the frame's own measure, but the frame is not.
+    '- iframe [box=0,9000,500,500]:\n  - button "Framed" [box=0,0,100,20]',
+    "- navigation:",
+    ...menu.map((link, i) => `  - ${link} [box=0,${i * 20},90,18]`),
+    "- table:",
+    ...rows,
+  ].join("\n");
+  const result = selectSnapshotTree(tree, screen, 12_000);
+  for (const link of menu) expect(result).toContain(link);
+  expect(result).toContain('button "Refund 0"');
+  expect(result).not.toContain("Framed");
 });
 
 it("finds one record by its text, never by a ref or position", () => {

@@ -1049,7 +1049,9 @@ it.effect("an action's result survives a failed read, and a download needs none"
         invoke: <A>(request: PreviewAutomationInvokeInput) =>
           Effect.suspend(() => {
             if (request.operation !== "status") sent.push(request.operation);
-            if (request.operation === "snapshot")
+            if (request.operation === "snapshot") {
+              // The page is read to fit beside the action's own result.
+              expect(request.input).toMatchObject({ otherBytes: expect.any(Number) });
               return Effect.fail(
                 new PreviewAutomationTimeoutError({
                   environmentId: EnvironmentId.make("observe-environment"),
@@ -1061,6 +1063,7 @@ it.effect("an action's result survives a failed read, and a download needs none"
                   timeoutMs: 10_000,
                 }),
               );
+            }
             return Effect.succeed(
               (request.operation === "click"
                 ? clicked

@@ -16,6 +16,7 @@ import {
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
   type PreviewAutomationSnapshot,
+  type PreviewAutomationSnapshotInput,
   type PreviewAutomationSnapshotMetadata,
   type PreviewAutomationSnapshotStage,
   type PreviewAutomationTypeInput,
@@ -787,6 +788,13 @@ const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   );
 };
 
+// SCIENT-FORK:START
+export type SnapshotRequest = PreviewAutomationSnapshotInput & {
+  /** What the reply holds beside the page, when it comes with an action's own result. */
+  readonly otherBytes?: number | undefined;
+};
+// SCIENT-FORK:END
+
 type SnapshotInput = {
   readonly page: Page;
   readonly cdp: CDPSession;
@@ -794,6 +802,7 @@ type SnapshotInput = {
   readonly renderScale: number | "display";
   // SCIENT-FORK
   readonly query?: string | undefined;
+  readonly otherBytes?: number | undefined;
   readonly fullScreenshot?: boolean | undefined;
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
@@ -1025,7 +1034,10 @@ const capture = async (
     },
   );
   const visibleText = mask(page.visibleText);
-  const focused = input.query ? focusSnapshot(wholeTree, visibleText, input.query) : undefined;
+  const room = treeBudget({ ...page, visibleText }, input.otherBytes);
+  const focused = input.query
+    ? focusSnapshot(wholeTree, visibleText, input.query, room)
+    : undefined;
   let accessibilityTree =
     focused?.accessibilityTree ??
     selectSnapshotTree(
@@ -1034,7 +1046,7 @@ const capture = async (
         width: rendering.cssWidth,
         height: (viewport.height * rendering.cssWidth) / viewport.width,
       },
-      treeBudget({ ...page, visibleText }),
+      room,
     );
   if (input.query && focused?.matches === 0) {
     const sections = await answered(input.page.evaluate(collapsedSections, input.query));
