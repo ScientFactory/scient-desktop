@@ -7,7 +7,10 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { LocalImportSource, LocalImportableServer } from "@t3tools/contracts";
+import type {
+  LocalImportSource,
+  LocalImportableServer,
+} from "@t3tools/contracts/scient/extensions";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";

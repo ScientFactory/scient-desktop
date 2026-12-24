@@ -3,13 +3,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
-import { Context, Effect, Layer } from "effect";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import { preparePluginKeyStartup } from "./PluginKeyStartup.ts";

@@ -4,7 +4,8 @@ import {
   podcastTextRequest,
   timeoutResponse,
 } from "@t3tools/provider-core/server/textGenerationOperations";
-import { TextGenerationError, type ModelSelection } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import {
   getModelSelectionStringOptionValue,
@@ -19,7 +20,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { OmpRpcNotification } from "effect-omp-rpc/client";
 import { OmpRpcProtocolError, type OmpRpcError } from "effect-omp-rpc/errors";

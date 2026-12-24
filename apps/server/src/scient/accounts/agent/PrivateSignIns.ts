@@ -1,18 +1,20 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- hash the verified job without storing its phone or sender id.
 import * as NodeCrypto from "node:crypto";
-import {
-  type AccountHandoff,
-  type AccountSignInLinkResult,
-  type GuestSignInInput,
-  type GuestSignInResult,
-  type AccountHandoffAccess,
-  type AccountHandoffAccessInput,
-  type PreviewTabId,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type {
+  AccountHandoff,
+  AccountSignInLinkResult,
+  GuestSignInInput,
+  GuestSignInResult,
+  AccountHandoffAccess,
+  AccountHandoffAccessInput,
+} from "@t3tools/contracts/scient/accounts";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { Clock, DateTime, Deferred, Effect } from "effect";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
 
 /** The listener supplies these from its live Message Yourself jobs, never from an agent argument. */
 interface Job {

@@ -1,13 +1,11 @@
 // SCIENT-OWNED: Scient's provider drivers composed onto upstream's shared client registry.
+import { compareProviderDriverKinds } from "@t3tools/contracts/model";
 import {
-  compareProviderDriverKinds,
   defaultInstanceIdForDriver,
-  DroidSettings,
   isProviderDriverKind,
-  OmpSettings,
   ProviderDriverKind,
-  ScientAgentSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import { DroidSettings, OmpSettings, ScientAgentSettings } from "@t3tools/contracts/settings";
 import {
   makeProviderClientRegistry,
   type ProviderClientDefinition,

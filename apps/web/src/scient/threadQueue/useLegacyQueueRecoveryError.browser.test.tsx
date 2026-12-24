@@ -1,4 +1,5 @@
-import { EnvironmentId, ScientThreadQueueOperationError, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ScientThreadQueueOperationError } from "@t3tools/contracts/environmentHttp";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 

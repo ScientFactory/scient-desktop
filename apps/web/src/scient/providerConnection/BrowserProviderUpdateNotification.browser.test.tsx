@@ -1,13 +1,12 @@
 import { act, render } from "../../../test/render";
 import {
   AuthProvidersManageScope,
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   sessionGrantsScope,
   type AuthEnvironmentScope,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { useSyncExternalStore } from "react";
 

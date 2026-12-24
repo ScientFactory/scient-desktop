@@ -5,14 +5,13 @@
 import {
   ExtensionsError,
   type ConnectorAgents,
-  type ProviderInstanceId,
   type ExtensionsChangedEvent,
   type PluginKeyTarget,
   type ExtensionsInventory,
-  type ServerProviders,
-  WS_METHODS,
-  WsExtensionsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviders } from "@t3tools/contracts/server";
+import { WS_METHODS, WsExtensionsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -336,7 +335,7 @@ export const makeExtensionsRpcHandlers = ({
   const keyMutation = Effect.fn("ExtensionsRpc.keyMutation")(function* (
     input: PluginKeyTarget & {
       readonly envName: string;
-      readonly accountRef?: import("@t3tools/contracts").VaultSecretRef;
+      readonly accountRef?: import("@t3tools/contracts/scient/secrets").VaultSecretRef;
     },
   ) {
     if (!pluginKeys)

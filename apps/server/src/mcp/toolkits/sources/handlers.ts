@@ -76,11 +76,9 @@ import {
   restoreScientSource,
   revertScientSource,
 } from "@scientfactory/scient-sources/store";
-import {
-  ProjectId,
-  type ScientProjectCitationStyle,
-  type ScientSourceLibraryMatch,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScientProjectCitationStyle } from "@t3tools/contracts/scientBibliography";
+import type { ScientSourceLibraryMatch } from "@t3tools/contracts/scientSources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

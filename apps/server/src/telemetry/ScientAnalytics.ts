@@ -10,7 +10,7 @@ import {
   type AnalyticsRuntime,
   type RecordedAnalyticsEvent,
 } from "@scientfactory/analytics";
-import type { ServerTelemetryStatus } from "@t3tools/contracts";
+import type { ServerTelemetryStatus } from "@t3tools/contracts/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isDoNotTrackSet } from "@t3tools/shared/otelEnvironment";
 import * as NodePath from "node:path";

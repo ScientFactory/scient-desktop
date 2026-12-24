@@ -2,7 +2,7 @@ import type { FileSelectionActions } from "~/scient/chat/CitationActionBar";
 import { msg, useMessages } from "gt-react";
 import { useLayoutEffect } from "react";
 import type { Editor } from "@pierre/diffs/edit";
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { useEffect, useRef, useId } from "react";
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";
 import { toastManager } from "~/components/ui/toast";

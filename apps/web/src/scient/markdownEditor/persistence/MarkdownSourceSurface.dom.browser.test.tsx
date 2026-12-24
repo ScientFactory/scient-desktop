@@ -2,7 +2,7 @@ import { render as _fixtureRender, type Screen, act } from "../../../../test/ren
 import "../../../index.css";
 
 import { EditStateManager, type Editor } from "@pierre/diffs/edit";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 type ObservedEditor = Pick<

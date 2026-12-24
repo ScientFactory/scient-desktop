@@ -1,4 +1,4 @@
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import { applyUnit, unitCookies, type CookieStore } from "@t3tools/shared/scientSessionCookies";
 import { describe, expect, it, vi } from "vite-plus/test";
 

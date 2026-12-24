@@ -7,22 +7,24 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
-  ChatAttachmentId,
-  OrchestrationMessageContext,
-  DroidSettings,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
+  type RunId,
+  type RunAttemptId,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
+import { DroidSettings } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2Command,
   OrchestrationV2RunJson,
   OrchestrationV2CheckpointScopeJson,
   OrchestrationV2CheckpointJson,
-  type RunId,
-  type RunAttemptId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -35,7 +37,8 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { AcpProtocolLogEvent } from "effect-acp/protocol";
 import * as Config from "../config.ts";

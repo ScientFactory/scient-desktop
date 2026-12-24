@@ -2,7 +2,10 @@
  * The agent owns sign-in credentials and storage. Forward pasted answers directly to the isolated
  * attempt process and never retain them in Scient state; its scope owns process lifetime.
  */
-import type { ProviderConnectionAccount, ProviderConnectionMethod } from "@t3tools/contracts";
+import type {
+  ProviderConnectionAccount,
+  ProviderConnectionMethod,
+} from "@t3tools/contracts/providerLifecycle";
 import type { OmpRpcClient } from "effect-omp-rpc/client";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type * as Duration from "effect/Duration";

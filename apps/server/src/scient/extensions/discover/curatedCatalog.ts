@@ -9,7 +9,7 @@ import {
   type ExtensionCategory,
   type ListedExtensionCategory,
   type LocalPackage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
 
 import CURATED_ICONS from "./curatedIcons.json" with { type: "json" };
 

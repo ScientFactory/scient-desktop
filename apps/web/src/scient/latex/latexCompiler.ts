@@ -1,4 +1,7 @@
-import type { ScientLatexCompiler, ScientLatexToolchainReport } from "@t3tools/contracts";
+import type {
+  ScientLatexCompiler,
+  ScientLatexToolchainReport,
+} from "@t3tools/contracts/scientLatex";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 

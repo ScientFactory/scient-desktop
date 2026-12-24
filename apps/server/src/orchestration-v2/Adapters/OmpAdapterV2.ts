@@ -4,12 +4,12 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ChatAttachment,
-  type ThreadTokenUsageSnapshot,
-  type ModelSelection,
-  type OmpSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/chatAttachment";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OmpSettings } from "@t3tools/contracts/settings";
 // SCIENT-FORK: /goal drives Scient Agent's goal command.
-import { parseGoalCommand } from "@t3tools/contracts";
+import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
 import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
@@ -33,7 +33,7 @@ import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   OMP_KNOWN_EVENT_TYPES,
   OMP_RPC_PROTOCOL_V2,

@@ -2,7 +2,7 @@ import {
   EnvironmentFileLinkResolveInput,
   EnvironmentFilePath,
   type EnvironmentFileLinkResolution,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/fileOpening";
 import { collapseAbsoluteFilePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

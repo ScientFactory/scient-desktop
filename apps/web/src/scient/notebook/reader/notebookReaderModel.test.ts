@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { ComputeResultRevisionId, type NotebookAlternatives } from "@t3tools/contracts";
+import { ComputeResultRevisionId } from "@t3tools/contracts/scientComputeResults";
+import type { NotebookAlternatives } from "@t3tools/contracts/scientNotebook";
 
 import {
   alternativeAt,

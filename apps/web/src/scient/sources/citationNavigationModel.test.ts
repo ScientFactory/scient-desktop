@@ -1,6 +1,7 @@
 import { PDF_TEXT_PROFILE } from "@scientfactory/document-artifacts";
 import { pandocCitationItems } from "@scientfactory/scient-sources";
-import type { ScientPdfAnnotation, ScientSourceCitationKeyResolution } from "@t3tools/contracts";
+import type { ScientPdfAnnotation } from "@t3tools/contracts/scientAnnotations";
+import type { ScientSourceCitationKeyResolution } from "@t3tools/contracts/scientSources";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 

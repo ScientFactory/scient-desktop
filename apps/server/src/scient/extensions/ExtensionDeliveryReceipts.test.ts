@@ -1,10 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  ConnectorId,
-  type ExtensionDeliveryReceipt,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ConnectorId, type ExtensionDeliveryReceipt } from "@t3tools/contracts/scient/extensions";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

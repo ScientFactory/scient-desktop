@@ -3,15 +3,14 @@ import "../../index.css";
 import { DRIVER_OPTIONS } from "../../components/settings/providerDriverMeta";
 import { mSource } from "gt-react";
 
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderConnectionMethod,
-  type ProviderConnectionOperation,
-  type ProviderRuntimeOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderConnectionMethod,
+  ProviderConnectionOperation,
+  ProviderRuntimeOperation,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useContext, useState } from "react";
 import { OnboardingSignInContext } from "./onboardingSignIn";
 

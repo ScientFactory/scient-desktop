@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ServerConfig from "../../config.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -5,14 +7,16 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -30,6 +34,8 @@ import { shareLegacyContextHistories } from "./ContextHistorySource.ts";
 const TestLayer = Layer.mergeAll(
   Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(Layer.provideMerge(layerMemory)),
   ContextHandoffService.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+    Layer.provide(NodeServices.layer),
     Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
   ),
 );

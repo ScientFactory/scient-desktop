@@ -8,11 +8,11 @@ import {
   MessageId,
   EnvironmentId,
   ProviderSessionId,
-  ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -21,7 +21,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
 import * as McpRegistry from "../../mcp/McpSessionRegistry.ts";

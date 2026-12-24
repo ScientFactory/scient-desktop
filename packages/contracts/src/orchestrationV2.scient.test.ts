@@ -2,7 +2,8 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { ProviderCitationPresentation } from "./providerCitationPresentation.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ProviderThreadId } from "./index.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderSessionId, ProviderThreadId } from "./baseSchemas.ts";
 import {
   OrchestrationV2CheckpointScope,
   OrchestrationV2CheckpointScopeJson,

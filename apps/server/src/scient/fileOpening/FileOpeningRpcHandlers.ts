@@ -4,7 +4,7 @@
  *
  * @module FileOpeningRpcHandlers
  */
-import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts";
+import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 
 import type { ScientRpcHandlerSubset, ScientRpcObservers } from "../ScientRpcObservers.ts";
 import { resolveEnvironmentFileLink } from "./EnvironmentFileLinkResolve.ts";

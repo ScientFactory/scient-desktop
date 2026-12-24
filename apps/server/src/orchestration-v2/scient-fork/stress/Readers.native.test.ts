@@ -6,7 +6,7 @@ import {
   layer as projectionReplayLayer,
 } from "../../../../testkit/ProjectionReplay.ts";
 import { fork, remove, run, seed } from "./stressHarness.ts";
-import { EventId, MessageId, TurnItemId } from "@t3tools/contracts";
+import { EventId, MessageId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import { createAttachmentId } from "../../../attachmentStore.ts";
 import { EventSinkV2 } from "../../EventSink.ts";

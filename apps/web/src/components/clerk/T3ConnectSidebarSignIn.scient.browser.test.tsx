@@ -1,4 +1,4 @@
-import type { ScientConnectHostStatus } from "@t3tools/contracts";
+import type { ScientConnectHostStatus } from "@t3tools/contracts/scient/connectHost";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

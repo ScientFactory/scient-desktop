@@ -118,6 +118,16 @@ release feed. On Linux they additionally require running the AppImage. If the
 updater is unavailable, download the current installer from the
 [official Scient download page](https://scientfactory.com/download/).
 
+## On your phone
+
+Open **Settings → Environments** to update a connected computer or its
+providers. In **Settings → Providers**, open an account and choose the
+computer to update just that installation.
+
+On iPhone or iPad, **Settings → About** can offer a newer App Store
+release. You can also rate Scient there. For Android, download the latest
+APK from [Scient for mobile](https://scientfactory.com/mobile/).
+
 ## Update other machines and providers
 
 Updates for connected machines and providers have their own control: a small

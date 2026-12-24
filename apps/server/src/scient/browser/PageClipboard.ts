@@ -1,12 +1,13 @@
+import * as Function from "effect/Function";
 // oxlint-disable effecttsgo/global-date -- Playwright calls run outside any Effect; deadlines use wall time.
 import type {
   PreviewAutomationClipboardFormats,
   PreviewAutomationCopyResult,
   PreviewAutomationPasteResult,
   PreviewAutomationPressInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import { pastedHtml, type PastedNode } from "@t3tools/shared/pastedHtml";
-import { constVoid } from "effect/Function";
+
 import type { Page } from "playwright-core";
 
 import * as ServerBrowserPage from "../../preview/ServerBrowserPage.ts";
@@ -261,7 +262,7 @@ export const copy = async (
   page: Page,
   kind: "copy" | "cut",
   timeoutMs?: number,
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ): Promise<PreviewAutomationCopyResult> => {
   const answer = deadlineAnswers(timeoutMs);
   const frame = await focusedFrame(page, answer);
@@ -280,7 +281,7 @@ export const paste = async (
   page: Page,
   formats: PreviewAutomationClipboardFormats | undefined,
   timeoutMs?: number,
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ): Promise<PreviewAutomationPasteResult> => {
   const answer = deadlineAnswers(timeoutMs);
   const frame = await focusedFrame(page, answer);
@@ -377,7 +378,7 @@ export const press = async (
   input: PreviewAutomationPressInput,
   browserPlatform: NodeJS.Platform,
   timeoutMs?: number,
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ): Promise<PreviewAutomationCopyResult | PreviewAutomationPasteResult | undefined> => {
   const deadline = Date.now() + (timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());

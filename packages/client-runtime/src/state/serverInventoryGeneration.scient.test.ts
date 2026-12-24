@@ -1,14 +1,13 @@
 import { runAtomCommand } from "./runtime.ts";
 import { expect, it } from "@effect/vitest";
-import {
-  AuthOrchestrationReadScope,
-  EnvironmentId,
-  WS_METHODS,
-  type AuthSessionState,
-  type ServerConfigStreamEvent,
-  type ServerProvider,
-  type ServerProviderUpdatedPayload,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type {
+  ServerConfigStreamEvent,
+  ServerProvider,
+  ServerProviderUpdatedPayload,
+} from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,7 +16,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { vi } from "vite-plus/test";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";

@@ -1,5 +1,5 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
-import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   FORK_RECONNECT_DELAYS_MS,

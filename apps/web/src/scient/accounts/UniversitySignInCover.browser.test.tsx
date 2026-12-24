@@ -2,7 +2,8 @@ import "../../index.css";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { render } from "../../../test/render";
 import { useUniversityCover, useUniversityRestart } from "./UniversitySignInCover";
 

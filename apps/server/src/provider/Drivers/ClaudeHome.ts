@@ -1,7 +1,8 @@
 // SCIENT-FORK:START — os.homedir() follows the test HOME on macOS.
 import * as NodeOS from "node:os";
 // SCIENT-FORK:END
-import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contracts";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";

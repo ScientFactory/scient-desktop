@@ -9,7 +9,7 @@ import {
   ExtensionsError,
   type ConnectorSummary,
   type ScientPluginSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-import type { ComputeCitation } from "@t3tools/contracts";
+import type { ComputeCitation } from "@t3tools/contracts/fileCitations";
 import { computeCitationPlaceLabel } from "@t3tools/shared/computeCitations";
 import { useId, type ReactElement } from "react";
 

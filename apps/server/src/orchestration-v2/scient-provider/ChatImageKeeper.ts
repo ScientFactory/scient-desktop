@@ -1,4 +1,4 @@
-import type { ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderAdapterV2InternalEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import { isWorkspaceImagePreviewPath, viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {

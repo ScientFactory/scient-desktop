@@ -1,11 +1,8 @@
-import {
-  EnvironmentId,
-  ProjectReadFileError,
-  type ProjectReadFileResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import type { MarkdownSaveIntent } from "@scientfactory/scient-markdown";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { type Msg } from "gt-react";
 import type * as GTReact from "gt-react";

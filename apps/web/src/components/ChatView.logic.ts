@@ -7,12 +7,9 @@ import type { MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
   type OrchestrationV2ProviderTurn,
-  type RunAttemptId,
-} from "@t3tools/contracts";
-import {
-  deriveLatestThreadRun,
-  deriveThreadRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunAttemptId } from "@t3tools/contracts/baseSchemas";
+
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
@@ -38,35 +35,39 @@ import type {
   ThreadStructure,
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/shell";
+import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  type AssetCreateUrlInput,
-  type AssetCreateUrlResult,
   type ChatFileAttachment,
+} from "@t3tools/contracts/chatAttachment";
+import type { AssetCreateUrlInput, AssetCreateUrlResult } from "@t3tools/contracts/assets";
+import {
   type CommandId,
   type EnvironmentId,
   ProjectId,
-  isProviderDriverKind,
   type MessageId,
-  type ModelSelection,
-  type OrchestrationMessageContext,
-  type OrchestrationV2ThreadProjection,
-  type PreviewAnnotationPayload,
+  type ProviderThreadId,
+  type ThreadId,
+  type RunId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  isProviderDriverKind,
   ProviderDriverKind,
   type ProviderInstanceId,
-  type ProviderThreadId,
-  type ServerProvider,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type ThreadContextRecord,
-  type EnvironmentContextRecord,
-  type ResponseContextRecord,
-  type ThreadId,
-  type ThreadLinkedPullRequest,
-  type RunId,
-  type WorktreeSetupSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationMessageContext,
+  ThreadContextRecord,
+  EnvironmentContextRecord,
+  ResponseContextRecord,
+} from "@t3tools/contracts/composerContext";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadLinkedPullRequest } from "@t3tools/contracts/threadPullRequest";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import * as DateTime from "effect/DateTime";
@@ -131,6 +132,11 @@ import {
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
 } from "../providerInstances";
+import type {
+  ThreadOutline,
+  ThreadRunSummary,
+  ThreadStructureRuntime,
+} from "@t3tools/client-runtime/state/shell";
 
 export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "t3code:last-invoked-script-by-project";
 export const MAX_HIDDEN_MOUNTED_TERMINAL_THREADS = 10;
@@ -1775,15 +1781,19 @@ export function deriveComposerSendTitle(
 export function presentThreadShellFromProjection(
   environmentId: EnvironmentId,
   threadId: ThreadId,
-  projection: ThreadStructure,
+  projection: ThreadOutline,
   live: {
     readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
     readonly lastVisitedAt: OrchestrationV2ThreadProjection["thread"]["lastVisitedAt"];
+    readonly latestRun: ThreadRunSummary | null;
+    readonly runtime: ThreadStructureRuntime | null;
+    readonly itemCount: number;
+    readonly visibleItemCount: number;
   },
 ) {
-  const { updatedAt, lastVisitedAt } = live;
-  const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadRuntime({ ...projection, updatedAt });
+  const { updatedAt, lastVisitedAt, latestRun } = live;
+  const runtime =
+    live.runtime === null ? null : { ...live.runtime, updatedAt: DateTime.formatIso(updatedAt) };
   const pendingRuntimeRequest =
     projection.runtimeRequests.findLast((request) => request.status === "pending") ?? null;
   // Direct links can hydrate detail before the thread enters the shell index.
@@ -1813,8 +1823,8 @@ export function presentThreadShellFromProjection(
         projection.providerThreads.find(
           (thread) => thread.id === projection.thread.activeProviderThreadId,
         )?.goal ?? null,
-      itemCount: projection.turnItems.length,
-      visibleItemCount: projection.visibleTurnItems.length,
+      itemCount: live.itemCount,
+      visibleItemCount: live.visibleItemCount,
       updatedAt,
     }),
     latestRun,
@@ -1840,7 +1850,7 @@ export function hasThreadStartCheckpoint(
 }
 
 /** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
-export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
+export function deriveAvailableRevertTurnCounts(projection: ThreadOutline | null) {
   const available = new Map<RunId | null, number>();
   const providerThread = projection?.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,

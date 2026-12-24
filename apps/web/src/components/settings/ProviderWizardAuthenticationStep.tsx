@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT, useMessages } from "gt-react";
 // SCIENT-FORK:START — native account writes that cannot verify sign-in.
 import { providerAuthPresentation } from "@t3tools/client-runtime/provider-auth-presentation";

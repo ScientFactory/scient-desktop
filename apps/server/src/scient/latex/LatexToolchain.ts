@@ -10,7 +10,7 @@ import {
   type ScientLatexToolchainKind,
   type ScientLatexToolchainStatus,
   type ScientLatexUnusableToolchain,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";

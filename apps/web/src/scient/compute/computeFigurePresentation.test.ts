@@ -9,7 +9,7 @@ import {
   INITIAL_COMPUTE_SESSION_GENERATION,
   type ComputeOutput,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 
 import { parseComputeFigureSurfaceId } from "./computeFigureReference";
 import { computeFigurePresentation as presentWith } from "./computeFigurePresentation";

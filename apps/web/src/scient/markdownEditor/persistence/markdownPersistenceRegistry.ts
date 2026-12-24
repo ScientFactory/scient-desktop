@@ -22,7 +22,7 @@ import {
   type PrepareMarkdownExternalUpdate,
 } from "@scientfactory/scient-markdown";
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import type { ProjectReadFileResult } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 
 import { randomUUID } from "~/lib/utils";

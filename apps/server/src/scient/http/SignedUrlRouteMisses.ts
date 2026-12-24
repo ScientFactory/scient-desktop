@@ -4,7 +4,7 @@ import type * as HttpMethod from "effect/http/HttpMethod";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX } from "@t3tools/contracts";
+import { SCIENT_CHUNKED_UPLOAD_ROUTE_PREFIX } from "@t3tools/contracts/scient/chunkedAttachmentUpload";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "../../scheduledTasks/ScheduledTaskService.ts";
 

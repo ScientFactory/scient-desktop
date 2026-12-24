@@ -2,7 +2,8 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef, ServerBrowserDocumentNavigateInput } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ServerBrowserDocumentNavigateInput } from "@t3tools/contracts/browserPdfExport";
 import type { BrowserPdfExportLease } from "./browserPdfExportOwner";
 import { readServerBrowserDocumentControl } from "./serverBrowserDocumentControl";
 

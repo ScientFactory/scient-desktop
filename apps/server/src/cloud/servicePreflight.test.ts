@@ -8,7 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveCliCommand } from "../cli/invocation.ts";
@@ -198,14 +198,18 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const home = path.resolve("/home/me");
       const baseDir = path.join(home, directory);
       const databasePath = path.join(baseDir, "userdata", file);
-      const { reason } = yield* askPreflight(
+      const { reason, version } = yield* askPreflight(
         databasePath,
         JSON.stringify({ ...launcher, update: timedOut }),
         {},
       ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
-      const command = yield* resolveCliCommand(["update", "--yes", "--base-dir", baseDir]).pipe(
-        Effect.provideService(HostProcess.Environment, {}),
-      );
+      const command = yield* resolveCliCommand([
+        "update",
+        version,
+        "--yes",
+        "--base-dir",
+        baseDir,
+      ]).pipe(Effect.provideService(HostProcess.Environment, {}));
       expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
       expect(reason).toContain(`\`${command}\``);
     }),

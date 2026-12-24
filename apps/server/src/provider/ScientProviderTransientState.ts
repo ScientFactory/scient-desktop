@@ -4,14 +4,13 @@
  * each instance. None of it is persisted; ProviderRegistry overlays it on
  * every snapshot it publishes.
  */
-import {
-  isProviderAvailable,
-  type ProviderConnectionAccount,
-  type ProviderConnectionOperation,
-  type ProviderInstanceId,
-  type ProviderRuntimeSummary,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import type {
+  ProviderConnectionAccount,
+  ProviderConnectionOperation,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";

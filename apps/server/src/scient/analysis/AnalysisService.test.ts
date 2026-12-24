@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Promise adapter fixtures write only scoped synthetic staging.
 import * as NodeFSP from "node:fs/promises";
 import { initializeScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
-import { ComputeLanguageId } from "@t3tools/contracts";
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
   AnalysisArtifactFileName,
   AnalysisArtifactId,

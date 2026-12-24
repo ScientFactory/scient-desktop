@@ -1,15 +1,14 @@
 import {
   AccountsError,
   PROFILE_IMPORT_CAUSE_COPY,
-  INCOGNITO_BROWSER_PROFILE_ID,
   type AccountId,
   type AccountSummary,
   type AccountTarget,
   type ProfileOperation,
-  ThreadId,
-  BrowserProfileId,
   type ProfileOperateResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { INCOGNITO_BROWSER_PROFILE_ID, BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 // oxlint-disable effecttsgo/node-builtin-import -- Operation ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";

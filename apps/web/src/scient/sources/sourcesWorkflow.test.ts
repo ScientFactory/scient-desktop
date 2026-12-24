@@ -1,5 +1,8 @@
 import { scientSourceSummaryFromRecord } from "@scientfactory/scient-sources";
-import type { ScientSourceImportOperation, ScientSourcesOverviewResult } from "@t3tools/contracts";
+import type {
+  ScientSourceImportOperation,
+  ScientSourcesOverviewResult,
+} from "@t3tools/contracts/scientSources";
 import { describe, expect, it } from "vite-plus/test";
 
 import { filterScientSourceSearchIndex, indexScientSourceSummaries } from "./filterSources";

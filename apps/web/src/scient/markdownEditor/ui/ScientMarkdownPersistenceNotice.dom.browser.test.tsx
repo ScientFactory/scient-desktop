@@ -10,7 +10,8 @@ import { useState } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { reconcileMarkdown, type MarkdownReconciliation } from "@scientfactory/scient-markdown";
-import { EnvironmentId, ProjectWriteFileError } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectWriteFileError } from "@t3tools/contracts/project";
 import {
   coordinatorHistoryLeaseMembers,
   type MarkdownPersistenceLease,

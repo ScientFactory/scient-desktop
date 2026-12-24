@@ -1,11 +1,11 @@
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
-  type ClientSettings,
   DesktopPodcastNarrator,
   DESKTOP_PODCAST_NARRATOR_NAMES,
   type CloudDictationChoice,
-  type EnvironmentId,
   type PodcastLanguage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { AddCloudEngine, useCloudRecordingChoices } from "./cloudDictation";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";

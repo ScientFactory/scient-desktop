@@ -17,7 +17,7 @@ import {
   MAX_RESOURCE_BYTES,
   SKILL_DOCUMENT_FILE,
 } from "@scientfactory/scient-skills";
-import type { PersonalSkillFailure } from "@t3tools/contracts";
+import type { PersonalSkillFailure } from "@t3tools/contracts/scientSkills";
 
 import {
   FolderHistoryError,

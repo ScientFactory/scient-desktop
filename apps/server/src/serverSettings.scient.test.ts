@@ -1,18 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  AccountId,
-  AccountsError,
-  type AccountKeyLink,
-  DEFAULT_SERVER_SETTINGS,
-  type ManagedPolicyDocument,
-  type CustomModel,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettings,
-  UsageAccountingSourceId,
-} from "@t3tools/contracts";
+import { AccountId, AccountsError, type AccountKeyLink } from "@t3tools/contracts/scient/accounts";
+import { DEFAULT_SERVER_SETTINGS, ServerSettings } from "@t3tools/contracts/settings";
+import type { ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
+import type { CustomModel } from "@t3tools/contracts/customModels";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { UsageAccountingSourceId } from "@t3tools/contracts/usageAccountingSourceId";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
@@ -405,19 +399,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("agent feedback h
     ),
   );
 
-  const readMcpGateway = Effect.gen(function* () {
-    const service = yield* ServerSettingsModule.ServerSettingsService;
-    const settings = yield* service.getSettings;
-    const snapshot = yield* service.withSettingsSnapshot(
-      (current) => Effect.succeed(current.mcpGatewayEnabled),
-      { allowUnresolvedSecrets: true },
-    );
-    return [settings.mcpGatewayEnabled, snapshot];
-  });
-
-  it.effect("reads a locked MCP gateway as off", () =>
-    readMcpGateway.pipe(
-      Effect.map((values) => assert.deepEqual(values, [false, false])),
+  it.effect("keeps the gateway off even with a locked legacy setting", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      assert.isTrue(service.mcpGatewayDisabled);
+    }).pipe(
       Effect.provide(
         layerWithPolicy({
           schemaVersion: 1,

@@ -4,7 +4,7 @@ import {
   ComputeToolkitId,
   type ComputeRuntimeInspection,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import { computeDependencyRecovery } from "./computeDependencyRecovery";
 
 const python = ComputeLanguageId.make("python");

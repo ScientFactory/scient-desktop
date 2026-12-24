@@ -1,8 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ROOM_MESSAGE_MAX_LENGTH } from "@t3tools/contracts";
+import { ROOM_MESSAGE_MAX_LENGTH } from "@t3tools/contracts/scient/threadRoom";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HttpServerRequest } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import { readPost } from "./http.ts";
 

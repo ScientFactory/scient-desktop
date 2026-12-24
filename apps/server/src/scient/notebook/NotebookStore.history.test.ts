@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import type { NotebookEdit } from "@t3tools/contracts";
+import type { NotebookEdit } from "@t3tools/contracts/scientNotebook";
 import { notebookCodeHash } from "@t3tools/shared/notebookStaleness";
 
 import * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";

@@ -1,8 +1,8 @@
-import {
-  roomPeople,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+import { roomPeople } from "@t3tools/contracts/scient/threadRoom";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
 import { latestCompletedAnswerFromProjection } from "@t3tools/shared/scientCompletedAnswer";
 
 /**

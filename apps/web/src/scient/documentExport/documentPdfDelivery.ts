@@ -4,13 +4,13 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { DesktopAssetCopyResult } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  DesktopAssetCopyResult,
-  EnvironmentId,
   ScientDocumentCaptureId,
   ScientDocumentPdfPublished,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import type { useNavigate } from "@tanstack/react-router";
 import { getMessages, msg } from "gt-react";

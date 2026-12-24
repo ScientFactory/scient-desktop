@@ -1,3 +1,4 @@
+import * as ServerConfig from "../../config.ts";
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
@@ -6,25 +7,27 @@ import {
   CheckpointScopeId,
   NodeId,
   ProviderSessionId,
-  ComposerContextId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
-  ProviderDriverKind,
   RunId,
   RuntimeRequestId,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2ProviderThread,
   ThreadId,
   TurnItemId,
+  ContextHandoffId,
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProviderThread,
   OrchestrationV2ContextHandoffJson,
   OrchestrationV2TurnItemJson,
-  ContextHandoffId,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { historyCost, selectHistory } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -65,6 +68,8 @@ const StoreLayer = Layer.mergeAll(ProjectionStore.layer, EventStore.layer).pipe(
 const TestLayer = Layer.mergeAll(
   ProjectionReplay.layer.pipe(Layer.provideMerge(StoreLayer)),
   ContextHandoffService.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+    Layer.provide(NodeServices.layer),
     Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
   ),
 );
@@ -1236,6 +1241,8 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
         });
         assert.include(result.context, original.type === "user_message" ? original.text : "");
         assert.notInclude(result.context, "Edited later");
+        assert.deepEqual(delivered, []);
+        yield* result.offered;
         yield* result.delivered;
         assert.deepEqual(delivered, ["pending", "inline"]);
         const kept = yield* sql<{
@@ -1322,6 +1329,39 @@ it.layer(TestLayer)("bounded immutable context sources", (it) => {
     }),
   );
 
+  it.effect(
+    "resolves pasted text against the receiving server when it selects deferred history",
+    () =>
+      Effect.gen(function* () {
+        const message = item(201, "Read this.");
+        assert.ok(message.type === "user_message");
+        const { store, handoff } = yield* fixture([
+          {
+            ...message,
+            attachments: [
+              {
+                type: "file",
+                id: ChatAttachmentId.make("paste"),
+                name: "pasted-text.txt",
+                mimeType: "text/plain",
+                sizeBytes: 16,
+                source: { _tag: "pasted-text" },
+              },
+            ],
+          },
+        ]);
+        const read = yield* store.resolveContextHistory({
+          handoffs: [handoff],
+          coverage: "Pasted text",
+          budget: 8_000,
+          alreadyDeliveredItemIds: new Set(),
+          attachmentsDir: process.cwd(),
+        });
+        assert.include(read.messages[0]!.text, '[Pasted text: {"path":');
+        assert.include(read.messages[0]!.text, 'paste.txt"}]');
+      }),
+  );
+
   it.effect("names where the agent reads a cited reply in deferred history", () =>
     Effect.gen(function* () {
       const answer = item(200, "Detailed plan.");
@@ -1378,6 +1418,8 @@ const handoffDatabase = (filename: string) =>
   Layer.mergeAll(
     ProjectionStore.layer.pipe(Layer.provideMerge(layerFromPath(filename))),
     ContextHandoffService.layer.pipe(
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+      Layer.provide(NodeServices.layer),
       Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
     ),
   );
@@ -2179,6 +2221,8 @@ it.effect("serves a legacy handoff summary and history after pruning deletes its
       Layer.mergeAll(
         ProjectionMaintenance.layer.pipe(Layer.provideMerge(StoreLayer)),
         ContextHandoffService.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "scient-handoff-" })),
+          Layer.provide(NodeServices.layer),
           Layer.provide(IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom))),
         ),
       ),

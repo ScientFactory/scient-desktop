@@ -4,20 +4,18 @@ import * as NodeCrypto from "node:crypto";
 import {
   WhatsAppError,
   type WhatsAppToolError,
-  CommandId,
-  MessageId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  isListedThreadLineage,
-  isRuntimeModeAbove,
-  type ChatAttachment,
-  type OrchestrationV2ThreadShell,
   type WhatsAppTalkCommand,
+} from "@t3tools/contracts/scient/whatsapp";
+import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  isListedThreadLineage,
+  type OrchestrationV2ThreadShell,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { isRuntimeModeAbove } from "@t3tools/contracts/providerPolicy";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerSettingsService } from "../../serverSettings.ts";

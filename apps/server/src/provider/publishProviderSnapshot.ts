@@ -4,7 +4,7 @@
  * publishes this, and automatic text generation resolves against it so it dispatches the model
  * Settings shows.
  */
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { applyAutomaticModelDefaults, markDefaultHiddenModels } from "@t3tools/shared/model";
 
 import * as ModelManifest from "./ModelManifest.ts";

@@ -11,16 +11,17 @@ import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects"
 import {
   ProjectReadFileError,
   ProjectWriteFileError,
-  ThreadId,
-  WS_METHODS,
   type ProjectReadFileInput,
   type ProjectWriteFileInput,
   type ProjectWriteFileResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/project";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

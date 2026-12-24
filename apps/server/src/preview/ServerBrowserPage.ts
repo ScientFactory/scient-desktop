@@ -1,12 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
-  type BrowserRecordingFrameRate,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  // SCIENT-FORK:START
   PREVIEW_AUTOMATION_MAX_TIMEOUT_STEP_CHARS,
   PREVIEW_AUTOMATION_MAX_TIMEOUT_STEPS,
-  // SCIENT-FORK:END
   type PreviewAutomationClickInput,
   type PreviewAutomationConsoleEntry,
   type PreviewAutomationDragInput,
@@ -15,7 +12,6 @@ import {
   type PreviewAutomationNetworkEntry,
   type PreviewAutomationPressInput,
   type PreviewAutomationScrollInput,
-  // SCIENT-FORK
   type PreviewAutomationScrollResult,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSelectResult,
@@ -25,14 +21,16 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
-} from "@t3tools/contracts";
-import { constVoid } from "effect/Function";
+} from "@t3tools/contracts/previewAutomation";
+
 import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
 import { rawAsset } from "../rawAsset.ts";
+import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
+import * as Function from "effect/Function";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
@@ -425,7 +423,7 @@ const openReaders = async (page: Page, cdp: CDPSession) => {
         // The frame may have moved to another process; the next snapshot opens a new session.
         if (session !== cdp) {
           frameSessions.delete(frame);
-          void session.detach().catch(constVoid);
+          void session.detach().catch(Function.constVoid);
         }
         throw cause;
       }
@@ -690,7 +688,7 @@ export const captureViewport = async (
         ? undefined
         : Math.min(1, Math.max(0.01, options.quality / 100)),
     );
-    shrunk.catch(constVoid);
+    shrunk.catch(Function.constVoid);
     return await Promise.race([
       shrunk,
       new Promise<string>((resolve) => {
@@ -865,7 +863,7 @@ const takePicture = async (
       if (scale >= 1) return { data: full };
       // A JS dialog or busy page can hold the isolated-world shrink; it settles unread.
       const shrunk = shrinkPng(cdp, full, scale);
-      void shrunk.catch(constVoid);
+      void shrunk.catch(Function.constVoid);
       const late = Promise.withResolvers<undefined>();
       const timer = setTimeout(() => late.resolve(undefined), Math.max(0, budget()));
       const data = await Promise.race([shrunk, late.promise]).finally(() => clearTimeout(timer));
@@ -939,7 +937,7 @@ const capture = async (
         Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
       >,
   );
-  void pageState.catch(constVoid);
+  void pageState.catch(Function.constVoid);
   const picture = metadataOnly
     ? undefined
     : track("screenshot", () =>
@@ -968,7 +966,7 @@ const capture = async (
     );
     if (!iframe) throw pageChanged();
     const frame = await track("frames", () => iframe.contentFrame());
-    void iframe.dispose().catch(constVoid);
+    void iframe.dispose().catch(Function.constVoid);
     if (frame && unread.includes(frame)) throw frameUnanswered();
   }
   // SCIENT-FORK:START
@@ -1059,7 +1057,7 @@ export const click = async (
   input: PreviewAutomationClickInput,
   pointer: PointerReporter = noPointer,
   // SCIENT-FORK: Check ownership after locating the target and drawing the pointer.
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ): Promise<{ readonly x: number; readonly y: number }> => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -1123,13 +1121,14 @@ const clickTarget = async (
     locator === null
       ? page.mouse.click(point.x, point.y, options)
       : locator.click({ ...options, timeout: timeout() });
-  let onDialog = constVoid;
+  let onDialog = Function.constVoid;
   const dialogOpened = new Promise<"dialog">((resolve) => {
     onDialog = () => resolve("dialog");
     page.once("dialog", onDialog);
   });
   try {
-    if ((await Promise.race([clicked, dialogOpened])) === "dialog") void clicked.catch(constVoid);
+    if ((await Promise.race([clicked, dialogOpened])) === "dialog")
+      void clicked.catch(Function.constVoid);
   } finally {
     page.off("dialog", onDialog);
   }
@@ -1330,7 +1329,7 @@ const focusedChildFrame = async (page: Page, remaining: () => number) => {
 const focusedTextTarget = async (page: Page, remaining: () => number) => {
   const main = await pageAnswer(page.evaluateHandle(textTarget, null), remaining());
   if (main.asElement() || page.frames().length === 1) return main;
-  await main.dispose().catch(constVoid);
+  await main.dispose().catch(Function.constVoid);
   const frame = await focusedChildFrame(page, remaining);
   if (frame === null) return null;
   await focusFrameChain(page, frame, remaining);
@@ -1414,7 +1413,7 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
 export const type = async (
   page: Page,
   input: PreviewAutomationTypeInput,
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ) => {
   // SCIENT-FORK:END
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
@@ -1541,7 +1540,7 @@ export const hover = async (
   input: PreviewAutomationHoverInput,
   pointer: PointerReporter = noPointer,
   // SCIENT-FORK
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1564,7 +1563,7 @@ export const select = async (
   page: Page,
   input: PreviewAutomationSelectInput,
   // SCIENT-FORK
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ): Promise<PreviewAutomationSelectResult> => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1614,7 +1613,7 @@ export const drag = async (
   input: PreviewAutomationDragInput,
   pointer: PointerReporter = noPointer,
   // SCIENT-FORK
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ) => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1723,7 +1722,7 @@ export const scroll = async (
   input: PreviewAutomationScrollInput,
   timeout?: number,
   pointer: PointerReporter = noPointer,
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ): Promise<PreviewAutomationScrollResult> => {
   const deadline = Date.now() + (timeout ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
@@ -1790,7 +1789,7 @@ export const stopUnresponsiveScript = async (cdp: CDPSession, budgetMs = Infinit
   });
   const responsive = await Promise.race([answered, expired]).finally(() => clearTimeout(timer));
   // Not awaited: a renderer blocked on something other than script may never acknowledge it.
-  if (!responsive) void cdp.send("Runtime.terminateExecution").catch(constVoid);
+  if (!responsive) void cdp.send("Runtime.terminateExecution").catch(Function.constVoid);
 };
 
 // SCIENT-FORK:START — A script still running at the limit keeps running, and its result is kept.
@@ -1837,7 +1836,7 @@ export const evaluate = async (
   input: PreviewAutomationEvaluateInput,
   timeoutMs: number,
   // SCIENT-FORK: Recheck the original owner before retrying in console mode.
-  assertCurrent: () => void = constVoid,
+  assertCurrent: () => void = Function.constVoid,
 ) => {
   const jobs = evaluationJobs.get(cdp) ?? new Map<string, Promise<EvaluateAnswer>>();
   evaluationJobs.set(cdp, jobs);
@@ -1862,7 +1861,21 @@ export const evaluate = async (
     // The devtools console's replMode allows top-level await but returns a trailing promise unawaited,
     // so it only retries what the page's parser rejected. A parse error has a scriptId but no stack and
     // ran nothing; a browser-internal rejection has neither.
-    evaluation = cdp.send("Runtime.evaluate", params).then((classic) => {
+    const runEvaluation = async (options: typeof params & { replMode?: true }) => {
+      const response = await cdp.send("Runtime.evaluate", options);
+      // Chromium can return handles for thrown objects even with returnByValue.
+      // Release them on arrival, including replies that arrive after the deadline.
+      const handles = new Set([
+        response.result.objectId,
+        response.exceptionDetails?.exception?.objectId,
+      ]);
+      for (const objectId of handles) {
+        if (objectId !== undefined)
+          void cdp.send("Runtime.releaseObject", { objectId }).catch(Function.constVoid);
+      }
+      return response;
+    };
+    evaluation = runEvaluation(params).then((classic) => {
       const failure = classic.exceptionDetails;
       const unparsed =
         failure?.exception?.className === "SyntaxError" &&
@@ -1870,9 +1883,9 @@ export const evaluate = async (
         failure.stackTrace === undefined;
       if (!unparsed || timedOut || !expression.includes("await")) return classic;
       assertCurrent();
-      return cdp.send("Runtime.evaluate", { ...params, replMode: true });
+      return runEvaluation({ ...params, replMode: true });
     });
-    void evaluation.catch(constVoid);
+    void evaluation.catch(Function.constVoid);
   }
   const settled = evaluation.then(
     () => "settled" as const,
@@ -1897,7 +1910,7 @@ export const evaluate = async (
     if (state === "blocked" && jobId === undefined) {
       timedOut = true;
       // Stops a busy script; the call it answers settles unread.
-      void cdp.send("Runtime.terminateExecution").catch(constVoid);
+      void cdp.send("Runtime.terminateExecution").catch(Function.constVoid);
       throw evaluationTimeout(
         timeoutMs,
         "The script kept the page busy, so it was stopped. Split the work, or await between parts, so the page can answer.",

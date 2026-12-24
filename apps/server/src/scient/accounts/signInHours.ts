@@ -1,4 +1,4 @@
-import type { AccountId, AccountSummary } from "@t3tools/contracts";
+import type { AccountId, AccountSummary } from "@t3tools/contracts/scient/accounts";
 import { loginIndex } from "@t3tools/shared/scientAccountSignIn";
 import { sharedSignInHost } from "@t3tools/shared/scientUniversityGroups";
 import { getDomain } from "tldts";

@@ -1,5 +1,6 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import type { WhatsAppTalkStatus } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppTalkStatus } from "@t3tools/contracts/scient/whatsapp";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";

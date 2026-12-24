@@ -1,3 +1,4 @@
+import type * as SqlError from "effect/sql/SqlError";
 /** Each test needs its own synthetic database so migration state cannot leak between cases. */
 // oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
@@ -6,11 +7,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runMigrations } from "../../persistence/Migrations.ts";
@@ -29,7 +29,7 @@ interface TableColumn {
 /** Provide a fresh in-memory SQLite database to an effect. */
 function withMemory<E, A>(
   effect: Effect.Effect<A, E, SqlClient.SqlClient>,
-): Effect.Effect<A, E | SqlError, never> {
+): Effect.Effect<A, E | SqlError.SqlError, never> {
   return effect.pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 }
 

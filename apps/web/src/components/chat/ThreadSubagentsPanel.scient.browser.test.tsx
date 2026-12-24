@@ -2,14 +2,12 @@ import "~/index.css";
 
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  NodeId,
   ORCHESTRATION_V2_WS_METHODS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
   type OrchestrationV2Subagent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

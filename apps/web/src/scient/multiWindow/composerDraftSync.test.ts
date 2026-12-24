@@ -3,7 +3,8 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { createModelSelection } from "@t3tools/shared/model";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -18,13 +19,6 @@ import {
   type ComposerFileAttachment,
 } from "../../composerDraftStore";
 import { parseStoredState } from "./crossWindowMerge";
-
-// Each window reloads the draft store and its own modules; the immutable contracts module is
-// evaluated once and shared, as it would be by any two copies of the same app build.
-const shared = vi.hoisted(() => ({
-  contracts: undefined as Promise<typeof import("@t3tools/contracts")> | undefined,
-}));
-vi.mock(import("@t3tools/contracts"), (importOriginal) => (shared.contracts ??= importOriginal()));
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
 

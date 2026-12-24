@@ -6,16 +6,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- message ids are random UUIDs, as the window makes them.
 import * as NodeCrypto from "node:crypto";
 
+import { CommandId, MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   type LiveVoiceCallEvent,
   type LiveVoiceCallInput,
   LiveVoiceError,
-  MessageId,
-  type ThreadId,
-  WS_METHODS,
-  WsWorkspaceRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/liveVoice";
+import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

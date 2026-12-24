@@ -6,23 +6,25 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Expected connector names are computed synchronously, independent of the adapter's own hashing.
 import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
 import {
-  ConnectorId,
   ContextHandoffId,
   NodeId,
   RunAttemptId,
   RunId,
   EnvironmentId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type ProviderReplayEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  ProviderReplayEntry,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type {
   McpConnectorRegistrationReporter,
@@ -181,6 +183,7 @@ const opening = [out("event.subscribe"), ...req("model.list", "<any>", modelCata
 const openRequests = [
   ...reqData("permission.list", { sessionID: SESSION }, []),
   ...reqData("session.form.list", { sessionID: SESSION }, []),
+  ...reqData("session.active", undefined, {}),
 ];
 const dirModels = (dir: string) =>
   req(

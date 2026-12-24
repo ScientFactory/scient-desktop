@@ -12,7 +12,7 @@ import {
   FILL_PREVIEW_VIEWPORT,
   PreviewSessionLookupError,
   type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
 import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
@@ -30,7 +30,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 // SCIENT-FORK:START — Scient Accounts: private setup trials.
 import { isHujiTrial } from "../scient/accounts/hujiTrial.ts";
 // SCIENT-FORK:END
-import { PreviewControlRequiredError } from "@t3tools/contracts";
+import { PreviewControlRequiredError } from "@t3tools/contracts/preview";
 
 export class PreviewManager extends Context.Service<
   PreviewManager,

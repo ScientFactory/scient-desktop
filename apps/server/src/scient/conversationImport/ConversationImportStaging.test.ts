@@ -6,18 +6,16 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  AuthOrchestrationOperateScope,
-  AuthSessionId,
-  ProjectId,
-  ProviderInstanceId,
   SCIENT_CONVERSATION_IMPORT_MAX_PACKAGE_BYTES,
-  ThreadId,
   type ConversationImportDestination,
   type ConversationImportId,
-  type EnvironmentSessionPrincipalShape,
   type ScientConversationImportConfirmRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import type { EnvironmentSessionPrincipalShape } from "@t3tools/contracts/environmentHttp";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

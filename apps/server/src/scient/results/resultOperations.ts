@@ -6,9 +6,11 @@ import * as NodePath from "node:path";
 import {
   ComputeExecutionId,
   ComputeLanguageId,
-  ComputeResultsError,
   ComputeSessionId,
   TERMINAL_COMPUTE_SESSION_STATUSES,
+} from "@t3tools/contracts/scient-compute";
+import {
+  ComputeResultsError,
   type ComputeResultReference,
   type ComputeResultsRerunInput,
   type ComputeResultsAttemptOutputInput,
@@ -19,7 +21,7 @@ import {
   type ComputeResultsPublicationInput,
   type ComputeResultsSetupInput,
   type ComputeResultsRerunResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import { findMarkdownResultReferences, resultReferenceState } from "@t3tools/shared/computeResults";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

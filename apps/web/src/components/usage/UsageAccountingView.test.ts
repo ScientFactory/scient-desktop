@@ -1,9 +1,9 @@
+import { UsageAccountingSourceId } from "@t3tools/contracts/usageAccountingSourceId";
 import {
-  UsageAccountingSourceId,
   UsageDay,
   type UsageAccountingSourceSummary,
   type UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { aggregateAccounting } from "./usageAccountingPresentation";
 

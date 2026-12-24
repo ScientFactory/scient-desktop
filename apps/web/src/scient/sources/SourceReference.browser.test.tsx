@@ -1,9 +1,7 @@
 import "~/index.css";
-import {
-  EnvironmentId,
-  type ScientProjectCitationStyle,
-  type ScientSourceDetailResult,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientProjectCitationStyle } from "@t3tools/contracts/scientBibliography";
+import type { ScientSourceDetailResult } from "@t3tools/contracts/scientSources";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 

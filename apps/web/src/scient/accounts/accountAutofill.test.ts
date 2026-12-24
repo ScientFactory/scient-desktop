@@ -2,15 +2,17 @@ import {
   ACCOUNT_CONNECTION_THREAD,
   ACCOUNTS_PROTOCOL_12,
   AccountId,
-  EnvironmentId,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  type DesktopCapturedSignIn,
-  type DesktopHujiIdTyped,
-  type DesktopLoginForm,
-  type DesktopSignInPage,
-  type DesktopSubmitAnswer,
-} from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type {
+  DesktopCapturedSignIn,
+  DesktopHujiIdTyped,
+  DesktopLoginForm,
+  DesktopSignInPage,
+  DesktopSubmitAnswer,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { watchAccountAutofill } from "./accountAutofill";

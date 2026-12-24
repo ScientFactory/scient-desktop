@@ -1,5 +1,5 @@
 /** The dispatch receipt a client receives for a committed command. */
-import type { OrchestrationV2Command } from "@t3tools/contracts";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 
 import type * as Orchestrator from "../Orchestrator.ts";
 

@@ -5,13 +5,13 @@ import * as NodePath from "node:path";
 
 import { initializeScientProject } from "@scientfactory/project-init";
 import { expect, it } from "@effect/vitest";
-import {
-  ProviderInstanceId,
-  ThreadId,
-  type NotebookCellView,
-  type NotebookOutputView,
-  type NotebookView,
-} from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  NotebookCellView,
+  NotebookOutputView,
+  NotebookView,
+} from "@t3tools/contracts/scientNotebook";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

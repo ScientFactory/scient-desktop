@@ -1,4 +1,5 @@
-import type { ComputeSessionRecord, ProjectReadFileResult } from "@t3tools/contracts";
+import type { ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 
 import { ownsLiveComputeSession, type ComputeContextBinding } from "./computeContextStore";
 import { computeSourceLanguageForPath } from "./computeSourceLanguage";

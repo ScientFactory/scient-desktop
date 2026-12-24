@@ -1,9 +1,9 @@
-import {
-  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
-  type OfficeCellsCitation,
-  type OfficeCitation,
-  type OfficeRowsCitation,
-} from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import type {
+  OfficeCellsCitation,
+  OfficeCitation,
+  OfficeRowsCitation,
+} from "@t3tools/contracts/fileCitations";
 import { useGT } from "gt-react";
 import {
   use,

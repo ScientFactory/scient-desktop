@@ -1,9 +1,9 @@
 import { act, render } from "../../../test/render";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesOverviewResult,
   ScientSourcesPreflightResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { useEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 

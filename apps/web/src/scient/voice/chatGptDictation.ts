@@ -7,14 +7,16 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   ChatGptDictationError,
-  defaultInstanceIdForDriver,
   type DictationInput,
-  type EnvironmentId,
+} from "@t3tools/contracts/scient/chatGptDictation";
+import {
+  defaultInstanceIdForDriver,
   type ProviderInstanceId,
-  type ServerProvider,
-  voiceLanguageRequestFields,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { voiceLanguageRequestFields } from "@t3tools/contracts/voice";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Cause from "effect/Cause";
 import { getMessages, msg } from "gt-react";

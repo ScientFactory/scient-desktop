@@ -301,7 +301,7 @@ function SidebarUtilityItem({
 }) {
   return (
     <SidebarMenuItem
-      className="shrink-0"
+      className="min-w-0 *:max-w-full"
       data-sidebar-utility={secondary ? "secondary" : undefined}
     >
       <SharedTooltipTrigger

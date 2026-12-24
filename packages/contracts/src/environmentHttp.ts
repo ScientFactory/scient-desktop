@@ -475,13 +475,13 @@ export function formatConnectReachable(
 }
 
 /**
- * Sections of docs/user/t3-connect-troubleshooting.md (GitHub heading anchors).
- * SCIENT-FORK: exported so a test fails when a guide heading is renamed without this list.
+ * Section IDs used by T3 clients. Scient's guide headings are mapped below.
  */
-export const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
+const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-hosts-tunnel-is-offline",
   "port-7844-is-blocked-on-the-host",
   "the-tunnel-works-but-t3-code-does-not-answer",
+  "t3-code-on-the-host-returned-an-error",
   "the-t3-connect-address-does-not-resolve-or-answer",
   "this-device-cant-reach-t3-connect",
   "sign-in-account-or-link-problems",
@@ -493,12 +493,10 @@ export type T3ConnectTroubleshootingSection = (typeof T3_CONNECT_TROUBLESHOOTING
 
 // SCIENT-FORK:START — "More info" opens Scient's help page (docs/user/scient-connect-troubleshooting.md),
 // whose headings name Scient; each upstream section maps to its Scient heading anchor.
-export const SCIENT_CONNECT_TROUBLESHOOTING_ANCHORS: Record<
-  T3ConnectTroubleshootingSection,
-  string
-> = {
+const SCIENT_CONNECT_TROUBLESHOOTING_ANCHORS: Record<T3ConnectTroubleshootingSection, string> = {
   "the-hosts-tunnel-is-offline": "the-computers-tunnel-is-offline",
   "port-7844-is-blocked-on-the-host": "port-7844-is-blocked-on-the-computer",
+  "t3-code-on-the-host-returned-an-error": "scient-on-the-computer-returned-an-error",
   "the-tunnel-works-but-t3-code-does-not-answer": "the-tunnel-works-but-scient-does-not-answer",
   "the-t3-connect-address-does-not-resolve-or-answer":
     "the-scient-connect-address-does-not-resolve-or-answer",

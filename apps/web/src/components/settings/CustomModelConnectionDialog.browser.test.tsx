@@ -1,11 +1,7 @@
 import "../../index.css";
 
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type CustomModelConnection,
-  type CustomModelSaveInput,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CustomModelConnection, CustomModelSaveInput } from "@t3tools/contracts/customModels";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

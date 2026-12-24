@@ -1,5 +1,5 @@
 import { T, useGT, Var, plural, part } from "gt-react";
-import type { ScientSourcesPreflightResult } from "@t3tools/contracts";
+import type { ScientSourcesPreflightResult } from "@t3tools/contracts/scientSources";
 import { AlertCircle, CheckCircle2, Download, FileText, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 

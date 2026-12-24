@@ -1,7 +1,7 @@
 /** Native callback settlement reports the original question, without the
  * answer just committed by the application. Only lifecycle ingestion
  * opts into this guard; explicit canonical edits do not. */
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { decodeTurnItemRow } from "./projectionRowJson.ts";

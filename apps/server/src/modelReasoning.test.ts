@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Schema from "effect/Schema";
-import { ModelReasoningMetadata } from "@t3tools/contracts";
+import { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
 import { makeModelReasoningResolver, type ModelReasoningResolveInput } from "./modelReasoning.ts";
 
 const START = Date.parse("2026-09-06T12:00:00.000Z");

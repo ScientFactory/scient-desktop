@@ -1,9 +1,8 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   ScientSkillCatalogItem,
   ScientSkillInvocationPolicy,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSkills";
 import { T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 

@@ -1,8 +1,6 @@
-import {
-  EnvironmentAuthorizationError,
-  ExtensionsError,
-  ServerSettingsError,
-} from "@t3tools/contracts";
+import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
+import { ExtensionsError } from "@t3tools/contracts/scient/extensions";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,

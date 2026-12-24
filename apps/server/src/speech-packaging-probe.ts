@@ -10,7 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ServerConfig from "./config.ts";
 import { DEFAULT_SPEECH_MODEL_ID, getSpeechModel } from "./speech/model.ts";
 import { loadNativeSpeechModel } from "./speech/native.ts";

@@ -2,13 +2,13 @@ import { it } from "@effect/vitest";
 import {
   AccountId,
   AccountsError,
-  EnvironmentId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
   type AccountsSnapshot,
   type UniversitySignOut,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { attemptKeys } from "@t3tools/shared/scientAccountSignIn";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

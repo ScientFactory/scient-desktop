@@ -5,25 +5,25 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { OmpSettings } from "@t3tools/contracts/settings";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  OmpSettings,
-  ChatAttachmentId,
   CheckpointId,
   EnvironmentId,
   MessageId,
   NodeId,
-  McpServerName,
-  ProviderInstanceId,
   ProviderSessionId,
   ProjectId,
   RunId,
   RunAttemptId,
   ThreadId,
-  type ChatAttachment,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2TurnItem,
-  type ResolvedMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { McpServerName, type ResolvedMcpServer } from "@t3tools/contracts/agentTools";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ompProcessEnvironment } from "../../provider/omp/OmpEnvironment.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -41,7 +41,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { OmpRpcCommandError } from "effect-omp-rpc/errors";
 import type { OmpRpcNotification } from "effect-omp-rpc/client";
 import { OMP_KNOWN_EVENT_TYPES, type OmpRpcResponse } from "effect-omp-rpc/schema";

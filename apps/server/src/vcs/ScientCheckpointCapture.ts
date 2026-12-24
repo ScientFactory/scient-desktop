@@ -6,11 +6,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.stat follows symlinks; checkpoint accounting needs lstat.
 import * as NodeFSP from "node:fs/promises";
 
-import { VcsCheckpointUnavailableError, VcsProcessTimeoutError } from "@t3tools/contracts";
+import { VcsCheckpointUnavailableError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
-import type { VcsError } from "@t3tools/contracts";
+import type { VcsError } from "@t3tools/contracts/vcs";
 
 import type * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";

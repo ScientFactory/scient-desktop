@@ -1,4 +1,5 @@
-import { compareProviderDriverKinds, ProviderDriverKind } from "@t3tools/contracts";
+import { compareProviderDriverKinds } from "@t3tools/contracts/model";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { msg } from "gt-react";
 import { providerClients } from "@t3tools/client-runtime/scient-provider-clients";
 import type { ProviderClientDefinition as CoreProviderClientDefinition } from "@t3tools/provider-core/client";

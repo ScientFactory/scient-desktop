@@ -4,17 +4,12 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
-import {
-  ChatAttachmentId,
-  CommandId,
-  ComposerContextId,
-  FileContextRecord,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ScientThreadQueueItem,
-  ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId, FileContextRecord } from "@t3tools/contracts/composerContext";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScientThreadQueueItem } from "@t3tools/contracts/scientThreadQueue";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

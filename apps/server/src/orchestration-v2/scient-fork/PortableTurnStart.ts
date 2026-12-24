@@ -1,14 +1,11 @@
 /** Portable history a provider turn start reads before its native offer, and the start of a
  * frozen conversation fork that falls back to its portable prefix when native fork fails. */
+import type { NodeId, ProviderSessionId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  NodeId,
   OrchestrationV2ContextTransfer,
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
-  ProviderSessionId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

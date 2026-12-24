@@ -7,7 +7,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import { ANALYTICS_TEXT_INPUT_LIMIT } from "@scientfactory/analytics";
-import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";

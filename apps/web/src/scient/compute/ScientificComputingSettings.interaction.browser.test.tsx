@@ -2,15 +2,15 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { type ReactNode } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthSettingsWriteScope,
   ComputeLanguageId,
   ComputeToolkitId,
-  EnvironmentId,
   type ComputeLanguageRuntimeInventory,
   type ComputeManagedRuntimeStatus,
-  type ScientificComputingLanguageSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientificComputingLanguageSettings } from "@t3tools/contracts/settings";
 
 const mocks = vi.hoisted(() => ({
   preferences: {} as Record<string, ScientificComputingLanguageSettings>,

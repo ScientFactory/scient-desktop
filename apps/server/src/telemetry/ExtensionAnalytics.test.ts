@@ -1,5 +1,5 @@
 import { normalizeInheritedEvent } from "@scientfactory/analytics";
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ConnectorRecord } from "../scient/extensions/connectors/ConnectorStateStore.ts";

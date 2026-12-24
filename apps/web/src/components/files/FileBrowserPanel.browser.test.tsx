@@ -2,13 +2,13 @@
 // useDirectoryEntries hook, so upstream's harness cannot mock it; its cases run on this harness.
 import "~/index.css";
 
-import {
-  EnvironmentId,
-  type ProjectDirectoryEntry,
-  type ProjectEntry,
-  type ProjectListDirectoryInput,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectDirectoryEntry,
+  ProjectEntry,
+  ProjectListDirectoryInput,
+} from "@t3tools/contracts/project";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";

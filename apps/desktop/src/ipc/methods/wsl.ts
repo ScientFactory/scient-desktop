@@ -1,4 +1,4 @@
-import { DesktopWslStateSchema, type DesktopWslState } from "@t3tools/contracts";
+import { DesktopWslStateSchema, type DesktopWslState } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -20,7 +20,7 @@ const readWslState: Effect.Effect<
   const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const wslBackend = yield* DesktopWslBackend.DesktopWslBackend;
-  const settings = yield* appSettings.get;
+  const settings = yield* appSettings.getPreferences;
   const available = settings.localEnvironmentEnabled && (yield* wslEnvironment.recheckAvailability);
   // Listing distros without WSL runs the wsl.exe install stub, which prompts to install WSL.
   const distros = available ? yield* wslEnvironment.listDistros : [];
@@ -58,14 +58,13 @@ export const setWslBackendEnabled = makeIpcMethod({
       if (!enabled) yield* appSettings.applyWslWindowsFallback;
       return yield* readWslState;
     }
-    const previousSettings = yield* appSettings.get;
+    const previousSettings = yield* appSettings.getPreferences;
     const updateSettings = enabled
       ? appSettings.setWslBackendEnabled(true)
       : appSettings.applyWslWindowsFallback;
     const change = yield* updateSettings;
-    const settings = yield* appSettings.get;
     const changedWslOnlyPrimary = enabled
-      ? settings.wslOnly
+      ? change.settings.wslOnly
       : previousSettings.wslBackendEnabled && previousSettings.wslOnly;
     if (changedWslOnlyPrimary && change.changed) {
       const state = yield* readWslState;
@@ -91,7 +90,7 @@ export const setWslDistro = makeIpcMethod({
       return yield* readWslState;
     }
     const change = yield* appSettings.setWslDistro(distro);
-    const settings = yield* appSettings.get;
+    const { settings } = change;
     // WSL-only primary backends capture their distro at startup; relaunch to change it.
     if (settings.wslBackendEnabled && settings.wslOnly && change.changed) {
       const state = yield* readWslState;

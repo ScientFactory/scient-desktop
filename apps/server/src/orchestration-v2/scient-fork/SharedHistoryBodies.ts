@@ -6,7 +6,7 @@
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { summaryChunkSql } from "./SummaryFrames.ts";
 import * as NodeCrypto from "node:crypto";
-import { ContextHandoffId } from "@t3tools/contracts";
+import { ContextHandoffId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

@@ -3,7 +3,7 @@ import { useLayoutEffect } from "react";
 import { page } from "vite-plus/test/browser";
 
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { documentCache } from "../documentCache/documentCache";
 import { webPdfSourceActions } from "./pdfSource";
 import { presentPdfSaveCopyResult } from "./pdfSaveCopyModel";

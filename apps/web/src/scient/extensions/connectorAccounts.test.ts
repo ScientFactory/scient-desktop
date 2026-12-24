@@ -1,4 +1,4 @@
-import { ConnectorId, type ConnectorSummary } from "@t3tools/contracts";
+import { ConnectorId, type ConnectorSummary } from "@t3tools/contracts/scient/extensions";
 import { describe, expect, it } from "vitest";
 import { canAddAnotherAccount, sameServiceConnections } from "./connectorAccounts";
 

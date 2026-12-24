@@ -1,12 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  EnvironmentId,
-  defaultBrowserProfileRecord,
-} from "@t3tools/contracts";
-import { Effect } from "effect";
-import { TestClock } from "effect/testing";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { defaultBrowserProfileRecord } from "@t3tools/contracts/scient/accounts";
+import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeHarness, memoryStore } from "./Accounts.testkit.ts";
 import { issueUnit, withShared } from "./sendLog.ts";

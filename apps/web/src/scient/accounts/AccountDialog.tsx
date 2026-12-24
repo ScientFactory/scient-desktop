@@ -16,9 +16,6 @@ import {
   type AccountAccess,
   ACCOUNTS_PROTOCOL_1,
   AccountSaveInput,
-  PROVIDER_DISPLAY_NAMES,
-  DEFAULT_BROWSER_PROFILE_ID,
-  resolveBrowserProfiles,
   type AccountDetails,
   type AccountId,
   type ApiKeyAuth,
@@ -27,9 +24,14 @@ import {
   type AccountsSnapshot,
   type AccountSummary,
   type AccountWriteStore,
-  type EnvironmentId,
   type KeychainCandidatesResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  resolveBrowserProfiles,
+} from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveAddressBarInput, resolveSearchUrlTemplate } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

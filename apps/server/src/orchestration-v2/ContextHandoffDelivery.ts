@@ -1,13 +1,11 @@
-import {
-  isCompactionCommandMessage,
-  OrchestrationConversationImportOmission,
-} from "@t3tools/contracts";
+import { isCompactionCommandMessage } from "@t3tools/contracts/orchestrationV2";
+import { OrchestrationConversationImportOmission } from "@t3tools/contracts/scientConversationOrigin";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
-  RunId,
-} from "@t3tools/contracts";
-import { TurnItemId } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import {
@@ -49,7 +47,18 @@ export const scheduledResponseContext = (response: string): string => {
   ].join("\n");
 };
 
-/** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
+const NOTHING_INLINE = {
+  context: "",
+  offered: Effect.void,
+  delivered: Effect.void,
+  unsent: Effect.void,
+  inlineHandoffs: [],
+};
+
+/**
+ * Persist around injection; ambiguous delivery requires a fresh native thread. For inline context,
+ * run offered right before the prompt is sent, and unsent if it is refused before consumption.
+ */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
   function* <
     InjectError = never,
@@ -96,7 +105,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         handoff.delivery.status === "pending",
     );
     if (pending.length === 0 || (input.deferInline && input.inject === undefined))
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      return NOTHING_INLINE;
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     if (
       input.resolveHistory === undefined &&
@@ -189,8 +198,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
             alreadyDeliveredItemIds: input.alreadyDeliveredItemIds,
           });
     if (historyCost(selected.messages, selected.context) > budget) {
-      if (input.deferInline)
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      if (input.deferInline) return NOTHING_INLINE;
       return yield* new ContextHandoffBudgetError();
     }
     const omittedItemIds = new Set(selected.omittedItemIds);
@@ -237,6 +245,8 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         },
         { discard: true },
       );
+    const unsent = Effect.forEach(pending, restore, { discard: true });
+    let offered = persist("pending");
     if (input.inject !== undefined && nativeThreadId !== undefined) {
       if (
         pending.some(
@@ -254,20 +264,21 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       });
       if (injected) {
         yield* persist("injected");
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+        return NOTHING_INLINE;
       }
-    } else {
-      yield* persist("pending");
+      // The mark this attempt wrote also covers the inline delivery.
+      offered = Effect.void;
     }
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
-      yield* Effect.forEach(pending, restore, { discard: true });
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      yield* unsent;
+      return NOTHING_INLINE;
     }
     return {
       context: renderHistory(selected.messages, selected.context),
+      offered,
       delivered: persist("inline"),
-      unsent: Effect.forEach(pending, restore, { discard: true }),
+      unsent,
       // SCIENT-FORK:START — a restored handoff keeps its committed source without its entries.
       inlineHandoffs: pending.map(withoutSourceEntries),
       // SCIENT-FORK:END

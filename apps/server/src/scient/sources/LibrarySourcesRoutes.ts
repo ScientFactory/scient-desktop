@@ -122,7 +122,7 @@ import {
   type ScientSystematicReviewConflictsRequest,
   type ScientSystematicReviewRecord,
   type ScientSystematicReviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 
 import { exportBibliography } from "./BibliographyFileAdapter.ts";
 import { resolveJournalCover } from "./JournalCoverResolver.ts";

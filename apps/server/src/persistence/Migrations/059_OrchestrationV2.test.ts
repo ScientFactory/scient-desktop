@@ -1,4 +1,5 @@
-import { ProviderInstanceId, type PullRequestReviewGuide } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PullRequestReviewGuide } from "@t3tools/contracts/pullRequestReviewGuide";
 import * as Option from "effect/Option";
 import * as ReviewGuides from "../PullRequestReviewGuides.ts";
 import { assert, it } from "@effect/vitest";

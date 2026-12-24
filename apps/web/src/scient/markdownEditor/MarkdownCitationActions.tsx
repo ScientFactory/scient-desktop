@@ -1,4 +1,4 @@
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";

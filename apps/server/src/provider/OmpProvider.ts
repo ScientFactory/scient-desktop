@@ -11,13 +11,13 @@ import {
   OmpRpcProtocolViolationError,
   type OmpRpcError,
 } from "effect-omp-rpc/errors";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type {
   ProviderConnectionAccount,
   ProviderStatusCheckFailure,
-  ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProviderSlashCommand } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 

@@ -1,4 +1,5 @@
-import { type EnvironmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentSession, readPreparedConnection } from "../../state/session";

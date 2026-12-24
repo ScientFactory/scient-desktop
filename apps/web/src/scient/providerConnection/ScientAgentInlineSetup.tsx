@@ -1,5 +1,7 @@
 import { useGT } from "gt-react";
-import type { EnvironmentId, ProviderConnectionAccount, ServerProvider } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderConnectionAccount } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { ScientAgentIcon } from "../../components/Icons";
 import { ManagedRuntimeComposerSetup } from "./ManagedRuntimeComposerSetup";

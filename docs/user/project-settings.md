@@ -20,6 +20,9 @@ while a project is selected.
 
 When the selected environments disagree, the control shows **Mixed** in place of a value and the
 layers icon turns amber. Picking a value applies it to every selected environment.
+Open the layers menu to see which environments use each value. Choose **Apply
+to all** beside a value to copy it to the other connected environments. A
+computer that lacks the chosen model keeps its current selection.
 
 Changing an environment value never touches a project's own override. When projects override the
 setting you are editing, the layers icon counts them and the chain lists each one with its value:

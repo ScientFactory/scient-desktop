@@ -1,4 +1,4 @@
-import { isLocalEditorFileUrl } from "@t3tools/contracts";
+import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
 // SCIENT-FORK:START — file links canonicalize paths, keep `~/` links as authored and copy the
 // workspace-relative path (scient-universal-file-opening.md).
 import {

@@ -7,18 +7,17 @@ import { layerMemory as SqlitePersistenceMemory } from "../persistence/Sqlite.ts
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  ChatAttachmentId,
   EventId,
   PlanId,
   NodeId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
-  OrchestrationV2Command,
-  ScientThreadQueueItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+import { ScientThreadQueueItem } from "@t3tools/contracts/scientThreadQueue";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";

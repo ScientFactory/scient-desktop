@@ -1,14 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
-  // SCIENT-FORK
   DESKTOP_AGENT_ACTS_PARAM,
   DESKTOP_INPUT_DEADLINE_PARAM,
   DesktopBrowserCommand,
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
-  type PreviewAutomationLoadError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBrowser";
+import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";

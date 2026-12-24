@@ -1,9 +1,6 @@
-import type {
-  CustomModel,
-  CustomModelConnection,
-  ModelReasoningMetadata,
-} from "@t3tools/contracts";
-import { customModelImageInput } from "@t3tools/contracts";
+import type { CustomModel, CustomModelConnection } from "@t3tools/contracts/customModels";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
+import { customModelImageInput } from "@t3tools/contracts/customModels";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";

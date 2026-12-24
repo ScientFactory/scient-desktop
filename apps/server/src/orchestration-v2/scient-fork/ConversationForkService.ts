@@ -13,22 +13,28 @@ import {
   type CheckpointRef,
   type CommandId,
   EventId,
-  OrchestrationDispatchCommandError,
-  type ForkOptions,
-  type ForkReadiness,
-  type GetForkOptionsInput,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadProjection,
   type RunId,
-  type ScientConversationFork,
-  type ScientThreadForkBoundary,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import type {
+  ForkOptions,
+  ForkReadiness,
+  GetForkOptionsInput,
+  ScientConversationFork,
+  ScientThreadForkBoundary,
+} from "@t3tools/contracts/scientConversationFork";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   VcsCheckpointUnavailableError,
   VcsError,
   VcsProcessTimeoutError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 import { deriveForkTitle } from "@t3tools/shared/scientForkTitle";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

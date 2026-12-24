@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 
-import type { ScientConversationExportRequest, ThreadId } from "@t3tools/contracts";
+import type { ScientConversationExportRequest } from "@t3tools/contracts/scientConversationExport";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

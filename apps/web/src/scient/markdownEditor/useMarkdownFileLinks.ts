@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";

@@ -1,4 +1,5 @@
-import { EnvironmentFilePath, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";

@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -69,13 +69,12 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
 
-        // A side chat does not show its parent's items, so they are read through the parent.
         Story.when(Thread.fork(parent, side, { sideChat: true })),
         Story.when(Thread.send(side, "side question")),
         // SCIENT-FORK: agents read threads with Scient's scient_thread_inspect tool.
         Story.turnStarts(
           side,
-          /scient_thread_inspect\(\{threadId:"thread:portable-parent"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
+          /scient_thread_inspect\(\{threadId:"thread:portable-side"[\s\S]*PARENT_DISCOVERY_42[\s\S]*side question/,
         ),
       );
     },

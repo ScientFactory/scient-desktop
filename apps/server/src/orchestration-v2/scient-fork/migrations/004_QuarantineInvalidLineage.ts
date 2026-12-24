@@ -3,7 +3,7 @@
  * undecodable rows as evidence outside active recovery; delete by rowid because a nullable TEXT
  * PRIMARY KEY can contain multiple NULLs.
  */
-import { ThreadForkAttachmentCopy } from "@t3tools/contracts";
+import { ThreadForkAttachmentCopy } from "@t3tools/contracts/scientConversationFork";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

@@ -21,7 +21,7 @@ import {
   makeComputerRequestClaims,
   makeEnrollmentProofClaims,
 } from "@scientfactory/scient-cloud/computer-jws";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { SCIENT_DESKTOP_IDENTITY } from "@t3tools/shared/scientDesktopIdentity";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";

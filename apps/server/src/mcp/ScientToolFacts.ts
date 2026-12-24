@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
-import { McpSchema, Tool } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
 
 import { ScientOperation } from "./ScientOperationTool.ts";
 

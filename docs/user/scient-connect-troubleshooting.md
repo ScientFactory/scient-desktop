@@ -63,6 +63,13 @@ The tunnel is up but cannot reach Scient on the computer. Common causes:
 
 Fix: restart Scient on that computer, then run `scient connect status` there.
 
+## Scient on the computer returned an error
+
+Your device reached the computer, but Scient could not finish the request.
+Check free disk space there and restart Scient. For a background service, run
+`scient service restart`. If it happens again, copy the trace ID from **Details**
+and look for it in the log on that computer.
+
 ## The Scient Connect address does not resolve or answer
 
 The computer's Scient Connect address did not resolve, refused the connection, failed the secure

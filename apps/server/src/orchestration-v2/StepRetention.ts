@@ -1,10 +1,11 @@
-import { OrchestrationV2TurnItemJson } from "@t3tools/contracts";
+import type * as Statement from "effect/sql/Statement";
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { Fragment } from "effect/sql/Statement"; // SCIENT-FORK
+// SCIENT-FORK
 
 import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
 // SCIENT-FORK:START
@@ -38,7 +39,10 @@ export const expiredOutputMark = (threadId: string) => `expired-output:${threadI
 export const shownThreads = (
   sql: SqlClient.SqlClient,
   // SCIENT-FORK:START — Scient forks and handoffs show their sources through their own tables.
-  scient: { readonly seeds: Fragment; readonly steps: Fragment } = { seeds: sql``, steps: sql`` },
+  scient: { readonly seeds: Statement.Fragment; readonly steps: Statement.Fragment } = {
+    seeds: sql``,
+    steps: sql``,
+  },
   // SCIENT-FORK:END
 ) => sql`shown(thread_id) AS (
     SELECT CASE WHEN json_valid(payload_json)

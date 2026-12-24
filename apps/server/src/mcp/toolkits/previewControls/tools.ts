@@ -1,14 +1,12 @@
-import {
-  AccountsError,
-  clampedPositiveInt,
-  NonNegativeInt,
-  OrchestratorMcpFailure,
-  PreviewAutomationError,
-  PreviewListResult,
-  PreviewTabId,
-} from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
+import { clampedPositiveInt, OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import { PreviewAutomationError } from "@t3tools/contracts/previewAutomation";
+import { PreviewListResult, PreviewTabId } from "@t3tools/contracts/preview";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PreviewManager from "../../../preview/Manager.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";

@@ -11,16 +11,16 @@ import {
   AccountPageOffer,
   AccountSetupPage,
   HujiTrialStop,
-  BrowserProfileId,
-  BrowserImportSourceId,
   ProfileOperationId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  EnvironmentId,
-  DesktopPreviewTabInputSchema,
-  type DesktopCapturedSignIn,
-  type DesktopHujiIdTyped,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import { BrowserImportSourceId } from "@t3tools/contracts/browserImport";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID, DesktopPreviewTabInputSchema } from "@t3tools/contracts/ipc";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopCapturedSignIn,
+  DesktopHujiIdTyped,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
 import * as Electron from "electron";
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "node:crypto";

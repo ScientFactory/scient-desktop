@@ -1,5 +1,5 @@
 import { OMP_MINIMUM_VERSION, OMP_SUPPORTED_MAJOR } from "@scientfactory/provider-runtime";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 
 /** What a target's identity probe learned from an executable. */

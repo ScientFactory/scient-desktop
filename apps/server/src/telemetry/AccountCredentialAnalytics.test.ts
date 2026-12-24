@@ -1,4 +1,8 @@
-import type { AccountNeedsYou, AccountSignIn, AccountsSnapshot } from "@t3tools/contracts";
+import type {
+  AccountNeedsYou,
+  AccountSignIn,
+  AccountsSnapshot,
+} from "@t3tools/contracts/scient/accounts";
 import { describe, expect, it } from "@effect/vitest";
 
 import {

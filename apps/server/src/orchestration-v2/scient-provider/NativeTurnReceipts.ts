@@ -1,10 +1,6 @@
-import type {
-  OrchestrationV2ProviderTurn,
-  ProviderDriverKind,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 

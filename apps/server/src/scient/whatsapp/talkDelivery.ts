@@ -9,7 +9,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import { TextGeneration } from "../../textGeneration/TextGeneration.ts";
-import type { ModelSelection, OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 
 const encodeSample = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 export const signature = "✦ *Scient*\n";

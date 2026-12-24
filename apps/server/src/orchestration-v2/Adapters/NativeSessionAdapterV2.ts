@@ -11,14 +11,13 @@ import {
   nativeQuestionSettled,
 } from "../scient-provider/NativeQuestionPublication.ts";
 // SCIENT-FORK:END
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type ModelSelection,
   type OrchestrationV2PlanStep,
   type OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2ProviderGoal,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
-  type ThreadTokenUsageSnapshot,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderCapabilities,
@@ -29,14 +28,16 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ToolActivityIcon,
-  type ToolActivitySource,
-  type ToolActivitySurface,
   type ToolHostPermission,
   isDelegatedAppThread,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  ThreadTokenUsageSnapshot,
+  ToolActivityIcon,
+  ToolActivitySource,
+  ToolActivitySurface,
+} from "@t3tools/contracts/providerRuntime";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mergeSubagentPresentation } from "./SubagentPresentation.ts";
 import { MODEL_TOKEN_LIMIT_MESSAGE } from "@t3tools/shared/model";
 import * as Schema from "effect/Schema";

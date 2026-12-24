@@ -8,11 +8,11 @@ import { expect, it } from "@effect/vitest";
 import {
   AnalysisRuntimeId,
   AnalysisSourceRevision,
-  ProviderInstanceId,
-  ThreadId,
   type AnalysisRunSnapshot,
   type AnalysisStartRunInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 

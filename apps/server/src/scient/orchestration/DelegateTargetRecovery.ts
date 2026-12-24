@@ -1,4 +1,4 @@
-import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 
 /** Models or instances a refused delegation names. */
 export const DELEGATE_HINT_LIMIT = 5;

@@ -1,6 +1,6 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourceDetailResult,
   ScientSourceImportOperation,
   ScientSourcesFileImportResult,
@@ -10,7 +10,7 @@ import type {
   ScientSourcesScope,
   ZoteroConnection,
   ZoteroImportScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { msg, plural, part, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 

@@ -8,12 +8,12 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import {
-  isCodexRemoteCatalogPlugin,
-  type ServerProviderMcpServer,
-  type ServerProviderMcpServerStatus,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+import { isCodexRemoteCatalogPlugin } from "@t3tools/contracts/scient/extensions";
+import type {
+  ServerProviderMcpServer,
+  ServerProviderMcpServerStatus,
+  ServerProviderPlugin,
+} from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

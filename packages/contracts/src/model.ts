@@ -255,7 +255,7 @@ export const MODEL_SLUG_ALIASES_BY_PROVIDER: Partial<
 };
 
 /** Canonical first-party provider order across Settings, onboarding, and pickers. */
-export const PROVIDER_DISPLAY_ORDER: ReadonlyArray<ProviderDriverKind> = [
+const PROVIDER_DISPLAY_ORDER: ReadonlyArray<ProviderDriverKind> = [
   SCIENT_DRIVER_KIND,
   CODEX_DRIVER_KIND,
   CLAUDE_DRIVER_KIND,

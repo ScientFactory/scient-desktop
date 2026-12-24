@@ -5,10 +5,11 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Redacted from "effect/Redacted";
 import * as EffectAcpErrors from "effect-acp/errors";
-import { DROID_DEFAULT_MODEL, type ModelReasoningMetadata } from "@t3tools/contracts";
+import { DROID_DEFAULT_MODEL } from "@t3tools/contracts/model";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
 import type { CustomModelReasoning } from "../../customModelCapabilities.ts";
 import { makeDroidKeyBroker } from "../droid/DroidKeyBroker.ts";
 

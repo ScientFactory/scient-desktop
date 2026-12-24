@@ -6,8 +6,8 @@ import * as NodePath from "node:path";
 import {
   ScientDocumentPageInput,
   type ScientDocumentPdfPrepared,
-  BROWSER_PDF_EXPORT_MAX_BYTES,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import { BROWSER_PDF_EXPORT_MAX_BYTES } from "@t3tools/contracts/browserPdfExport";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";

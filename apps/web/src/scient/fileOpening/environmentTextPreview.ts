@@ -1,4 +1,4 @@
-import type { EnvironmentFileTextEncoding } from "@t3tools/contracts";
+import type { EnvironmentFileTextEncoding } from "@t3tools/contracts/fileOpening";
 
 export const ENVIRONMENT_TEXT_PREVIEW_BYTE_LIMIT = 2 * 1_024 * 1_024;
 

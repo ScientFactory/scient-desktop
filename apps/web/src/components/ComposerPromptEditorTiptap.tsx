@@ -43,12 +43,10 @@ import {
   type NodeType,
   type ResolvedPos,
 } from "@tiptap/pm/model";
-import {
-  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
-  type ComposerCitation,
-  type ComposerContextClipboardFragment,
-  type ServerProviderSkill,
-} from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import type { ComposerCitation } from "@t3tools/contracts/fileCitations";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import {
   serializeComposerCitation,
   withComposerCitationComment,

@@ -4,7 +4,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   overleafFilesystemRefusalText,
   ScientOverleafFilesystemRefusalReason,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import {

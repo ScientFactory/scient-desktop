@@ -9,16 +9,14 @@ import {
   type AccountSessionsReceiveResult,
   type AccountSessionsWithdrawInput,
   type AccountsQualifyCase,
-  AuthSessionId,
-  type BrowserProfileId,
   type BrowserProfileRecord,
-  type EnvironmentId,
   type ProfileReceived,
   type ReceivedUnit,
   type SessionCookie,
   type SessionReceiveOutcome,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { AuthSessionId, type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import {
   SENDER_KEEP_DAYS,
   applyUnit,

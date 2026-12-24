@@ -1,7 +1,8 @@
 import type { ParsedLocation } from "@tanstack/react-router";
 import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId, type FileCitation } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import {
   fileCitationHash,
   fileCitationNavigation,

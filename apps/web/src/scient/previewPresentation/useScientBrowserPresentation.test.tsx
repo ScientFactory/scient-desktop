@@ -1,10 +1,6 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  EnvironmentId,
-  PreviewTabId,
-  ThreadId,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PreviewTabId, type PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { expect, it, vi } from "vite-plus/test";
 
 import { startAgentOpenedPreviews } from "../../components/preview/agentOpenedPreviews";

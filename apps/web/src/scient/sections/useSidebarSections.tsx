@@ -12,14 +12,9 @@ import {
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
-import {
-  EnvironmentId,
-  ProjectId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type ThreadId,
-  type ThreadSectionProjectRef,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadSectionProjectRef } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { msg, plural, part, useMessages } from "gt-react";
 import { type ReactNode, useEffect, useState } from "react";

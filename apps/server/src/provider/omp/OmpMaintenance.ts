@@ -1,11 +1,12 @@
 import { isSupportedOmpMajor } from "@scientfactory/provider-runtime";
-import type { ServerProviderVersionAdvisory } from "@t3tools/contracts";
+import type { ServerProviderVersionAdvisory } from "@t3tools/contracts/server";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";

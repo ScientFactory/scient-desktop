@@ -13,7 +13,7 @@ import { latexVisualObjectSourceRange, mathCellPath } from "./latexVisualObjectS
 import { latexMathSourceRange } from "./latexMathSourceRange";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 
 const revisions = new Map<string, string>();
 export function latexCitationRevision(source: string) {

@@ -1,4 +1,4 @@
-import { SCIENT_FEEDBACK_ORIGIN } from "@t3tools/contracts";
+import { SCIENT_FEEDBACK_ORIGIN } from "@t3tools/contracts/scient/feedback";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

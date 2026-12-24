@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vite-plus/test";
-import type { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts";
+import type { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts/server";
 
 const state = vi.hoisted(() => ({
   migration: null as ServerLifecycleLegacyThreadMigrationPayload | null,
