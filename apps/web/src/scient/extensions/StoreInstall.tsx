@@ -97,8 +97,9 @@ export function useStoreInstall(
     Partial<Pick<ProviderStoreEntry, "publisher" | "publisherType">>,
   refresh: () => void,
   /** The agent whose store lists `entry`, when that is not `provider`. */
-  sourceInstanceId: string = provider.instanceId,
+  listedBy?: string,
 ) {
+  const sourceInstanceId = listedBy ?? provider.instanceId;
   const { environmentId, providers } = useExtensionsEnvironment();
   const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
   const ready =
