@@ -379,6 +379,10 @@ describe("image context menu", () => {
       view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, position))),
     );
     expect(showImageContextMenu).toHaveBeenCalledOnce();
+    // The menu key opens it again, for the image the writer selected.
+    const key = { key: "F10", shiftKey: true, bubbles: true, cancelable: true };
+    await act(() => view.dom.dispatchEvent(new KeyboardEvent("keydown", key)));
+    expect(showImageContextMenu).toHaveBeenCalledTimes(2);
   });
 
   it("drops a request for an image that changes before its controls mount", async () => {
