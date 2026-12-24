@@ -28,7 +28,7 @@ const pluginPackageOf = (release: SkillReleaseRef): string | undefined => {
  * update (a skill turned off stays off). Earlier add-on bundles bind it to the exact release:
  * changed bytes or versions need a fresh activation.
  */
-const preferenceKey = (release: SkillReleaseRef): string => {
+export const preferenceKey = (release: SkillReleaseRef): string => {
   if (release.origin === "scient" || release.origin === "personal")
     return `${release.origin}:${release.id}`;
   const plugin = pluginPackageOf(release);

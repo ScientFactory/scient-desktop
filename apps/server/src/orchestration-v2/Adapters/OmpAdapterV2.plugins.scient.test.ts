@@ -38,6 +38,7 @@ const plugin = {
   data: "/data/guard",
   identity: { name: "guard", specVersion: "1.1.0" },
   digest: "first",
+  connectorByServer: new Map(),
   hookEvents: ["Stop"],
 };
 const open = Effect.fnUntraced(function* (enabled: boolean) {

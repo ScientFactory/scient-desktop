@@ -69,7 +69,7 @@ export const planConnectorDelivery = (input: {
   readonly resolution: ConnectorDeliveryResolution;
   readonly support: ConnectorTransportSupport;
   readonly nativeServerNames: ReadonlySet<string> | undefined;
-  /** `<plugin id>:<server name>` of Scient's plugin servers that the agent runs itself. */
+  /** Connector ids of this package’s servers that the agent runs itself. */
   readonly nativePluginServers?: ReadonlySet<string>;
   readonly occupiedIdentities?: ReadonlySet<string>;
 }): ConnectorDeliveryPlan => {
@@ -90,10 +90,7 @@ export const planConnectorDelivery = (input: {
   const names = new Set(input.nativeServerNames);
   const identities = new Set(input.occupiedIdentities);
   for (const connector of input.resolution.eligible) {
-    if (
-      connector.pluginId &&
-      input.nativePluginServers?.has(`${connector.pluginId}:${connector.displayName}`)
-    ) {
+    if (input.nativePluginServers?.has(connector.connectorId)) {
       collided.push({ ...connector, reason: "plugin-in-agent" });
     } else if (names.has(connector.serverName)) {
       collided.push({ ...connector, reason: "name-collision" });
@@ -145,7 +142,7 @@ const nativePluginServers = (
       const own = rows.filter((row) => row.enabled && isPluginRow(row, owned.plugin));
       return active
         .filter((plugin) => own.some((row) => isSameAgentPlugin(row.agentPlugin, plugin.identity)))
-        .map((plugin) => `${plugin.pluginId}:${owned.name}`);
+        .flatMap((plugin) => plugin.connectorByServer.get(owned.name) ?? []);
     }),
   );
 

@@ -2742,6 +2742,7 @@ describe("local connectors", () => {
             root: "/packages/guard",
             data: "/data/guard",
             digest: "first",
+            connectorByServer: new Map([["Extra Tools", extra]]),
             hookEvents: [],
           },
         ]);
@@ -2797,6 +2798,11 @@ describe("local connectors", () => {
         }
         yield* harness.runtime.update({ connectorId, enabled: false });
         expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        // The manifest renamed a retained server. Its original label stays on the connector.
+        const [active] = yield* routing.active;
+        yield* routing.publish([{ ...active!, connectorByServer: new Map([["new", extra]]) }]);
+        expect(yield* delivered("scient", "guard:new")).toEqual([]);
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([extra]);
       }).pipe(Effect.provide(Layer.merge(AgentPluginRouting.layer, testLayer))),
   );
 

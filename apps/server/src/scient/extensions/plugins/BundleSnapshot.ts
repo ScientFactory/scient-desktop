@@ -20,6 +20,8 @@ export interface BundleFile {
 }
 
 export interface BundleSnapshot {
+  /** Verified directories, including empty working directories that have no file entries. */
+  readonly directories: ReadonlyArray<string>;
   readonly files: ReadonlyArray<BundleFile>;
   readonly digest: string;
 }
@@ -123,6 +125,7 @@ export async function snapshotBundle(
   await options.beforeRead?.("", "root");
   const rootPath = await NodeFSP.realpath(root);
   const files: BundleFile[] = [];
+  const directories: string[] = [];
   let entryCount = 0;
   let totalBytes = 0;
 
@@ -287,6 +290,7 @@ export async function snapshotBundle(
         throw new BundleRejected({ message: `Bundle entry '${relativePath}' is a symbolic link.` });
       }
       if (stat.isDirectory()) {
+        directories.push(relativePath);
         await walk(absolutePath, relativePath, depth + 1, identityOf(stat));
         continue;
       }
@@ -325,5 +329,5 @@ export async function snapshotBundle(
     throw new BundleRejected({ message: "The bundle root changed while the bundle was read." });
   }
   files.sort((left, right) => compareStrings(left.relativePath, right.relativePath));
-  return { files, digest: digestReleaseFiles(files) };
+  return { directories, files, digest: digestReleaseFiles(files) };
 }

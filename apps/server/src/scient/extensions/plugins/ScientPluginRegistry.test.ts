@@ -666,6 +666,7 @@ describe("Scient plugin registry", () => {
       });
       const source = yield* writeBundle(files("https://code.example/acme/lab"));
       const other = yield* writeBundle(files("https://code.example/someone/lab"));
+      const legacy = yield* writeBundle(legacyBundleFiles());
       yield* Effect.gen(function* () {
         const registry = yield* ScientPluginRegistry;
         yield* registry.install({ path: source });
@@ -673,7 +674,26 @@ describe("Scient plugin registry", () => {
         expect((yield* expectRejected(registry.install({ path: other }))).message).toContain(
           "different plugin named 'acme.lab'",
         );
+        expect((yield* expectRejected(registry.install({ path: legacy }))).reason).toBe(
+          "invalid-input",
+        );
         expect(bundlePlugin((yield* registry.list()).plugins)).toEqual(before);
+        const stateDir = yield* stateDirectory;
+        const [directory] = yield* installedDirectories(stateDir);
+        yield* Effect.promise(() =>
+          NodeFSP.unlink(NodePath.join(stateDir, "scient-plugins", directory!, "plugin.json")),
+        );
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        // A broken copy must retain its identity, and the original package can repair it.
+        expect((yield* expectRejected(registry.install({ path: other }))).reason).toBe(
+          "invalid-input",
+        );
+        yield* registry.install({ path: source });
+        expect(bundlePlugin((yield* registry.list()).plugins)?.components.length).toBeGreaterThan(
+          0,
+        );
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );
@@ -1200,7 +1220,7 @@ describe("Scient plugin registry", () => {
       Effect.gen(function* () {
         const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
         const runtime = makeConnectorRuntime();
-        const source = yield* writeBundle(bundleFiles());
+        const source = yield* writeBundle(bundleFiles({ version: "1.9.0" }));
         yield* Effect.gen(function* () {
           const registry = yield* ScientPluginRegistry;
           const management = yield* ScientSkillManagement.ScientSkillManagement;
@@ -1227,13 +1247,22 @@ describe("Scient plugin registry", () => {
           yield* Effect.promise(() =>
             NodeFSP.writeFile(
               NodePath.join(source, "plugin.json"),
-              bundleFiles({ version: "1.1.0" })["plugin.json"]!,
+              bundleFiles({ version: "1.10.0" })["plugin.json"]!,
             ),
           );
           yield* registry.install({ path: source });
+          const updated = (yield* management.list()).skills.find(
+            (skill) => skill.name === "lab-notes",
+          )!;
+          expect(updated).toMatchObject({ origin: "addon:acme.lab@1.10.0", active: false });
+          yield* management.setUserActivation({
+            releaseKey: updated.releaseKey,
+            active: true,
+            invocationPolicy: "explicit",
+          });
           expect(
             (yield* management.list()).skills.find((skill) => skill.name === "lab-notes"),
-          ).toMatchObject({ origin: "addon:acme.lab@1.1.0", active: false });
+          ).toMatchObject({ active: true, invocationPolicy: "explicit" });
         }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
       }),
   );
@@ -1726,6 +1755,7 @@ describe("Scient plugin registry", () => {
               notebook: {
                 type: "stdio",
                 command: "./bin/server",
+                cwd: "./work",
                 args: ["--db", "${PLUGIN_DATA}/notes.db"],
                 env: { MODE: "lab" },
               },
@@ -1734,6 +1764,8 @@ describe("Scient plugin registry", () => {
         });
         const first = yield* writeBundle(files("First."));
         const second = yield* writeBundle(files("Second."));
+        for (const folder of [first, second])
+          yield* Effect.promise(() => NodeFSP.mkdir(NodePath.join(folder, "work")));
         yield* Effect.gen(function* () {
           const registry = yield* ScientPluginRegistry;
           const stateDir = yield* stateDirectory;
@@ -1748,6 +1780,7 @@ describe("Scient plugin registry", () => {
           );
           yield* registry.install({ path: first });
           const root = yield* rootOf;
+          expect(yield* exists(NodePath.join(root, "work"))).toBe(true);
           expect(runtime.addedInputs()).toEqual([
             {
               pluginId: "acme.lab",
@@ -1757,7 +1790,7 @@ describe("Scient plugin registry", () => {
                 command: NodePath.join(root, "bin", "server"),
                 args: ["--db", `${data}/notes.db`],
                 env: { MODE: "lab", PLUGIN_ROOT: root, PLUGIN_DATA: data },
-                cwd: root,
+                cwd: NodePath.join(root, "work"),
               },
             },
           ]);
@@ -1784,10 +1817,14 @@ describe("Scient plugin registry", () => {
             command: NodePath.join(next, "bin", "server"),
             args: ["--db", `${data}/notes.db`],
             env: { MODE: "lab", PLUGIN_ROOT: next, PLUGIN_DATA: data },
-            cwd: next,
+            cwd: NodePath.join(next, "work"),
           });
           expect(yield* exists(NodePath.join(root, "bin", "server"))).toBe(true);
 
+          yield* Effect.promise(() => NodeFSP.rmdir(NodePath.join(next, "work")));
+          yield* registry.install({ path: second });
+          const repaired = runtime.movedTo().at(-1)!.cwd;
+          expect(yield* exists(repaired)).toBe(true);
           // Removal takes the data with it. A session may still hold hooks of either version.
           yield* registry.remove({ pluginId: "acme.lab" });
           expect(yield* exists(data)).toBe(false);
@@ -1822,11 +1859,21 @@ describe("Scient plugin registry", () => {
             data: NodePath.join(stateDir, "scient-plugin-data", "acme.lab"),
             digest: (yield* Effect.promise(() => snapshotBundle(source))).digest,
             hookEvents: ["SessionStart"],
+            connectorByServer: new Map([["Acme", runtime.connectors()[0]!.connectorId]]),
           },
         ]);
         expect(bundlePlugin((yield* registry.list()).plugins)?.agentPlugin?.hookEvents).toEqual([
           "SessionStart",
         ]);
+        const id = runtime.connectors()[0]!.connectorId;
+        const renamed = yield* writeBundle(
+          bundleFiles({
+            connectors: [{ url: "https://mcp.acme.example/mcp", displayName: "new" }],
+          }),
+        );
+        yield* registry.install({ path: renamed });
+        expect(runtime.connectors()[0]!.connectorId).toBe(id);
+        expect((yield* routing.active)[0]!.connectorByServer).toEqual(new Map([["new", id]]));
         yield* registry.setEnabled({ pluginId: "acme.lab", enabled: false });
         expect(yield* routing.active).toEqual([]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));

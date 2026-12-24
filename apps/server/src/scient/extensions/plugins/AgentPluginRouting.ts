@@ -1,4 +1,4 @@
-import type { AgentPluginIdentity } from "@t3tools/contracts/scient/extensions";
+import type { AgentPluginIdentity, ConnectorId } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,6 +10,8 @@ export interface ActiveAgentPlugin {
   readonly pluginId: string;
   /** What the package says it is, to tell it from another plugin with its name. */
   readonly identity: AgentPluginIdentity;
+  /** The current manifest's server names, independent of each retained connector's label. */
+  readonly connectorByServer: ReadonlyMap<string, ConnectorId>;
   readonly root: string;
   readonly data: string;
   readonly digest: string;

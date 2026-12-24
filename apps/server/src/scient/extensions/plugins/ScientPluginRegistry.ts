@@ -22,7 +22,7 @@ import {
   ExtensionsError,
   isSameAgentPlugin,
   ScientPluginId,
-  type AgentPluginIdentity,
+  AgentPluginIdentity,
   type AgentPluginNote,
   type ExtensionComponent,
   type ExtensionsDiagnostic,
@@ -113,6 +113,8 @@ const InstalledPluginRecord = Schema.Struct({
   digest: Sha256Digest,
   /** An Agent Plugins package. Records without it are `scient.plugin.json` bundles. */
   format: Schema.optional(Schema.Literal("agent-plugins")),
+  /** A repair must still check ownership when the installed manifest is missing. */
+  identity: Schema.optional(AgentPluginIdentity),
   /**
    * SHA-256 of an installed package's `plugin.json`. Servers and hooks write into their own folder
    * (`__pycache__`, `.venv`), so loading checks which package it is, not every file.
@@ -660,10 +662,19 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         active.flatMap(({ record, bundle }): ReadonlyArray<ActiveAgentPlugin> => {
           const agentPlugin = bundle.agentPlugin;
           if (agentPlugin === undefined) return [];
+          const byKey = new Map(
+            record.connectors.map((entry) => [retentionKey(entry.url), entry.connectorId]),
+          );
+          const connectorByServer = new Map<string, ConnectorId>();
+          for (const server of bundle.servers) {
+            const id = byKey.get(server.key);
+            if (id !== undefined) connectorByServer.set(server.displayName, id);
+          }
           return [
             {
               pluginId: record.pluginId,
               identity: agentPlugin.identity,
+              connectorByServer,
               ...pathsOf(record.pluginId, record.directory),
               digest: record.digest,
               hookEvents: agentPlugin.hookEvents,
@@ -991,7 +1002,10 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         readonly directory: string;
         readonly restore: Effect.Effect<void>;
       }> => {
-        const packaged = new Set(bundle.files.flatMap((file) => withParents(file.relativePath)));
+        const packaged = new Set([
+          ...bundle.directories,
+          ...bundle.files.map((file) => file.relativePath),
+        ]);
         // A package may have written files of its own there; an old bundle never does.
         const existing = await snapshotBundle(
           NodePath.join(bundlesRoot, base),
@@ -1001,6 +1015,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         ).catch(() => undefined);
         if (
           existing?.digest === bundle.digest &&
+          (legacy ||
+            (bundle.directories.length === existing.directories.length &&
+              bundle.directories.every((path, index) => path === existing.directories[index]))) &&
           existing.files.every((file, index) => file.executable === bundle.files[index]?.executable)
         )
           return { directory: base, restore: Effect.void };
@@ -1016,6 +1033,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         await NodeFSP.mkdir(bundlesRoot, { recursive: true, mode: 0o700 });
         const staging = NodePath.join(bundlesRoot, `${STAGING_PREFIX}${NodeCrypto.randomUUID()}`);
         try {
+          if (!legacy) {
+            for (const folder of bundle.directories) {
+              await NodeFSP.mkdir(underRoot(staging, folder), { recursive: true, mode: 0o700 });
+            }
+          }
           for (const file of bundle.files) {
             const destination = NodePath.join(staging, ...file.relativePath.split("/"));
             await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true, mode: 0o700 });
@@ -1139,12 +1161,14 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           }
           // Names are not unique: an update may not replace, or take over the data and sign-ins of,
           // another plugin that happens to share the name.
-          const replaced = previous?.bundle?.agentPlugin?.identity;
+          const replaced = previous?.record.identity ?? previous?.bundle?.agentPlugin?.identity;
           const offeredAs = loaded.agentPlugin?.identity;
           if (
-            replaced !== undefined &&
-            offeredAs !== undefined &&
-            !isSameAgentPlugin(replaced, offeredAs)
+            previous?.record.format === "agent-plugins" &&
+            (offeredAs === undefined ||
+              (replaced === undefined
+                ? previous.record.digest !== loaded.digest
+                : !isSameAgentPlugin(replaced, offeredAs)))
           ) {
             return yield* invalidInput(
               `Scient already has a different plugin named '${pluginId}'. Remove it to add this one.`,
@@ -1191,6 +1215,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                     ? {}
                     : {
                         format: "agent-plugins" as const,
+                        identity: offeredAs,
                         manifestDigest,
                         skillFiles: loaded.skillFiles ?? [],
                       }),

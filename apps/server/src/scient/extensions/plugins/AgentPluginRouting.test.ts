@@ -15,6 +15,7 @@ const plugin = (overrides: Partial<ActiveAgentPlugin> = {}): ActiveAgentPlugin =
   root: "/state/scient-plugins/lab-tools",
   digest: "v1",
   data: "/data/lab-tools",
+  connectorByServer: new Map(),
   hookEvents: [],
   ...overrides,
 });
