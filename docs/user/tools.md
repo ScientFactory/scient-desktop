@@ -15,10 +15,10 @@ yourself. Scient reads the file as soon as it's saved. Agent sessions get the ch
 next start.
 
 If **Found in your agents** appears in **Settings → Extensions → Installed**, open it to see the servers Claude, Codex, Grok Build, Kiro,
-Antigravity and fx load from their own config files on that environment. **Add** copies one
-into Scient's list, so every agent gets it. `${NAME}` references come along; keys and other values
-written into the agent's config don't, so the form asks for them again. Scient never changes those
-files. A server that signs in with OAuth needs signing in again in Scient.
+Antigravity and fx load from their own config files on that environment. **Add** adds one as a
+connector, so every agent that supports connectors can use it. Keys, and values an agent's config
+takes from a `${NAME}` variable, don't come along, so the form asks for them again. Scient never
+changes those files. A server that signs in with OAuth needs signing in again in Scient.
 
 If the file isn't valid JSON or holds a value Scient can't read, Scient runs on default settings
 until the file is fixed. The server log says what it couldn't read.

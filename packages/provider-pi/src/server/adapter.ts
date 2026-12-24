@@ -5224,7 +5224,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   if (adoptedWork !== null) {
                     yield* disposeBufferedWork(adoptedWork);
                   }
-                  return yield* Effect.interrupt;
+                  // SCIENT-FORK:START — an interruption would leave the offered handoff uncertain.
+                  return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                    driver: PI_PROVIDER,
+                    threadId: turnInput.threadId,
+                    providerThreadId: turnInput.providerThread.id,
+                    runId: turnInput.runId,
+                    cause: "The Pi turn was stopped before its prompt was sent.",
+                    refusedBeforePrompt: true,
+                  });
+                  // SCIENT-FORK:END
                 }
                 if (adoptedWork !== null && bufferedWork !== adoptedWork)
                   return yield* protocolError("Pi native generation was disposed before adoption");
@@ -5297,19 +5306,22 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 return null;
               }).pipe(
                 sessionEventPermit.withPermits(1),
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterTurnStartError({
-                      driver: PI_PROVIDER,
-                      threadId: turnInput.threadId,
-                      providerThreadId: turnInput.providerThread.id,
-                      runId: turnInput.runId,
-                      providerTurn: activeTurn.providerTurn,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterTurnStartError" // SCIENT-FORK
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterTurnStartError({
+                        driver: PI_PROVIDER,
+                        threadId: turnInput.threadId,
+                        providerThreadId: turnInput.providerThread.id,
+                        runId: turnInput.runId,
+                        providerTurn: activeTurn.providerTurn,
+                        cause,
+                      }),
                 ),
-                Effect.tapError(() =>
+                Effect.tapError((error) =>
                   Effect.gen(function* () {
+                    // SCIENT-FORK: Pi never saw a stopped prompt, so its session stays usable.
+                    if (error.refusedBeforePrompt === true) return;
                     if (state.activeTurn === activeTurn) state.activeTurn = null;
                     yield* invalidateNativeGeneration(true);
                     forcedSessionFailure = "Pi prompt delivery could not be confirmed.";

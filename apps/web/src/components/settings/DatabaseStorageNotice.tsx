@@ -31,10 +31,6 @@ import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 const DismissedEnvironmentIds = Schema.Array(Schema.String);
-const reclaimPermissionsAtom = environmentAtomList(
-  "web-database-reclaim-permissions",
-  serverEnvironment.reclaimDatabaseSpace.permissionAtom,
-);
 
 // SCIENT-FORK:START — share the subscription with the offline reclaim notice.
 const databaseStatuses = environmentAtomList("web-history-storage", (environmentId) =>
@@ -61,7 +57,6 @@ export function DatabaseStorageNotice({
   const recommendations = useAtomValue(
     serverEnvironment.databaseCompactionRecommendations(JSON.stringify(environmentIds)),
   );
-  const permissions = useAtomValue(reclaimPermissionsAtom(environmentIdsKey(environmentIds)));
   const [dismissed, setDismissed] = useLocalStorage(
     "database-storage-notice-dismissed",
     [],
@@ -82,9 +77,6 @@ export function DatabaseStorageNotice({
         environments.find(
           (environment) => environment.environmentId === recommendation.environmentId,
         )?.label ?? recommendation.environmentId,
-      reclaimable:
-        recommendation.status.canReclaim === true &&
-        permissions[environmentIds.indexOf(recommendation.environmentId)] === true,
     }));
   // SCIENT-FORK:START
   const key = environmentIdsKey(environmentIds);
@@ -211,9 +203,11 @@ function ReclaimRow({
     <SettingsRow
       title={gt`${{ amount }} on ${{ environment: label }}`}
       description={
-        status.reclaimFailure === undefined
-          ? gt`Restarts Scient there. It will be offline for about ${{ minutes }} min.`
-          : gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
+        status.reclaimFailure !== undefined
+          ? gt`The last attempt failed: ${{ reason: status.reclaimFailure }}`
+          : status.incrementalVacuumEnabled
+            ? gt`Shrinks on its own over time. Reclaiming it now restarts Scient there. It will be offline for about ${{ minutes }} min.`
+            : gt`Restarts Scient there. It will be offline for about ${{ minutes }} min.`
       }
       control={
         <div className="flex flex-wrap items-center gap-1.5">

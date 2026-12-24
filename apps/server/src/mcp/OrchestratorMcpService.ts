@@ -200,6 +200,7 @@ import {
   DELEGATE_HINT_LIMIT,
   matchDelegateModel,
   modelUnavailableMessage,
+  unusableModelMessage,
   usableInstancesHint,
 } from "../scient/orchestration/DelegateTargetRecovery.ts";
 import {
@@ -207,7 +208,11 @@ import {
   findDelegatedTaskOwner,
 } from "../scient/orchestration/DelegatedTaskOwner.ts";
 import { sideChatContextThreadId } from "@t3tools/contracts/orchestrationV2";
-import { selectableProviderOptionChoices } from "@t3tools/shared/model";
+import {
+  hasUsableModel,
+  replaceUnavailableDefault,
+  selectableProviderOptionChoices,
+} from "@t3tools/shared/model";
 import * as ServerConfig from "../config.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import { targetRequired } from "./threadAccess.ts";
@@ -420,7 +425,7 @@ type ModelPreferences =
     }
   | undefined;
 
-/** The models the picker shows, in the user's chosen order. */
+/** The models the picker offers, in the user's chosen order. */
 function visibleModels(
   provider: ServerProvider,
   preferences: ModelPreferences,
@@ -434,7 +439,7 @@ function visibleModels(
     resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
   );
   return provider.models
-    .filter((model) => model.isCustom || !hidden.has(model.slug))
+    .filter((model) => !model.unavailableReason && (model.isCustom || !hidden.has(model.slug))) // SCIENT-FORK
     .toSorted((a, b) => rankOf(a) - rankOf(b));
 }
 
@@ -484,7 +489,8 @@ function listCapabilityModels(input: {
 }
 
 /** Names advertised slugs to retry with: same last `/` segment first, else a short list. */
-function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, requested: string) {
+function advertisedModelsHint(listing: ReadonlyArray<ServerProviderModel>, requested: string) {
+  const models = listing.filter((model) => !model.unavailableReason); // SCIENT-FORK
   const lastSegment = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1).toLowerCase();
   const wanted = lastSegment(requested);
   const close = models.filter((model) => lastSegment(model.slug) === wanted);
@@ -608,6 +614,25 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
+
+// SCIENT-FORK:START — a listed model can be known not to run.
+/** An empty list is different: that provider accepts any model. */
+const hasOnlyUnavailableModels = (provider: ServerProvider) =>
+  provider.models.length > 0 && !hasUsableModel(provider.models);
+
+/** Refuses new work on a model the provider lists only to say why it is unavailable. */
+export const refuseUnavailableModel = (provider: ServerProvider, model: string) => {
+  const reason = advertisedModel(provider, model)?.unavailableReason;
+  return reason === undefined
+    ? Effect.void
+    : Effect.fail(
+        withFailureClass(
+          failure("model_unavailable", unusableModelMessage(provider, model, reason)),
+          "delegate_model_not_offered",
+        ),
+      );
+};
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — delegate target recovery: the same model without its account prefix.
 /** The slug a child runs: the request as given when advertised, else its unique match. */
@@ -1791,7 +1816,8 @@ const make = Effect.gen(function* () {
         "invalid_request",
         `Project ${project.id} has no default model, so this caller cannot pick one for it.`,
       );
-    return selection;
+    // SCIENT-FORK: new work skips a default known not to run.
+    return replaceUnavailableDefault(selection, yield* providerRegistry.getProviders, settings);
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
   // SCIENT-FORK:START — ID recovery: a task miss names the thread that owns the task.
@@ -2100,7 +2126,11 @@ const make = Effect.gen(function* () {
     const usable: Array<ServerProvider["instanceId"]> = [];
     for (const provider of providers) {
       if (usable.length >= DELEGATE_HINT_LIMIT) break;
-      if (!capable.has(provider.instanceId) || providerConstraints(provider, true).length > 0)
+      if (
+        !capable.has(provider.instanceId) ||
+        providerConstraints(provider, true).length > 0 ||
+        hasOnlyUnavailableModels(provider)
+      )
         continue;
       if (
         yield* threadManagement.isProviderInstanceEnabledForProject({
@@ -2171,7 +2201,7 @@ const make = Effect.gen(function* () {
 
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
-   * hidden it falls back to the provider's first model, as before, rather than refusing the call.
+   * hidden it falls back to the provider's first usable model rather than refusing the call.
    */
   const instanceDefaultModel = Effect.fn("OrchestratorMcpService.instanceDefaultModel")(function* (
     provider: ServerProvider,
@@ -2189,8 +2219,11 @@ const make = Effect.gen(function* () {
       settings.providerModelPreferences?.[provider.instanceId],
       [...starred],
     );
-    return (models.find((model) => starred.has(model.slug)) ?? models[0] ?? provider.models[0])
-      ?.slug;
+    return (
+      models.find((model) => starred.has(model.slug)) ??
+      models[0] ??
+      provider.models.find((model) => !model.unavailableReason)
+    )?.slug; // SCIENT-FORK
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
@@ -2285,6 +2318,8 @@ const make = Effect.gen(function* () {
     const requestedModel =
       input.target?.model === undefined ||
       antigravityTarget !== undefined ||
+      // SCIENT-FORK: a retry only replays its accepted command, whatever today's catalog lists.
+      input.skipAgentModeRefusal === true ||
       // A model in the catalog another picked option switches to is checked below, as in T3.
       modelCatalogSwitchedByOptions(provider, input.target.model, input.target.options) !==
         undefined
@@ -2310,8 +2345,13 @@ const make = Effect.gen(function* () {
       requestedModel === undefined
         ? undefined
         : modelCatalogSwitchedByOptions(provider, model, input.target?.options);
-    if (requestedModel !== undefined && optionCatalogModel === undefined) {
+    if (
+      requestedModel !== undefined &&
+      optionCatalogModel === undefined &&
+      input.skipAgentModeRefusal !== true // SCIENT-FORK: as above.
+    ) {
       yield* requireAdvertisedModel(provider, model);
+      yield* refuseUnavailableModel(provider, model); // SCIENT-FORK
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
@@ -3575,10 +3615,14 @@ const make = Effect.gen(function* () {
         interactionMode: limits.interactionMode,
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-          );
+          const constraints = [
+            ...providerConstraints(
+              enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+              orchestrationCapableInstanceIds.has(provider.instanceId),
+            ),
+            // SCIENT-FORK: only here, so a child can still inherit the caller's own model.
+            ...(hasOnlyUnavailableModels(provider) ? ["None of its models can run now."] : []),
+          ];
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>

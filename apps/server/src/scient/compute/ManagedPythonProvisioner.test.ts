@@ -7,7 +7,12 @@ import * as NodeChildProcess from "node:child_process";
 
 import { it as effectIt } from "@effect/vitest";
 import type { ExecutionProcessPort } from "@scientfactory/execution";
-import { downloadManagedRuntime, type ManagedRuntimeTarget } from "@scientfactory/provider-runtime";
+import {
+  downloadManagedRuntime,
+  makeRuntimeFilesystem,
+  materializeManagedRuntimeArtifact,
+  type ManagedRuntimeTarget,
+} from "@scientfactory/provider-runtime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -23,10 +28,14 @@ import {
   runOwnedProcess,
 } from "./ManagedPythonProvisioner.ts";
 
-vi.mock("@scientfactory/provider-runtime", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@scientfactory/provider-runtime")>()),
-  downloadManagedRuntime: vi.fn(),
-}));
+vi.mock("@scientfactory/provider-runtime", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@scientfactory/provider-runtime")>();
+  return {
+    ...original,
+    downloadManagedRuntime: vi.fn(),
+    materializeManagedRuntimeArtifact: vi.fn(original.materializeManagedRuntimeArtifact),
+  };
+});
 
 describe("ManagedPythonProvisioner", () => {
   let temporaryRoot: string;
@@ -391,6 +400,63 @@ describe("ManagedPythonProvisioner", () => {
     expect(downloadManagedRuntime).toHaveBeenCalledTimes(1);
   });
 
+  // Windows refuses to move a folder while a file in it is open, as antivirus keeps an installer
+  // that just ran open for a moment.
+  it("publishes a downloaded installer once Windows lets go of it", async () => {
+    const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+    const artifact = managedPythonUvArtifactForTarget({ platform: "win32", arch: "x64" });
+    vi.mocked(downloadManagedRuntime).mockImplementation(async ({ destination }) => {
+      await NodeFSP.writeFile(destination, "archive");
+      return undefined as never;
+    });
+    vi.mocked(materializeManagedRuntimeArtifact).mockImplementationOnce(async ({ destination }) => {
+      const executable = NodePath.join(destination, artifact.executablePath);
+      await NodeFSP.mkdir(NodePath.dirname(executable), { recursive: true });
+      await NodeFSP.writeFile(executable, "uv");
+      await NodeFSP.writeFile(NodePath.join(destination, artifact.auxiliaryExecutablePath), "uvx");
+      return executable;
+    });
+    let refusals = 0;
+    const provisioner = makeManagedPythonProvisioner({
+      computeDir: NodePath.join(temporaryRoot, "compute"),
+      specDirectory: temporaryRoot,
+      processes: {
+        start: () =>
+          Effect.succeed({
+            output: Stream.make({
+              stream: "stdout" as const,
+              text: `uv ${MANAGED_PYTHON_UV_VERSION}`,
+            }),
+            exitCode: Effect.succeed(0),
+            cancel: Effect.void,
+          }),
+      },
+      spawnProbe: () => Effect.die("Fetching the installer must not reach a Python probe."),
+      environment: {},
+      platform: "win32",
+      arch: "x64",
+      uvArtifact: {
+        ...artifact,
+        sha256: digest("archive"),
+        executableSha256: digest("uv"),
+        auxiliaryExecutableSha256: digest("uvx"),
+      },
+      filesystem: makeRuntimeFilesystem({
+        platform: "win32",
+        sleep: () => Promise.resolve(),
+        rename: async (from, to) => {
+          if (refusals++ === 0) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+          await NodeFSP.rename(from, to);
+        },
+      }),
+    });
+
+    const executable = await provisioner.ensureUv(new AbortController().signal);
+
+    expect(await NodeFSP.readFile(executable, "utf8")).toBe("uv");
+    expect(refusals).toBe(2);
+  });
+
   it("discards a cached installer whose payload no longer matches its pinned checksum", async () => {
     const fixture = await cachedInstaller({
       start: () => Effect.die("A corrupt payload must be rejected before it can execute."),
@@ -521,10 +587,10 @@ describe("ManagedPythonProvisioner", () => {
     expect(environment).toMatchObject({
       PATH: "/usr/bin",
       HTTPS_PROXY: "https://proxy.example",
-      UV_CACHE_DIR: "/private/generation/.cache",
+      UV_CACHE_DIR: NodePath.join("/private/generation", ".cache"),
       UV_PROJECT: "/private/generation/project",
-      UV_PROJECT_ENVIRONMENT: "/private/generation/environment",
-      UV_PYTHON_INSTALL_DIR: "/private/generation/python",
+      UV_PROJECT_ENVIRONMENT: NodePath.join("/private/generation", "environment"),
+      UV_PYTHON_INSTALL_DIR: NodePath.join("/private/generation", "python"),
     });
     for (const key of [
       "UV_INDEX_URL",

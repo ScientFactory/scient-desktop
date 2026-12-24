@@ -207,6 +207,53 @@ it.effect(
     ),
 );
 
+// SCIENT-FORK:START
+it.effect("an OpenRouter spending limit does not hold the instance's other models", () =>
+  Effect.gen(function* () {
+    const launches = yield* DelegateLaunches.DelegateLaunches;
+    const instance = ProviderInstanceId.make("scient");
+    const now = yield* DateTime.now;
+    yield* launches.observe(
+      instance,
+      {
+        id: TurnItemId.make("openrouter-limit"),
+        providerThreadId,
+        startedAt: now,
+        status: "failed",
+        updatedAt: now,
+        failure: {
+          class: "usage_limit",
+          code: "openrouter_spending_limit",
+          message: "OpenRouter spending limit reached ($52.00 of $50.00 used).",
+          retryable: null,
+          resetAt: DateTime.formatIso(DateTime.add(now, { days: 7 })),
+        },
+      },
+      { model: "openrouter/openai/gpt-6.2-sol", timedRetries: new Map() },
+    );
+    const admitted = yield* Deferred.make<boolean>();
+    yield* launches
+      .acquire(instance, threadId, RunAttemptId.make("other-model"), {
+        capacity: 1,
+        release: Effect.void,
+      })
+      .pipe(
+        Effect.flatMap(({ valid }) => valid),
+        Effect.flatMap((valid) => Deferred.succeed(admitted, valid)),
+        Effect.scoped,
+        Effect.forkScoped,
+      );
+    // Fails here, rather than hanging, when the launch waits for OpenRouter's reset.
+    for (let second = 0; second < 60 && !(yield* Deferred.isDone(admitted)); second++)
+      yield* TestClock.adjust("1 second");
+    assert.isTrue(yield* Deferred.isDone(admitted));
+    assert.isTrue(yield* Deferred.await(admitted));
+  }).pipe(
+    Effect.provide(DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty))),
+  ),
+);
+// SCIENT-FORK:END
+
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";
 const rollbackCheckpointId = CheckpointId.make("checkpoint:effect-worker-rollback");
