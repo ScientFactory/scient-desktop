@@ -41,6 +41,7 @@ import {
   ScientLatexSurface,
   ScientNotebookSurface,
   ScientPdfReader,
+  ScientSheetSurface,
   ScientSurfaceSuspense,
 } from "~/scient/fileSurfaces/scientLazyFileSurfaces";
 import { useScientFileReadRecovery } from "~/scient/fileSurfaces/scientFileReadRecovery";
@@ -3723,7 +3724,31 @@ function FilePreviewPanelContent({
                 loadingMayOpenEditor,
               )
             )
-          ) : // SCIENT-FORK:START — data files open in the paged grid; CSV and TSV keep their text view
+          ) : // SCIENT-FORK:START — a project workbook opens to be edited; only in development for now
+          import.meta.env.DEV &&
+            canWriteFiles &&
+            !isHostFile &&
+            relativePath &&
+            absolutePath &&
+            /\.xlsx$/iu.test(relativePath) ? (
+            <ScientSurfaceSuspense>
+              <OfficeFileContext value={{ citeThread: threadRef, cwd, path: relativePath }}>
+                <ScientSheetSurface
+                  key={`${environmentId}:${absolutePath}`}
+                  environmentId={environmentId}
+                  cwd={cwd}
+                  relativePath={relativePath}
+                  resource={workspaceViewerAssetResource(
+                    { draft, threadRef, workspaceRoot: cwd, absolutePath, relativePath },
+                    "media-file",
+                  )}
+                  refreshToken={`${workspaceMutationId}:${viewerRefreshKey}`}
+                  reloadKey={`${manualReloadKey}:${fileRefreshRevision}`}
+                />
+              </OfficeFileContext>
+            </ScientSurfaceSuspense>
+          ) : // SCIENT-FORK:END
+          // SCIENT-FORK:START — data files open in the paged grid; CSV and TSV keep their text view
           showDataGrid ? (
             <ScientSurfaceSuspense>
               <ScientDataFileTable

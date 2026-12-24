@@ -1609,6 +1609,9 @@ importers:
       '@scientfactory/scient-markdown':
         specifier: workspace:*
         version: link:../../packages/scient-markdown
+      '@scientfactory/scient-sheets':
+        specifier: workspace:*
+        version: link:../../packages/scient-sheets
       '@scientfactory/scient-sources':
         specifier: workspace:*
         version: link:../../packages/scient-sources

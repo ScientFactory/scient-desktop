@@ -1,0 +1,607 @@
+import {
+  boxCells,
+  boxName,
+  type CellBox,
+  type CellPoint,
+  parseDelimited,
+  type SheetCommand,
+  type SheetNote,
+} from "@scientfactory/scient-sheets";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { part, plural, useGT } from "gt-react";
+import { ChevronDownIcon } from "lucide-react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Button } from "~/components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { cn, isMacPlatform } from "~/lib/utils";
+
+import type { SheetDocument, SheetState } from "./sheetDocument";
+import type { SheetGridHandle } from "./sheetGrid";
+
+/** Typing, pasting and filling, drawn over the cells of the sheet on show. */
+export function SheetEditor({ editing }: { readonly editing: SheetDocument }) {
+  const state = useSyncExternalStore(editing.subscribe, editing.snapshot);
+  const { grid } = state;
+  return grid && state.editable ? (
+    <CellEditor key={grid.sheet} editing={editing} state={state} grid={grid} />
+  ) : null;
+}
+
+interface Typing {
+  readonly at: CellPoint;
+  /** `over` replaces the cell, and arrows leave it. `into` changes what is there, and arrows move in it. */
+  readonly how: "over" | "into";
+  readonly was: string;
+}
+
+const boxOf = ({ row, col }: CellPoint): CellBox => ({
+  top: row,
+  left: col,
+  bottom: row,
+  right: col,
+});
+/** More than this many cells are pasted once instead of over the whole selection. */
+const mostRepeated = 50_000;
+
+function CellEditor(props: {
+  readonly editing: SheetDocument;
+  readonly state: SheetState;
+  readonly grid: SheetGridHandle;
+}) {
+  const { editing, state, grid } = props;
+  const { sheet, root } = grid;
+  const gt = useGT();
+  const layer = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const corner = useRef<HTMLDivElement>(null);
+  const outline = useRef<HTMLDivElement>(null);
+  const beside = useRef<HTMLDivElement>(null);
+  const arrow = useRef<HTMLDivElement>(null);
+  const [typing, setTyping] = useState<Typing>();
+  const [refused, setRefused] = useState<{ readonly at: CellPoint; readonly reason: string }>();
+  const [active, setActive] = useState<CellPoint>(() => grid.active());
+  const [list, setList] = useState<{ readonly at: CellPoint; readonly items: readonly string[] }>();
+  const [listing, setListing] = useState(false);
+  const filling = useRef<{ from: CellBox; to: CellBox | undefined }>(undefined);
+  /** The column a row of entries started in, to go back to on Enter. */
+  const home = useRef<number>(undefined);
+
+  const notes = state.notes?.sheet === sheet ? state.notes.list : undefined;
+  const items = list && list.at.row === active.row && list.at.col === active.col ? list.items : [];
+
+  const place = useEffectEvent(() => {
+    const over = layer.current;
+    const field = input.current;
+    if (!over || !field) return;
+    const view = {
+      width: root.clientWidth - grid.headers.width,
+      height: root.clientHeight - grid.headers.height,
+    };
+    over.style.left = `${grid.headers.width}px`;
+    over.style.top = `${grid.headers.height}px`;
+    over.style.width = `${view.width}px`;
+    over.style.height = `${view.height}px`;
+    const rect = (box: CellBox) => {
+      const found = grid.rect(box);
+      return (
+        found && {
+          ...found,
+          left: found.left - grid.headers.width,
+          top: found.top - grid.headers.height,
+        }
+      );
+    };
+    const now = grid.active();
+    if (now.row !== active.row || now.col !== active.col) setActive(now);
+    const cell = rect(boxOf(typing?.at ?? now));
+    field.style.left = `${cell?.left ?? 0}px`;
+    field.style.top = `${cell?.top ?? 0}px`;
+    field.style.minWidth = `${(cell?.width ?? 0) + 1}px`;
+    field.style.minHeight = `${(cell?.height ?? 0) + 1}px`;
+    field.style.maxWidth = `${Math.max(cell?.width ?? 0, view.width - (cell?.left ?? 0) - 4)}px`;
+    field.style.maxHeight = `${Math.max(cell?.height ?? 0, view.height - (cell?.top ?? 0) - 4)}px`;
+    // It keeps the focus while its cell is out of sight, so it is only made invisible.
+    field.style.opacity = typing && cell ? "1" : "0";
+    field.style.pointerEvents = typing && cell ? "auto" : "none";
+
+    const range = grid.range();
+    const chosen = typing ? undefined : rect(range);
+    put(
+      corner.current,
+      chosen && { left: chosen.left + chosen.width - 4, top: chosen.top + chosen.height - 4 },
+    );
+    const { from, to } = filling.current ?? {};
+    const filled = from && to && rect(around(from, to));
+    put(outline.current, filled);
+    if (outline.current && filled) {
+      outline.current.style.width = `${filled.width}px`;
+      outline.current.style.height = `${filled.height}px`;
+    }
+    put(
+      arrow.current,
+      cell && { left: Math.min(cell.left + cell.width + 2, view.width - 22), top: cell.top },
+    );
+
+    const noted = notes?.map((note) => note.box).reduce(around);
+    // What was pasted or filled is still selected, so it can be seen as a whole.
+    const about = refused
+      ? boxOf(refused.at)
+      : noted && touching(noted, range)
+        ? around(noted, range)
+        : noted;
+    const spot = about && rect(about);
+    const { offsetWidth: width = 0, offsetHeight: height = 0 } = beside.current ?? {};
+    // Beside the cells it is about, and never over the selected ones.
+    const next = rect(range);
+    const places = spot
+      ? [
+          { left: spot.left + spot.width + (items.length > 0 && !typing ? 28 : 6), top: spot.top },
+          { left: spot.left, top: spot.top + spot.height + 6 },
+          { left: spot.left, top: spot.top - height - 6 },
+          { left: spot.left - width - 6, top: spot.top },
+        ]
+      : [];
+    const free = places.find(
+      (one) =>
+        one.left >= 0 &&
+        one.top >= 0 &&
+        one.left + width <= view.width &&
+        one.top + height <= view.height &&
+        !(
+          next &&
+          one.left < next.left + next.width &&
+          one.left + width > next.left &&
+          one.top < next.top + next.height &&
+          one.top + height > next.top
+        ),
+    );
+    put(
+      beside.current,
+      spot && (free ?? { left: view.width - width - 6, top: view.height - height - 6 }),
+    );
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync, react/set-state-in-effect -- puts what was just rendered where the grid, which paints by itself, has its cells
+  useLayoutEffect(() => place());
+
+  const begin = useEffectEvent((next: Typing, text?: string) => {
+    const field = input.current;
+    if (!field) return;
+    if (text !== undefined) {
+      field.value = text;
+      field.setSelectionRange(text.length, text.length);
+    }
+    setTyping(next);
+  });
+  const end = useEffectEvent(() => {
+    if (input.current) input.current.value = "";
+    editing.typed(false);
+    setTyping(undefined);
+    setRefused(undefined);
+  });
+
+  const run = useEffectEvent(async (command: SheetCommand) => {
+    const result = await editing.run(command);
+    if (result && !result.ok) {
+      const [first] = result.refused;
+      const at = "at" in command ? command.at : grid.active();
+      setRefused({
+        at,
+        reason: first ? [first.cell, first.reason].filter(Boolean).join(": ") : "",
+      });
+    } else setRefused(undefined);
+    return result;
+  });
+  const enter = useEffectEvent(async (at: CellPoint, text: string) => {
+    const result = await editing.run({ kind: "enter", sheet, at, text });
+    if (!result || result.ok) return true;
+    const reason = result.refused[0]?.reason ?? "";
+    // Someone already typing in another cell is not pulled back; what was refused is shown beside its cell.
+    if (input.current?.value) {
+      setRefused({ at, reason: `${reason} (${text})` });
+      return false;
+    }
+    grid.select(at);
+    begin({ at, how: "into", was: "" }, text);
+    editing.typed(true);
+    setRefused({ at, reason });
+    return false;
+  });
+  /** Enters what is being typed. The field is free for the next cell at once. */
+  const commit = useEffectEvent(async () => {
+    if (!typing) return true;
+    const text = input.current?.value ?? "";
+    end();
+    return typing.how === "into" && text === typing.was ? true : enter(typing.at, text);
+  });
+  const change = useEffectEvent(async () => {
+    const at = grid.active();
+    const found = await editing.inspect(sheet, at, "edit");
+    const now = grid.active();
+    if (!found || input.current?.value || now.row !== at.row || now.col !== at.col) return;
+    begin({ at, how: "into", was: found.text }, found.text);
+  });
+  const step = useEffectEvent((down: number, across: number) => {
+    if (across !== 0) home.current ??= grid.active().col;
+    else if (home.current !== undefined) {
+      grid.select({ row: grid.active().row, col: home.current });
+      home.current = undefined;
+    }
+    grid.step(down, across);
+  });
+  const choose = useEffectEvent((box: CellBox) =>
+    grid.select({
+      anchor: { row: box.top, col: box.left },
+      focus: { row: box.bottom, col: box.right },
+    }),
+  );
+  const paste = useEffectEvent(async (text: string) => {
+    const range = grid.range();
+    const to = boxCells(range) > mostRepeated ? boxOf({ row: range.top, col: range.left }) : range;
+    const from = await editing.source(text);
+    const rows = parseDelimited(text, "\t");
+    const [[only] = []] = rows;
+    const repeated =
+      rows.length === 1 && rows[0]?.length === 1 && only !== undefined
+        ? Array.from({ length: to.bottom - to.top + 1 }, () =>
+            Array.from({ length: to.right - to.left + 1 }, () => only),
+          )
+        : rows;
+    const result = await run(
+      from
+        ? { kind: "copy", from, sheet, to }
+        : { kind: "paste", sheet, at: { row: to.top, col: to.left }, rows: repeated },
+    );
+    if (result?.ok && result.box) choose(result.box);
+  });
+  const fillDown = useEffectEvent(() => {
+    const range = grid.range();
+    const one = range.top === range.bottom;
+    if (one && range.top === 0) return;
+    const source = one ? range.top - 1 : range.top;
+    void run({
+      kind: "fill",
+      sheet,
+      from: { ...range, top: source, bottom: source },
+      to: { ...range, top: source + 1 },
+      how: "copy",
+    });
+  });
+
+  const key = useEffectEvent((event: KeyboardEvent) => {
+    const field = input.current;
+    if (event.target !== field && event.target !== root) return;
+    if (event.isComposing) return;
+    const command = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+    const pressed = (letter: string) => command && resolveEventKeys(event).has(letter);
+    const done = () => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    if (pressed("s") && !event.shiftKey) {
+      done();
+      void editing.save();
+      return;
+    }
+    if (typing) {
+      if (event.key === "Enter" && event.altKey) {
+        done();
+        field?.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
+      } else if (event.key === "Enter" || event.key === "Tab") {
+        done();
+        void commit();
+        const by = event.shiftKey ? -1 : 1;
+        step(event.key === "Enter" ? by : 0, event.key === "Tab" ? by : 0);
+      } else if (event.key === "Escape") {
+        done();
+        end();
+      } else if (
+        typing.how === "over" &&
+        event.key.startsWith("Arrow") &&
+        !(event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
+      ) {
+        void commit();
+        home.current = undefined;
+      } else {
+        event.stopImmediatePropagation();
+        // A key that cannot move the cursor any further would scroll the sheet away instead.
+        const at = field && field.selectionStart === field.selectionEnd ? field.selectionEnd : -1;
+        const stuck =
+          (at === 0 && ["Home", "PageUp", "ArrowUp"].includes(event.key)) ||
+          (at === field?.value.length && ["End", "PageDown", "ArrowDown"].includes(event.key));
+        if (stuck) event.preventDefault();
+      }
+      return;
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      if (command || event.altKey) return;
+      done();
+      const by = event.shiftKey ? -1 : 1;
+      step(event.key === "Enter" ? by : 0, event.key === "Tab" ? by : 0);
+    } else if (event.key === "F2") {
+      done();
+      void change();
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      done();
+      if (!event.repeat) void run({ kind: "clear", sheet, box: grid.range() });
+    } else if (event.key === "Escape") {
+      setRefused(undefined);
+      editing.dismiss("notes");
+    } else if (event.key === "ArrowDown" && event.altKey && items.length > 0) {
+      done();
+      setListing(true);
+    } else if (pressed("z") || pressed("y")) {
+      done();
+      void run({ kind: event.shiftKey || pressed("y") ? "redo" : "undo" });
+    } else if (pressed("d")) {
+      done();
+      fillDown();
+    } else if (pressed("x")) done();
+    else if (pressed("c")) {
+      const [range, used] = [grid.range(), grid.used()];
+      editing.copying(sheet, {
+        ...range,
+        bottom: Math.min(range.bottom, Math.max(range.top, used?.bottom ?? 0)),
+        right: Math.min(range.right, Math.max(range.left, used?.right ?? 0)),
+      });
+    } else if (event.key.length === 1 && !command && !(event.key === " " && event.shiftKey))
+      // The field takes it, and typing starts with its input event.
+      event.stopImmediatePropagation();
+    else if (event.key.startsWith("Arrow")) home.current = undefined;
+  });
+
+  const press = useEffectEvent((event: PointerEvent) => {
+    if (event.target instanceof Node && layer.current?.contains(event.target)) return;
+    void commit();
+    setRefused(undefined);
+    home.current = undefined;
+  });
+  const twice = useEffectEvent((event: MouseEvent) => {
+    if (event.target instanceof Node && layer.current?.contains(event.target)) return;
+    if (!typing && grid.cellAt(event)) void change();
+  });
+  const leave = useEffectEvent(() => {
+    // The sheet or the file gives way while a cell is typed in: what is there is entered, not lost.
+    const text = input.current?.value ?? "";
+    if (typing && (typing.how === "over" ? text !== "" : text !== typing.was))
+      void editing.run({ kind: "enter", sheet, at: typing.at, text });
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the grid's own element, before the grid's native listeners, and places the editor each time the grid paints
+  useEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const focus = () => field.focus({ preventScroll: true });
+    const onKey = (event: KeyboardEvent) => key(event);
+    const onPress = (event: PointerEvent) => press(event);
+    const onTwice = (event: MouseEvent) => twice(event);
+    root.addEventListener("keydown", onKey, { capture: true });
+    root.addEventListener("pointerdown", onPress, { capture: true });
+    root.addEventListener("dblclick", onTwice);
+    root.addEventListener("focus", focus);
+    if (root.ownerDocument.activeElement === root) focus();
+    const unwatch = grid.watch(() => place());
+    const release = editing.onEnterTyping(() => commit());
+    return () => {
+      root.removeEventListener("keydown", onKey, { capture: true });
+      root.removeEventListener("pointerdown", onPress, { capture: true });
+      root.removeEventListener("dblclick", onTwice);
+      root.removeEventListener("focus", focus);
+      unwatch();
+      release();
+    };
+  }, [editing, grid, root]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- enters unfinished typing when the grid unmounts
+  useLayoutEffect(() => () => leave(), []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the workbook worker what the selected cell offers
+  useEffect(() => {
+    let current = true;
+    void editing.inspect(sheet, active, "select").then((found) => {
+      if (current && found) setList(found.items && { at: active, items: found.items });
+    });
+    return () => {
+      current = false;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- an edit can change what the same cell offers
+  }, [editing, sheet, active, state.version]);
+
+  const fill = {
+    start: (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      filling.current = { from: grid.range(), to: undefined };
+    },
+    move: (event: React.PointerEvent<HTMLDivElement>) => {
+      const cell = filling.current && grid.cellAt(event.nativeEvent);
+      if (!filling.current || !cell) return;
+      filling.current.to = beyond(filling.current.from, cell);
+      place();
+    },
+    end: (event: React.PointerEvent<HTMLDivElement>) => {
+      const { from, to } = filling.current ?? {};
+      filling.current = undefined;
+      place();
+      if (!from || !to || event.type !== "pointerup") return;
+      void run({ kind: "fill", sheet, from, to }).then((result) => {
+        if (result?.ok) choose(around(from, to));
+      });
+    },
+  };
+
+  return (
+    <div className="sticky start-0 top-0 h-0 w-0" data-sheet-editor="">
+      <div ref={layer} className="pointer-events-none absolute overflow-clip">
+        <div
+          ref={outline}
+          aria-hidden="true"
+          className="absolute border border-dashed border-[#217346]"
+        />
+        <div
+          ref={corner}
+          aria-hidden="true"
+          onPointerDown={fill.start}
+          onPointerMove={fill.move}
+          onPointerUp={fill.end}
+          onPointerCancel={fill.end}
+          className="pointer-events-auto absolute size-2 cursor-crosshair touch-none border border-white bg-[#217346]"
+        />
+        {/* Always there and focused with the sheet, so that every keyboard and input method can start typing in it. */}
+        <textarea
+          ref={input}
+          rows={1}
+          dir="auto"
+          spellCheck={false}
+          autoComplete="off"
+          aria-label={gt`Cell ${{ cell: boxName(boxOf(typing?.at ?? active)) }}`}
+          className={cn(
+            "absolute field-sizing-content resize-none overflow-hidden border-2 border-[#217346] bg-white px-0.5 py-0 font-sans text-sm leading-tight text-black outline-none select-text",
+            refused && typing && "border-destructive",
+          )}
+          onCompositionStart={() => {
+            if (!typing) begin({ at: grid.active(), how: "over", was: "" });
+          }}
+          onInput={() => {
+            if (!typing) begin({ at: grid.active(), how: "over", was: "" });
+            editing.typed(true);
+            if (refused) setRefused(undefined);
+          }}
+          onPaste={(event) => {
+            if (typing) return;
+            event.preventDefault();
+            const text = event.clipboardData.getData("text/plain");
+            if (text !== "") void paste(text);
+          }}
+        />
+        {items.length > 0 && !typing ? (
+          <div ref={arrow} className="pointer-events-auto absolute">
+            <Menu open={listing} onOpenChange={setListing}>
+              <MenuTrigger
+                render={
+                  <Button size="icon-micro" variant="outline" aria-label={gt`Choose a value`} />
+                }
+              >
+                <ChevronDownIcon />
+              </MenuTrigger>
+              <MenuPopup align="end" finalFocus={input}>
+                {items.map((item) => (
+                  <MenuItem key={item} onClick={() => void enter(active, item)}>
+                    <bdi>{item}</bdi>
+                  </MenuItem>
+                ))}
+              </MenuPopup>
+            </Menu>
+          </div>
+        ) : null}
+        {refused || notes ? (
+          <div
+            ref={beside}
+            role="status"
+            className="pointer-events-auto absolute flex max-w-80 flex-col gap-1 rounded-md border border-border bg-popover px-1.5 py-1 text-xs text-popover-foreground shadow-md"
+          >
+            {refused ? (
+              <span dir="auto">{refused.reason}</span>
+            ) : (
+              notes?.slice(0, 4).map((note) => (
+                <Note
+                  key={`${note.kind} ${boxName(note.box)} ${note.as}`}
+                  note={note}
+                  named={notes.length > 1 || note.cells > 1}
+                  onChoose={(other) => {
+                    void run({ kind: "choose", sheet, box: note.box, other });
+                    input.current?.focus({ preventScroll: true });
+                  }}
+                />
+              ))
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** How cells were read, with the other ways to read them, each one click away. */
+function Note(props: {
+  readonly note: SheetNote;
+  readonly named: boolean;
+  readonly onChoose: (other: number) => void;
+}) {
+  const { note } = props;
+  const gt = useGT();
+  if (note.kind === "waiting") {
+    const more = note.cells - 1;
+    return (
+      <span>
+        {more === 0
+          ? gt`Excel will calculate ${{ cell: note.label }}`
+          : gt`${plural(
+              { count: more },
+              {
+                one: part`Excel will calculate ${{ cell: note.label }} and ${{ count: more }} more`,
+                other: part`Excel will calculate ${{ cell: note.label }} and ${{ count: more }} more`,
+              },
+            )}`}
+      </span>
+    );
+  }
+  const named = ({ as, label }: { as: SheetNote["as"]; label: string }) =>
+    as === "text" ? gt`Text` : label;
+  return (
+    <div className="flex items-center gap-1.5 whitespace-nowrap">
+      {props.named ? (
+        <span dir="ltr" className="text-muted-foreground">
+          {boxName(note.box)}
+        </span>
+      ) : null}
+      <span className="font-medium">{note.reason ?? named(note)}</span>
+      {note.others.map((other, index) => (
+        <Button
+          key={`${other.as} ${other.label}`}
+          size="compact-sm"
+          variant="outline"
+          onClick={() => props.onChoose(index)}
+        >
+          {named(other)}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function put(element: HTMLElement | null, at: { left: number; top: number } | undefined) {
+  if (!element) return;
+  element.style.visibility = at ? "visible" : "hidden";
+  if (!at) return;
+  element.style.left = `${at.left}px`;
+  element.style.top = `${at.top}px`;
+}
+
+const around = (a: CellBox, b: CellBox): CellBox => ({
+  top: Math.min(a.top, b.top),
+  left: Math.min(a.left, b.left),
+  bottom: Math.max(a.bottom, b.bottom),
+  right: Math.max(a.right, b.right),
+});
+
+const touching = (a: CellBox, b: CellBox) =>
+  a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right;
+
+/** The cells between the filled ones and the pointer, on the side it went furthest. */
+function beyond(from: CellBox, { row, col }: CellPoint): CellBox | undefined {
+  const sides = [
+    { by: row - from.bottom, box: { ...from, top: from.bottom + 1, bottom: row } },
+    { by: col - from.right, box: { ...from, left: from.right + 1, right: col } },
+    { by: from.top - row, box: { ...from, top: row, bottom: from.top - 1 } },
+    { by: from.left - col, box: { ...from, left: col, right: from.left - 1 } },
+  ];
+  const furthest = sides.reduce((most, one) => (one.by > most.by ? one : most));
+  return furthest.by > 0 ? furthest.box : undefined;
+}

@@ -1,0 +1,110 @@
+import { useGT, useMessages } from "gt-react";
+import { Redo2Icon, SaveIcon, TypeIcon, Undo2Icon, XIcon } from "lucide-react";
+import { use, useSyncExternalStore } from "react";
+import { FileSurfaceAction } from "~/components/files/fileSurfaceChrome";
+import { Button } from "~/components/ui/button";
+import { Spinner } from "~/components/ui/spinner";
+
+import { FileNotice } from "../fileSurfaces/FileNotice";
+import { sheetMessage } from "./sheetMessages";
+import type { SheetDocument } from "./sheetDocument";
+import { SheetEditContext } from "./sheetEditContext";
+
+/** Undo, the text mark for a column and Save, with whatever stands in the way of saving. */
+export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
+  const state = useSyncExternalStore(editing.subscribe, editing.snapshot);
+  const host = use(SheetEditContext);
+  const gt = useGT();
+  const m = useMessages();
+  const { mode, message, grid } = state;
+  if (mode === "opening") return null;
+  if (mode !== "editing")
+    return (
+      <FileNotice
+        info
+        label={
+          mode === "elsewhere"
+            ? gt`Open for editing in another window.`
+            : gt`Scient can only show this workbook.`
+        }
+      />
+    );
+  const keepAsText = () => {
+    if (!grid || state.marked) return;
+    const { left, right } = grid.range();
+    // A whole selected row is no wish to mark every column of the sheet.
+    const last = Math.min(right, Math.max(left, grid.used()?.right ?? left));
+    for (let col = left; col <= last; col++)
+      void editing.press({ kind: "markText", sheet: grid.sheet, col });
+  };
+  const unsaved = state.dirty || state.typing;
+  const text = message && sheetMessage(message, m);
+  return (
+    <>
+      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border px-2">
+        <FileSurfaceAction
+          label={gt`Undo`}
+          disabled={!state.canUndo && !state.typing}
+          focusableWhenDisabled
+          onPress={() => void editing.press({ kind: "undo" })}
+        >
+          <Undo2Icon />
+        </FileSurfaceAction>
+        <FileSurfaceAction
+          label={gt`Redo`}
+          disabled={!state.canRedo}
+          focusableWhenDisabled
+          onPress={() => void editing.press({ kind: "redo" })}
+        >
+          <Redo2Icon />
+        </FileSurfaceAction>
+        <FileSurfaceAction
+          label={gt`Keep this column as text`}
+          pressed={state.marked}
+          onPress={keepAsText}
+        >
+          <TypeIcon />
+        </FileSurfaceAction>
+        <div className="relative ms-auto">
+          <FileSurfaceAction
+            label={gt`Save`}
+            disabled={!unsaved || state.saving || !state.editable}
+            focusableWhenDisabled
+            onPress={() => void editing.save()}
+          >
+            {state.saving ? <Spinner /> : <SaveIcon />}
+          </FileSurfaceAction>
+          {unsaved && !state.saving ? (
+            <span
+              role="img"
+              aria-label={gt`Unsaved edits`}
+              className="pointer-events-none absolute end-1 top-1 size-1.5 rounded-full bg-primary ring-2 ring-background"
+            />
+          ) : null}
+        </div>
+      </div>
+      {state.changed && host ? (
+        <FileNotice label={gt`The file changed. Your edits are not in it.`}>
+          <Button size="compact-sm" variant="outline" onClick={() => host.reload("keep")}>
+            {gt`Keep my edits`}
+          </Button>
+          <Button size="compact-sm" variant="outline" onClick={() => host.reload("discard")}>
+            {gt`Discard`}
+          </Button>
+        </FileNotice>
+      ) : null}
+      {text ? (
+        <FileNotice label={text.label} detail={text.detail}>
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            aria-label={gt`Dismiss`}
+            onClick={() => editing.dismiss("message")}
+          >
+            <XIcon />
+          </Button>
+        </FileNotice>
+      ) : null}
+    </>
+  );
+}

@@ -30,6 +30,12 @@ export const ScientDataFileTable = lazy(() =>
   })),
 );
 
+export const ScientSheetSurface = lazy(() =>
+  import("~/scient/sheets/ScientSheetSurface").then((module) => ({
+    default: module.ScientSheetSurface,
+  })),
+);
+
 export const ScientNotebookSurface = lazy(() => import("~/scient/notebook/ScientNotebookSurface"));
 
 /** `.ipynb` files open as runnable notebooks. */

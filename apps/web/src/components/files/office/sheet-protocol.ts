@@ -4,6 +4,10 @@ import type { CellAddr, CellRange, GridMeta, HyperlinkRegion } from "@betteroffi
 import type { WorkbookView } from "../officePreviewProtocol";
 import type { Span } from "./sheet-cells";
 import type { Method } from "./worker-rpc";
+// SCIENT-FORK:START
+import type { SheetCommand } from "@scientfactory/scient-sheets";
+import type { SheetEditMethods, SheetEditSource } from "~/scient/sheets/sheetEditProtocol";
+// SCIENT-FORK:END
 
 // What the Excel preview's window and its workbook worker say to each other. The window keeps the selection, the
 // headers and the scroll area; the engine, its recalculation, the display lists and the cells' painting live in the
@@ -72,8 +76,14 @@ export type SheetMethods = {
    * saved on a hidden sheet. Undefined when no sheet is visible.
    */
   readonly open: Method<
-    { readonly bytes: ArrayBuffer; readonly view: WorkbookView },
-    { readonly tabs: readonly SheetTab[]; readonly layout: SheetLayout } | undefined
+    // SCIENT-FORK: `edit` opens the file for editing; `editable` tells whether that worked.
+    { readonly bytes: ArrayBuffer; readonly view: WorkbookView; readonly edit?: SheetEditSource },
+    | {
+        readonly tabs: readonly SheetTab[];
+        readonly layout: SheetLayout;
+        readonly editable?: boolean;
+      }
+    | undefined
   >;
   /** Makes a sheet the active one; rejects, leaving the sheet before it active, when it cannot open. */
   readonly show: Method<{ readonly sheet: number }, SheetLayout>;
@@ -85,7 +95,8 @@ export type SheetMethods = {
       readonly index: number;
       readonly delta: number;
     },
-    Pick<SheetLayout, "info" | "chartWidth" | "chartHeight">
+    // SCIENT-FORK: `command` is the same change as an edit, when the workbook is open for editing.
+    Pick<SheetLayout, "info" | "chartWidth" | "chartHeight"> & { readonly command?: SheetCommand }
   >;
   /** Paints a frame; undefined when even its smallest tiles cannot be drawn. */
   readonly frame: Method<SheetFrameRequest, SheetFrame | undefined>;
@@ -102,4 +113,4 @@ export type SheetMethods = {
   >;
   /** The cells as they show, as tab-separated text to paste; undefined when they cannot be read. */
   readonly copy: Method<{ readonly sheet: number; readonly range: CellRange }, string | undefined>;
-};
+} & SheetEditMethods; // SCIENT-FORK

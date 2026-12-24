@@ -23,6 +23,10 @@ import { sheetFonts } from "./sheet-fonts";
 import { frozenSize } from "./sheet-paint";
 import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
 import { serveWorker, Transfer } from "./worker-rpc";
+// SCIENT-FORK:START
+import type { SheetCommand, SheetSession } from "@scientfactory/scient-sheets";
+import { openForEditing, sheetEditing } from "~/scient/sheets/sheetEditWorker";
+// SCIENT-FORK:END
 
 // One worker holds one open workbook: its engine, recalculation, display lists and the painting of its cells. The
 // window terminates the worker when the workbook closes, which is the only way the engine's memory is given back.
@@ -36,6 +40,7 @@ type Opened = {
   /** The one canvas every frame paints on and hands over as a bitmap. */
   readonly surface: OffscreenCanvas;
   readonly view: WorkbookView;
+  readonly session: SheetSession | undefined; // SCIENT-FORK
 };
 
 /** The workbook this worker opened, once it has. */
@@ -51,7 +56,9 @@ serveWorker<SheetMethods>({
 
     await initWasm();
 
-    const workbook = openWorkbook(new Uint8Array(input.bytes));
+    // SCIENT-FORK: a workbook that cannot be edited still opens to be read.
+    const session = input.edit && attempt(() => openForEditing(input.edit!));
+    const workbook = session?.workbook ?? openWorkbook(new Uint8Array(input.bytes));
     const info = workbook.sheetInfo();
 
     state.opened = {
@@ -60,6 +67,7 @@ serveWorker<SheetMethods>({
       ends: new Map(),
       surface: new OffscreenCanvas(1, 1),
       view: input.view,
+      session, // SCIENT-FORK
     };
 
     const tabs = visibleTabs(workbook, info);
@@ -68,7 +76,8 @@ serveWorker<SheetMethods>({
 
     if (!first) return undefined;
 
-    return { tabs, layout: show(state.opened, first.index) };
+    // SCIENT-FORK: tells whether it can be edited.
+    return { tabs, layout: show(state.opened, first.index), editable: session !== undefined };
   },
   show: (input) => {
     const opened = required();
@@ -105,6 +114,20 @@ serveWorker<SheetMethods>({
       minimumTrackSize,
       Math.min(maximum, column ? Math.round(target) : target),
     );
+    // SCIENT-FORK:START — while editing, a new size is a step to undo like any other.
+    if (opened.session) {
+      const command: SheetCommand = {
+        kind: "size",
+        sheet: input.sheet,
+        axis: input.axis,
+        index: input.index,
+        size: column ? size / digitWidth : size * 0.75,
+      };
+      opened.session.run(command);
+      const { info, chartWidth, chartHeight } = redrawn(opened);
+      return { info, chartWidth, chartHeight, command };
+    }
+    // SCIENT-FORK:END
     const operation = column
       ? { type: "setColWidth", sheet: input.sheet, col: input.index, width: size / digitWidth }
       : { type: "setRowHeight", sheet: input.sheet, row: input.index, height: size * 0.75 };
@@ -196,7 +219,17 @@ serveWorker<SheetMethods>({
       ),
     );
   },
+  ...sheetEditing(() => ({ session: required().session, redrawn: () => redrawn(required()) })), // SCIENT-FORK
 });
+
+// SCIENT-FORK:START
+/** What the grid needs again after the workbook changed. */
+function redrawn(opened: Opened): SheetLayout {
+  opened.ends.clear();
+  opened.info = opened.workbook.sheetInfo();
+  return { info: opened.info, ...layout(opened.workbook, opened.info.activeSheet) };
+}
+// SCIENT-FORK:END
 
 function required() {
   if (!state.opened) throw new Error("The worker holds no workbook");

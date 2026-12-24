@@ -54,6 +54,7 @@
     "@scientfactory/scient-cloud": "workspace:*",
     "@scientfactory/scient-document": "workspace:*",
     "@scientfactory/scient-markdown": "workspace:*",
+    "@scientfactory/scient-sheets": "workspace:*",
     "@scientfactory/scient-sources": "workspace:*",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",

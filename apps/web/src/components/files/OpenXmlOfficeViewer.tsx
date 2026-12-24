@@ -255,6 +255,7 @@ export default function OfficeViewer(
         {prepared.view ? (
           <Spreadsheet
             bytes={prepared.bytes}
+            original={prepared.originalOfficeBytes} // SCIENT-FORK
             view={prepared.view}
             onDetails={setDetails}
             onError={fail}

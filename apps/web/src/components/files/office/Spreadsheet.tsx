@@ -15,6 +15,7 @@ import {
   type Selection,
   type CellAddr,
   rangeRect, // SCIENT-FORK
+  type CellRange, // SCIENT-FORK
 } from "@betteroffice/xlsx/headless";
 import { FileSurfaceLoading, FileSurfaceNotice } from "../fileSurfaceChrome";
 import type { WorkbookView } from "../officePreviewProtocol";
@@ -49,6 +50,11 @@ import {
 } from "~/scient/office/officeQuote";
 import { CellQuoteActions, type CellQuotable } from "~/scient/office/cellQuote";
 import { tableText } from "~/scient/dataTable/dataGridModel";
+import { SheetEditor } from "~/scient/sheets/SheetEditor";
+import { SheetToolbar } from "~/scient/sheets/SheetToolbar";
+import { sheetSaveKeys } from "~/scient/sheets/sheetSaveKeys";
+import type { SheetDocument } from "~/scient/sheets/sheetDocument";
+import { useSheetDocument } from "~/scient/sheets/useSheetDocument";
 // SCIENT-FORK:END
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
 import { isPressMove } from "~/lib/pressPointer";
@@ -66,6 +72,7 @@ type Opened = {
 };
 export default function Spreadsheet(props: {
   bytes: ArrayBuffer;
+  original?: ArrayBuffer | undefined; // SCIENT-FORK: the file as it is, to edit it.
   view: WorkbookView;
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
@@ -91,6 +98,7 @@ export default function Spreadsheet(props: {
   const [quotable, setQuotable] = useState<CellQuotable | null>(null);
   const pending = useOfficeReveal(use(OfficeFileContext));
   const quotedCells = pending?.unit === "cells" ? pending : null;
+  const editing = useSheetDocument(props.original);
   // SCIENT-FORK:END
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the workbook worker and cancel workbook and sheet requests when the source changes or unmounts.
   useEffect(() => {
@@ -105,8 +113,11 @@ export default function Spreadsheet(props: {
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const bytes = source.slice(0);
-    void engine
-      .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
+    // SCIENT-FORK: a file open for editing opens with the edits kept for it.
+    void (
+      editing?.open(engine, { bytes, view }, controller.signal) ??
+      engine.call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
+    )
       .then(async (value) => {
         if (!value) throw new Error(readMessages()(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
@@ -164,9 +175,10 @@ export default function Spreadsheet(props: {
     return () => {
       controller.abort();
       picking.current?.abort();
+      void editing?.close(); // SCIENT-FORK
       engine.close();
     };
-  }, [source, view, onDetails, onError, resume]);
+  }, [source, view, onDetails, onError, resume, editing]);
   // SCIENT-FORK: `selection` replaces the target's own cell, as a quote's range does.
   const show = (sheet: number, target?: CellAddr, selection?: Selection) => {
     if (!preview) return;
@@ -229,10 +241,22 @@ export default function Spreadsheet(props: {
     if (quotedCells && preview) selectQuoted(quotedCells);
   }, [quotedCells, preview]);
   // SCIENT-FORK:END
+  // SCIENT-FORK:START — an undo can change a sheet that is not shown.
+  const showEdited = useEffectEvent((sheet: number, box: CellRange) => {
+    const cell = { row: box.top, col: box.left };
+    show(sheet, cell, { anchor: { row: box.bottom, col: box.right }, focus: cell });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets the open document, which lives outside React, show the sheet it changed
+  useEffect(() => {
+    editing?.onNavigate((sheet, box) => showEdited(sheet, box));
+  }, [editing]);
+  // SCIENT-FORK:END
   if (!preview) return <FileSurfaceLoading />;
   const { opened, error } = preview;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // SCIENT-FORK: sheetSaveKeys.
+    <div className="flex min-h-0 flex-1 flex-col" {...sheetSaveKeys(editing)}>
+      {editing ? <SheetToolbar editing={editing} /> : null} {/* SCIENT-FORK */}
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
       <SpreadsheetGrid
         key={opened.layout.info.activeSheet}
@@ -248,6 +272,7 @@ export default function Spreadsheet(props: {
           if (tab) show(tab.index, cell);
         }}
         onQuotable={quoting ? setQuotable : undefined} // SCIENT-FORK
+        editing={editing} // SCIENT-FORK
       />
       {/* SCIENT-FORK: Ask in chat about the selected cells. */}
       <CellQuoteActions quotable={quotable} onDismiss={() => setQuotable(null)} />
@@ -317,6 +342,7 @@ function SpreadsheetGrid(props: {
   onNavigate: (sheet: string, cell: CellAddr) => void;
   // SCIENT-FORK: offers the selection to Ask in chat, and withdraws it with null.
   onQuotable?: ((quotable: CellQuotable | null) => void) | undefined;
+  editing: SheetDocument | null; // SCIENT-FORK
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
@@ -329,6 +355,7 @@ function SpreadsheetGrid(props: {
     initialFocus,
     selectedRef,
     scroller,
+    editing, // SCIENT-FORK
   } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
@@ -363,6 +390,10 @@ function SpreadsheetGrid(props: {
     let info = layout.info;
     let chartWidth = layout.chartWidth;
     let chartHeight = layout.chartHeight;
+    // SCIENT-FORK:START
+    let used = layout.used;
+    let stale = false; // The cells changed since they were painted.
+    // SCIENT-FORK:END
     const sheet = info.activeSheet;
     const frozen = { rows: info.frozenRows, cols: info.frozenCols };
     const headers = { width: 44, height: headerHeight };
@@ -447,6 +478,7 @@ function SpreadsheetGrid(props: {
       const needsFrame =
         !painted ||
         requested === "" ||
+        stale || // SCIENT-FORK
         drawn.x !== left ||
         drawn.y !== top ||
         painted.request.width !== size.width ||
@@ -475,6 +507,7 @@ function SpreadsheetGrid(props: {
             }
             if (
               painted &&
+              !stale && // SCIENT-FORK
               retainCachedViewport(painted.frame.viewport, reply.viewport, {
                 x: root.scrollLeft,
                 y: root.scrollTop,
@@ -489,6 +522,7 @@ function SpreadsheetGrid(props: {
             setNotice("");
             painted?.frame.bitmap.close();
             painted = { request: input, frame: reply };
+            stale = false; // SCIENT-FORK
             end = reply.end;
             schedule();
           })
@@ -673,6 +707,8 @@ function SpreadsheetGrid(props: {
     };
     const pointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || resizingPending || resizing) return;
+      // SCIENT-FORK: a press on the cell being typed in, or on what is offered beside it.
+      if (event.target instanceof Element && event.target.closest("[data-sheet-editor]")) return;
       const rect = target.getBoundingClientRect();
       // Native scrollbars sit outside the client box; their presses belong to the browser.
       if (
@@ -784,6 +820,7 @@ function SpreadsheetGrid(props: {
             info = nextLayout.info;
             chartWidth = nextLayout.chartWidth;
             chartHeight = nextLayout.chartHeight;
+            editing?.sized(nextLayout.command); // SCIENT-FORK
             painted?.frame.bitmap.close();
             painted = undefined;
             grid = undefined;
@@ -806,7 +843,8 @@ function SpreadsheetGrid(props: {
       // chat for the selection.
       const dragged = drag;
       drag = false;
-      if (dragged) offer(event.clientX);
+      // While editing, only a right-click asks: the next cells must stay free to type in.
+      if (dragged && !editing) offer(event.clientX);
       // SCIENT-FORK:END
       const start = pressed;
       pressed = undefined;
@@ -815,7 +853,6 @@ function SpreadsheetGrid(props: {
       followLink(found.cell);
     };
     const copy = () => {
-      const used = layout.used;
       const selected = range();
       const clipped = {
         ...selected,
@@ -840,7 +877,6 @@ function SpreadsheetGrid(props: {
     // SCIENT-FORK:START — offers the selected cells to Ask in chat; the sheet draws them itself.
     const offer = (anchorLeft: number | null) => {
       const offerQuote = quote.current;
-      const used = layout.used;
       if (!offerQuote) return;
       const selected = range();
       // Cells wholly past the sheet's content hold nothing to quote.
@@ -924,8 +960,8 @@ function SpreadsheetGrid(props: {
         return;
       }
       const limits = {
-        rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
-        cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
+        rows: Math.max((used?.bottom ?? 0) + 1, selection.focus.row + 1),
+        cols: Math.max((used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
       };
       const { merges, hidden } = layout;
@@ -948,7 +984,7 @@ function SpreadsheetGrid(props: {
       const { anchor, focus } = action.selection;
       select(anchor.row === focus.row && anchor.col === focus.col ? at(focus) : action.selection);
       reveal();
-      offer(null); // SCIENT-FORK: a keyboard selection offers Ask in chat.
+      if (!editing) offer(null); // SCIENT-FORK: a keyboard selection offers Ask in chat.
     };
     const cancel = (event: PointerEvent) => {
       if (resizing && event.pointerId !== resizing.pointerId) return;
@@ -975,11 +1011,81 @@ function SpreadsheetGrid(props: {
     resizeArea();
     root.scrollTo({ left, top });
     if (initialCell) reveal();
+    // SCIENT-FORK:START — the editor over the cells works through this.
+    const detach = editing?.attach({
+      sheet,
+      root,
+      headers,
+      active: () => selection.anchor,
+      range,
+      used: () => used,
+      rect: (cells) => {
+        const shown = grid && rangeRect(grid, coverMerges(cells, layout.merges));
+        return shown
+          ? {
+              left: headers.width + shown.x,
+              top: headers.height + shown.y,
+              width: shown.w,
+              height: shown.h,
+            }
+          : undefined;
+      },
+      cellAt: (event) => {
+        const found = hit(event);
+        return found && found.x >= 0 && found.y >= 0 ? found.cell : undefined;
+      },
+      select: (next) => {
+        select("anchor" in next ? next : at(next));
+        reveal();
+      },
+      step: (down, across) => {
+        const from = coverMerges(
+          {
+            top: selection.anchor.row,
+            left: selection.anchor.col,
+            bottom: selection.anchor.row,
+            right: selection.anchor.col,
+          },
+          layout.merges,
+        );
+        const past = (cell: number, by: number, first: number, end: number, last: number) => {
+          if (by === 0) return cell;
+          return Math.max(0, Math.min(last, by > 0 ? end + 1 : first - 1));
+        };
+        const skip = (cell: number, by: number, spans: typeof layout.hidden.rows, last: number) => {
+          const span = by === 0 ? undefined : hiddenSpan(cell, spans);
+          return span ? Math.max(0, Math.min(last, by > 0 ? span.end + 1 : span.start - 1)) : cell;
+        };
+        const row = past(selection.anchor.row, down, from.top, from.bottom, lastCell.row);
+        const col = past(selection.anchor.col, across, from.left, from.right, lastCell.col);
+        select(
+          at({
+            row: skip(row, down, layout.hidden.rows, lastCell.row),
+            col: skip(col, across, layout.hidden.columns, lastCell.col),
+          }),
+        );
+        reveal();
+      },
+      refresh: (next) => {
+        ({ info, used, chartWidth, chartHeight } = next);
+        stale = true;
+        requested = "";
+        end = undefined;
+        read();
+        schedule();
+      },
+      watch: (drawn) => {
+        painting.add(drawn);
+        return () => painting.delete(drawn);
+      },
+    });
+    // SCIENT-FORK:END
     if (initialFocus) root.focus({ preventScroll: true });
     read();
     schedule();
     return () => {
       controller.abort();
+      detach?.(); // SCIENT-FORK
       quote.current?.(null); // SCIENT-FORK
       readController?.abort();
       revealController?.abort();
@@ -997,7 +1103,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("pointerleave", leave);
       root.removeEventListener("contextmenu", contextMenu); // SCIENT-FORK
     };
-  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller]);
+  }, [engine, layout, initialCell, initialSelection, initialFocus, selectedRef, scroller, editing]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
@@ -1008,7 +1114,7 @@ function SpreadsheetGrid(props: {
         role="grid"
         aria-label={layout.info.sheetNames[layout.info.activeSheet]}
         data-sheet={layout.info.activeSheet}
-        aria-readonly="true"
+        aria-readonly={editing ? undefined : "true"} // SCIENT-FORK
         aria-multiselectable="true"
         aria-rowcount={lastCell.row + 1}
         aria-colcount={lastCell.col + 1}
@@ -1026,6 +1132,7 @@ function SpreadsheetGrid(props: {
           <div ref={columnHeaderBand} className="absolute start-11 top-0 h-5 touch-none" />
           <div ref={rowHeaderBand} className="absolute start-0 top-5 w-11 touch-none" />
         </div>
+        {editing ? <SheetEditor editing={editing} /> : null} {/* SCIENT-FORK */}
         <div className="sr-only">
           {[...new Set(reader.map((cell) => cell.row))].map((row) => (
             <div key={row} role="row" aria-rowindex={row + 1}>
