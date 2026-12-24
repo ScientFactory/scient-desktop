@@ -8,10 +8,12 @@ import {
   type ScientMarkdownShortcutId,
 } from "./shortcuts";
 
+/** The shortcuts a field that edits text gives up; it keeps every other one. */
+const FIELD_SHORTCUTS: readonly ScientMarkdownShortcutId[] = ["find", "link"];
+
 /** What `onShortcutKeyDown` answers, in this order. */
 const CHROME_SHORTCUTS: readonly ScientMarkdownShortcutId[] = [
-  "find",
-  "link",
+  ...FIELD_SHORTCUTS,
   "selectAll",
   ...SCIENT_MARKDOWN_COMMAND_SHORTCUTS.map(([id]) => id),
   "moveBlockUp",
@@ -27,11 +29,6 @@ function targetOwnsTextEditing(target: EventTarget | null): boolean {
     target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])") !==
       null
   );
-}
-
-/** A field that edits text keeps every shortcut but Find and Link. */
-function leftToField(id: string | undefined, target: EventTarget | null): boolean {
-  return targetOwnsTextEditing(target) && id !== "find" && id !== "link";
 }
 
 function runShortcut(
@@ -69,7 +66,9 @@ export function useDocumentShortcuts(controller: ScientMarkdownEditorView) {
     const idOf = (command: string) => command.replace(/^markdown\./u, "");
     return host
       ? attachShortcutHost(host, "markdown", {
-          native: (event, command) => leftToField(command && idOf(command), event.target),
+          native: (event, command) =>
+            targetOwnsTextEditing(event.target) &&
+            !FIELD_SHORTCUTS.some((id) => command === `markdown.${id}`),
           execute: (command, event) => runShortcut(controller, idOf(command), event.target),
           accepts: (event) =>
             !(
@@ -81,8 +80,9 @@ export function useDocumentShortcuts(controller: ScientMarkdownEditorView) {
   }, [controller]);
   const onShortcutKeyDown = (event: ReactKeyboardEvent) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return;
-    const id = CHROME_SHORTCUTS.find((shortcut) => matchesScientMarkdownShortcut(event, shortcut));
-    if (id === undefined || leftToField(id, event.target)) return;
+    const answered = targetOwnsTextEditing(event.target) ? FIELD_SHORTCUTS : CHROME_SHORTCUTS;
+    const id = answered.find((shortcut) => matchesScientMarkdownShortcut(event, shortcut));
+    if (id === undefined) return;
     event.preventDefault();
     event.stopPropagation();
     runShortcut(controller, id, event.target);

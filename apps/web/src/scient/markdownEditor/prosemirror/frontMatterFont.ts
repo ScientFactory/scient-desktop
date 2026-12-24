@@ -17,7 +17,7 @@ const NO_FRONT_MATTER: FrontMatterFont = {
   editable: true,
 };
 
-// Nodes never change, and an edit elsewhere keeps the block's node, so its YAML is parsed once.
+// Nodes never change, and an edit elsewhere keeps the block's node, so its YAML isn't parsed again.
 const fontByBlock = new WeakMap<ProseMirrorNode, FrontMatterFont>();
 
 /** The leading YAML or TOML front matter block, if the document starts with one. */
