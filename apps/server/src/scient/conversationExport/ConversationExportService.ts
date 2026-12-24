@@ -5,8 +5,6 @@ import * as Hex from "effect/encoding/Hex";
  */
 import {
   CONVERSATION_REFERENCE_URL_PREFIX,
-  SCIC_FILE_EXTENSION,
-  SCIC_MEDIA_TYPE,
   SCIENT_CONVERSATION_EXPORT_CLIPBOARD_MAX_CHARS,
   SCIENT_CONVERSATION_EXPORT_EXCERPT_MAX_CHARS,
   SCIENT_CONVERSATION_EXPORT_MAX_ASSET_BYTES,
@@ -22,8 +20,9 @@ import {
   type ScientConversationExportRequest,
   type Sha256Digest,
   type ScientWordDiagramPlan,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import { SCIC_FILE_EXTENSION, SCIC_MEDIA_TYPE } from "@t3tools/contracts/scientConversationImport";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   buildConversationDocument,
   exportFileName,

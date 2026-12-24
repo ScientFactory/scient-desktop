@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the local stand-in keeps the database and files on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- the local stand-in keeps the database and files on disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

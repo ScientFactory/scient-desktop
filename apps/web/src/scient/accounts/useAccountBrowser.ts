@@ -1,5 +1,7 @@
 import { msg, useMessages } from "gt-react";
-import { BrowserProfileId, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { openUrlInPreview } from "~/browser/openFileInPreview";
 import { toastManager } from "~/components/ui/toast";

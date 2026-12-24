@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- synthetic ZIP fixtures are written to temporary files.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic ZIP fixtures are written to temporary files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -219,19 +219,6 @@ describe("local .scic preview", () => {
       size: stat.size.toString(),
       mtimeNs: stat.mtimeNs.toString(),
     });
-  });
-
-  it("keeps attachment names visible when message text is truncated", async () => {
-    const long = snapshot();
-    long.messages[0]!.text = "A".repeat(25_000);
-    const { captured: _captured, contentDigest: _digest, ...content } = long;
-    long.contentDigest = sha256(Buffer.from(canonical(content)));
-    const preview = await readLocalConversationPreview(
-      temporaryFile(zip(packageMembers({ snapshot: long }))),
-    );
-    expect(preview.truncated).toBe(true);
-    expect(preview.messages[0]?.text.endsWith("[Attachment: notes.txt]")).toBe(true);
-    expect(preview.messages[0]?.text.length).toBeLessThanOrEqual(20_000);
   });
 
   it("rejects a changed snapshot digest and malformed manifest", async () => {

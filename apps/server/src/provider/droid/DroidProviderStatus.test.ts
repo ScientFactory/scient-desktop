@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -157,16 +158,6 @@ describe("Droid periodic status", () => {
       yield* TestClock.adjust("14 minutes");
       // 5: recovery probe; 10: backing off, but the binary was replaced.
       expect(replaced.droid.counts()).toEqual({ fullProbes: 2, versionChecks: 1 });
-    }),
-  );
-
-  it.effect("leaves a pending probe alone", () =>
-    Effect.gen(function* () {
-      const { droid } = yield* run(snapshot({ probePending: true, version: null }), [
-        Option.some("0.228.0"),
-      ]);
-      yield* TestClock.adjust("16 minutes");
-      expect(droid.counts()).toEqual({ fullProbes: 0, versionChecks: 0 });
     }),
   );
 

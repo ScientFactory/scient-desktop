@@ -121,8 +121,8 @@ function setPlistJson(plistPath, key, value) {
   throw new Error(`Failed to update plist key "${key}" at ${plistPath}: ${details}`.trim());
 }
 
-function runChecked(command, args) {
-  const result = NodeChildProcess.spawnSync(command, args, { encoding: "utf8" });
+function runChecked(command, args, input) {
+  const result = NodeChildProcess.spawnSync(command, args, { encoding: "utf8", input });
   if (result.status === 0) {
     return;
   }
@@ -141,33 +141,6 @@ function signMacLauncherBundle(appBundlePath) {
 
 function shellSingleQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-/** @public SCIENT-FORK: upstream's writeDevelopmentEnvironmentScript calls it; Scient's launcher
- * reads SCIENT_DEV_APP_ENV_FILE instead. */
-export function makeDevelopmentEnvironmentScript(environment) {
-  const envEntries = [
-    ["VITE_DEV_SERVER_URL", environment.VITE_DEV_SERVER_URL],
-    ["T3CODE_PORT", environment.T3CODE_PORT],
-    ["T3CODE_HOME", environment.T3CODE_HOME],
-    ["SCIENT_NEXT_HOME", environment.SCIENT_NEXT_HOME],
-    ["SCIENT_DEV_APP_ROLE", environment.SCIENT_DEV_APP_ROLE],
-    ["SCIENT_NEXT_SAFETY_ENVELOPE", "true"],
-    ["T3CODE_COMMIT_HASH", environment.T3CODE_COMMIT_HASH],
-    ["T3CODE_OTLP_TRACES_URL", environment.T3CODE_OTLP_TRACES_URL],
-    ["T3CODE_OTLP_EXPORT_INTERVAL_MS", environment.T3CODE_OTLP_EXPORT_INTERVAL_MS],
-    ["T3CODE_OTLP_HEADERS", environment.T3CODE_OTLP_HEADERS],
-    ["T3CODE_OTLP_PROTOCOL", environment.T3CODE_OTLP_PROTOCOL],
-    ["T3CODE_DESKTOP_APP_USER_MODEL_ID", APP_BUNDLE_ID],
-  ].filter((entry) => typeof entry[1] === "string" && entry[1].trim().length > 0);
-  return [
-    ...envEntries.map(([name, value]) =>
-      name === "SCIENT_NEXT_SAFETY_ENVELOPE"
-        ? `export ${name}=${shellSingleQuote(value)}`
-        : `if [ -z "\${${name}:-}" ]; then export ${name}=${shellSingleQuote(value)}; fi`,
-    ),
-    "",
-  ].join("\n");
 }
 
 // SCIENT-FORK: exported for Scient's launcher tests.
@@ -375,6 +348,7 @@ export function developmentBootstrapEnvironment(environment) {
       "T3CODE_HOME",
       "SCIENT_NEXT_HOME",
       "SCIENT_DEV_APP_ROLE",
+      "T3CODE_DESKTOP_USER_DATA_DIR",
       "T3CODE_COMMIT_HASH",
       "T3CODE_OTLP_TRACES_URL",
       "T3CODE_OTLP_EXPORT_INTERVAL_MS",
@@ -514,10 +488,9 @@ function registerMacLauncherBundle(appBundlePath) {
   }
 
   for (const scheme of APP_PROTOCOL_SCHEMES) {
-    runChecked("osascript", [
-      "-l",
-      "JavaScript",
-      "-e",
+    runChecked(
+      "osascript",
+      ["-l", "JavaScript", "-"],
       [
         'ObjC.import("CoreServices");',
         `const scheme = $.NSString.alloc.initWithUTF8String(${JSON.stringify(scheme)});`,
@@ -525,7 +498,7 @@ function registerMacLauncherBundle(appBundlePath) {
         "const status = $.LSSetDefaultHandlerForURLScheme(scheme, bundle);",
         "if (status !== 0) throw new Error(`LSSetDefaultHandlerForURLScheme failed: ${status}`);",
       ].join(" "),
-    ]);
+    );
   }
 }
 

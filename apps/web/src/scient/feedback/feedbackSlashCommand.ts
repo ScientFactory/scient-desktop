@@ -1,4 +1,5 @@
-import type { ProviderDriverKind, ServerProviderSlashCommand } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderSlashCommand } from "@t3tools/contracts/server";
 
 /**
  * `/feedback` opens "Send feedback to Scient" in the desktop app. Codex's own `/feedback`

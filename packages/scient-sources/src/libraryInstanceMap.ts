@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The instance map is a file in the personal library.
-// @effect-diagnostics globalDate:off -- Library files use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- The instance map is a file in the personal library.
+// oxlint-disable effecttsgo/global-date -- Library files use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

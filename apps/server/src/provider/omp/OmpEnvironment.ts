@@ -1,4 +1,4 @@
-import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { agentProcessEnvironment } from "../agentProcessEnvironment.ts";

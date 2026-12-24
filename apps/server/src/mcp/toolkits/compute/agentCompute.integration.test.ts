@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated integration test uses an explicit host Python.
 import * as NodeProcess from "node:process";
 
 import { initializeScientProject } from "@scientfactory/project-init";
@@ -6,10 +5,10 @@ import {
   ComputeExecutionId,
   ComputeLanguageId,
   ComputeSessionId,
-  DEFAULT_SERVER_SETTINGS,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
 /** A sync or restore that could not finish its writes is refused before anything is
  * written, never stopped part way through. */
 import * as HostProcess from "@t3tools/shared/HostProcess";

@@ -1,4 +1,4 @@
-import type { ScientProjectInspection } from "@t3tools/contracts";
+import type { ScientProjectInspection } from "@t3tools/contracts/scientProject";
 import { T, useGT } from "gt-react";
 import { FolderCogIcon, FolderIcon } from "lucide-react";
 

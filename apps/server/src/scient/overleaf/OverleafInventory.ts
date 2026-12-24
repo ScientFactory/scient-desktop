@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Bounded capture reads the real manuscript folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Bounded capture reads the real manuscript folder.
 /** What a manual sync sees in the manuscript folder (plan 4.9, contract 8): base files plus new
  * files sent by default; a per-capture rule skips build leftovers, hidden and oversize files and
  * Scient's top-level project files; no `.gitignore`. Repos, links, reserved/app files, OS droppings
@@ -9,7 +9,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 
-import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts";
+import type { ScientOverleafFilesystemRefusalReason } from "@t3tools/contracts/scientOverleaf";
 
 import { SCIENT_AGENTS_FILE, SCIENT_PROJECT_FILE } from "@scientfactory/project-init";
 

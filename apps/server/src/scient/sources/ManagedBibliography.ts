@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The managed bibliography writes plain project files beside the Promise-based Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- The managed bibliography writes plain project files beside the Promise-based Sources store.
 import {
   nestedLocation,
   linkedLibraryFolder,

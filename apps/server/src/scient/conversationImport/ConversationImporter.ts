@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the content digest is checked inside a synchronous schema filter.
+// oxlint-disable effecttsgo/node-builtin-import -- the content digest is checked inside a synchronous schema filter.
 /**
  * Staging owns leased areas/quota until removal, even after failed cleanup; disconnect cannot
  * cancel its fibers. Reauthorize confirms and bind each durable journal to one destination.
@@ -19,22 +19,24 @@ import {
   ConversationImportPackageSummary,
   ConversationImportResourceId,
   ConversationImportWarning,
-  ConversationSnapshotV1,
-  IsoDateTime,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
-  PositiveInt,
   SCIC_FORMAT,
   SCIC_FORMAT_MAJOR_VERSION,
   SCIC_FORMAT_MINOR_VERSION,
   ScientConversationImportResult,
+} from "@t3tools/contracts/scientConversationImport";
+import {
+  ConversationSnapshotV1,
   Sha256Digest,
-  TrimmedNonEmptyString,
   type ConversationProvenance,
-  type EnvironmentSessionPrincipalShape,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
+import { IsoDateTime, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+} from "@t3tools/contracts/chatAttachment";
+import type { EnvironmentSessionPrincipalShape } from "@t3tools/contracts/environmentHttp";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { snapshotAttachments } from "@scientfactory/conversation";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 

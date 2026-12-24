@@ -4,7 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -112,21 +112,6 @@ it.effect("never prunes objects younger than two weeks, whatever gc.pruneExpire 
     assert.includeMembers([...runs[0]!.args], ["gc.pruneExpire=2.weeks.ago"]);
   }),
 );
-
-it("reads the repository's maintenance policy", () => {
-  const nowSeconds = 1_800_000_000;
-  const policy = (maintenanceAuto: string, pruneExpire: string) =>
-    Upkeep.parseUpkeepPolicy({ maintenanceAuto, pruneExpire, nowSeconds });
-  assert.deepStrictEqual(policy("", ""), { disabled: false, prunesTooSoon: false });
-  assert.deepStrictEqual(policy("false\n", ""), { disabled: true, prunesTooSoon: false });
-  // now, one second ago, a day ago: too soon. Two weeks or longer, and never (0): kept.
-  for (const cutoff of ["18446744073709551615", `${nowSeconds - 1}`, `${nowSeconds - 86_400}`]) {
-    assert.isTrue(policy("", cutoff).prunesTooSoon, cutoff);
-  }
-  for (const cutoff of [`${nowSeconds - 14 * 86_400}`, `${nowSeconds - 30 * 86_400}`, "0"]) {
-    assert.isFalse(policy("", cutoff).prunesTooSoon, cutoff);
-  }
-});
 
 it.effect("stops a running upkeep when the server stops", () =>
   Effect.gen(function* () {

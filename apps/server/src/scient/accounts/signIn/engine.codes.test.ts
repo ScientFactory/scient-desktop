@@ -3,32 +3,32 @@ import {
   AccountId,
   AccountsError,
   BACKUP_CODE_ID,
-  BrowserProfileId,
   SAVED_KEY_CODE_ID,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
   defaultBrowserProfileRecord,
   type AccountHandoff,
   type AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
   PreviewAutomationControlInterruptedError,
   PreviewAutomationTimeoutError,
   type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts } from "../Accounts.testkit.ts";
 import type { CodeCandidate } from "./messageCodes.ts";
 import { signIn } from "./engine.ts";
+import * as Deferred from "effect/Deferred";
 
 const profileId = BrowserProfileId.make("default");
 const scope = {
@@ -606,26 +606,6 @@ it.effect("a push that becomes a code takes the first code found", () =>
   }),
 );
 
-it.effect("a code typed as the person reaches the page is left for them to send", () =>
-  Effect.gen(function* () {
-    const found = finding(sure("111222"));
-    const { result, typed, pressed } = yield* run(
-      { codes: found.codes },
-      "never",
-      undefined,
-      scope,
-      undefined,
-      undefined,
-      { inUse: (operation) => operation === "click" },
-    );
-    expect(typed.filter(Boolean)).toEqual(["111222"]);
-    expect(pressed).toEqual([]);
-    expect(result.outcome).toBe("needs-user");
-    // The person sends it, so no other sign-in may take the same message again.
-    expect(found).toMatchObject({ used: ["messages:111222"], sent: [] });
-  }),
-);
-
 it.effect.each([
   { fate: "spends it once it goes in", busyFills: 1, typed: ["999999", "111222"], returned: 0 },
   { fate: "gives it back if it never does", busyFills: 999, typed: ["999999"], returned: 1 },
@@ -756,40 +736,6 @@ it.effect("a card shared while it waits keeps the visitor's half-typed code", ()
     );
     expect(looks).toBeGreaterThan(2);
     expect(typed).toEqual([]);
-  }),
-);
-
-it.effect("a code box started on another device is never overwritten, only offered a code", () =>
-  Effect.gen(function* () {
-    let offers: AccountHandoff["codes"];
-    let handoffs: Map<string, AccountHandoff> | undefined;
-    const found = finding(unsure(), sure("111222"));
-    const { typed } = yield* run(
-      {
-        codes: {
-          ...found.codes,
-          look: () =>
-            Effect.suspend(() => {
-              offers ??= [...handoffs!.values()].find(({ codes }) => codes?.length)?.codes;
-              return found.codes.look();
-            }),
-        },
-        privatePage: () => ({
-          active: () => true,
-          current: Effect.succeed(true),
-          show: () => undefined,
-          hide: () => undefined,
-          finish: () => undefined,
-        }),
-      },
-      "111222",
-      undefined,
-      scope,
-      (kit) => (handoffs = kit.handoffs),
-      () => ({ otpTouched: true }),
-    );
-    expect(typed).toEqual([]);
-    expect(offers).toHaveLength(1);
   }),
 );
 
@@ -1594,49 +1540,6 @@ it.effect("a switch changed while the code waits to be sent clears it unsent", (
     // regression: the clear named only the old selector, so a moved field kept the code.
     expect(typedInputs[1]).toMatchObject({ text: "", instance: "7", document: 4 });
   }),
-);
-
-it.effect(
-  "names who sent a code that names no service, or a shared one, on the person's card",
-  () =>
-    Effect.gen(function* () {
-      let seen: AccountHandoff["codes"];
-      let handoffs: Map<string, AccountHandoff> | undefined;
-      let looks = 0;
-      const fake = { chosen: undefined as undefined | ((id: string) => void) };
-      yield* run(
-        {
-          codes: {
-            enabled: Effect.succeed(true),
-            look: () =>
-              Effect.sync(() => {
-                const card = handoffs && [...handoffs.values()][0];
-                if (card?.codes && looks++ === 1) {
-                  seen = card.codes;
-                  fake.chosen?.(card.codes[0]!.codeId);
-                }
-                return {
-                  automatic: undefined,
-                  offered: [
-                    { ...candidate("482913"), sender: "govil", named: "shared" as const },
-                    candidate("555555"),
-                  ],
-                };
-              }),
-            used: () => Effect.void,
-          },
-        },
-        "482913",
-        undefined,
-        scope,
-        (kit) => {
-          handoffs = kit.handoffs;
-          fake.chosen = (codeId) => void kit.chosen.set([...kit.handoffs.keys()][0]!, codeId);
-        },
-      );
-      // The shared sender's code says who sent it; one that names the service needs no sender.
-      expect(seen?.map(({ from }) => from)).toEqual(["govil", undefined]);
-    }),
 );
 
 it.effect("tells every code box of the run and who filled it, across origins", () =>

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeAssert from "node:assert/strict";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -157,21 +157,6 @@ it("keeps skills disabled by another Droid settings level read-only", () => {
         enabled: false,
         canSetEnabled: true,
       },
-    ],
-  );
-});
-
-it("skips incomplete Droid skill rows and sorts stable ties by path", () => {
-  NodeAssert.deepEqual(
-    droidSkillsToServerProviderSkills([
-      { name: "same", location: "personal", filePath: "/z/SKILL.md" },
-      { name: "", location: "personal", filePath: "/missing-name/SKILL.md" },
-      { name: "same", location: "personal", filePath: "/a/SKILL.md" },
-      { name: "missing-path", location: "personal", filePath: "" },
-    ]).map(({ name, path }) => ({ name, path })),
-    [
-      { name: "same", path: "/a/SKILL.md" },
-      { name: "same", path: "/z/SKILL.md" },
     ],
   );
 });

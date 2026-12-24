@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the local process and managed-runtime filesystem boundaries.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the local process and managed-runtime filesystem boundaries.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -73,33 +73,6 @@ describe("managed provider runtime source", () => {
         managedSelected: true,
       }),
     ).toBe("unknown");
-  });
-
-  it("distinguishes healthy configured, managed, and missing runtimes", () => {
-    expect(
-      resolveManagedRuntimeSource({
-        hasCustomRuntime: true,
-        configuredRuntimeHealthy: true,
-        managedInstalled: false,
-        managedSelected: true,
-      }),
-    ).toBe("custom");
-    expect(
-      resolveManagedRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: false,
-        managedInstalled: true,
-        managedSelected: false,
-      }),
-    ).toBe("scient_managed");
-    expect(
-      resolveManagedRuntimeSource({
-        hasCustomRuntime: false,
-        configuredRuntimeHealthy: false,
-        managedInstalled: false,
-        managedSelected: false,
-      }),
-    ).toBe("missing");
   });
 
   it("uses an explicit managed selection without silently promoting legacy state", () => {

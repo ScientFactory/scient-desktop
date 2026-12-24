@@ -1,8 +1,5 @@
-import {
-  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-  DictationError,
-  type DictationInput,
-} from "@t3tools/contracts";
+import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
+import { DictationError, type DictationInput } from "@t3tools/contracts/scient/chatGptDictation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";

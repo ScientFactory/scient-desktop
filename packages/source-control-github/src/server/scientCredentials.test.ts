@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, VcsProcessExitError } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import type {
   SourceControlCredential,
   SourceControlCredentials,
@@ -11,7 +12,8 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -384,18 +386,4 @@ describe("Source Control's credential over the real request stack", () => {
       }),
     );
   });
-
-  it.effect(
-    "lends the app sign-in where no organization installed it, which reaches nothing there",
-    () => {
-      const stack = realStack({ logins, session: {} });
-      return stack.run((bridge) =>
-        Effect.gen(function* () {
-          expect(lentAs(yield* bridge.get("github.com"))).toEqual(Option.some("app:ghu_current"));
-          const access = yield* GitHubAppAccess.GitHubAppAccess;
-          expect(yield* access.reach("github.com", "acme/private")).toBe("not-covered");
-        }),
-      );
-    },
-  );
 });

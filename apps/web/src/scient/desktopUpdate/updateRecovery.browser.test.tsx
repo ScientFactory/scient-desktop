@@ -1,7 +1,7 @@
 // SCIENT-OWNED: exercise the real desktop state subscription with synthetic IPC.
 import { RegistryContext } from "@effect/atom-react";
-import type { DesktopUpdateState } from "@t3tools/contracts";
-import { AtomRegistry } from "effect/reactivity";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render, stubGlobal } from "../../../test/render";

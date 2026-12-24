@@ -1,4 +1,8 @@
-import { type McpHttpTransport, McpServerName, type ResolvedMcpServer } from "@t3tools/contracts";
+import {
+  type McpHttpTransport,
+  McpServerName,
+  type ResolvedMcpServer,
+} from "@t3tools/contracts/agentTools";
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 

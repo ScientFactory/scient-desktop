@@ -219,6 +219,14 @@ export interface ScientNestedCodeEditor {
   readonly focusAt: (position: number | "start" | "end") => void;
   /** Whether the caret sits on the first or last visual line. */
   readonly caretAtEdge: (edge: "start" | "end") => boolean;
+  /** The code shown and its main selection; `anchor` after `head` is a backward selection. */
+  readonly selection: () => {
+    readonly code: string;
+    readonly anchor: number;
+    readonly head: number;
+  };
+  /** Sets the main selection without focusing, clamped to the code. */
+  readonly select: (anchor: number, head: number) => void;
   readonly refreshAppearance: (appearance?: "light" | "dark") => void;
   readonly replaceExternalCode: (code: string, language?: string) => void;
   readonly setEditable: (editable: boolean) => void;
@@ -375,6 +383,15 @@ export function createScientNestedCodeEditor(input: {
         position === "start" ? 0 : position === "end" ? length : Math.min(position, length);
       view.dispatch({ selection: { anchor } });
       view.focus();
+    },
+    selection: () => {
+      const { main } = view.state.selection;
+      return { code: view.state.doc.toString(), anchor: main.anchor, head: main.head };
+    },
+    select: (anchor, head) => {
+      const { length } = view.state.doc;
+      const clamp = (position: number) => Math.max(0, Math.min(position, length));
+      view.dispatch({ selection: { anchor: clamp(anchor), head: clamp(head) } });
     },
     caretAtEdge: (edge) => {
       const { main } = view.state.selection;

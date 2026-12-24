@@ -5,7 +5,7 @@ import {
   LogicalDocumentKey,
   ProducingOperationId,
 } from "@scientfactory/document-artifacts";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 import {
   ServerBrowserPdfExportInput,

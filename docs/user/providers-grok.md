@@ -61,6 +61,13 @@ those computers.
 - **Subagents** appear as read-only child threads. Send messages from the parent thread.
 - Runs happen in your Scient workspace. Cloud agents aren't supported yet.
 
+## Sandbox blocked on Ubuntu
+
+If a turn stops with “Grok Build could not start its command sandbox on
+this host”, ask the administrator of the computer running Grok Build to
+check the AppArmor policy for the Cursor SDK sandbox. After the administrator
+has allowed the sandbox, restart Scient on that computer and try again.
+
 ## MCP servers and plugins
 
 Grok Build loads MCP servers and plugins from Cursor's configuration on the computer that runs it:

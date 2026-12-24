@@ -5,7 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Redacted from "effect/Redacted";
 import * as Semaphore from "effect/Semaphore";
-import type { AccountId, PreviewTabId } from "@t3tools/contracts";
+import type { AccountId } from "@t3tools/contracts/scient/accounts";
+import type { PreviewTabId } from "@t3tools/contracts/preview";
 
 import type { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
 import type { SignInSubmission } from "../signIn/decision.ts";
@@ -166,6 +167,11 @@ export class SignInAttempts extends Context.Service<
     }>;
     /** Earliest retry after submitting a HUJI setup test, per login. */
     readonly hujiRetryAt: Map<string, number>;
+    /**
+     * By thread and tab (`personSignInKey`): agent tabs left on a sign-in only the person can
+     * finish, with the page asked for. The agent's next look there waits for them.
+     */
+    readonly personSignIns: Map<string, { readonly requestedUrl: string }>;
     /** By account: when its sign-in attempts of the last hour began. */
     readonly attemptTimes: Map<string, Array<number>>;
     /** Runs `effect` as the only attempt on `key`; others on that key wait their turn. */
@@ -177,6 +183,10 @@ export class SignInAttempts extends Context.Service<
     ) => Effect.Effect<A, E, R>;
     /** Keys with a lock now: held, or waited for. */
     readonly lockedKeys: () => ReadonlyArray<string>;
+    /** When everything now on `key` is over; nothing while it is free. */
+    readonly settled: (key: string) => Effect.Effect<void> | undefined;
+    /** How many times `key` was taken, to tell whether an attempt came and went meanwhile. */
+    readonly taken: (key: string) => number;
   }
 >()("t3/scient/accounts/agent/signInAttempts") {}
 
@@ -191,6 +201,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     { invocation: Invocation; tabId: PreviewTabId; origin: string }
   >();
   const attemptTimes = new Map<string, Array<number>>();
+  const takenTimes = new Map<string, number>();
   const locks = new Map<
     string,
     {
@@ -209,6 +220,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
     privateHistory: new Map(),
     tabWaits: new Set(),
     hujiRetryAt: new Map(),
+    personSignIns: new Map(),
     attemptTimes,
     exclusive: Effect.fn("SignInAttempts.exclusive")(function* <A, E, R>(
       key: string,
@@ -226,6 +238,7 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
           };
           locks.set(key, entry);
           entry.users++;
+          takenTimes.set(key, (takenTimes.get(key) ?? 0) + 1);
           return entry;
         }),
         (entry) =>
@@ -242,6 +255,11 @@ export function makeSignInAttempts(): SignInAttempts["Service"] {
       );
     }),
     lockedKeys: () => [...locks.keys()],
+    settled: (key) => {
+      const entry = locks.get(key);
+      return entry && Deferred.await(entry.settled);
+    },
+    taken: (key) => takenTimes.get(key) ?? 0,
   });
 }
 

@@ -1,5 +1,5 @@
 // Renaming a recording in its row and moving it to the Trash, from its menu or a right-click.
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import { useGT } from "gt-react";
 import { type MouseEvent, useRef, useState } from "react";
 

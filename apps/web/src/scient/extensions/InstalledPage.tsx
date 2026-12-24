@@ -1,11 +1,11 @@
 import { useListState, useRememberListPage } from "./extensionHistory";
+import type { McpServerConfig } from "@t3tools/contracts/agentTools";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
-  McpServerConfig,
-  ProviderInstanceId,
   RemovedConnectorSummary,
   ScientPluginSummary,
-  ServerProviderMcpServer,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProviderMcpServer } from "@t3tools/contracts/server";
 import { T, useGT, useMessages } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import { RefreshCwIcon } from "lucide-react";
@@ -184,7 +184,6 @@ function YoursTable({
   // settings and environment values.
   const serverDialog = useMcpServerDialog({
     environmentId,
-    names: new Set(Object.keys(settingsServers)),
     refusesStaleChanges: true,
   });
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
@@ -368,7 +367,7 @@ const REMOVED_DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "med
 
 // SCIENT-FORK: Decision 9 (2026-12-07): removals by the person or an agent stay undoable here.
 /** Connectors removed in the last 30 days, the person's or an agent's, each with its Undo. */
-export function RecentlyRemoved({
+function RecentlyRemoved({
   removed,
   canWrite,
 }: {

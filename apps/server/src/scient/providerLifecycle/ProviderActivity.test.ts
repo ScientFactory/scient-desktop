@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { NodeId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { NodeId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { hasProviderActivity } from "./ProviderActivity.ts";
 
 const codex = ProviderDriverKind.make("codex");

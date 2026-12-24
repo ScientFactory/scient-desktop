@@ -1,4 +1,7 @@
-import { type PhononPodcastVoice, PodcastNarrationError } from "@t3tools/contracts";
+import {
+  type PhononPodcastVoice,
+  PodcastNarrationError,
+} from "@t3tools/contracts/scient/chatGptDictation";
 import { GROK_SPEECH_VERSION } from "@t3tools/shared/podcastDocument";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";

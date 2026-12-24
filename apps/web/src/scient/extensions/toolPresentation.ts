@@ -1,4 +1,4 @@
-import type { ConnectorToolSummary } from "@t3tools/contracts";
+import type { ConnectorToolSummary } from "@t3tools/contracts/scient/extensions";
 
 export function toolDisplayName(tool: Pick<ConnectorToolSummary, "name" | "title">): string {
   if (tool.title?.trim()) return tool.title.trim();

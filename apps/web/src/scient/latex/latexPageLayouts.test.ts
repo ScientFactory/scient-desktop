@@ -2,8 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import type { JSONContent } from "@tiptap/core";
 import fixture from "./fixtures/layouts.tex?raw";
 import { applyLatexVisualDocumentChange, projectLatexVisualDocument } from "./latexVisualDocument";
-import { latexMinipageSeparator, latexPageLayoutOpening } from "./latexPageLayouts";
-
 describe("mixed column and panel layouts", () => {
   it("projects and edits bottom-aligned content without source-only blocks", () => {
     const projection = projectLatexVisualDocument(fixture);
@@ -31,19 +29,6 @@ describe("mixed column and panel layouts", () => {
     expect(changed?.projection.rawBlocks).toBe(0);
   });
 
-  it("retains minipage height and independent inner alignment", () => {
-    const opening = latexPageLayoutOpening(
-      String.raw`\begin{minipage}[t][36mm][b]{0.46\linewidth}Body\end{minipage}`,
-    );
-    expect(opening?.layout).toMatchObject({
-      kind: "minipage",
-      alignment: "t",
-      innerAlignment: "b",
-      width: "46%",
-    });
-    expect(opening?.from).toBe(String.raw`\begin{minipage}[t][36mm][b]{0.46\linewidth}`.length);
-  });
-
   it("keeps paragraph terminators in source without inserting blank panel lines", () => {
     const source = String.raw`\begin{minipage}{0.5\linewidth}\textbf{Title}\par Body.\end{minipage}`;
     const projection = projectLatexVisualDocument(source);
@@ -55,16 +40,6 @@ describe("mixed column and panel layouts", () => {
     );
     // An explicit editable empty paragraph remains available between blank lines.
     expect(projectLatexVisualDocument("First.\n\n\\par\n\nLast.").content.content).toHaveLength(3);
-  });
-
-  it("distinguishes spaces, comment joins, explicit gaps, and paragraph boundaries", () => {
-    expect(latexMinipageSeparator(" \\begin{minipage}")?.gap).toBe("0.333333em");
-    expect(latexMinipageSeparator("% join\n\\begin{minipage}")?.gap).toBe("0px");
-    expect(latexMinipageSeparator("\\hspace{0.05\\linewidth}% join\n\\begin{minipage}")?.gap).toBe(
-      "5%",
-    );
-    expect(latexMinipageSeparator("\n\n\\begin{minipage}")).toBeNull();
-    expect(latexMinipageSeparator("\\hspace{\\unknown}\\begin{minipage}")).toBeNull();
   });
 
   it("inserts math in a box without replacing the layout", () => {

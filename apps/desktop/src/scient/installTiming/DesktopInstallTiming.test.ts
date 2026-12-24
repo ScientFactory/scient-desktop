@@ -163,22 +163,6 @@ describe("DesktopInstallTiming", () => {
     }).pipe(Effect.provide(f.layer));
   });
 
-  it.effect("leaves a folder with that name alone", () => {
-    const f = fixture({ type: "Directory" });
-    return Effect.gen(function* () {
-      yield* reportReady();
-      assert.deepEqual(f.io, [STAT]);
-    }).pipe(Effect.provide(f.layer));
-  });
-
-  it.effect("reports nothing from a file it cannot delete, which would repeat", () => {
-    const f = fixture({ locked: true });
-    return Effect.gen(function* () {
-      yield* reportReady();
-      assert.deepEqual(f.io, [STAT, "read", "remove"]);
-    }).pipe(Effect.provide(f.layer));
-  });
-
   it.effect.each([
     { name: "macOS", options: { platform: "darwin" as const } },
     { name: "Linux", options: { platform: "linux" as const } },

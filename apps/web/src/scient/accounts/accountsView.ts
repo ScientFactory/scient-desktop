@@ -3,43 +3,49 @@ import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Schema from "effect/Schema";
 import {
   ACCOUNT_CONNECTION_THREAD,
-  type ServerProvider,
-  type ProviderInstanceId,
   ProfilePictureDataUri,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  DEFAULT_BROWSER_PROFILE_ID,
   GOOGLE_SITE,
-  type DesktopLoginForm,
   ProfileColor,
   AccountSite,
   ACCOUNT_SECRET_FIELDS,
   defaultBrowserProfileRecord,
-  isBuiltInBrowserProfileId,
-  BROWSER_PROFILE_NAME_MAX_LENGTH,
   type AccountActivityEntry,
   type AccountChange,
   type AccountTarget,
   type AccountControls,
   type AccountDetails,
   type ApiKeyAuth,
-  type GrantScope,
-  type ProjectId,
   type AccountStoresStatus,
   type AccountsSnapshot,
   type AccountSummary,
   type AutomaticSignInBlock,
-  type ConnectorSummary,
   type AccountUseAction,
   type AccountSaveInput,
   type AccountPlainKey,
-  type DesktopCapturedSignIn,
-  type BrowserProfile,
   type BrowserProfileRecord,
-  type BrowserImportSource,
-  type BrowserImportSourceId,
-  type BrowserImportSourceProfile,
-  type DesktopSourceProfileDetails,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  INCOGNITO_BROWSER_PROFILE_ID,
+  DEFAULT_BROWSER_PROFILE_ID,
+  isBuiltInBrowserProfileId,
+  BROWSER_PROFILE_NAME_MAX_LENGTH,
+  type BrowserProfile,
+} from "@t3tools/contracts/browserProfile";
+import type {
+  DesktopLoginForm,
+  DesktopCapturedSignIn,
+  DesktopSourceProfileDetails,
+} from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { GrantScope } from "@t3tools/contracts/scient/secrets";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type {
+  BrowserImportSource,
+  BrowserImportSourceId,
+  BrowserImportSourceProfile,
+} from "@t3tools/contracts/browserImport";
 import { previewBridge } from "~/components/preview/previewBridge";
 import { authorizationDecision } from "@t3tools/shared/scientAccountAuthorization";
 import {
@@ -54,6 +60,7 @@ import { universityDetails } from "@t3tools/shared/scientPaperLinks";
 import ACCOUNT_ICONS from "./accountIcons.json";
 import { activeProfiles } from "./activeProfiles";
 import { type KeyUseSources, referencedKeyUses } from "./keyUses";
+import { READY_DETAIL, UNIVERSITY_STATUS_LABELS } from "./universityView";
 import type { MessageResolver } from "~/i18n/messages";
 
 /** A site's saved accounts that sign in with this profile (no profile means the new-tab one). */
@@ -1229,18 +1236,18 @@ export function accountStatusLabel(
     return signIn?.state === "failed" ? resolve(msg("Key refused")) : null;
   const university = account.details && universityDetails(account.details);
   if (!signIn) return university ? resolve(msg("Not signed in yet")) : null;
-  // Its session ended or is unknown, or a failure's hold has lifted, which Scient mends by itself:
-  // that is only a detail.
+  // Its session ended or is unknown, or a failure's hold has lifted, which Scient mends by itself.
+  // "Signed out" there would read as something for the person to fix; a failure is worth knowing.
   if (
     ready &&
     university &&
     (signIn.state === "signed-out" || signIn.state === "unknown" || signIn.state === "failed")
   ) {
-    const session =
-      signIn.state === "signed-out"
-        ? resolve(msg("Signed out"))
-        : accountStatusLabel(account, relativeTime, resolve, interrupted);
-    return `${resolve(msg({ context: "university sign-in status: Scient can sign in by itself" })`Ready`)} · ${session}`;
+    const detail =
+      signIn.state === "failed"
+        ? accountStatusLabel(account, relativeTime, resolve, interrupted)
+        : resolve(READY_DETAIL);
+    return `${resolve(UNIVERSITY_STATUS_LABELS.ready)} · ${detail}`;
   }
   switch (signIn.state) {
     case "signed-in": {

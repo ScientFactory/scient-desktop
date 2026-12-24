@@ -1,11 +1,11 @@
 import { render } from "../../../test/render";
 import "../../index.css";
 
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesMoveStatus,
   ScientSourcesOverviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

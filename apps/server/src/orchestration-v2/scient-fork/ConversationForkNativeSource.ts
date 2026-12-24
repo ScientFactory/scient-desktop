@@ -7,13 +7,11 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
-  type RunId,
   type OrchestrationV2FrozenForkSource,
   type OrchestrationV2ProviderCapabilities,
-  type ProviderInstanceId,
-  type ProviderDriverKind,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 import {
   canForkBusySourceNatively,
@@ -271,7 +269,7 @@ export function freezeConversationForkNativeSource(input: {
 
 /** Provider turns still in a source conversation. An undo rolls back whole runs, and
  * their turns are no longer in the conversation, so they cannot bound or extend a fork. */
-export function providerTurnsOutsideRolledBackRuns(
+function providerTurnsOutsideRolledBackRuns(
   source: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
 ): ReadonlyArray<OrchestrationV2ProviderTurn> {
   const rolledBackRunIds = new Set(

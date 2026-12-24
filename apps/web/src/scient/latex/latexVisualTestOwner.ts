@@ -26,6 +26,41 @@ export function stubLatexReadingFonts() {
   };
 }
 
+/**
+ * A font pool whose math font is still loading. Paged layout waits for math fonts, so no page is
+ * laid out until `release`: a test acts at a known point before layout rather than racing it.
+ */
+export function holdLatexReadingFonts() {
+  const previous = Object.getOwnPropertyDescriptor(document, "fonts");
+  let resolve = () => {};
+  const loaded = new Promise<void>((done) => {
+    resolve = done;
+  });
+  const face = { family: "KaTeX_Main", status: "loading", load: () => loaded };
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: Object.assign(new EventTarget(), {
+      ready: Promise.resolve(),
+      status: "loading",
+      [Symbol.iterator]: function* () {
+        yield face;
+      },
+    }),
+  });
+  const release = () => {
+    face.status = "loaded";
+    resolve();
+  };
+  return {
+    release,
+    [Symbol.dispose]() {
+      release();
+      if (previous) Object.defineProperty(document, "fonts", previous);
+      else Reflect.deleteProperty(document, "fonts");
+    },
+  };
+}
+
 export interface LatexVisualTestOwner {
   readonly snapshot: LatexEditorSourceSnapshot;
   observe(source: string): LatexEditorSourceSnapshot;

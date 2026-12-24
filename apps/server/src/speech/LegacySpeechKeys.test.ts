@@ -1,11 +1,11 @@
 import { it } from "@effect/vitest";
-import {
-  AccountId,
-  CloudSpeechError,
-  DEFAULT_SERVER_SETTINGS,
-  SecretProviderId,
-} from "@t3tools/contracts";
-import { Effect, Layer, Redacted } from "effect";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { CloudSpeechError } from "@t3tools/contracts/speech";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import { expect } from "vite-plus/test";
 
 import { AccountsService } from "../scient/accounts/AccountsService.ts";

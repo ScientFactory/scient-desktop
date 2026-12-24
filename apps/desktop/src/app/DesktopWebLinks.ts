@@ -8,6 +8,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { WEB_LINK_OPEN_CHANNEL } from "../ipc/channels.ts";
 // SCIENT-FORK:START — OS links open in the most recently focused app window once it listens.
 import { makeWebLinkRenderers } from "../scient/multiWindow/webLinkRenderers.ts";
+import { noteExternalActivation } from "../scient/automaticUpdates/launchActivation.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — compatible routing is dormant until browser activation is authorized.
 export const desktopWebLinksEnabled = false;
@@ -57,6 +58,8 @@ const make = Effect.gen(function* () {
 
   return DesktopWebLinks.of({
     receive: Effect.fn("DesktopWebLinks.receive")(function* (url) {
+      // SCIENT-FORK: a link waiting for the renderer holds off an install at launch.
+      noteExternalActivation();
       pending.push(url);
       yield* flush;
       if (!rendererHasListened || Option.isSome(yield* electronWindow.main)) return;

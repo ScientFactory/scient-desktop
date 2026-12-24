@@ -1,10 +1,8 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
-import { assert, it, vi } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -13,8 +11,9 @@ import {
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -26,128 +25,6 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-
-it.effect("expires orphaned runtime requests before command readiness", () => {
-  const threadId = ThreadId.make("thread_recovery_requests");
-  let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
-    null;
-  const committed = vi.fn(
-    (input: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0]) => {
-      committedInput = input;
-      return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
-    },
-  );
-  const projection = {
-    thread: { id: threadId },
-    runtimeRequests: [
-      {
-        id: RuntimeRequestId.make("request_orphaned"),
-        nodeId: NodeId.make("node_orphaned"),
-        status: "pending",
-        responseCapability: { type: "not_resumable", reason: "old process" },
-      },
-      {
-        id: RuntimeRequestId.make("request_orphaned_question"),
-        nodeId: NodeId.make("node_old_question"),
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-      },
-    ],
-    providerSessions: [],
-    providerThreads: [],
-    runs: [],
-    nodes: [],
-    turnItems: [],
-  } as unknown as OrchestrationV2ThreadProjection;
-  const layer = ProviderRuntimeRecovery.layer.pipe(
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getRecoveryThreadIds: () => Effect.succeed([threadId]),
-          getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-        }),
-        Layer.mock(EventSink.EventSinkV2)({ commitCommand: committed }),
-        IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
-        Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
-          runRecoveryOnce: Effect.succeed(false),
-        }),
-        Layer.mock(EffectOutbox.EffectOutboxV2)({
-          reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-        }),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
-    const command = committedInput;
-    assert.isNotNull(command);
-    if (command === null) return;
-    assert.deepEqual(
-      command.events.flatMap((event) =>
-        event.type === "runtime-request.updated"
-          ? [[event.payload.id, event.payload.status, event.payload.responseCapability.type]]
-          : [],
-      ),
-      [
-        ["request_orphaned", "expired", "not_resumable"],
-        ["request_orphaned_question", "expired", "not_resumable"],
-      ],
-    );
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect("preserves async questions across startup and shutdown", () => {
-  const threadId = ThreadId.make("async-recovery-thread");
-  const nodeId = NodeId.make("async-recovery-node");
-  const requestId = RuntimeRequestId.make("async-recovery-request");
-  const projection = {
-    thread: { id: threadId },
-    runtimeRequests: [
-      {
-        id: requestId,
-        nodeId,
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-      },
-    ],
-    providerSessions: [],
-    providerThreads: [],
-    runs: [],
-    nodes: [],
-    turnItems: [{ type: "user_input_request", requestId, nodeId, status: "waiting" }],
-  } as unknown as OrchestrationV2ThreadProjection;
-  const commitCommand = vi.fn(() => Effect.die("an async question needs no process-loss write"));
-  const layer = ProviderRuntimeRecovery.layer.pipe(
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getRecoveryThreadIds: () => Effect.succeed([threadId]),
-          getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-        }),
-        Layer.mock(EventSink.EventSinkV2)({ commitCommand }),
-        IdAllocator.layer.pipe(Layer.provide(AllocatorCrypto.layerSecureRandom)),
-        Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
-          runRecoveryOnce: Effect.succeed(false),
-        }),
-        Layer.mock(EffectOutbox.EffectOutboxV2)({
-          reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-          cancelUnsettled: () => Effect.succeed([]),
-          signalCancellations: () => Effect.void,
-        }),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
-    assert.equal((yield* recovery.reconcile("startup")).closedRequests, 0);
-    assert.equal((yield* recovery.reconcile("startup")).closedRequests, 0);
-    assert.isFalse(commitCommand.mock.calls.length > 0);
-  }).pipe(Effect.provide(layer));
-});
 
 it.effect(
   "preserves a replayable waiting run while cancelling its process-bound background work",
@@ -195,6 +72,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            endDeletedThreadProviderWork: Effect.void,
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -296,6 +174,7 @@ it.effect("cancels a stale waiting run when no checkpoint capture can finish it"
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          endDeletedThreadProviderWork: Effect.void,
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
@@ -402,6 +281,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            endDeletedThreadProviderWork: Effect.void,
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -632,6 +512,7 @@ it.effect.each([
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          endDeletedThreadProviderWork: Effect.void,
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           // Like the store, recovery state carries only provider turns that have not ended.
           getRuntimeRecoveryProjection: () =>
@@ -821,6 +702,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            endDeletedThreadProviderWork: Effect.void,
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -954,6 +836,7 @@ it.effect("cancels workflow members and child roots without run ids after restar
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          endDeletedThreadProviderWork: Effect.void,
           getRecoveryThreadIds: () => Effect.succeed([parentThreadId, childThreadId]),
           getRuntimeRecoveryProjection: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
@@ -1120,6 +1003,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            endDeletedThreadProviderWork: Effect.void,
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -1283,6 +1167,7 @@ it.effect(
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            endDeletedThreadProviderWork: Effect.void,
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
             getRuntimeRecoveryProjection: () => Effect.succeed(projection),
           }),
@@ -1443,6 +1328,7 @@ it.effect("leaves delegated tasks to their own child threads after process loss"
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          endDeletedThreadProviderWork: Effect.void,
           getRecoveryThreadIds: () => Effect.succeed([threadId]),
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),

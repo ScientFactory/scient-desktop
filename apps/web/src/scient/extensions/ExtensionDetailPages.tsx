@@ -2,19 +2,18 @@ import { pluginGlyph, type ExtensionGlyph } from "./builtInPluginIcons";
 import ChatMarkdown from "../../components/ChatMarkdown";
 import { ConnectorToolsList } from "./ConnectorToolsList";
 import { PluginContents } from "./PluginContents";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  AccountId,
   type ConnectorSummary,
   type DiscoverCatalog,
   type DiscoverEntry,
   type ExtensionComponent,
   ExtensionsError,
-  type ProjectId,
-  type ProviderInstanceId,
   type ScientPluginSummary,
-  type ServerProviderMcpServer,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderMcpServer, ServerProviderPlugin } from "@t3tools/contracts/server";
 import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import {

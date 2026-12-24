@@ -1,10 +1,7 @@
 import { useScientAnalyticsView } from "../analytics/client";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  type EnvironmentId,
-  type WhatsAppFailureReason,
-  type WhatsAppStatus,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WhatsAppFailureReason, WhatsAppStatus } from "@t3tools/contracts/scient/whatsapp";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { PlusIcon, TriangleAlertIcon } from "lucide-react";

@@ -1,14 +1,11 @@
 import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
-import {
-  AccountId,
-  EnvironmentId,
-  ProviderInstanceId,
-  VaultSecretRef,
-  type PluginKeyState,
-  type AccountsSnapshot,
-} from "@t3tools/contracts";
+import { AccountId, type AccountsSnapshot } from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import type { PluginKeyState } from "@t3tools/contracts/scient/extensions";
 import { render } from "../../../test/render";
 import { PluginKeys } from "./PluginKeys";
 

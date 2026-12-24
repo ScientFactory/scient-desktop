@@ -1,15 +1,10 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  AntigravitySettings,
-  settingsSecretLiteral,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { AntigravitySettings } from "@t3tools/contracts/settings";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {

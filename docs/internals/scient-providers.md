@@ -47,24 +47,36 @@ returns the orchestration adapter. Register its client definition in web and mob
 ## Automatic conversation defaults
 
 `resolveAutomaticModel` in `packages/shared/src/model.ts` owns implicit model selection.
-ProviderRegistry publishes the same default flags to all clients. Desktop/web instance
-selection, onboarding, Settings, and mobile consume that policy without changing catalog
-order, native dispatch identifiers, or persisted selections.
+The server decides: `publishProviderSnapshot` marks one model `isDefault`, and clients follow that
+mark without changing catalog order, native dispatch identifiers, or persisted selections. For
+Codex and Claude the choice is `providers.<driver>.defaults.chat` in the model manifest, which
+installed apps read from `main`, so a new default needs no release; Scient Agent's `openai-codex`
+and `anthropic` accounts use the same two entries. The lists below, compiled in, serve an older CLI
+or agent that lacks the default, a person who hid it, and Scient Agent accounts the person
+reordered. A listed model counts even when the manifest calls it legacy, so an older CLI never
+drops to the smallest tier.
 
-| Driver                | Automatic model                                                                                                       | Reasoning for new selections                                                                    |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Codex                 | GPT 6.1 Sol, then GPT 6 Astra, then GPT 6 Luna; otherwise reported default                                            | Medium when advertised, otherwise native default                                                |
-| Claude                | Opus 5.5, then Fable 5.1; otherwise reported default                                                                  | Medium when advertised                                                                          |
-| OpenCode              | Configured native model, or a single connected vendor's reported default; otherwise OpenAI GPT 6.1 Sol when available | Medium for OpenAI/Anthropic models when advertised; other families retain their adapter default |
-| Antigravity           | Native default model family, choosing its verified High Gemini variant when available                                 | High through the native model ID; unsupported/unknown models stay native                        |
-| Pi / Oh My Pi / Droid | Reported default                                                                                                      | Existing reported/configured effort; shared supported-level fallback prefers Medium             |
-| Grok Build (`cursor`) | Reported default                                                                                                      | Native reported effort                                                                          |
+`resolveInstanceAutomaticModel` applies that choice to the models a person shows, in their order:
+both mobile apps mark their default with it, on providers that can take a chat when any can, and
+automatic text generation and recording notes use it. Web and onboarding read the same choice from
+the picker's list. The thread the server makes at startup carries `DEFAULT_MODEL` on the built-in
+Codex instance, without options, as a seed; a client replaces exactly that when the installed Codex
+doesn't offer the model.
+
+| Driver                | Automatic model                                                                                                               | Reasoning for new selections                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Codex                 | Manifest default (GPT 6.3 Astra), then GPT 6.2 Sol, GPT 6.1 Sol, GPT 6 Astra; otherwise reported default                      | Medium when advertised, otherwise native default                                                |
+| Claude                | Manifest default (Opus 5.6), then Opus 5.5; otherwise reported default                                                        | Medium when advertised                                                                          |
+| OpenCode              | Configured native model, or a single connected vendor's reported default; otherwise OpenAI GPT 6.3 Astra when available       | Medium for OpenAI/Anthropic models when advertised; other families retain their adapter default |
+| Antigravity           | Gemini Helium, then Gemini 4 Hydrogen; otherwise its native default, choosing its verified High Gemini variant when available | High through the native model ID; unsupported/unknown models stay native                        |
+| Pi / Oh My Pi / Droid | Reported default                                                                                                              | Existing reported/configured effort; shared supported-level fallback prefers Medium             |
+| Grok Build (`cursor`) | Reported default                                                                                                              | Native reported effort                                                                          |
 
 Opening a provider session can start MCP servers, run hooks, or launch a login browser.
 Antigravity therefore reserves authenticated catalog sessions for
 explicit setup or model refresh; background checks use initialization only.
 
-Preferred models must exist in the instance's current non-legacy catalog. When neither
+Preferred models must exist in the instance's catalog. When neither
 a preference nor a reported/static fallback is available, the first remaining built-in
 model is the final compatibility fallback. Empty Antigravity catalogs never yield an
 invented dispatch ID. Hidden models remain excluded by the existing client preference
@@ -1108,6 +1120,50 @@ models**, and an entry marked `current` clears a stale provider legacy flag. Kno
 and Antigravity model families stay in the manifest as explicit legacy entries; Antigravity
 Low/Medium/High variants inherit their base family's status. Droid's **More models** grouping is a
 separate provider-specific curation policy.
+
+### Curated picker defaults
+
+`agentFeaturedModels` lists, per Scient Agent account (`openai-codex`, `anthropic`, …), and
+`driverFeaturedModels`, per standalone driver (`antigravity`, matched by family without agy 1.3's
+`-low|-medium|-high`), the model IDs the picker shows by default. A nested list names alternatives,
+of which the first offered and available is shown, so a successor can replace its predecessor
+before every agent has it. A fetched or cached manifest without a section keeps the bundled one.
+`ProviderRegistry` marks every model of a curated driver with `hiddenByDefault`
+(`markDefaultHiddenModels` in `packages/shared/src/scientModelVisibility.ts`). A group (agent
+account, or the standalone driver) without a list, or whose list matches none of its available
+models, keeps the bundled November 2026 hidden list, and a group never hides every available model
+by default. Muse keeps that fixed list. Other drivers carry no flag; clients that see none on a
+curated driver (an older server) apply the bundled lists. Scient Agent drops `antigravity-cli` and
+`google-antigravity` models before publishing, so those lists apply only to Pi and Oh My Pi.
+Registry refreshes compare the merged catalog with the published one as the registry would publish
+it, so derived flags and the default they move don't rescan folder catalogs.
+
+Records of curated drivers store only the person's changes: `hiddenModels` turned off and
+`shownModels` turned on. `resolveHiddenModels` combines them with the defaults, and never hides a
+favorite by default (favorites saved under an alias count for their row), for every client and for
+orchestration's model list. A saved selection hidden only by a default stays selectable and listed
+in its picker: global and project defaults, drafts, picks, onboarding, text generation and podcast
+writers (`preserveCuratedSelection`, `curatedSelection`). A curated driver's text-generation
+fallback prefers a model only a default hides over one the person hid, and the server's automatic
+text generation dispatches the model Settings shows (`resolveInstanceAutomaticModel` over the catalog the
+registry publishes once it merges discovery's snapshot, with the person's visibility and the
+picker's order) when discovery offers it, and otherwise chooses from the catalog as before, as
+behind Pi's synthetic default row. A
+Scient Agent selection never falls back to another instance's model. A record's driver is the one
+the whole write leaves: a provider the patch adds, or the mutation `updateProviderInstance` applies
+after it (`providerInstancesAfterWrite`), so a reused id converts its old record before the
+write's switches apply. The web client
+still sends `initialPreferences` so a server older than this seeds an absent record with the
+complete list; newer servers ignore it. A curated record without `shownModels` predates this and
+lists every hidden model; the server converts it once on load or import
+(`migrateLegacyModelPreferences`), dropping entries that may have been defaults: the November 2026
+lists and, for agent accounts, the models the October 2026 allowlist hid in the 2026-11-16 catalog.
+A complete list can't show which visible default the person turned on, so where defaults changed
+(agent, Antigravity) the new ones apply; Muse keeps every default the record does not hide. Other
+drivers keep T3's record shape. An older server or client strips `shownModels` when it rewrites
+settings, and the record then reads as complete again: re-upgrading migrates it once more, losing
+turned-on models and hides of models that were also defaults. An older client reading a newer
+server shows the explicit hides only.
 
 ## Attachment access
 

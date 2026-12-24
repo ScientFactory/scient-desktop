@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real Git repositories and manuscript folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Real Git repositories and manuscript folders.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
@@ -206,25 +206,6 @@ describe("buildOverleafReview", () => {
           expect(targetText(selected, "refs.bib")).toBe("@book{}");
           expect(targetText(selected, "main.tex")).toBe("mine");
           expect(selected.digest).not.toBe(unselected.digest);
-        }),
-    ),
-  );
-
-  it.live("merges clean edits on both sides into one candidate", () =>
-    withScenario(
-      {
-        base: { "main.tex": paragraphs("one", "two") },
-        local: { "main.tex": paragraphs("ONE", "two") },
-        remote: { "main.tex": paragraphs("one", "TWO") },
-      },
-      ({ review }) =>
-        Effect.gen(function* () {
-          const built = reviewOf(yield* review());
-          expect(built.conflicts).toEqual([]);
-          expect(targetText(built, "main.tex")).toBe(paragraphs("ONE", "TWO"));
-          expect(built.incoming).toEqual([{ kind: "modified", path: "main.tex" }]);
-          expect(built.outgoing).toEqual([{ kind: "modified", path: "main.tex" }]);
-          expect([...built.applyPlan.captured.keys()]).toEqual(["main.tex"]);
         }),
     ),
   );

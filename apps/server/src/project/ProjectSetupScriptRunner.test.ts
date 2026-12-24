@@ -1,10 +1,11 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- a sync probe decides which real-shell suites run.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- a sync probe decides which real-shell suites run.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
-import { ProjectId, type TerminalEvent, type TerminalSessionSnapshot } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { TerminalEvent, TerminalSessionSnapshot } from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -17,8 +18,9 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { TestClock } from "effect/testing";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { layerNoProjectClones } from "../../testkit/ScientHarnessLayers.ts"; // SCIENT-FORK
@@ -100,6 +102,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
 
 const makeHarness = Effect.fn(function* (options: {
   readonly canWriteCommand?: Effect.Effect<boolean>;
+  readonly startCommand?: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput["startCommand"];
   readonly command?: string;
   readonly opening?: Deferred.Deferred<void>;
   readonly previousSessionHistory?: string;
@@ -291,6 +294,7 @@ const makeHarness = Effect.fn(function* (options: {
     threadId,
     worktreePath,
     ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
+    ...(options.startCommand ? { startCommand: options.startCommand } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -361,6 +365,7 @@ const makeHarness = Effect.fn(function* (options: {
 const setup = Effect.fn(function* (
   options: {
     readonly canWriteCommand?: Effect.Effect<boolean>;
+    readonly startCommand?: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput["startCommand"];
     readonly command?: string;
     readonly previousSessionHistory?: string;
     readonly shell?: string;
@@ -443,24 +448,44 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect("skips the setup command if permission changes while the shell starts", () =>
-    Effect.gen(function* () {
-      let permitted = true;
-      const { result, completion, writes, emitOutput } = yield* setup({
-        canWriteCommand: Effect.sync(() => permitted),
-      });
-      if (result.status !== "started" || result.commandWritten === undefined) {
-        return yield* Effect.die("the run reports no command write");
-      }
+  // SCIENT-FORK:START — a delayed settle write must pass both lifecycle and terminal checks.
+  it.effect.each(["setup", "settle"] as const)(
+    "skips the %s command if permission changes while the shell starts",
+    (trigger) =>
+      Effect.gen(function* () {
+        let permitted = true;
+        let locked = false;
+        let checkedUnderLock = false;
+        const { result, completion, writes, emitOutput } = yield* setup({
+          startCommand:
+            trigger === "setup"
+              ? undefined
+              : (write) =>
+                  Effect.gen(function* () {
+                    locked = true;
+                    const written = yield* write;
+                    locked = false;
+                    return written;
+                  }),
+          canWriteCommand: Effect.sync(() => {
+            checkedUnderLock = locked;
+            return permitted;
+          }),
+        });
+        if (result.status !== "started" || result.commandWritten === undefined) {
+          return yield* Effect.die("the run reports no command write");
+        }
 
-      permitted = false;
-      yield* emitOutput("% \x1b[?2004h");
+        permitted = false;
+        yield* emitOutput("% \x1b[?2004h");
 
-      expect(yield* result.commandWritten).toBe(false);
-      expect(yield* completion).toMatchObject({ exitCode: null, skipped: true });
-      expect(yield* Queue.size(writes)).toBe(0);
-    }),
+        expect(yield* result.commandWritten).toBe(false);
+        expect(checkedUnderLock).toBe(trigger === "settle");
+        expect(yield* completion).toMatchObject({ exitCode: null, skipped: true });
+        expect(yield* Queue.size(writes)).toBe(0);
+      }),
   );
+  // SCIENT-FORK:END
 
   it.effect("types into a quiet shell that has no line editor and completes at its prompt", () =>
     Effect.gen(function* () {
@@ -524,6 +549,23 @@ describe("ProjectSetupScriptRunner", () => {
       yield* TestClock.adjust("1 minute");
       expect(yield* Queue.size(writes)).toBe(0);
       expect(listeners.size).toBe(0);
+    }),
+  );
+
+  it.effect("does not close a replacement setup terminal when an earlier run completes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({});
+      const run1 = yield* harness.start;
+      if (run1.status !== "started" || !run1.completion) return yield* Effect.die("no run1");
+      yield* harness.emitOutput("% \x1b[?2004h");
+      const sentinel = (yield* Queue.take(harness.writes)).match(
+        /__T3_SETUP_DONE___[a-f0-9]+:/,
+      )?.[0];
+      yield* harness.emitOutput(`${sentinel}0\r\n% `);
+      yield* harness.start;
+      expect(harness.processes).toHaveLength(2);
+      expect(yield* run1.completion).toMatchObject({ exitCode: 0 });
+      expect(harness.processes[1]?.killed).toBe(false);
     }),
   );
 });
@@ -625,6 +667,17 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
     { name: "a throw", command: "Write-Output started\r\nthrow 'boom'", exitCode: 1 },
     { name: "a syntax error", command: "if (", exitCode: 1 },
     { name: "a native exit code", command: "pwsh -NoProfile -Command 'exit 7'", exitCode: 7 },
+    { name: "an explicit exit", command: "Write-Output started\r\nexit 5", exitCode: 5 },
+    {
+      name: "a missing command before an exit",
+      command: "t3-missing-command\r\nexit $LASTEXITCODE",
+      exitCode: 1,
+    },
+    {
+      name: "a failed cmdlet beside an exit not taken",
+      command: "if ($false) { exit 2 }\r\nGet-Item ./.t3-missing-path",
+      exitCode: 1,
+    },
     {
       name: "a failed cmdlet after a native success",
       command: "pwsh -NoProfile -Command 'exit 0'\r\nGet-Item ./.t3-missing-path",

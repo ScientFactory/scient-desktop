@@ -3,15 +3,18 @@
  * which revokes every row this run tracked for it. */
 import {
   isOrchestrationV2WorkActive,
-  type NodeId,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderDriverKind,
-  type ProviderTurnId,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type {
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 
@@ -237,7 +240,7 @@ export function routeWorkflowSubagentEvent(
     : [false, state];
 }
 
-export interface RevokedWorkflowOwnership {
+interface RevokedWorkflowOwnership {
   readonly ids: ReadonlySet<NodeId>;
   readonly threadIds: ReadonlySet<ThreadId>;
 }
@@ -245,7 +248,7 @@ export interface RevokedWorkflowOwnership {
 const NOTHING_REVOKED: RevokedWorkflowOwnership = { ids: new Set(), threadIds: new Set() };
 
 /** Workflow rows and child threads one routing step stopped owning. */
-export function revokedWorkflowOwnership(
+function revokedWorkflowOwnership(
   state: ProviderEventRoutingState,
   next: ProviderEventRoutingState,
 ): RevokedWorkflowOwnership {
@@ -269,6 +272,24 @@ export function revokedWorkflowOwnership(
   return { ids: revokedIds, threadIds: revokedThreadIds };
 }
 
+/** Workflow rows and child threads one routed event stopped owning, or undefined if none. */
+export function revokedOwnershipForEvent(
+  event: ProviderAdapterEvent,
+  previous: ProviderEventRoutingState,
+  next: ProviderEventRoutingState,
+): RevokedWorkflowOwnership | undefined {
+  const revoked = revokedWorkflowOwnership(previous, next);
+  if (revoked.ids.size === 0 && revoked.threadIds.size === 0) return undefined;
+  if (
+    event.type === "subagent.updated" &&
+    event.subagent.childThreadId !== null &&
+    revoked.threadIds.has(event.subagent.childThreadId)
+  ) {
+    return { ...revoked, ids: new Set([...revoked.ids, event.subagent.id]) };
+  }
+  return revoked;
+}
+
 interface WorkflowTrackedProjection {
   readonly subagents: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
   readonly turnItems: ReadonlyMap<NodeId, { readonly id: TurnItemId; readonly subagentId: NodeId }>;
@@ -289,6 +310,9 @@ export const releaseRevokedWorkflowTracking = Effect.fn(
     readonly activeChildProviderTurns: Ref.Ref<ReadonlySet<ProviderTurnId>>;
     readonly activeChildSubagents: Ref.Ref<ReadonlyMap<NodeId, ThreadId>>;
     readonly ownedProviderTurns: ProviderEventRoutingState["ownedProviderTurns"];
+    readonly ownedProviderThreadIds: ProviderEventRoutingState["ownedProviderThreadIds"];
+    readonly pendingBackgroundProviderTurns: Set<ProviderTurnId>;
+    readonly childSnapshotPendingWork: Set<ProviderThreadId>;
   },
 ) {
   const { ids, threadIds: revokedThreadIds } = revoked;
@@ -363,4 +387,11 @@ export const releaseRevokedWorkflowTracking = Effect.fn(
       Array.from(current.linkedWorkflowMemberIds).filter((id) => !revokedIds.has(id)),
     ),
   }));
+  for (const id of tracked.pendingBackgroundProviderTurns) {
+    if (!tracked.ownedProviderTurns.has(id)) tracked.pendingBackgroundProviderTurns.delete(id);
+  }
+  // Routing now rejects the moved thread's snapshots, so none would clear its entry.
+  for (const id of tracked.childSnapshotPendingWork) {
+    if (!tracked.ownedProviderThreadIds.has(id)) tracked.childSnapshotPendingWork.delete(id);
+  }
 });

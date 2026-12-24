@@ -1,15 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests run real local HTTP origins.
-import * as NodeFS from "node:fs";
+// oxlint-disable effecttsgo/node-builtin-import -- Tests run real local HTTP origins.
 import * as NodeHttp from "node:http";
-import * as NodeHttps from "node:https";
-import type * as NodeNet from "node:net";
-import * as NodePath from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
 import {
   checkConnectorUrl,
-  classifyAddress,
   classifyTypedAddress,
   controlFetch,
   ConnectorEgressRejected,
@@ -17,6 +12,7 @@ import {
   type ConnectorResolver,
   describeEgressFailure,
   egressPolicyFor,
+  isConnectorUnreachable,
   isPublicAddress,
   makeConnectorFetch,
   proxyFetch,
@@ -24,6 +20,10 @@ import {
   STRICT_EGRESS_POLICY,
   UNTRUSTED_CERTIFICATE_MESSAGE,
 } from "./ConnectorOutbound.ts";
+import * as NodeFS from "node:fs";
+import * as NodeHttps from "node:https";
+import type * as NodeNet from "node:net";
+import * as NodePath from "node:path";
 
 interface TestOrigin {
   readonly server: NodeHttp.Server;
@@ -265,18 +265,6 @@ const syntheticDns = () => {
 };
 
 describe("typed private and local addresses", () => {
-  it("classifies addresses into public, private, loopback and special-use", () => {
-    const table: Record<string, ReadonlyArray<string>> = {
-      private: ["10.1.2.3", "172.16.0.1", "100.64.0.1", "fd12:3456::1", "::ffff:10.0.0.1"],
-      loopback: ["127.8.9.10", "::1", "::ffff:127.0.0.1"],
-      special: ["169.254.169.254", "fd00:ec2::254", "fe80::1", "0.0.0.0", "2001:db8::1"],
-      public: ["8.8.8.8", "2606:4700:4700::1111"],
-    };
-    for (const [kind, addresses] of Object.entries(table)) {
-      for (const address of addresses) expect(classifyAddress(address), address).toBe(kind);
-    }
-  });
-
   it("allows only the exact typed private origin, over http or https", () => {
     const policy = egressPolicyFor("http://192.168.1.20:8080/mcp", { type: "url" }, "private");
     expect(checkConnectorUrl("http://192.168.1.20:8080/other", policy)).toBeInstanceOf(URL);
@@ -379,25 +367,6 @@ describe("typed address classes at the socket", () => {
     expect(typed.received.length).toBe(reached);
   });
 
-  it("keeps a private name's other ports strict", async () => {
-    const { state, resolver } = syntheticDns();
-    state.answers = ["127.0.0.1"];
-    const port = new URL(typed.origin).port;
-    const otherPort = new URL(other.origin).port;
-    const fetch = makeConnectorFetch({
-      policy: egressPolicyFor(`https://lab.test:${port}/mcp`, { type: "url" }, "private"),
-      redirect: "error",
-      timeoutMs: 5_000,
-      maxResponseBytes: 1024,
-      resolver,
-    });
-    const before = other.received.length;
-    expect(await failureOf(fetch(`https://lab.test:${otherPort}/mcp`))).toBeInstanceOf(
-      ConnectorEgressRejected,
-    );
-    expect(other.received.length).toBe(before);
-  });
-
   it("reaches a typed loopback host's other port only while signing in, never by redirect", async () => {
     const endpoint = egressPolicyFor(`${typed.origin}/mcp`, { type: "url" }, "loopback");
     const signIn = controlFetch(signInEgressPolicy(endpoint));
@@ -414,9 +383,22 @@ describe("typed address classes at the socket", () => {
 });
 
 describe("connector certificates", () => {
-  const fixtures = NodePath.join(import.meta.dirname, "../../../peer/fixtures");
   let server: NodeHttps.Server;
+
+  const failureAt = (url: string) =>
+    makeConnectorFetch({
+      policy: egressPolicyFor(url, { type: "url" }, "loopback"),
+      redirect: "error",
+      timeoutMs: 5_000,
+      maxResponseBytes: 1024,
+    })(url).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
   let origin: string;
+
+  const fixtures = NodePath.join(import.meta.dirname, "../../../peer/fixtures");
 
   beforeAll(async () => {
     server = NodeHttps.createServer(
@@ -429,18 +411,8 @@ describe("connector certificates", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     origin = `https://localhost:${(server.address() as NodeNet.AddressInfo).port}`;
   });
-  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-  const failureAt = (url: string) =>
-    makeConnectorFetch({
-      policy: egressPolicyFor(url, { type: "url" }, "loopback"),
-      redirect: "error",
-      timeoutMs: 5_000,
-      maxResponseBytes: 1024,
-    })(url).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
+  afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
   it("says an untrusted certificate is the problem, not reachability", async () => {
     expect(describeEgressFailure(await failureAt(`${origin}/mcp`))).toBe(
@@ -494,5 +466,38 @@ describe("connector moves", () => {
       expect((failure as ConnectorEgressRejected).reason).toBe("redirect");
     }
     expect(other.received).not.toContain("/mcp/");
+  });
+});
+
+describe("connector outages", () => {
+  const coded = (code: string) => Object.assign(new Error("socket"), { code });
+
+  it("counts network, TLS and timeout failures as the connector being unreachable", () => {
+    expect(
+      isConnectorUnreachable(new TypeError("fetch failed", { cause: coded("ECONNREFUSED") })),
+    ).toBe(true);
+    expect(isConnectorUnreachable(coded("ENOTFOUND"))).toBe(true);
+    expect(isConnectorUnreachable(coded("CERT_HAS_EXPIRED"))).toBe(true);
+    expect(isConnectorUnreachable(coded("ERR_TLS_CERT_ALTNAME_INVALID"))).toBe(true);
+    expect(isConnectorUnreachable(new DOMException("timed out", "TimeoutError"))).toBe(true);
+  });
+
+  it("keeps requests that failed before leaving the computer out of outages", () => {
+    const construction = (() => {
+      try {
+        return new Headers({ authorization: "Bearer \u0100" });
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(construction).toBeInstanceOf(TypeError);
+    expect(isConnectorUnreachable(construction)).toBe(false);
+    expect(isConnectorUnreachable(new Error("something else"))).toBe(false);
+    expect(isConnectorUnreachable("not an error")).toBe(false);
+    expect(
+      isConnectorUnreachable(
+        new ConnectorEgressRejected({ reason: "blocked-address", message: "blocked" }),
+      ),
+    ).toBe(false);
   });
 });

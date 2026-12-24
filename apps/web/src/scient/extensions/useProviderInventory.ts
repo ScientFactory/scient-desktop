@@ -1,10 +1,8 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useMessages } from "gt-react";
 import type * as Cause from "effect/Cause";
 import { useContext, useEffect, useEffectEvent, useState } from "react";

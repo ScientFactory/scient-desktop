@@ -1,12 +1,8 @@
 /** Durable ownership of a fork snapshot before EventSink admission. Never
  * deletes a worktree or branch, and never adopts an orphan as a new text cut.
  */
-import {
-  CheckpointRef,
-  CommandId,
-  ThreadId,
-  VcsCheckpointUnavailableError,
-} from "@t3tools/contracts";
+import { CheckpointRef, CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { VcsCheckpointUnavailableError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";

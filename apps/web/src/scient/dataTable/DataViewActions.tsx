@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { DataViewError, type EnvironmentId } from "@t3tools/contracts";
+import { DataViewError } from "@t3tools/contracts/scientData";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { use, useId, useState } from "react";

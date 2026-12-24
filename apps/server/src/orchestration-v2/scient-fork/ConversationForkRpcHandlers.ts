@@ -4,12 +4,10 @@
  *
  * @module ConversationForkRpcHandlers
  */
-import {
-  ORCHESTRATION_WS_METHODS,
-  OrchestrationDispatchCommandError,
-  OrchestrationGetSnapshotError,
-  WsConversationRpcGroup,
-} from "@t3tools/contracts";
+import { ORCHESTRATION_WS_METHODS } from "@t3tools/contracts/scientOrchestrationRpcMethods";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import { OrchestrationGetSnapshotError } from "@t3tools/contracts/scientConversationFork";
+import { WsConversationRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

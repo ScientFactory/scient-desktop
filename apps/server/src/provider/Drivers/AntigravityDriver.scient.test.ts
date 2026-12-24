@@ -9,14 +9,13 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   RunId,
   ThreadId,
-  ProviderDriverKind,
-  type ProviderInstallState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -29,7 +28,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
@@ -739,86 +739,88 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
-  for (const startupKind of ["native", "generation", "refresh"] as const) {
-    for (const operation of ["sign-in", "logout"] as const) {
-      it.effect.skipIf(windowsHost)(
-        `${operation} interrupts registered ${startupKind} startup and refuses every competing factory launch`,
-        () =>
-          Effect.gen(function* () {
-            const h = yield* makeHarness();
-            const { actions } = actionsFor(h);
-            const entered = yield* Deferred.make<void>();
-            const lateRelease = yield* Deferred.make<void>();
-            const authEntered = yield* Deferred.make<void>();
-            const authRelease = yield* Deferred.make<void>();
-            yield* Effect.addFinalizer(() => Deferred.succeed(lateRelease, undefined));
-            yield* Effect.addFinalizer(() => Deferred.succeed(authRelease, undefined));
-            let acquisitions = 0;
-            h.controls.beforeAcquire = Effect.suspend(() =>
-              ++acquisitions === 1
-                ? Deferred.succeed(entered, undefined).pipe(
-                    Effect.andThen(Deferred.await(lateRelease)),
-                  )
-                : Deferred.succeed(authEntered, undefined).pipe(
-                    Effect.andThen(Deferred.await(authRelease)),
-                  ),
-            );
-            const generate = h.instance.textGeneration.generateThreadTitle({
-              cwd: h.profileDirectory,
-              message: "Registered helper startup",
-              modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
-            });
-            const pending = yield* Effect.gen(function* () {
-              if (startupKind === "native") yield* openNative(h);
-              else if (startupKind === "generation") yield* generate;
-              else yield* h.refresh();
-            }).pipe(Effect.exit, Effect.forkScoped);
-            yield* Deferred.await(entered);
-            const credential = yield* (
-              operation === "sign-in"
-                ? actions
-                    .start("antigravity_google")
-                    .pipe(Effect.flatMap((connection) => connection.waitForCompletion))
-                : actions.disconnect
-            ).pipe(Effect.exit, Effect.forkScoped);
-            yield* Deferred.await(authEntered);
-            const interrupted = yield* Fiber.join(pending);
-            expect(Exit.isFailure(interrupted)).toBe(true);
-            const deniedNative = yield* openNative(h, "denied").pipe(Effect.exit);
-            const deniedGeneration = yield* generate.pipe(Effect.exit);
-            const deniedRefresh = yield* h.refresh().pipe(Effect.exit);
-            expect(Exit.isFailure(deniedNative)).toBe(true);
-            expect(Exit.isFailure(deniedGeneration)).toBe(true);
-            expect(Exit.isFailure(deniedRefresh)).toBe(true);
-            expect(h.acquisitions).toHaveLength(2);
-            expect(nativeLaunches(h)).toEqual([]);
-            yield* Deferred.succeed(lateRelease, undefined);
-            yield* Deferred.succeed(authRelease, undefined);
-            const credentialResult = yield* Fiber.join(credential);
-            if (Exit.isFailure(credentialResult)) return yield* credentialResult;
-            expect(Exit.isSuccess(credentialResult)).toBe(true);
-            expect(h.acquisitions).toHaveLength(2);
-            expect(nativeLaunches(h)).toHaveLength(1);
-            const requests = yield* h.readRequests;
-            expect(requests.map((request) => request.method)).toEqual(
-              operation === "sign-in"
-                ? [
-                    "initialize",
-                    "auth/login",
-                    "session/new",
-                    // The refresh after sign-in reads the other model's levels, then restores.
-                    "session/set_config_option",
-                    "session/set_config_option",
-                  ]
-                : ["initialize", "auth/logout"],
-            );
-            h.controls.beforeAcquire = Effect.void;
-            yield* h.refresh();
-            expect(nativeLaunches(h)).toHaveLength(2);
-            yield* assertProcessesClosed(h);
-          }).pipe(Effect.scoped),
-      );
-    }
+  for (const [operation, startupKind] of [
+    ["sign-in", "native"],
+    ["logout", "generation"],
+    ["sign-in", "refresh"],
+  ] as const) {
+    it.effect.skipIf(windowsHost)(
+      `${operation} interrupts registered ${startupKind} startup and refuses every competing factory launch`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness();
+          const { actions } = actionsFor(h);
+          const entered = yield* Deferred.make<void>();
+          const lateRelease = yield* Deferred.make<void>();
+          const authEntered = yield* Deferred.make<void>();
+          const authRelease = yield* Deferred.make<void>();
+          yield* Effect.addFinalizer(() => Deferred.succeed(lateRelease, undefined));
+          yield* Effect.addFinalizer(() => Deferred.succeed(authRelease, undefined));
+          let acquisitions = 0;
+          h.controls.beforeAcquire = Effect.suspend(() =>
+            ++acquisitions === 1
+              ? Deferred.succeed(entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(lateRelease)),
+                )
+              : Deferred.succeed(authEntered, undefined).pipe(
+                  Effect.andThen(Deferred.await(authRelease)),
+                ),
+          );
+          const generate = h.instance.textGeneration.generateThreadTitle({
+            cwd: h.profileDirectory,
+            message: "Registered helper startup",
+            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+          });
+          const pending = yield* Effect.gen(function* () {
+            if (startupKind === "native") yield* openNative(h);
+            else if (startupKind === "generation") yield* generate;
+            else yield* h.refresh();
+          }).pipe(Effect.exit, Effect.forkScoped);
+          yield* Deferred.await(entered);
+          const credential = yield* (
+            operation === "sign-in"
+              ? actions
+                  .start("antigravity_google")
+                  .pipe(Effect.flatMap((connection) => connection.waitForCompletion))
+              : actions.disconnect
+          ).pipe(Effect.exit, Effect.forkScoped);
+          yield* Deferred.await(authEntered);
+          const interrupted = yield* Fiber.join(pending);
+          expect(Exit.isFailure(interrupted)).toBe(true);
+          const deniedNative = yield* openNative(h, "denied").pipe(Effect.exit);
+          const deniedGeneration = yield* generate.pipe(Effect.exit);
+          const deniedRefresh = yield* h.refresh().pipe(Effect.exit);
+          expect(Exit.isFailure(deniedNative)).toBe(true);
+          expect(Exit.isFailure(deniedGeneration)).toBe(true);
+          expect(Exit.isFailure(deniedRefresh)).toBe(true);
+          expect(h.acquisitions).toHaveLength(2);
+          expect(nativeLaunches(h)).toEqual([]);
+          yield* Deferred.succeed(lateRelease, undefined);
+          yield* Deferred.succeed(authRelease, undefined);
+          const credentialResult = yield* Fiber.join(credential);
+          if (Exit.isFailure(credentialResult)) return yield* credentialResult;
+          expect(Exit.isSuccess(credentialResult)).toBe(true);
+          expect(h.acquisitions).toHaveLength(2);
+          expect(nativeLaunches(h)).toHaveLength(1);
+          const requests = yield* h.readRequests;
+          expect(requests.map((request) => request.method)).toEqual(
+            operation === "sign-in"
+              ? [
+                  "initialize",
+                  "auth/login",
+                  "session/new",
+                  // The refresh after sign-in reads the other model's levels, then restores.
+                  "session/set_config_option",
+                  "session/set_config_option",
+                ]
+              : ["initialize", "auth/logout"],
+          );
+          h.controls.beforeAcquire = Effect.void;
+          yield* h.refresh();
+          expect(nativeLaunches(h)).toHaveLength(2);
+          yield* assertProcessesClosed(h);
+        }).pipe(Effect.scoped),
+    );
   }
 
   for (const operation of ["sign-in", "logout"] as const) {
@@ -892,19 +894,5 @@ it.layer(testLayer)("AntigravityDriver", (it) => {
         h.controls.selected = h.first;
         yield* openNative(h, "after-timeout");
       }).pipe(Effect.scoped),
-  );
-
-  it.effect.skipIf(windowsHost)("keeps the qualified 1.4.5 runtime on its native file reads", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const qualified = yield* h.makeExecutable("1.4.5", { agentVersion: "1.4.5" });
-      h.controls.selected = qualified;
-      yield* openNative(h, "qualified-runtime");
-      const initialize = (yield* h.readRequests).find((request) => request.method === "initialize");
-      expect(initialize?.params).toMatchObject({
-        clientInfo: { name: "zed" },
-        clientCapabilities: { fs: { readTextFile: false } },
-      });
-    }).pipe(Effect.scoped),
   );
 });

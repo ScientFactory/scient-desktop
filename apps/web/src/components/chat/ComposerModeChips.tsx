@@ -1,9 +1,11 @@
-import type { OrchestrationV2ProviderGoal, ProviderDriverKind } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderGoal } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   presentProviderGoal,
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { msg, T, useGT } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { ListChecksIcon, TargetIcon, XIcon } from "lucide-react";
 import { memo } from "react";
 
@@ -76,6 +78,8 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
   onSendCommand: ((text: string, failureMessage: string) => Promise<void>) | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const locale = useFormattingLocale();
   // Small chips: they sit beside the attach button, not with the model picker.
   const size = props.size ?? "xs";
   const composerMenuProps = useComposerMenuProps();
@@ -122,7 +126,7 @@ export const ComposerModeChips = memo(function ComposerModeChips(props: {
             size={size}
             className={chipClassName}
             aria-pressed={goal.status === "active"}
-            aria-label={`${presentProviderGoal(goal, props.working).title}: ${goal.objective}`}
+            aria-label={`${presentProviderGoal(goal, props.working, messages, locale).title}: ${goal.objective}`}
           />
         }
       >

@@ -2,7 +2,7 @@ import {
   AccountSetupPage,
   AccountsError,
   type AccountSignInAsPersonInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import {
   hasAuthenticatorPeriod,
   singleAuthenticatorEntry,

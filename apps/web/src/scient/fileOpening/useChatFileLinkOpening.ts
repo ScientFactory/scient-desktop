@@ -1,12 +1,10 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentFileLinkResolution,
-  EnvironmentId,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { EnvironmentFileLinkResolution } from "@t3tools/contracts/fileOpening";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import {
   BrowserPreviewUnavailableError,
@@ -115,10 +113,17 @@ export function useChatFileLinkOpening(input: {
     path: string,
     isCurrent?: () => boolean,
   ) => OpenInPreviewResult;
+  /** Shows a file where the surface opens its links: the side panel, or a dialog over the chat. */
+  readonly openFileLink: (
+    threadRef: ScopedThreadRef,
+    relativePath: string,
+    line: number | undefined,
+  ) => void;
 }) {
   const {
     threadRef,
     cwd,
+    openFileLink,
     readPanelRoot,
     environmentId,
     changedFiles,
@@ -160,6 +165,7 @@ export function useChatFileLinkOpening(input: {
     panelPath: string,
     line: number | undefined,
     authoredHomeRelative: boolean,
+    isDirectory: boolean,
     findWorkspaceMatch?: () => Promise<string | null>,
   ) => {
     if (!threadRef) return;
@@ -180,24 +186,25 @@ export function useChatFileLinkOpening(input: {
       const openPath = plan.kind === "resolved" ? plan.path : location;
       // Markdown rendered in another checkout (a pull request body) names paths in that checkout.
       const panelRoot = readPanelRoot();
-      useRightPanelStore
-        .getState()
-        .openFile(
-          threadRef,
-          cwd && panelRoot !== undefined && cwd !== panelRoot
-            ? resolveWorkspaceFilePath(openPath, cwd)
-            : openPath,
-          line,
-        );
+      const shownPath =
+        cwd && panelRoot !== undefined && cwd !== panelRoot
+          ? resolveWorkspaceFilePath(openPath, cwd)
+          : openPath;
+      if (isDirectory) useRightPanelStore.getState().openFile(threadRef, shownPath);
+      else openFileLink(threadRef, shownPath, line);
     })();
   };
   const openFileInPanel = (
     panelPath: string,
     line: number | undefined,
+    isDirectory: boolean,
     findWorkspaceMatch?: () => Promise<string | null>,
-  ) => openLinkInPanel(panelPath, line, false, findWorkspaceMatch);
-  const openHomeRelativeLinkInPanel = (panelPath: string, line: number | undefined) =>
-    openLinkInPanel(panelPath, line, true);
+  ) => openLinkInPanel(panelPath, line, false, isDirectory, findWorkspaceMatch);
+  const openHomeRelativeLinkInPanel = (
+    panelPath: string,
+    line: number | undefined,
+    isDirectory: boolean,
+  ) => openLinkInPanel(panelPath, line, true, isDirectory);
   // Outside media opens in the media viewer when its file exists. A missing
   // one gets the same treatment as any other link, in the file panel. A link
   // the environment takes as written opens the host file it names, which can

@@ -5,8 +5,8 @@ import {
   ScientConversationImportError,
   ScientConversationImportErrorReason,
   type DesktopConversationFileUploadResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs real Library steps in temporary folders.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs real Library steps in temporary folders.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

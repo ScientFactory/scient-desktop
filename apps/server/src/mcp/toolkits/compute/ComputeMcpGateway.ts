@@ -1,4 +1,4 @@
-import type { ComputeOperationError } from "@t3tools/contracts";
+import type { ComputeOperationError } from "@t3tools/contracts/scient-compute";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

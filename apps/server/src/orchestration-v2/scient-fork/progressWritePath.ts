@@ -1,4 +1,5 @@
-import type { OrchestrationV2DomainEvent, ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 /**
  * Whether a single progress write still needs the sink's full commit path instead of

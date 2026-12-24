@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- gated integration test runs real R, Julia and DuckDB kernels.
+// oxlint-disable effecttsgo/node-builtin-import -- gated integration test runs real R, Julia and DuckDB kernels.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeCrypto from "node:crypto";

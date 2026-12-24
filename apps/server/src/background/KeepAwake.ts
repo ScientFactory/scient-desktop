@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 
 import * as SqlClient from "effect/sql/SqlClient";
 
-import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -136,6 +136,7 @@ const retryWithBackoff =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- background supervisor: reads, the event subscription and the inhibitor must come back; the capped backoff runs until the service's fiber is interrupted
       Effect.retry(backoff),
     );
 
@@ -254,11 +255,12 @@ export const activeWork = Effect.fn("KeepAwake.activeWork")(function* (
       Effect.map((afterSequence) =>
         Stream.concat(
           Stream.succeed(undefined),
-          events
-            .streamApplicationEvents({ afterSequence })
-            .pipe(
-              Stream.filter((stored) => "event" in stored && workEvents.has(stored.event.type)),
-            ),
+          // Filter before the live buffer so streaming message updates are never queued or sized.
+          events.streamProjectedApplicationEvents({
+            afterSequence,
+            filter: (stored) => "event" in stored && workEvents.has(stored.event.type),
+            project: ({ sequence }) => ({ sequence }),
+          }),
         ),
       ),
     ),
@@ -305,10 +307,13 @@ export const layer = Layer.effectDiscard(
             Stream.succeed(undefined),
             // SCIENT-FORK:START — any thread event can change Scient's work; see scientWork.
             Stream.merge(
-              events.streamApplicationEvents({ afterSequence }).pipe(
-                Stream.filter((stored) => "event" in stored),
-                Stream.groupedWithin(10_000, "1 second"),
-              ),
+              events
+                .streamProjectedApplicationEvents({
+                  afterSequence,
+                  filter: (stored) => "event" in stored,
+                  project: ({ sequence }) => ({ sequence }),
+                })
+                .pipe(Stream.groupedWithin(10_000, "1 second")),
               Stream.tick("1 minute").pipe(Stream.drop(1)),
             ),
             // SCIENT-FORK:END

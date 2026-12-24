@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics preferSchemaOverJson:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -9,7 +8,8 @@ import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createModelSelection } from "@t3tools/shared/model";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -89,6 +89,11 @@ const startStub = () =>
           (resolve) => {
             const requests: Array<StubRequest> = [];
             const server = NodeHttp.createServer((request, response) => {
+              // Local provider discovery probes the endpoint before sending a chat request.
+              if (request.method === "GET") {
+                response.writeHead(404).end();
+                return;
+              }
               let raw = "";
               request.on("data", (chunk) => (raw += chunk));
               request.on("end", () => {

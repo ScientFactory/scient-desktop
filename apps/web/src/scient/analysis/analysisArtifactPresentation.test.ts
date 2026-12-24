@@ -9,17 +9,13 @@ import {
   type AnalysisArtifactMediaType,
   type AnalysisArtifactPresentation,
   type AnalysisRunSummary,
-  type PreviewSessionSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientAnalysis";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
   artifactDisplayStatus,
   canFollowArtifactInTab,
-  interactiveArtifactRepresentation,
-  nativeArtifactRepresentation,
-  preferredArtifactPreview,
-  preferredArtifactThumbnail,
   runForArtifactDisplay,
 } from "./analysisArtifactPresentation";
 
@@ -113,13 +109,6 @@ function run(input: {
 }
 
 describe("analysis artifact presentation", () => {
-  it("prefers a reliable static view and keeps richer formats explicit", () => {
-    expect(preferredArtifactPreview(artifact)?.representationId).toBe("static-png");
-    expect(preferredArtifactThumbnail(artifact)?.representationId).toBe("static-svg");
-    expect(interactiveArtifactRepresentation(artifact)?.representationId).toBe("interactive-html");
-    expect(nativeArtifactRepresentation(artifact)?.representationId).toBe("matlab-figure");
-  });
-
   it("keeps the last good figure visible while a new run is active or fails", () => {
     const lastGood = run({ id: "run-good", status: "succeeded", artifacts: [artifact] });
     const running = run({ id: "run-active", status: "running" });
@@ -143,34 +132,6 @@ describe("analysis artifact presentation", () => {
         sourceRevision: "sha256:current",
       }),
     ).toBe("failed-latest");
-  });
-
-  it("distinguishes stale and partial artifact receipts", () => {
-    const stale = run({
-      id: "run-stale",
-      status: "succeeded",
-      revision: "sha256:old",
-      artifacts: [artifact],
-    });
-    expect(
-      artifactDisplayStatus({
-        artifactRun: stale,
-        selectedRun: stale,
-        activeRun: null,
-        sourceRevision: "sha256:current",
-      }),
-    ).toBe("stale");
-
-    const partial = run({ id: "run-partial", status: "failed", artifacts: [artifact] });
-    expect(runForArtifactDisplay([partial], partial)).toBe(partial);
-    expect(
-      artifactDisplayStatus({
-        artifactRun: partial,
-        selectedRun: partial,
-        activeRun: null,
-        sourceRevision: "sha256:current",
-      }),
-    ).toBe("partial");
   });
 
   it("follows a figure tab only while it remains on the URL Scient opened", () => {

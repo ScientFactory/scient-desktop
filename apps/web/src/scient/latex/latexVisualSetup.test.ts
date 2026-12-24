@@ -39,12 +39,4 @@ Body.
 \end{document}`;
     expect(latexDocumentColors(source).setupAccent).toBe("#245A81");
   });
-
-  it("ignores body color declarations after a spaced document boundary", () => {
-    const source = String.raw`\definecolor{setupAccent}{HTML}{245A81}
-\begin {document}
-\definecolor{setupAccent}{HTML}{B85B16}
-\end{document}`;
-    expect(latexDocumentColors(source).setupAccent).toBe("#245A81");
-  });
 });

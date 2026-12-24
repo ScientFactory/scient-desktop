@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off - copies are content-addressed and published by rename.
+// oxlint-disable effecttsgo/node-builtin-import -- copies are content-addressed and published by rename.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { AssetResource, ThreadId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";

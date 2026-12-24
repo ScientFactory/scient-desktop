@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, Var } from "gt-react";
 import { useLayoutEffect, useState } from "react";
 

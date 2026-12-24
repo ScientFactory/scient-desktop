@@ -11,6 +11,7 @@
   ],
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "apps/server/src/mcp/toolkits/documents/handlers.ts",
     "apps/server/src/mcp/toolkits/documents/latexHandler.ts",
@@ -149,8 +150,8 @@
       "purpose": "Register the LaTeX endpoint group in the shared environment HTTP API."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientLatex.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientLatex.ts",
       "purpose": "Export the additive Scient LaTeX contract from the inherited contract package."
     },
     {
@@ -211,7 +212,7 @@
       "purpose": "Count LaTeX SyncTeX, toolchain and image actions as Scient feature use in analytics, with no document details."
     },
     {
-      "path": "apps/web/src/components/files/useFileSaveCoordinator.ts",
+      "path": "apps/web/src/scient/files/useFileSaveCoordinator.ts",
       "anchor": "debounceMs = FILE_SAVE_DEBOUNCE_MS",
       "purpose": "Permit a LaTeX-specific save debounce while preserving the default for other file editors."
     },

@@ -1,4 +1,5 @@
-import type { ComputeCitation, ScopedThreadRef } from "@t3tools/contracts";
+import type { ComputeCitation } from "@t3tools/contracts/fileCitations";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   formatComputeCitationHref,

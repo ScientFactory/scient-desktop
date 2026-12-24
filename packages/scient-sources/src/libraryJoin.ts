@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A join copies another Library's files into the personal library.
-// @effect-diagnostics globalDate:off -- Joins carry interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- A join copies another Library's files into the personal library.
+// oxlint-disable effecttsgo/global-date -- Joins carry interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

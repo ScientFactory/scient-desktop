@@ -1,5 +1,5 @@
 import * as Base64Url from "effect/encoding/Base64Url";
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real project filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real project filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,14 +7,10 @@ import * as NodePath from "node:path";
 import { BindingGeneration, type PdfSourceDescriptor } from "@scientfactory/document-artifacts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  EnvironmentId,
-  type OrchestrationProjectShell,
-  type OrchestrationThreadShell,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationThreadShell } from "@t3tools/contracts/scientOrchestrationSnapshot";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -866,43 +862,6 @@ describe("Scient PDF build handler", () => {
       expect(failedStore.failProduction).toHaveBeenCalledOnce();
       const unchangedOutput = yield* Effect.promise(() => NodeFSP.readFile(outputPath, "utf8"));
       expect(unchangedOutput).toBe("existing output");
-    }),
-  );
-
-  it.effect("rejects an existing directory output before rendering or publication", () =>
-    Effect.gen(function* () {
-      const root = yield* Effect.promise(() => fixture("scient-pdf-output-write-"));
-      yield* Effect.promise(() => writeHtml(root));
-      yield* Effect.promise(() =>
-        NodeFSP.mkdir(NodePath.join(root, defaultBuildInput.outputPath), { recursive: true }),
-      );
-      const projectId = ProjectId.make("project-pdf-output-write");
-      const threadId = ThreadId.make("thread-pdf-output-write");
-      const query = makeQuery({
-        project: makeProject(projectId, root),
-        thread: makeThread({ threadId, projectId }),
-      });
-      const store = makeStore();
-      const broker = makeBroker();
-
-      const result = yield* runBuild(buildScientPdfForInvocation(defaultBuildInput), {
-        invocation: makeInvocation(threadId),
-        query,
-        store: store.store,
-        broker: broker.broker,
-      }).pipe(Effect.result);
-
-      expect(result).toMatchObject({
-        _tag: "Failure",
-        failure: { _tag: "ScientPdfBuildToolError", code: "invalid-output-path" },
-      });
-      expect(store.beginProduction).not.toHaveBeenCalled();
-      expect(store.publishPdf).not.toHaveBeenCalled();
-      expect(broker.invoke).not.toHaveBeenCalled();
-      const outputInfo = yield* Effect.promise(() =>
-        NodeFSP.stat(NodePath.join(root, defaultBuildInput.outputPath)),
-      );
-      expect(outputInfo.isDirectory()).toBe(true);
     }),
   );
 

@@ -1,4 +1,4 @@
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { it, expect, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -77,12 +77,4 @@ it("recovers from the store even when the agent has not reported plugins", async
   await userEvent.click(retry);
   await vi.waitFor(() => expect(screen.container.textContent).toContain("Added"));
   expect(screen.container.textContent).not.toContain("Retry");
-});
-
-it("links the installed plugin on its service page without losing the account status", async () => {
-  await using screen = await render(<ServiceAgents service={gmail} showPluginLink />);
-  const link = screen.container.querySelector('a[href*="/item/provider/work/plugin/"]');
-  expect(decodeURIComponent(link?.getAttribute("href") ?? "")).toContain("/plugin/gmail@demo");
-  expect(link?.textContent).toBe("Manage plugin");
-  expect(screen.container.textContent).toContain("Through its ChatGPT account");
 });

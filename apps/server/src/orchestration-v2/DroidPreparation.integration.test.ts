@@ -1,7 +1,7 @@
 /** Actual native Droid preparation failure and Stop admission boundaries. */
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { MessageId } from "@t3tools/contracts";
+import { MessageId } from "@t3tools/contracts/baseSchemas";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
 import {
   withDroid,

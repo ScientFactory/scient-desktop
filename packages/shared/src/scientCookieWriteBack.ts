@@ -2,7 +2,7 @@
  * Cookie write-back for a site read Scient made itself: only the one session cookie a connector
  * names, only as the site sent it back, and never wider than it was (RFC 6265 §5.2–5.3).
  */
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 
 import { sha256 } from "@noble/hashes/sha2";
 import * as Base64Url from "effect/encoding/Base64Url";

@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { CommandId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ConversationForkService } from "../ConversationForkService.ts";
 import { ProjectionStoreV2 } from "../../ProjectionStore.ts";
 import { run, seed } from "./stressHarness.ts";

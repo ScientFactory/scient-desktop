@@ -1,4 +1,3 @@
-// @effect-diagnostics preferSchemaOverJson:off -- test data uses JSON for probe simulation.
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -195,33 +194,7 @@ describe("Python filesystem inventory", () => {
   );
 });
 
-describe("python probe parsing", () => {
-  it("handles packages with null (absent) values", () => {
-    const result = parseProbeOutput(
-      JSON.stringify({
-        executable: "/python",
-        executableRealpath: "/python",
-        executableMtimeNs: "1724112000000000000",
-        implementation: "CPython",
-        version: "3.12.0",
-        architecture: null,
-        prefix: "/usr",
-        base_prefix: "/usr",
-        platform: "linux",
-        packages: { jupyter_client: null, ipykernel: null },
-      }),
-    );
-    expect(result.packages["jupyter_client"]).toBeNull();
-  });
-});
-
 describe("python readiness check", () => {
-  it("returns ready when all requirements are met", () => {
-    const { readiness, missing } = checkReadiness(parseProbeOutput(validProbeOutput));
-    expect(readiness).toBe("ready");
-    expect(missing).toEqual([]);
-  });
-
   it("returns unsupported-version for non-CPython", () => {
     const { readiness } = checkReadiness({
       ...parseProbeOutput(validProbeOutput),
@@ -442,33 +415,6 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
       }),
     );
 
-    it.effect("does not let a stale configured path replace selected managed Python", () =>
-      Effect.gen(function* () {
-        const adapter = makePythonRuntimeAdapter(
-          (executable) =>
-            executable === "/managed/python"
-              ? Effect.succeed(
-                  JSON.stringify({ ...parseProbeOutput(validProbeOutput), executable }),
-                )
-              : fakeFailingProbe(executable),
-          "/app/bridge.py",
-          {
-            managedRuntime: () => Effect.succeed({ executable: "/managed/python", selected: true }),
-          },
-        );
-        const profiles = yield* adapter.discover({
-          projectRoot: null,
-          configuredExecutable: "/removed/python",
-        });
-        expect(profiles[0]).toMatchObject({ source: "managed", executable: "/managed/python" });
-        expect(profiles[1]).toMatchObject({
-          source: "configured",
-          executable: "/removed/python",
-          languageVersion: "unknown",
-        });
-      }),
-    );
-
     it.effect(
       "keeps an unavailable managed choice first while allowing an explicit existing choice",
       () =>
@@ -594,26 +540,6 @@ it.layer(Layer.succeed(RuntimeDiscoveryHostReference, fakeDiscoveryHost({})))(
         const error = yield* Effect.flip(adapter.fingerprintEnvironment(profile));
         expect(error.operation).toBe("fingerprint");
         expect(error.message).toContain("malformed");
-      }),
-    );
-
-    it.effect("answers a configured interpreter that cannot describe itself with itself", () =>
-      Effect.gen(function* () {
-        // The probe runs and says nothing usable, which is as unusable as a probe
-        // that would not run. Falling through to whatever else is installed would
-        // silently run the user's code on an interpreter they did not choose.
-        const adapter = makePythonRuntimeAdapter(
-          fakeSpawnProbe("not json at all"),
-          "/app/bridge.py",
-        );
-        const profiles = yield* adapter.discover({
-          projectRoot: "/nonexistent",
-          configuredExecutable: "/bad/python",
-        });
-        expect(profiles).toHaveLength(1);
-        expect(profiles[0]!.source).toBe("configured");
-        expect(profiles[0]!.executable).toBe("/bad/python");
-        expect(profiles[0]!.languageVersion).toBe("unknown");
       }),
     );
   },

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic project fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic project fixtures.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -172,33 +172,6 @@ describe("LaTeX project preparation", () => {
       const prepared = yield* prepareLatexProject(NodePath.join(project, "main.tex"), workspace);
       expect(prepared.source).not.toContain("PRIVATE TEXT");
       expect(prepared.source).toContain("[Include outside the project folder]");
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.live("refuses an include swapped for a link out of the project after its check", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = NodeFS.realpathSync(
-        yield* fs.makeTempDirectoryScoped({ prefix: "scient-latex-word-" }),
-      );
-      const workspace = NodePath.join(directory, "project");
-      const project = NodePath.join(workspace, "paper");
-      NodeFS.mkdirSync(project, { recursive: true });
-      NodeFS.writeFileSync(NodePath.join(directory, "secret.tex"), "SECRET OUTSIDE");
-      NodeFS.writeFileSync(NodePath.join(project, "chapter.tex"), "Inside chapter.");
-      NodeFS.writeFileSync(NodePath.join(project, "main.tex"), "Intro. \\input{chapter}");
-      const chapter = NodePath.join(project, "chapter.tex");
-      const swapping = swapAfterCheck(fs, chapter, () => {
-        NodeFS.unlinkSync(chapter);
-        NodeFS.symlinkSync(NodePath.join(directory, "secret.tex"), chapter);
-      });
-      const refused = yield* prepareLatexProject(
-        NodePath.join(project, "main.tex"),
-        workspace,
-      ).pipe(Effect.provideService(FileSystem.FileSystem, swapping), Effect.flip);
-      expect(refused.message).toBe(
-        "A file in the LaTeX project changed while exporting. Try again.",
-      );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

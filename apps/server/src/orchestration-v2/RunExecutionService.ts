@@ -7,10 +7,6 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
-  CommandId,
-  type EventId,
-  type ModelSelection,
-  type NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ContextHandoff,
@@ -23,15 +19,20 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  CommandId,
+  type EventId,
+  type NodeId,
   type ProviderSessionId,
   type ProviderThreadId,
   type ProviderTurnId,
   type RunAttemptId,
   type ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -62,7 +63,11 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { hasMessageMediaMarkup, readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import {
+  hasMessageMediaMarkup,
+  readMessageMediaSizes,
+  readViewedImageSize,
+} from "../assets/MessageMediaSizes.ts";
 // SCIENT-FORK: the chat keeps its own copy of the images it shows from files.
 import { ChatImageKeeper, makeChatImageCapture } from "./scient-provider/ChatImageKeeper.ts";
 import * as FileSystem from "effect/FileSystem";
@@ -77,13 +82,14 @@ import {
   makeProviderFailure,
   makeProviderFailureTurnItem,
 } from "@t3tools/provider-core/server/failure";
-import { ThreadCommandExecutor } from "./ThreadCommandExecutor.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 // SCIENT-FORK:START — owned finalization and private subscription lifetime.
 import {
   abandonedCommittedRootTurn,
   isCommittedRootProviderTurn,
+  isOwnRootProviderTurnEvent,
   makeOwnedRunFinalizer,
   makeRunEventSubscriptionLifetime,
   ownedFailedStartReceipt,
@@ -92,7 +98,13 @@ import {
 // SCIENT-FORK:START — the live root's side of a running fork's text snapshot.
 import { makeRunningForkTextSnapshots } from "./scient-fork/runningForkSource.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — a Stop before native acceptance settles the declined start.
+// SCIENT-FORK:START — refused child threads cannot route or reserve positions.
+import { makeRefusedChildThreads } from "./scient-fork/RefusedChildThreads.ts";
+// SCIENT-FORK:END
+// SCIENT-FORK:START — Stop before a receipt handles both accepted and declined starts.
+import * as Cache from "effect/Cache";
+import * as Deferred from "effect/Deferred";
+import { ImmediateStartInterrupts } from "./scient-fork/PendingStartInterrupt.ts";
 import {
   cancelDeclinedPendingStart,
   settleCancelledStart,
@@ -103,7 +115,7 @@ import {
 import {
   isWorkflowMemberNode,
   releaseRevokedWorkflowTracking,
-  revokedWorkflowOwnership,
+  revokedOwnershipForEvent,
   routeWorkflowSubagentEvent,
 } from "./scient-fork/NativeWorkflowOwnership.ts";
 // SCIENT-FORK:END
@@ -218,6 +230,11 @@ const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
   "dynamic_tool",
 ]);
 
+type WorktreeHandoffTool = {
+  readonly item: OrchestrationV2TurnItem;
+  readonly node: OrchestrationV2ExecutionNode | undefined;
+};
+
 type OpenRunOwnedSubagentProjection = {
   readonly subagents: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
   readonly turnItems: ReadonlyMap<NodeId, SubagentTurnItem>;
@@ -254,33 +271,6 @@ function streamedThreadId(event: ProviderAdapter.ProviderAdapterEvent): ThreadId
   if (event.type === "turn_item.updated") return event.turnItem.threadId;
   return null;
 }
-
-// SCIENT-FORK:START — use the same app-thread targets as the provider-frame normalizer.
-function targetsUnavailableChild(
-  event: ProviderAdapter.ProviderAdapterEvent,
-  unavailable: ReadonlySet<ThreadId>,
-): boolean {
-  if (unavailable.size === 0) return false;
-  const matches = (threadId: ThreadId | null | undefined) =>
-    threadId != null && unavailable.has(threadId);
-  switch (event.type) {
-    case "provider_thread.updated":
-      return matches(event.providerThread.appThreadId);
-    case "node.updated":
-      return matches(event.node.threadId);
-    case "subagent.updated":
-      return matches(event.subagent.threadId);
-    case "message.updated":
-      return matches(event.message.threadId);
-    case "turn_item.updated":
-      return matches(event.turnItem.threadId);
-    case "plan.updated":
-      return matches(event.plan.threadId);
-    default:
-      return "threadId" in event && matches(event.threadId);
-  }
-}
-// SCIENT-FORK:END
 
 function childTurnsContinue(terminal: RunTerminalOutcome): boolean {
   return terminal.status === "failed" && terminal.childTurnsContinue === true;
@@ -826,6 +816,9 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
+  readonly loadWorktreeHandoffTool?: (
+    providerTurnId: ProviderTurnId,
+  ) => Effect.Effect<WorktreeHandoffTool | undefined>;
   /** Restores inline context handoffs if the provider drops this turn's prompt before persisting it. */
   readonly loadDroppedInlineHandoffs?: () => Effect.Effect<
     ReadonlyArray<OrchestrationV2ContextHandoff>,
@@ -888,8 +881,8 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | McpAppModelContext.McpAppModelContext
   | PreviewAgentActivity.PreviewAgentActivity
-  | ThreadCommandExecutor
   | TurnItemPositionStore.TurnItemPositionStoreV2
+  | ThreadCommandExecutor.ThreadCommandExecutor
   | Path.Path
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
@@ -912,15 +905,22 @@ export const layer: Layer.Layer<
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
-    const threadDispatch = yield* ThreadCommandExecutor;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const immediateInterrupts = yield* ImmediateStartInterrupts; // SCIENT-FORK
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     const chatImageKeeper = yield* ChatImageKeeper; // SCIENT-FORK
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
-    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
-      readMessageMediaSizes(markdown, workspaceRoot).pipe(
+    const readWithinDeadline = <A, E>(
+      read: Effect.Effect<
+        A,
+        E,
+        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+      >,
+    ) =>
+      read.pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -936,6 +936,8 @@ export const layer: Layer.Layer<
         ),
         Effect.map(Option.getOrUndefined),
       );
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot));
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -956,6 +958,7 @@ export const layer: Layer.Layer<
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
+        readonly handoffTool?: WorktreeHandoffTool;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
@@ -1101,6 +1104,34 @@ export const layer: Layer.Layer<
           updatedAt: completedAt,
         };
         const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
+        // Detaching can interrupt the tool before it can report success. Commit its outcome
+        // with the handoff run so a racing Stop rejects both updates together.
+        const handoffEvents: Array<OrchestrationV2DomainEvent> = [];
+        if (input.handoffTool !== undefined) {
+          const { item, node } = input.handoffTool;
+          const common = {
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: completedAt,
+          };
+          if (node !== undefined) {
+            handoffEvents.push({
+              ...common,
+              id: yield* allocateEventId(),
+              type: "node.updated",
+              nodeId: node.id,
+              payload: { ...node, status: "completed", completedAt },
+            });
+          }
+          handoffEvents.push({
+            ...common,
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            payload: { ...item, status: "completed", completedAt, updatedAt: completedAt },
+          });
+        }
         const runEventId = yield* allocateEventId();
         const nodeEventId = yield* allocateEventId();
         const providerThreadEventId = yield* allocateEventId();
@@ -1142,6 +1173,7 @@ export const layer: Layer.Layer<
             // SCIENT-FORK:START
             ...cascadedSubagentEvents,
             // SCIENT-FORK:END
+            ...handoffEvents,
             ...(yield* interruptLostToolCalls({
               run: input.run,
               toolCalls: input.lostToolCalls ?? [],
@@ -1336,6 +1368,12 @@ export const layer: Layer.Layer<
           status: input.terminal.status,
           completedAt,
           childrenRunning: hasOpenSubagentProjection && cascadedSubagentEvents.length === 0,
+          ...(input.terminal.failure == null
+            ? {}
+            : {
+                failureClass: input.terminal.failure.class,
+                failureCode: input.terminal.failure.code,
+              }),
         });
         yield* input.refreshAfterTurn;
         return true;
@@ -1393,7 +1431,7 @@ export const layer: Layer.Layer<
         // SCIENT-FORK:START — finalize against held registration without locking native callbacks.
         const writeOwnedFinalRunEvents = yield* makeOwnedRunFinalizer(
           input,
-          threadDispatch,
+          threadCommands,
           writeFinalRunEvents,
         );
         // SCIENT-FORK:END
@@ -1659,6 +1697,12 @@ export const layer: Layer.Layer<
               onRunOwnerLost?: Effect.Effect<void>,
               // SCIENT-FORK:END
             ) {
+              const completingHandoff =
+                terminal.status === "interrupted" && settledTerminal.status === "completed";
+              const handoffTool =
+                completingHandoff && input.loadWorktreeHandoffTool !== undefined
+                  ? yield* input.loadWorktreeHandoffTool(terminal.providerTurnId)
+                  : undefined;
               const restoredHandoffs =
                 settledTerminal.promptDropped === true &&
                 input.loadDroppedInlineHandoffs !== undefined
@@ -1679,7 +1723,7 @@ export const layer: Layer.Layer<
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running" as const,
-                        unlessInterruptRequested: settledTerminal !== terminal,
+                        unlessInterruptRequested: completingHandoff,
                       },
                     }),
                 ...(input.hasUnpairedRunInterruptRequest === undefined
@@ -1692,6 +1736,7 @@ export const layer: Layer.Layer<
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
+                ...(handoffTool === undefined ? {} : { handoffTool }),
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
@@ -2082,9 +2127,16 @@ export const layer: Layer.Layer<
         // Held text writes nothing, so its item would take a position only
         // when finally written, behind every item that began after it.
         const reservedHeldTurnItemIds = new Set<TurnItemId>();
-        // SCIENT-FORK: a child whose creation was refused cannot leave new run-owned snapshots.
-        const unavailableChildThreads = new Set<ThreadId>();
+        // SCIENT-FORK:START — a child whose creation was refused cannot leave new run-owned snapshots.
+        const refusedChildren = makeRefusedChildThreads({
+          rootThreadId: input.run.threadId,
+          isLiveThread: input.isLiveThread,
+        });
+        // SCIENT-FORK:END
+        // Ends once the root turn and the children it drives settle. Background commands such
+        // as a dev server keep this consumer alive afterwards and must not pin preview focus.
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
+        // Per-event routing and lifecycle bookkeeping share the run's tracing boundary.
         // A finished reply records its images' sizes once, so clients reserve their space on
         // first render instead of resizing rows as each asset URL arrives.
         const withMessageMediaSizes = Effect.fnUntraced(function* (
@@ -2120,7 +2172,119 @@ export const layer: Layer.Layer<
               ? event
               : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
           }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.status === "completed" &&
+            event.turnItem.viewedImagePath !== undefined &&
+            event.turnItem.viewedImageDimensions === undefined
+          ) {
+            const viewedImageDimensions = yield* readWithinDeadline(
+              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            );
+            return viewedImageDimensions
+              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
+              : event;
+          }
           return event;
+        });
+        const routeEvent = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterEvent,
+        ) {
+          // SCIENT-FORK:START — do not let refused children route, reserve positions or add work.
+          if (refusedChildren.recordAndBlock(event)) return { event, accepted: false };
+          // SCIENT-FORK:END
+          const previous = yield* Ref.get(eventRouting);
+          const [accepted, routing] = routeProviderEvent(event, routeIdentity, previous);
+          yield* Ref.set(eventRouting, routing);
+          // SCIENT-FORK:START — stop tracking rows a transferred child or workflow took with it.
+          const revoked = revokedOwnershipForEvent(event, previous, routing);
+          if (revoked !== undefined) {
+            yield* releaseRevokedWorkflowTracking(revoked, {
+              openRunOwnedSubagents,
+              activeBackgroundTurnItems,
+              activeChildProviderTurns,
+              activeChildSubagents,
+              ownedProviderTurns: routing.ownedProviderTurns,
+              ownedProviderThreadIds: routing.ownedProviderThreadIds,
+              pendingBackgroundProviderTurns,
+              childSnapshotPendingWork,
+            });
+          }
+          // SCIENT-FORK:END
+          if (
+            event.type === "subagent.updated" &&
+            event.subagent.childThreadId !== null &&
+            previous.ownedThreadIds.has(event.subagent.childThreadId) &&
+            !routing.ownedThreadIds.has(event.subagent.childThreadId)
+          ) {
+            const moved = event.subagent;
+            const detached = yield* Ref.modify(openRunOwnedSubagents, (current) => {
+              const subagentIds = new Set([moved.id]);
+              for (const subagent of current.subagents.values()) {
+                if (subagent.threadId === moved.childThreadId) subagentIds.add(subagent.id);
+              }
+              const childTurnItems = new Map(
+                [...current.childTurnItems].filter(
+                  ([, item]) => item.threadId !== moved.childThreadId,
+                ),
+              );
+              const turnItems = new Map(current.turnItems);
+              turnItems.delete(moved.id);
+              const detachedItems = new Set(
+                [...current.childTurnItems.values(), ...current.turnItems.values()]
+                  .filter(
+                    (item) => item.threadId === moved.childThreadId || item.nodeId === moved.id,
+                  )
+                  .map((item) => item.id),
+              );
+              return [
+                { itemIds: detachedItems, subagentIds },
+                {
+                  ...current, // SCIENT-FORK: keep the workflow rows Scient also tracks here.
+                  subagents: new Map([...current.subagents].filter(([id]) => !subagentIds.has(id))),
+                  turnItems,
+                  childTurnItems,
+                  nodes: new Map(
+                    [...current.nodes].filter(
+                      ([id, node]) => id !== moved.id && node.threadId !== moved.childThreadId,
+                    ),
+                  ),
+                  linkedChildThreadIds: new Set(
+                    [...current.linkedChildThreadIds].filter((id) => id !== moved.childThreadId),
+                  ),
+                },
+              ];
+            });
+            yield* Ref.update(
+              activeChildSubagents,
+              (current) =>
+                new Map(
+                  [...current].filter(
+                    ([id, threadId]) =>
+                      !detached.subagentIds.has(id) && threadId !== moved.childThreadId,
+                  ),
+                ),
+            );
+            yield* Ref.update(
+              activeChildProviderTurns,
+              (current) => new Set([...current].filter((id) => routing.ownedProviderTurns.has(id))),
+            );
+            for (const id of pendingBackgroundProviderTurns) {
+              if (!routing.ownedProviderTurns.has(id)) {
+                pendingBackgroundProviderTurns.delete(id);
+              }
+            }
+            // Routing now rejects the moved thread's snapshots, so none would clear its entry.
+            for (const id of childSnapshotPendingWork) {
+              if (!routing.ownedProviderThreadIds.has(id)) childSnapshotPendingWork.delete(id);
+            }
+            yield* Ref.update(
+              activeBackgroundTurnItems,
+              (current) => new Set([...current].filter((id) => !detached.itemIds.has(id))),
+            );
+          }
+          return { event, accepted };
         });
         // SCIENT-FORK:START — copied while the files are still what the agent saw. The stream runs
         // ahead of the router, so this follows its own routing and never copies another run's image.
@@ -2132,7 +2296,7 @@ export const layer: Layer.Layer<
             if (event.type === "internal.text_snapshot") return false;
             const [accepted, next] = routeProviderEvent(event, routeIdentity, imageRouting);
             imageRouting = next;
-            return accepted && !targetsUnavailableChild(event, unavailableChildThreads);
+            return accepted && !refusedChildren.targets(event);
           },
         );
         // SCIENT-FORK:END
@@ -2142,6 +2306,7 @@ export const layer: Layer.Layer<
           eventRouting,
           eventSink,
           providerEventIngestor,
+          consumer: snapshotSubscription?.textSnapshotConsumer,
         });
         // SCIENT-FORK:END
         const timedRetries = new Map<string, number>();
@@ -2350,7 +2515,7 @@ export const layer: Layer.Layer<
           const rootSettled = yield* Ref.get(rootRunFinalized);
           for (const event of assistantStreaming.takeIdleFlushes(now)) {
             // SCIENT-FORK: a refused child cannot flush held output or keep pending work alive.
-            if (targetsUnavailableChild(event, unavailableChildThreads)) continue;
+            if (refusedChildren.targets(event)) continue;
             // Settling the root run closed its messages; only children may still stream.
             if (rootSettled && streamedThreadId(event) === input.run.threadId) continue;
             // The held text's child may have been handed to another run since it arrived.
@@ -2366,6 +2531,208 @@ export const layer: Layer.Layer<
           }
           yield* scheduleIdleFlush;
         });
+        const ingestEvent = Effect.fnUntraced(function* ({
+          event,
+          accepted,
+        }: {
+          event: ProviderAdapter.ProviderAdapterEvent;
+          accepted: boolean;
+        }) {
+          if (!accepted) return;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          if (event.type === "turn.terminal") {
+            yield* Ref.set(terminalEvent, event);
+            const pending = usage.finish();
+            if (pending) yield* flushUsage(pending);
+          }
+          if (
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.runAttemptId === input.attempt.id &&
+            event.providerTurn.providerThreadId === input.providerThread.id &&
+            // SCIENT-FORK:START — require the root's exact driver and node.
+            isOwnRootProviderTurnEvent(event, input)
+            // SCIENT-FORK:END
+          ) {
+            // SCIENT-FORK:START — track observed frames separately from committed receipts.
+            yield* Ref.set(observedRootProviderTurn, event.providerTurn);
+            // SCIENT-FORK:END
+            // BackgroundCompactionService starts from committed running-turn usage. A held
+            // threshold crossing could otherwise go unseen until the turn has ended.
+            const tokenUsage = event.providerTurn.tokenUsage;
+            let crossesCompactionTrigger = false;
+            if (
+              input.session.prepareCompaction !== undefined &&
+              event.providerTurn.status === "running" &&
+              tokenUsage !== undefined &&
+              (yield* backgroundCompactionEnabled)
+            ) {
+              const nativeThreadId = (yield* Ref.get(latestProviderThread)).nativeThreadRef
+                ?.nativeId;
+              const threshold =
+                tokenUsage.autoCompactThreshold ??
+                (nativeThreadId == null
+                  ? undefined
+                  : yield* input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined);
+              const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold)
+                ? `${event.providerTurn.id}:${threshold}`
+                : undefined;
+              crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;
+              compactionTrigger = trigger;
+            }
+            const immediate = viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
+            const { flush, hold } = usage.offer(event, now, immediate);
+            if (flush) yield* flushUsage(flush);
+            if (hold) return yield* scheduleIdleFlush;
+          }
+          let storedEventCount = 0;
+          // SCIENT-FORK:START — live text never rewinds below a running fork's snapshot.
+          let deliveredEvent = assistantStreaming.filter(event, now);
+          if (deliveredEvent) deliveredEvent = runningForkText.floor(deliveredEvent);
+          // SCIENT-FORK:END
+          const startedRootTurn =
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.runAttemptId === input.attempt.id &&
+            event.providerTurn.providerThreadId === input.providerThread.id &&
+            !isTerminalProviderTurnStatus(event.providerTurn.status) &&
+            !rootTurnOwnershipChecked
+              ? event.providerTurn
+              : undefined;
+          const shouldStartProviderTurn = input.shouldStartProviderTurn;
+          if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
+            rootTurnOwnershipChecked = true;
+            // SCIENT-FORK:START — steering also supersedes an attempt. Only a recorded
+            // Stop on this attempt targets earlier background work on the provider thread.
+            const { stored, owned, immediate } = yield* threadCommands.withLock(
+              input.run.threadId,
+              Effect.gen(function* () {
+                const owned = yield* shouldStartProviderTurn().pipe(
+                  Effect.orElseSucceed(() => true),
+                );
+                const stopped =
+                  !owned &&
+                  (yield* (
+                    input.shouldFinalizeRun?.().pipe(Effect.orElseSucceed(() => false)) ??
+                    Effect.succeed(false)
+                  )) &&
+                  (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
+                const immediate = stopped ? yield* Deferred.make<boolean>() : undefined;
+                // Register before the worker can see the receipt.
+                if (immediate !== undefined)
+                  yield* Cache.set(immediateInterrupts, input.attempt.id, {
+                    turnId: startedRootTurn.id,
+                    stopped: immediate,
+                  });
+                const stored = yield* ingestDelivered(event, deliveredEvent);
+                return { stored, owned, immediate };
+              }),
+            );
+            storedEventCount = stored;
+            if (!owned) {
+              // A current Stop must also reach work left by earlier turns. Keep the adapter's
+              // session-close fallback for a recorded Stop that already settled the attempt.
+              const closeSession =
+                immediate !== undefined ||
+                (input.session.closeSessionOnStop === true &&
+                  (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined);
+              // SCIENT-FORK:END
+              yield* Ref.get(latestProviderThread).pipe(
+                Effect.flatMap((providerThread) =>
+                  input.session.interruptTurn({
+                    providerThread,
+                    providerTurnId: startedRootTurn.id,
+                    ...(closeSession ? { requestRuntimeRestart: true } : {}),
+                  }),
+                ),
+                // SCIENT-FORK:START — a failed immediate control must leave the durable retry eligible.
+                Effect.onExit((exit) =>
+                  immediate === undefined
+                    ? Effect.void
+                    : Deferred.succeed(immediate, Exit.isSuccess(exit)),
+                ),
+                Effect.onError(() => Cache.invalidate(immediateInterrupts, input.attempt.id)),
+                // SCIENT-FORK:END
+                Effect.catchCauseIf(
+                  (cause) => !Cause.hasInterruptsOnly(cause),
+                  (cause) =>
+                    Effect.logWarning(
+                      "orchestration V2 failed to interrupt a provider turn that started after Stop",
+                      { runId: input.run.id, cause },
+                    ),
+                ),
+                Effect.forkIn(scope),
+              );
+            } else if (
+              input.run.restartContinuationOfRunId !== undefined &&
+              startedRootTurn.status === "running"
+            ) {
+              yield* Effect.logInfo("orchestration-v2.restart-continuation.started", {
+                threadId: input.run.threadId,
+                sourceRunId: input.run.restartContinuationOfRunId,
+                runId: input.run.id,
+              });
+            }
+          } else if (deliveredEvent) {
+            storedEventCount = yield* ingestDelivered(event, deliveredEvent);
+          } else if (
+            event.type === "turn_item.updated" &&
+            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
+            event.turnItem.streaming &&
+            !reservedHeldTurnItemIds.has(event.turnItem.id)
+          ) {
+            yield* turnItemPositions.allocate({
+              threadId: event.turnItem.threadId,
+              turnItemId: event.turnItem.id,
+              runId: event.turnItem.runId,
+            });
+            reservedHeldTurnItemIds.add(event.turnItem.id);
+          }
+          // SCIENT-FORK:START — creation can be an idempotent no-op for a live child.
+          if (refusedChildren.needsLiveCheck(event)) {
+            yield* refusedChildren.recordChildCreation(event.appThread.id, storedEventCount);
+          }
+          // SCIENT-FORK:END
+          if (event.type === "provider_thread.updated") {
+            if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
+              // SCIENT-FORK:START — finalization writes this row; keep the recorded workspace.
+              yield* Ref.set(
+                latestProviderThread,
+                withRecordedWorkspace(input.providerThread, event.providerThread),
+              );
+              // SCIENT-FORK:END
+              rootSnapshotPendingWork =
+                event.pendingBackgroundWork === true ||
+                (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0;
+            } else if (event.providerThread.id !== input.providerThread.id) {
+              if (event.pendingBackgroundWork === true) {
+                childSnapshotPendingWork.add(event.providerThread.id);
+              } else if (event.pendingBackgroundWork === false) {
+                childSnapshotPendingWork.delete(event.providerThread.id);
+              }
+            }
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.providerTurnId === (yield* Ref.get(eventRouting)).rootProviderTurnId
+          ) {
+            yield* Ref.update(latestTurnItemOrdinal, (current) =>
+              Math.max(current, event.turnItem.ordinal),
+            );
+          }
+          if (event.type === "turn.terminal") {
+            yield* Ref.set(rootTerminalSeen, true);
+            yield* launches.finish(input.attempt.id, event.status === "completed");
+            yield* finalizeRootRun(event);
+          }
+          if (event.type === "background_work.updated") {
+            if (event.pending) {
+              pendingBackgroundProviderTurns.add(event.providerTurnId);
+            } else {
+              pendingBackgroundProviderTurns.delete(event.providerTurnId);
+            }
+          }
+          yield* trackChildLifecycle(event, deliveredEvent !== null);
+          yield* scheduleIdleFlush;
+        });
         const consumeEvents = eventSink
           .consumeProviderEvents(
             // Image reads happen here, before an event can join the shared provider commit.
@@ -2375,253 +2742,16 @@ export const layer: Layer.Layer<
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
-              Effect.gen(function* () {
-                if (event.type === "idle_flush") {
-                  yield* flushIdleSnapshots(event.at);
-                  return;
-                }
-                if (event.type === "internal.text_snapshot") {
-                  // SCIENT-FORK:START — a running fork captures this live root's streamed text.
-                  const consumer = snapshotSubscription?.textSnapshotConsumer;
-                  if (consumer === undefined) return;
-                  yield* consumer.consume(event, runningForkText.capture(event));
-                  return;
-                  // SCIENT-FORK:END
-                }
-                // SCIENT-FORK:START — do not let refused children reserve positions or add work
-                // that root finalization could later write outside the provider ingestion path.
-                if (event.type === "app_thread.created") {
-                  const { id, lineage } = event.appThread;
-                  if (
-                    lineage.relationshipToParent === "subagent" &&
-                    lineage.parentThreadId !== null &&
-                    unavailableChildThreads.has(lineage.parentThreadId)
-                  ) {
-                    unavailableChildThreads.add(id);
-                    return;
-                  }
-                } else if (targetsUnavailableChild(event, unavailableChildThreads)) {
-                  return;
-                }
-                // SCIENT-FORK:END
-                const [accepted, revoked] = yield* Ref.modify(eventRouting, (state) => {
-                  const [accepted, next] = routeProviderEvent(event, routeIdentity, state);
-                  // SCIENT-FORK:START — a workflow ownership transfer revokes rows this run tracked.
-                  const revoked = revokedWorkflowOwnership(state, next);
-                  if (
-                    event.type === "subagent.updated" &&
-                    event.subagent.childThreadId !== null &&
-                    revoked.threadIds.has(event.subagent.childThreadId)
-                  ) {
-                    return [
-                      [
-                        accepted,
-                        { ...revoked, ids: new Set([...revoked.ids, event.subagent.id]) },
-                      ] as const,
-                      next,
-                    ];
-                  }
-                  return [[accepted, revoked] as const, next];
-                  // SCIENT-FORK:END
-                });
-                // SCIENT-FORK:START — stop tracking rows a transferred workflow took with it.
-                if (revoked.ids.size > 0 || revoked.threadIds.size > 0) {
-                  yield* releaseRevokedWorkflowTracking(revoked, {
-                    openRunOwnedSubagents,
-                    activeBackgroundTurnItems,
-                    activeChildProviderTurns,
-                    activeChildSubagents,
-                    ownedProviderTurns: (yield* Ref.get(eventRouting)).ownedProviderTurns,
-                  });
-                  const { ownedProviderTurns, ownedProviderThreadIds } =
-                    yield* Ref.get(eventRouting);
-                  for (const id of pendingBackgroundProviderTurns) {
-                    if (!ownedProviderTurns.has(id)) pendingBackgroundProviderTurns.delete(id);
-                  }
-                  // Routing now rejects the moved thread's snapshots, so none would clear its entry.
-                  for (const id of childSnapshotPendingWork) {
-                    if (!ownedProviderThreadIds.has(id)) childSnapshotPendingWork.delete(id);
-                  }
-                }
-                // SCIENT-FORK:END
-                // Route, persist, and track each frame in one sequential step.
-                // Separate filter/tap operators can process a whole chunk's
-                // ownership transfers before tracking its earlier accepted rows.
-                if (!accepted) return;
-                const now = DateTime.toEpochMillis(yield* DateTime.now);
-                if (event.type === "turn.terminal") {
-                  yield* Ref.set(terminalEvent, event);
-                  const pending = usage.finish();
-                  if (pending) yield* flushUsage(pending);
-                }
-                if (
-                  event.type === "provider_turn.updated" &&
-                  event.driver === input.session.driver &&
-                  event.providerTurn.providerThreadId === input.providerThread.id &&
-                  event.providerTurn.nodeId === input.rootNode.id &&
-                  event.providerTurn.runAttemptId === input.attemptId
-                ) {
-                  yield* Ref.set(observedRootProviderTurn, event.providerTurn);
-                  // BackgroundCompactionService starts from committed running-turn usage. A held
-                  // threshold crossing could otherwise go unseen until the turn has ended.
-                  const tokenUsage = event.providerTurn.tokenUsage;
-                  let crossesCompactionTrigger = false;
-                  if (
-                    input.session.prepareCompaction !== undefined &&
-                    event.providerTurn.status === "running" &&
-                    tokenUsage !== undefined &&
-                    (yield* backgroundCompactionEnabled)
-                  ) {
-                    const nativeThreadId = (yield* Ref.get(latestProviderThread)).nativeThreadRef
-                      ?.nativeId;
-                    const threshold =
-                      tokenUsage.autoCompactThreshold ??
-                      (nativeThreadId == null
-                        ? undefined
-                        : yield* (
-                            input.session.compactionThreshold?.(nativeThreadId) ?? Effect.undefined
-                          ));
-                    const trigger = shouldPrepareBackgroundCompaction(tokenUsage, threshold)
-                      ? `${event.providerTurn.id}:${threshold}`
-                      : undefined;
-                    crossesCompactionTrigger =
-                      trigger !== undefined && trigger !== compactionTrigger;
-                    compactionTrigger = trigger;
-                  }
-                  const immediate =
-                    viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
-                  const { flush, hold } = usage.offer(event, now, immediate);
-                  if (flush) yield* flushUsage(flush);
-                  if (hold) return yield* scheduleIdleFlush;
-                }
-
-                let storedEventCount = 0;
-                let deliveredEvent = assistantStreaming.filter(event, now);
-                // SCIENT-FORK:START — live text never rewinds below a running fork's snapshot.
-                if (deliveredEvent) deliveredEvent = runningForkText.floor(deliveredEvent);
-                // SCIENT-FORK:END
-                const startedRootTurn =
-                  event.type === "provider_turn.updated" &&
-                  event.providerTurn.runAttemptId === input.attempt.id &&
-                  event.providerTurn.providerThreadId === input.providerThread.id &&
-                  !isTerminalProviderTurnStatus(event.providerTurn.status) &&
-                  !rootTurnOwnershipChecked
-                    ? event.providerTurn
-                    : undefined;
-                const shouldStartProviderTurn = input.shouldStartProviderTurn;
-                if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
-                  rootTurnOwnershipChecked = true;
-                  // Stop plans under this lock from stored turns. Storing the first turn and rechecking
-                  // the attempt under it means Stop either saw the turn or already settled the run.
-                  const [stored, owned] = yield* threadDispatch.withLock(
-                    input.run.threadId,
-                    Effect.all([
-                      ingestDelivered(event, deliveredEvent),
-                      shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
-                    ]),
-                  );
-                  storedEventCount = stored;
-                  if (!owned) {
-                    yield* Ref.get(latestProviderThread).pipe(
-                      Effect.flatMap((providerThread) =>
-                        input.session.interruptTurn({
-                          providerThread,
-                          providerTurnId: startedRootTurn.id,
-                        }),
-                      ),
-                      Effect.catchCauseIf(
-                        (cause) => !Cause.hasInterruptsOnly(cause),
-                        (cause) =>
-                          Effect.logWarning(
-                            "orchestration V2 failed to interrupt a provider turn that started after Stop",
-                            { runId: input.run.id, cause },
-                          ),
-                      ),
-                      Effect.forkIn(scope),
-                    );
-                  } else if (
-                    input.run.restartContinuationOfRunId !== undefined &&
-                    startedRootTurn.status === "running"
-                  ) {
-                    yield* Effect.logInfo("orchestration-v2.restart-continuation.started", {
-                      threadId: input.run.threadId,
-                      sourceRunId: input.run.restartContinuationOfRunId,
-                      runId: input.run.id,
-                    });
-                  }
-                } else if (deliveredEvent) {
-                  storedEventCount = yield* ingestDelivered(event, deliveredEvent);
-                } else if (
-                  event.type === "turn_item.updated" &&
-                  (event.turnItem.type === "assistant_message" ||
-                    event.turnItem.type === "reasoning") &&
-                  event.turnItem.streaming &&
-                  !reservedHeldTurnItemIds.has(event.turnItem.id)
-                ) {
-                  yield* turnItemPositions.allocate({
-                    threadId: event.turnItem.threadId,
-                    turnItemId: event.turnItem.id,
-                    runId: event.turnItem.runId,
-                  });
-                  reservedHeldTurnItemIds.add(event.turnItem.id);
-                }
-                // SCIENT-FORK:START — creation can be an idempotent no-op for a live child.
-                if (
-                  event.type === "app_thread.created" &&
-                  event.appThread.id !== input.run.threadId &&
-                  input.isLiveThread !== undefined
-                ) {
-                  const childId = event.appThread.id;
-                  if (storedEventCount > 0 || (yield* input.isLiveThread(childId))) {
-                    unavailableChildThreads.delete(childId);
-                  } else {
-                    unavailableChildThreads.add(childId);
-                  }
-                }
-                // SCIENT-FORK:END
-                if (event.type === "provider_thread.updated") {
-                  if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
-                    // SCIENT-FORK: finalization writes this row; keep the recorded workspace.
-                    yield* Ref.set(
-                      latestProviderThread,
-                      withRecordedWorkspace(input.providerThread, event.providerThread),
-                    );
-                    rootSnapshotPendingWork =
-                      event.pendingBackgroundWork === true ||
-                      (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0;
-                  } else if (event.providerThread.id !== input.providerThread.id) {
-                    if (event.pendingBackgroundWork === true) {
-                      childSnapshotPendingWork.add(event.providerThread.id);
-                    } else if (event.pendingBackgroundWork === false) {
-                      childSnapshotPendingWork.delete(event.providerThread.id);
-                    }
-                  }
-                }
-                if (
-                  event.type === "turn_item.updated" &&
-                  event.turnItem.providerTurnId ===
-                    (yield* Ref.get(eventRouting)).rootProviderTurnId
-                ) {
-                  yield* Ref.update(latestTurnItemOrdinal, (current) =>
-                    Math.max(current, event.turnItem.ordinal),
-                  );
-                }
-                if (event.type === "turn.terminal") {
-                  yield* Ref.set(rootTerminalSeen, true);
-                  yield* launches.finish(input.attempt.id, event.status === "completed");
-                  yield* finalizeRootRun(event);
-                }
-                if (event.type === "background_work.updated") {
-                  if (event.pending) {
-                    pendingBackgroundProviderTurns.add(event.providerTurnId);
-                  } else {
-                    pendingBackgroundProviderTurns.delete(event.providerTurnId);
-                  }
-                }
-                yield* trackChildLifecycle(event, deliveredEvent !== null);
-                yield* scheduleIdleFlush;
-              }),
-            // Also after events this run does not accept, such as a child handed to another run.
+              event.type === "idle_flush"
+                ? flushIdleSnapshots(event.at)
+                : // SCIENT-FORK:START — a running fork captures this live root's streamed text.
+                  event.type === "internal.text_snapshot"
+                  ? runningForkText.consume(event)
+                  : // SCIENT-FORK:END
+                    Effect.gen(function* () {
+                      yield* ingestEvent(yield* routeEvent(event));
+                    }),
+            // SCIENT-FORK: also after events this run does not accept, such as a child handed to another run.
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
@@ -2749,7 +2879,7 @@ export const layer: Layer.Layer<
                       ),
                     );
                     if (handedOff) {
-                      // Its tool calls, the handoff's own among them, died with that process.
+                      // Any other open tools died with the process.
                       yield* endWorkLostAfterRootRun(completedAt);
                       return;
                     }
@@ -2895,6 +3025,7 @@ export const layer: Layer.Layer<
                         return yield* Effect.fail(writeCause);
                       }),
                     ),
+                    // oxlint-disable-next-line t3code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
                     Effect.retry({
                       schedule: Schedule.exponential("1 second").pipe(
                         Schedule.modifyDelay(({ duration }) =>
@@ -3173,4 +3304,4 @@ export const layer: Layer.Layer<
       }),
     } satisfies RunExecutionServiceV2Shape);
   }),
-);
+).pipe(Layer.provide(ImmediateStartInterrupts.layer)); // SCIENT-FORK

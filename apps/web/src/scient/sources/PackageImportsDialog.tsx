@@ -1,5 +1,6 @@
 import { T, useGT, useMessages, Var } from "gt-react";
-import type { EnvironmentId, ScientSourcesOrganizeResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesOrganizeResult } from "@t3tools/contracts/scientSources";
 import { useEffect, useState } from "react";
 
 import { Button } from "../../components/ui/button";

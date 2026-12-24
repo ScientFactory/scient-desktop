@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- native receipt fixture hashing.
+// oxlint-disable effecttsgo/node-builtin-import -- native receipt fixture hashing.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

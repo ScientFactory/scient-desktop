@@ -3,13 +3,13 @@
  * claim. Snapshots can recover a lost start reply after its view unmounts. Release IDs on definite
  * settlement/manual opening/expiry; unknown claim outcomes must remain retryable.
  */
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ProviderConnectionOperation,
   ProviderSignInPageClaimInput,
   ProviderSignInPageClaimResult,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useSyncExternalStore } from "react";
 
 import {

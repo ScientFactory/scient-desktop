@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Loads each module alone in a fresh Node process.
+// oxlint-disable effecttsgo/node-builtin-import -- Loads each module alone in a fresh Node process.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeURL from "node:url";
 import { expect, it } from "vite-plus/test";

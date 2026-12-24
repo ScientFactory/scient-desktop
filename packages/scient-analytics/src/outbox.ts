@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This package owns Scient's local analytics boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- This package owns Scient's local analytics boundary.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

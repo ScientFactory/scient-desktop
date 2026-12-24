@@ -1,5 +1,6 @@
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { ProjectScript, ScopedThreadRef } from "@t3tools/contracts";
+import type { ProjectScript } from "@t3tools/contracts/project";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isAtomCommandInterrupted,
   settlePromise,

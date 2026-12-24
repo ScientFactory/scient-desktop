@@ -68,8 +68,10 @@ authenticated.
   web. Shared packages are consumed and bundled transitively rather than built separately.
 - `vp run build:desktop`: Builds the desktop pipeline (desktop plus server).
 - `vp run start`: Runs the production server (serves the built web app as static files).
-- `vp check`: Vite+ format, lint, and type checks. This repo sets `typeCheck: false` in its lint
-  options, so workspace type checking runs separately.
+- `vp run check`: format and lint, with the Effect rules, through `effect-tsgo vp check`, the
+  Effect build of Oxlint. Stock `vp lint` and `vp check` reject the config's `effecttsgo` plugin.
+  This repo sets `typeCheck: false` in its lint options, so workspace type checking runs separately.
+  `vp run lint` runs the lint half alone.
 - `vp run typecheck`: Strict TypeScript checks for all packages.
 - `vp run test`: Runs workspace tests.
 - During iteration, use `vp test run <files>` for focused tests and `vp run check:changed <ref>`
@@ -261,6 +263,16 @@ a committed upstream merge: owned base, previous boundary, target and its exact 
 commit and path counts, initially unmerged paths reconstructed with the same merge
 simulation as `plan`, the merge tree, and later merges on the branch, each labelled as an
 owned-main catch-up or an official extension.
+
+The merge simulation in `plan`, `facts` and `alignment:trend`, and the merges `start` and
+`extend` run, use the
+[translation-catalog merge driver](./upstream-alignment-protocol.md#translation-catalogs)
+through a one-off `-c` setting, so catalogs count as conflicts only where the driver gives up and
+no other merge or rebase uses it. `pnpm alignment:extend --target <sha>` merges one more official
+target into a committed alignment branch, as `start` does in a new worktree.
+`pnpm alignment:replaced`, run inside an upstream merge started another way, keeps the
+[T3 files Scient replaced](./upstream-alignment-protocol.md#t3-areas-scient-replaced) deleted where
+that is safe and prints their checklist; `start` and `extend` do the same themselves.
 
 Shared model curation and project/settings reducers run before server integration checks.
 Affected compilation and static checks remain separate required composition checks.

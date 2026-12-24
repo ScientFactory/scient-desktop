@@ -6,8 +6,8 @@ import {
   ComputeSessionId,
   type ComputeExecutionRecord,
   type ComputeSessionRecord,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";

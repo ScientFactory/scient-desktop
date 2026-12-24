@@ -1,4 +1,6 @@
-import { type ConnectorSummary, type EnvironmentId, VaultSecretRef } from "@t3tools/contracts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import { connectorKeyFits } from "@t3tools/shared/scientConnectorKeys";
 import { useGT } from "gt-react";
 import { SecretInput } from "~/components/settings/SecretInput";

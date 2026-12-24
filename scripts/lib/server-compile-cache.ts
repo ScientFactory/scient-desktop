@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-global-process-runtime -- Runs in the packaged engine before an Effect runtime exists. */
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- drives Node's compile cache with node:module, v8 and zlib before an Effect runtime exists
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeModule from "node:module";
@@ -44,6 +44,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       manifest.entries.length === 0
     )
       return false;
+    let checkExisting = false;
     for (const entry of manifest.entries) {
       if (
         typeof entry?.module !== "string" ||
@@ -57,11 +58,15 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
         active,
         cacheKey(active, NodePath.join(NodePath.dirname(prepared), entry.module)),
       );
+      if (checkExisting && NodeFS.existsSync(destination)) continue;
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
         if (process.platform === "win32") NodeFS.linkSync(source, destination);
         else NodeFS.symlinkSync(source, destination);
-      } catch {}
+      } catch {
+        // Once a link already exists, check the remaining destinations before trying to create them.
+        checkExisting = true;
+      }
       if (!NodeFS.existsSync(destination)) return false;
     }
     return true;
@@ -153,12 +158,12 @@ export async function generatePreparedServerCache(resourcesInput: string): Promi
   if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED)
     throw new Error("Cannot enable release compile cache");
   const files = NodeFS.readdirSync(dist);
-  const cli = files.find((file) => /^binCli-.*\.mjs$/.test(file));
+  const clis = files.filter((file) => /^binCli-.*\.mjs$/.test(file));
+  if (clis.length > 1) throw new Error("Ambiguous bundled CLI entry");
+  const cli = clis[0];
   if (!cli) throw new Error("Missing bundled server CLI");
-  const servers = files.filter((file) => /^server-.*\.mjs$/.test(file));
-  if (servers.length > 1) throw new Error("Ambiguous bundled server entry");
-  const server = servers[0];
-  if (!server) throw new Error("Missing bundled server entry");
+  const server = "server.mjs";
+  if (!files.includes(server)) throw new Error("Missing bundled server entry");
   await import(NodeURL.pathToFileURL(NodePath.join(dist, cli)).href);
   // The CLI loads the server dynamically; importing its declarative layers does not launch them.
   await import(NodeURL.pathToFileURL(NodePath.join(dist, server)).href);

@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import * as Schema from "effect/Schema";
 import {
   ArrowUpCircleIcon,
@@ -507,6 +507,7 @@ function SidebarUpdateControl({
     if (isInteractionDisabled) return;
 
     if (runsEverything) {
+      setReleaseNotesOpen(false);
       // SCIENT-FORK:START — ask only when the pass would stop running threads elsewhere. This
       // app's own restart keeps its countdown with Later. Pressing the pill again cancels.
       if (askingPass !== null) {
@@ -517,7 +518,6 @@ function SidebarUpdateControl({
       if (pass.stops === 0) {
         void runEverything(pass.admitServer);
       } else {
-        releaseNotesPopoverHandle.close();
         setAskingPass(pass);
       }
       // SCIENT-FORK:END
@@ -532,7 +532,7 @@ function SidebarUpdateControl({
         updateReadyNoticeRef.current?.close();
         return;
       }
-      releaseNotesPopoverHandle.close();
+      setReleaseNotesOpen(false);
       updateReadyNoticeRef.current?.close();
       restartCardOpenRef.current = true;
       updateReadyNoticeRef.current = showScientUpdateReadyNotice({
@@ -594,6 +594,7 @@ function SidebarUpdateControl({
     }
 
     if (action === "install") {
+      setReleaseNotesOpen(false);
       // SCIENT-FORK: a failed install retries directly.
       void installLocal(bridge, state.downloadedVersion);
       return;
@@ -905,7 +906,7 @@ function SidebarUpdateControl({
         open={releaseNotesOpen && showReleaseNotesPopover}
         triggerId={releaseNotesTriggerId}
         onOpenChange={(open, details) => {
-          if (open && !showReleaseNotesPopover) {
+          if (open && (!showReleaseNotesPopover || restartCardOpenRef.current)) {
             details.cancel();
             return;
           }

@@ -1,7 +1,7 @@
 // SCIENT-OWNED: "Sync with Overleaf" in the command palette, one entry per
 // linked folder of the current thread's project.
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "~/components/CommandPalette.logic";

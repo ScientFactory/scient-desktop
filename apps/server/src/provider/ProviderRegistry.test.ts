@@ -27,21 +27,24 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  EnvironmentId,
-  ClaudeSettings,
-  CodexSettings,
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ServerSettings,
   ServerProvider,
   type ServerProviderSlashCommand,
   type ServerProviderUpdateState,
+} from "@t3tools/contracts/server";
+import {
+  ClaudeSettings,
+  CodexSettings,
+  DEFAULT_SERVER_SETTINGS,
+  ServerSettings,
   type ServerSettings as ContractServerSettings,
-} from "@t3tools/contracts";
-import { HttpClient, HttpClientResponse } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+} from "@t3tools/contracts/settings";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { WindowsShellEnvironment } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
@@ -472,6 +475,7 @@ function makeMutableServerSettingsService(
           return next;
         }),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
+      updateProjectSettingsOverrides: () => Effect.die("Unexpected project settings update"),
       withThreadSectionCatalog: () => Effect.die("unused in this fixture"), // SCIENT-FORK
       hasLegacyAntigravityHistory: () => Effect.succeed(false), // SCIENT-FORK
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
@@ -716,7 +720,6 @@ it.layer(
             name: "GPT Live Codex",
             isCustom: false,
             capabilities: codexModelCapabilities,
-            isDefault: true, // SCIENT-FORK: Scient marks the automatic model choice.
           },
         ]);
         assert.deepStrictEqual(status.skills, [
@@ -839,6 +842,23 @@ it.layer(
           status.slashCommands.map((command) => command.name),
           ["compact", "goal", "feedback"],
         );
+      }),
+    );
+
+    it.effect("does not adopt a version from a non-Codex binary's --version output (#40696)", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const { binaryPath } = yield* writeFakeCodexCli(
+          [
+            `if [ "$1" = "--version" ]; then printf 'noop tool 4.0.0\\n1.2.3\\n'; exit 0; fi`,
+            `echo "noop: a wrapper, not Codex"; exit 1`,
+          ].join("\n"),
+        );
+
+        const status = yield* checkCodexProviderStatus(decodeCodexSettings({ binaryPath }));
+
+        assert.strictEqual(status.status, "error");
+        assert.strictEqual(status.version, null);
       }),
     );
 
@@ -1332,8 +1352,7 @@ it.layer(
 
         assert.deepStrictEqual(
           ProviderRegistry.mergeProviderSnapshot(previousProvider, partialProvider).models,
-          // SCIENT-FORK: Claude's catalog is authoritative in Scient (ScientProviderModelMerge.ts).
-          driver === "claudeAgent" ? [...partialProvider.models] : [...previousProvider.models],
+          [...previousProvider.models],
         );
       },
     );
@@ -2586,6 +2605,22 @@ it.layer(
       }),
     );
 
+    it.effect(
+      "skips the scan of a provider without workspace models for a models-only lookup",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const instanceId = h.first.instance.instanceId;
+          yield* h.registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/workspace",
+            modelsOnly: true,
+          });
+          assert.equal(yield* Queue.size(h.scans), 0);
+          assert.isUndefined(yield* h.skillsOf("/workspace"));
+        }),
+    );
+
     it.effect("rescans a requested cwd whose snapshot is still current", () =>
       Effect.gen(function* () {
         const h = yield* makeWorkspaceRescanHarness;
@@ -2603,6 +2638,20 @@ it.layer(
         )?.checkedAt;
         assert.isString(scannedAt);
         assert.equal(yield* h.rescannedAtOf, scannedAt);
+      }),
+    );
+
+    it.effect("rescans a current cwd when T3 changed its workspace", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        yield* h.seed("/barrier");
+        yield* h.seed("/workspace");
+        yield* h.registry.rescanWorkspace("/workspace");
+        const complete = yield* h.nextScan("/workspace");
+        yield* complete("linked");
+        yield* h.drainRescans;
+        assert.deepEqual(yield* h.skillsOf("/workspace"), ["linked"]);
+        assert.isString(yield* h.rescannedAtOf);
       }),
     );
 
@@ -3545,6 +3594,39 @@ it.layer(
   });
 
   describe("checkClaudeProviderStatus", () => {
+    it.effect("runs the Claude version and capabilities checks concurrently (#40141)", () =>
+      Effect.gen(function* () {
+        const versionStarted = yield* Deferred.make<void>();
+        const probeStarted = yield* Deferred.make<void>();
+        // SCIENT-FORK:START — Scient checks the CLI sign-in after `--version`.
+        const spawner = ChildProcessSpawner.make((command) =>
+          command._tag === "StandardCommand" && command.args.join(" ") === "auth status --json"
+            ? Effect.succeed(mockHandle(SIGNED_IN))
+            : Deferred.succeed(versionStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(probeStarted)),
+                Effect.as(mockHandle({ stdout: "2.1.0\n", stderr: "", code: 0 })),
+              ),
+        );
+        // SCIENT-FORK:END
+        const check = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          () =>
+            Deferred.succeed(probeStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(versionStarted)),
+              Effect.andThen(claudeCapabilities({ subscriptionType: "max" })()),
+            ),
+          { ANTHROPIC_BASE_URL: "" },
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 minute");
+        const status = yield* Fiber.join(check);
+        assert.strictEqual(status.version, "2.1.0");
+        assert.strictEqual(status.status, "ready");
+      }),
+    );
+
     it.effect("adds models Claude Code reports that the catalog does not know", () =>
       Effect.gen(function* () {
         const status = yield* checkClaudeProviderStatus(
@@ -3587,7 +3669,7 @@ it.layer(
             ["gateway/kimi-3[1m]", "Kimi (mine)", true],
           ],
         );
-        // SCIENT-FORK: Scient's provider status has no modelsIncomplete; its Claude catalog is authoritative.
+        assert.strictEqual(status.modelsIncomplete, undefined);
         assert.deepStrictEqual(added[0]?.capabilities?.optionDescriptors, []);
         assert.deepStrictEqual(added[1]?.capabilities?.optionDescriptors, [
           {
@@ -3713,7 +3795,7 @@ it.layer(
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.type, "customEndpoint");
         assert.strictEqual(status.auth.label, "Custom API endpoint");
-        // SCIENT-FORK: Claude's catalog is authoritative in Scient, so it is never incomplete.
+        assert.strictEqual(status.modelsIncomplete, true);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {
@@ -3812,7 +3894,7 @@ it.layer(
         assert.strictEqual(status.status, "ready");
         assert.strictEqual(status.auth.status, "authenticated");
         assert.strictEqual(status.auth.label, "Claude API Key");
-        // SCIENT-FORK: Scient's provider status has no modelsIncomplete; its Claude catalog is authoritative.
+        assert.strictEqual(status.modelsIncomplete, undefined);
       }).pipe(
         Effect.provide(
           layerMockSpawner((args) => {

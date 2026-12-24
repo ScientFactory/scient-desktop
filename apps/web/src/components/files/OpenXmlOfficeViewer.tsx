@@ -102,6 +102,7 @@ export default function OfficeViewer(
 ) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
+  const handleLoad = useEffectEvent(() => props.onLoad?.());
   const gt = useGT();
   const [passwordPrompt, setPasswordPrompt] = useState<{
     incorrect: boolean;
@@ -146,7 +147,9 @@ export default function OfficeViewer(
         signal,
         (incorrect, unlock) => {
           protectedFile = true;
-          if (current) setPasswordPrompt({ incorrect, unlock });
+          if (!current) return;
+          handleLoad();
+          setPasswordPrompt({ incorrect, unlock });
         },
         readMessages(),
       ),
@@ -156,6 +159,7 @@ export default function OfficeViewer(
     acquired.value.then(
       (document) => {
         if (!current) return;
+        handleLoad();
         setOpened(document);
         // Hidden but kept (documentShelf), unless it failed: its drawn pages count as kept.
         unkeep =

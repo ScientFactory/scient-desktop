@@ -149,7 +149,7 @@ function isSpeakerName(name: string) {
     tokens.length <= 6 &&
     tokens.every(
       (token) =>
-        /^[\p{Lu}\p{Lt}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Han}\p{Script=Hangul}][\p{L}\p{M}.'’\-]*$/u.test(
+        /^[\p{Lu}\p{Lt}\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Han}\p{Script=Hangul}][\p{L}\p{M}.'’-]*$/u.test(
           token,
         ) || /^(al|de|del|du|da|di|van|von)$/.test(token),
     )

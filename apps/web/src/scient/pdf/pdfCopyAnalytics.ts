@@ -1,5 +1,5 @@
 import type { AssetCopyResult } from "@scientfactory/document-artifacts";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { beginScientUiOperation } from "../analytics/client";
 
 /** Observe the host's save receipt without reading its path or changing the result. */

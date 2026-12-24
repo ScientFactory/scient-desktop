@@ -1,9 +1,6 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  type ExtensionPluginSkill,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ExtensionPluginSkill } from "@t3tools/contracts/scient/extensions";
 import { expect, it } from "vite-plus/test";
 import { nativePluginSkill } from "./pluginSkillInvocation";
 

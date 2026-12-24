@@ -4,11 +4,10 @@ import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import { describe, expect, it } from "@effect/vitest";
 import {
   AssetWorkspaceAssetNotFoundError,
-  ProjectId,
-  ThreadId,
   type AssetCreateUrlResult,
   type AssetResource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";

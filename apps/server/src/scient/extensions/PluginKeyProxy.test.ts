@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic app-private runtime state, no live endpoint or credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic app-private runtime state, no live endpoint or credentials.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -6,15 +6,13 @@ import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Effect, Fiber, Layer, Stream } from "effect";
-import {
-  ConnectorId,
-  EnvironmentId,
-  ExtensionsError,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { ConnectorId, ExtensionsError } from "@t3tools/contracts/scient/extensions";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { McpThreadInvocationScope } from "../../mcp/McpInvocationContext.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";
 import * as LocalDuplexProcess from "../execution/LocalDuplexProcess.ts";

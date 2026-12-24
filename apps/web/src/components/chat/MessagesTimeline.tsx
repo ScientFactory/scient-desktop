@@ -16,6 +16,7 @@ import {
 } from "./readerScrolling";
 import { countUnreadBelow, unreadMessagesForThread } from "./unreadTimelineMessages";
 import {
+  answerActionsBelow,
   latestTurnUnfinished,
   readerAtReadingEnd,
   readingEndAllowance,
@@ -29,7 +30,7 @@ import { observeLiveActivitySweep } from "./liveActivity";
 import { type ChatMessage } from "../../types";
 import { deriveTerminalAssistantMessageIds } from "./MessagesTimeline.logic";
 import { settledListThreadKey } from "../scient-fork/forkLanding";
-import type { OrchestrationV2ContextTransfer } from "@t3tools/contracts";
+import type { OrchestrationV2ContextTransfer } from "@t3tools/contracts/orchestrationV2";
 import { ScanTextIcon } from "lucide-react";
 import type { CitationDestination } from "~/scient/chat/sideChatCitation";
 import { ForkMarkerSeparator } from "~/scient/fork/ForkMarkerSeparator";
@@ -62,22 +63,28 @@ import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
+import type { WorktreeSetupSnapshot } from "@t3tools/contracts/worktreeSetup";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import {
-  type AssistantCitation,
   type EnvironmentId,
   type MessageId,
-  type OrchestrationV2TurnItem,
   type RunAttemptId,
   type RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { observeResize } from "~/lib/observeResize";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import {
+  expandRunFold,
+  INITIAL_RUN_FOLDS,
+  runFoldsAfterLatestRunChange,
+  toggleRunFold,
+} from "@t3tools/client-runtime/work-log/run-folds";
 
 const NOOP_USE_ARTIFACT_TEMPLATE = () => {};
 const EMPTY_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
@@ -154,8 +161,9 @@ import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
-// SCIENT-FORK: cancelTimelineWheelGlide ends a wheel glide when the scroller shows another thread.
-import { cancelTimelineWheelGlide, forwardWheelToTimeline } from "./timelineMinimapWheel";
+// SCIENT-FORK:START — a wheel over the opening cover still moves the timeline.
+import { passCoverWheelToTimeline } from "~/scient/chat/timelineOpeningCoverWheel";
+// SCIENT-FORK:END
 import { TimelineMinimap } from "./TimelineMinimap";
 import {
   type TimelineRowSharedState,
@@ -165,6 +173,7 @@ import {
   type WorkGroupViewState,
   type TimelineRow,
 } from "./timelineRowContext";
+import { threadLinkOrigins } from "./MarkdownThreadLink";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
@@ -403,6 +412,7 @@ interface MessagesTimelineProps {
   onIsAtEndChange: (isAtEnd: boolean) => void;
   // SCIENT-FORK:START — the unread count below; no live-follow flag: the reading follow moves
   // the view (chat/useBoundedAnswerFollow.ts), never the list's end pinning.
+  onActionsBelowChange?: (update: (shown: boolean) => boolean) => void;
   onUnreadBelowChange?: (count: number) => void;
   // SCIENT-FORK:END
   /** Receives the list's viewport when it mounts; the returned cleanup runs when it goes away. */
@@ -557,6 +567,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // SCIENT-FORK:END
   onIsAtEndChange,
   // SCIENT-FORK:START — the unread count below.
+  onActionsBelowChange,
   onUnreadBelowChange,
   // SCIENT-FORK:END
   onViewportAttach,
@@ -579,6 +590,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const windowsHost = useAtomValue(
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),
     (config) => config?.environment.platform.os === "windows",
+  );
+  const windowsDrivePaths = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    (config) => config?.environment.capabilities.windowsDrivePaths,
   );
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
@@ -603,8 +618,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     openAtLastUserMessageAtOpening: openAtLastUserMessage,
     // SCIENT-FORK:END
   }));
-  const [expandedRunIds, setExpandedRunIds] = useState<ReadonlySet<RunId>>(
-    () => listState.rememberedPosition?.disclosures?.runs ?? new Set(),
+  const [runFolds, setRunFolds] = useState(
+    () => listState.rememberedPosition?.disclosures?.runs ?? INITIAL_RUN_FOLDS,
   );
   const [expandedWorkGroupIds, setExpandedWorkGroupIds] = useState<ReadonlySet<string>>(
     () => listState.rememberedPosition?.disclosures?.workGroups ?? new Set(),
@@ -651,7 +666,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
     () => new Map(),
   );
-  let paintedExpandedRunIds = expandedRunIds;
+  const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
+  let paintedRunFolds = runFolds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
   // SCIENT-FORK:START
@@ -682,14 +698,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setAbandonedPositionKey(null);
     setOpeningShownKey(null);
     // SCIENT-FORK:END
-    paintedExpandedRunIds = rememberedPosition?.disclosures?.runs ?? new Set();
+    setFullscreenAppRowId(null);
+    paintedRunFolds = rememberedPosition?.disclosures?.runs ?? INITIAL_RUN_FOLDS;
     paintedExpandedWorkGroupIds = rememberedPosition?.disclosures?.workGroups ?? new Set();
     paintedExpandedAttemptIds = rememberedPosition?.disclosures?.attempts ?? new Set();
     // SCIENT-FORK:START
     paintedExpandedSpawnEntryIds = new Set();
     setExpandedSpawnEntryIds(paintedExpandedSpawnEntryIds);
     // SCIENT-FORK:END
-    setExpandedRunIds(paintedExpandedRunIds);
+    setRunFolds(paintedRunFolds);
     setExpandedWorkGroupIds(paintedExpandedWorkGroupIds);
     setExpandedAttemptIds(paintedExpandedAttemptIds);
   }
@@ -706,7 +723,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     // A reader opening Scient members must not lose them to the parent's fold at settlement.
     if (expanded && runId !== undefined) {
-      setExpandedRunIds((current) => (current.has(runId) ? current : new Set([...current, runId])));
+      setRunFolds((current) => expandRunFold(current, runId));
     }
   };
   // SCIENT-FORK:END
@@ -780,15 +797,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // Turn and attempt folds reveal later rows rather than growing their own row.
   const onToggleTurnFold = (runId: RunId) => {
     suspendEndScrollMaintenanceForDisclosure(`turn-fold:${runId}`);
-    setExpandedRunIds((existing) => {
-      const next = new Set(existing);
-      if (next.has(runId)) {
-        next.delete(runId);
-      } else {
-        next.add(runId);
-      }
-      return next;
-    });
+    setRunFolds((folds) => toggleRunFold(folds, runId));
   };
   const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
     preserveDisclosurePosition(anchorKey, true);
@@ -815,7 +824,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
 
-  // An interrupted run opens its fold; a newer run closes the previous run's.
   const [observedLatestRun, setObservedLatestRun] = useState({
     identity: listIdentityKey,
     runId: latestRun?.runId,
@@ -831,24 +839,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       runId: latestRun?.runId,
       status: latestRun?.status,
     });
-    const previousRunId = observedLatestRun.runId;
-    if (
-      observedLatestRun.identity === listIdentityKey &&
-      latestRun &&
-      previousRunId !== undefined
-    ) {
-      if (latestRun.runId === previousRunId) {
-        if (observedLatestRun.status === "running" && latestRun.status === "interrupted") {
-          setExpandedRunIds((existing) => new Set(existing).add(latestRun.runId));
-        }
-      } else {
-        setExpandedRunIds((existing) => {
-          if (!existing.has(previousRunId)) return existing;
-          const next = new Set(existing);
-          next.delete(previousRunId);
-          return next;
-        });
-      }
+    const { runId, status } = observedLatestRun;
+    if (observedLatestRun.identity === listIdentityKey && latestRun && runId && status) {
+      setRunFolds((folds) => runFoldsAfterLatestRunChange(folds, { runId, status }, latestRun));
     }
   }
 
@@ -880,9 +873,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   if (expandedFindRunId !== activeFindRunId) {
     setExpandedFindRunId(activeFindRunId);
     if (activeFindRunId) {
-      setExpandedRunIds((previous) =>
-        previous.has(activeFindRunId) ? previous : new Set(previous).add(activeFindRunId),
-      );
+      setRunFolds((folds) => expandRunFold(folds, activeFindRunId));
     }
   }
   // A cited response folded inside a turn opens its fold once per activation;
@@ -924,9 +915,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ).get(citedEntry.id);
     setCitationExpandedFor(citationRequest.key);
     if (citedRunId) {
-      setExpandedRunIds((previous) =>
-        previous.has(citedRunId) ? previous : new Set(previous).add(citedRunId),
-      );
+      setRunFolds((folds) => expandRunFold(folds, citedRunId));
     }
     const citedAttempt = citedEntry.attempt;
     if (citedAttempt?.status === "superseded") {
@@ -935,10 +924,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       );
     }
   }
-  const visibleExpandedRunIds =
-    !activeFindRunId || paintedExpandedRunIds.has(activeFindRunId)
-      ? paintedExpandedRunIds
-      : new Set(paintedExpandedRunIds).add(activeFindRunId);
+  const { expandedRunIds } = activeFindRunId
+    ? expandRunFold(paintedRunFolds, activeFindRunId)
+    : paintedRunFolds;
 
   const activeFindAttemptId = activeFindMatch
     ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)?.attempt?.id
@@ -971,7 +959,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingApprovalRequestIds,
     latestRun,
     runningRunId,
-    expandedRunIds: visibleExpandedRunIds,
+    expandedRunIds,
     subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
@@ -1020,11 +1008,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
             if (markdown === null) return;
             const id = `${routeThreadKey}:${messageId}`;
             const from = readAloudSourceAt(id, markdown, node, offset);
-            void (
-              from === null
-                ? readAloudController.start(id, markdown, readAloudSettings)
-                : readAloudController.start(id, markdown, readAloudSettings, from, true)
-            ).then(() => toastReadAloudError(id, gt`Could not read aloud`));
+            void readAloudController
+              .start(id, markdown, readAloudSettings, from ?? undefined, from !== null, undefined, {
+                windowsDrivePaths,
+                appOrigins: threadLinkOrigins(activeThreadEnvironmentId),
+              })
+              .then(() => toastReadAloudError(id, gt`Could not read aloud`));
           },
         };
   const matchedApprovalRequestIds = new Set<string>();
@@ -1164,18 +1153,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     );
     return () => window.clearTimeout(timer);
   }, [hiddenForOpening, listIdentityKey]);
-  // A wheel glide (from the cover or the minimap) belongs to the thread it started on: when the
-  // retained scroller shows another thread, it would treat the new restore as drift and move it.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scroller's DOM wheel glide to the thread it shows
-  useLayoutEffect(() => {
-    // The attached scroller, not the ref: a list can mount or remount while the thread is shown.
-    const scrollNode = attachedViewport?.scrollNode;
-    if (scrollNode) return () => cancelTimelineWheelGlide(scrollNode);
-  }, [
-    attachedViewport,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A thread switch ends the outgoing thread's glide.
-    listIdentityKey,
-  ]);
   // SCIENT-FORK:END
 
   // Z: syncs LegendList's scroll position with which thread it shows. The list
@@ -1372,6 +1349,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // keeping pauses briefly after one (chat/readerScrolling.ts).
   const [interactionSettling, settleInteraction] = useInteractionSettling(timelineViewportElement);
   // SCIENT-FORK:END
+  const [timelineScrollNode, setTimelineScrollNode] = useState<HTMLElement | null>(null);
   const {
     target: readyCitationRequest,
     positioning: citationPositioning,
@@ -1403,7 +1381,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     : -1;
   const followAlwaysRender = followPromptIndex >= 0 ? { indices: [followPromptIndex] } : undefined;
   // SCIENT-FORK:END
-  const [fullscreenAppRowId, setFullscreenAppRowId] = useState<string | null>(null);
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
@@ -1488,7 +1465,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listIdentityKey,
     anchorMessageId,
     contentInsetEndAdjustment,
-    paintedExpandedRunIds,
+    paintedRunFolds,
     paintedExpandedWorkGroupIds,
     paintedExpandedAttemptIds,
     workGroupViewState,
@@ -1713,6 +1690,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     // what trails a finished answer are not unread content.
     const isAtEnd = readerAtReadingEnd(liveState, contentInsetEndAdjustment, turnUnfinished);
     if (isAtEnd !== undefined && !citationPositioning) {
+      const actionsBelow =
+        !!viewport &&
+        !!state &&
+        answerActionsBelow(rows, state, viewport, contentInsetEndAdjustment);
+      // Scrolling on up leaves the end; the control already shown stays until its own delay ends.
+      onActionsBelowChange?.((shown) => actionsBelow && (isAtEnd || shown));
       onIsAtEndChange(isAtEnd);
       // Arriving at the end, or landing there on opening the thread, joins a working thread's
       // follow; a reader who stays at the end after ending it does not rejoin. An end reached
@@ -1951,10 +1934,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    readAloudEnabled: readAloudSettings.provider !== "off",
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
     windowsHost,
+    windowsDrivePaths,
     skills,
     runs,
     activeThreadEnvironmentId,
@@ -2140,6 +2125,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     listRef.current = list;
     const scrollNode: HTMLElement | null = list?.getScrollableNode() ?? null;
     registerTimeline?.(scrollNode);
+    setTimelineScrollNode(scrollNode);
     const viewport = scrollNode
       ? attachTimelineViewport(scrollNode, (frame) => {
           // SCIENT-FORK: a toggle inside a focused preview settles like a click in the timeline.
@@ -2237,6 +2223,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       }
       listRef.current = null;
       registerTimeline?.(null);
+      setTimelineScrollNode(null);
     };
   });
 
@@ -2374,11 +2361,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     </TimelineListFooter>
   );
 
-  const forwardMinimapWheel = (event: WheelEvent) => {
-    const scrollNode = listRef.current?.getScrollableNode();
-    if (scrollNode) forwardWheelToTimeline(event, scrollNode);
-  };
-
   if (showsEmptyState) {
     // SCIENT-FORK:START — the inner list will remount. Saves wait for its new load and
     // restore its latest receipt, so layout at offset zero cannot overwrite the receipt.
@@ -2437,7 +2419,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
             ref={attachTimelineViewportElement}
-            className="relative h-full min-h-0"
+            className="relative h-full min-h-0 @container-size"
             data-assistant-citation-viewport="true"
             data-thread-find-key={listIdentityKey}
             data-timeline-loading={loading ? "true" : undefined}
@@ -2509,22 +2491,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
-            <TimelineMinimap
-              ref={minimapRef}
-              items={minimapItems}
-              hasPersistentGutter={minimapHasPersistentGutter}
-              hitStrip={minimapHitStrip}
-              stripMap={minimapStripMap}
-              onWheel={forwardMinimapWheel}
-              onSelect={(item) => {
-                navigateTimeline();
-                void listRef.current?.scrollToIndex({
-                  index: item.rowIndex,
-                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                });
-              }}
-            />
+            {timelineScrollNode ? (
+              <TimelineMinimap
+                ref={minimapRef}
+                scrollNode={timelineScrollNode}
+                items={minimapItems}
+                hasPersistentGutter={minimapHasPersistentGutter}
+                hitStrip={minimapHitStrip}
+                stripMap={minimapStripMap}
+                onSelect={(item) => {
+                  navigateTimeline();
+                  void listRef.current?.scrollToIndex({
+                    index: item.rowIndex,
+                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                  });
+                }}
+              />
+            ) : null}
             {/* SCIENT-FORK:START — covers an opening until it is positioned. */}
             {hiddenForOpening ? (
               <div
@@ -2534,8 +2518,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 // The wheel still reaches the timeline, so the reader can take over.
                 ref={(cover) => {
                   if (!cover) return;
-                  cover.addEventListener("wheel", forwardMinimapWheel, { passive: false });
-                  return () => cover.removeEventListener("wheel", forwardMinimapWheel);
+                  const passWheel = (event: WheelEvent) => {
+                    const scrollNode = listRef.current?.getScrollableNode();
+                    if (scrollNode) passCoverWheelToTimeline(event, scrollNode);
+                  };
+                  cover.addEventListener("wheel", passWheel, { passive: false });
+                  return () => cover.removeEventListener("wheel", passWheel);
                 }}
               />
             ) : null}
@@ -2847,19 +2835,17 @@ function ContextCompactionTimelineRow({
     <>
       {row.tokenCounts ? (
         <>
-          {row.title ? (
+          {row.title ?? <T>Context compacted</T>}{" "}
+          <span className="ms-1 text-muted-foreground text-xs tabular-nums">
             <T>
-              <Var>{row.title}</Var> <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
-              <Var>{row.tokenCounts.after}</Var> tokens
+              (<Var>{row.tokenCounts.before}</Var>
+              <ArrowRightIcon
+                aria-hidden="true"
+                className="mx-0.5 inline size-3 align-[-0.125em]"
+              />
+              <Var>{row.tokenCounts.after}</Var> tokens)
             </T>
-          ) : (
-            <T>
-              Context compacted <Var>{row.tokenCounts.before}</Var>
-              <ArrowRightIcon aria-hidden="true" className="mx-1 inline size-3" />
-              <Var>{row.tokenCounts.after}</Var> tokens
-            </T>
-          )}
+          </span>
         </>
       ) : (
         label

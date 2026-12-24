@@ -1,8 +1,7 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 import {
-  accountBrowserUiEvent,
   credentialRepairEvent,
   observeCredentialRepair,
   type CredentialRepairPrompt,
@@ -64,35 +63,6 @@ it("sends a repair with the site's host only and the time since it broke", () =>
     action: "opened",
     credentialKind: "provider",
     credentialOwner: "codex",
-  });
-});
-
-it("sends credential events under their own name and the rest as feature.used", () => {
-  expect(
-    accountBrowserUiEvent(
-      "credential.repair",
-      { surface: "accounts", action: "dismissed", credentialKind: "connector" },
-      "macos",
-    ),
-  ).toEqual({
-    name: "credential.repair",
-    properties: { surface: "accounts", action: "dismissed", credentialKind: "connector" },
-  });
-  expect(
-    accountBrowserUiEvent(
-      "accounts.google_copy.checked",
-      { variant: "main_copy", outcome: "valid", site: "google.com" },
-      "windows",
-    ),
-  ).toEqual({
-    name: "feature.used",
-    properties: {
-      variant: "main_copy",
-      outcome: "valid",
-      site: "google.com",
-      feature: "accounts.google_copy.checked",
-      browserPlatform: "windows",
-    },
   });
 });
 

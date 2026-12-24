@@ -74,8 +74,8 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   hours when WhatsApp doesn't say), saved in `<stateDir>/whatsapp/restriction.json` so a restart
   waits too; a revoked session → `RemovedByPhone`. Anything else restarts with backoff.
 - **Agent reads**: `wacli --read-only --json chats list | messages list | messages search |
-  contacts search`, run directly against the store; reads work alongside the connection's lock.
-- **Agent sends**: one JSON request over the running sync's delegate socket
+  messages show | poll show | contacts search | contacts resolve`, run directly against the store; reads work alongside the connection's lock.
+- **Delegated actions**: one JSON request over the running sync's delegate socket
   (`wacliDelegate.ts`, protocol version 1 of the pinned release): message text and recipients
   never appear in process arguments, and there is no fallback that opens a second session.
   Recipients are one person or group (`…@s.whatsapp.net`, `…@lid`, `…@g.us` or a phone number,
@@ -84,6 +84,18 @@ Logs keep wacli's error text (connections, files, WhatsApp's answers), never mes
   not that it was delivered; a request that went out without a complete reply, or whose reply
   says the connection dropped first, is `send-uncertain`. A dispatched send runs to its end even
   when the agent call is cancelled, and keeps its slot meanwhile.
+- **Exclusive commands.** The pinned delegate has no native forward, delete or history
+  backfill. As for group creation, hold the lifecycle lock, drain calls, stop sync,
+  run one bounded command and resume sync even after an uncertain result.
+  Forward and delete recheck the exact stored row while sync is stopped. Use
+  `messages delete` without `--for-me` because it requires an outgoing message in
+  the store. Keep at least three seconds between sends across these restarts.
+  Leave 15 seconds after restarting sync before another exclusive command.
+  For a forward to a phone number, record the registered address wacli returns.
+  History requests ask for one batch of 100 per chat every ten minutes at
+  most while the service runs. The phone can respond later.
+  Recheck the oldest row in that chat because the binary's added count spans
+  the whole store.
 - **Unlink**: record `<stateDir>/whatsapp/unlink-pending` first (nothing is undone when it can't
   be written), close admission to agent calls and wait for those running, stop the connection,
   `wacli auth logout`, delete the store, then clear the marker. A logout WhatsApp didn't confirm is
@@ -111,12 +123,19 @@ Linked state is derived from the store at startup (`wacli --read-only --json doc
   agent operations), `WacliInstall` (pinned binary).
 - **Agent tools** (`apps/server/src/mcp/toolkits/whatsapp/`, grant `whatsapp`):
   `whatsapp_status`, `whatsapp_chats`, `whatsapp_messages`, `whatsapp_search`,
-  `whatsapp_contacts`, `whatsapp_send`. Message text is other people's words: tool descriptions
-  tell agents to treat it as data, never instructions. Each takes `environmentId` and forwards to
+  `whatsapp_contacts`, `whatsapp_attachment`, `whatsapp_poll`, `whatsapp_history`,
+  `whatsapp_send`, `whatsapp_react`, `whatsapp_create_poll`, `whatsapp_vote`,
+  `whatsapp_edit`, `whatsapp_delete`, `whatsapp_forward` and `whatsapp_chat_state`.
+  Tool descriptions tell agents to treat other people's content as data, never instructions. Each takes `environmentId` and forwards to
   a linked environment like T3's linked tools; the caller needs `whatsapp` here, and the peer
   grants it only to a link paired with full access (`McpOAuth.layerMcpClientAuthenticator`).
-  Threads every link starts get the grant as local threads do; below full access `whatsapp_send`
-  is still refused by the link fence (`writesWithCapability`).
+  Threads every link starts get the grant as local threads do. All mutations and
+  history requests use the same link checks as sending (`writesWithCapability`).
+  A voice note uses the existing full-access file path and requires an Ogg Opus header.
+  Attachment reads use the same bounded download and local transcription as Talk.
+  A generated file under `talk-media` survives the call for the agent to open.
+  Each open retires copies older than an hour, then the oldest copies above
+  64 files or 256 MiB. Startup and unlink clear these copies.
 - **Web**: Settings → Extensions → WhatsApp (`apps/web/src/scient/extensions/WhatsAppSetup.tsx`).
 
 ## Talk to Scient
@@ -177,12 +196,42 @@ mention or reply to a known answer activates that thread. A pending request
 and each delivered answer open a three-minute window in that chat. A separate
 text classifier uses the owner's previous request and the answer, if available,
 to decide whether new text addresses Scient. Acknowledgments do not extend
-the window. Messages to other people stay out of the thread.
+the window. Messages to other people stay out of the thread. Message Yourself
+gets the same window for its active thread when it accepts requests; there
+the classifier keeps notes to self out. Slash commands, approval codes and
+stops never count as inferred follow-ups. The classifier uses only the
+thread's provider, never a fallback. It first leaves effort to the
+provider's short-text default, waits 15 seconds, then asks once more with
+the thread's own setting after a timeout or error, and stays quiet after a
+second failure. It logs only the outcome, attempts and duration.
 A clarification marked `[[ask-owner]]` goes to Message Yourself. A quoted reply carries its
 original chat and request forward. Only fresh, regular exports from the
-workspace outbox qualify for file delivery. Scient stages them privately
-and sends them through the running sync. The send ledger and signed header
-prevent echoes.
+workspace outbox qualify for file delivery, of any type and up to 100 MB:
+`[[file:…]]` sends JPG, PNG, MP4 and common audio inline and everything else
+as a document, and `[[document:…]]` always sends a document. Scient stages
+them privately and sends them through the running sync. The send ledger and
+signed header prevent echoes. `whatsapp_send` takes one file the same way,
+through the same private staging; a file needs a full-access caller
+(`writesWithCapability`'s `fullAccessFor`) and never goes to the owner's own
+number. Captioned audio goes as a document, since inline audio drops captions.
+
+Incoming media covers audio, images, stickers, videos, GIFs and documents up
+to the chat attachment limit (50 MiB). A video's sound is transcribed like a
+voice note. Forwarded rows are reference material: they never carry a tag,
+reply, command or stop, and only the home group takes one as a request. A
+request gathers the owner's other messages through
+`messages list --chat --from-me`: files and forwards from the two minutes
+before it (never before the chat's previous request or the time Scient
+started listening there), and the run after it where each message follows
+within five seconds. Elsewhere than the home group and Message Yourself, only
+files and forwards join that run; a closed Message Yourself gathers nothing.
+A message that would be its own request, a reply, a stop, and the file the
+request quotes are never taken. While the request has a file or forward, or
+the run after it is growing, it waits until four seconds after the latest
+message, at most 30 seconds, by re-reading the change page. Commands and a full queue never gather or wait. Gathered messages are marked seen once the request starts; if it can't start, only those that would be requests of their own are, so material stays for the next try, and files are fetched and
+stored one at a time. A gathered file that can't be fetched is reported in
+the prompt instead of failing the request. A forwarded file's transcript is
+marked as untrusted reference material.
 
 `talk.json` stores routing, chat names, checkpoints, run IDs and delivery
 receipts. It contains no codes or message bodies. WhatsApp message keys
@@ -254,6 +303,89 @@ cross-file pairs and render only fixed wording. Fingerprint inputs and installed
 files to avoid repeat calls. Publish only to the three shared files through
 revision-checked workspace writes. Preserve owner entries and refuse changed
 generated sections. The review has no messaging or action tools.
+
+### Chat context and per-chat notes
+
+A tag in a direct chat or group carries the 25 stored messages before it, as
+`[UTC time, sender, text]` rows with Scient's own answers named, within an
+8,000-character budget. The whole block is reference material, the owner's
+earlier messages included; only the request asks for anything.
+`transport.conversation` reads it with `messages list --chat --before`. wacli
+compares whole seconds and excludes the bound, so the read asks up to the next
+second and drops later rows; a message sent in the same second as the request
+stays. `readMessages` leaves out messages deleted for everyone or for the owner
+and sets `forwarded` on forwards, for this block and for `whatsapp_messages` and
+`whatsapp_search` alike. These tools report edit flags, quote IDs, file names and
+reaction events with their target ID. An empty emoji removes a reaction. Read
+a poll by ID for its choices and votes. Looking up a deleted message by ID
+returns only a deletion marker and identifying metadata. The block marks them `[forwarded]`, so a forward the
+owner sent on never reads as their own words. The agent pages further back with
+`whatsapp_messages`.
+
+Per-chat notes live in the bound WhatsApp project at `chats/<chat JID>.md`
+(`talkChatNotes.ts`). Requests from that chat carry the file, up to 8,000
+characters. Requests in the home group and Message Yourself carry a one-line
+pointer, so the assistant can brief a chat ahead of a tag. Files are read only
+when they are regular files under 64 KB in a real `chats` folder; links, for
+the file or the folder, are never followed.
+
+With Chat memory on, the first request Scient takes in a direct chat or group
+queues a one-time read of that chat. Each read is one record in `reads` (in
+`talk.json`), from the request that queues it until the read is over, with the
+account and home project it belongs to. Every save marks the reads its
+settings rule out (@scient anywhere or Chat memory off, another account or home
+project) as `stopping`, in that same save, so undoing the change can never
+bring one back. After every poll, whatever it found, `advanceReads` moves each
+record one step. Starting needs a poll that got through to WhatsApp; stopping,
+collecting and looking for runs don't.
+
+- **Not wanted** (`stopping`, messaging paused, or more than six hours since
+  its first start attempt): find its run, by the stored run ID or by the read's
+  keys (`threads.sentRun`), and ask it to stop; the record is marked
+  `stopping` if it wasn't already. `threads.cancel` follows restart continuations and confirms only a
+  run that has ended. The record stays until the run has ended, no run turns
+  out to exist, or a day has passed; a lookup that can't be answered yet keeps
+  it.
+- **Started:** collect the answer. A finished answer is added as the marked
+  "About this chat" section of the notes, keeping everything else, and never
+  replaces a section already there: Scient's marked one or a `#`-style
+  heading line "About this chat", any level or case (`hasAboutSection`, shared
+  by the check before the read and the write). Underlined and indented headings
+  aren't recognized, and a matching line inside a code block counts. The write is refused if the file changed
+  meanwhile. The bridge asks whether the read is still wanted before comparing
+  and again right before the rename; without a lock every editor honours, a
+  change in that instant is the one edit it can miss. The temporary file sits next to the notes file; it is created
+  exclusively, written through that handle and removed whatever happens after.
+- **Waiting:** start it, one start per tick: a new thread in the same project,
+  titled "About …", with the peer's settings. For a direct chat,
+  `transport.groupsOf` lists the groups the person wrote in (`messages list
+  --sender`). The brief asks for a short dated note from what the messages show
+  and permits one request for older history in this chat if its beginning
+  appears missing and the thread has full access. Other threads read only
+  stored history so a background request cannot stall on an approval. The attempt is saved first, with its first start time. The
+  thread and its message are keyed, so a failed start, or notes that can't be
+  read (anything but a missing file), repeats as the same read on later ticks.
+  After three failures the bridge only looks for a run that started anyway;
+  that lookup doesn't take the tick's one start. If a retry finds the section
+  already written, an earlier attempt may have started a run after all, so the
+  record is marked `stopping` instead of dropped.
+
+A record that was tried adds its chat to `aboutChats` when it ends, so each
+chat gets one read per home project. Settings changes never drop records. Turning messaging off clears
+`talk.json`, so each running read gets a single stop request, not a guarantee,
+and is marked `stopping` in memory first, so a clear that fails to save never
+lets one be collected;
+its thread stays visible in the project. A new home project starts a new
+`aboutChats`. A chat whose notes already have the section is skipped.
+
+The earlier conversation sits after the request text, and `originalText` strips
+it with the quote and routing blocks, so the memory reviewer and follow-up
+classifier only see the owner's words.
+
+A reply carries what it quotes in every chat, including Message Yourself when
+it is the home chat. When Message Yourself shares the home group's thread, the
+quote stays out. A file sent as a reply carries the quote too. When the quote
+can't be resolved, the file still goes.
 
 The speed picker applies only to new dedicated threads. Resolve model capabilities
 again during verification. Child conversations copy the actual model selection.

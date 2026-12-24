@@ -3,7 +3,7 @@ import "../index.css";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
-import type { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts";
+import type { ServerLifecycleLegacyThreadMigrationPayload } from "@t3tools/contracts/server";
 import {
   createMemoryHistory,
   createRootRoute,

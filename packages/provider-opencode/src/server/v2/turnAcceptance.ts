@@ -9,8 +9,8 @@ import { type OpenCodeClient, Session } from "@opencode/client/effect";
 import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
-  ProviderDriverKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Semaphore from "effect/Semaphore";

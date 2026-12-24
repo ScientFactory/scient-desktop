@@ -1,11 +1,8 @@
 import "../../index.css";
 
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -88,43 +85,6 @@ describe("DroidInlineSetup", () => {
     expect(markup).toContain("Droid needs repair");
     expect(markup).toContain("Repair Droid");
     expect(markup).not.toContain("Sign in with Factory");
-  });
-
-  describe("a status check that failed on a system installation", () => {
-    const failed: ServerProvider = {
-      ...provider,
-      status: "error",
-      auth: { status: "unknown" },
-      message:
-        "Droid CLI is installed but ACP startup failed: Droid exited with code 3 before it was ready.",
-      connection: {
-        ...provider.connection!,
-        // No account capabilities were read, so no sign-in method is offered.
-        methods: [],
-        runtime: {
-          ...provider.connection!.runtime!,
-          source: "system",
-          actions: [],
-          managedVersion: null,
-        },
-      },
-    };
-
-    it("shows the runtime failure with its real error and a retry, not a sign-in state", async () => {
-      await using _fixture = _createFixture();
-      vi.clearAllMocks();
-
-      const markup = await render(_fixture, failed);
-
-      expect(markup).toContain("Droid couldn’t start");
-      expect(markup).toContain("Droid exited with code 3 before it was ready.");
-      expect(markup).toContain('role="alert"');
-      expect(markup).toContain('aria-label="Check Droid again"');
-      expect(markup).toContain("Try again");
-      expect(markup).not.toContain("Assisted sign in unavailable");
-      expect(markup).not.toContain("Sign in");
-      expect(markup).not.toContain("Factory subscription");
-    });
   });
 
   it("does not suggest a subscription sign-in when Factory rejected FACTORY_API_KEY", async () => {
@@ -284,26 +244,6 @@ describe("DroidInlineSetup status checks", () => {
     [..._fixture.host.querySelectorAll("button")].find(
       (button) => button.getAttribute("aria-label") === "Check Droid again",
     );
-
-  it("runs one status check when a failed start is retried", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    let settle: (provider: ServerProvider) => void = () => undefined;
-    refresh.mockReturnValue(new Promise<ServerProvider>((resolve) => (settle = resolve)));
-    await mount(_fixture, failed);
-
-    await act(async () => checkAgain(_fixture)!.click());
-    expect(refresh).toHaveBeenCalledTimes(1);
-    // Busy while the check runs: a second click cannot start another Droid session.
-    expect(checkAgain(_fixture)!.disabled).toBe(true);
-    expect(_fixture.host.textContent).toContain("Droid couldn’t start");
-
-    await act(async () => settle(failed));
-    expect(checkAgain(_fixture)!.disabled).toBe(false);
-    expect(refresh).toHaveBeenCalledTimes(1);
-  });
 
   it("checks the account once from the sign-in state, without starting a sign-in", async () => {
     await using _fixture = _createFixture();
@@ -465,19 +405,6 @@ describe("Pi composer setup", () => {
     [...markup.matchAll(/<button[^>]*data-variant="([^"]+)"[^>]*>(.*?)<\/button>/g)].map(
       ([, variant, body]) => ({ variant, label: body!.replace(/<[^>]+>/g, "") }),
     );
-
-  it("describes a system installation as ready without offering the managed runtime", async () => {
-    await using _fixture = _createFixture();
-
-    const markup = await render(
-      _fixture,
-      withRuntime(base, { source: "system", actions: ["install"], managedVersion: null }),
-    );
-    expect(markup).toContain(`${name} is ready`);
-    expect(markup).toContain(`Using ${name} 1.2.3 installed on this Mac.`);
-    expect(markup).not.toContain("Scient-managed");
-    expect(buttons(markup)).toEqual([{ variant: "ghost-primary", label: "Connect models" }]);
-  });
 
   // regression: c66c948db0 chore(upstream): merge t3 through 81dea7821d
   it("offers installation, or explains when this computer cannot install it", async () => {

@@ -21,6 +21,14 @@ function load(key: string) {
   }
 }
 
+export interface ManualPlacement {
+  readonly groupId: string;
+  /** The rows the user saw, with this one where it was dropped. */
+  readonly order: readonly string[];
+  readonly key: string;
+  readonly movedRow?: PlacementRow | undefined;
+}
+
 type SavedPlacement = { key: string; state: ReturnType<typeof load> };
 type PlacementAction =
   | { type: "disabled"; key: string }
@@ -206,47 +214,51 @@ export function useAutomaticPlacement(input: {
     return () => window.clearTimeout(timer);
   }, [enabled, input.ready, paused, state.groups, storageKey]);
 
-  const onManualPlacement = useStableCallback(
-    (
-      groupId: string,
-      order: readonly string[],
-      key: string,
-      orderKeys: ReadonlyMap<string, string>,
-      movedRow?: PlacementRow,
-    ) => {
+  /** Rows dropped together: each is placed in the order the ones before it left. */
+  const onManualPlacements = useStableCallback(
+    (drops: readonly ManualPlacement[], orderKeys: ReadonlyMap<string, string>) => {
       const current = latest.current;
-      if (!current.enabled) return;
+      if (!current.enabled || drops.length === 0) return;
       const listed = current.groups.flatMap((group) => group.rows);
-      const moved = movedRow ?? listed.find((row) => row.key === key);
+      const placed = drops.map((drop) => ({
+        ...drop,
+        row: drop.movedRow ?? listed.find((row) => row.key === drop.key),
+      }));
+      const movedKeys = new Set(drops.map((drop) => drop.key));
       for (const [id, after] of orderKeys) {
-        const before = (listed.find((row) => row.key === id) ?? (id === key ? moved : undefined))
-          ?.orderKey;
+        const before = (
+          listed.find((row) => row.key === id) ?? placed.find((drop) => drop.key === id)?.row
+        )?.orderKey;
         if (before !== undefined && before !== after) writes.current.set(id, { before, after });
       }
-      const source = current.groups.find((group) => group.rows.some((row) => row.key === key));
-      // Until its membership arrives, the bridged row already carries its assigned key.
-      if (moved && source?.id !== groupId)
-        moves.current.set(key, {
-          before: source?.id ?? null,
-          after: groupId,
-          row: { ...moved, orderKey: orderKeys.get(key) ?? moved.orderKey },
-        });
+      for (const { groupId, key, row } of placed) {
+        const source = current.groups.find((group) => group.rows.some((row) => row.key === key));
+        // Until its membership arrives, the bridged row already carries its assigned key.
+        if (row && source?.id !== groupId)
+          moves.current.set(key, {
+            before: source?.id ?? null,
+            after: groupId,
+            row: { ...row, orderKey: orderKeys.get(key) ?? row.orderKey },
+          });
+      }
       // A frozen row is placed by its last known eligibility, not its stale copy's.
-      const saved = current.isFrozen(key)
-        ? current.state.groups.flatMap((group) => group.rows).find((row) => row.key === key)
-        : undefined;
-      const placed = moved && saved ? { ...moved, eligible: saved.eligible } : moved;
+      const placedRows = placed.map(({ groupId, key, row }) => {
+        const saved = current.isFrozen(key)
+          ? current.state.groups.flatMap((group) => group.rows).find((entry) => entry.key === key)
+          : undefined;
+        return { groupId, row: row && saved ? { ...row, eligible: saved.eligible } : row };
+      });
       const inputs = current.groups.map((group) => ({
         ...group,
         rows: [
-          ...group.rows.filter((row) => row.key !== key),
-          ...(group.id === groupId && placed ? [placed] : []),
+          ...group.rows.filter((row) => !movedKeys.has(row.key)),
+          ...placedRows.flatMap(({ groupId, row }) => (group.id === groupId && row ? [row] : [])),
         ].map((row) =>
           orderKeys.has(row.key) ? { ...row, orderKey: orderKeys.get(row.key)! } : row,
         ),
       }));
-      // The drop alone places the moved row: reconciling without it (and before the new
-      // keys) keeps it from counting as an arrival and its re-keyed neighbours as remote drops.
+      // The drop alone places the moved rows: reconciling without them (and before the new
+      // keys) keeps them from counting as arrivals and their re-keyed neighbours as remote drops.
       const previousKeys = new Map(
         current.state.groups.flatMap((group) => group.rows.map((row) => [row.key, row.orderKey])),
       );
@@ -255,7 +267,7 @@ export function useAutomaticPlacement(input: {
         current.groups.map((group) => ({
           ...group,
           rows: group.rows
-            .filter((row) => row.key !== key)
+            .filter((row) => !movedKeys.has(row.key))
             .map((row) =>
               previousKeys.has(row.key) && orderKeys.get(row.key) === row.orderKey
                 ? { ...row, orderKey: previousKeys.get(row.key)! }
@@ -270,11 +282,33 @@ export function useAutomaticPlacement(input: {
         type: "manual",
         saved: {
           key: current.storageKey,
-          state: manuallyPlaceThread(reconciled, groupId, order, key, inputs, current.isFrozen),
+          state: drops.reduce(
+            (state, { groupId, order, key }) =>
+              manuallyPlaceThread(state, groupId, order, key, inputs, current.isFrozen),
+            reconciled,
+          ),
         },
       });
     },
   );
+  const onManualPlacement = useStableCallback(
+    (
+      groupId: string,
+      order: readonly string[],
+      key: string,
+      orderKeys: ReadonlyMap<string, string>,
+      movedRow?: PlacementRow,
+    ) => onManualPlacements([{ groupId, order, key, movedRow }], orderKeys),
+  );
 
-  return { enabled, state, orders, onManualPlacement, onInteractionChange: setPaused };
+  return {
+    enabled,
+    state,
+    orders,
+    onManualPlacement,
+    onManualPlacements,
+    onInteractionChange: setPaused,
+    /** A drag, its writes or a native menu is in progress. */
+    interacting: paused,
+  };
 }

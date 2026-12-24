@@ -6,9 +6,8 @@
 import {
   ExtensionsError,
   type ProviderPluginActionInput,
-  type ServerProvider,
-  type ServerProviderPlugin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

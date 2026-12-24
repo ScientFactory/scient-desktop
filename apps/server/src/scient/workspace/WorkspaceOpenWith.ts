@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Open With for a project entry: the apps the computer itself offers, as Finder
  * lists them (macOS), or the computer's own chooser (Windows' "Open with"
@@ -11,7 +11,7 @@ import {
   WorkspaceOpenWithError,
   type WorkspaceOpenWithInput,
   type WorkspaceOpenWithTarget,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/workspaceEntryChanges";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import * as Effect from "effect/Effect";

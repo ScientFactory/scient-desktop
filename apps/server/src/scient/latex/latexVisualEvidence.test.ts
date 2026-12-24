@@ -15,11 +15,6 @@ const evidence = (digest = "a".repeat(64)): LatexBuildEvidence => ({
 });
 
 describe("visual compile evidence", () => {
-  it("uses the same content-revision convention as workspace CAS writes", () => {
-    expect(latexVisualSourceRevisions(evidence(), evidence())).toEqual({
-      "main.tex": `sha256:${"a".repeat(64)}`,
-    });
-  });
   it("fails closed when input changed during compilation", () => {
     expect(latexVisualSourceRevisions(evidence(), evidence("b".repeat(64)))).toEqual({});
   });

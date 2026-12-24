@@ -1,4 +1,4 @@
-import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
+import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 
 import { ScientSymbol } from "~/components/ScientSymbol";
 import { cn } from "~/lib/utils";

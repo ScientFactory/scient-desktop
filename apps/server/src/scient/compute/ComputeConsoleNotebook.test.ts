@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { ComputeExecutionRecord, ComputeSessionId } from "@t3tools/contracts";
+import type { ComputeExecutionRecord, ComputeSessionId } from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 
 import {

@@ -1,4 +1,5 @@
-import type { ProviderInstanceConfig, ServerSettings } from "@t3tools/contracts";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import type * as Effect from "effect/Effect";
 
 /** An agent a settings write removes, with its keys read from the secret store. */

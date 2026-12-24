@@ -1,20 +1,23 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
   type AuthEnvironmentScope,
   AuthSessionState,
-  EnvironmentAuthInvalidError,
-  type EnvironmentId,
-  EnvironmentOperationForbiddenError,
-  EnvironmentScopeRequiredError,
-  type ServerConfig,
   sessionGrantsScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentScopeRequiredError } from "@t3tools/contracts/environmentConnectHttp";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentOperationForbiddenError,
+} from "@t3tools/contracts/environmentHttp";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import type * as EnvironmentRegistry from "../connection/registry.ts";
 import type { PreparedConnection } from "../connection/model.ts";
@@ -28,6 +31,7 @@ import {
   initialConfigChanges,
   loadEnvironmentSessionState,
   preparedConnectionChanges,
+  sameHttpAuthorization,
   transportSessionChanges,
 } from "./environmentSessions.ts";
 
@@ -71,6 +75,23 @@ export function sessionDeniesScope(
   return result._tag === "Failure" && isSessionRejection(result.cause);
 }
 
+// SCIENT-FORK:START — a read lost on the network keeps the grant the host last gave.
+/**
+ * True while this client's session grants the scope. A read that failed on the network keeps
+ * the last answer; `sessionStateAtom` drops that answer once the host rejects the credential or
+ * the credential is replaced, so only a fresh read can grant the scope again.
+ */
+export function sessionKeepsScope(
+  result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+  scope: AuthEnvironmentScope,
+): boolean {
+  const session = AsyncResult.getOrElse(result, () => null);
+  return (
+    session !== null && sessionGrantsScope(session, scope) && !sessionDeniesScope(result, scope)
+  );
+}
+// SCIENT-FORK:END
+
 function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
   const error = Option.getOrNull(Cause.findErrorOption(cause));
   if (isUndeclaredStatusError(error)) {
@@ -109,7 +130,7 @@ function makeEnvironmentSessionAtoms<R, E>(
   // createServerEnvironmentAtoms(...).configValueAtom instead.
   const initialConfigValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ServerConfig | null =>
-      pipe(
+      Function.pipe(
         get(initialConfigAtom(environmentId)),
         AsyncResult.value,
         Option.flatten,
@@ -151,6 +172,10 @@ function makeEnvironmentSessionAtoms<R, E>(
   const sessionStateAtom = Atom.family((environmentId: EnvironmentId) => {
     let consecutiveFailures = 0;
     let backoffConnection: RpcSession | null = null;
+    // SCIENT-FORK:START — the credential whose successful read the shown session came from;
+    // undefined before any, and once the host rejected it until a new read succeeds.
+    let grantedAuthorization: PreparedConnection["httpAuthorization"] | undefined;
+    // SCIENT-FORK:END
     return runtime
       .atom((get) => {
         const prepared = Option.getOrNull(get(preparedConnectionValueAtom(environmentId)));
@@ -159,6 +184,16 @@ function makeEnvironmentSessionAtoms<R, E>(
         const connection = AsyncResult.getOrElse(get(transportSessionAtom(environmentId)), () =>
           Option.none(),
         );
+        // SCIENT-FORK:START — a different credential retires the earlier one's answer for good,
+        // so clearing the connection later (a disconnect) cannot bring that answer back.
+        if (
+          prepared !== null &&
+          grantedAuthorization !== undefined &&
+          !sameHttpAuthorization(grantedAuthorization, prepared.httpAuthorization)
+        ) {
+          grantedAuthorization = undefined;
+        }
+        // SCIENT-FORK:END
         if (prepared === null || Option.isNone(connection)) {
           return Effect.never;
         }
@@ -166,12 +201,29 @@ function makeEnvironmentSessionAtoms<R, E>(
           backoffConnection = connection.value;
           consecutiveFailures = 0;
         }
-        return loadEnvironmentSessionState(prepared).pipe(
+        return loadEnvironmentSessionState(
+          prepared,
+          // SCIENT-FORK:START — the host said this credential is unauthenticated: its earlier
+          // answer is withdrawn now, even if the renewal is interrupted and never reports back.
+          () => {
+            grantedAuthorization = undefined;
+          },
+          // SCIENT-FORK:END
+        ).pipe(
           Effect.tap(() =>
             Effect.sync(() => {
               consecutiveFailures = 0;
+              // SCIENT-FORK: this credential's answer is now the one shown.
+              grantedAuthorization = prepared.httpAuthorization;
             }),
           ),
+          // SCIENT-FORK:START — the host rejecting the credential withdraws its earlier answer.
+          Effect.tapCause((cause) =>
+            Effect.sync(() => {
+              if (isSessionRejection(cause)) grantedAuthorization = undefined;
+            }),
+          ),
+          // SCIENT-FORK:END
           Effect.tapError(() => {
             const delayMs = sessionStateRetryDelayMs(consecutiveFailures);
             consecutiveFailures += 1;
@@ -184,6 +236,28 @@ function makeEnvironmentSessionAtoms<R, E>(
       })
       .pipe(
         Atom.swr({ staleTime: 30_000, revalidateOnMount: true }),
+        // SCIENT-FORK:START — an earlier answer survives a pending or failed re-read only while it
+        // is still this credential's latest: a rejection or a replaced credential drops it, so a
+        // later network failure cannot bring back a grant the host withdrew.
+        (source) =>
+          Atom.transform(
+            source,
+            (get): Atom.Type<typeof source> => {
+              const result = get(source);
+              if (result._tag === "Success" && !result.waiting) return result;
+              const prepared = Option.getOrNull(get(preparedConnectionValueAtom(environmentId)));
+              const answerIsCurrent =
+                grantedAuthorization !== undefined &&
+                (prepared === null ||
+                  sameHttpAuthorization(grantedAuthorization, prepared.httpAuthorization));
+              if (answerIsCurrent || Option.isNone(AsyncResult.value(result))) return result;
+              return result._tag === "Failure"
+                ? AsyncResult.failure(result.cause, { waiting: result.waiting })
+                : AsyncResult.initial(result.waiting);
+            },
+            { initialValueTarget: source },
+          ),
+        // SCIENT-FORK:END
         Atom.setIdleTTL(5 * 60_000),
         Atom.withLabel(`environment-session-state:${environmentId}`),
       );

@@ -1,4 +1,7 @@
-import type { AccountHandoffInsertCodeInput, AccountsSnapshot } from "@t3tools/contracts";
+import type {
+  AccountHandoffInsertCodeInput,
+  AccountsSnapshot,
+} from "@t3tools/contracts/scient/accounts";
 import { useGT } from "gt-react-native";
 import * as Redacted from "effect/Redacted";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";

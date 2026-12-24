@@ -1,9 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ComputeLanguageId,
-  ComputeRuntimeError,
-  computeLanguageIdFromName,
-} from "@scientfactory/compute";
+import { ComputeLanguageId, ComputeRuntimeError } from "@scientfactory/compute";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
@@ -73,16 +69,6 @@ const binding = (hostReady = true) =>
   );
 
 describe("installed Jupyter kernels", () => {
-  it("names languages stably", () => {
-    expect(["C++", "Rust", "C#", "TypeScript", "  "].map(computeLanguageIdFromName)).toEqual([
-      "cpp",
-      "rust",
-      "csharp",
-      "typescript",
-      "kernel",
-    ]);
-  });
-
   it("searches Jupyter's locations in order on each platform", () => {
     const empty = fakeDiscoveryHost({});
     expect(

@@ -1,6 +1,7 @@
 import { dispatchDictation, type DictationDependencies } from "./dictation.ts";
 import type { CloudEngines } from "../transcription/CloudEngines.ts";
-import { DictationError, WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts";
+import { DictationError } from "@t3tools/contracts/scient/chatGptDictation";
+import { WS_METHODS, WsWorkspaceRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import { narratePodcastPassage } from "../scient/podcast/narratePodcastPassage.ts";
 import type { ScientRpcHandlerSubset, ScientRpcObservers } from "../scient/ScientRpcObservers.ts";

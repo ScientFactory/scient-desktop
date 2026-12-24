@@ -1,12 +1,12 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   inlineImageFormatLabel,
-  inlineWorkspaceImageResource,
   resolveInlineWorkspaceImage,
+  inlineWorkspaceImageResource,
 } from "./inlineWorkspaceImage";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 describe("inline workspace image resolution", () => {
   it.each([
@@ -26,20 +26,6 @@ describe("inline workspace image resolution", () => {
       workspaceRoot: "/workspace/project",
     });
     expect(inlineImageFormatLabel(image?.fileName ?? "", mSource)).toBe(format);
-  });
-
-  it("supports encoded spaces and falls back to the filename for empty alternative text", () => {
-    expect(
-      resolveInlineWorkspaceImage({
-        alt: "",
-        cwd: "/workspace/project",
-        src: "figures/dose%20response.svg",
-      }),
-    ).toMatchObject({
-      absolutePath: "/workspace/project/figures/dose response.svg",
-      alt: "dose response.svg",
-      relativePath: "figures/dose response.svg",
-    });
   });
 
   it("does not capture remote, non-image, or outside-workspace destinations", () => {

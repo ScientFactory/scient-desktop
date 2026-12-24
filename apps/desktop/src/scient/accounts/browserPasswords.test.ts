@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Synthetic encryption fixtures never read native credentials.
+// oxlint-disable effecttsgo/node-builtin-import -- Synthetic encryption fixtures never read native credentials.
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";

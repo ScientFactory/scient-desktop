@@ -22,7 +22,7 @@ import type {
   ProviderRuntimeDiagnostics,
   ProviderRuntimePlan,
   ProviderRuntimeSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";

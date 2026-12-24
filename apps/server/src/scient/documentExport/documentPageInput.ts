@@ -1,15 +1,17 @@
 import {
   DOCUMENT_ASSET_URL_PREFIX,
+  type DocumentBundle,
+  type DocumentWarning,
+  type Sha256Digest,
+} from "@t3tools/contracts/scientConversationExport";
+import {
   SCIENT_DOCUMENT_MAX_ASSETS,
   SCIENT_DOCUMENT_MAX_WARNINGS,
   SCIENT_DOCUMENT_PAGE_PROTOCOL,
-  type DocumentBundle,
-  type DocumentWarning,
   type ScientDocumentCaptureId,
   type ScientDocumentPageAsset,
   type ScientDocumentPageInput,
-  type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 
 import { hasImageSignature, imageFormatLabel } from "./imageSignature.ts";
 

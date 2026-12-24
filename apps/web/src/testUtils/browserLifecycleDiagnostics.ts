@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vitest loads this outside the app runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Vitest loads this outside the app runtime.
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import type * as NodeHttp from "node:http";
@@ -14,7 +14,7 @@ import type { TestProject } from "vite-plus/test/node";
 const BROWSER_API_PATH = "/__vitest_browser_api__";
 const RING_EVENTS = 200;
 const TAIL_EVENTS = 100;
-export const MAX_REPORT_BYTES = 64 * 1024;
+const MAX_REPORT_BYTES = 64 * 1024;
 
 type SocketRole = "tester" | "orchestrator" | "other";
 type NavigationCategory = "about-blank" | "same-document" | "same-origin" | "other-origin";
@@ -114,7 +114,7 @@ const keep = (list: Entry[], entry: Entry, limit: number) => {
  * Rolling events until the first unexplained terminal one, whose window is then frozen while
  * later events roll in a separate tail, so cleanup cannot push it out.
  */
-export class LifecycleRecorder {
+class LifecycleRecorder {
   readonly #now: () => number;
   readonly #start: number;
   #seq = 0;

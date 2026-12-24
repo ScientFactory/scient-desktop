@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- A short-lived reader process.
 /**
  * Reads Messages and Mail in a process of its own, started for one check or one look. macOS can
  * keep a long-running process's earlier Full Disk Access denial; a new process is asked afresh,

@@ -2,9 +2,9 @@ import type {
   CustomModel,
   CustomModelConnection,
   CustomModelProtocol,
-  ModelReasoningMetadata,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/customModels";
+import type { ModelReasoningMetadata } from "@t3tools/contracts/modelReasoning";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Equal from "effect/Equal";
 
 /** Compare the authority actually loaded by a process, not the global catalog revision. */

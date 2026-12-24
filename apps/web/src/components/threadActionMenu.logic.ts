@@ -1,4 +1,6 @@
-import type { ContextMenuItem, KeybindingCommand, ThreadGroup } from "@t3tools/contracts";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 // SCIENT-FORK:START — keep the computer awake until a thread is done.
 import { keepAwakeMenu, type KeepAwakeMenuId } from "../scient/keepAwake/menu";
 // SCIENT-FORK:END
@@ -16,6 +18,7 @@ import {
 import type { OpenInNewWindowMenuId } from "../scient/multiWindow/openInNewWindow";
 import type { BrowserProfileMenuId } from "../scient/accounts/threadProfileMenu";
 import { shareMenuItems, type ShareLinkMenuId } from "../scient/cloud/menu";
+import type { FavoriteMenuId } from "../scient/sidebar/favoriteMenu";
 // SCIENT-FORK:END
 
 export type ThreadActionMenuId =
@@ -25,6 +28,7 @@ export type ThreadActionMenuId =
   | ConversationExportMenuId
   | OpenInNewWindowMenuId
   | ShareLinkMenuId
+  | FavoriteMenuId
   // SCIENT-FORK:END
   | "find"
   | "popout"
@@ -175,6 +179,8 @@ export interface ThreadActionMenuState {
   /** Present only where the app can open another window. */
   readonly openInNewWindow?: ContextMenuItem<OpenInNewWindowMenuId> | null;
   readonly browserProfileMenu?: ContextMenuItem<BrowserProfileMenuId> | null;
+  /** Add to or Remove from favorites, a local star listed by the Favorites scope. */
+  readonly favoriteMenu?: ContextMenuItem<FavoriteMenuId> | null;
   // SCIENT-FORK:END
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
@@ -209,6 +215,8 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "find",
     // SCIENT-FORK:START
     "open-in-new-window",
+    "favorite",
+    "unfavorite",
     // SCIENT-FORK:END
     "organize",
     "hand-off",
@@ -434,6 +442,8 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
+    // SCIENT-FORK: favorites are this client's own, so they need no server support.
+    ...(state.favoriteMenu ? [state.favoriteMenu] : []),
     ...(state.supports.snooze
       ? [
           state.isSnoozed
@@ -584,7 +594,11 @@ export function buildSidebarThreadMenuItems(
       },
     ],
   ]);
-  const items = withShortcutDetails(groupedItems, state.shortcutLabel);
+  // SCIENT-FORK:START — rows shared with the icon menu drop their icons here, so
+  // every label starts at one edge.
+  const iconFree = groupedItems.map(({ icon: _icon, ...item }) => item);
+  const items = withShortcutDetails(iconFree, state.shortcutLabel);
+  // SCIENT-FORK:END
   return state.canOperate ? items : lockForReadOnly(items, state.canTriage === true);
 }
 

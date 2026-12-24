@@ -1,4 +1,5 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -13,7 +14,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { draftEnvironmentsSettledAtom } from "~/scient/drafts/draftEnvironmentsSettled";
 import { EmptyWorkspaceStart } from "~/scient/onboarding/EmptyWorkspaceStart";
 // SCIENT-FORK:END
-import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 // SCIENT-FORK:START hosted-landing
@@ -22,6 +22,7 @@ import { HostedLanding } from "~/scient/hosted/HostedLanding";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { pickHomeProject } from "../homeDraft";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -84,25 +85,18 @@ function IndexDraftLanding() {
     expectsPrimaryEnvironment();
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
 
-  const recentProjects = sortScopedProjectsForSidebar(
-    projects.filter((project) => project.archivedAt == null),
+  const homeProject = pickHomeProject({
+    projects,
     threads,
-    "updated_at",
-  );
-  // Keep the primary's cached projects usable while it connects. If every
-  // machine is offline, preserve the existing recency order.
-  const availableProject = recentProjects.find(
-    (project) =>
-      connected.includes(project.environmentId) ||
-      (starting && project.environmentId === primary?.environmentId),
-  );
-  const mostRecentProject =
-    waitingForPrimary && !timedOut ? null : (availableProject ?? recentProjects[0] ?? null);
+    connectedEnvironmentIds: connected,
+    primary,
+  });
+  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
   // SCIENT-FORK:START — the internal Scratch project alone is still an empty workspace.
   const projectsSettled = useAtomValue(draftEnvironmentsSettledAtom);
   const emptyStart =
     threads.length === 0 &&
-    recentProjects.length === 1 &&
+    projects.filter((project) => project.archivedAt == null).length === 1 &&
     mostRecentProject !== null &&
     isScratchProject(
       mostRecentProject,
@@ -110,8 +104,8 @@ function IndexDraftLanding() {
         ? primary.serverConfig?.scratchWorkspaceRoot
         : null,
     );
-  // SCIENT-FORK:END
   const waitingForProjects = (mostRecentProject === null || emptyStart) && !projectsSettled;
+  // SCIENT-FORK:END
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -131,7 +125,7 @@ function IndexDraftLanding() {
     }
     startedAttemptRef.current = attempt;
     // SCIENT-FORK:START — an automatic claim yields to any explicit navigation.
-    void handleNewThread(projectRef, {
+    void handleNewThread(readNewThreadProjectRef(projectRef), {
       replace: true,
       navigationKind: "automatic",
       ...(emptyStart ? { showStartCards: true } : {}),

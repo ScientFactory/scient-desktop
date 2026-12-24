@@ -1,5 +1,6 @@
 import type { AttachmentPdfLocator } from "@scientfactory/document-artifacts";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 /**
  * Which attachment a chat attachment preview shows, as the identity Scient's

@@ -1,5 +1,5 @@
 import { render as _fixtureRender, act } from "../../../test/render";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { createTestCheckpointStore } from "~/scient/markdownEditor/persistence/markdownDraftCheckpointTestkit";
@@ -67,7 +67,6 @@ describe("References bibliography session", () => {
   const onClose = vi.fn();
   const onDraftChange = vi.fn();
   const write = vi.fn();
-  const unchangedFailure = new Error("Synthetic refusal without a native publication");
   let sequence = 0;
 
   type _Fixture = Awaited<ReturnType<typeof setup>>;
@@ -95,7 +94,6 @@ describe("References bibliography session", () => {
         });
       },
       classifyFailure: () => "terminal",
-      describeOutcome: (error) => (error === unchangedFailure ? "unchanged" : null),
       subscribe: () => () => {},
       project: () => {},
     });

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads skills the user points at: files, folders, archives and downloads.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads skills the user points at: files, folders, archives and downloads.
 /**
  * Turns whatever the user gives into skill candidates: a skill folder, a folder or archive with
  * several skills, a `SKILL.md`, a Markdown or text file, a web address, or pasted text. A
@@ -17,10 +17,14 @@ import {
   SKILL_DOCUMENT_FILE,
   skillNameFrom,
 } from "@scientfactory/scient-skills";
-import { type PersonalSkillFailure, ScientSkillManagementError } from "@t3tools/contracts";
+import {
+  type PersonalSkillFailure,
+  ScientSkillManagementError,
+} from "@t3tools/contracts/scientSkills";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { openZipArchive } from "../../zipArchive.ts";
 import {

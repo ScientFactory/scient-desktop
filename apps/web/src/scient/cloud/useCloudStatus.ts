@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScientCloudStatus } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientCloudStatus } from "@t3tools/contracts/scientCloud";
 import { useEffect, useState } from "react";
 
 import { readCloudStatus } from "./serverCloud";

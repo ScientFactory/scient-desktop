@@ -1,8 +1,9 @@
-import { supportsScientClaudePlugins } from "@t3tools/contracts";
+import { supportsScientClaudePlugins } from "@t3tools/contracts/scient/extensions";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   canonicalOmpExecutablePath,
   OmpExecutableGate,

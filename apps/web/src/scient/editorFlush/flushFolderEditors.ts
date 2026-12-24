@@ -3,8 +3,8 @@ import type {
   EditorFlushFileFailure,
   EditorFlushFileLocation,
   EditorFlushResponse,
-  EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/editorFlush";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { getMessages } from "gt-react";
 
@@ -12,7 +12,7 @@ import type {
   TranslatableMessage,
   WorkspaceFileSessionProblem,
   WorkspaceFileSessionRegistry,
-} from "~/components/files/workspaceFileSessionRegistry";
+} from "~/scient/files/workspaceFileSessionRegistry";
 import type { LatexDocumentInputs } from "../latex/latexDocumentInputs";
 import type {
   MarkdownPersistenceLease,

@@ -1,17 +1,15 @@
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { referencedAccountId } from "@t3tools/contracts/scient/accounts";
 import {
-  // SCIENT-FORK:START — Scient Accounts: a generator's key can name an Accounts key.
-  referencedAccountId,
-  // SCIENT-FORK:END
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
-  type ProviderInstanceId,
-  TextGenerationError,
   type TextGeneratorConfig,
   TextGeneratorError,
   type TextGeneratorModel,
   textGeneratorForSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TextGenerationError } from "@t3tools/contracts/git";
 import { toJsonSchemaObject } from "@t3tools/provider-core/server/textGenerationUtils";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -23,7 +21,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 // SCIENT-FORK:END
 import * as Ref from "effect/Ref";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
 // SCIENT-FORK:START — Scient Accounts: a generator's key can name an Accounts key.
 import * as TextGeneratorKeys from "../scient/accounts/textGeneratorKeys.ts";
@@ -245,8 +243,11 @@ export const make = Effect.gen(function* () {
         // An explicit test sends one tiny request: some APIs list models without checking the key.
         const model =
           input.model ??
-          (models.find((candidate) => /haiku|mini|flash|nano/i.test(candidate.id)) ?? models[0])
-            ?.id;
+          (
+            models.find((candidate) =>
+              /(?:^|[^a-z])(?:haiku|mini|flash|nano)(?:$|[^a-z])/i.test(candidate.id),
+            ) ?? models[0]
+          )?.id;
         if (model === undefined) {
           return yield* new TextGeneratorRequestError({
             detail: `${connection.label} lists no models to test with.`,

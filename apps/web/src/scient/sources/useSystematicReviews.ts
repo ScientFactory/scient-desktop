@@ -1,12 +1,12 @@
 import type { ScientSystematicReviewAction } from "@scientfactory/scient-sources";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSystematicReviewChangeResult,
   ScientSystematicReviewConflictChange,
   ScientSystematicReviewConflictsRequest,
   ScientSystematicReviewList,
   ScientSystematicReviewResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import { useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 

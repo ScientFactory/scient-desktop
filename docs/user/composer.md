@@ -85,8 +85,11 @@ and finish uploading before you send. Each message can contain up to 100 files.
 Each image can be up to 10 MiB, with at most 80 MiB of images in one message.
 Other files, including videos, can be up to 50 MiB each, subject to the
 environment's upload support and limit. On web and desktop, an environment on
-this computer, or one you reach directly over Tailscale, takes files up to
-2 GiB each. Provider and model limits still
+this computer, or one you reach directly over your local network or
+Tailscale, takes files up to 2 GiB each. An up-to-date environment takes files up to 2 GiB on any other
+connection too, including Scient Connect: large files go in parts, and a part
+that fails is sent again without restarting the upload. The environment needs
+free disk space of twice the file's size plus 1 GiB. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
 the agent a file path; only [Antigravity](./providers-antigravity.md#models-files-and-permissions)
 sends supported videos to Gemini models as video.
@@ -455,8 +458,9 @@ after you approve it. If your environment isn't reachable over HTTPS or on this 
 OpenRouter shows a code to paste back into Scient instead.
 
 **Local model** reads replies on your selected environment, so the text never leaves it.
-Download a model once from the same settings page, where you can search models and filter them by
-language. The list starts filtered to your language, so clear the filter to see every model.
+Download a model once from the same settings page. After a Scient update, the first playback
+may need an internet connection to update the speech engine. It reuses your downloaded models.
+The list starts filtered to your language, so clear the filter to see every model.
 Kokoro (about 220 MB) is the default, with natural English voices plus Spanish, French, Hindi,
 Italian, and Portuguese. Qwen3-TTS 1.7B (about 2.8 GB) sounds the most natural and reads numbers
 and units best in ten languages, but needs a GPU and about 7 GB of memory; Qwen3-TTS 0.6B (about
@@ -570,8 +574,13 @@ If a provider has not picked up a change to skills, plugins or MCP servers, use 
 session** in the command palette on web and desktop. The conversation continues,
 and your next message starts the agent again with the new setup.
 
-Provider commands must start the message to run. Scient commands such as
-`/model` and skill mentions work on any line.
+Provider commands must start the message to run. `/model` and skill mentions work on any line.
+
+Send `/fork` on its own, or pick it from the slash menu, to open the fork card for the latest
+completed response. While the agent is working, `/fork` forks the running turn with its work so
+far. Pick `/fork-worktree` from the slash menu to open the same card with **New worktree**
+switched on. Both are offered once the conversation has a completed response or a running turn,
+and not while a question or an edit of a queued message is open. See [Continue with another provider](#continue-with-another-provider).
 
 Send `/compact` in an existing conversation to reduce context usage when the
 provider supports it.
@@ -728,6 +737,11 @@ Use Markdown image syntax to embed either kind of media:
 Relative paths resolve from the thread's workspace. Absolute paths and `file://` links refer to
 the environment's machine, even when you connect remotely or use your phone. Supported media
 can live outside the workspace, including in Downloads or `/tmp`.
+
+On the desktop app, right-click media or any file link and choose **Copy file** to paste the
+file itself into Finder, Explorer or another app. A file on a remote environment is downloaded
+first. On Linux with Wayland, return to Scient if you switched away during the download; the
+copy finishes then.
 
 Scient serves the original file without adding it to attachment storage. If that file is moved
 or deleted, its preview can no longer load from the environment. A browser or device may still

@@ -1,4 +1,5 @@
-import { ComposerContextRecord, EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts";
+import { EnvironmentId, ForwardCompatibleArray } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextRecord } from "@t3tools/contracts/composerContext";
 import {
   collectComposerContextReferences,
   toKindScopedComposerContextId,
@@ -10,7 +11,7 @@ import {
   PersistedComposerFileAttachment,
   PersistedComposerImageAttachment,
 } from "./composerDraftStore";
-import { removeInlineContextReference } from "./lib/composerContextReferences";
+import { removeInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 // SCIENT-FORK:START — app windows share the stash; adopt the entries other windows wrote.
 import { onStorageKey } from "./scient/multiWindow/crossWindowMerge";
@@ -60,7 +61,7 @@ function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   for (const { kind, contextId } of collectComposerContextReferences(entry.prompt)) {
     if (kind === "image") prompt = removeInlineContextReference(prompt, contextId).prompt;
   }
-  const cleared = {
+  return {
     ...entry,
     prompt,
     pendingImageCount: 0,
@@ -72,10 +73,6 @@ function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
       ),
     ],
   };
-  // SCIENT-FORK:START — another app window may still be encoding these images; see orphanCleanups.
-  orphanCleanups.set(entry.id, { stored: entry, cleared });
-  // SCIENT-FORK:END
-  return cleared;
 }
 
 export function partitionStashAttachments(
@@ -114,6 +111,8 @@ const unpersistedFinalizedEntryIds = new Set<string>();
 // SCIENT-FORK:START — a failed take removes the entry in memory until the next successful save.
 const unpersistedTakenEntryIds = new Set<string>();
 // SCIENT-FORK:END
+// Locally synthesized orphan entries stay in memory only so they never overwrite storage.
+const orphanedEntries = new Map<string, PromptStashEntry>();
 
 // A Web Lock is released when its tab closes or crashes, so other tabs can tell an image that
 // is still being encoded from one whose encoder is gone. The lock is requested asynchronously,
@@ -176,25 +175,22 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
   written: boolean;
   durable: boolean;
 } {
+  const persisted =
+    orphanedEntries.size === 0
+      ? entries
+      : entries.map((entry) => orphanedEntries.get(entry.id) ?? entry);
   try {
-    // SCIENT-FORK:START — another app window may still be encoding an entry cleaned up here.
-    const storedEntries = toStoredEntries(entries);
     baseStashStorage.setItem(
       PROMPT_STASH_STORAGE_KEY,
       JSON.stringify({
         version: PROMPT_STASH_STORAGE_VERSION,
-        state: { entries: storedEntries },
+        state: { entries: persisted },
       }),
     );
-    // SCIENT-FORK:END
     unpersistedFinalizedEntryIds.clear();
     // SCIENT-FORK:START — app windows share the stash; what this window holds is now stored.
     unpersistedTakenEntryIds.clear();
-    stashWindowSync.didWrite(storedEntries);
-    const storedIds = new Set(storedEntries.map((entry) => entry.id));
-    for (const id of orphanCleanups.keys()) {
-      if (!storedIds.has(id)) orphanCleanups.delete(id);
-    }
+    stashWindowSync.didWrite(persisted);
     // SCIENT-FORK:END
     return { written: true, durable: storageIsDurable };
   } catch (error) {
@@ -239,11 +235,16 @@ function latestEntries(
   }
   const remaining = stored.filter((entry) => !unpersistedTakenEntryIds.has(entry.id));
   // SCIENT-FORK:END
+  for (const id of orphanedEntries.keys()) {
+    if (!storedIds.has(id)) orphanedEntries.delete(id);
+  }
   for (const id of releaseOwnEncoding.keys()) {
     if (!storedIds.has(id)) endOwnEncoding(id);
   }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
   return remaining.map((entry) => {
+    if (!entry.pendingImageCount) orphanedEntries.delete(entry.id);
+    else if (orphanedEntries.has(entry.id)) orphanedEntries.set(entry.id, entry);
     const local = memoryById.get(entry.id);
     if (
       local &&
@@ -253,37 +254,16 @@ function latestEntries(
     ) {
       return local;
     }
-    return entry.id === abandonedEntryId ? clearOrphanedPendingImages(entry) : entry;
+    if (entry.id === abandonedEntryId && entry.pendingImageCount) {
+      orphanedEntries.set(entry.id, entry);
+      return clearOrphanedPendingImages(entry);
+    }
+    return entry;
   });
 }
 
 // SCIENT-FORK:START — app windows share the stash, including unsaved removals.
 const stashWindowSync = createPromptStashWindowSync(readStoredEntries);
-
-/**
- * Pending images cleared on load, keyed by entry id. Encoders do not survive a reload, but the
- * window that stashed the entry may still be open and about to finish them. The clearing is
- * only how this window shows the entry: what it stores, and what window sync compares, stays the
- * stored entry until this window changes or takes it, or the encoding window finishes it.
- */
-const orphanCleanups = new Map<
-  string,
-  { readonly stored: PromptStashEntry; readonly cleared: PromptStashEntry }
->();
-
-function toStoredEntries(entries: ReadonlyArray<PromptStashEntry>): PromptStashEntry[] {
-  return entries.map((entry) => {
-    const cleanup = orphanCleanups.get(entry.id);
-    return cleanup?.cleared === entry ? cleanup.stored : entry;
-  });
-}
-
-function fromStoredEntries(entries: ReadonlyArray<PromptStashEntry>): PromptStashEntry[] {
-  return entries.map((entry) => {
-    const cleanup = orphanCleanups.get(entry.id);
-    return cleanup?.stored === entry ? cleanup.cleared : entry;
-  });
-}
 // SCIENT-FORK:END
 
 interface PromptStashStoreState {
@@ -346,6 +326,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!written) unpersistedTakenEntryIds.add(entryId);
     // SCIENT-FORK:END
     unpersistedFinalizedEntryIds.delete(entryId);
+    orphanedEntries.delete(entryId);
     endOwnEncoding(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
@@ -360,6 +341,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!existing) return { attached: false, durable: true };
     // Also after a rejected write: other tabs must not wait on a save that is not running.
     endOwnEncoding(entryId);
+    orphanedEntries.delete(entryId);
     const keptImageIds = new Set(images.attachments.map((image) => image.id));
     let prompt = existing.prompt;
     for (const id of images.sourceImageIds) {
@@ -414,14 +396,14 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 // Another window's save is readable here before its storage event arrives.
 function adoptStoredEntries(): void {
   const local = usePromptStashStore.getState().entries;
-  const merged = fromStoredEntries(stashWindowSync.adoptStored(toStoredEntries(local)));
+  const merged = stashWindowSync.adoptStored(local);
   const entries = latestEntries(merged);
   if (entries !== local) usePromptStashStore.setState({ entries });
 }
 
-// Memory was hydrated from one read of storage; mapping its cleanups back gives that read.
+// Memory was hydrated from one read of storage.
 function setStoredBaseline(): void {
-  stashWindowSync.setBaseline(toStoredEntries(usePromptStashStore.getState().entries));
+  stashWindowSync.setBaseline(usePromptStashStore.getState().entries);
 }
 
 setStoredBaseline();

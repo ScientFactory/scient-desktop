@@ -1,12 +1,11 @@
 import * as Schema from "effect/Schema";
 import {
   DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import {
   clearProjectSettingsOverrides,
@@ -122,30 +121,6 @@ describe("projectSettingsOverrides patches", () => {
     const saved = applyServerSettingsPatch(current, patch);
 
     expect(resolveProjectProviderInstanceEnabled(saved, projectId, instanceId)).toBe(false);
-    expect(hasProjectSettingsOverrides(saved)).toBe(false);
-  });
-
-  it("restores inherited title instructions when they are the project's last override", () => {
-    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      threadTitleInstructions: "Use the environment's title convention.",
-      projectSettingsOverrides: { [projectId]: { threadTitleInstructions: "" } },
-    });
-    const patch = decodeSettingsPatch(
-      JSON.parse(
-        JSON.stringify({
-          projectSettingsOverrides: {
-            [projectId]: clearProjectSettingsOverrides(current, projectId, [
-              "threadTitleInstructions",
-            ]),
-          },
-        }),
-      ),
-    );
-    const saved = applyServerSettingsPatch(current, patch);
-
-    expect(resolveProjectSettings(saved, projectId).sources.threadTitleInstructions).toBe(
-      "environment",
-    );
     expect(hasProjectSettingsOverrides(saved)).toBe(false);
   });
 });

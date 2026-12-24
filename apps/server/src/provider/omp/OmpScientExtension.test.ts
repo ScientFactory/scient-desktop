@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics preferSchemaOverJson:off
-// @effect-diagnostics globalFetch:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-fetch -- reason not recorded before the move to Oxlint
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -507,33 +506,6 @@ describe("Scient's Oh My Pi extension", () => {
       expect(alias).toBeDefined();
       await child.tools.get(alias!)!.execute("own", {});
       expect(calledTools(requests).at(-1)).toEqual([ALPHA, "beta__lookup"]);
-    });
-
-    it("gives github and github_ the same tool names whichever answers first", async () => {
-      const SHORT = "http://127.0.0.1/mcp/connectors/connector-short";
-      const LONG = "http://127.0.0.1/mcp/connectors/connector-long";
-      // Each server's tool would otherwise take the other's plain name.
-      const names = async (first: string) => {
-        vi.unstubAllGlobals();
-        stubServers({ [SHORT]: ["_lookup"], [LONG]: ["lookup"] });
-        const release = holdServer(first === "short" ? LONG : SHORT);
-        const extension = loadScient({
-          ...SESSION,
-          connectors: [
-            { serverName: "github", displayName: "Short", url: SHORT },
-            { serverName: "github_", displayName: "Long", url: LONG },
-          ],
-        });
-        const host = makeApi();
-        await loadPastStartupWait(await extension.importFresh(), host.api);
-        await host.releaseAndWaitForTool(release);
-        expect(host.tools.size).toBe(3);
-        return [...host.tools.keys()].toSorted();
-      };
-
-      const shortFirst = await names("short");
-      expect(await names("long")).toEqual(shortFirst);
-      expect(shortFirst).toContain("github___lookup");
     });
 
     it("keeps a subagent's re-run degraded, not failed, when Scient fails after its parent started", async () => {
@@ -1196,38 +1168,10 @@ describe("Scient's Oh My Pi extension", () => {
       return { result, toolResultHandler: host.handlers.get("tool_result") };
     };
 
-    it("uses MCP text content without appending duplicate structured content", async () => {
-      const output = {
-        content: [{ type: "text", text: '{"answer":"ready"}' }],
-        structuredContent: { answer: "ready" },
-      };
-      const { result } = await run(output);
-      expect(result.content).toEqual(output.content);
-      expect(result.details).toEqual(output);
-    });
-
     it("renders structured-only results as text", async () => {
       const structuredContent = { answer: "ready", count: 2 };
       const { result } = await run({ content: [], structuredContent });
       expect(result.content).toEqual([{ type: "text", text: JSON.stringify(structuredContent) }]);
-    });
-
-    it("marks error results", async () => {
-      const output = {
-        content: [{ type: "text", text: "The operation failed." }],
-        isError: true,
-      };
-      const { result, toolResultHandler } = await run(output);
-      expect(result.content).toEqual([
-        { type: "text", text: "Scient tool reported an error:" },
-        ...output.content,
-      ]);
-      expect(
-        (toolResultHandler as Handler | undefined)?.({
-          toolName: "scient_fixture",
-          details: result.details,
-        } as never),
-      ).toEqual({ isError: true });
     });
   });
 

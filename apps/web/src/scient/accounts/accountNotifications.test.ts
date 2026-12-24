@@ -1,13 +1,14 @@
 import { getMessages } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   AccountApprovalId,
   AccountId,
-  EnvironmentId,
-  ThreadId,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { watchPasswordUpdates } from "./passwordUpdates";
 import { toastManager } from "~/components/ui/toast";
 import { watchAccountNotifications } from "./accountNotifications";

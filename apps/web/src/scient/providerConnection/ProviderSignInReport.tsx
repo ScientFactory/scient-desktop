@@ -1,4 +1,4 @@
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { T } from "gt-react";
 import type { ComponentProps, ReactNode } from "react";
 

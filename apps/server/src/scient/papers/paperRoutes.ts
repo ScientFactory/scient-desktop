@@ -1,4 +1,4 @@
-import type { AccountId, AccountSummary, PaperRoute } from "@t3tools/contracts";
+import type { AccountId, AccountSummary, PaperRoute } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import {
   institutionLinkFromButton,

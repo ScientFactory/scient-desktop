@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - The abortable decoder owns process signals and waits for OS exit.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- The abortable decoder owns process signals and waits for OS exit.
 import * as NodeChildProcess from "node:child_process";
 import { frameSize, sampleRate } from "./windows.ts";
 

@@ -4,7 +4,11 @@
  * before the policy and which reads them as it opens. Nothing here imports either, so each loads
  * on its own, in any order.
  */
-import type { ClientActivityLease, ClientKind, HostPowerSnapshot } from "@t3tools/contracts";
+import type {
+  ClientActivityLease,
+  ClientKind,
+  HostPowerSnapshot,
+} from "@t3tools/contracts/background";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

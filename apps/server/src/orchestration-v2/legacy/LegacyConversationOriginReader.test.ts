@@ -1,14 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { OrchestrationConversationImport, MessageId, ThreadId } from "@t3tools/contracts";
+import { OrchestrationConversationImport } from "@t3tools/contracts/scientConversationOrigin";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { layerMemory as SqlitePersistenceMemory } from "../../persistence/Sqlite.ts";
-import {
-  readInheritedTurnIds,
-  toConversationImportMarker,
-} from "./LegacyConversationOriginReader.ts";
+import { readInheritedTurnIds } from "./LegacyConversationOriginReader.ts";
 import {
   makeForkLineageQueries,
   toForkLineageMarker,
@@ -27,14 +25,6 @@ const origin = {
   omissions: [{ _tag: "range-truncated" as const, throughMessageN: 2 }],
 };
 const encodeOrigin = Schema.encodeEffect(Schema.fromJsonString(OrchestrationConversationImport));
-
-it("keeps unreadable persisted origins absent without guessing provenance", () => {
-  for (const json of [undefined, null, "{}", "not json", '{"source":"unknown"}']) {
-    assert.isNull(toConversationImportMarker(json));
-  }
-  assert.isNull(toForkLineageMarker(undefined));
-  assert.deepEqual(importMarkerField(undefined), {});
-});
 
 it.layer(SqlitePersistenceMemory)("persisted conversation origin readers", (it) => {
   it.effect("keeps direct import provenance separate from local fork lineage", () =>

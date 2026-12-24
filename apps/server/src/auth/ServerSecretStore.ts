@@ -311,18 +311,13 @@ export const make = Effect.gen(function* () {
             yield* syncSecretsDirectory;
             // SCIENT-FORK:END
           }).pipe(
-            Effect.catch((cause) =>
-              fileSystem.remove(tempPath).pipe(
-                Effect.ignore,
-                Effect.flatMap(() =>
-                  Effect.fail(
-                    new SecretStorePersistError({
-                      resource: `secret ${name}`,
-                      cause,
-                    }),
-                  ),
-                ),
-              ),
+            Effect.ensuring(fileSystem.remove(tempPath, { force: true }).pipe(Effect.ignore)),
+            Effect.mapError(
+              (cause) =>
+                new SecretStorePersistError({
+                  resource: `secret ${name}`,
+                  cause,
+                }),
             ),
           ),
         );

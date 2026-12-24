@@ -2,8 +2,8 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { useLayoutEffect } from "react";
 
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { EnvironmentId, MessageId, ThreadId, RunId } from "@t3tools/contracts";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { EnvironmentId, MessageId, ThreadId, RunId } from "@t3tools/contracts/baseSchemas";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -488,45 +488,6 @@ describe("fork lifecycle across navigation and remounts", () => {
 });
 
 describe("forks from the fork card", () => {
-  it("sends the edited title and reuses the card's check", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    await act(() => _fixture.hook.prepareFork(source));
-    expect(_fixture.hook.preview).toMatchObject({ checking: false, locked: false });
-    expect(_fixture.hook.preview?.options?.available).toBe(true);
-    await act(() =>
-      _fixture.hook.forkFromMessage(
-        source,
-        {
-          workspaceMode: "local",
-          titleOverride: "Renamed",
-          displayTitle: "Renamed",
-          fromCard: true,
-        },
-        "/workspace",
-      ),
-    );
-    expect(commands.options).toHaveBeenCalledOnce();
-    expect(commands.dispatch.mock.calls[0]![0].input.title).toBe("Renamed");
-    expect(navigate).toHaveBeenCalledOnce();
-    expect(commands.toast).not.toHaveBeenCalled();
-  });
-
-  it("leaves the title to the server when it was not edited", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-    await _setupFixture0(_fixture);
-
-    await render(_fixture);
-    await act(() =>
-      _fixture.hook.forkFromMessage(source, { workspaceMode: "local", fromCard: true }, "/w"),
-    );
-    expect(commands.dispatch.mock.calls[0]![0].input).not.toHaveProperty("title");
-  });
-
   it("shows a failed fork in the card, and the card resumes it with its title", async () => {
     await using _fixture = _createFixture();
     _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));

@@ -2,7 +2,7 @@ import {
   AuthProvidersManageScope,
   sessionGrantsScope,
   type SessionGrantInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
 
 /**
  * Whether the session may change provider configuration on an environment.

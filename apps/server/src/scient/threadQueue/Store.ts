@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Read-only compatibility reader for v1 JSON queue files.
+// oxlint-disable effecttsgo/node-builtin-import -- Read-only compatibility reader for v1 JSON queue files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -6,9 +6,9 @@ import {
   SCIENT_THREAD_QUEUE_MAX_BYTES_PER_THREAD,
   SCIENT_THREAD_QUEUE_MAX_ITEMS_PER_THREAD,
   ScientThreadQueueItem,
-  ThreadId,
   type ScientThreadQueueSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientThreadQueue";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 const LegacyQueue = Schema.Struct({

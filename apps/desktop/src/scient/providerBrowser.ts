@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A regular, user-controlled Chrome window outlives the IPC call.
+// oxlint-disable effecttsgo/node-builtin-import -- A regular, user-controlled Chrome window outlives the IPC call.
 import * as NodeChildProcess from "node:child_process";
 import { app } from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";

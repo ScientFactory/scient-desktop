@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise the real skill release filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise the real skill release filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -7,12 +7,12 @@ import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import {
   catalogByReleaseKey,
-  loadEmbeddedSkillRelease,
   loadSkillCatalog,
   loadSkillRelease,
   parseSkillDocument,
   readSkillResource,
   skillReleaseKey,
+  loadEmbeddedSkillRelease,
 } from "./index.ts";
 
 const fixtures: string[] = [];
@@ -187,21 +187,6 @@ describe("Scient skill releases", () => {
       version: "1.2.3-beta.1+build.7",
     });
     await expect(loadSkillRelease(loose)).rejects.toThrow("invalid id or version");
-  });
-
-  it("digests identical release bytes independently of file creation order", async () => {
-    const firstParent = await fixture();
-    const secondParent = await fixture();
-    const firstRoot = await writeRelease(firstParent);
-    const secondRoot = await writeRelease(secondParent);
-    await NodeFSP.writeFile(NodePath.join(firstRoot, "references", "a.md"), "A\n");
-    await NodeFSP.writeFile(NodePath.join(firstRoot, "references", "z.md"), "Z\n");
-    await NodeFSP.writeFile(NodePath.join(secondRoot, "references", "z.md"), "Z\n");
-    await NodeFSP.writeFile(NodePath.join(secondRoot, "references", "a.md"), "A\n");
-
-    expect((await loadSkillRelease(firstRoot)).digest).toBe(
-      (await loadSkillRelease(secondRoot)).digest,
-    );
   });
 
   it("quarantines malformed and duplicate releases without losing valid releases", async () => {

@@ -51,6 +51,12 @@ describe("browser profile page classification", () => {
       page: { ...page, passwordField: true, deniedText: true },
       result: "denied",
     },
+    // Google's "Access required" in Hebrew: no English text, but the load answered 403.
+    {
+      name: "a page refused with 403 in another language",
+      page: { ...page, title: "הגישה נדחתה", status: 403 },
+      result: "denied",
+    },
     { name: "failed inspection", page: undefined, result: "error" },
     {
       name: "insecure final URL",

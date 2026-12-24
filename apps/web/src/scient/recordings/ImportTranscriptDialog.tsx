@@ -10,7 +10,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../../components/ui/dialog";
-import { languageLabel } from "../../lib/languageLabel";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { transcriptionCommand } from "../../rpc/transcription";
 import { RecordingSelect } from "./RecordingSelect";
 import { fileName, type Project } from "./recordingTypes";
@@ -184,7 +184,8 @@ export function ImportTranscriptDialog({
               <p role="status" className="text-xs text-muted-foreground">
                 {quality
                   ? [
-                      quality.subtitleLanguage && languageLabel(quality.subtitleLanguage, locale),
+                      quality.subtitleLanguage &&
+                        speechLanguageLabel(quality.subtitleLanguage, locale),
                       quality.coverage != null &&
                         gt`${{ percent: Math.round(100 * quality.coverage) }}% speech coverage`,
                       quality.wordErrorRate != null &&

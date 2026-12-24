@@ -1,4 +1,5 @@
-import type { ProviderStoreEntry, ServerProvider } from "@t3tools/contracts";
+import type { ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { type AccountServiceRoute, isAccountRoute } from "./accountServices";
 import { storeInstallTarget } from "./extensionsView";

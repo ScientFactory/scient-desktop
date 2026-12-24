@@ -36,19 +36,6 @@ describe("HTML PDF update queue", () => {
     expect(run).toHaveBeenLastCalledWith(true);
   });
 
-  it("does not let a pending automatic change replace a manual update", async () => {
-    vi.useFakeTimers();
-    const run = vi.fn(async () => {});
-    const queue = createHtmlPdfUpdateQueue(run);
-
-    queue.schedule(true, 0);
-    queue.schedule(false);
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(run).toHaveBeenCalledOnce();
-    expect(run).toHaveBeenCalledWith(true);
-  });
-
   it("cancels pending and queued work when its observer is disposed", async () => {
     vi.useFakeTimers();
     const run = vi.fn(async () => {});

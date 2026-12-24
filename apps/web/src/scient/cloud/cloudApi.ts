@@ -16,7 +16,7 @@ import {
   type EnrollComputerRequest,
   type PatchShareRequest,
 } from "@scientfactory/scient-cloud/api";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 
 import { decodeCloudConversation } from "./cloudConversationCodec";

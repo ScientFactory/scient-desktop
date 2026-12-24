@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The scenario stages local ACP executables.
+// oxlint-disable effecttsgo/node-builtin-import -- The scenario stages local ACP executables.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

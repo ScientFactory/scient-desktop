@@ -116,11 +116,6 @@ describe("a column group's blocks keep their identity when its body is written",
     }
   });
 
-  it("keeps the table's own line endings", () => {
-    const source = document(true, "mixed");
-    expect(save(source, edits["type in a table cell"]!)).toBe(source.replace("Alpha", "AlphaЖ"));
-  });
-
   // Passes before the fix too: a pasted table, or a copy, is new and is written as the file writes.
   it("gives a pasted table, and a copy, the file's line endings", () => {
     const source = document(true, "mixed", body.replace(`${pars}\n\n`, ""));

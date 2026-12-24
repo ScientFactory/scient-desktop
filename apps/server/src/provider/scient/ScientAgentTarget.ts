@@ -1,11 +1,15 @@
 import { OMP_MINIMUM_VERSION } from "@scientfactory/provider-runtime";
-import { ProviderDriverKind, type ProviderInstanceEnvironment } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  type ProviderInstanceEnvironment,
+} from "@t3tools/contracts/providerInstance";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { OMP_RPC_PROTOCOL_V2 } from "effect-omp-rpc/schema";
 
 import { agentProcessEnvironment } from "../agentProcessEnvironment.ts";
 import type { OmpTarget } from "../omp/OmpTarget.ts";
+import { isOfferedScientAgentAccount } from "../../scient/providerLifecycle/ScientAgentConnectionActions.ts";
 
 /** The oldest Scient Agent release this server drives. */
 const SCIENT_AGENT_MINIMUM_VERSION = "0.1.0";
@@ -20,6 +24,9 @@ const SCIENT_AGENT_PRODUCT = "scient-agent";
 
 /** What `scient-agent --runtime-info` prints: one JSON object. */
 const ScientAgentRuntimeInfo = Schema.Struct({
+  capabilities: Schema.optionalKey(
+    Schema.Struct({ modelDiscoveryRefresh: Schema.optionalKey(Schema.Boolean) }),
+  ),
   product: Schema.String,
   version: Schema.String,
   upstream: Schema.Struct({ name: Schema.String, version: Schema.String }),
@@ -125,7 +132,13 @@ export const scientAgentTarget: OmpTarget = {
       upstream.name === SCIENT_AGENT_UPSTREAM &&
       isSupportedUpstreamVersion(upstream.version) &&
       rpcProtocolVersions.includes(OMP_RPC_PROTOCOL_V2)
-      ? { version, runtimeVersion: upstream.version }
+      ? {
+          version,
+          runtimeVersion: upstream.version,
+          ...(info.value.capabilities?.modelDiscoveryRefresh === true
+            ? { modelDiscoveryRefresh: true }
+            : {}),
+        }
       : undefined;
   },
   unsupportedDetail: `This is not a Scient Agent release this version of Scient supports (${SCIENT_AGENT_MINIMUM_VERSION} or newer). Check the configured executable.`,
@@ -135,6 +148,10 @@ export const scientAgentTarget: OmpTarget = {
   minimumVersion: SCIENT_AGENT_MINIMUM_VERSION,
   noModelsHint:
     "Sign in to a model account, add a custom model in Settings, or start a local model server such as Ollama.",
+  offersModel: (model) => isOfferedScientAgentAccount(model.provider),
+  // Apple's on-device model holds 8,192 tokens; the agent's opening prompt alone is over 21,000.
+  unavailableModelReason: (model) =>
+    model.provider === "apple" ? "Too small to hold Scient Agent's instructions." : undefined,
   // Each release is checked to resume the sessions earlier releases wrote, so threads keep their
   // native history across an update to a later Oh My Pi, major or not.
   resumesEarlierUpstreamSessions: true,

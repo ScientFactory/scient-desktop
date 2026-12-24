@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ChatAttachmentId,
-  ChatFileAttachment,
-  type OrchestrationV2ThreadProjection,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Effect from "effect/Effect";
@@ -232,6 +229,26 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("refuses a runtime mode change that would detach a session mid-turn", () => {
+    const fixedMode = Story.make({
+      name: "run-execution-fixed-runtime-mode",
+      providers: {
+        codex: { capabilities: { sessions: { supportsRuntimeModeSwitchInSession: false } } },
+      },
+    });
+    const t1 = Thread.ref("runtime-mode-mid-turn");
+    return fixedMode(
+      Story.runningTurn(t1, "long answer"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.rejected(
+        "OrchestratorDispatchError",
+        /Stop the current turn to change the runtime mode/,
+      ),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+    );
+  });
+
   describe("paragraph streaming", () => {
     const paragraphs = Story.make({
       name: "run-execution-paragraphs",
@@ -415,13 +432,11 @@ describe("Regressions: Run Execution", () => {
 
       // Stop commits while the provider is still accepting the prompt.
       Story.when(Thread.stop(t1)),
-      // SCIENT-FORK: interrupt only the accepted native turn, after its receipt.
+      // SCIENT-FORK:START — Stop wins at Codex admission before a native turn exists.
       Story.runs(t1, ["running"]),
       Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
-      Story.turnInterrupts(t1),
-      // Let the receipt retry see the settled turn and retire without a second interrupt.
-      Story.advance("1 second"),
+      Story.projection(t1, (p) => assert.isEmpty(p.providerTurns)),
+      // SCIENT-FORK:END
       Story.runs(t1, ["interrupted"]),
     );
   });

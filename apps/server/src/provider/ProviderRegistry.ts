@@ -1,14 +1,21 @@
 import {
+  makeModelRefreshRequests,
+  makeInstanceModelRefreshReservations,
+} from "./ModelRefreshRequests.ts";
+import {
   defaultInstanceIdForDriver,
-  isProviderWorkspaceSnapshotCurrent,
-  isProviderWorkspaceSnapshotPending,
   ProviderDriverKind,
   type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import {
+  isProviderWorkspaceSnapshotCurrent,
+  isProviderWorkspaceSnapshotPending,
   type ProviderRuntimeModeLimit,
-  type SecretReference,
   type ServerProvider,
   type ServerProviderUpdateState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import type { ProviderDriverError } from "./Errors.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -31,13 +38,13 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hasUsableModel } from "@t3tools/shared/model"; // SCIENT-FORK
 
-import { applyAutomaticModelDefaults } from "@t3tools/shared/model";
+import { publishProviderSnapshot } from "./publishProviderSnapshot.ts"; // SCIENT-FORK
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
-import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
@@ -68,6 +75,7 @@ import type { ProviderSnapshotSource } from "./builtInProviderCatalog.ts";
 import * as Random from "effect/Random";
 import {
   mergeScientProviderModel,
+  scientClaudeModelsFromOtherGateway,
   scientRetainMissingProviderModels,
 } from "./ScientProviderModelMerge.ts";
 import { makeScientProviderInstanceActions } from "./ScientProviderInstanceActions.ts";
@@ -86,11 +94,11 @@ import {
 import { nextInventoryReadSequence } from "./ProviderNativeInventory.ts";
 // SCIENT-FORK:END
 
-import {
-  ProviderInstanceId as ProviderInstanceIdSchema,
-  type ProviderConnectionOperation,
-  type ProviderRuntimeSummary,
-} from "@t3tools/contracts";
+import { ProviderInstanceId as ProviderInstanceIdSchema } from "@t3tools/contracts/providerInstance";
+import type {
+  ProviderConnectionOperation,
+  ProviderRuntimeSummary,
+} from "@t3tools/contracts/providerLifecycle";
 
 import * as Schema from "effect/Schema";
 
@@ -116,6 +124,18 @@ export class ProviderRegistryRefreshError extends Schema.TaggedError<ProviderReg
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+// SCIENT-FORK:START — an explicit model refresh is also the native health probe.
+/** Set while a caller prepares an explicit refresh, so its preliminary probes leave these alone. */
+export const NativeModelRefreshOwnsProbe = Context.Reference<boolean>(
+  "scient/NativeModelRefreshOwnsProbe",
+  { defaultValue: () => false },
+);
+
+/** `refreshModels` on these instances runs and publishes the whole health probe. */
+export const refreshesModelsWithProbe = (instance: ProviderInstance) =>
+  instance.driverKind === "scient" && instance.enabled && instance.refreshModels !== undefined;
+// SCIENT-FORK:END
 
 export interface ProviderRegistryShape {
   readonly getProviders: Effect.Effect<ReadonlyArray<ServerProvider>>;
@@ -160,10 +180,18 @@ export interface ProviderRegistryShape {
     /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
     readonly scanCwd?: string;
     readonly fresh?: boolean;
+    /** Skip providers whose scan finds only skills and commands. */
+    readonly modelsOnly?: boolean;
     // SCIENT-FORK:START — explicit full-inventory reads await native listing publication.
     readonly awaitNativeInventory?: boolean;
     // SCIENT-FORK:END
   }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+
+  /**
+   * Queues a rescan of `cwd` for every instance that already scanned it, for when T3 itself
+   * changed its skills (a worktree setup script). Clients refetch when the result differs.
+   */
+  readonly rescanWorkspace: (cwd: string) => Effect.Effect<void>;
 
   /**
    * Modes the instance offers that cannot run in `scanCwd`. Empty for an unknown instance and
@@ -190,6 +218,18 @@ export interface ProviderRegistryShape {
    * minutes. When it changed, recheck latest CLI versions and probe providers.
    */
   readonly refreshModelCatalog: Effect.Effect<void>;
+  readonly reserveInstanceModelRefresh: (
+    instance: ProviderInstance,
+  ) => Effect.Effect<Effect.Effect<void, ProviderDriverError>, never, Scope.Scope>;
+  readonly runModelRefreshRequest: (
+    key: string,
+    run: Effect.Effect<ReadonlyArray<ServerProvider>, ProviderSetupError>,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>, ProviderSetupError>;
+
+  /** Publish an already-refreshed current instance through the canonical registry merge. */
+  readonly synchronizeInstanceSnapshot: (
+    instance: ProviderInstance,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
   /**
    * Refresh usage limits without login-shell PATH, maintenance, or full health probes.
@@ -468,7 +508,7 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
       provider.auth.status !== "unknown"
     );
   }
-  // SCIENT-FORK:START — Claude, Droid, Pi and Scient Agent catalogs are authoritative.
+  // SCIENT-FORK:START — Droid, Pi and Scient Agent catalogs are authoritative.
   const scientRetain = scientRetainMissingProviderModels(provider);
   if (scientRetain !== undefined) return scientRetain;
   // SCIENT-FORK:END
@@ -486,6 +526,13 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
     // Kiro is ready once `whoami` confirms the account, even when `--list-models` failed and
     // the snapshot fell back to the built-in list.
     return true;
+  }
+
+  if (provider.driver === ProviderDriverKind.make("claudeAgent")) {
+    // Claude Code keeps one gateway model cache per Claude home, for one base URL at a time, so a
+    // ready probe can omit this instance's gateway models after another instance or a terminal
+    // `claude` on a different gateway rewrote that cache.
+    return provider.status !== "ready" || provider.modelsIncomplete === true;
   }
 
   const isAntigravity = provider.driver === ProviderDriverKind.make("antigravity");
@@ -634,7 +681,7 @@ const retainsReadyCatalog = (
   nextProvider.installed &&
   (status === "error" || status === "warning") &&
   nextProvider.auth.status !== "unauthenticated" &&
-  models.length > 0 &&
+  hasUsableModel(models) && // SCIENT-FORK: an agent's list also keeps models that went away.
   (previousProvider.status === "ready" ||
     // Usage and metadata updates republish the same check.
     (previousProvider.modelsRetained === true &&
@@ -643,20 +690,38 @@ const retainsReadyCatalog = (
 export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
+  // SCIENT-FORK: how the registry publishes a snapshot; the previous one was published so.
+  publish?: (provider: ServerProvider) => ServerProvider,
 ): ServerProvider => {
-  if (!previousProvider) {
+  if (
+    !previousProvider ||
+    previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing
+  ) {
     return nextProvider;
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  // SCIENT-FORK:START — an incomplete Claude list keeps only the same gateway's models.
+  const models = mergeProviderModels(
+    scientClaudeModelsFromOtherGateway(previousProvider, nextProvider)
+      ? { ...nextProvider, modelsIncomplete: false }
+      : nextProvider,
+    previousProvider.models,
+    nextProvider.models,
+  );
+  // SCIENT-FORK:END
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
-  const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
-    ? previousProvider.workspaceSnapshots
-    : previousProvider.workspaceSnapshots?.map((snapshot) => ({
-        ...snapshot,
-        modelsPending: true,
-      }));
+  // SCIENT-FORK: compare as published too; curated defaults and the default model it marks
+  // are derived from the catalog, not part of it.
+  const previousWorkspaceSnapshots =
+    Equal.equals(models, previousProvider.models) ||
+    (publish !== undefined &&
+      Equal.equals(publish({ ...nextProvider, models }).models, previousProvider.models))
+      ? previousProvider.workspaceSnapshots
+      : previousProvider.workspaceSnapshots?.map((snapshot) => ({
+          ...snapshot,
+          modelsPending: true,
+        }));
   const nextWorkspaceSnapshots = nextProvider.workspaceSnapshots;
   // A provider reports only folders its own sessions saw, so registry scans of other folders stay.
   const workspaceSnapshots =
@@ -784,6 +849,8 @@ export const layer = Layer.effect(
       Effect.orElseSucceed(() => false),
     );
     const serviceScope = yield* Effect.scope;
+    const runModelRefreshRequest = yield* makeModelRefreshRequests();
+    const reserveInstanceModelRefresh = yield* makeInstanceModelRefreshReservations();
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -862,15 +929,9 @@ export const layer = Layer.effect(
       ),
     );
     const initialManifest = yield* manifestService.current;
-    const classifyCompatibility = (
-      provider: ServerProvider,
-      manifest: ModelManifest.ModelManifestData,
-    ) =>
-      applyProviderCompatibility(
-        { ...provider, models: applyAutomaticModelDefaults(provider.driver, provider.models) },
-        manifest.compatibility,
-        ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-      );
+    // SCIENT-FORK: every published model carries Scient's curated picker default; automatic text
+    // generation publishes the same way.
+    const classifyCompatibility = publishProviderSnapshot;
     const providersRef = yield* Ref.make<ReadonlyArray<ServerProvider>>(
       bootProviders.map((provider) => classifyCompatibility(provider, initialManifest)),
     );
@@ -977,6 +1038,7 @@ export const layer = Layer.effect(
         readonly publish?: boolean;
         readonly persist?: boolean;
         readonly replace?: boolean;
+        readonly reportedBy?: ProviderInstance;
       },
     ) {
       const manifest = yield* manifestService.current;
@@ -987,6 +1049,8 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
+      if (options?.reportedBy && !(yield* isCurrentInstance(options.reportedBy)))
+        return yield* Ref.get(providersRef);
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -1002,7 +1066,11 @@ export const layer = Layer.effect(
               key,
               options?.replace === true
                 ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+                : mergeProviderSnapshot(
+                    mergedProviders.get(key),
+                    provider,
+                    (merged) => classifyCompatibility(merged, manifest), // SCIENT-FORK
+                  ),
             );
           }
 
@@ -1052,6 +1120,7 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       options?: {
         readonly publish?: boolean;
+        readonly reportedBy?: ProviderInstance;
       },
     ) {
       // Latest-version status cannot resolve a failed recommended-version install.
@@ -1205,7 +1274,23 @@ export const layer = Layer.effect(
         .getInstance(instance.instanceId)
         .pipe(Effect.map((current) => current === instance));
 
+    const synchronizeInstanceSnapshot = Effect.fn("synchronizeInstanceSnapshot")(function* (
+      instance: ProviderInstance,
+    ) {
+      if (!(yield* isCurrentInstance(instance))) return yield* Ref.get(providersRef);
+      const source = buildSnapshotSource(instance);
+      const snapshot = yield* source.getSnapshot;
+      if (!(yield* isCurrentInstance(instance))) return yield* Ref.get(providersRef);
+      const correlated = yield* correlateSnapshotWithSource(source, snapshot);
+      return yield* syncProvider(correlated, { reportedBy: instance });
+    });
+
     const refreshOneSource = Effect.fn("refreshOneSource")(function* (instance: ProviderInstance) {
+      // SCIENT-FORK:START — a late preliminary probe must not replace the explicit result.
+      if (refreshesModelsWithProbe(instance) && (yield* NativeModelRefreshOwnsProbe)) {
+        return yield* Ref.get(providersRef);
+      }
+      // SCIENT-FORK:END
       const providerSource = buildSnapshotSource(instance);
       // Enrichment can publish a newer snapshot before refresh returns its pre-enrichment probe.
       const probe = yield* providerSource.refresh.pipe(
@@ -1299,7 +1384,11 @@ export const layer = Layer.effect(
     );
     const cacheGenerationRef = yield* Ref.make(0);
     const refreshAllInFlightRef = yield* Ref.make<
-      Option.Option<{ readonly completion: RefreshAllCompletion; readonly generation: number }>
+      Option.Option<{
+        readonly completion: RefreshAllCompletion;
+        readonly generation: number;
+        readonly skipsNativeProbe: boolean;
+      }>
     >(Option.none());
 
     // What the last full pass could see; a later manifest fetch does not reach providers by itself.
@@ -1308,6 +1397,7 @@ export const layer = Layer.effect(
     const refreshAll = Effect.fn("refreshAll")(function* () {
       yield* refreshHostPath;
       const targetGeneration = yield* Ref.get(cacheGenerationRef);
+      const skipsNativeProbe = yield* NativeModelRefreshOwnsProbe;
       while (true) {
         const currentGeneration = yield* Ref.get(cacheGenerationRef);
         const claimed = yield* Ref.modify(
@@ -1322,12 +1412,18 @@ export const layer = Layer.effect(
             Option.Option<{
               readonly completion: RefreshAllCompletion;
               readonly generation: number;
+              readonly skipsNativeProbe: boolean;
             }>,
           ] => {
             if (Option.isSome(inFlight)) {
               return [
                 {
-                  kind: inFlight.value.generation >= targetGeneration ? "join" : "wait-stale",
+                  // An ordinary refresh cannot settle for a pass that skipped the native probe.
+                  kind:
+                    inFlight.value.generation >= targetGeneration &&
+                    (skipsNativeProbe || !inFlight.value.skipsNativeProbe)
+                      ? "join"
+                      : "wait-stale",
                   completion: inFlight.value.completion,
                 },
                 inFlight,
@@ -1336,7 +1432,7 @@ export const layer = Layer.effect(
             const completion = Deferred.makeUnsafe<ReadonlyArray<ServerProvider>>();
             return [
               { kind: "owner", completion },
-              Option.some({ completion, generation: currentGeneration }),
+              Option.some({ completion, generation: currentGeneration, skipsNativeProbe }),
             ];
           },
         );
@@ -1876,6 +1972,7 @@ export const layer = Layer.effect(
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
+      readonly modelsOnly?: boolean;
       // SCIENT-FORK:START — explicit full-inventory reads await native listing publication.
       readonly awaitNativeInventory?: boolean;
       // SCIENT-FORK:END
@@ -1952,6 +2049,7 @@ export const layer = Layer.effect(
       const instance = yield* instanceRegistry.getInstance(input.instanceId);
       const snapshotForCwd = instance?.snapshotForCwd;
       if (!instance || !snapshotForCwd) return providers;
+      if (input.modelsOnly && !instance.listsWorkspaceModels) return providers;
       // A report never enrolls a cwd nobody requested, nor outlives the instance that made it.
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;
@@ -2118,6 +2216,13 @@ export const layer = Layer.effect(
         Effect.ignoreCause({ log: true }),
       ),
     ).pipe(Effect.forkScoped);
+    const rescanWorkspace = Effect.fn("ProviderRegistry.rescanWorkspace")(function* (cwd: string) {
+      const instances = yield* instanceRegistry.listInstances;
+      yield* Queue.offerAll(
+        workspaceRescans,
+        instances.map((instance) => ({ instance, cwd })),
+      );
+    });
 
     const preloadAdapter = Effect.fn("ProviderRegistry.preloadAdapter")(function* (
       instanceId: ProviderInstanceId,
@@ -2303,6 +2408,9 @@ export const layer = Layer.effect(
 
     return {
       getProviders: Ref.get(providersRef),
+      synchronizeInstanceSnapshot,
+      runModelRefreshRequest,
+      reserveInstanceModelRefresh,
       refresh: (provider?: ProviderDriverKind) =>
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
@@ -2323,6 +2431,7 @@ export const layer = Layer.effect(
         applySecretAndRefresh(reference, value).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
+      rescanWorkspace,
       prepareUpdate,
       refreshAfterUpdate,
       preloadAdapter: (instanceId) => preloadAdapter(instanceId).pipe(Effect.asVoid),
@@ -2362,6 +2471,15 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
   ProviderRegistry,
   ProviderRegistry.of({
     getProviders: Effect.succeed([]),
+    reserveInstanceModelRefresh: Effect.fn("ProviderRegistry.reserveInstanceModelRefresh")(
+      (instance) => Effect.succeed(instance.refreshModels?.() ?? Effect.void),
+    ),
+    runModelRefreshRequest: Effect.fn("ProviderRegistry.runModelRefreshRequest")(
+      (_key, run) => run,
+    ),
+    synchronizeInstanceSnapshot: Effect.fn("ProviderRegistry.synchronizeInstanceSnapshot")(() =>
+      Effect.succeed([]),
+    ),
     preloadAdapter: Effect.fn("ProviderRegistry.preloadAdapter")(() => Effect.void),
     refresh: Effect.fn("ProviderRegistry.refresh")(() => Effect.succeed([])),
     refreshInstance: Effect.fn("ProviderRegistry.refreshInstance")(() => Effect.succeed([])),
@@ -2377,6 +2495,7 @@ export const layerEmpty: Layer.Layer<ProviderRegistry> = Layer.succeed(
     refreshWorkspaceSnapshot: Effect.fn("ProviderRegistry.refreshWorkspaceSnapshot")(() =>
       Effect.succeed([]),
     ),
+    rescanWorkspace: Effect.fn("ProviderRegistry.rescanWorkspace")(() => Effect.void),
     runtimeModeLimits: Effect.fn("ProviderRegistry.runtimeModeLimits")(() => Effect.succeed([])),
     invalidateModelCaches: Effect.fn("ProviderRegistry.invalidateModelCaches")(() => Effect.void),
     refreshModelCatalog: Effect.void,

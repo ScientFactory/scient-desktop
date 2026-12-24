@@ -1,3 +1,4 @@
+import type * as SqlError from "effect/sql/SqlError";
 /**
  * The pages people visit in Scient's browser, on this machine for 90 days, kept per browser
  * profile. The preview manager already sees every tab's navigation, so recording follows its
@@ -14,11 +15,12 @@ import {
   type BrowserHistoryRemoveInput,
   type BrowserHistorySuggestInput,
   type BrowserHistorySuggestResult,
+} from "@t3tools/contracts/scient/browserHistoryRpcs";
+import {
   type BrowserProfileId,
   INCOGNITO_BROWSER_PROFILE_ID,
-  type PreviewEvent,
-  PREVIEW_URL_MAX_LENGTH,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserProfile";
+import { type PreviewEvent, PREVIEW_URL_MAX_LENGTH } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -26,7 +28,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
 
 import { PreviewManager } from "../../preview/Manager.ts";
 
@@ -50,7 +51,7 @@ const toPage = (row: PageRow): BrowserHistoryPage => ({
 const escapeLike = (text: string) => text.replace(/[\\%_]/g, "\\$&");
 const likeTerm = (term: string) => `%${escapeLike(term)}%`;
 
-const failed = (message: string) => (cause: SqlError) =>
+const failed = (message: string) => (cause: SqlError.SqlError) =>
   Effect.logWarning("Browser history failed", { message, cause }).pipe(
     Effect.andThen(Effect.fail(new BrowserHistoryError({ message }))),
   );
@@ -59,7 +60,7 @@ export class BrowserHistory extends Context.Service<
   BrowserHistory,
   {
     /** Follows one navigation event; the recorder feeds every event through this. */
-    readonly record: (event: PreviewEvent) => Effect.Effect<void, SqlError>;
+    readonly record: (event: PreviewEvent) => Effect.Effect<void, SqlError.SqlError>;
     readonly list: (
       input: BrowserHistoryListInput,
     ) => Effect.Effect<BrowserHistoryListResult, BrowserHistoryError>;

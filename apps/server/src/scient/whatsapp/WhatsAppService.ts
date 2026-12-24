@@ -6,17 +6,18 @@ import type {
   WhatsAppSendResult,
   WhatsAppStatus,
   WhatsAppToolError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/whatsapp";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 
+import type { ChatChange, MessageAction, Poll, Target } from "./agentActions.ts";
 import type { TalkGroup, WhatsAppTalkTransport } from "./talkTransport.ts";
 
 /**
  * The user's WhatsApp, linked as a device through Scient-managed `wacli`. One link per Scient
  * server; while linked, one supervised `wacli sync --follow` holds the WhatsApp connection and
- * every other command delegates to it. See docs/internals/scient-whatsapp.md.
+ * commands either delegate to it or borrow the connection exclusively. See docs/internals/scient-whatsapp.md.
  */
 export class WhatsAppService extends Context.Service<
   WhatsAppService,
@@ -40,11 +41,37 @@ export class WhatsAppService extends Context.Service<
     /** Newest first. `chat` is a JID, a phone number or an exact chat name. */
     readonly listMessages: (input: {
       readonly chat: string;
+      readonly id?: string | undefined;
+      readonly oldestFirst?: boolean | undefined;
       readonly limit: number;
       /** ISO 8601 or YYYY-MM-DD. */
       readonly before?: string | undefined;
       readonly after?: string | undefined;
     }) => Effect.Effect<ReadonlyArray<WhatsAppMessage>, WhatsAppToolError>;
+    readonly poll: (target: Target) => Effect.Effect<Poll, WhatsAppToolError>;
+    readonly act: (action: MessageAction) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
+    readonly changeChat: (
+      input: ChatChange,
+    ) => Effect.Effect<{ readonly chat: string; readonly action: string }, WhatsAppToolError>;
+    readonly forward: (
+      input: Target & { readonly to: string },
+    ) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
+    readonly deleteForEveryone: (
+      input: Target,
+    ) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
+    readonly history: (
+      chat: string,
+    ) => Effect.Effect<{ readonly chat: string; readonly received: boolean }, WhatsAppToolError>;
+    readonly attachment: (input: { readonly chat: string; readonly id: string }) => Effect.Effect<
+      {
+        readonly path: string;
+        readonly name: string;
+        readonly mimeType: string;
+        readonly sizeBytes: number;
+        readonly transcript?: string;
+      },
+      WhatsAppToolError
+    >;
     readonly searchMessages: (input: {
       readonly query: string;
       readonly chat?: string | undefined;
@@ -59,6 +86,19 @@ export class WhatsAppService extends Context.Service<
       readonly to: string;
       readonly text: string;
       readonly replyTo?: string | undefined;
+    }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
+    /**
+     * One file from this computer to one chat, with an optional caption, paced like a text.
+     * Photos, videos and audio WhatsApp shows inline go as such unless `asDocument`; every other
+     * file goes as a document. Up to 100 MB.
+     */
+    readonly sendFile: (input: {
+      readonly to: string;
+      readonly path: string;
+      readonly caption?: string | undefined;
+      readonly replyTo?: string | undefined;
+      readonly asDocument?: boolean | undefined;
+      readonly voiceNote?: boolean | undefined;
     }) => Effect.Effect<WhatsAppSendResult, WhatsAppToolError>;
     /**
      * Owner-initiated requests and replies through the same connection. Absent where the service can't offer it.

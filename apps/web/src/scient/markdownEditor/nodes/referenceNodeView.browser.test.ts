@@ -65,7 +65,7 @@ function footnoteFixture(
     ),
   } as unknown as EditorView;
   const register: ScientMarkdownFootnoteNodeViewRegistrar = (registration) => {
-    registration.refresh(scientMarkdownFootnotePresentation(doc));
+    registration.refresh(() => scientMarkdownFootnotePresentation(doc));
     return vi.fn();
   };
   const nodeView = createScientReferenceNodeView(
@@ -118,7 +118,12 @@ function citationFixture(_fixture: _Fixture, source = "@synthetic2026") {
   );
   document.body.append(_ownDOM(_fixture, nodeView.dom));
   const editor = nodeView.dom.querySelector<HTMLInputElement>("input")!;
-  return { dispatch, editor, nodeView, position, state: () => state };
+  /** A change that did not come from the field, shown by the same node view. */
+  const outsideChange = (next: string) => {
+    state = state.apply(state.tr.setNodeAttribute(position, "source", next));
+    expect(nodeView.update?.(state.doc.nodeAt(position)!, [], null as never)).toBe(true);
+  };
+  return { dispatch, editor, nodeView, outsideChange, position, state: () => state };
 }
 
 describe("Scient reference node view", () => {
@@ -164,34 +169,38 @@ describe("Scient reference node view", () => {
     nodeView.destroy?.();
   });
 
-  it("commits citation IME text once when composition ends", async () => {
-    await using _fixture = _createFixture();
-    _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
+  it.each([
+    ["apart from it", "see @old", "see @oldש", 9, "see @old, p. 2", "see @oldש, p. 2", 9],
+    ["before it", "@old", "@oldש", 5, "see @old", "see @oldש", 9],
+    ["over it", "@old", "@oשld", 3, "@new", "@שnew", 2],
+    ["to nothing it typed over", "@old", "@old", 4, "@new", "@new", 4],
+  ])(
+    "keeps IME text and a change that came while it composed, %s",
+    async (_, before, typed, caret, outside, expected, expectedCaret) => {
+      await using _fixture = _createFixture();
+      _fixture.cleanup.defer(() => _cleanupFixture0(_fixture));
 
-    const { dispatch, editor, nodeView, position, state } = citationFixture(_fixture);
-    editor.value = "@מקור";
+      const { dispatch, editor, nodeView, position, state, outsideChange } = citationFixture(
+        _fixture,
+        before,
+      );
+      editor.focus();
+      editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      editor.value = typed;
+      editor.setSelectionRange(caret, caret);
+      outsideChange(outside);
+      // The input method still owns the field.
+      expect(editor.value).toBe(typed);
+      editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      expect(state().doc.nodeAt(position)?.attrs.source).toBe(expected);
+      expect([editor.value, editor.selectionStart]).toEqual([expected, expectedCaret]);
+      const writes = dispatch.mock.calls.length;
+      editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+      expect(dispatch).toHaveBeenCalledTimes(writes);
 
-    editor.dispatchEvent(
-      new InputEvent("input", {
-        bubbles: true,
-        data: "ר",
-        inputType: "insertText",
-        isComposing: true,
-      }),
-    );
-    expect(dispatch).not.toHaveBeenCalled();
-
-    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "ר" }));
-    expect(dispatch).toHaveBeenCalledOnce();
-    expect(state().doc.nodeAt(position)?.attrs.source).toBe("@מקור");
-
-    // Browsers may emit a final ordinary input after compositionend. It must
-    // not create a duplicate transaction, history item, or save request.
-    editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
-    expect(dispatch).toHaveBeenCalledOnce();
-
-    nodeView.destroy?.();
-  });
+      nodeView.destroy?.();
+    },
+  );
 
   it("keeps definition text visible but does not mutate it in read mode", async () => {
     await using _fixture = _createFixture();

@@ -3,7 +3,7 @@ import {
   type AccountsSnapshot,
   keyServesUse,
   type KeyUser,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 
 /** One entry in a key picker: a saved key, standing for every row that holds the same value. */
 export interface KeyChoice {

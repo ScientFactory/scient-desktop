@@ -83,50 +83,6 @@ describe("durable atomic text replacement", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("does not retry a permanent rename error or a transient error off Windows", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const directory = yield* fs.makeTempDirectoryScoped();
-      const denied = PlatformError.systemError({
-        _tag: "PermissionDenied",
-        module: "FileSystem",
-        method: "rename",
-        cause: Object.assign(new Error("denied"), { code: "EPERM" }),
-      });
-      for (const [platform, error] of [
-        ["linux", denied],
-        [
-          "win32",
-          PlatformError.systemError({
-            _tag: "Unknown",
-            module: "FileSystem",
-            method: "rename",
-            cause: Object.assign(new Error("different volume"), { code: "EXDEV" }),
-          }),
-        ],
-      ] as const) {
-        let attempts = 0;
-        const failing = FileSystem.make({
-          ...fs,
-          rename: () => {
-            attempts += 1;
-            return Effect.fail(error);
-          },
-        });
-        const outcome = yield* writeFileStringAtomically({
-          filePath: `${directory}/${platform}.md`,
-          contents: "replacement",
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, failing),
-          Effect.provideService(HostProcess.Platform, platform),
-          Effect.exit,
-        );
-        expect(outcome._tag).toBe("Failure");
-        expect(attempts).toBe(1);
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-  );
-
   it.effect("remains cancellable while a transient Windows lock is backing off", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

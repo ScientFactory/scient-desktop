@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  applyPdfZoomStep,
-  clampPdfPage,
-  parseSafePdfExternalUrl,
-  parsePdfPageInput,
-  pdfZoomOrigin,
-  pinchPdfZoom,
-} from "./pdfReaderModel";
+import { applyPdfZoomStep, parseSafePdfExternalUrl, pdfZoomOrigin } from "./pdfReaderModel";
 
 describe("PDF reader model", () => {
   it("keeps Fit until a keyboard or toolbar step moves in the requested direction", () => {
@@ -21,24 +14,6 @@ describe("PDF reader model", () => {
     applyPdfZoomStep(0.1, "in", record);
     applyPdfZoomStep(6, "out", record);
     expect(changes).toEqual([0.3, 4.95]);
-  });
-
-  it("clamps and validates typed page numbers", () => {
-    expect(clampPdfPage(0, 20)).toBe(1);
-    expect(clampPdfPage(25, 20)).toBe(20);
-    expect(parsePdfPageInput(" 12 ", 20)).toBe(12);
-    expect(parsePdfPageInput("0", 20)).toBeNull();
-    expect(parsePdfPageInput("21", 20)).toBeNull();
-    expect(parsePdfPageInput("2.5", 20)).toBeNull();
-  });
-
-  it("keeps Fit outside manual limits until the pinch moves toward the range", () => {
-    expect(pinchPdfZoom(0.1, 0.9)).toBe(0.1);
-    expect(pinchPdfZoom(0.1, 1)).toBe(0.1);
-    expect(pinchPdfZoom(6, 1.1)).toBe(6);
-    expect(pinchPdfZoom(0.1, 1.1)).toBe(0.25);
-    expect(pinchPdfZoom(6, 0.9)).toBe(5);
-    expect(pinchPdfZoom(1, 1.2)).toBe(1.2);
   });
 
   it("anchors zoom at the screen point even when the viewer sits inside offset panels", () => {

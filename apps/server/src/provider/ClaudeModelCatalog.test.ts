@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { type ModelSelection, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.ts";
 import {
@@ -218,10 +219,14 @@ describe("Claude model catalog", () => {
       },
     ];
 
-    // SCIENT-FORK: Scient's claudeReportedModels returns only the models to add; Claude's
-    // catalog is authoritative, so nothing tracks non-catalog inventory.
-    assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), []);
-    assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), []);
+    assert.deepStrictEqual(claudeReportedModels(catalog, ["GATEWAY/current"], reported), {
+      models: [],
+      hasNonCatalogModels: true,
+    });
+    assert.deepStrictEqual(claudeReportedModels(catalog, [], reported), {
+      models: [],
+      hasNonCatalogModels: false,
+    });
   });
 
   it("lists a modelPicker model that the family aliases resolve to", () => {
@@ -238,13 +243,29 @@ describe("Claude model catalog", () => {
       },
     ].map((model) => ({ ...model, description: "" }));
 
-    // SCIENT-FORK: Scient's claudeReportedModels returns the models directly (see above).
-    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).map(
+    const slugs = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.map(
       (model) => model.slug,
     );
 
     assert.include(slugs, "codex-2/gpt-6-astra");
     assert.include(slugs, "codex-2/gpt-6.1-sol");
+  });
+
+  it("keeps the modelPicker label of a model the family aliases resolve to", () => {
+    // Claude Code 2.1.352 lists the alias rows first, then the labeled modelPicker row for the same id.
+    const reported = [
+      { value: "default", resolvedModel: "acme/route[1m]", displayName: "Default (recommended)" },
+      { value: "opus", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "sonnet", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "haiku", resolvedModel: "acme/route[1m]", displayName: "acme/route[1m]" },
+      { value: "acme/route[1m]", resolvedModel: "acme/route[1m]", displayName: "route · gateway" },
+    ].map((model) => ({ ...model, description: "" }));
+
+    const route = claudeReportedModels(BUNDLED_CLAUDE_MODEL_CATALOG, [], reported).models.find(
+      (model) => model.slug.startsWith("acme/route"),
+    );
+
+    assert.strictEqual(route?.name, "route · gateway");
   });
 
   it.each([
@@ -258,12 +279,9 @@ describe("Claude model catalog", () => {
         value === "sonnet" ? BUNDLED_CLAUDE_MODEL_CATALOG : catalogFromManifest(manifest());
       const reported = [{ value, resolvedModel, displayName: "", description: "" }];
 
-      // SCIENT-FORK: Scient returns only the models to add (see above); a family alias that
-      // resolves to a gateway model adds that model's row.
-      void hasNonCatalogModels;
-      assert.deepStrictEqual(
-        claudeReportedModels(catalog, customModels, reported).map((model) => model.slug),
-        value === "sonnet" ? [resolvedModel] : [],
+      assert.strictEqual(
+        claudeReportedModels(catalog, customModels, reported).hasNonCatalogModels,
+        hasNonCatalogModels,
       );
     },
   );

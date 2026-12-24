@@ -1,5 +1,6 @@
 import { act, fakeTimers, render as _fixtureRender } from "../../../test/render";
-import { EnvironmentId, type ScientLatexArtworkRequest } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientLatexArtworkRequest } from "@t3tools/contracts/scientLatex";
 
 import { expect, it, vi } from "vite-plus/test";
 

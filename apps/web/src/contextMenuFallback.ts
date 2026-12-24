@@ -1,4 +1,4 @@
-import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
+import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import { type M, mSource, msg } from "gt-react";
 
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
@@ -536,6 +536,17 @@ export function showContextMenuFallback<T extends string>(
       inner.style.cssText =
         "max-height:calc(100vh - 0.5rem);min-width:0;max-width:24rem;overflow-x:hidden;overflow-y:auto;padding:0.25rem;";
 
+      // SCIENT-FORK:START — a leading check column only when every row has a
+      // leading glyph; otherwise the check trails, so every label shares one edge.
+      const checkLeads = entries.every(
+        (entry) =>
+          entry.header === true ||
+          typeof entry.checked === "boolean" ||
+          typeof entry.icon === "string" ||
+          typeof entry.iconImage === "string",
+      );
+      // SCIENT-FORK:END
+
       for (const item of entries) {
         if (item.separatorBefore === true && inner.children.length > 0) {
           const separator = document.createElement("div");
@@ -587,16 +598,18 @@ export function showContextMenuFallback<T extends string>(
         if (typeof item.checked === "boolean") {
           button.setAttribute("role", "menuitemradio");
           button.setAttribute("aria-checked", item.checked ? "true" : "false");
+          // SCIENT-FORK:START — the leading check or its spacer only where checkLeads.
           const check = item.checked ? createIconElement("check", "neutral") : null;
-          if (check) {
+          if (check && checkLeads) {
             button.appendChild(check);
-          } else {
+          } else if (checkLeads) {
             const spacer = document.createElement("span");
             spacer.className = "size-4.5 shrink-0 sm:size-4";
             spacer.style.cssText = "display:inline-block;width:1rem;height:1rem;flex-shrink:0;";
             spacer.setAttribute("aria-hidden", "true");
             button.appendChild(spacer);
           }
+          // SCIENT-FORK:END
         } else if (typeof item.iconImage === "string") {
           const image = document.createElement("img");
           image.src = item.iconImage;
@@ -625,6 +638,12 @@ export function showContextMenuFallback<T extends string>(
           detail.textContent = item.detail;
           button.appendChild(detail);
         }
+        // SCIENT-FORK:START — the label grows, so this check sits at the trailing edge.
+        if (!checkLeads && item.checked === true) {
+          const check = createIconElement("check", "neutral");
+          if (check) button.appendChild(check);
+        }
+        // SCIENT-FORK:END
 
         if (hasChildren) {
           button.setAttribute("aria-haspopup", "menu");

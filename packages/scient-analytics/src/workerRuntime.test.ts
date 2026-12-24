@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off -- Worker delivery tests on a fake clock.
+// oxlint-disable effecttsgo/node-builtin-import -- Worker delivery tests on a fake clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

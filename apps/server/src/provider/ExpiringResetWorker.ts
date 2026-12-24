@@ -1,9 +1,9 @@
 import {
   isUnconfiguredDefaultInstanceEnabled,
   resolveProviderInstanceEnabled,
-  type ProviderConsumeResetCreditOutcome,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { ProviderConsumeResetCreditOutcome } from "@t3tools/contracts/providerUsageLimits";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type { ResetActivity } from "@t3tools/contracts";
+import type { ResetActivity } from "@t3tools/contracts/server";
 import * as Semaphore from "effect/Semaphore";
 import { ServerConfig } from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";

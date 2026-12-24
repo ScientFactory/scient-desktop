@@ -4,7 +4,7 @@
  *
  * @module SourceControlCredentials
  */
-import type { SourceControlProviderDiscoveryItem } from "@t3tools/contracts";
+import type { SourceControlProviderDiscoveryItem } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
 
 import type { Credential, CredentialState } from "./CredentialAnalytics.ts";

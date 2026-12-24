@@ -10,14 +10,13 @@ import { commandFailureMessage } from "./ExtensionsFeedback";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { toastManager } from "../../components/ui/toast";
 import { inspectPersonalSkills, scientSkillsInventory } from "../skills/scientSkillsState";
-import {
-  type PersonalSkillInspection,
-  type ExtensionPluginContents,
-  type ExtensionPluginContentsInput,
-  type ExtensionPluginSkill,
-  type ServerProvider,
-  type ServerProviderMcpServer,
-} from "@t3tools/contracts";
+import type { PersonalSkillInspection } from "@t3tools/contracts/scientSkills";
+import type {
+  ExtensionPluginContents,
+  ExtensionPluginContentsInput,
+  ExtensionPluginSkill,
+} from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider, ServerProviderMcpServer } from "@t3tools/contracts/server";
 import { nativePluginSkill } from "./pluginSkillInvocation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { BookOpenIcon, ChevronDownIcon, ChevronRightIcon, ServerIcon } from "lucide-react";

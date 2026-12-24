@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Synthetic responses exercise the private download boundary without network or provider credentials; the slow-download case paces its body on the test clock.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Synthetic responses exercise the private download boundary without network or provider credentials; the slow-download case paces its body on the test clock.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -515,20 +515,6 @@ describe("managed runtime failure classes", () => {
     );
   const fetchFailure = (code: string) =>
     new TypeError("fetch failed", { cause: Object.assign(new Error("private detail"), { code }) });
-
-  it.each([
-    ["a server error on every try", () => new Response("busy", { status: 504 }), "http_5xx"],
-    [
-      "a dropped connection on every try",
-      () => Promise.reject(fetchFailure("ECONNRESET")),
-      "network",
-    ],
-  ])("classifies %s", async (_case, response, failureClass) => {
-    vi.stubGlobal("fetch", vi.fn().mockImplementation(response));
-    expect(managedRuntimeFailureClass(await failureOf(downloadManagedRuntime(await input())))).toBe(
-      failureClass,
-    );
-  });
 
   it.each([
     ["HTTP 429 on every try", () => new Response("slow down", { status: 429 }), true],

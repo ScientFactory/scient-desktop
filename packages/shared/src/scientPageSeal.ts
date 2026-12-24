@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Sealing runs in the desktop's main process and the server, never a browser.
+// oxlint-disable effecttsgo/node-builtin-import -- Sealing runs in the desktop's main process and the server, never a browser.
 import * as NodeCrypto from "node:crypto";
 
 /**

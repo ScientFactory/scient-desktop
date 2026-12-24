@@ -1,5 +1,5 @@
 /** Scient's reservation recovery reads publication facts, never the transcript. */
-import type { ChatAttachment } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { AttachmentReservationOwner } from "./AttachmentFileUse.ts";

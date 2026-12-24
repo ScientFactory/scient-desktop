@@ -1,17 +1,19 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
+import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
-  type ModelCapabilities,
-  type ModelSelection,
-  type ProjectId,
-  type ProviderOptionSelection,
-  type RuntimeMode,
-  type ServerConfig,
-} from "@t3tools/contracts";
-import { getProviderOptionDescriptors } from "@t3tools/shared/model";
+  getProviderOptionDescriptors,
+  preferReadyDefaults,
+  resolveHiddenModels,
+  resolveInstanceAutomaticModel,
+} from "@t3tools/shared/model";
 
 export type ModelOption = {
   readonly key: string;
@@ -19,6 +21,7 @@ export type ModelOption = {
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
@@ -31,6 +34,7 @@ export type ModelOption = {
 export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly models: ReadonlyArray<ModelOption>;
 };
@@ -83,7 +87,7 @@ export function buildModelOptions(
     byArguments = new Map();
     modelOptionsCache.set(config, byArguments);
   }
-  const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
+  const key = JSON.stringify([hiddenSelection(config, current), projectId]);
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(config, current, projectId);
@@ -96,6 +100,21 @@ export function buildModelOptions(
 // the picker each rebuild options on every render for every model offered, hundreds with some
 // providers.
 const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+
+/** The selection changes the list only when it keeps a hidden model listed. */
+function hiddenSelection(config: ServerConfig, current: ModelSelection | null) {
+  const hidden = current
+    ? config.settings?.providerModelPreferences?.[current.instanceId]?.hiddenModels
+    : undefined;
+  if (!current || !hidden?.length) return null;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === current.instanceId,
+  );
+  const model = findSelectedModel(provider, current.model);
+  return model && !model.isCustom && hidden.includes(model.slug)
+    ? [current.instanceId, model.slug]
+    : null;
+}
 
 function computeModelOptions(
   config: ServerConfig | null,
@@ -121,7 +140,21 @@ function computeModelOptions(
       displayName: provider.displayName,
     });
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
-    const hidden = new Set(preferences?.hiddenModels ?? []);
+    // SCIENT-FORK:START — the default among the models the person shows, in their order.
+    const favoriteSlugs = (config?.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === provider.instanceId ? [favorite.model] : [],
+    );
+    const automaticModel = resolveInstanceAutomaticModel({
+      driver: provider.driver,
+      models: provider.models,
+      preferences,
+      favoriteSlugs,
+    });
+    // SCIENT-FORK:END
+    // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
+    const hidden = new Set(
+      resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
+    );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const selectedSlug =
       current?.instanceId === provider.instanceId
@@ -145,8 +178,9 @@ function computeModelOptions(
           ) ?? model.name,
         providerKey: provider.instanceId,
         providerLabel,
+        providerIconUrl: provider.iconUrl ?? null,
         driver: provider.driver,
-        isDefault: model.isDefault === true,
+        isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
@@ -155,7 +189,7 @@ function computeModelOptions(
       });
     }
   }
-  return [...options.values()];
+  return preferReadyDefaults([...options.values()], config?.providers ?? []); // SCIENT-FORK
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {
@@ -167,6 +201,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       groups.set(option.providerKey, {
         providerKey: option.providerKey,
         providerLabel: option.providerLabel,
+        providerIconUrl: option.providerIconUrl,
         driver: option.driver,
         models: [option],
       });

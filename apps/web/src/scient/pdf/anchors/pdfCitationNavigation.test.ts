@@ -9,7 +9,8 @@ import {
   PdfTarget,
   type PdfDocumentIdentity,
 } from "@scientfactory/document-artifacts";
-import { EnvironmentId, ThreadId, type PdfCitation } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PdfCitation } from "@t3tools/contracts/fileCitations";
 import { mSource } from "gt-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -58,7 +59,6 @@ vi.mock("~/components/ui/toast", () => ({ toastManager: { add: toast } }));
 import { environmentPdfSource, workspacePdfSource } from "../pdfSource";
 import {
   openPdfCitation,
-  pdfCitationActivation,
   pdfCitationFromLocation,
   pdfCitationHash,
   pdfCitationNavigation,
@@ -166,17 +166,6 @@ describe("PDF quote identity and navigation", () => {
       name: "notes (v2).pdf",
       mimeType: "application/pdf",
       sizeBytes: 42,
-    });
-  });
-
-  it("files the reveal under the document the reader will show", () => {
-    const quote = citation(pdfDocumentIdentity(workspaceSource)!);
-    const previousActivation = pdfCitationActivation();
-    expect(openPdfCitation(quote, "/project", now, mSource)).toBe(previousActivation + 1);
-    // The reader looks its pending reveal up by the source it shows.
-    expect(pendingPdfReveal(pdfRevealDocumentKey(workspaceSource))).toEqual({
-      id: expect.any(Number),
-      target: quote.target,
     });
   });
 

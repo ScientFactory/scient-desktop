@@ -1,24 +1,28 @@
-// @effect-diagnostics nodeBuiltinImport:off -- result staging and run identifiers are server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- result staging and run identifiers are server-owned.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import {
   ComputeExecutionId,
   ComputeLanguageId,
-  ComputeResultsError,
   ComputeSessionId,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   TERMINAL_COMPUTE_SESSION_STATUSES,
   type ComputeExecutionRecord,
   type ComputeNotebookOutputsResult,
+} from "@t3tools/contracts/scient-compute";
+import {
+  ComputeResultsError,
   type ComputeResultParameter,
   type ComputeResultsRerunResult,
-  type NotebookFreshRunInput,
-  type NotebookFreshRun,
-  type NotebookFreshRunStatusInput,
-  type NotebookFreshRunStopInput,
-  type NotebookFreshRunSubscribeInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
+import type {
+  NotebookFreshRunInput,
+  NotebookFreshRun,
+  NotebookFreshRunStatusInput,
+  NotebookFreshRunStopInput,
+  NotebookFreshRunSubscribeInput,
+} from "@t3tools/contracts/scientNotebook";
 import { notebookCellRun } from "@t3tools/shared/notebookStaleness";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";

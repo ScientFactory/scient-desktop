@@ -1,26 +1,12 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { buildServerProvider } from "@t3tools/provider-core/server/snapshotProbe";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
-import type { CursorSettings } from "../settings.ts";
 import { makeCursorCommandCatalog } from "./commandCatalog.ts";
 import { hasCursorSkillMention, rewriteCursorSkillMentions } from "./skills.ts";
-import { buildCursorProviderSnapshot } from "./status.ts";
-
-const baseCursorSettings: CursorSettings = {
-  enabled: true,
-  binaryPath: "cursor-agent",
-  apiEndpoint: "",
-  customModels: [],
-};
-const cursorAcpDiscoveryFailedMessage = [
-  "Cursor ACP model discovery failed.",
-  "Cursor CLI setup may be incomplete; install or enable the Cursor CLI, restart Scient, and try again.",
-  "See https://cursor.com/docs/cli/installation.",
-  "Check server logs for ACP details.",
-].join(" ");
 
 describe("Cursor skill mentions", () => {
   it("detects and invokes digit-leading Cursor skills without rewriting money", () => {
@@ -48,10 +34,18 @@ describe("Cursor command catalog", () => {
     () =>
       Effect.gen(function* () {
         const base = {
-          ...buildCursorProviderSnapshot({
+          ...buildServerProvider({
+            presentation: { displayName: "Cursor" },
+            enabled: true,
             checkedAt: "2026-01-01T00:00:00.000Z",
-            cursorSettings: baseCursorSettings,
-            parsed: { version: null, status: "ready", auth: { status: "authenticated" } },
+            models: [],
+            slashCommands: [{ name: "compact" }],
+            probe: {
+              installed: true,
+              version: null,
+              status: "ready",
+              auth: { status: "authenticated" },
+            },
           }),
           instanceId: ProviderInstanceId.make("cursor-catalog"),
           driver: ProviderDriverKind.make("cursor"),
@@ -142,54 +136,4 @@ describe("Cursor command catalog", () => {
         ).toBe(false);
       }),
   );
-});
-
-describe("buildCursorProviderSnapshot", () => {
-  it("downgrades ready status to warning when ACP model discovery times out", () => {
-    expect(
-      buildCursorProviderSnapshot({
-        checkedAt: "2026-01-01T00:00:00.000Z",
-        cursorSettings: baseCursorSettings,
-        parsed: {
-          version: "2026.04.09-f2b0fcd",
-          status: "ready",
-          auth: { status: "authenticated", type: "Team", label: "Cursor Team Subscription" },
-        },
-        discoveryWarning: "Cursor ACP model discovery timed out after 15000ms.",
-      }),
-    ).toMatchObject({
-      status: "warning",
-      message: "Cursor ACP model discovery timed out after 15000ms.",
-      models: [],
-      supportsConversationRollback: true,
-    });
-  });
-
-  it("preserves provider error state while appending discovery warnings", () => {
-    expect(
-      buildCursorProviderSnapshot({
-        checkedAt: "2026-01-01T00:00:00.000Z",
-        cursorSettings: {
-          ...baseCursorSettings,
-          customModels: ["claude-sonnet-4-6"],
-        },
-        parsed: {
-          version: "2026.04.09-f2b0fcd",
-          status: "error",
-          auth: { status: "unauthenticated" },
-          message: "Cursor Agent is not authenticated. Run `agent login` and try again.",
-        },
-        discoveryWarning: cursorAcpDiscoveryFailedMessage,
-      }),
-    ).toMatchObject({
-      status: "error",
-      message: `Cursor Agent is not authenticated. Run \`agent login\` and try again. ${cursorAcpDiscoveryFailedMessage}`,
-      models: [
-        {
-          slug: "claude-sonnet-4-6",
-          isCustom: true,
-        },
-      ],
-    });
-  });
 });

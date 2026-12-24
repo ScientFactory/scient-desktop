@@ -23,8 +23,8 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import {
   isOrchestrationV2WorkActive,
   type OrchestrationV2TurnItem,
-  TextGenerationError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { TextGenerationError } from "@t3tools/contracts/git";
 
 /** A retired instance must never reach its old native transport again. */
 const guardSessionLifetime = (

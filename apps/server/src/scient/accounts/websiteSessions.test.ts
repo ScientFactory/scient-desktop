@@ -1,5 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { AccountId, defaultAccountControls, type AccountSummary } from "@t3tools/contracts";
+import {
+  AccountId,
+  defaultAccountControls,
+  type AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
 import { endedWebsiteSessions } from "./websiteSessions.ts";
 const account: AccountSummary = {
   accountId: AccountId.make("acc_synthetic01"),

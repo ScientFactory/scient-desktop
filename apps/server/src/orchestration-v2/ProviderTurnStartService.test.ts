@@ -9,27 +9,28 @@ import {
   CommandId,
   ContextHandoffId,
   ContextTransferId,
-  GitCommandError,
   MessageId,
   NodeId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
   ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -93,6 +94,14 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ResourceCleanup from "./ResourceCleanupService.ts";
 import { ConversationForkService } from "./scient-fork/ConversationForkService.ts";
 import * as DelegateLaunchesTestkit from "./DelegateLaunches.scient.testkit.ts";
+// SCIENT-FORK:START — session-open failures that need sign-in, and their shared text.
+import * as EffectAcpErrors from "effect-acp/errors";
+import { PROVIDER_SIGN_IN_REQUIRED_MESSAGE } from "@t3tools/provider-core/server/failure";
+import {
+  ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+  isAntigravitySignInRequiredError,
+} from "../provider/antigravityAuthSupport.ts";
+// SCIENT-FORK:END
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
 
@@ -246,6 +255,7 @@ function startWithMissingWorktree(
             projectionReadCount += 1;
             return Effect.succeed({
               ...projection,
+              omittedCompletedRuns: false,
               routableSubagents: (projection.subagents ?? [])
                 .filter(
                   (subagent) =>
@@ -1603,8 +1613,16 @@ function makeLocalCommandHarness(input: {
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
-  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>((id) =>
-    Effect.succeed(id === parentThreadId ? parentRecords : projection),
+  const getThreadRecords = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getThreadRecords"]>(
+    (id, _fields, filter) =>
+      Effect.succeed(
+        id !== parentThreadId
+          ? projection
+          : filter?.forkSource?.withLaterWork === true
+            ? // The projection store excludes turns of later rolled-back runs from this cut.
+              { ...parentRecords, providerTurns: [parentTurns[0]!.turn] }
+            : parentRecords,
+      ),
   );
   const prepareProviderHandoff = vi.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
@@ -1624,6 +1642,7 @@ function makeLocalCommandHarness(input: {
   const getTurnStartContext = vi.fn(() =>
     Effect.succeed({
       ...projection,
+      omittedCompletedRuns: false,
       routableSubagents: (projection.subagents ?? [])
         .filter(
           (subagent) => subagent.origin === "provider_native" && subagent.status === "completed",
@@ -1738,6 +1757,7 @@ function makeLocalCommandHarness(input: {
           : Layer.succeed(FileSystem.FileSystem, input.fileSystem),
         input.gitWorkflow === undefined
           ? Layer.mock(GitWorkflow.GitWorkflowService)({
+              repositoryRoot: () => Effect.succeed(null),
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
@@ -1748,6 +1768,7 @@ function makeLocalCommandHarness(input: {
           get: () =>
             Effect.succeedSome({
               workspaceRoot: input.workspaceRoot ?? "/tmp/native-account-project",
+              trackedFolders: [],
             } as never),
         }),
         Layer.mock(ProjectService.ProjectService)({
@@ -1767,7 +1788,7 @@ function makeLocalCommandHarness(input: {
           getThread,
           getRun,
           hasUnpairedRunInterruptRequest: () => Effect.succeed(false),
-          getTurnStartHistory: () =>
+          getProviderSwitchHistory: () =>
             input.recoveryAfterRollback === true
               ? Effect.succeed(recoveryHistoryItems)
               : input.previousTurn !== undefined
@@ -1783,7 +1804,7 @@ function makeLocalCommandHarness(input: {
           // SCIENT-FORK: Scient measures native history from byte estimates, not stored items.
           getNativeHistoryEstimates: () => Effect.succeed([]),
           getContextHistoryCandidates,
-          getForkHistoryItems: () => Effect.succeed([]),
+          getForkHistoryItems: (_threadId, items) => Effect.succeed(items ?? []),
           resolveContextHistory: ({ coverage }) =>
             Effect.succeed({
               messages: [],
@@ -3177,12 +3198,106 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         status: "failed",
         failure: {
           class: "provider_error",
-          message: "Failed to open antigravity provider session new-provider-session.",
+          // SCIENT-FORK: the sign-in step, not the internal session ID.
+          message: PROVIDER_SIGN_IN_REQUIRED_MESSAGE,
         },
       },
     ]);
   }),
 );
+
+// SCIENT-FORK:START — a failed open shows what to do, never the internal provider session ID.
+const syntheticOpenSessionId = ProviderSessionId.make("provider-session:synthetic-open:aaaa");
+const antigravityOpenFailure = (cause: unknown) =>
+  new ProviderAdapter.ProviderAdapterOpenSessionError({
+    driver: ProviderDriverKind.make("antigravity"),
+    providerSessionId: syntheticOpenSessionId,
+    ...(isAntigravitySignInRequiredError(cause) ? { requiresSignIn: true as const } : {}),
+    cause,
+  });
+const openFailureMessage = (cause: unknown) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: antigravityOpenFailure(cause),
+    });
+    yield* harness.start;
+    const item = harness.projection().turnItems.at(-1);
+    expect(item).toMatchObject({ type: "error", status: "failed" });
+    return item?.type === "error" ? item.failure.message : undefined;
+  });
+
+effectIt.effect.each([
+  {
+    name: "sign-in link printed",
+    cause: new EffectAcpErrors.AcpTransportError({
+      detail: ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
+      cause: undefined,
+    }),
+  },
+  {
+    name: "no browser to sign in",
+    cause: new EffectAcpErrors.AcpRequestError({
+      code: -32603,
+      errorMessage: "No browser is available here to complete sign-in.",
+      method: "authenticate",
+    }),
+  },
+])("asks for sign-in when a session open needs it ($name)", ({ cause }) =>
+  Effect.gen(function* () {
+    expect(yield* openFailureMessage(cause)).toBe(PROVIDER_SIGN_IN_REQUIRED_MESSAGE);
+  }),
+);
+
+effectIt.effect.each([
+  { name: "input stream ended", cause: new EffectAcpErrors.AcpInputStreamEndedError() },
+  {
+    name: "internal error",
+    cause: new EffectAcpErrors.AcpRequestError({
+      code: -32603,
+      errorMessage: "internal error",
+      method: "session/new",
+    }),
+  },
+  { name: "timeout", cause: new Cause.TimeoutError() },
+  { name: "string cause", cause: "The configured provider instance has been retired." },
+])("explains an uncurated session open failure without its ID ($name)", ({ cause }) =>
+  Effect.gen(function* () {
+    const message = yield* openFailureMessage(cause);
+    expect(message).not.toContain(syntheticOpenSessionId);
+    expect(message).toBe(
+      "The provider session could not be opened. Check that the provider is installed and signed in, then retry the turn.",
+    );
+  }),
+);
+
+effectIt.effect("explains a failed close of the session being replaced without its ID", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new ProviderSessionManager.ProviderSessionReleaseError({
+        providerSessionId: syntheticOpenSessionId,
+        reason: "runtime_error",
+        cause: new ProviderAdapter.ProviderAdapterCloseSessionError({
+          driver: ProviderDriverKind.make("antigravity"),
+          providerSessionId: syntheticOpenSessionId,
+        }),
+      }),
+    });
+    yield* harness.start;
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        status: "failed",
+        failure: {
+          message:
+            "The provider's previous session could not be closed. Retry the turn; if it keeps failing, check the provider and server logs.",
+        },
+      },
+    ]);
+  }),
+);
+// SCIENT-FORK:END
 
 effectIt.effect("fails the run instead of replacing a native thread another client holds", () =>
   Effect.gen(function* () {

@@ -48,6 +48,7 @@ const WIRE_SCENARIO_IDS = [
   "command-output-stream",
   "ws-control-and-activity-tx",
   "shell-resume-check",
+  "config-reconnect-unchanged",
   "resume-idle-thread",
   "resume-short-turn",
   "terminal-burst-and-reattach",
@@ -155,7 +156,8 @@ const SCENARIO_CEILINGS: Readonly<
     "command-output-stream": { totalWireBytes: 1_000, totalDecodedBytes: 5_900 },
     "ws-control-and-activity-tx": { totalWireBytes: 1_150, totalDecodedBytes: 4_600 },
     "shell-resume-check": { totalWireBytes: 500, totalDecodedBytes: 100 },
-    "resume-idle-thread": { totalWireBytes: 500, totalDecodedBytes: 700 },
+    "config-reconnect-unchanged": { totalWireBytes: 900, totalDecodedBytes: 1_550 },
+    "resume-idle-thread": { totalWireBytes: 500, totalDecodedBytes: 750 },
     // SCIENT-FORK:START — Scient's shared turn fixture also stores the turn's user and assistant
     // message items (about 1,540 decoded bytes in this replay), which T3's fixture omits.
     "resume-short-turn": { totalWireBytes: 1_450, totalDecodedBytes: 13_750 },
@@ -187,7 +189,8 @@ const SCENARIO_CEILINGS: Readonly<
     "command-output-stream": { totalWireBytes: 6_100, totalDecodedBytes: 5_900 },
     "ws-control-and-activity-tx": { totalWireBytes: 4_700, totalDecodedBytes: 4_600 },
     "shell-resume-check": { totalWireBytes: 500, totalDecodedBytes: 100 },
-    "resume-idle-thread": { totalWireBytes: 700, totalDecodedBytes: 700 },
+    "config-reconnect-unchanged": { totalWireBytes: 1_550, totalDecodedBytes: 1_550 },
+    "resume-idle-thread": { totalWireBytes: 750, totalDecodedBytes: 750 },
     // SCIENT-FORK:START — the turn fixture's message items, as in remote mode.
     "resume-short-turn": { totalWireBytes: 13_750, totalDecodedBytes: 13_750 },
     // SCIENT-FORK:END

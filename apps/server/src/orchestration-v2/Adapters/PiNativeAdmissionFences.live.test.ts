@@ -1,5 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import { ProviderSessionId } from "@t3tools/contracts";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import { assert, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
