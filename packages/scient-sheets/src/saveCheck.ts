@@ -269,6 +269,7 @@ function readCell(source: string, element: XmlElement, strings: readonly string[
       kind = part.attributes;
       formula = `${attributesBut(part, new Set(["ca"]))}|${written}`;
     }
+  if (type === "s" && value === "") value = undefined;
   if (type === "s" && value !== undefined)
     value = strings[Number(value)] ?? `missing string ${value}`;
   if (type === "s" || type === "inlineStr" || type === "str") type = "text";

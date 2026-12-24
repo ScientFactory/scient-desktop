@@ -235,7 +235,52 @@ describe("rules in the file", () => {
   });
 
   it("refuse the covered part of a merged cell", () => {
-    expect(reasons(open().type("K2", "x"))).toEqual(["K2: K2 follows a merged cell"]);
+    expect(reasons(open().type("K2", "x"))).toEqual(["K2: Part of a merged cell"]);
+  });
+});
+
+describe("cells the file keeps from being written", () => {
+  it("takes input only in the unlocked cells of a protected sheet", () => {
+    const book = open(
+      makeWorkbook({
+        S: `<sheetData><row r="1">${textCell("A1", "x")}${numberCell("B1", 5, 6)}</row></sheetData><sheetProtection sheet="1" objects="1" scenarios="1"/>`,
+      }),
+    );
+    expect(reasons(book.type("A1", "y"))).toEqual(["A1: The file protects this cell"]);
+    expect(reasons(book.session.run({ kind: "markText", sheet: 0, col: 0 }))).toHaveLength(1);
+    expect(book.type("B1", "7").ok).toBe(true);
+    expect(book.value("B1")).toBe(7);
+  });
+
+  it("does not split a formula that fills several cells", () => {
+    const book = open(
+      makeWorkbook({
+        S: `<sheetData><row r="1">${numberCell("A1", 1)}<c r="B1"><f t="array" ref="B1:B2">A1:A2*2</f><v>2</v></c><c r="C1"><f t="array" ref="C1">SUM(A1:A2*2)</f><v>6</v></c></row><row r="2">${numberCell("A2", 2)}<c r="B2"><v>4</v></c></row></sheetData>`,
+      }),
+    );
+    for (const cell of ["B1", "B2"])
+      expect(reasons(book.type(cell, "5"))[0]).toContain("fills several cells");
+    expect(book.type("C1", "5").ok).toBe(true);
+  });
+
+  it("keeps the headings of a table", () => {
+    const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const book = open(
+      makeWorkbook(
+        {
+          S: `<sheetData><row r="1">${textCell("A1", "Age")}</row><row r="2">${numberCell("A2", 5)}</row></sheetData><tableParts count="1"><tablePart r:id="rId1"/></tableParts>`,
+        },
+        {
+          parts: {
+            "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>`,
+            "xl/tables/table1.xml": `<table xmlns="${main}" id="1" name="T" displayName="T" ref="A1:A2"><autoFilter ref="A1:A2"/><tableColumns count="1"><tableColumn id="1" name="Age"/></tableColumns></table>`,
+          },
+        },
+      ),
+    );
+    expect(reasons(book.type("A1", "Years"))).toEqual(["A1: Table headings cannot be changed yet"]);
+    expect(book.type("A2", "6").ok).toBe(true);
+    expect(book.session.save().ok).toBe(true);
   });
 });
 

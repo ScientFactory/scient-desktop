@@ -3,20 +3,26 @@ import {
   translateFormulasOn,
   type WorkbookHandle,
   type XlsxCellRead,
-  type XlsxEditStep,
 } from "@betteroffice/xlsx";
 
 import type { CellValue, Reading, ReadingChoice, ReadingContext } from "./choices.ts";
 import { blockEvidence, type ColumnCell, existingEvidence, mergeEvidence } from "./column.ts";
 import { dateSerial, serialDate } from "./dates.ts";
 import { type FillHow, fillLine } from "./fill.ts";
-import { custom, formatKind, general, type NumberFormat, textFormat } from "./formats.ts";
+import {
+  custom,
+  formatKind,
+  general,
+  type NumberFormat,
+  sameFormat,
+  textFormat,
+} from "./formats.ts";
 import { needsArrayMark } from "./formulas.ts";
+import { lockReason, readLocks, type SheetLocks } from "./locks.ts";
 import { plain } from "./numbers.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
 import { excelWouldConvert, readTyped } from "./reading.ts";
 import {
-  boxCells,
   boxName,
   type CellBox,
   cellName,
@@ -28,6 +34,7 @@ import {
 } from "./refs.ts";
 import type { Region } from "./region.ts";
 import { checkSaved, type SaveProblem } from "./saveCheck.ts";
+import { formulaProblem } from "./syntax.ts";
 import {
   type CellRule,
   checkRule,
@@ -155,8 +162,11 @@ interface Change {
   readonly readings: ReadonlyMap<string, { readonly at: CellPoint; readonly reading: Reading }>;
 }
 
-/** The engine captures the mark for text typed with an apostrophe, though its types leave it out. */
-type Captured = CapturedCellFormat & { readonly quotePrefix?: boolean };
+/** The engine captures the mark for text typed with an apostrophe and the lock, though its types leave them out. */
+type Captured = CapturedCellFormat & {
+  readonly quotePrefix?: boolean;
+  readonly protection?: { readonly locked?: boolean } | null;
+};
 
 interface CellStyle {
   readonly index: number | null;
@@ -164,8 +174,15 @@ interface CellStyle {
   readonly format: NumberFormat;
 }
 
+/** A style no cell has yet, and the cells that are to get it. */
+interface FreshStyle {
+  readonly key: string;
+  readonly base: CellStyle;
+  readonly format: Captured;
+  readonly cells: CellPoint[];
+}
+
 const blockCells = 50_000;
-const maximumSteps = 128;
 /** How far a column marked as text reaches below its last value. */
 const markedAhead = 1_000;
 
@@ -182,6 +199,7 @@ export class SheetSession {
   private readonly madeFrom = new Map<number, number | null>();
   private readonly captured = new Map<number | null, CellStyle>();
   private readonly rules = new Map<number, readonly CellRule[]>();
+  private readonly locks = new Map<number, SheetLocks>();
   private readonly original: Uint8Array;
   private readonly source: WorkbookPackage;
 
@@ -496,15 +514,8 @@ export class SheetSession {
       else runs.push({ top: row, left: col, bottom: row, right: col, style });
     }
     if (runs.length === 0) return { ok: true, sheet, box: undefined, notes: [] };
-    const step = (run: CellBox): XlsxEditStep => ({
-      op: "setNumberFormat",
-      target: this.target(sheet, run),
-      format: { type: "custom", pattern: "@" },
-    });
-    const refused = this.validate(
-      runs.map((run) => ({ at: { row: run.top, col }, step: step(run) })),
-    );
-    if (refused.length > 0) return refusal(refused);
+    if (this.locksOf(sheet)?.guarded)
+      return refusal([{ cell: boxName(box), reason: "The file protects this sheet" }]);
     this.workbook.applyOps(
       runs.map((run) => ({
         type: "applyRangeFormat",
@@ -604,23 +615,31 @@ export class SheetSession {
         unchecked.push({ at: one.at, reading: verdict.reading, reason: verdict.reason });
       return { ...one, reading: verdict.reading };
     });
-    if (refused.length > 0) return refusal(refused);
-    // One request may not write a cell twice, so a block and the formulas inside it are asked about apart.
-    for (const steps of this.steps(sheet, box, cells)) {
-      const [failed] = this.validate(steps);
-      if (failed) return refusal([failed]);
-    }
-
     const styles = this.stylesIn(sheet, box);
-    const after = new Map<string, Written>();
-    const readings = new Map<string, { at: CellPoint; reading: Reading }>();
-    const ops = cells.map(({ at, reading, style: given }) => {
-      const style = given === undefined ? this.styleFor(sheet, at, styles(at), reading) : given;
+    const locks = this.locksOf(sheet);
+    for (const { at, reading } of cells) {
+      const { protection } = styles(at).captured;
+      const locked = locks && lockReason(locks, at, protection?.locked === false);
       const { value } = reading;
-      const name = cellName(at);
-      after.set(name, { value, style });
-      if (reading.others.length > 0) readings.set(name, { at, reading });
-      return {
+      const reason =
+        locked ?? (value.kind === "formula" ? formulaProblem(value.formula) : undefined);
+      if (reason !== undefined) refused.push({ cell: cellName(at), reason });
+    }
+    if (refused.length > 0) return refusal(refused);
+
+    const readings = new Map<string, { at: CellPoint; reading: Reading }>();
+    const fresh = new Map<string, FreshStyle>();
+    const placed = cells.map(({ at, reading, style: given }) => {
+      const wanted = given === undefined ? this.styleFor(styles(at), reading) : given;
+      if (reading.others.length > 0) readings.set(cellName(at), { at, reading });
+      if (typeof wanted !== "object" || wanted === null) return { at, reading, style: wanted };
+      const known = fresh.get(wanted.key);
+      if (known) known.cells.push(at);
+      else fresh.set(wanted.key, { ...wanted, cells: [at] });
+      return { at, reading, style: wanted.base.index, key: wanted.key };
+    });
+    this.workbook.applyOps([
+      ...placed.map(({ at, reading: { value }, style }) => ({
         type: "setCell",
         sheet,
         at,
@@ -630,9 +649,39 @@ export class SheetSession {
             : { value }),
           ...(style === null ? {} : { style }),
         },
-      };
-    });
-    this.workbook.applyOps(ops);
+      })),
+      // The engine makes a style only by formatting cells, so a new one comes with the values, in the same step.
+      ...[...fresh.values()].flatMap((one) =>
+        columnRuns(one.cells).map((run) => ({
+          type: "applyRangeFormat",
+          sheet,
+          range: rangeOf(run),
+          format: { rows: 1, columns: 1, formats: [one.format] },
+        })),
+      ),
+    ]);
+    for (const [
+      key,
+      {
+        base,
+        cells: [first],
+      },
+    ] of fresh) {
+      if (!first) continue;
+      const made = this.styleAt(sheet, first).index;
+      this.styles.set(key, made);
+      if (made !== null) this.madeFrom.set(made, base.index);
+      this.captured.set(base.index, base);
+    }
+    const after = new Map(
+      placed.map(({ at, reading, style, key }): [string, Written] => [
+        cellName(at),
+        {
+          value: reading.value,
+          style: key === undefined ? style : (this.styles.get(key) ?? null),
+        },
+      ]),
+    );
     this.remember({ sheet, box, after, readings });
     return {
       ok: true,
@@ -642,107 +691,22 @@ export class SheetSession {
     };
   }
 
-  /** The engine's own checks: locked, merged and array cells, and formulas it cannot read. */
-  private steps(
-    sheet: number,
-    box: CellBox,
-    cells: readonly Pending[],
-  ): { at: CellPoint; step: XlsxEditStep }[][] {
-    const steps: { at: CellPoint; step: XlsxEditStep }[] = [];
-    const formulas: { at: CellPoint; step: XlsxEditStep }[] = [];
-    if (cells.length === boxCells(box) && cells.length > 1)
-      for (let top = box.top; top <= box.bottom; top += this.blockRows(box)) {
-        const part = { ...box, top, bottom: Math.min(top + this.blockRows(box) - 1, box.bottom) };
-        steps.push({
-          at: { row: top, col: box.left },
-          step: {
-            op: "setCellValues",
-            target: this.target(sheet, part),
-            values: Array.from({ length: part.bottom - top + 1 }, () =>
-              Array.from({ length: box.right - box.left + 1 }, () => ({
-                kind: "number",
-                value: 0,
-              })),
-            ),
-          },
-        });
-      }
-    else
-      for (const { at, reading } of cells)
-        if (reading.value.kind !== "formula")
-          steps.push({
-            at,
-            step: {
-              op: "setCellValues",
-              target: this.target(sheet, boxOf(at)),
-              values: [[{ kind: "number", value: 0 }]],
-            },
-          });
-    for (const { at, reading } of cells)
-      if (reading.value.kind === "formula")
-        formulas.push({
-          at,
-          step: {
-            op: "setFormulas",
-            target: this.target(sheet, boxOf(at)),
-            formulas: [[reading.value.formula]],
-          },
-        });
-    return [steps, formulas];
-  }
-
-  private validate(steps: readonly { at: CellPoint; step: XlsxEditStep }[]): Refusal[] {
-    for (let from = 0; from < steps.length; from += maximumSteps) {
-      const some = steps.slice(from, from + maximumSteps);
-      const result = this.workbook.validateEdits({
-        expectVersion: this.workbook.version(),
-        steps: some.map((one) => one.step),
-      });
-      if (!result.ok) {
-        const at = some[result.failure.stepIndex ?? 0]?.at ?? { row: 0, col: 0 };
-        return [{ cell: cellName(at), reason: result.failure.message }];
-      }
-    }
-    return [];
-  }
-
-  /** The cell's style with the reading's format and text mark. Nothing else about it changes. */
+  /** The cell's style with the reading's format and text mark, or how to make it. Nothing else about it changes. */
   private styleFor(
-    sheet: number,
-    at: CellPoint,
     current: CellStyle,
     reading: ReadingChoice,
-  ): number | null {
+  ): number | null | Omit<FreshStyle, "cells"> {
     if (reading.value.kind === "empty") return current.index;
     const base = this.unmade(current);
     const format = reading.format ?? base.format;
     const quote =
       reading.value.kind === "text" && reading.protect === true && formatKind(format) !== "text";
-    const same = JSON.stringify(format) === JSON.stringify(base.format);
-    if (same && quote === (base.captured.quotePrefix ?? false)) return base.index;
+    if (sameFormat(format, base.format) && quote === (base.captured.quotePrefix ?? false))
+      return base.index;
     const key = JSON.stringify([base.index, format, quote]);
     const known = this.styles.get(key);
     if (known !== undefined) return known;
-    // The engine makes a style only by formatting a cell, so this one is formatted, read and put back. The style
-    // stays in the workbook, and the undo leaves no step behind once the real change is made.
-    this.workbook.applyOps([
-      {
-        type: "applyRangeFormat",
-        sheet,
-        range: rangeOf(boxOf(at)),
-        format: {
-          rows: 1,
-          columns: 1,
-          formats: [{ ...base.captured, numberFormat: format, quotePrefix: quote }],
-        },
-      },
-    ]);
-    const made = this.workbook.captureFormat(sheet, cellName(at)).sourceStyles?.[0] ?? null;
-    this.workbook.undo();
-    this.styles.set(key, made);
-    if (made !== null) this.madeFrom.set(made, base.index);
-    this.captured.set(base.index, base);
-    return made;
+    return { key, base, format: { ...base.captured, numberFormat: format, quotePrefix: quote } };
   }
 
   /** The style a cell had before reading its input gave it a format. */
@@ -875,6 +839,15 @@ export class SheetSession {
     return rules;
   }
 
+  private locksOf(sheet: number): SheetLocks | undefined {
+    const known = this.locks.get(sheet);
+    const part = this.source.sheets[sheet]?.part;
+    if (known || part === undefined) return known;
+    const locks = readLocks(this.source, part);
+    this.locks.set(sheet, locks);
+    return locks;
+  }
+
   /** Reads the cells a rule names. Relative references move with the cell in Excel, so only fixed ones are read. */
   private reader(sheet: number) {
     const known = new Map<string, readonly ListedValue[] | undefined>();
@@ -923,6 +896,19 @@ function boxOf({ row, col }: CellPoint): CellBox {
 
 function rangeOf(box: CellBox) {
   return { start: { row: box.top, col: box.left }, end: { row: box.bottom, col: box.right } };
+}
+
+/** Cells one under another as one range, so that a pasted column is formatted at once. */
+function columnRuns(cells: readonly CellPoint[]): CellBox[] {
+  const runs: CellBox[] = [];
+  const sorted = cells.toSorted((a, b) => a.col - b.col || a.row - b.row);
+  for (const at of sorted) {
+    const last = runs.at(-1);
+    if (last && last.left === at.col && last.bottom === at.row - 1)
+      runs[runs.length - 1] = { ...last, bottom: at.row };
+    else runs.push(boxOf(at));
+  }
+  return runs;
 }
 
 function blockBox(at: CellPoint, rows: number, columns: number): CellBox | undefined {

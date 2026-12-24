@@ -9,6 +9,8 @@ export interface WorkbookPackage {
   readonly workbookPart: string;
   readonly date1904: boolean;
   readonly text: (part: string) => string;
+  /** The parts this one links to, by the end of the link's type: "/table". */
+  readonly linked: (part: string, type: string) => readonly string[];
 }
 
 export function openPackage(bytes: Uint8Array): WorkbookPackage {
@@ -24,9 +26,13 @@ export function openPackage(bytes: Uint8Array): WorkbookPackage {
     )?.target ?? "xl/workbook.xml";
   const source = text(workbookPart);
   const root = rootElement(source);
-  const slash = workbookPart.lastIndexOf("/");
-  const folder = workbookPart.slice(0, slash + 1);
-  const links = relationships(text(`${folder}_rels/${workbookPart.slice(slash + 1)}.rels`), folder);
+  const linksOf = (part: string) => {
+    const slash = part.lastIndexOf("/");
+    const folder = part.slice(0, slash + 1);
+    const name = `${folder}_rels/${part.slice(slash + 1)}.rels`;
+    return parts.has(name) ? relationships(text(name), folder) : new Map<string, never>();
+  };
+  const links = linksOf(workbookPart);
   const list = child(source, root, "sheets");
   const sheets = list
     ? [...children(source, list.contentStart, list.contentEnd)].flatMap(({ attributes }) => {
@@ -42,6 +48,10 @@ export function openPackage(bytes: Uint8Array): WorkbookPackage {
     workbookPart,
     date1904: date1904 === "1" || date1904 === "true",
     text,
+    linked: (part, type) =>
+      [...linksOf(part).values()].flatMap((link) =>
+        link.type.endsWith(type) && parts.has(link.target) ? [link.target] : [],
+      ),
   };
 }
 
