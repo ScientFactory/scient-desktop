@@ -701,8 +701,7 @@ Streamable HTTP:
   `clientInfo`: Claude Code, OpenCode, and Codex 0.174 or later, whose
   `mcp_tool_list_changed` feature Scient turns on for threads with connectors) waits at most 4 s
   for the program's own answer to `initialize` or `tools/list`, counted from its
-  request. Preparing keys and sign-in before launch has a separate 30-second
-  deadline. If discovery takes too long, Scient gives a tools-only handshake
+  request, or from the end of a restart the request waited for. If discovery takes too long, Scient gives a tools-only handshake
   and an empty list. It holds the agent's other messages until the program
   accepts the handshake and sends `list_changed` once it answers. A late tool
   list is kept for the agent's next `tools/list`. The program can negotiate an
@@ -710,14 +709,18 @@ Streamable HTTP:
 - Restart, setup changes, a crash or 30 minutes without requests (swept every
   minute) stop the process tree. Up to 8 processes per connector and 32 total
   can run. The host stops the least recently used idle process to make room.
-  After idle or eviction, the first tool result includes a warning that the
+  After any of these, the first tool result includes a warning that the
   previous program's in-memory state was lost. Clients that ignore server
   notifications still see it.
 - The next request in that session starts one new process, even when several
   calls arrive together. Scient resolves the current setup and replays
   `initialize` and the agent's `notifications/initialized` before sending calls.
-  A program has 30 seconds to answer `initialize`, including on replay. If it
-  fails, waiting requests get the reason and the next request tries again.
+  Agents that list tools again are then told to, since setup or an update can
+  change them; Scient adds `listChanged` to the program's handshake for them.
+- Launch preparation and `initialize` each have 5 minutes, because a first `npx`
+  or `uvx` start downloads its packages before it can answer. A restart right
+  after a new sign-in has 30 seconds. On failure, waiting requests get the reason
+  and the next request tries again.
 - When a process stops during a call, Scient reports that the outcome is unknown
   so the agent can check whether the action took effect. It never repeats that
   call. Aborting a POST cancels outstanding requests in the program with

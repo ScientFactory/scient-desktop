@@ -11,6 +11,7 @@ import * as Clock from "effect/Clock";
 import * as Fiber from "effect/Fiber";
 import { LocalLaunchError } from "./LocalConnectorLaunch.ts";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
@@ -104,6 +105,7 @@ const setup = Effect.fn("setup")(function* (
   hostOptions: {
     readonly inFlightGraceMs?: number;
     readonly program?: string;
+    readonly onStopped?: Effect.Effect<unknown>;
     readonly beforeRestart?: Effect.Effect<void>;
     readonly afterPlaceholder?: Effect.Effect<void, LocalLaunchError>;
   } = {},
@@ -115,7 +117,12 @@ const setup = Effect.fn("setup")(function* (
   }
   const events: LocalConnectorEvent[] = [];
   const host = yield* makeLocalConnectorHost({
-    onEvent: (event) => Effect.sync(() => void events.push(event)),
+    onEvent: (event) =>
+      Effect.sync(() => void events.push(event)).pipe(
+        Effect.andThen(
+          event.type === "stopped" && hostOptions.onStopped ? hostOptions.onStopped : Effect.void,
+        ),
+      ),
     ...(hostOptions.inFlightGraceMs === undefined
       ? {}
       : { inFlightGraceMs: hostOptions.inFlightGraceMs }),
@@ -547,7 +554,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 const gated = Effect.fn("gated")(function* (
   client: string,
   options: {
-    readonly startupMs?: number;
+    readonly startupMs?: number | "default";
     readonly discoveryAnswerMs?: number;
     readonly environment?: Record<string, string>;
     readonly key?: string;
@@ -560,7 +567,7 @@ const gated = Effect.fn("gated")(function* (
   const host = yield* makeLocalConnectorHost({
     onEvent: (event) =>
       event.type === "failed" ? Deferred.succeed(failed, event.message) : Effect.void,
-    startupMs: options.startupMs ?? 30_000,
+    ...(options.startupMs === "default" ? {} : { startupMs: options.startupMs ?? 30_000 }),
     discoveryAnswerMs: options.discoveryAnswerMs ?? 50,
   });
   const identity = { connectorId: "con_gated", displayName: "Gated" };
@@ -798,6 +805,27 @@ describe("local sessions across process stops", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.live("tells the caller about lost state after a crash between calls", () =>
+    Effect.gen(function* () {
+      const stopped = yield* Deferred.make<void>();
+      const { startWrite, starts, post, sessionId } = yield* setup(unused, {
+        onStopped: Deferred.succeed(stopped, undefined),
+      });
+      const [ping] = yield* readEvents(
+        yield* post(sessionId, { jsonrpc: "2.0", id: 2, method: "ping" }),
+      );
+      // No call is running, so nothing reports the loss when the program dies.
+      process.kill((ping!.result as { pid: number }).pid, "SIGKILL");
+      yield* Deferred.await(stopped);
+      const [next] = yield* readEvents(yield* startWrite(3));
+      expect(textOf(next)).toBe("written");
+      expect(JSON.stringify(next)).toContain("in-memory state was lost");
+      const [after] = yield* readEvents(yield* startWrite(4));
+      expect(JSON.stringify(after)).not.toContain("in-memory state");
+      expect(yield* starts).toHaveLength(2);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.live.each(["Restart", "crash"])(
     "%s never retries an interrupted write and the next request works",
     (reason) =>
@@ -940,9 +968,51 @@ describe("local sessions across process stops", () => {
         if (client === "pi") expect(answer?.error).toBeDefined();
         yield* open("init-open");
         const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo" } };
-        expect(textOf((yield* answers(yield* exchange("POST", id, call)))[0])).toBe("echoed");
+        // An agent that lists tools again also hears here that they may have changed.
+        const called = yield* answers(yield* exchange("POST", id, call));
+        expect(textOf(called.find((message) => message.id === 2))).toBe("echoed");
         expect(host.running("con_gated")).toBe(1);
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("lets a first start take as long as downloading its packages does", () =>
+    Effect.gen(function* () {
+      // As if a minute passed at once: anything set to happen by then does, later things do not.
+      const clock = yield* Clock.Clock;
+      const minuteLater = Object.assign(Object.create(clock) as Clock.Clock, {
+        sleep: (duration: Duration.Duration) =>
+          Duration.toMillis(duration) <= 60_000 ? Effect.void : Effect.never,
+      });
+      const { host, initialize, open, answers } = yield* gated("pi", {
+        startupMs: "default",
+      }).pipe(Effect.provideService(Clock.Clock, minuteLater));
+      yield* open("init-open");
+      const [answer] = yield* answers(
+        yield* initialize.pipe(Effect.provideService(Clock.Clock, minuteLater)),
+      );
+      expect(answer?.result).toBeDefined();
+      expect(host.running("con_gated")).toBe(1);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.live("tells an agent that lists tools again when a restarted program may have others", () =>
+    Effect.gen(function* () {
+      const { host, initialize, open, exchange, listen, answers } = yield* gated("claude-code", {
+        discoveryAnswerMs: 10_000,
+      });
+      yield* open("init-open");
+      const opened = yield* initialize;
+      const id = opened.headers.get("mcp-session-id")!;
+      // The program itself never said its list can change.
+      expect((yield* answers(opened))[0]?.result).toMatchObject({
+        capabilities: { tools: { listChanged: true } },
+      });
+      const notice = yield* listen(id);
+      yield* host.stop("con_gated", "Restarting.");
+      const call = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "echo" } };
+      expect(textOf((yield* answers(yield* exchange("POST", id, call)))[0])).toBe("echoed");
+      expect(yield* notice).toMatchObject({ method: "notifications/tools/list_changed" });
+    }).pipe(Effect.provide(layer)),
   );
 
   it.live("also stops a program that rejects the initial handshake immediately", () =>

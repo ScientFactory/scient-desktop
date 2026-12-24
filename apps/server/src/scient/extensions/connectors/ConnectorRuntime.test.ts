@@ -3608,6 +3608,26 @@ describe("connectors agents make and fix", () => {
       expect(portal.state.removed).toEqual([portal.connectorId]);
     }).pipe(Effect.provide(testLayer)),
   );
+
+  it.live("doesn't ask Accounts about the sign-in again until something there changes", () =>
+    Effect.gen(function* () {
+      const accounts = fakeKeyAccounts();
+      const portal = yield* signedInPortal(["portal-session-0123456789abcdef"]).pipe(
+        Effect.provide(accounts.layer),
+      );
+      yield* portal.call(2);
+      // A failed read of Accounts answers "not allowed", which deletes the saved sign-in.
+      portal.state.revoked = true;
+      yield* portal.call(3);
+      expect(portal.state.removed).toEqual([]);
+      accounts.changeKey(undefined);
+      const after = yield* portal.harness.proxy(portal.connectorId, toolCall(4), {
+        session: portal.session,
+      });
+      expect(after.status).toBe(404);
+      expect(portal.state.removed).toEqual([portal.connectorId]);
+    }).pipe(Effect.provide(testLayer)),
+  );
 });
 
 /**

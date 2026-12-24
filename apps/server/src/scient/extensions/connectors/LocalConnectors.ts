@@ -1057,6 +1057,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           credentials: NO_CREDENTIALS,
           missing: [signInProblem],
           waitingForSignIn: signingIn,
+          setupAnswerer: true,
         } satisfies CheckedStart;
       }
       if (mode.checking !== true && missing.length > 0) {
@@ -1080,7 +1081,13 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           {},
           local.directory,
         );
-        return { launch, keysCurrent, credentials: NO_CREDENTIALS, missing } satisfies CheckedStart;
+        return {
+          launch,
+          keysCurrent,
+          credentials: NO_CREDENTIALS,
+          missing,
+          setupAnswerer: true,
+        } satisfies CheckedStart;
       }
       if (signInProblem !== undefined) missing.push(signInProblem);
       const built = yield* bundleLaunch({
@@ -1308,7 +1315,14 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     return yield* Effect.fail({ message: `Scient has no ${method.slice(0, 80)}.` });
   });
 
-  /** A revoked website grant ends the session even if its process is currently idle. */
+  /** The Accounts revision each connector's sign-in was last allowed under, per project. */
+  const signInChecked = new Map<string, number>();
+
+  /**
+   * A revoked website grant ends the session even if its process is currently idle. Checked again
+   * only when Accounts changed: a refusal deletes the saved sign-in, so one failed read must not
+   * get a chance to on every request.
+   */
   const signInAllowed = Effect.fn("LocalConnectors.signInAllowed")(function* (
     record: ConnectorRecord,
     projectId: ProjectId | undefined,
@@ -1318,15 +1332,19 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     const accountId = signInAccountOf(local);
     if (!accountId) return true;
     const site = yield* signInSiteOf(local);
-    return (
+    const checkedKey = [record.connectorId, projectId ?? "", accountId, site ?? ""].join("\u0000");
+    const revision = yield* revisionOf;
+    if (revision !== undefined && signInChecked.get(checkedKey) === revision) return true;
+    const allowed =
       site !== undefined &&
       (yield* options.sessions.value.allowed({
         connectorId: record.connectorId,
         accountId,
         site,
         projectId,
-      }))
-    );
+      }));
+    if (allowed && revision !== undefined) signInChecked.set(checkedKey, revision);
+    return allowed;
   });
 
   const discard = (local: LocalLaunchRecord) =>

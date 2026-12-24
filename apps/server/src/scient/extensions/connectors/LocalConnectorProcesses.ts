@@ -30,8 +30,13 @@ const STDERR_TAIL_CHARS = 4_096;
 const STOPPED_CODE = -32001;
 /** What a connector's tool error starts with when the site ended its session. */
 const SIGN_IN_EXPIRED_MARKER = "SCIENT_SIGN_IN_EXPIRED";
-/** Deadline for the program to answer initialize, including on replay. */
-const STARTUP_MS = 30_000;
+/**
+ * Launch preparation and the handshake each finish within this. A first `npx` or `uvx` start
+ * downloads its packages before it can answer, and preparation can sign in to a website.
+ */
+const STARTUP_MS = 5 * 60_000;
+/** A program that ran a moment ago answers again within this after a new sign-in. */
+const RESTART_HANDSHAKE_MS = 30_000;
 /** Other calls running when a new sign-in is ready may finish within this before the swap. */
 const IN_FLIGHT_GRACE_MS = 30_000;
 
@@ -72,6 +77,8 @@ export interface LocalStart {
   readonly keysCurrent?: Effect.Effect<boolean>;
   /** Only the temporary setup stub shown during a manual sign-in. */
   readonly waitingForSignIn?: boolean;
+  /** Scient's setup answerer runs instead of the program, so it holds nothing worth missing. */
+  readonly setupAnswerer?: boolean;
   /** Its keys and session cookies, hidden from its error output before Scient shows it. */
   readonly credentials: CredentialSet;
   /** Which sign-in the program's session files came from, for a connector that signs in. */
@@ -159,6 +166,7 @@ interface Session {
   readonly signIn: LocalSignInHandler | undefined;
   signInGeneration: number | undefined;
   waitingForSignIn: boolean;
+  setupAnswerer: boolean;
   /** Only an explicit sign-in expiry can cause an outstanding call to be sent again. */
   readonly inFlight: Map<string, JsonMessage>;
   /** Calls already sent again after a new sign-in. */
@@ -262,6 +270,29 @@ const signInExpired = (message: JsonMessage) => {
     typeof first.text === "string" &&
     first.text.trimStart().startsWith(SIGN_IN_EXPIRED_MARKER)
   );
+};
+
+/**
+ * A program restarted in the same session may list other tools: setup finished, or an update. Some
+ * agents only listen for that when the handshake said it can happen, and Scient sends the notice.
+ */
+const withToolChanges = (message: JsonMessage): JsonMessage => {
+  const result = message.result;
+  if (!isMessage(result) || !isMessage(result.capabilities)) return message;
+  const { capabilities } = result;
+  if (!isMessage(capabilities.tools)) return message;
+  return {
+    ...message,
+    result: {
+      ...result,
+      capabilities: { ...capabilities, tools: { ...capabilities.tools, listChanged: true } },
+    },
+  };
+};
+
+const TOOLS_CHANGED: JsonMessage = {
+  jsonrpc: "2.0",
+  method: "notifications/tools/list_changed",
 };
 
 const toolError = (id: unknown, text: string): JsonMessage => ({
@@ -380,6 +411,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       }
       session.inFlight.delete(key);
       session.retried.delete(key);
+      if (request?.method === "initialize" && session.agent.lateTools)
+        message = withToolChanges(message);
       const notice = session.agent.notice;
       if (
         notice &&
@@ -471,6 +504,9 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
   ) {
     if (session.stopping) return;
     session.stopping = true;
+    if (session.initialized && !session.setupAnswerer)
+      session.agent.notice ??=
+        "Scient restarted this program since your last call. Its previous in-memory state was lost.";
     // A new sign-in waiting for other calls stops waiting; it then sees the session is gone.
     const drained = session.drained;
     session.drained = undefined;
@@ -583,7 +619,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       const { id: _id, ...answer } = message;
       session.lateList = answer;
     }
-    deliver(session, { jsonrpc: "2.0", method: "notifications/tools/list_changed" }, undefined);
+    deliver(session, TOOLS_CHANGED, undefined);
   });
 
   /** Answers the program's own request to Scient on its stdin; a replaced process gets nothing. */
@@ -794,6 +830,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       signIn,
       signInGeneration: prepared.signInGeneration,
       waitingForSignIn: prepared.waitingForSignIn === true,
+      setupAnswerer: prepared.setupAnswerer === true,
       inFlight: new Map(),
       retried: new Set(),
       awaiting: new Set(),
@@ -866,11 +903,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         Effect.andThen(() => {
           if (!session.waitingForSignIn) {
             // Clients may have seen only the placeholder tool, or incomplete schemas.
-            deliver(
-              session,
-              { jsonrpc: "2.0", method: "notifications/tools/list_changed" },
-              undefined,
-            );
+            deliver(session, TOOLS_CHANGED, undefined);
           }
           return releaseHeld(session);
         }),
@@ -919,6 +952,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         session.live = prepared.liveCredentials;
         session.signInGeneration = prepared.signInGeneration;
         session.waitingForSignIn = prepared.waitingForSignIn === true;
+        session.setupAnswerer = prepared.setupAnswerer === true;
         session.stderr = "";
         // A list the old process gave late says nothing about the new one.
         session.lateList = undefined;
@@ -926,11 +960,11 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         yield* watch(session);
       }),
     );
-    yield* replay(session);
+    yield* replay(session, RESTART_HANDSHAKE_MS);
   });
 
   const replay = Effect.fn("LocalConnectorHost.replay")(
-    function* (session: Session) {
+    function* (session: Session, _limitMs: number) {
       const { process, agent } = session;
       const handshake = agent.initialize;
       const replayId = `scient-restart-${++sequence}`;
@@ -953,10 +987,10 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       session.initialized = true;
       yield* options.onEvent({ type: "ready", connectorId: agent.identity.connectorId });
     },
-    (effect, session) =>
+    (effect, session, limitMs) =>
       effect.pipe(
         Effect.timeoutOrElse({
-          duration: startupMs,
+          duration: limitMs,
           orElse: () => Effect.fail({ message: timedOut(session) }),
         }),
       ),
@@ -1105,7 +1139,11 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
         return yield* Effect.fail({
           message: `${agent.identity.displayName} stopped while starting.`,
         });
-      if (!initial) yield* replay(session);
+      if (!initial) {
+        yield* replay(session, startupMs);
+        // The agent may still hold the setup answerer's tools, or an older version's.
+        if (agent.lateTools) deliver(session, TOOLS_CHANGED, undefined);
+      }
       return session;
     });
     yield* launch.pipe(
@@ -1198,15 +1236,18 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
       return response;
     }
     const owner = started.success;
+    // A restart this request waited for says nothing about how long the program takes to answer.
+    const waitingSince = issued ? asked : now();
     if (request.signal.aborted) {
       if (issued) yield* stopAgent(agent, "Initialization was cancelled.", true);
       return new Response(null, { status: 202 });
     }
-    if (owner.stopping)
-      return jsonResponse(
-        200,
-        rpcError(requests[0]?.id, "The program stopped before the request was sent. Try again."),
+    if (owner.stopping) {
+      const errors = requests.map(({ id }) =>
+        rpcError(id, "The program stopped before the request was sent. Try again."),
       );
+      return jsonResponse(200, Array.isArray(parsed.value) ? errors : errors[0]);
+    }
     owner.lastActivity = now();
     const headers: Record<string, string> = issued ? { "mcp-session-id": owner.id } : {};
     if (requests.length === 0) {
@@ -1315,7 +1356,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
           message.method === "tools/list" &&
           (message.params as { cursor?: unknown } | undefined)?.cursor === undefined;
         if (message.method === "initialize" || firstList)
-          yield* answerForProgram(owner, registered, message, asked).pipe(
+          yield* answerForProgram(owner, registered, message, waitingSince).pipe(
             Effect.forkIn(owner.scope),
           );
       }
