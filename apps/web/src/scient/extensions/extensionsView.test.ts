@@ -17,6 +17,7 @@ import {
   validateCuratedAddress,
   canEditSettingsServer,
   editedServerTransport,
+  isNewerPackageVersion,
   serverTransportText,
   settingsServerHasStoredKey,
   worksWithCardAgents,
@@ -28,6 +29,13 @@ const provider = (driver: string, id = driver) =>
     instanceId: ProviderInstanceId.make(id),
   }) as ServerProvider;
 const claude = provider("claudeAgent");
+
+it("offers an update to Scient's copy of a plugin only for a version known to be newer", () => {
+  expect(isNewerPackageVersion("1.10.0", "1.9.0")).toBe(true);
+  for (const offered of ["1.9.0", "1.8.2", "1.9.0-beta.1", "latest", undefined])
+    expect(isNewerPackageVersion(offered, "1.9.0")).toBe(false);
+  expect(isNewerPackageVersion("2.0.0", "unversioned")).toBe(false);
+});
 const scient = { ...provider("scient"), version: "0.1.3", usesClaudePlugins: true };
 const codex = provider("codex");
 const plugin = { id: "test", name: "test", enabled: true, source: "local" as const };

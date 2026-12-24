@@ -539,7 +539,14 @@ export const makeExtensionsRpcHandlers = ({
     [WS_METHODS.extensionsPluginInstall]: (input) =>
       observe(
         WS_METHODS.extensionsPluginInstall,
-        pluginRegistry.install(input).pipe(Effect.andThen(inventory())),
+        ("path" in input
+          ? pluginRegistry.install(input)
+          : contents
+              .agentPluginRoot(input)
+              .pipe(
+                Effect.flatMap((path) => pluginRegistry.install({ path, replace: input.replace })),
+              )
+        ).pipe(Effect.andThen(inventory())),
       ),
     [WS_METHODS.extensionsPluginRemove]: (input) =>
       observe(

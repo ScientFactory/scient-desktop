@@ -24,6 +24,7 @@ import { msg, useMessages } from "gt-react";
 import { useContext, useEffect, useRef, useState } from "react";
 
 import { toastManager } from "../../components/ui/toast";
+import type { MessageResolver } from "../../i18n/messages";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironment } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
@@ -40,6 +41,7 @@ import {
   extensionItemOperation,
   extensionItemOperationKey,
   removeConnector,
+  installScientPlugin,
   removeScientPlugin,
   setScientPluginEnabled,
   startConnectorSignIn,
@@ -54,6 +56,7 @@ import {
   installableRemotes,
   settingsServerHasStoredKey,
 } from "./extensionsView";
+import { installOrReplacePlugin } from "./installOrReplacePlugin";
 import { openAuthorizationPage, type SignInOpening } from "./openAuthorizationPage";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
 
@@ -159,17 +162,17 @@ export function useActionLock(item: string, permitted?: boolean) {
   const allowed = useAtomValue(actOnProviderPlugin.permissionAtom(environmentId));
   const locked = !(permitted ?? (canWrite && allowed)) || operation.busy !== null;
 
-  /** Runs one command for this item; the item unlocks whatever happens. */
+  /** Runs one command for this item (`null`: the person stopped it); the item unlocks after it. */
   const run = async <A>(
     action: string,
-    execute: () => Promise<AtomCommandResult<A, unknown>>,
+    execute: () => Promise<AtomCommandResult<A, unknown> | null>,
   ): Promise<AtomCommandResult<A, unknown> | null> => {
     if (locked) return null;
     patch({ busy: action, error: null, blockedSignInUrl: null });
     // `Promise#finally`, not a `finally` block: React Compiler cannot compile
     // `try`/`finally`, and the item must unlock even on a defect.
     const result = await execute().finally(() => patch({ busy: null }));
-    patch({ error: commandFailureMessage(result, m) });
+    patch({ error: result === null ? null : commandFailureMessage(result, m) });
     return result;
   };
 
@@ -207,6 +210,14 @@ export function useActionLock(item: string, permitted?: boolean) {
 async function confirmDestructive(message: string): Promise<boolean> {
   return ensureLocalApi().dialogs.confirm(message, { variant: "destructive" });
 }
+
+/** Asks whether a plugin may take the place of the installed one that has its name. */
+export const confirmPluginReplace = (m: MessageResolver) => (installedName: string) =>
+  confirmDestructive(
+    m(
+      msg`Replace “${{ name: installedName }}”?\n\nIt is a different plugin with the same name. Replacing it removes its saved data and sign-ins.`,
+    ),
+  );
 
 export function useConnectorActions(connector: ConnectorSummary): ConnectorActionsState {
   const m = useMessages();
@@ -560,8 +571,36 @@ export function useProviderPluginActions(
     JSON.stringify(["provider-plugin", provider.instanceId, plugin.id, workspace ?? null]),
   );
   const act = useAtomCommand(actOnProviderPlugin, { reportFailure: true });
+  const install = useAtomCommand(installScientPlugin, { reportFailure: true });
   return {
     ...lock,
+    /** Copies this agent's Agent Plugins package into Scient, or updates the copy there. */
+    addToScient: async (updating: boolean) => {
+      if (lock.locked) return;
+      const name = plugin.displayName ?? plugin.name;
+      const result = await lock.run("add", () =>
+        installOrReplacePlugin(
+          (replace) =>
+            install({
+              environmentId,
+              input: {
+                instanceId: provider.instanceId,
+                pluginId: plugin.id,
+                ...(workspace ? { cwd: workspace } : {}),
+                ...(replace ? { replace } : {}),
+              },
+            }),
+          confirmPluginReplace(m),
+        ),
+      );
+      if (result?._tag === "Success")
+        toastManager.add({
+          type: "success",
+          title: updating
+            ? m(msg`${{ name }} was updated in Scient`)
+            : m(msg`${{ name }} was added to Scient`),
+        });
+    },
     setEnabled: (enabled: boolean) =>
       lock.run("enable", () =>
         act({

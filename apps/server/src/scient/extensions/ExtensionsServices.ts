@@ -34,7 +34,6 @@ import type {
   ExtensionsError,
   ProviderPluginActionInput,
   ProviderPluginActionResult,
-  ScientPluginInstallInput,
   ScientPluginRemoveInput,
   ScientPluginSetEnabledInput,
   ScientPluginSummary,
@@ -67,6 +66,7 @@ export interface ConnectorLocation {
 
 /** A connector eligible for a session before adapter transport checks. */
 export interface EligibleConnector {
+  readonly pluginId?: string;
   readonly connectorId: ConnectorId;
   readonly serverName: string;
   readonly displayName: string;
@@ -74,6 +74,8 @@ export interface EligibleConnector {
   readonly accountLabel?: string;
   /** Credential generation: reconnect bumps it so providers refresh stale empty tool catalogs. */
   readonly authRevision?: number;
+  /** Its service speaks MCP 2026-07-28. */
+  readonly modern?: boolean;
   /** Proves which endpoint and account it reaches (see `ConnectorIdentity.ts`); absent when unproven. */
   readonly serviceIdentity?: string;
 }
@@ -91,13 +93,17 @@ export const CONNECTOR_FORWARDED_REQUEST_HEADERS = [
   "accept",
   "mcp-session-id",
   "mcp-protocol-version",
+  "mcp-method",
+  "mcp-name",
   "last-event-id",
 ] as const;
+/** Headers a tool's own schema asks for (MCP 2026-07-28); forwarded too. */
+export const MCP_PARAM_HEADER = "mcp-param-";
 
 export interface ConnectorForwardRequest {
   readonly connectorId: ConnectorId;
   readonly method: "GET" | "POST" | "DELETE";
-  /** Lower-cased, already filtered to CONNECTOR_FORWARDED_REQUEST_HEADERS. */
+  /** Lower-cased, already filtered to the forwarded headers above. */
   readonly headers: Readonly<Record<string, string>>;
   /** Buffered request body (POST only), bounded by the route. */
   readonly body: Uint8Array | undefined;
@@ -124,6 +130,8 @@ export interface ConnectorSignInCallbackQuery {
   readonly code: string | undefined;
   readonly error: string | undefined;
   readonly errorDescription: string | undefined;
+  /** RFC 9207 `iss`: the authorization server that says it answered. */
+  readonly issuer: string | undefined;
 }
 
 export interface ConnectorSignInCallbackOutcome {
@@ -194,14 +202,42 @@ export interface ConnectorRuntimeShape {
     },
     move?: SettingsMove,
   ) => Effect.Effect<ConnectorAddResult, ExtensionsError>;
-  /** Connector definitions contributed by an installed Scient plugin bundle. Never signs in. */
-  readonly addFromPlugin: (input: {
-    readonly pluginId: string;
-    readonly url: string;
-    readonly displayName: string;
-    readonly description: string | undefined;
-  }) => Effect.Effect<ConnectorId, ExtensionsError>;
-  readonly removeByPlugin: (pluginId: string) => Effect.Effect<void, ExtensionsError>;
+  /**
+   * A server an installed plugin declares: a hosted address (never signed in by installing), or
+   * a program Scient runs as a local connector. The plugin owns it and removes it with itself.
+   * `headers` are the fixed ones the package sends to its address.
+   */
+  readonly addFromPlugin: (
+    input: {
+      readonly pluginId: string;
+      readonly displayName: string;
+      readonly description: string | undefined;
+      /** Connectors of the plugin this one takes the place of; they are removed afterwards. */
+      readonly replacing?: ReadonlySet<ConnectorId>;
+    } & (
+      | {
+          readonly url: string;
+          readonly headers?: Readonly<Record<string, string>>;
+          readonly program?: undefined;
+        }
+      | { readonly url?: undefined; readonly program: PluginProgram }
+    ),
+  ) => Effect.Effect<ConnectorId, ExtensionsError>;
+  /**
+   * A connector an update kept now uses the installed version's folder or headers. Its settings
+   * and sign-in stay; a program already running keeps the version it started from.
+   */
+  readonly followPlugin: (
+    input: { readonly connectorId: ConnectorId } & (
+      | { readonly headers: Readonly<Record<string, string>>; readonly program?: undefined }
+      | { readonly headers?: undefined; readonly program: PluginProgram }
+    ),
+  ) => Effect.Effect<void, ExtensionsError>;
+  readonly removeByPlugin: (
+    pluginId: string,
+    /** Connectors of a plugin that took the removed one's name. */
+    keep?: ReadonlySet<ConnectorId>,
+  ) => Effect.Effect<void, ExtensionsError>;
   readonly startSignIn: (
     input: ConnectorStartSignInInput,
   ) => Effect.Effect<ConnectorStartSignInResult, ExtensionsError>;
@@ -261,6 +297,11 @@ export interface ConnectorRuntimeShape {
    * Live grant re-check for each proxied request: on, eligible, for this project and agent.
    * Whether it is signed in is `forward`'s to answer (a refused sign-in keeps failing discovery).
    */
+  /** The answer to a request for a connector the caller may not use now. */
+  readonly unavailable: (
+    request: Pick<ConnectorForwardRequest, "connectorId" | "method" | "body">,
+    message: string,
+  ) => Effect.Effect<ConnectorForwardResponse, ExtensionsError>;
   readonly isGranted: (input: {
     readonly connectorId: ConnectorId;
     readonly projectId: ProjectId | undefined;
@@ -377,6 +418,15 @@ export class ExtensionsDiscover extends Context.Service<
   ExtensionsDiscoverShape
 >()("t3/scient/extensions/ExtensionsServices/ExtensionsDiscover") {}
 
+/** A plugin's stdio MCP server, placeholders expanded and its own paths made absolute. */
+export interface PluginProgram {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+  /** The server's `env`, then `PLUGIN_ROOT` and `PLUGIN_DATA`. */
+  readonly env: Readonly<Record<string, string>>;
+  readonly cwd: string;
+}
+
 export interface ScientPluginRegistryShape {
   readonly contents?:
     | ((
@@ -399,7 +449,15 @@ export interface ScientPluginRegistryShape {
     readonly plugins: ReadonlyArray<ScientPluginSummary>;
     readonly diagnostics: ReadonlyArray<ExtensionsDiagnostic>;
   }>;
-  readonly install: (input: ScientPluginInstallInput) => Effect.Effect<void, ExtensionsError>;
+  /**
+   * Installs the plugin package in a folder on the server host, given by its absolute path. Refused
+   * with `sameNamePlugin` when a different plugin has its name. Return its revision in `replace`
+   * to remove that plugin and its data and sign-ins after this one is installed.
+   */
+  readonly install: (input: {
+    readonly path: string;
+    readonly replace?: string | undefined;
+  }) => Effect.Effect<void, ExtensionsError>;
   readonly remove: (input: ScientPluginRemoveInput) => Effect.Effect<void, ExtensionsError>;
   readonly setEnabled: (input: ScientPluginSetEnabledInput) => Effect.Effect<void, ExtensionsError>;
   /** Emits after install, removal, or enablement changes. */

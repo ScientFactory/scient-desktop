@@ -11,6 +11,9 @@ import {
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
 import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+// SCIENT-FORK:START
+import { OPENROUTER_SPENDING_LIMIT_CODE } from "@t3tools/shared/usageLimits";
+// SCIENT-FORK:END
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -72,6 +75,9 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<str
   if (item.status !== "failed") timedRetries?.delete(key);
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
+  // SCIENT-FORK:START — OpenRouter's own limit says nothing about this instance's other accounts.
+  if (failure.code === OPENROUTER_SPENDING_LIMIT_CODE) return;
+  // SCIENT-FORK:END
   if (
     !rateLimited &&
     failure.class !== "usage_limit" &&

@@ -1,6 +1,5 @@
-// oxlint-disable effecttsgo/node-builtin-import -- execution ids are random UUIDs, and agents name files by host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- execution ids are random UUIDs.
 import * as NodeCrypto from "node:crypto";
-import * as NodePath from "node:path";
 
 import {
   AnalysisRunId,
@@ -27,6 +26,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -35,10 +35,20 @@ import {
   agentScope,
   computeFailed,
   isLive,
-  ownedSession,
+  namedSession,
+  sessionClosed,
   toolError,
+  useOwnedSession,
   type AgentScope,
+  type OwnedSession,
 } from "./agentComputeScope.ts";
+import {
+  declaredInputs,
+  missingFileMessage,
+  outsideWorkspaceMessage,
+  projectFilePath,
+  similarProjectFiles,
+} from "./agentProjectPath.ts";
 import { inventorySummary } from "./inventorySummary.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
 import {
@@ -49,6 +59,7 @@ import {
 } from "./dataHandlers.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
+import { endedSessionMessage, OWN_SESSION } from "./sessionNotice.ts";
 import { fileSessionLanguage, matchSavedScript } from "./savedScriptMatch.ts";
 import { exportScientResults, verifyScientResults } from "./handoffHandlers.ts";
 import {
@@ -83,6 +94,13 @@ const MAXIMUM_IMAGES = 6;
 const MAXIMUM_IMAGE_BYTES = 4 * 1024 * 1024;
 const RECENT_RUNS = 5;
 
+/**
+ * A run still going when the wait ended. scient_compute_output returns at once by default, so the
+ * note names a call that waits rather than one an agent would repeat in a tight loop.
+ */
+const stillRunning = (sessionId: string, runId: string) =>
+  `(still running; to wait for it, call scient_compute_output with session '${sessionId}', run '${runId}' and waitSeconds up to 1800)`;
+
 function ownerLabel(session: ComputeSessionRecord, threadId: string): string {
   const owner = session.owner;
   if (owner?._tag === "file") return `file ${owner.path}`;
@@ -113,36 +131,129 @@ function sourceLabel(execution: ComputeExecutionRecord, threadId: string): strin
   return `${who}: ${source.origin}${lines} of ${source.path}${unsaved}`;
 }
 
+const decodeExecutionId = Schema.decodeUnknownOption(ComputeExecutionId);
+const decodeAnalysisRunId = Schema.decodeUnknownOption(AnalysisRunId);
+
+const findSession = (scope: AgentScope, sessionId: string) =>
+  scope.gateway
+    .getSession({ cwd: scope.cwd, sessionId: ComputeSessionId.make(sessionId) })
+    .pipe(Effect.mapError(computeFailed));
+
+type FoundRun =
+  | {
+      readonly _tag: "session";
+      readonly session: ComputeSessionRecord;
+      /** Null while a one-run session starts, or when it ended before the run began. */
+      readonly execution: ComputeExecutionRecord | null;
+    }
+  | { readonly _tag: "file"; readonly run: AnalysisRunSnapshot };
+
+/**
+ * The run with this id, wherever in the project it ran. Null means no store has it. A store that
+ * could not be read is a failure, unless the other one has the run.
+ */
+const findRun = Effect.fn("ScientComputeToolkit.findRun")(function* (
+  scope: AgentScope,
+  runId: string,
+) {
+  const executionId = decodeExecutionId(runId);
+  const sessionRun = Option.isNone(executionId)
+    ? Result.succeed(null)
+    : yield* scope.gateway
+        .findRun({ cwd: scope.cwd, executionId: executionId.value })
+        .pipe(Effect.mapError(computeFailed), Effect.result);
+  if (Result.isSuccess(sessionRun) && sessionRun.success !== null) {
+    return { _tag: "session", ...sessionRun.success } satisfies FoundRun;
+  }
+  const id = decodeAnalysisRunId(runId);
+  const fileRun = Option.isNone(id)
+    ? null
+    : yield* scope.gateway.getFileRun({ cwd: scope.cwd, runId: id.value }).pipe(
+        Effect.catchIf(
+          (error) => error.reason === "run-not-found",
+          () => Effect.succeed(null),
+        ),
+        Effect.mapError(computeFailed),
+      );
+  if (fileRun !== null) return { _tag: "file", run: fileRun } satisfies FoundRun;
+  if (Result.isFailure(sessionRun)) return yield* sessionRun.failure;
+  return null;
+});
+
+/** What the agent named instead of a session it can use, and the call that would work. */
+const missingSessionMessage = Effect.fn("ScientComputeToolkit.missingSessionMessage")(function* (
+  scope: AgentScope,
+  sessionId: string,
+  ended: ComputeSessionRecord | null,
+) {
+  if (ended !== null) return endedSessionMessage(ended);
+  // The session was looked up by name, so a failed run lookup changes only this hint.
+  const run = yield* findRun(scope, sessionId).pipe(Effect.orElseSucceed(() => null));
+  if (run?._tag === "session") {
+    return `'${sessionId}' is a run, not a session. Call scient_compute_output with session '${run.session.sessionId}' and run '${sessionId}'.`;
+  }
+  if (run?._tag === "file") {
+    return `'${sessionId}' is a file run, not a session. Call scient_compute_run_file with path '${run.run.source.relativePath}' and run '${sessionId}'.`;
+  }
+  const live = yield* scope.gateway.listSessions({ cwd: scope.cwd }).pipe(
+    Effect.map((sessions) => sessions.filter(isLive)),
+    Effect.orElseSucceed((): ReadonlyArray<ComputeSessionRecord> => []),
+  );
+  const listed =
+    live.length === 0
+      ? "No session is live."
+      : `Live sessions: ${live
+          .slice(0, 8)
+          .map(
+            (session) =>
+              `'${session.sessionId}' (${session.languageId}, ${ownerLabel(session, scope.threadId)})`,
+          )
+          .join(", ")}.`;
+  return `There is no session '${sessionId}' in this chat's workspace (${scope.cwd}). ${listed} Omit session to use ${OWN_SESSION}.`;
+});
+
 /** Runtime operations need a live session; reading history works on stopped ones too. */
 const requireSession = Effect.fn("ScientComputeToolkit.requireSession")(function* (
   scope: AgentScope,
   sessionId: string,
   need: "live" | "existing" = "live",
 ) {
-  const session = yield* scope.gateway
-    .getSession({ cwd: scope.cwd, sessionId: ComputeSessionId.make(sessionId) })
-    .pipe(Effect.mapError(computeFailed));
-  if (session === null || (need === "live" && !isLive(session))) {
-    return yield* toolError(
-      "session-not-found",
-      need === "live"
-        ? `There is no live session '${sessionId}'. Call scient_compute_sessions to list them.`
-        : `There is no session '${sessionId}' in this project.`,
-    );
-  }
-  return session;
+  const session = yield* findSession(scope, sessionId);
+  if (session !== null && (need === "existing" || isLive(session))) return session;
+  return yield* toolError(
+    "session-not-found",
+    yield* missingSessionMessage(scope, sessionId, session),
+  );
 });
 
-/** The agent's own session for this chat and language, started on first use. */
-const agentSession = Effect.fn("ScientComputeToolkit.agentSession")(function* (
+/**
+ * Acts in the live session the agent named, or in its own for this chat and language, started on
+ * first use.
+ */
+const inAgentSession = <A, E extends { readonly message: string }, R>(
   scope: AgentScope,
+  named: ComputeSessionRecord | undefined,
   requestedLanguage: string | undefined,
-) {
-  return yield* ownedSession(scope, requestedLanguage, {
-    _tag: "agent",
-    threadId: scope.threadId,
-  });
-}, Effect.mapError(computeFailed));
+  use: (held: OwnedSession) => Effect.Effect<A, E, R>,
+) =>
+  named === undefined
+    ? useOwnedSession(scope, requestedLanguage, { _tag: "agent", threadId: scope.threadId }, use)
+    : Effect.suspend(() => use(namedSession(scope, named))).pipe(
+        // The agent chose this session, so its end is reported instead of starting another.
+        Effect.catchIf(sessionClosed, (error) =>
+          requireSession(scope, named.sessionId).pipe(Effect.andThen(Effect.fail(error))),
+        ),
+        Effect.mapError(computeFailed),
+      );
+
+/** Puts a lost-namespace notice on the result's session, where the agent reads its state. */
+const withNotice = <A extends { readonly session: ComputeToolSession }>(
+  result: A,
+  { notice, delivered }: OwnedSession,
+): Effect.Effect<A> =>
+  notice === null
+    ? Effect.succeed(result)
+    : delivered.pipe(Effect.as({ ...result, session: { ...result.session, notice } }));
 
 const isFinished = (execution: ComputeExecutionRecord) =>
   execution.result !== null && TERMINAL_COMPUTE_EXECUTION_STATUSES.has(execution.result.status);
@@ -182,27 +293,54 @@ const awaitFinished = (
     }),
   ).pipe(Effect.mapError(computeFailed));
 
-const latestExecution = Effect.fn("ScientComputeToolkit.latestExecution")(function* (
+const readExecution = (
   scope: AgentScope,
   session: ComputeSessionRecord,
-  executionId: string | undefined,
-) {
-  const executions = yield* scope.gateway
-    .listExecutions({ cwd: scope.cwd, sessionId: session.sessionId, limit: 200 })
+  executionId: ComputeExecutionId,
+) =>
+  scope.gateway
+    .getExecution({ cwd: scope.cwd, sessionId: session.sessionId, executionId })
     .pipe(Effect.mapError(computeFailed));
-  const execution =
-    executionId === undefined
-      ? executions.at(-1)
-      : executions.find((entry) => entry.request.executionId === executionId);
-  if (execution === undefined) {
-    return yield* toolError(
-      "session-not-found",
-      executionId === undefined
-        ? "This session has no runs yet."
-        : `There is no run '${executionId}' in this session.`,
+
+/** A run id no session and no file run has, and what the agent can read instead. */
+const unknownRun = Effect.fn("ScientComputeToolkit.unknownRun")(function* (
+  scope: AgentScope,
+  session: ComputeSessionRecord,
+  runId: string,
+) {
+  const recent = (yield* scope.gateway
+    .listExecutions({ cwd: scope.cwd, sessionId: session.sessionId, limit: 5 })
+    .pipe(Effect.mapError(computeFailed)))
+    .map((entry) => `'${entry.request.executionId}'`)
+    .join(", ");
+  return yield* toolError(
+    "session-not-found",
+    `There is no run '${runId}' in session '${session.sessionId}' or elsewhere in this chat's workspace.${recent === "" ? "" : ` Latest runs in this session: ${recent}.`} Omit run to read the latest.`,
+  );
+});
+
+/**
+ * Waits for a session run, then reads the session and the run again. `execution` stays null while
+ * a one-run session starts, or when it ended before its run began.
+ */
+const waitedRun = Effect.fn("ScientComputeToolkit.waitedRun")(function* (
+  scope: AgentScope,
+  session: ComputeSessionRecord,
+  executionId: ComputeExecutionId,
+  waitSeconds: number,
+) {
+  let execution = yield* readExecution(scope, session, executionId);
+  if ((execution === null ? isLive(session) : !isFinished(execution)) && waitSeconds > 0) {
+    yield* awaitFinished(
+      scope,
+      session.sessionId,
+      executionId,
+      waitSeconds,
+      session.lifetime === "fresh",
     );
+    execution = yield* readExecution(scope, session, executionId);
   }
-  return execution;
+  return { session: yield* refreshed(scope, session), execution };
 });
 
 /** Reads a run back as text plus figure images the model can look at. */
@@ -245,18 +383,18 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   }
   const transcript = computeTranscript(prepared, { attached, corruptLineCount });
   const result = execution.result;
+  const finished = result !== null && TERMINAL_COMPUTE_EXECUTION_STATUSES.has(result.status);
   const run: ComputeToolRun = {
     run: executionId,
     status: result?.status ?? "queued",
     source: sourceLabel(execution, scope.threadId),
     submittedAt: execution.request.submittedAt,
     finishedAt: result?.finishedAt ?? null,
-    output:
-      transcript.text.length > 0
+    output: finished
+      ? transcript.text.length > 0
         ? transcript.text
-        : result !== null && TERMINAL_COMPUTE_EXECUTION_STATUSES.has(result.status)
-          ? "(no output)"
-          : "(still running)",
+        : "(no output)"
+      : `${transcript.text.length > 0 ? `${transcript.text}\n` : ""}${stillRunning(session.sessionId, executionId)}`,
     figures: transcript.figures.length,
     ...(execution.request.parameters === undefined
       ? {}
@@ -272,12 +410,40 @@ const describeRun = Effect.fn("ScientComputeToolkit.describeRun")(function* (
   };
 });
 
+/** A one-run session's run before it has output: still starting, or over before it began. */
+const describeUnstartedRun = Effect.fn("ScientComputeToolkit.describeUnstartedRun")(function* (
+  scope: AgentScope,
+  session: ComputeSessionRecord,
+  runId: ComputeExecutionId,
+  source = `${ownerLabel(session, scope.threadId)}: saved script`,
+  setup: Pick<ComputeToolRun, "parameters" | "inputs"> = {},
+) {
+  if (!isLive(session)) {
+    return yield* toolError(
+      "compute-failed",
+      session.lostReason ?? "The runtime stopped before the script ran.",
+    );
+  }
+  const run: ComputeToolRun = {
+    run: runId,
+    status: "queued",
+    source,
+    submittedAt: session.createdAt,
+    finishedAt: null,
+    output: `(runtime is starting) ${stillRunning(session.sessionId, runId)}`,
+    figures: 0,
+    ...setup,
+  };
+  return { session: sessionSummary(session, scope.threadId), run };
+});
+
 const refreshed = (scope: AgentScope, session: ComputeSessionRecord) =>
   scope.gateway.getSession({ cwd: scope.cwd, sessionId: session.sessionId }).pipe(
     Effect.map((current) => current ?? session),
     Effect.orElseSucceed(() => session),
   );
 
+/** Its submission error stays as the service gave it, so a closed session can be told apart. */
 const submitAgentExecution = Effect.fn("ScientComputeToolkit.submitAgentExecution")(function* (
   scope: AgentScope,
   session: ComputeSessionRecord,
@@ -295,23 +461,23 @@ const submitAgentExecution = Effect.fn("ScientComputeToolkit.submitAgentExecutio
         executionId,
         input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS,
       ).pipe(Effect.forkScoped);
-      const execution = yield* scope.gateway
-        .submitExecution({
-          cwd: scope.cwd,
-          sessionId: session.sessionId,
-          executionId,
-          expectedGeneration: session.generation,
-          code: input.code,
-          source: input.source,
-          actor: { _tag: "agent", threadId: scope.threadId },
-        })
-        .pipe(Effect.mapError(computeFailed));
+      const execution = yield* scope.gateway.submitExecution({
+        cwd: scope.cwd,
+        sessionId: session.sessionId,
+        executionId,
+        expectedGeneration: session.generation,
+        code: input.code,
+        source: input.source,
+        actor: { _tag: "agent", threadId: scope.threadId },
+      });
       if (isFinished(execution)) return execution;
       const done = yield* Fiber.join(finished);
       return Option.getOrElse(done, () => execution);
     }),
   );
-  return isFinished(submitted) ? submitted : yield* latestExecution(scope, session, executionId);
+  return isFinished(submitted)
+    ? submitted
+    : ((yield* readExecution(scope, session, executionId)) ?? submitted);
 });
 
 export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* (input: {
@@ -328,18 +494,25 @@ export const runScientCompute = Effect.fn("ScientComputeToolkit.run")(function* 
     requestedSession?.languageId ??
     (input.language === undefined ? undefined : agentComputeLanguageId(input.language));
   const file = yield* matchSavedScript(scope, input.code, language);
-  const session =
-    requestedSession ?? (yield* agentSession(scope, file?.language ?? input.language));
-  const execution = yield* submitAgentExecution(scope, session, {
-    code: input.code,
-    source: file?.source ?? { _tag: "console" },
-    waitSeconds: input.waitSeconds,
-  });
-  return yield* describeRun(
+  const { held, execution } = yield* inAgentSession(
     scope,
-    yield* refreshed(scope, session),
-    execution,
-    input.includeImages ?? true,
+    requestedSession,
+    file?.language ?? input.language,
+    (held) =>
+      submitAgentExecution(scope, held.session, {
+        code: input.code,
+        source: file?.source ?? { _tag: "console" },
+        waitSeconds: input.waitSeconds,
+      }).pipe(Effect.map((execution) => ({ held, execution }))),
+  );
+  return yield* withNotice(
+    yield* describeRun(
+      scope,
+      yield* refreshed(scope, held.session),
+      execution,
+      input.includeImages ?? true,
+    ),
+    held,
   );
 });
 
@@ -357,7 +530,13 @@ const describeFileRun = (run: AnalysisRunSnapshot) => {
       source: `agent: ${run.source.relativePath}`,
       submittedAt: run.receipt.startedAt,
       finishedAt: run.receipt.finishedAt ?? null,
-      output: [run.receipt.failureMessage, output.slice(-MAXIMUM_FILE_RUN_OUTPUT)]
+      output: [
+        run.receipt.failureMessage,
+        output.slice(-MAXIMUM_FILE_RUN_OUTPUT),
+        isFinishedRun(run)
+          ? null
+          : `(still running; to wait for it, call scient_compute_run_file with path '${run.source.relativePath}', run '${run.receipt.runId}' and waitSeconds up to 1800)`,
+      ]
         .filter((part) => part !== null && part !== undefined && part.length > 0)
         .join("\n"),
       figures: run.artifacts.length,
@@ -370,16 +549,42 @@ const describeFileRun = (run: AnalysisRunSnapshot) => {
   };
 };
 
-/**
- * Agents often hold a file's full path. Only a plain path under the project is shortened: folding
- * a `..` here could pass through a symlink and land on a different file. Any other absolute path
- * stays as it is, and reading it is refused.
- */
-export function projectRelativePath(root: string, path: string, separator = NodePath.sep): string {
-  const prefix = `${root}${separator}`;
-  const inside = path.startsWith(prefix) ? path.slice(prefix.length).split(separator) : null;
-  return inside === null || inside.includes("..") ? path : inside.join("/");
+function unreadableFileMessage(scope: AgentScope, path: string, reason: string): string {
+  switch (reason) {
+    case "WorkspacePathOutsideRootError":
+    case "WorkspaceFilePathEscapeError":
+      return outsideWorkspaceMessage(scope, path);
+    case "WorkspacePathNotFileError":
+      return `'${path}' is a folder. Name a script inside it.`;
+    case "WorkspaceBinaryFileError":
+      return `'${path}' is not a text file. scient_compute_run_file runs saved scripts.`;
+    default:
+      return `Cannot read '${path}' in this chat's workspace (${scope.cwd}).`;
+  }
 }
+
+/** A session run read back once it finishes or the wait ends, shaped like a file run's result. */
+const readSessionRun = Effect.fn("ScientComputeToolkit.readSessionRun")(function* (
+  scope: AgentScope,
+  session: ComputeSessionRecord,
+  executionId: ComputeExecutionId,
+  waitSeconds: number,
+  includeImages: boolean,
+) {
+  const { session: current, execution } = yield* waitedRun(
+    scope,
+    session,
+    executionId,
+    waitSeconds,
+  );
+  return {
+    ...(execution === null
+      ? yield* describeUnstartedRun(scope, current, executionId)
+      : yield* describeRun(scope, current, execution, includeImages)),
+    runtime: current.runtime?.displayName ?? current.label,
+    wrote: execution?.result?.writtenFiles ?? [],
+  };
+});
 
 const normalizeFileParameters = Schema.decodeUnknownEffect(ComputeResultParameterValues);
 
@@ -420,23 +625,18 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
         ).pipe(
           Effect.mapError(() => toolError("compute-failed", "The run parameters are too large.")),
         );
-  const setup = {
-    ...(parameters === undefined ? {} : { parameters }),
-    ...(input.inputs === undefined ? {} : { inputs: input.inputs }),
-  };
   const hasSetup = parameters !== undefined || input.inputs !== undefined;
   if (hasSetup && (input.session !== undefined || input.run !== undefined)) {
     return yield* toolError(
       "compute-failed",
-      "Omit session and run when starting a file with parameters or declared inputs.",
+      "Parameters and declared inputs start a new one-shot run, so they cannot go with session or run. Call again with path, parameters and inputs only.",
     );
   }
-  const requestedPath = projectRelativePath(scope.cwd, input.path);
-  if (NodePath.isAbsolute(requestedPath)) {
-    return yield* toolError("compute-failed", "Choose a file inside this project.");
-  }
   if (input.run !== undefined && input.session !== undefined) {
-    return yield* toolError("compute-failed", "Read a session run with scient_compute_output.");
+    return yield* toolError(
+      "compute-failed",
+      `Pass run without session: scient_compute_run_file finds run '${input.run}' by its id. Or call scient_compute_output with session '${input.session}' and run '${input.run}'.`,
+    );
   }
   const waited = (
     relativePath: string,
@@ -466,26 +666,61 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
       }),
     );
   if (input.run !== undefined) {
-    const runId = AnalysisRunId.make(input.run);
-    const run = yield* waited(
-      requestedPath,
-      runId,
-      gateway.getFileRun({ cwd: scope.cwd, runId }),
-    ).pipe(Effect.mapError(computeFailed));
-    return describeFileRun(run);
+    // A run id names one run in the project, so it is found wherever it ran; path is not needed.
+    const found = yield* findRun(scope, input.run);
+    if (found?._tag === "file") {
+      const { runId } = found.run.receipt;
+      const run = yield* waited(
+        found.run.source.relativePath,
+        runId,
+        gateway.getFileRun({ cwd: scope.cwd, runId }),
+      ).pipe(Effect.mapError(computeFailed));
+      return describeFileRun(run);
+    }
+    if (found?._tag === "session") {
+      return yield* readSessionRun(
+        scope,
+        found.session,
+        ComputeExecutionId.make(input.run),
+        input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS,
+        input.includeImages ?? true,
+      );
+    }
+    return yield* toolError(
+      "session-not-found",
+      `There is no run '${input.run}' in this chat's workspace (${scope.cwd}). Omit run to start '${input.path}' again, or list earlier runs with scient_compute_sessions and history.`,
+    );
   }
+  const requestedPath = yield* projectFilePath(scope, input.path);
+  const inputs =
+    input.inputs === undefined ? undefined : yield* declaredInputs(scope, input.inputs);
+  const setup = {
+    ...(parameters === undefined ? {} : { parameters }),
+    ...(inputs === undefined ? {} : { inputs }),
+  };
   const file = yield* gateway
-    .readFile({ cwd: scope.cwd, relativePath: requestedPath })
-    .pipe(Effect.mapError(() => toolError("compute-failed", `Cannot read '${input.path}'.`)));
-  if (file.outsideWorkspace || file.exists === false) {
-    return yield* toolError("compute-failed", "Choose a saved file inside this project.");
+    .readFile({ cwd: scope.cwd, relativePath: requestedPath, allowMissing: true })
+    .pipe(
+      Effect.mapError((error) =>
+        toolError("compute-failed", unreadableFileMessage(scope, input.path, error._tag)),
+      ),
+    );
+  if (file.outsideWorkspace) {
+    return yield* toolError("compute-failed", outsideWorkspaceMessage(scope, input.path));
+  }
+  if (file.exists === false) {
+    const similar = yield* similarProjectFiles(scope, requestedPath);
+    return yield* toolError("compute-failed", missingFileMessage(scope, input.path, similar));
   }
   const relativePath = file.relativePath;
   const language = fileSessionLanguage(relativePath);
   const requestedSession =
     input.session === undefined ? undefined : yield* requireSession(scope, input.session);
   if (requestedSession !== undefined && requestedSession.languageId !== language) {
-    return yield* toolError("compute-failed", "Choose a session that matches the file language.");
+    return yield* toolError(
+      "compute-failed",
+      `Session '${requestedSession.sessionId}' runs ${requestedSession.languageId}, but '${relativePath}' ${language === undefined ? "does not run in a session" : `is ${language}`}. Omit session to use this chat's own session for the file.`,
+    );
   }
   const sqlite = language === "sql" && isSqliteScript(file.contents);
   const matlab = language === "matlab";
@@ -545,6 +780,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
               languageId: ComputeLanguageId.make(language),
               executable: null,
               owner: { _tag: "agent", threadId: scope.threadId },
+              requester: "agent",
               publishResults: false,
               runOnce: {
                 executionId,
@@ -571,45 +807,42 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
               wrote: execution.result?.writtenFiles ?? [],
             };
           }
-          if (TERMINAL_COMPUTE_SESSION_STATUSES.has(current.status)) {
-            return yield* toolError(
-              "compute-failed",
-              current.lostReason ?? "The runtime stopped before the script ran.",
-            );
-          }
           return {
+            ...(yield* describeUnstartedRun(
+              scope,
+              current,
+              executionId,
+              `agent: ${relativePath}`,
+              setup,
+            )),
             runtime,
-            session: sessionSummary(current, scope.threadId),
-            run: {
-              run: executionId,
-              status: "queued",
-              source: `agent: ${relativePath}`,
-              submittedAt: current.createdAt,
-              finishedAt: null,
-              output: "(runtime is starting)",
-              figures: 0,
-              ...setup,
-            },
             wrote: [],
           };
         }),
       );
     }
-    const session = requestedSession ?? (yield* agentSession(scope, language));
-    const execution = yield* submitAgentExecution(scope, session, {
-      code: file.contents,
-      source,
-      waitSeconds: input.waitSeconds,
-    });
-    const current = yield* refreshed(scope, session);
-    return {
-      ...(yield* describeRun(scope, current, execution, input.includeImages ?? true)),
-      runtime: current.runtime?.displayName ?? current.label,
-      wrote: execution.result?.writtenFiles ?? [],
-    };
+    const { held, execution } = yield* inAgentSession(scope, requestedSession, language, (held) =>
+      submitAgentExecution(scope, held.session, {
+        code: file.contents,
+        source,
+        waitSeconds: input.waitSeconds,
+      }).pipe(Effect.map((execution) => ({ held, execution }))),
+    );
+    const current = yield* refreshed(scope, held.session);
+    return yield* withNotice(
+      {
+        ...(yield* describeRun(scope, current, execution, input.includeImages ?? true)),
+        runtime: current.runtime?.displayName ?? current.label,
+        wrote: execution.result?.writtenFiles ?? [],
+      },
+      held,
+    );
   }
   if (runtime === undefined) {
-    return yield* toolError("compute-failed", `Nothing on this computer runs '${relativePath}'.`);
+    return yield* toolError(
+      "compute-failed",
+      `Nothing on this computer runs '${relativePath}'. scient_compute_inventory lists what is installed.`,
+    );
   }
   const runId = AnalysisRunId.make(NodeCrypto.randomUUID());
   const run = yield* waited(
@@ -635,27 +868,64 @@ export const readScientComputeOutput = Effect.fn("ScientComputeToolkit.output")(
   readonly includeImages?: boolean | undefined;
 }) {
   const scope = yield* agentScope();
-  const session = yield* requireSession(scope, input.session, "existing");
-  const wait = input.waitSeconds ?? 0;
-  const waitForStartup =
-    input.run !== undefined &&
-    session.lifetime === "fresh" &&
-    session.status === "starting" &&
-    wait > 0;
-  if (waitForStartup) {
-    yield* awaitFinished(scope, session.sessionId, ComputeExecutionId.make(input.run), wait, true);
+  const named = yield* findSession(scope, input.session);
+  const waitSeconds = input.waitSeconds ?? 0;
+  const includeImages = input.includeImages ?? true;
+  if (input.run === undefined) {
+    if (named === null) {
+      return yield* toolError(
+        "session-not-found",
+        yield* missingSessionMessage(scope, input.session, null),
+      );
+    }
+    const [latest] = yield* scope.gateway
+      .listExecutions({ cwd: scope.cwd, sessionId: named.sessionId, limit: 1 })
+      .pipe(Effect.mapError(computeFailed));
+    const executionId = latest?.request.executionId ?? named.runOnceExecutionId;
+    if (executionId === undefined) {
+      return yield* toolError("session-not-found", `Session '${named.sessionId}' has no runs yet.`);
+    }
+    return yield* describeSessionRun(scope, named, executionId, waitSeconds, includeImages);
   }
-  let execution = yield* latestExecution(scope, session, input.run);
-  if (!waitForStartup && !isFinished(execution) && wait > 0) {
-    yield* awaitFinished(scope, session.sessionId, execution.request.executionId, wait);
-    execution = yield* latestExecution(scope, session, execution.request.executionId);
+  const runId = decodeExecutionId(input.run);
+  // The session named usually holds the run, which spares a search of the project.
+  if (named !== null && Option.isSome(runId)) {
+    const held =
+      named.runOnceExecutionId === runId.value ||
+      (yield* readExecution(scope, named, runId.value)) !== null;
+    if (held)
+      return yield* describeSessionRun(scope, named, runId.value, waitSeconds, includeImages);
   }
-  return yield* describeRun(
-    scope,
-    yield* refreshed(scope, session),
-    execution,
-    input.includeImages ?? true,
+  // A run id is unique in the project and reading it changes nothing, so the right session is used.
+  const found = yield* findRun(scope, input.run);
+  if (found?._tag === "session" && Option.isSome(runId)) {
+    return yield* describeSessionRun(scope, found.session, runId.value, waitSeconds, includeImages);
+  }
+  if (found?._tag === "file") {
+    return yield* toolError(
+      "session-not-found",
+      `'${input.run}' is a file run, not a session run. Call scient_compute_run_file with path '${found.run.source.relativePath}' and run '${input.run}'.`,
+    );
+  }
+  if (named !== null) return yield* unknownRun(scope, named, input.run);
+  return yield* toolError(
+    "session-not-found",
+    yield* missingSessionMessage(scope, input.session, null),
   );
+});
+
+/** Waits for one run of a session, then reads it back. */
+const describeSessionRun = Effect.fn("ScientComputeToolkit.describeSessionRun")(function* (
+  scope: AgentScope,
+  session: ComputeSessionRecord,
+  runId: ComputeExecutionId,
+  waitSeconds: number,
+  includeImages: boolean,
+) {
+  const { session: current, execution } = yield* waitedRun(scope, session, runId, waitSeconds);
+  return execution === null
+    ? yield* describeUnstartedRun(scope, current, runId)
+    : yield* describeRun(scope, current, execution, includeImages);
 });
 
 export const listScientComputeSessions = Effect.fn("ScientComputeToolkit.sessions")(function* (
@@ -791,16 +1061,15 @@ const addPythonPackage = Effect.fn("ScientComputeToolkit.addPythonPackage")(func
   distribution: string,
   sessionId: string | undefined,
 ) {
-  const session =
-    sessionId === undefined
-      ? yield* agentSession(scope, "python")
-      : yield* requireSession(scope, sessionId);
-  if (session.languageId !== PYTHON)
-    return yield* toolError("compute-failed", `Session '${session.sessionId}' is not Python.`);
-  yield* scope.gateway
-    .addPythonLibrary({ cwd: scope.cwd, sessionId: session.sessionId, distribution })
-    .pipe(Effect.mapError(computeFailed));
-  return { package: distribution, session: session.sessionId };
+  const named = sessionId === undefined ? undefined : yield* requireSession(scope, sessionId);
+  if (named !== undefined && named.languageId !== PYTHON)
+    return yield* toolError("compute-failed", `Session '${named.sessionId}' is not Python.`);
+  // This result has nowhere to show a notice, so the session's next run still carries it.
+  return yield* inAgentSession(scope, named, "python", ({ session }) =>
+    scope.gateway
+      .addPythonLibrary({ cwd: scope.cwd, sessionId: session.sessionId, distribution })
+      .pipe(Effect.as({ package: distribution, session: session.sessionId })),
+  );
 });
 
 const setupScientCompute = Effect.fn("ScientComputeToolkit.setup")(function* (input: {

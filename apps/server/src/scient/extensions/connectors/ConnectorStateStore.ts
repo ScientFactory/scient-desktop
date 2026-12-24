@@ -98,6 +98,7 @@ export const LocalLaunchRecord = Schema.Struct({
   signIn: Schema.optional(TrimmedNonEmptyString),
   /** Signing in again needed the person; cleared by their next sign-in. */
   signInNeedsUser: Schema.optional(Schema.Boolean),
+  startWithEveryChat: Schema.optional(Schema.Boolean),
 });
 export type LocalLaunchRecord = typeof LocalLaunchRecord.Type;
 
@@ -115,6 +116,11 @@ export const ConnectorRecord = Schema.Struct({
    * older records: strict, except loopback syntax, which keeps its exact-origin exception.
    */
   addressClass: Schema.optional(Schema.Literals(["public", "private", "loopback"])),
+  /**
+   * Headers an installed plugin's package sends with every request to `url`. They are plain text
+   * in that package, not a secret of the user's.
+   */
+  fixedHeaders: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   auth: ConnectorAuthRecord,
   /** Extra request headers. Their values are one connector-owned vault entry. */
   headers: Schema.optional(
@@ -124,9 +130,11 @@ export const ConnectorRecord = Schema.Struct({
     }),
   ),
   status: ConnectorStatus,
+  /** The service was seen to speak MCP 2026-07-28 (`ConnectorModern.ts`). */
+  modern: Schema.optional(Schema.Boolean),
   enabled: Schema.Boolean,
   movedFromSettings: Schema.optionalKey(Schema.Boolean),
-  /** Credential generation (see `ConnectorSummary.authRevision`); absent in older records. */
+  /** Credential or local discovery generation (see `ConnectorSummary.authRevision`); absent in older records. */
   authRevision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   /** Projects whose sessions receive this connector; an empty list means none. */
   availability: GrantScope,

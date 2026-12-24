@@ -30,6 +30,7 @@
     "./scientConnectorKeys": "./src/scientConnectorKeys.ts",
     "./scientLibraryKeys": "./src/scientLibraryKeys.ts",
     "./scientPaperLinks": "./src/scientPaperLinks.ts",
+    "./scientExtensionSearch": "./src/scientExtensionSearch.ts",
     "./scientUniversityGroups": "./src/scientUniversityGroups.ts",
     "./scientJournalIdentity": "./src/scientJournalIdentity.ts",
     "./scientSignInPage": "./src/scientSignInPage.ts",

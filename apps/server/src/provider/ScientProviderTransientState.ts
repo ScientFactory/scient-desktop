@@ -290,9 +290,11 @@ export function overlayScientProviderTransientState(
       ...providerWithRuntime,
       connection: {
         ...providerWithRuntime.connection,
-        accounts: accounts.map((account) =>
-          signedOut.has(account.id) ? { ...account, connected: false } : account,
-        ),
+        accounts: accounts.map((account) => {
+          if (!signedOut.has(account.id)) return account;
+          const { signInOptional: _refused, ...refused } = account;
+          return { ...refused, connected: false };
+        }),
       },
     };
   }

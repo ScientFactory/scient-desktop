@@ -30,6 +30,7 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import { refuseUnavailableModel } from "../../OrchestratorMcpService.ts"; // SCIENT-FORK
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -319,12 +320,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           projection: { thread },
         } = yield* readThread(input.threadId);
         const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const target = providers.find(
+          (provider) => provider.instanceId === modelSelection.instanceId,
+        );
+        // SCIENT-FORK: the thread's own model stays, so its options can still change.
+        if (
+          target !== undefined &&
+          (thread.modelSelection.instanceId !== modelSelection.instanceId ||
+            thread.modelSelection.model !== modelSelection.model)
+        )
+          yield* refuseUnavailableModel(target, modelSelection.model);
         yield* refuseAgentModePick({
           callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
           picked: modelSelection.options,
-          descriptors: providerOptionDescriptors(
-            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
-          ),
+          descriptors: providerOptionDescriptors(target),
           held:
             thread.modelSelection.instanceId === modelSelection.instanceId
               ? thread.modelSelection.options

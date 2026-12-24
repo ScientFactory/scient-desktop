@@ -616,7 +616,6 @@
   "src/scient/sections/logic.test.ts",
   "src/scient/sections/picker.test.ts",
   "src/scient/sections/placementEligibility.test.ts",
-  "src/scient/sections/placementMigration.test.ts",
   "src/scient/sections/sectionStatus.test.ts",
   "src/scient/settings/settingsPageScopes.test.ts",
   "src/scient/settings/settingsSectionVisibility.test.ts",

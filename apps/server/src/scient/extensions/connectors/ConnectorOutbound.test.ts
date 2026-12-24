@@ -302,14 +302,22 @@ describe("typed private and local addresses", () => {
     expect(await classifyTypedAddress("http://localhost:8080/mcp", resolver)).toBe("loopback");
   });
 
-  it("keeps registry, plugin and catalog addresses strict, and older records to loopback syntax", () => {
-    for (const type of ["registry", "plugin", "catalog"]) {
+  it("keeps registry and catalog addresses strict, and older records to loopback syntax", () => {
+    for (const type of ["registry", "catalog"]) {
       const url = "http://192.168.1.20/mcp";
       expect(
         checkConnectorUrl(url, egressPolicyFor(url, { type }, "private")),
         type,
       ).toBeInstanceOf(ConnectorEgressRejected);
     }
+    // A plugin's own address counts as typed once its class was pinned at install, not before.
+    const declared = "http://127.0.0.1:8080/mcp";
+    expect(
+      checkConnectorUrl(declared, egressPolicyFor(declared, { type: "plugin" }, "loopback")),
+    ).toBeInstanceOf(URL);
+    expect(
+      checkConnectorUrl(declared, egressPolicyFor(declared, { type: "plugin" })),
+    ).toBeInstanceOf(ConnectorEgressRejected);
     // An older typed record has no class: private stays strict, loopback syntax keeps only its origin.
     const lan = "http://192.168.1.20/mcp";
     expect(checkConnectorUrl(lan, egressPolicyFor(lan, { type: "url" }))).toBeInstanceOf(

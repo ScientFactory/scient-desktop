@@ -191,6 +191,8 @@ export const callTools = async (
         undefined,
         { timeout: CALL_TIMEOUT_MS },
       );
+      if (result.resultType !== undefined && result.resultType !== "complete")
+        throw new Error("The tool asked for more input, which this check can't give.");
       const content = Array.isArray(result.content) ? result.content : [];
       const text = content
         .map((item) =>

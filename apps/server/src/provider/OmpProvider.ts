@@ -15,6 +15,7 @@ import {
 } from "effect-omp-rpc/errors";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { hasUsableModel } from "@t3tools/shared/model";
 import type {
   ProviderConnectionAccount,
   ProviderStatusCheckFailure,
@@ -163,6 +164,21 @@ export type OmpProviderStatus = ServerProviderDraft & {
   readonly checkFailure?: ProviderStatusCheckFailure;
 };
 
+/**
+ * The product lists only models it would try, so it does not count on a sign-in for a listed model
+ * whose account has none: Ollama's key, for one, is optional. It may list a server's cached models
+ * after that server starts to refuse; the first turn on one shows that.
+ */
+const withOptionalSignIns = (
+  accounts: ReadonlyArray<ProviderConnectionAccount>,
+  modelProviders: ReadonlySet<string>,
+): ReadonlyArray<ProviderConnectionAccount> =>
+  accounts.map((account) =>
+    !account.connected && modelProviders.has(account.sameAccountAs ?? account.id)
+      ? { ...account, signInOptional: true }
+      : account,
+  );
+
 export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(function* (
   target: OmpTarget,
   settings: OmpLaunchSettings,
@@ -308,13 +324,17 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     };
   }
   const models = discovery.value.models.flatMap((model) => {
+    if (target.offersModel?.(model) === false) return [];
     const mapped = ompModelToServerModel(
       model,
       undefined,
       discovery.value.providerLabel?.(model.provider),
     );
-    return mapped ? [mapped] : [];
+    if (!mapped) return [];
+    const unavailableReason = target.unavailableModelReason?.(model);
+    return [unavailableReason === undefined ? mapped : { ...mapped, unavailableReason }];
   });
+  const usable = hasUsableModel(models);
   const provider = buildServerProvider({
     presentation: presentation(target),
     enabled: true,
@@ -330,13 +350,11 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
     probe: {
       installed: true,
       version: discovery.value.version,
-      status: models.length > 0 ? "ready" : "warning",
+      status: usable ? "ready" : "warning",
       auth: { status: "unknown", required: false },
       // Whether the product exited or answered with an empty list, the next
       // step is the same.
-      ...(models.length > 0
-        ? {}
-        : { message: `${target.name} has no models yet. ${target.noModelsHint}` }),
+      ...(usable ? {} : { message: `${target.name} has no models yet. ${target.noModelsHint}` }),
     },
   });
   return {
@@ -355,6 +373,13 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
           },
         }
       : {}),
-    ...(discovery.value.accounts ? { accounts: discovery.value.accounts } : {}),
+    ...(discovery.value.accounts
+      ? {
+          accounts: withOptionalSignIns(
+            discovery.value.accounts,
+            new Set(discovery.value.models.map((model) => model.provider)),
+          ),
+        }
+      : {}),
   };
 });

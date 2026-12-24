@@ -5913,6 +5913,8 @@
   "7d822069545a9d88": ["Ce client est plus ancien que le serveur de ", ["environment"], " ; son utilisation est exclue des totaux."],
   "c0866aaf188ceac1": [["hour"], " aujourd’hui"],
   "0104ebdbc1ec7df1": [["hour"], " hier"],
+  "eb66cb3a1e684b00": "Limite de dépenses OpenRouter atteinte",
+  "e0679d4dd22c010d": "Augmentez-la dans OpenRouter ou choisissez un autre modèle",
   "d940d01c67aba38b": "Global",
   "94edf69eaf5edc87": "Toute l’utilisation de votre forfait sur ce cycle de facturation.",
   "9de99270831274a7": "Modèles Cursor",

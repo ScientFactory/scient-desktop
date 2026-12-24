@@ -54,6 +54,7 @@ import {
   type ComputeOutputResourceRef,
   type ComputeProjectId,
   type ComputeQueueState,
+  type ComputeRequester,
   type ComputeSessionCommandInput,
   type ComputeStopSessionInput,
   type ComputeSessionGeneration,
@@ -147,6 +148,9 @@ import type {
  * Generations are namespaces: reject stale mutations instead of executing in a replacement. Never
  * replay after restart; mark in-flight work lost and queued work cancelled.
  */
+
+/** How long after startup every project's leftover sessions are settled. */
+const STARTUP_RECOVERY_DELAY = Duration.seconds(5);
 
 /** How long the idle sweep waits between passes, however short the timeout is. */
 const IDLE_SWEEP_MINIMUM_MS = 1_000;
@@ -308,6 +312,13 @@ export const DEFAULT_COMPUTE_SESSION_SERVICE_OPTIONS: ComputeSessionServiceOptio
   maximumSessionOutputBytes: 32 * 1024 * 1024,
 };
 
+/**
+ * A safety minimum, not a timer: how long an agent's session must be unused before another agent
+ * may take its slot on a full host. Without it two chats would keep closing each other's session.
+ */
+const AGENT_SESSION_IN_USE_MS = 10 * 60 * 1000;
+const CLOSED_FOR_ROOM_REASON = "Closed to make room for another session.";
+
 const DEFAULT_MAXIMUM_EXECUTION_SOURCES = 256;
 
 type ExecutionSourceMap = NonNullable<ComputeDiagnosticContext["executionSources"]>;
@@ -449,6 +460,10 @@ interface LiveComputeSession {
   channel: ComputeChannel | null;
   cleanup: Deferred.Deferred<void, ComputeOperationError> | null;
   startupFiber: Fiber.Fiber<void, ComputeOperationError> | null;
+  /** Work that uses the session without running code in it, such as a package being added. */
+  holds: number;
+  /** Why Scient itself is stopping the session; saved with its end, so no reader sees it without. */
+  closeReason: string | null;
   packageEvidence?: ComputeRuntimePackageEvidence;
   /** Where packages Scient adds for this Python session go, as its kernel was launched. */
   pythonPackages?: {
@@ -610,6 +625,8 @@ export class ComputeSessionService extends Context.Service<
     ) => Effect.Effect<void>;
     /** Runs executing or waiting in any session. */
     readonly activeWork: Effect.Effect<number>;
+    /** Completes once sessions an earlier server left open are settled in every project. */
+    readonly startupRecovered: Effect.Effect<void>;
   }
 >()("t3/scient/compute/ComputeSessionService") {}
 
@@ -1046,9 +1063,35 @@ const make = Effect.gen(function* () {
     // same lock Stop takes; an add admitted before Stop may finish on its own.
     const ready =
       live !== undefined &&
-      (yield* live.mutation.withPermits(1)(Ref.get(live.recordRef))).status === "ready";
+      (yield* live.mutation.withPermits(1)(
+        Effect.gen(function* () {
+          if ((yield* Ref.get(live.recordRef)).status !== "ready") return false;
+          live.holds += 1;
+          return true;
+        }),
+      ));
     if (!ready)
       return yield* computeError("manage", "session-not-running", "This session is not running.");
+    return yield* installPythonLibrary(live, input.distribution).pipe(
+      // The add counts as use: the session stays open while it runs and is idle only from its end.
+      Effect.ensuring(
+        live.mutation.withPermits(1)(
+          Effect.gen(function* () {
+            live.holds -= 1;
+            const lastActivityAt = yield* nowIso;
+            yield* Ref.update(live.recordRef, (record) =>
+              record.status === "ready" ? { ...record, lastActivityAt } : record,
+            );
+          }),
+        ),
+      ),
+    );
+  });
+
+  const installPythonLibrary = Effect.fn("ComputeSessionService.installPythonLibrary")(function* (
+    live: LiveComputeSession,
+    distribution: string,
+  ) {
     const target = live.pythonPackages;
     const libraries = bindings.find(
       (candidate) => candidate.adapter.languageId === live.adapter.languageId,
@@ -1060,7 +1103,7 @@ const make = Effect.gen(function* () {
         "Scient cannot add packages to this session.",
       );
     yield* libraries
-      .install({ ...target, distribution: input.distribution })
+      .install({ ...target, distribution })
       .pipe(
         Effect.mapError((cause) =>
           computeError("manage", "operation-failed", shortText(cause.message), cause),
@@ -2386,7 +2429,7 @@ const make = Effect.gen(function* () {
       storage,
       lastActivityAt: observedAt,
       closedAt: observedAt,
-      lostReason: stopping ? settled.lostReason : shortText(reason),
+      lostReason: stopping ? (live.closeReason ?? settled.lostReason) : shortText(reason),
     };
     yield* persistSession("stop", record);
     yield* appendJournal(
@@ -2800,11 +2843,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Settles what a previous run of this server left behind, once per project.
-   *
-   * Lazy rather than eager at startup: a machine with fifty projects should not
-   * read fifty session histories to open one of them, and a project nobody
-   * touches costs nothing.
+   * Settles what a previous run of this server left behind, once per project. Every caller awaits
+   * it, and one lock covers all projects, so opening a project waits for another's scan. A pass at
+   * startup visits the rest, reading a history only for a session that was still open.
    */
   const ensureProjectRecovered = Effect.fn("ComputeSessionService.ensureProjectRecovered")(
     function* (operation: ComputeOperation, projectId: ComputeProjectId) {
@@ -3111,6 +3152,7 @@ const make = Effect.gen(function* () {
       projectId: input.projectId,
       label: labelText(input.label),
       ...(input.owner === undefined ? {} : { owner: input.owner }),
+      requester: input.requester ?? "person",
       languageId: binding.adapter.languageId,
       transportKind: binding.adapter.transportKind,
       workingDirectory: shortText(projectRoot),
@@ -3139,6 +3181,7 @@ const make = Effect.gen(function* () {
       ...(input.runOnce === undefined && input.notebookRun === undefined
         ? {}
         : { lifetime: "fresh" as const }),
+      ...(input.runOnce === undefined ? {} : { runOnceExecutionId: input.runOnce.executionId }),
     };
     const ready = yield* Deferred.make<ComputeSessionRecord, ComputeOperationError>();
     const runtimeScope = yield* Scope.make("sequential");
@@ -3154,6 +3197,8 @@ const make = Effect.gen(function* () {
       channel: null,
       cleanup: null,
       startupFiber: null,
+      holds: 0,
+      closeReason: null,
       dispatchLock: yield* Semaphore.make(1),
       mutation: yield* Semaphore.make(1),
       recordRef: yield* Ref.make(record),
@@ -3321,7 +3366,7 @@ const make = Effect.gen(function* () {
         // Once ownership is persisted, interruption of the requesting RPC must
         // not strand a reservation before its independent startup fiber exists.
         return yield* Effect.gen(function* () {
-          const releaseCapacity = yield* hostCapacity.acquire();
+          const releaseCapacity = yield* hostCapacity.acquire(input.requester);
           return yield* withComputeWorkspaceReservation(
             input.workingDirectory,
             (releaseWorkspace) => reserveSession(input, binding, releaseCapacity, releaseWorkspace),
@@ -3986,7 +4031,7 @@ const make = Effect.gen(function* () {
   });
 
   const stopSession = Effect.fn("ComputeSessionService.stopSession")(
-    function* (input: ComputeStopSessionInput) {
+    function* (input: ComputeStopSessionInput & { readonly closeReason?: string }) {
       const live = yield* requireLiveSession("stop", input.projectId, input.sessionId);
       const generation = yield* live.mutation
         .withPermits(1)(
@@ -3998,6 +4043,7 @@ const make = Effect.gen(function* () {
               input.onlyIfIdle &&
               (record.status !== "ready" ||
                 record.activity !== "idle" ||
+                live.holds > 0 ||
                 (yield* Ref.get(live.pendingRef)).size > 0)
             ) {
               return yield* computeError(
@@ -4006,6 +4052,7 @@ const make = Effect.gen(function* () {
                 "The session changed or is busy. Wait for it to finish before switching environments.",
               );
             }
+            if (input.closeReason !== undefined) live.closeReason = shortText(input.closeReason);
             return yield* beginStop(live);
           }),
         )
@@ -4228,6 +4275,41 @@ const make = Effect.gen(function* () {
 
   const idleTimeoutMs = options.idleTimeoutMs;
 
+  /** Ready, nothing running or queued, and not a one-run lifetime that ends by itself. */
+  const isIdle = Effect.fn("ComputeSessionService.isIdle")(function* (live: LiveComputeSession) {
+    const record = yield* Ref.get(live.recordRef);
+    const queue = yield* Ref.get(live.queueRef);
+    const idle =
+      record.lifetime !== "fresh" &&
+      record.status === "ready" &&
+      record.activity === "idle" &&
+      live.holds === 0 &&
+      queue.active === null &&
+      queue.pending.length === 0;
+    return idle ? record : null;
+  });
+
+  /**
+   * Stops an idle session to make room and records why, so its owner learns what happened: a
+   * person on the tab, an agent on its next call. A run that arrived after the check wins.
+   */
+  const closeIdleSession = Effect.fn("ComputeSessionService.closeIdleSession")(function* (
+    live: LiveComputeSession,
+    record: ComputeSessionRecord,
+    reason: string,
+  ) {
+    return yield* stopSession({
+      projectId: live.projectId,
+      sessionId: live.sessionId,
+      expectedGeneration: record.generation,
+      onlyIfIdle: true,
+      closeReason: reason,
+    }).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
   const sweepIdleSessions = Effect.gen(function* () {
     if (idleTimeoutMs === null) return;
     const now = yield* Clock.currentTimeMillis;
@@ -4252,54 +4334,51 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Ends the script tab idle longest, so a full host never stops the next Run. A Console, a
-   * notebook and an agent's session hold work built up by hand, so they are never chosen.
+   * Ends the agent session idle longest, or else the script tab idle longest; never a Console or a
+   * notebook. A person may take any idle agent session; an agent leaves one used in the last few
+   * minutes alone and learns when it can be taken.
    */
-  const reclaimIdleSession = Effect.gen(function* () {
-    const idle: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+  const reclaimIdleSession = Effect.fn("ComputeSessionService.reclaimIdleSession")(function* (
+    requester: ComputeRequester,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const agents: Array<{ live: LiveComputeSession; record: ComputeSessionRecord }> = [];
+    const scripts: typeof agents = [];
+    let roomInMs: number | null = null;
     for (const live of (yield* Ref.get(sessionsRef)).values()) {
-      const record = yield* Ref.get(live.recordRef);
-      const queue = yield* Ref.get(live.queueRef);
-      if (
-        record.owner?._tag === "file" &&
-        !record.owner.path.toLowerCase().endsWith(".ipynb") &&
-        record.status === "ready" &&
-        record.activity === "idle" &&
-        queue.active === null &&
-        queue.pending.length === 0
-      )
-        idle.push({ live, record });
+      const record = yield* isIdle(live);
+      if (record === null) continue;
+      const owner = record.owner;
+      if (owner?._tag === "agent") {
+        const wait =
+          requester === "person"
+            ? 0
+            : AGENT_SESSION_IN_USE_MS - (now - Date.parse(record.lastActivityAt));
+        if (wait <= 0) agents.push({ live, record });
+        else roomInMs = Math.min(roomInMs ?? wait, wait);
+      } else if (owner?._tag === "file" && !owner.path.toLowerCase().endsWith(".ipynb"))
+        scripts.push({ live, record });
     }
-    idle.sort((left, right) =>
-      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt),
-    );
-    for (const { live, record } of idle) {
-      const stopped = yield* stopSession({
-        projectId: live.projectId,
-        sessionId: live.sessionId,
-        expectedGeneration: record.generation,
-        onlyIfIdle: true,
-      }).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      );
-      if (!stopped) continue;
+    const longestIdleFirst = (left: (typeof agents)[number], right: (typeof agents)[number]) =>
+      left.record.lastActivityAt.localeCompare(right.record.lastActivityAt);
+    for (const { live, record } of [
+      ...agents.sort(longestIdleFirst),
+      ...scripts.sort(longestIdleFirst),
+    ]) {
+      const reason =
+        record.owner?._tag === "agent"
+          ? CLOSED_FOR_ROOM_REASON
+          : "Closed to make room. Run the file again to bring its variables back.";
+      if (!(yield* closeIdleSession(live, record, reason))) continue;
       yield* Effect.logInfo("compute session stopped to make room", {
         projectId: live.projectId,
         sessionId: live.sessionId,
+        owner: record.owner?._tag ?? "console",
+        requester,
       });
-      const closed = {
-        ...(yield* Ref.get(live.recordRef)),
-        lostReason: shortText(
-          "Closed to make room. Run the file again to bring its variables back.",
-        ),
-      };
-      yield* persistSession("stop", closed).pipe(Effect.ignoreCause({ log: true }));
-      yield* Ref.set(live.recordRef, closed);
-      yield* publishSession(closed);
-      return true;
+      return { ended: true as const };
     }
-    return false;
+    return { ended: false as const, roomInMs };
   });
   yield* hostCapacity.setReclaim(reclaimIdleSession);
 
@@ -4319,6 +4398,27 @@ const make = Effect.gen(function* () {
     );
     yield* sweepLoop.pipe(Effect.forkIn(serviceScope));
   }
+
+  // Settle every project's leftovers, or an unopened project says "ready" forever with no process.
+  // Recovery is one project at a time under one lock, and a project's own reader may get there first.
+  const startupRecovered = yield* Deferred.make<void>();
+  yield* Effect.gen(function* () {
+    yield* Effect.sleep(STARTUP_RECOVERY_DELAY);
+    const projectIds = yield* store.loadProjectIds();
+    for (const projectId of projectIds)
+      yield* ensureProjectRecovered("list", projectId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("compute sessions of a project could not be recovered", {
+            projectId,
+            cause,
+          }),
+        ),
+      );
+  }).pipe(
+    Effect.catchCause((cause) => Effect.logWarning("compute startup recovery failed", { cause })),
+    Effect.ensuring(Deferred.succeed(startupRecovered, undefined)),
+    Effect.forkIn(serviceScope),
+  );
 
   yield* Effect.addFinalizer(() =>
     Effect.gen(function* () {
@@ -4485,6 +4585,7 @@ const make = Effect.gen(function* () {
     settledRuns: Stream.fromPubSub(settledRuns),
     settledRunRecorded,
     activeWork,
+    startupRecovered: Deferred.await(startupRecovered),
   });
 });
 

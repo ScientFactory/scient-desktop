@@ -8,12 +8,12 @@ Companion feature: **Accounts** (see [Secrets integration](#secrets-integration)
 One place where a user sees and manages everything that extends what Scient and
 its agents can do, regardless of who owns it:
 
-| Layer                                                                 | Owner                                | Who can use it                                              |
-| --------------------------------------------------------------------- | ------------------------------------ | ----------------------------------------------------------- |
-| Scient connectors and Scient plugins                                  | Scient                               | All agents, subject to connector transport support          |
-| Claude Code-format shared plugins                                     | The installing agent's plugin system | Claude Code and Scient Agent                                |
-| Account apps: Codex store apps, ChatGPT apps and claude.ai connectors | The provider account                 | Codex, Scient Agent or Claude, each through its own sign-in |
-| Codex plugins (skills and MCP servers)                                | Codex's plugin system                | Codex, and Scient Agent when its build loads them           |
+| Layer                                                                 | Owner                                | Who can use it                                                                                |
+| --------------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Scient connectors and Scient plugins (Agent Plugins packages)         | Scient                               | All agents, subject to connector transport support; plugin hooks only in agents that run them |
+| Claude Code-format shared plugins                                     | The installing agent's plugin system | Claude Code and Scient Agent                                                                  |
+| Account apps: Codex store apps, ChatGPT apps and claude.ai connectors | The provider account                 | Codex, Scient Agent or Claude, each through its own sign-in                                   |
+| Codex plugins (skills and MCP servers)                                | Codex's plugin system                | Codex, and Scient Agent when its build loads them                                             |
 
 Discover prefers Scient's connector where it is the same service as an agent
 store's entry (`storeMatches`: the curated catalog's `agentStores` mapping, or a
@@ -69,12 +69,14 @@ Store routes are `add`, `added` or `off`, never `connected`: a plugin's own
 sign-in, if any, happens in chat and is not visible here. A route without an
 inventory yet is `checking`. "Works with" lists the agents that have the service
 (connected or added), with the step each other agent still needs.
-`nextAccountServiceStep` picks the next route for the Discover row's **+**:
-ChatGPT's page first, since one ChatGPT connection serves Codex and Scient
-Agent, then a Claude store plugin, which one install gives Claude and Scient
-Agent, then the rest. An `add` installs in place through `useStoreInstall`, the
-store pages' own install, so a Claude plugin for Scient Agent goes into a Claude
-instance.
+The Discover row's **Connect**, the same whether or not an agent has the service, opens
+these routes in a card (`ConnectService.tsx`), the same list as the service's page,
+so the person picks the agent before anything opens or installs. The row, not the
+card, holds the state, so a sign-in finished after the card closed is still noticed.
+A store plugin's row opens the same card. Its installs name the agent whose store listed it
+(`routeListing`), since another home's marketplace can share the name and hold another plugin.
+An `add` installs in place through `useStoreInstall`, the store pages' own install,
+so a Claude plugin for Scient Agent goes into a Claude instance.
 
 Links are never guessed. ChatGPT pages are built exactly as Codex builds its
 install links (`chatgpt.com/apps/<name with each other character as ->/<app id>`).
@@ -167,7 +169,7 @@ access.
     Projects (all projects or selected projects). A connector's
     optional `agents` list is stored on its record; delivery skips other agents
     with `agent-deselected`, and the proxy re-checks the session's agent on
-    every request. Discover's **+** asks for the agents first when more than one
+    every request. Discover's **Connect** asks for the agents first when more than one
     takes connectors.
   - **Tools** (connectors) — listed only on request ("See tools" runs Test);
     the result belongs to the connector's current sign-in generation and is
@@ -304,11 +306,11 @@ ConnectorRecord {
     | { type: "header"; headerName: string; secretRef: SecretRef; scheme?: "Bearer" };
   status: "connected" | "needs-auth";
   enabled: boolean;               // user-level on/off
-  authRevision: number;           // credential generation; absent in older records = 0
+  authRevision: number;           // credential or local discovery generation, originally 0
   availability: GrantScope;       // which projects receive it (shared with Secrets)
   createdAt; updatedAt;
-  local?: { kind: "bundle" | "command" | "package"; runtime: "scient-node" | "system";
-            command; args; environment; secretsRef?; ownedDirectory?; version?; author? };
+  local?: { kind: LocalConnectorKind; directory; owned; settings; keys; signIn?;
+            startWithEveryChat?: boolean };
 }
 GrantScope = { type: "all-projects" } | { type: "projects"; projectIds: ProjectId[] }
 ```
@@ -338,7 +340,9 @@ needs-credential, for example a refresh failure, revocation or an unusable
 stored credential). If OAuth storage was unavailable during agent discovery,
 the next eligible delivery that can read it advances the revision once so the
 agent discards its empty tool list. Recovery from a false missing-sign-in
-report also advances the revision. Otherwise token refresh of the same grant,
+report also advances the revision. Local connectors reuse this revision for
+tool changes and explicit restarts, including setup changes, never for a saved
+list that is only out of date. Otherwise token refresh of the same grant,
 enable/disable, renames, availability changes and Test leave it unchanged. Clients key anything derived
 from the credential, such as a Test tool list, on `connectorId + authRevision`
 and drop results captured under an older revision. Adding the field did not
@@ -356,6 +360,8 @@ backed by the credential port, following MCP authorization 2025-11-25:
 1. Unauthenticated `initialize` probe. 2xx with a valid result → `auth: none`.
    401 → parse `WWW-Authenticate` (`resource_metadata`, `scope`). An SSE answer
    is read with the proxy's own SSE parser (same line endings and event bound).
+   A server that refuses `initialize` is asked `server/discover`, so one that speaks
+   only MCP 2026-07-28 can be added.
    Only a response envelope answers the probe (its id, no `method`, and a
    `result` or `error`); a server request that reuses the id is skipped.
    If an open hosted connector later answers 401, Scient offers this same
@@ -369,7 +375,8 @@ backed by the credential port, following MCP authorization 2025-11-25:
    deployed (`scientfactory.com`); until then it is not advertised.
 4. PKCE S256 and RFC 8707 `resource` on authorization and token requests.
 5. Pending authorization keyed by a 32-byte `state`, single-claim, 10-minute TTL,
-   at most 16 pending.
+   at most 16 pending. RFC 9207: a callback's `iss` must name the server the sign-in was
+   sent to, and must be there if that server's metadata promises it.
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
    `needs-auth`; transient failures keep the connection. Once the refresh holds
@@ -457,8 +464,23 @@ uses one policy:
 `POST|GET|DELETE /mcp/connectors/:connectorId`, mounted beside `/mcp` and outside
 environment auth (the MCP session token is the authority, as for `/mcp`).
 
-- Forwards `content-type`, `accept`, `mcp-protocol-version`, `last-event-id`;
-  drops everything else including `authorization`, `cookie`.
+- Forwards `content-type`, `accept`, `mcp-protocol-version`, `mcp-method`, `mcp-name`,
+  `mcp-param-*`, `last-event-id`; drops everything else including `authorization`, `cookie`.
+- MCP 2026-07-28 (`ConnectorModern.ts`) has no handshake or session. A request speaks it when its
+  `_meta` names a protocol version, and only such a request is treated so: a session id is
+  ignored, `subscriptions/listen` gets a stream's 30 minutes, and Scient's own answers take that
+  version's shape. The proxy does not translate between versions, so an older agent finds a server
+  that speaks only this one empty, with the reason. Only Scient's own Test and tool reads
+  translate (`makeDualEraFetch`), because their SDK client knows only the older versions.
+- Agents learn from `server/discover` which version to use and remember it by address. Such a
+  request therefore gets the service's own 400, 404, 405, 415 or 422 back, with its JSON-RPC error
+  if it sent one, credentials hidden. Scient keeps the latest verdict for the connector's current
+  address (the record's `modern`; a move forgets it) and uses it in every delivery and every answer it
+  writes itself:
+  a service not seen to speak the new version answers `server/discover` with method not found, and
+  the agent starts a handshake. A modern connector's proxy address ends in `?mcp=2026-07-28`, so an
+  agent never applies to it what it remembered of the older one. A chat whose service goes back to
+  an older version is re-issued; one whose service becomes modern keeps running.
 - `mcp-session-id` is proxy-owned: the agent receives an opaque id bound to the
   connector and to the Scient provider session that opened it, and only that
   session can use or terminate it. Vendor session ids never reach the agent.
@@ -495,12 +517,12 @@ environment auth (the MCP session token is the authority, as for `/mcp`).
   verifiable JSON is replaced by a Scient JSON-RPC error (ending the stream).
   Response headers are rebuilt by Scient: content type, a protocol version only
   when it is a known MCP version (2024-11-05, 2025-03-26, 2025-06-18,
-  2025-11-25), and the proxy session id; nothing else is forwarded.
+  2025-11-25, 2026-07-28), and the proxy session id; nothing else is forwarded.
 - Scient holds and applies credentials of any nonempty length (entered keys,
   the Basic password half, bound keys, issued access and refresh tokens, DCR
   and user client secrets, borrowed tokens, local keys and cookies) and hides
   each one as above. An empty entered value or Basic password half is refused.
-- Only MCP results pass through. 202/204, `GET` 405 and session 404 keep their
+- Only MCP results pass through, and the errors named above. 202/204, a 405 to `GET` or `DELETE`, and session 404 keep their
   status with server-owned bodies; every other upstream status or content type
   becomes a server-owned error, so vendor error text never reaches the agent.
 - On upstream 401 with OAuth: one forced refresh, then the buffered request is
@@ -734,10 +756,37 @@ unchanged; only the upstream differs. `forward` hands a local record's exchange 
 `LocalConnectorProcesses` instead of `fetch`, which serves the program as
 Streamable HTTP:
 
-- Each agent gets a private session. The first `initialize` starts a program
-  immediately. The proxy binds its id to the provider session as it does for
-  hosted connectors. The host keeps the original handshake in memory for as
-  long as the session exists, up to the proxy's limit of 4,096 bindings.
+- Each agent gets a private session. The proxy binds its id to the provider
+  session as it does for hosted connectors. The host keeps the original
+  handshake in memory for the life of the session, up to 4,096 bindings.
+- On a miss, `initialize` starts the program. Once initialized, Scient requests
+  the tool list even if the agent only probes capabilities and disconnects.
+  Only the real handshake and a successful, complete, nonempty, unpaged list
+  can be reused. Setup and sign-in placeholders, Test and authoring checks
+  never supply a list. Programs with capabilities beyond tools (including
+  logging and resources) or observed requests to the client run eagerly.
+- On a hit the host answers the handshake, ping and first-page tool discovery
+  from the saved results. The first call or other request starts the program,
+  replays the handshake and refreshes discovery. Calls go to the program even
+  if the name is absent. A changed list prompts listening agents to list again
+  and advances the delivery revision for the next provider setup. An agent that
+  never lists again hears of it in its next tool result.
+- `LocalConnectorCatalogs` keeps owner-only files under
+  `<stateDir>/connector-catalogs/<connectorId>/`, separate from connector state.
+  Agents share entries for the same working folder, protocol and client
+  capabilities. A keyed fingerprint covers the platform, executable, arguments,
+  manifest and file stamp, source, settings, account, keys and session values.
+  The host rejects results that credential redaction would change. Writes
+  replace files atomically under the host's lock. A revision check fences
+  delayed replies after invalidation. Entries expire after four hours or a
+  shorter server TTL. A changed launch, list change notice, startup failure,
+  Restart, setup edit, Turn off or Remove invalidates discovery. When the
+  saved list is unusable, the program starts and its real list is compared with
+  the old one: only a different list counts as a tool change.
+- **Start with every chat** in Edit setup sets `local.startWithEveryChat`.
+  When absent it defaults to the manifest's
+  `_meta["com.scientfactory.scient"].startWithEveryChat`, otherwise false.
+  Older builds can read the record and already start every program eagerly.
 - A request's response goes to the POST that carried it, as SSE. Other server
   messages go to the oldest open POST stream, else the GET stream, else a backlog of
   100 replayed to the next GET. Non-JSON stdout lines are dropped; a line over 32 MiB
@@ -750,9 +799,9 @@ Streamable HTTP:
   and an empty list. It holds the agent's other messages until the program
   accepts the handshake and sends `list_changed` once it answers. A late tool
   list is kept for the agent's next `tools/list`. The program can negotiate an
-  older supported MCP version on stdio. Every other agent, including Test, waits for the real handshake.
+  older supported MCP version on stdio. On a miss every other agent, including Test, waits for the real handshake.
 - Restart, setup changes, a crash or 30 minutes without requests (swept every
-  minute) stop the process tree. Up to 8 processes per connector and 32 total
+  minute) stop the process tree. Copies set to start with every chat skip the idle sweep. Up to 8 processes per connector and 32 total
   can run. The host stops the least recently used idle process to make room.
   After any of these, the first tool result includes a warning that the
   previous program's in-memory state was lost. Clients that ignore server
@@ -780,7 +829,7 @@ Streamable HTTP:
 **Every local connector is a folder with an MCP Bundle `manifest.json`**
 (`LocalConnectors`). Scient reads the manifest each time it starts the program
 (cached by modification time), so editing the folder and choosing Restart applies
-the change. The record keeps only the folder, whether Scient made it (`owned`,
+the change. The record keeps the startup choice, folder, whether Scient made it (`owned`,
 removed with the connector), plain answers (`settings`) and linked keys (`keys`):
 
 - `local-bundle`: a `.mcpb`, `.dxt` or `.zip` file is unpacked into
@@ -1083,12 +1132,12 @@ ExtensionDeliveryReceipt {
   delivered: { connectorId; serverName }[];
   skipped: { connectorId; serverName; reason: "needs-auth" | "needs-credential" | "disabled"
              | "project-deselected" | "transport-unsupported" | "name-collision"
-             | "native-servers-unknown" | "registration-failed" }[];
+             | "native-servers-unknown" | "registration-failed" | "plugin-in-agent" }[];
 }
 ```
 
 Published per thread over the existing environment RPC stream and shown in the
-thread header.
+thread header. `plugin-in-agent` marks a matching native plugin server (see [Delivery](#delivery-by-component)).
 
 ## Provider plugins and provider MCP servers
 
@@ -1107,7 +1156,9 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   requests. The first machine listing can publish before app details arrive.
   Up to four plugin detail reads run concurrently per listing.
   The store keeps one browsing client per provider. Codex returns the whole directory
-  in one `plugin/list` response. Scient indexes compact summaries, reads full details
+  in one `plugin/list` response, over 24,000 plugins and 200 MB in December 2026.
+  `CodexCatalogStream.ts` drops each plugin's unused search keywords as they arrive, so the
+  rest fits the client's 128 MiB message limit. Scient indexes compact summaries, reads full details
   on demand and projects only the requested page. When remote listings share a native
   ID, store links distinguish them by remote ID. An installed copy keeps its native ID.
   Catalogs expire after an hour. Installed membership refreshes after 30 seconds or
@@ -1120,9 +1171,9 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
   Antigravity preserves Google's official and partner feed order in the full store.
-  Discover alone promotes Scient's picks. When browsing the full Claude Code
-  store, the server orders official plugins by Anthropic's public unique install
-  counts. Other sources keep their positions. Only the fixed public statistics
+  Its Discover shelf alone leads with Scient's picks (`StorePicks.ts`). On the shelf and in the
+  full Claude Code store, the server orders official plugins by Anthropic's public unique install
+  counts. A page's `order` says what leads it, for the shelf's label. Other sources keep their positions. Only the fixed public statistics
   file is requested, with no account data, query or plugin names. A missing
   count leaves that plugin after counted entries in manifest order. If the
   file fails to load within three seconds, use the last counts or manifest order.
@@ -1319,9 +1370,7 @@ contents to provider snapshots. Store and detail routes are
 
 Each Codex instance owns one server-side `plugin/list` cache, refreshed after
 one hour of use or on Refresh. Only filtered pages cross the client boundary.
-The home preview starts with available, uninstalled picks from the OpenAI
-directory and fills remaining places with Codex's available, uninstalled
-featured listings. Picks match both the native and remote IDs. The full store
+The home preview lists Codex's available, uninstalled featured listings. The full store
 leads with eligible featured listings in the order Codex supplies, then keeps
 the rest in directory order. Ambiguous featured IDs stay in the directory
 without promotion. Text searches skip curation. An API
@@ -1418,65 +1467,212 @@ qualification steps; mocked protocol tests do not establish them.
 
 ## Scient plugins
 
-Manifest `scient.plugin.json` (`apiVersion: "scient.plugins/v1alpha1"`):
+Scient's plugin package format is [Agent Plugins](https://agent-plugins.org)
+(spec 1.0.0 and 1.1.0): a folder whose root `plugin.json` names an
+`https://agent-plugins.org/schemas/<version>/plugin.schema.json` `$schema`. A
+single install supplies the supported components to eligible sessions.
 
-```ts
-ScientPluginManifest {
-  apiVersion: "scient.plugins/v1alpha1";
-  id; version /* exact SemVer */; displayName; description; publisher;
-  contributes: {
-    skills?: string[];                                            // directories inside the bundle (Agent Skills format)
-    connectors?: { url /* https */; displayName; description? }[]; // remote MCP servers
-  };
-}
-```
+| Package part                 | In Scient's layer                                                       |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `skills/<name>/SKILL.md`     | Add-on skills, on by default, delivered like other Scient skills        |
+| `mcp.json` `streamable-http` | Plugin-owned hosted connectors, never signed in by installing           |
+| `mcp.json` `stdio`           | Plugin-owned [local connectors](#local-connectors) run from the package |
+| `mcp.json` `sse`             | Listed as unsupported in the package notes                              |
+| `hooks.json` (1.1.0)         | Available to compatible Scient Agent sessions                           |
 
-Unknown keys are rejected rather than ignored. `capabilities` and settings
-pages exist only on built-in plugins; keys that would carry code (`main`,
-`scripts`, `bin`, `hooks`, `commands`, `mcpServers`, `ui`, `panels`) are
-rejected with a named reason.
+### Validation
 
-- **Built-in plugins** describe existing Scient features (Sources, Documents,
-  Compute, Browser and devices, Pull requests). They appear in the library with
-  their contributed tools and settings links. Their on/off controls are the
-  existing settings (for example agent browser/device access); no parallel
-  toggle is introduced. Skills are not listed: they keep their own Settings →
-  Skills page. The `scient.` id namespace is reserved for built-ins.
-- **Declarative bundles** contain only data: Agent Skills directories and
-  connector definitions. They are installed from an absolute directory path on
-  the server host and read once into memory. The requested root is `lstat`ed
-  and its device/inode is carried into the walk: its canonical path must name
-  that same directory, and the requested path must still name it afterwards.
-  Each directory must be a real directory whose `realpath` is its expected path
-  and whose device/inode is unchanged before and after it is listed and after
-  each of its files is read; each file is opened with `O_NOFOLLOW | O_NONBLOCK`,
-  its descriptor must be the same singly linked regular inode that was listed,
-  and it is read with a bounded loop. Symbolic links, hard links, FIFOs and
-  other special files are rejected; `.git` and `.DS_Store` are skipped; at most
-  2,000 entries, 1,000 files, 16 levels, 5 MiB per file and 20 MiB in total;
-  the scan stops when the request is cancelled.
+`AgentPluginPackage.ts` follows the spec's failure boundaries. A problem with
+`plugin.json` rejects the plugin: no Agent Plugins `$schema`, a version Scient
+does not read, a `name` outside `^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$` (1 to 64
+characters, no `--` or `..`), a wrongly typed field, or (from 1.1.0) a malformed `extensions`.
+Unknown fields, and 1.1.0 fields in a 1.0.0 manifest, are reported and ignored.
+A component file whose `$schema` names another version than `plugin.json`'s
+(§10.1), or that is malformed, turns off only that component. A bad server, hook
+event or handler is skipped. Every non-fatal problem is shown on the plugin's
+page as a note, sent as `AgentPluginNote` data that the page words in the reader's
+language. The spec limits neither the size of `plugin.json` nor the number of
+servers, so only the package limits below apply. Servers follow the spec's rules:
+a stdio `command` is one bare program or a contained `./` path; `env` must not set
+`PLUGIN_ROOT` or `PLUGIN_DATA` (§9.2: such a server is invalid; on Windows,
+where names ignore case, other spellings are replaced); `cwd` is `./…`, `${PLUGIN_ROOT}…` or `${PLUGIN_DATA}…`; remote URLs
+are https (http only on loopback) without userinfo or fragment, and header names
+must not repeat case-insensitively. A skill that is not a valid Agent Skill, or
+carries a reserved `scient.skill.json`, is left out with a note. A skill whose
+name is in use waits for that name to become available. The plugin page says
+who has the name. Scient's own skills come first, then plugins that
+brought the name first, then the person's skills, then waiting ones by install time
+(`yieldedSkills` in the record). Updates and repairs preserve the original priority.
+Legacy bundles still reject new conflicts.
+
+### Storage, PLUGIN_ROOT and PLUGIN_DATA
+
+The folder is read once into memory with the snapshot rules below, under
+package limits (25,000 entries, 20,000 files, 32 levels, 100 MiB per file,
+200 MiB in all, like local connector folders). There is no limit on the number of
+packages. A link inside the folder is copied as what it leads to; one that leads outside,
+to nothing or back to a folder above it is left out with a note, and only an unreadable
+`plugin.json` refuses the package. The copy is digested, and staged into its own
+version folder, `<stateDir>/scient-plugins/<name>@<digest12>/`. A version folder is
+never moved or replaced: servers and hooks run from it, Windows refuses to rename a
+folder in use, and elsewhere the program would lose its files. An install whose
+folder already holds the same bytes and execute bits reuses it; if the folder
+changed, the copy goes beside it with a `-<8 hex>` suffix. `PLUGIN_ROOT` therefore
+changes with an update.
+
+- **Crash safety.** The saved record names the folder. Until the record is
+  replaced it names the old, untouched folder; afterwards the new, complete one.
+- **Old folders.** Reconciliation points each retained local connector at the new
+  folder (`followPlugin`). Folders no record names, after an update or a removal,
+  are deleted at the next start, never while Scient runs: a server or a session's
+  hooks may still use them. A folder stays longer while a connector could not be
+  moved off it.
+- **Loading.** The record keeps the SHA-256 of `plugin.json`. Loading requires that
+  digest and reads only the components, with the skill files the install listed,
+  so files a program writes into its own folder (`__pycache__`, `.venv`, `uv.lock`)
+  change nothing. Everything is compared again only when a package is installed or
+  repaired.
+- **Edits to the installed copy.** An edited `mcp.json`, `hooks.json` or skill file
+  takes effect at the next start; a file added to an installed skill is not read. An
+  edited stdio server keeps its connector. A server taken out of `mcp.json` is no longer
+  delivered: its connector is turned off, the page says so, and it comes back with the
+  file. A server added there, or a hosted one with a new address, needs the package
+  added again. A changed `plugin.json` withholds the whole copy until it is repaired.
+- **Same name.** A package from another repository, or of another author when a
+  repository is missing, is another plugin (`isSameAgentPlugin`). It cannot replace
+  an installed one without confirmation. Repositories compare without scheme,
+  `git+`, `.git`, a trailing slash or case. The refusal carries `sameNamePlugin`.
+  After confirmation, the client sends its `revision` back as `replace`. The registry
+  checks that the same installation and incoming package are still present under
+  the write permit. A mismatch stops the install. A match installs the new package
+  with its own data folder and connectors before removing the old ones. If the
+  install fails, the old plugin keeps working.
+
+Files keep their execute bit (written `0700`, other files `0600`). `PLUGIN_DATA` is
+`<stateDir>/scient-plugin-data/<name>/` (`<name>@<8 hex>` for a replacement or when a
+folder of that name already exists on a fresh install), created at install and again before a server
+starts if missing, kept across updates and removed with the plugin.
+A stdio server becomes a local connector whose launch has the package's paths
+made absolute, `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` expanded once in `args`,
+`env` and `cwd`, `cwd` defaulting to the package root, and `PLUGIN_ROOT` and
+`PLUGIN_DATA` in its environment. The generated connector treats these fields
+literally. At launch the resolved working directory must stay under its selected
+package or data root. Desktop supplies this same data directory to Scient Agent
+for the package's hooks. A server whose program is not installed is still added; the
+connector's `missingProgram` says what to install.
+
+A hosted server's address counts as typed by the user, so `http` on this computer and
+a private address work, with the address class pinned at install. Fixed headers are
+stored with the connector and sent with every request, except those that belong to the
+connection or that Scient or a sign-in sets. The spec calls them visible package data,
+so they are not kept as secrets. A person's own request headers win over them and stay
+through updates. A hosted server starts connected. Scient checks in the
+background, and at the first 401 in a session, and offers sign-in if the server asks
+for it. The install neither waits for that check nor fails on it. Two servers with one
+address become one connector. If a server disappears from the installed
+`mcp.json`, the next startup withholds that connector and explains why on the
+plugin page.
+
+Each server is keyed by its normalized URL, or by `stdio:<name>:<sha256>` of its
+definition. An update keeps a connector whose key is unchanged, with its
+sign-in; this also carries a hosted connector across the move from a
+`scient.plugin.json` bundle to an Agent Plugins package of the same id.
+
+### Earlier `scient.plugin.json` bundles
+
+Scient still installs and updates `scient.plugins/v1alpha1` bundles. They use
+`ScientPluginManifest.ts`, exact SemVer, `scient.skill.json` add-on origins and
+hosted HTTPS connectors. Their records omit `format` and refer to
+`<id>@<version>-<digest12>` copies. Their skills keep the earlier activation policy.
+
+### Delivery by component
+
+- Every agent, including Scient Agent, receives eligible skills and connectors
+  through the existing skill and connector services. Enabled native skill names
+  come from the workspace inventory when available. A plugin name alone never
+  suppresses components. A native server matches the same server in the Scient copy
+  when the agent's plugin row carries the same package identity (`agentPlugin`, read
+  from the plugin's folder). Agents name it differently: Claude
+  `plugin:<plugin>:<server>`, Scient Agent `<plugin>[@<market>]:<server>`, Codex the
+  server's own name with the plugin in `pluginId`. An explicit
+  workspace disable overrides a machine server attributed to that plugin.
+  A retained hosted connector remembers its exact package server names so an
+  older native copy can match it after a rename. The current package takes
+  precedence when it reuses a name. Missing inventory cannot prove a duplicate.
+- The registry publishes verified enabled packages to `AgentPluginRouting`.
+  Only packages with hooks and a compatible version are sent to Scient Agent.
+  Its runtime info must list `hooks` in `agentPlugins.components` and
+  `SCIENT_AGENT_PLUGIN_DATA_DIRS` in `hostEnvironment`. The variable maps
+  absolute package roots to absolute data directories. The mapping loads
+  hooks only. Desktop never passes the package as `--plugin-dir`.
+- Before reusing an idle owner, the adapter compares its launch snapshot with
+  current roots, digests and data paths, including an initially empty set.
+  The existing replacement path waits for active and background work to finish.
+  Independent native installations remain under the provider's control.
+- Hook events are kept by format. A provider row's `hookEvents` are those in Claude
+  Code's `hooks/hooks.json`; its `agentPlugin.hookEvents` are the package's root
+  `hooks.json`. Only the second kind counts for Scient Agent. `agent-plugins` in the
+  agent's `disabledProviders` turns them off there.
+- **Hook support** reports capabilities. The composer warns about a possible
+  change in hooks when the selected agent changes. Neither is a run log. The plugin page
+  says that a server or background task can keep an old session, and its hooks, running.
+
+### Add to Scient
+
+A provider plugin with a local Agent Plugins package offers **Add to Scient**.
+The install RPC resolves `{ instanceId, pluginId, cwd? }` through the provider's
+listing and uses the same installer. When Scient has the package already, the button is
+**Update in Scient**, shown only if the agent's copy has a newer version. **Scient copy**
+describes the installed copy's switch. An online entry without a folder cannot be copied.
+
+### Helper sessions run without plugin hooks
+
+Sessions Scient starts for itself (titles, commit messages, probes, sign-in,
+plugin commands) must not run the person's hooks. Scient Agent helpers get the
+host switch `SCIENT_AGENT_DISABLE_PLUGIN_HOOKS=1`, which builds that support it list
+in runtime-info `hostEnvironment`; it is set without reading that list, since an
+older build ignores it and the first probe runs before runtime info is read.
+Conversations and live voice never get it. Claude helpers
+already pass `disableAllHooks`, Codex helpers `features.hooks=false`. Antigravity
+text generation keeps refusing to run while global hooks or MCP config exist
+(`AntigravityConfig.ts`). Droid has no switch.
+
+### Snapshot and lifecycle
+
+- **Reading a folder.** The requested root is `lstat`ed and its device/inode is
+  carried into the walk: its canonical path must name that same directory, and
+  the requested path must still name it afterwards. Each directory must be a real
+  directory whose `realpath` is its expected path and whose device/inode is
+  unchanged before and after it is listed and after each of its files is read;
+  each file is opened with `O_NOFOLLOW | O_NONBLOCK`, its descriptor must be the
+  same singly linked regular inode that was listed, and it is read with a bounded
+  loop. For Agent Plugins, Scient copies the contents of symbolic links that resolve
+  inside the package. Links that leave the package, break or form a cycle are
+  omitted with a note. The manifest must resolve inside the package. Earlier
+  bundles reject all symbolic links. Both formats reject hard links, FIFOs
+  and other special files. The scan skips `.git` and `.DS_Store` and stops on
+  cancellation. Earlier bundles keep their data-only limits (2,000 entries, 1,000
+  files, 16 levels, 5 MiB per file, 20 MiB in all).
 
   **Accepted residual window (concurrent writer).** Node has no `openat`, so
   these are pathname checks around each read, not race-free containment. A
-  process that can rename directories inside the selected bundle while Scient
+  process that can rename directories inside the selected folder while Scient
   reads it can, after an intermediate directory's last check, replace that
   directory with a link to an outside directory, keep it replaced while one
   child is `lstat`ed, opened and read (the listed and opened inode then both
   belong to the same outside, singly linked file), and restore the original
   before the post-read directory check. Every check passes and the snapshot
   holds that outside file's bytes, which are then digested and installed like
-  bundle bytes. The window is accepted because the bundle path is chosen by
-  the user on the server host and exploiting it needs a writer that already
-  has rename access inside that directory while the install runs, plus read
-  access to the outside file; installing from a directory nobody else can
-  modify removes it. Closing it requires descriptor-relative traversal
-  (`openat` with `O_NOFOLLOW` on every component) or an equivalent platform
-  mechanism. A swapped root, a persistent directory or file swap, a swapped
-  final component, a FIFO, a replaced file and a growing file are all rejected.
+  package bytes. The window is accepted because the path is chosen by the user on
+  the server host and exploiting it needs a writer that already has rename access
+  inside that directory while the install runs, plus read access to the outside
+  file; installing from a directory nobody else can modify removes it. Closing it
+  requires descriptor-relative traversal (`openat` with `O_NOFOLLOW` on every
+  component) or an equivalent platform mechanism. A swapped root, a persistent
+  directory or file swap, a swapped final component, a FIFO, a replaced file and
+  a growing file are all rejected.
 
-  The snapshot is digested with SHA-256 over sorted paths and contents and
-  copied to `<stateDir>/scient-plugins/<id>@<version>-<digest12>/`.
-  Installed bundles are recorded in `<stateDir>/scient-plugins.json`
+- **State.** Installed plugins are recorded in `<stateDir>/scient-plugins.json`
   (versioned, atomic write, unreadable entries preserved and written back; an
   unreadable file is never overwritten and pauses changes), including the
   connectors each plugin created. Ownership of a connector is dropped only when
@@ -1488,31 +1684,33 @@ rejected with a named reason.
   exceed it fails with `limit-reached` and leaves the previous state in place,
   so every committed state is readable at the next start. An install sizes the
   complete candidate state (with the longest possible id for each connector it
-  would create) before it copies files, creates connectors, or retires any.
-  On restart each copy must still match its
-  recorded digest, otherwise it is listed with a diagnostic and contributes
-  nothing. Each contributed skill must carry `scient.skill.json` with origin
-  `{ kind: "addon", addonId: <id>, addonVersion: <version> }` and is loaded with
-  the Scient skill release loader (see
-  [Scient skills](scient-skills.md#add-on-releases)); a skill that reuses a
-  Scient or another plugin's skill id or name is refused, and personal
-  activation is bound to the exact release digest. Connectors are created
-  through the connector runtime and are never signed in by installing.
-
+  would create) before it copies files, creates connectors, or retires any. On
+  restart each copy must still verify (a package by its `plugin.json`, an earlier
+  bundle by every file), otherwise it is listed with a diagnostic and contributes
+  nothing.
+- **Built-in plugins** describe existing Scient features (Sources, Documents,
+  Compute, Browser and devices, Pull requests). Their pages link to settings.
+  `BuiltInPluginContents.ts` lists the tools available to agents, including
+  optional toolkits where configured, and names the built-in skills. Existing
+  settings control each feature. Skills keep their own Settings → Skills page.
+  The `scient` name and `scient.` prefix are reserved.
 - **Lifecycle.** Every change is serialized and, once past read-only
-  validation, runs uninterruptibly to completion. Reinstalling the same id
-  keeps owned connectors whose declared URL is unchanged (with their sign-in),
-  and adds new ones and removes dropped ones before the record commits; if any
-  step fails, the change is reported as failed and added connectors are rolled
-  back. Revoking (disabling a plugin, or reinstalling a disabled one) happens
-  before the record commits; granting happens only after it: enabling a
-  plugin, or repairing an unverified copy, re-enables retained connectors once
-  the verified record is durably committed, and a failure there leaves them
-  disabled with a diagnostic. Removing removes connectors first, then the
-  record and files.
+  validation, runs uninterruptibly to completion. Reinstalling keeps owned
+  connectors whose key is unchanged, including their sign-in and enabled state.
+  New connectors are added before commit. Dropped ones lose their grant at
+  commit and reconciliation removes them afterwards. A server Scient cannot add
+  becomes a diagnostic and the rest installs. If a step fails, added connectors
+  are rolled back and the new folder is removed. Revoking (disabling a
+  plugin, or reinstalling a disabled one) happens before the record commits;
+  granting happens only after it: enabling a plugin, or repairing an unverified
+  copy, re-enables retained connectors once the verified record is durably
+  committed, and a failure there leaves them disabled with a diagnostic. A repair
+  re-enables only connectors Scient itself turned off (`held` in the record), never
+  one the user did. Removal commits the record change before deleting connectors and
+  `PLUGIN_DATA`; the package's folder goes at the next start.
 - **Grant-time eligibility.** After every commit the registry publishes to
   `PluginConnectorEligibility` the exact connector ids owned by enabled,
-  verified plugins. The connector runtime consults it for every plugin-sourced
+  verified plugins whose installed copy still has the server. The connector runtime consults it for every plugin-sourced
   connector in `resolveDelivery` (skipped as "disabled"), `isGranted`,
   `forward`, and `update` (enabling an ineligible one fails with `unsupported`).
   Until the registry has published, and while `scient-plugins.json` is
@@ -1524,15 +1722,13 @@ rejected with a named reason.
   (left by a crash or a failed rollback) are removed; connectors of a disabled
   or unverified plugin are disabled; while the state file or any record is
   unreadable, ownership is unknown and plugin connectors are disabled rather
-  than removed. Unreferenced copies and staging directories are deleted.
-  Cleanup that cannot finish is reported as a diagnostic and retried on the
-  next change; the connector stays denied meanwhile by grant-time eligibility.
-  A bundle cannot declare itself active, consistent with the skills authority
-  model.
-- **Scient bundles do not carry code.** Nothing from a bundle is executed:
-  no local MCP server processes, no scripts, no UI code. Shared native plugins
-  use the separate agent-owned path above, and local MCP servers are added as
-  [local connectors](#local-connectors).
+  than removed. Staging folders, unreferenced copies (of packages only at startup)
+  and the `PLUGIN_DATA` of plugins no longer installed are deleted. Cleanup that cannot
+  finish is reported as a diagnostic and retried on the next change; the
+  connector stays denied meanwhile by grant-time eligibility.
+- **What runs.** Scient never executes package content itself. A stdio server
+  runs only as the local connector it became, under the local connector rules,
+  and hooks run only inside agents that load the package.
 
 ## Discover: curated catalog and MCP Registry
 
@@ -1746,8 +1942,8 @@ agent skill discovery.
 
 ## Open decisions
 
-- **Scient bundles carrying code** remain outside the shared native plugin path,
-  and plugin UI is not supported. Local registry packages and MCP Bundles run as
+- **Agent Plugins in Scient's layer**: `sse` servers are not carried as
+  connectors. Plugin UI is not supported. Local registry packages and MCP Bundles run as
   [local connectors](#local-connectors). Not yet: OCI and remote `.mcpb` registry
   packages, `.mcpb` signature checks, opening a `.mcpb` from the file manager, and
   Accounts bindings for local keys.
