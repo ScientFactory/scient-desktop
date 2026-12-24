@@ -60,7 +60,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import type { LegacySpeechProvider } from "./speech/LegacySpeechKeys.ts";
 // SCIENT-FORK:START — agent feedback and the MCP gateway stay off in Scient.
-import { withScientLabsOff, SCIENT_MCP_GATEWAY_ENABLED } from "./scient/ScientMcpGatewayGate.ts";
+import { SCIENT_MCP_GATEWAY_ENABLED } from "./scient/ScientMcpGatewayGate.ts";
 import { withScientAgentFeedbackOff } from "./scient/ScientAgentFeedbackGate.ts";
 // SCIENT-FORK:END
 // SCIENT-FORK:START — scoped native hints and authoritative settings metadata fallback.
@@ -660,8 +660,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const writeSemaphore = yield* Semaphore.make(1);
   // SCIENT-FORK: serialize thread filing with catalog edits.
   const sectionSettings = yield* makeThreadSectionSettingsGate();
-  // SCIENT-FORK:START — agent feedback reads as off, as in the live service. The MCP gateway is
-  // left as saved so upstream's gateway tests still cover it; the live service keeps it off.
+  // SCIENT-FORK:START — agent feedback reads as off, as in the live service.
   const toTestEffective = (settings: ServerSettings) =>
     withScientAgentFeedbackOff(resolveTextGenerationProvider(settings));
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(toTestEffective));
@@ -851,8 +850,8 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
       ),
     ),
   );
-  // SCIENT-FORK: agent feedback and the MCP gateway stay off in Scient; see ScientMcpGatewayGate.
-  return withScientLabsOff(managed.applyLocks(settings));
+  // SCIENT-FORK: Scient keeps agent feedback off after applying policy.
+  return withScientAgentFeedbackOff(managed.applyLocks(settings));
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
 type ServerSettingsFileReport =
@@ -1613,8 +1612,8 @@ const make = Effect.gen(function* () {
   } = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
-    // SCIENT-FORK:START — agent feedback and the MCP gateway stay off in Scient, whatever is saved or locked.
-    withScientLabsOff(
+    // SCIENT-FORK:START — Scient keeps agent feedback off, whatever is saved or locked.
+    withScientAgentFeedbackOff(
       // SCIENT-FORK:END
       resolveTextGenerationProvider(
         managedProviders.applyLimits(managed.applyLocks(settings)),
@@ -2457,7 +2456,9 @@ const make = Effect.gen(function* () {
           (error) => options?.allowUnresolvedSecrets === true && error.operation === "read-secret",
           () =>
             getSettingsFromCache.pipe(
-              Effect.map((settings) => withScientLabsOff(resolveTextGenerationProvider(settings))),
+              Effect.map((settings) =>
+                withScientAgentFeedbackOff(resolveTextGenerationProvider(settings)),
+              ),
             ),
         ),
         Effect.flatMap(use),
