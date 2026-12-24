@@ -2402,6 +2402,29 @@ describe("keeping edits when the file changed", () => {
         await quiet("55");
       });
 
+      it("goes on without a question when it is opened again during a save of kept edits", async () => {
+        const { document } = await confirmed();
+        await document.close();
+        disk = new Uint8Array(book({ C3: 55, H20: "a note" }));
+        const held = Promise.withResolvers<void>();
+        const sent = Promise.withResolvers<void>();
+        const kept = await open("keep", async (input) => {
+          sent.resolve();
+          await held.promise;
+          return store(input);
+        });
+        const saving = kept.save();
+        await sent.promise;
+        await kept.close();
+        const next = await open();
+        expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
+        held.resolve();
+        await saving;
+        await next.save();
+        await next.close();
+        await quiet("99");
+      });
+
       it("still asks in the same window when the question could not be stored", async () => {
         const { document } = await confirmed();
         stops(document);
