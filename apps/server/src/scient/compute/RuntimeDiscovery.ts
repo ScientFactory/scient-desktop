@@ -318,11 +318,14 @@ export function versionedEntries(
 }
 
 const STORE_PYTHON_PACKAGE = /^PythonSoftwareFoundation\.Python\./iu;
+/** Python's own install manager puts the same `python.exe` alias in WindowsApps. */
+const PYTHON_MANAGER_PACKAGE = /^PythonSoftwareFoundation\.PythonManager_/iu;
 
 /**
  * The Store Python package an executable belongs to, by package name and publisher. Its aliases
  * cannot be resolved, and the registry names the package's own folder, so without this one Store
- * Python is listed once per path. `python.exe` on PATH is that package's when it is the only one.
+ * Python is listed once per path. `python.exe` on PATH is that package's when nothing else could
+ * own it; otherwise it keeps its path, since listing a Python twice beats hiding one.
  */
 function storePythonPackage(context: DiscoveryContext, executable: string): string | null {
   const parts = executable.split("\\");
@@ -331,13 +334,12 @@ function storePythonPackage(context: DiscoveryContext, executable: string): stri
   const folder = parts.length - apps === 3 ? parts[apps + 1]! : null;
   if (folder === null) {
     const local = context.environment.LOCALAPPDATA;
-    const installed =
-      local === undefined
-        ? []
-        : context.host
-            .readDirectory(NodePath.win32.join(local, "Packages"))
-            .filter((entry) => STORE_PYTHON_PACKAGE.test(entry));
-    return installed.length === 1 ? storePythonPackageKey(installed[0]!) : null;
+    const packages =
+      local === undefined ? [] : context.host.readDirectory(NodePath.win32.join(local, "Packages"));
+    const installed = packages.filter((entry) => STORE_PYTHON_PACKAGE.test(entry));
+    return installed.length === 1 && !packages.some((entry) => PYTHON_MANAGER_PACKAGE.test(entry))
+      ? storePythonPackageKey(installed[0]!)
+      : null;
   }
   return STORE_PYTHON_PACKAGE.test(folder) ? storePythonPackageKey(folder) : null;
 }
@@ -349,7 +351,8 @@ function storePythonPackageKey(folder: string): string {
 }
 
 function identity(context: DiscoveryContext, executable: string, keepPath: boolean): string {
-  if (context.platform === "win32") {
+  // An entry with a problem keeps its path, so it never stands in for a Python that works.
+  if (context.platform === "win32" && !keepPath) {
     const store = storePythonPackage(context, executable);
     if (store !== null) return store;
   }

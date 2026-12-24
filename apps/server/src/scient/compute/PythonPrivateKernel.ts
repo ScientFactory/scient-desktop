@@ -45,6 +45,8 @@ const kernelPresent = (directory: string) =>
 
 const PUBLICATION_ATTEMPTS = 600;
 const PUBLICATION_RETRY_MS = 50;
+/** Per move, of which there are at most three, so they end before another server stops waiting. */
+const PUBLICATION_MOVE_BUDGET_MS = 8_000;
 
 /** One folder per interpreter and version, since compiled packages are built for one. */
 export function makePythonPrivateKernels(input: {
@@ -114,7 +116,8 @@ export function makePythonPrivateKernels(input: {
         held.signal.throwIfAborted();
         // On Windows a folder cannot be renamed while any file in it is open, and antivirus
         // scanning reads the files uv just wrote, so each move retries through that.
-        const moving = { signal: AbortSignal.any([signal, held.signal]) };
+        const windowsRetryBudgetMs = PUBLICATION_MOVE_BUDGET_MS;
+        const moving = { signal: AbortSignal.any([signal, held.signal]), windowsRetryBudgetMs };
         const previous = `${directory}.previous-${NodeCrypto.randomUUID()}`;
         const replaced = await rename(directory, previous, moving).then(
           () => true,
@@ -124,7 +127,8 @@ export function makePythonPrivateKernels(input: {
           },
         );
         await rename(staging, directory, moving).catch(async (cause: unknown) => {
-          if (replaced) await rename(previous, directory).catch(() => undefined);
+          if (replaced)
+            await rename(previous, directory, { windowsRetryBudgetMs }).catch(() => undefined);
           throw cause;
         });
         if (replaced)

@@ -1,8 +1,14 @@
+// oxlint-disable effecttsgo/node-builtin-import -- one case reads a real link the way the host does.
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
 import { describe, expect, it } from "@effect/vitest";
 
 import {
   condaPrefixes,
   enumeratePythonRuntimes,
+  makeNodeRuntimeDiscoveryHost,
   parseWindowsInstallRoots,
   parseWindowsPythonRegistry,
 } from "./RuntimeDiscovery.ts";
@@ -281,6 +287,47 @@ describe("Python discovery on Windows", () => {
     expect(summary(runtimes)).toEqual([
       [`${windowsApps}\\python.exe`, "path", "Microsoft Store", null],
     ]);
+  });
+
+  // Both packages install `python.exe` in WindowsApps, and nothing readable says whose it is.
+  it("keeps the Store Python listed when the Python install manager may own the alias", () => {
+    const packaged =
+      "C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_3.13.3824.0_x64__qbz5n2kfra8p0\\python3.13.exe";
+    const host = fakeDiscoveryHost({
+      separator: "\\",
+      files: [
+        `${windowsApps}\\python.exe`,
+        `${local}\\Packages\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\x`,
+        `${local}\\Packages\\PythonSoftwareFoundation.PythonManager_qbz5n2kfra8p0\\x`,
+        packaged,
+      ],
+    });
+    const runtimes = enumeratePythonRuntimes(
+      fakeDiscoveryContext("win32", host, { Path: windowsApps, LOCALAPPDATA: local }),
+      { projectRoot: null, windowsRegistrations: [packaged] },
+    );
+    expect(runtimes.map((runtime) => runtime.executable)).toEqual([
+      `${windowsApps}\\python.exe`,
+      packaged,
+    ]);
+  });
+
+  // Windows cannot follow an app execution alias, so to Node it is a link that leads nowhere.
+  it("takes a link it cannot follow for a program only in a WindowsApps folder", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "scient-store-alias-"));
+    try {
+      const host = makeNodeRuntimeDiscoveryHost("win32", {});
+      const link = (name: string) => {
+        const path = NodePath.join(root, name);
+        NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+        NodeFS.symlinkSync(NodePath.join(root, "missing"), path, "junction");
+        return path;
+      };
+      expect(host.kind(link("a\\Microsoft\\WindowsApps\\python.exe"))).toBe("file");
+      expect(host.kind(link("a\\Tools\\python.exe"))).toBeNull();
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("reads PEP 514 registrations from reg query output", () => {
