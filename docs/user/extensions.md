@@ -109,7 +109,7 @@ own**. Then:
   format Claude Desktop uses for its extensions, a `.zip`, or a folder). You can
   also paste its path.
   Scient works out how to run it and asks only what the connector needs, in plain
-  words. A Scient plugin folder is installed as a plugin, and a pasted `https://`
+  words. An [Agent Plugins](https://agent-plugins.org) folder is installed as a plugin, and a pasted `https://`
   address adds a connected service that runs online.
 - Or open **From your other apps**: servers you already set up in Claude
   Desktop, Claude Code, Codex or Cursor on that computer, or in a project's
@@ -263,16 +263,43 @@ offers **Fix with an agent**.
 ## Scient plugins and agents' own items
 
 **Scient plugins** on **Installed** lists the features built into Scient, such
-as Library and Documents, and any plugin bundles you
-have installed. A built-in plugin's page describes what it adds and links to
+as Library and Documents, and any plugins you
+have added. A built-in plugin's page describes what it adds and links to
 its settings.
 
-To install a plugin bundle, choose **Add your own** and pick the bundle's folder
-on the computer running the environment, or paste its path. A bundle
-contains only skills and connected-service definitions; nothing in it runs as a
-program. Its skills appear in **Extensions → Discover → Skills**, turned off until you turn
-them on, and its services appear under **Connected services**, waiting for you
-to sign in. A bundle's page has an On/Off switch and **Uninstall**.
+Choose **Add your own** and select a plugin folder on the computer running
+the environment, or paste its path. Scient accepts [Agent Plugins](https://agent-plugins.org)
+folders with a root `plugin.json`. You can also install and update older
+`scient.plugin.json` bundles. To copy a standard package from an agent, open
+its page under **From Claude** or another agent and choose **Add to Scient**.
+
+Scient makes each supported skill and connector available to your agents.
+Standard package skills start on. Change them under **Extensions → Discover →
+Skills**. Choose which agents and projects can use each connector under
+**Connected services**. Online services may need you to sign in. Local servers
+run programs from the installed package. A server whose program is missing stays
+listed as **Program not installed** until you install it. The plugin page lists
+unsupported items, such as servers that use SSE.
+
+An agent can also have its own copy. Scient checks for matching skills and
+servers individually. Turning off the Scient copy leaves separate installations
+under the agent’s control.
+
+Hooks run programs when an agent handles events such as a submitted message.
+**Hook support** lists compatible Scient Agent installations. Older versions
+can use the skills and connectors without running Scient’s hooks. Switching
+agents may change which hooks are available. Changes to hooks take effect
+when the conversation starts a new agent process. A running server or
+background task can keep the old process alive. Until it closes, hooks
+can still run even after you turn the plugin off. **Hook support** covers the
+standard package's hooks only. Hooks in Claude Code's own format run in Claude.
+
+Use the plugin switch to turn the Scient copy off or on. **Remove** also
+deletes the data shared by its local servers and hooks. Its installed files, and
+those of a version you updated, go when Scient next starts, because an open
+conversation may still use them. Updates keep that data and the sign-in and
+switch of each unchanged connector. To replace a plugin with a different one of
+the same name, remove the first one.
 
 Sections named **From Codex**, **From Claude**, and so on show plugins and MCP
 servers that each agent manages in its own configuration. Scient lists them so
