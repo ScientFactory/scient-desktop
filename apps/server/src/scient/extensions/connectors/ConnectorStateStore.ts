@@ -98,6 +98,7 @@ export const LocalLaunchRecord = Schema.Struct({
   signIn: Schema.optional(TrimmedNonEmptyString),
   /** Signing in again needed the person; cleared by their next sign-in. */
   signInNeedsUser: Schema.optional(Schema.Boolean),
+  startWithEveryChat: Schema.optional(Schema.Boolean),
 });
 export type LocalLaunchRecord = typeof LocalLaunchRecord.Type;
 
@@ -115,6 +116,11 @@ export const ConnectorRecord = Schema.Struct({
    * older records: strict, except loopback syntax, which keeps its exact-origin exception.
    */
   addressClass: Schema.optional(Schema.Literals(["public", "private", "loopback"])),
+  /**
+   * Headers an installed plugin's package sends with every request to `url`. They are plain text
+   * in that package, not a secret of the user's.
+   */
+  fixedHeaders: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   auth: ConnectorAuthRecord,
   /** Extra request headers. Their values are one connector-owned vault entry. */
   headers: Schema.optional(
@@ -124,8 +130,11 @@ export const ConnectorRecord = Schema.Struct({
     }),
   ),
   status: ConnectorStatus,
+  /** The service was seen to speak MCP 2026-07-28 (`ConnectorModern.ts`). */
+  modern: Schema.optional(Schema.Boolean),
   enabled: Schema.Boolean,
-  /** Credential generation (see `ConnectorSummary.authRevision`); absent in older records. */
+  movedFromSettings: Schema.optionalKey(Schema.Boolean),
+  /** Credential or local discovery generation (see `ConnectorSummary.authRevision`); absent in older records. */
   authRevision: NonNegativeInt.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   /** Projects whose sessions receive this connector; an empty list means none. */
   availability: GrantScope,
@@ -277,6 +286,10 @@ export interface ConnectorStateStore {
    */
   readonly update: <A, E>(
     transform: (current: ConnectorStateData) => Effect.Effect<readonly [A, ConnectorStateData], E>,
+    move?: {
+      readonly connectorId: ConnectorId;
+      readonly turnOff: Effect.Effect<void, ExtensionsError>;
+    },
   ) => Effect.Effect<A, E | ExtensionsError>;
 }
 
@@ -526,7 +539,7 @@ export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(fun
 
   const store: ConnectorStateStore = {
     read: Ref.get(state),
-    update: (transform) =>
+    update: (transform, move) =>
       writePermit.withPermits(1)(
         Effect.gen(function* () {
           const current = yield* Ref.get(state);
@@ -566,14 +579,69 @@ export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(fun
               message: `Connected services would exceed ${MAX_STATE_BYTES / (1024 * 1024)} MiB of saved state. Shorten names or descriptions, or remove a service.`,
             });
           }
-          yield* Effect.tryPromise({
-            try: () => writeExtensionState(statePath, text, platform),
-            catch: () =>
-              new ExtensionsError({
-                reason: "state-unavailable",
-                message: "Connected services could not be saved.",
-              }),
-          });
+          const save = (text: string) =>
+            Effect.tryPromise({
+              try: () => writeExtensionState(statePath, text, platform),
+              catch: () =>
+                new ExtensionsError({
+                  reason: "state-unavailable",
+                  message: "Connected services could not be saved.",
+                }),
+            });
+          if (move === undefined) yield* save(text);
+          else {
+            // Persist the off copy without publishing it. No reader can use it or request a
+            // change to it, and no other writer can interleave a removal or project choice.
+            const added = nextState.connectors.find((row) => row.connectorId === move.connectorId);
+            if (!added)
+              return yield* new ExtensionsError({
+                reason: "not-found",
+                message: "The new connector is missing.",
+              });
+            const staged = encodeState({
+              ...nextState,
+              connectors: nextState.connectors.map((row) =>
+                row === added ? { ...row, enabled: false } : row,
+              ),
+            });
+            if (!fitsStateLimit(staged))
+              return yield* new ExtensionsError({
+                reason: "limit-reached",
+                message: "There is no room to save this connector.",
+              });
+            const existed = yield* Effect.tryPromise({
+              try: () =>
+                NodeFSP.lstat(statePath).then(
+                  () => true,
+                  (cause: unknown) => {
+                    if (isNodeError(cause, "ENOENT")) return false;
+                    throw cause;
+                  },
+                ),
+              catch: () =>
+                new ExtensionsError({
+                  reason: "state-unavailable",
+                  message: "Scient couldn't check the saved connectors.",
+                }),
+            });
+            const rollback = Effect.tryPromise({
+              try: () =>
+                existed
+                  ? writeExtensionState(statePath, encodeState(current), platform)
+                  : NodeFSP.rm(statePath, { force: true }),
+              catch: () =>
+                new ExtensionsError({
+                  reason: "state-unavailable",
+                  message:
+                    "Scient couldn't remove the unfinished connector. Check your connectors before trying again.",
+                }),
+            });
+            yield* save(staged).pipe(
+              Effect.andThen(move.turnOff),
+              Effect.andThen(added.enabled ? save(text) : Effect.void),
+              Effect.tapError(() => rollback),
+            );
+          }
           yield* Ref.set(state, nextState);
           // Recheck active grants in commit order, before another write can restore access.
           onCommit?.(nextState);

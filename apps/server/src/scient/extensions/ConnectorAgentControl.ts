@@ -180,6 +180,7 @@ const rowOf = (summary: ConnectorSummary, projectId?: ProjectId | undefined) => 
     ...(summary.local?.missing ?? []),
     ...(summary.status === "needs-credential" ? ["its key"] : []),
   ];
+  const problem = summary.local?.missingProgram ?? summary.lastError;
   return {
     connector: summary.serverName,
     name: summary.displayName,
@@ -191,7 +192,7 @@ const rowOf = (summary: ConnectorSummary, projectId?: ProjectId | undefined) => 
     here: isConnectorAvailableIn(summary, projectId),
     on: summary.enabled,
     status: agentStatusOf(summary),
-    ...(summary.lastError === undefined ? {} : { lastError: oneLine(summary.lastError) }),
+    ...(problem === undefined ? {} : { lastError: oneLine(problem) }),
     ...(missing.length === 0 ? {} : { missing }),
   };
 };

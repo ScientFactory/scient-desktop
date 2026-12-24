@@ -6130,6 +6130,8 @@ export const layerWsRpc = (
           observeRpcStream,
           providerRegistry,
           providerInstances,
+          settings: serverSettings,
+          sql,
           ...extensionServices,
         });
         // SCIENT-FORK:END

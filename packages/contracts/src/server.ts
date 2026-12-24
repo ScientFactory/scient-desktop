@@ -186,6 +186,7 @@ export const ServerProviderSkill = Schema.Struct({
 export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 
 // SCIENT-FORK:START — Scient Extensions native inventory.
+import { AgentPluginIdentity } from "./scient/agentPlugin.ts";
 import { ProviderStoreApp } from "./scient/providerStore.ts";
 /** A plugin installed in a provider instance's own plugin system. Provider-owned; Scient only reports it. */
 export const ServerProviderPlugin = Schema.Struct({
@@ -203,6 +204,15 @@ export const ServerProviderPlugin = Schema.Struct({
   canSetEnabled: Schema.optional(Schema.Boolean),
   sourceLabel: Schema.optional(TrimmedNonEmptyString),
   scope: Schema.optional(TrimmedNonEmptyString),
+  /** Hook events in Claude Code's plugin format (`hooks/hooks.json`). Absent when unknown. */
+  hookEvents: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  /** The plugin's folder is an Agent Plugins package, with these portable hook events. */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      ...AgentPluginIdentity.fields,
+      hookEvents: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
 });
 export type ServerProviderPlugin = typeof ServerProviderPlugin.Type;
 
@@ -467,6 +477,16 @@ export const ServerProvider = Schema.Struct({
    * `config.toml` and Scient lists for it when a conversation starts.
    */
   usesCodexRemotePlugins: Schema.optional(Schema.Boolean),
+  /**
+   * Native Agent Plugins versions and components. Desktop offers only hooks through host roots
+   * and delivers supported skills and connectors separately, even without this report.
+   */
+  agentPlugins: Schema.optional(
+    Schema.Struct({
+      versions: Schema.Array(TrimmedNonEmptyString),
+      components: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
   /**
    * The Claude Code and Codex homes whose installed plugins this agent loads: a Claude
    * instance's own home, and for Scient Agent the homes it reads. An install reaches an agent

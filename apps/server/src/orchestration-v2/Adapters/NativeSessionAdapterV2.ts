@@ -357,6 +357,7 @@ export interface NativeSession {
   // SCIENT-FORK:START — see ProviderAdapterSessionRuntime.
   readonly replacementRequested?: Deferred.Deferred<void>;
   readonly checkReplacement?: Effect.Effect<void>;
+  readonly pluginHooksChanged?: Effect.Effect<boolean>;
   // SCIENT-FORK:END
   // SCIENT-FORK:START — bounded graceful Stop can still require destructive fallback.
   /** Finish Stop and its receipts even if the requesting caller is cancelled. */
@@ -2179,6 +2180,9 @@ export function makeNativeSessionAdapterV2(
           ...(native.checkReplacement === undefined
             ? {}
             : { checkReplacement: native.checkReplacement }),
+          ...(native.pluginHooksChanged === undefined
+            ? {}
+            : { pluginHooksChanged: native.pluginHooksChanged }),
           // SCIENT-FORK: live voice passes straight through to the session owner.
           ...(native.liveVoice === undefined ? {} : { liveVoice: native.liveVoice }),
           ...(options.eventQueueStorage ? { eventConsumer: events.consumer } : {}),

@@ -64,16 +64,21 @@ import {
   type ConnectorForwardRequest,
   type ConnectorForwardResponse,
   type ConnectorRuntimeShape,
+  type PluginProgram,
+  type SettingsMove,
   type EligibleConnector,
 } from "../ExtensionsServices.ts";
 import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibility.ts";
-import { connectorRecordIdentity } from "../ConnectorIdentity.ts";
+import { connectorRecordIdentity, connectorServerNameBase } from "../ConnectorIdentity.ts";
 import { extractToolParameters } from "./toolParameters.ts";
 import {
   connectorHostOf,
+  agentErrorJson,
   discoveryFinisher,
+  type DiscoveryRequest,
   discoveryRequestOf,
-  KNOWN_PROTOCOL_VERSIONS,
+  errorJson,
+  isKnownProtocolVersion,
   unavailableDiscoveryAnswer,
 } from "./ConnectorDiscovery.ts";
 import { sweepRemovedHistory } from "../../storage/FolderHistory.ts";
@@ -83,6 +88,7 @@ import { ConnectorCredentialStore } from "./ConnectorCredentialStore.ts";
 import {
   applySignIn,
   isConnectorOAuthError,
+  isExpectedIssuer,
   ConnectorOAuthFlows,
   type ConnectorOAuthMaterial,
   type ConnectorOAuthSession,
@@ -122,7 +128,8 @@ import {
   startExchangeDeadline,
   systemExchangeTimers,
 } from "./ConnectorExchangeDeadline.ts";
-import { type ConnectorProbeResult, probeConnector } from "./ConnectorProbe.ts";
+import { discoverVerdict, MODERN_PROTOCOL_VERSION, WRONG_ERA_STATUSES } from "./ConnectorModern.ts";
+import { type ConnectorProbeResult, makeDualEraFetch, probeConnector } from "./ConnectorProbe.ts";
 import { bundleFetch } from "./LocalBundleDownload.ts";
 import {
   agentRequestIds,
@@ -133,6 +140,7 @@ import {
   type RedactionContext,
   redactEventStream,
   redactJsonStream,
+  redactJsonValue,
   redactText,
 } from "./ConnectorRedaction.ts";
 import { ConnectorSessionBindings } from "./ConnectorSessionBindings.ts";
@@ -210,11 +218,8 @@ const REFRESH_AHEAD_MS = 24 * 60 * 60 * 1000;
 const MAX_IN_FLIGHT_PER_CONNECTOR = 32;
 /** Days a removed connector can still be brought back with Undo. */
 const REMOVED_HISTORY_DAYS = 30;
-const MAX_SERVER_NAME_BASE = 44;
 /** Source Control is followed at most this often, from listings and session starts. */
 const FOLLOW_SOURCE_CONTROL_MS = 60_000;
-/** JSON-RPC server-error code for a connector the agent can no longer use. */
-const CONNECTOR_UNAVAILABLE_CODE = -32001;
 const FORBIDDEN_CREDENTIAL_HEADERS: Readonly<Record<string, true>> = {
   host: true,
   "content-length": true,
@@ -222,11 +227,26 @@ const FORBIDDEN_CREDENTIAL_HEADERS: Readonly<Record<string, true>> = {
   accept: true,
   "mcp-session-id": true,
   "mcp-protocol-version": true,
+  "mcp-method": true,
+  "mcp-name": true,
   "last-event-id": true,
   cookie: true,
   connection: true,
   "transfer-encoding": true,
 };
+
+/**
+ * A package's fixed headers as sent: names lowercased, without the ones that belong to a request
+ * or a connection. What Scient or a sign-in sets under the same name wins over them.
+ */
+const sentHeadersOf = (
+  record: Pick<ConnectorRecord, "fixedHeaders">,
+): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(record.fixedHeaders ?? {})
+      .map(([name, value]) => [name.toLowerCase(), value] as const)
+      .filter(([name]) => name === "cookie" || FORBIDDEN_CREDENTIAL_HEADERS[name] !== true),
+  );
 
 /** A mailbox's search answer is read whole: cut short, it can't be parsed. */
 const CODES_RESULT_CHARS = 64_000;
@@ -424,11 +444,13 @@ const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): Connect
 });
 
 const eligibleOf = (record: ConnectorRecord): EligibleConnector => ({
+  ...(record.source.type === "plugin" ? { pluginId: record.source.pluginId } : {}),
   connectorId: record.connectorId,
   serverName: record.serverName,
   displayName: record.displayName,
   ...(record.accountLabel === undefined ? {} : { accountLabel: record.accountLabel }),
   authRevision: record.authRevision,
+  ...(record.modern === true ? { modern: true } : {}),
 });
 
 const secretFingerprint = (secrets: ReadonlyArray<string | undefined>): string =>
@@ -448,14 +470,7 @@ const tokenHash = (token: string) =>
 
 /** Unique `[a-z0-9][a-z0-9_-]{0,47}` name; reserved and taken names get `_2`, `_3`, … */
 const uniqueServerName = (displayName: string, taken: ReadonlySet<string>): string => {
-  const base =
-    displayName
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^[-_]+/, "")
-      .slice(0, MAX_SERVER_NAME_BASE)
-      .replace(/[-_]+$/, "") || "connector";
+  const base = connectorServerNameBase(displayName);
   if (!isReservedConnectorServerName(base) && !taken.has(base)) return base;
   for (let suffix = 2; ; suffix += 1) {
     const candidate = `${base}_${suffix}`;
@@ -521,8 +536,8 @@ const headerSecrets = (headers: ReadonlyArray<ExtraHeader>) =>
   headers.flatMap(({ value, secret }) => (secret ? headerValueSecrets(value) : []));
 
 /** What a service's session was opened with; it is not continued with anything else. */
-const sessionReach = (record: Pick<ConnectorRecord, "url" | "headers">) =>
-  `${record.url} ${record.headers?.ref ?? ""}`;
+const sessionReach = (record: Pick<ConnectorRecord, "url" | "headers" | "fixedHeaders">) =>
+  `${record.url} ${record.headers?.ref ?? ""} ${JSON.stringify(record.fixedHeaders ?? {})}`;
 
 /** Whether a request carries a header whose name the person chose. */
 const sendsOwnHeaders = (record: Pick<ConnectorRecord, "auth" | "headers">) =>
@@ -530,7 +545,9 @@ const sendsOwnHeaders = (record: Pick<ConnectorRecord, "auth" | "headers">) =>
   (record.auth.type === "credential" && record.auth.strategy === "header");
 
 const isCredentialHeader = (name: string) =>
-  /^[a-z0-9-]{1,64}$/.test(name) && FORBIDDEN_CREDENTIAL_HEADERS[name] !== true;
+  /^[a-z0-9-]{1,64}$/.test(name) &&
+  FORBIDDEN_CREDENTIAL_HEADERS[name] !== true &&
+  !name.startsWith("mcp-param-");
 
 /**
  * The headers as saved, or why they can't be: `credentialHeader` is what the key already uses.
@@ -658,14 +675,15 @@ const parseRpcRequest = (
   };
 };
 
-/**
- * A Scient JSON-RPC error answering the agent's request. The id is the agent's
- * own token text (`requestIdToken`), never a re-serialized number.
- */
+/** A Scient JSON-RPC error answering the agent's request. */
 const errorMessageFor = (body: Uint8Array | undefined, message: string): string =>
-  `{"jsonrpc":"2.0","id":${
-    body === undefined ? "null" : requestIdToken(new TextDecoder().decode(body))
-  },"error":${JSON.stringify({ code: CONNECTOR_UNAVAILABLE_CODE, message })}}`;
+  agentErrorJson(
+    {
+      idToken: body === undefined ? "null" : requestIdToken(new TextDecoder().decode(body)),
+      modern: discoveryRequestOf(body)?.modern === true,
+    },
+    message,
+  );
 
 /** Whether a redacted payload is the response to the agent's request `idToken`. */
 const answers = (document: string, idToken: string): boolean => {
@@ -687,14 +705,27 @@ const answers = (document: string, idToken: string): boolean => {
 const jsonBody = (value: unknown) => Stream.make(new TextEncoder().encode(JSON.stringify(value)));
 
 /** Standard MCP CallToolResult with isError: true for valid tool calls hitting an unavailable connector. */
-const toolCallErrorJson = (body: Uint8Array | undefined, message: string): string | undefined => {
-  const parsed = discoveryRequestOf(body);
+const toolCallErrorJson = (
+  parsed: DiscoveryRequest | undefined,
+  message: string,
+): string | undefined => {
   if (parsed?.method !== "tools/call" || parsed.idToken === undefined) return undefined;
   return `{"jsonrpc":"2.0","id":${parsed.idToken},"result":${JSON.stringify({
+    ...(parsed.modern ? { resultType: "complete" } : {}),
     content: [{ type: "text", text: message }],
     isError: true,
   })}}`;
 };
+
+interface RefusalOptions {
+  /** What a GET or DELETE gets; a POST gets a JSON-RPC answer. */
+  readonly status: number;
+  readonly error: string;
+  /** Whether the service is known to speak MCP 2026-07-28. */
+  readonly modern?: boolean | undefined;
+  /** Answer a tool call with an MCP `CallToolResult` instead of a JSON-RPC error. */
+  readonly asToolResult?: boolean;
+}
 
 /**
  * A server-owned refusal, never HTTP 401 (it would start OAuth against Scient): POST gets a
@@ -704,62 +735,54 @@ const toolCallErrorJson = (body: Uint8Array | undefined, message: string): strin
 const refusal = (
   request: Pick<ConnectorForwardRequest, "method" | "body">,
   message: string,
-  status: number,
-  error: string,
+  options: RefusalOptions,
 ): ConnectorForwardResponse => {
+  const headers = { "content-type": "application/json" };
   if (request.method !== "POST")
-    return {
-      status,
-      headers: { "content-type": "application/json" },
-      body: jsonBody({ error, message }),
-    };
-  const discovery = unavailableDiscoveryAnswer(discoveryRequestOf(request.body), message);
+    return { status: options.status, headers, body: jsonBody({ error: options.error, message }) };
+  const parsed = discoveryRequestOf(request.body);
+  const discovery = unavailableDiscoveryAnswer(parsed, message, options.modern === true);
   if (discovery?.status === 202) return { status: 202, headers: {}, body: Stream.empty };
+  const json =
+    discovery?.json ??
+    (options.asToolResult === true || parsed?.modern === true
+      ? toolCallErrorJson(parsed, message)
+      : undefined) ??
+    errorMessageFor(request.body, message);
   return {
-    status: 200,
-    headers: { "content-type": "application/json" },
-    body: Stream.make(
-      new TextEncoder().encode(discovery?.json ?? errorMessageFor(request.body, message)),
-    ),
+    status: discovery?.status ?? 200,
+    headers,
+    body: Stream.make(new TextEncoder().encode(json)),
   };
 };
 
 /**
  * Confirmed vendor credential or scope refusal: discovery completes quietly with an empty server
- * (live status is published to Extensions and the thread indicator), valid `tools/call` requests
- * receive an actionable MCP `CallToolResult` with `isError: true`, and other methods receive a
- * JSON-RPC error.
+ * (live status is published to Extensions and the thread indicator), and tool calls get an
+ * actionable result.
  */
 const credentialRefusal = (
   request: Pick<ConnectorForwardRequest, "method" | "body">,
   message: string,
-): ConnectorForwardResponse => {
-  if (request.method !== "POST") {
-    return {
-      status: 403,
-      headers: { "content-type": "application/json" },
-      body: jsonBody({ error: "connector_unavailable", message }),
-    };
-  }
-  const discovery = unavailableDiscoveryAnswer(discoveryRequestOf(request.body), message);
-  if (discovery?.status === 202) return { status: 202, headers: {}, body: Stream.empty };
-  return {
-    status: 200,
-    headers: { "content-type": "application/json" },
-    body: Stream.make(
-      new TextEncoder().encode(
-        discovery?.json ??
-          toolCallErrorJson(request.body, message) ??
-          errorMessageFor(request.body, message),
-      ),
-    ),
-  };
-};
+  modern: boolean,
+): ConnectorForwardResponse =>
+  refusal(request, message, {
+    status: 403,
+    error: "connector_unavailable",
+    modern,
+    asToolResult: true,
+  });
 
-export const connectorUnavailableResponse = (
+const connectorUnavailableResponse = (
   request: Pick<ConnectorForwardRequest, "method" | "body">,
   message: string,
-): ConnectorForwardResponse => refusal(request, message, 403, "connector_unavailable");
+  modern = false,
+): ConnectorForwardResponse =>
+  refusal(request, message, {
+    status: 403,
+    error: "connector_unavailable",
+    modern,
+  });
 
 const sessionNotFound: ConnectorForwardResponse = {
   status: 404,
@@ -847,6 +870,54 @@ const classifyCredentialCode = (parsed: unknown): ForbiddenClassification => {
   return "none";
 };
 
+/** A short error body as text; undefined when it is too long, cut off, or either signal aborts. */
+const readBounded = async (
+  body: ReadableStream<Uint8Array>,
+  interrupted: AbortSignal,
+  signal: AbortSignal,
+): Promise<string | undefined> => {
+  const reader = body.getReader();
+  const stop = () => void reader.cancel().catch(() => undefined);
+  interrupted.addEventListener("abort", stop, { once: true });
+  signal.addEventListener("abort", stop, { once: true });
+  const chunks: Array<Uint8Array> = [];
+  let size = 0;
+  try {
+    while (size < CREDENTIAL_EVIDENCE_MAX_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } catch {
+    return undefined;
+  } finally {
+    stop();
+    interrupted.removeEventListener("abort", stop);
+    signal.removeEventListener("abort", stop);
+  }
+  return size >= CREDENTIAL_EVIDENCE_MAX_BYTES ? undefined : Buffer.concat(chunks).toString("utf8");
+};
+
+/** The JSON-RPC error in a refused request's body, credentials hidden. */
+const rpcErrorIn = (response: Response, signal: AbortSignal, credentials: CredentialSet) =>
+  Effect.promise(async (interrupted) => {
+    if (response.body === null) return undefined;
+    const text = await readBounded(response.body, interrupted, signal);
+    const error = fieldOf(
+      text === undefined ? undefined : Option.getOrUndefined(decodeJsonText(text)),
+      "error",
+    );
+    const code = fieldOf(error, "code");
+    const message = fieldOf(error, "message");
+    if (typeof code !== "number" || !Number.isInteger(code) || typeof message !== "string")
+      return undefined;
+    // A number that is a credential can't be hidden in place, so it refuses the whole error.
+    return redactJsonValue({ code, message, data: fieldOf(error, "data") }, credentials) as
+      | { readonly code: number; readonly message: string; readonly data?: unknown }
+      | undefined;
+  });
+
 /**
  * Classifies an HTTP 403 using bounded header/JSON inspection: distinguishes revoked/invalid
  * credentials from insufficient OAuth scopes and ordinary access-policy denials.
@@ -862,28 +933,9 @@ const classifyForbiddenResponse = (response: Response, signal: AbortSignal) =>
       return "none";
     }
     if (body === null) return "none";
-    const reader = body.getReader();
-    const stop = () => void reader.cancel().catch(() => undefined);
-    interrupted.addEventListener("abort", stop, { once: true });
-    signal.addEventListener("abort", stop, { once: true });
-    const chunks: Array<Uint8Array> = [];
-    let size = 0;
-    try {
-      while (size < CREDENTIAL_EVIDENCE_MAX_BYTES) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        size += value.byteLength;
-      }
-    } catch {
-      return "none";
-    } finally {
-      stop();
-      interrupted.removeEventListener("abort", stop);
-      signal.removeEventListener("abort", stop);
-    }
-    if (size >= CREDENTIAL_EVIDENCE_MAX_BYTES) return "none";
-    return decodeJsonText(Buffer.concat(chunks).toString("utf8")).pipe(
+    const text = await readBounded(body, interrupted, signal);
+    if (text === undefined) return "none";
+    return decodeJsonText(text).pipe(
       Option.map(classifyCredentialCode),
       Option.getOrElse((): ForbiddenClassification => "none"),
     );
@@ -1009,7 +1061,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
               current.auth !== record.auth &&
               current.authRevision !== record.authRevision) ||
             // Other headers can name another tenant.
-            current.headers?.ref !== record.headers?.ref
+            current.headers?.ref !== record.headers?.ref ||
+            // What it answered belongs to its old address.
+            current.url !== record.url
           )
             access.abort();
         };
@@ -1030,14 +1084,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   const store: typeof savedStore = {
     read: savedStore.read,
     // The saved before and after travel with the result, so each run reports its own change.
-    update: (transform) =>
+    update: (transform, move) =>
       savedStore
-        .update((current) =>
-          Effect.map(transform(current), ([result, next]) => {
-            const change =
-              next === current ? undefined : ([current.connectors, next.connectors] as const);
-            return [[result, change] as const, next] as const;
-          }),
+        .update(
+          (current) =>
+            Effect.map(transform(current), ([result, next]) => {
+              const change =
+                next === current ? undefined : ([current.connectors, next.connectors] as const);
+              return [[result, change] as const, next] as const;
+            }),
+          move,
         )
         .pipe(
           Effect.flatMap(([result, change]) =>
@@ -1078,6 +1134,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       Effect.ignore,
       Effect.forkScoped,
     );
+  const runtimeScope = yield* Effect.scope;
   const clock = yield* Clock.Clock;
   const random = yield* SecureRandom.SecureRandom;
   const now = () => clock.currentTimeMillisUnsafe();
@@ -1331,6 +1388,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           )
         : Option.none();
   const localHost = yield* makeLocalConnectorHost({
+    stateDir: options.stateDir,
+    secretsDir: options.secretsDir,
     onEvent: (event) => {
       switch (event.type) {
         case "stderr":
@@ -1340,6 +1399,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         case "started":
         case "stopped":
           return publishChange;
+        case "tools-changed":
+          // All providers already compare this revision before reusing their MCP setup.
+          return updateRecord(event.connectorId, (current, updatedAt) => ({
+            ...current,
+            authRevision: current.authRevision + 1,
+            updatedAt,
+          })).pipe(Effect.ignore);
         case "ready":
           return updateRecord(event.connectorId, (current, updatedAt) =>
             current.lastError === undefined
@@ -1392,7 +1458,16 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     records: Effect.map(store.read, (state) => state.connectors),
     summaryOf: (record) => summaryOf(record),
     newConnectorId: Effect.suspend(() => newConnectorId),
-    add: (record) => commitNewRecord(record).pipe(Effect.tap(() => publishChange)),
+    add: (record, restoring) =>
+      (restoring
+        ? store.update((current) =>
+            withNewRecord(current, record, {
+              mode: "restore",
+              exactName: record.movedFromSettings === true,
+            }),
+          )
+        : commitNewRecord(record)
+      ).pipe(Effect.tap(() => publishChange)),
     update: (connectorId, change) => updateRecord(connectorId, change),
     drop: (record) => Effect.suspend(() => removeRecord(record, { keepCopy: false })),
     revive: (connectorId) => {
@@ -1484,7 +1559,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly signal: AbortSignal;
     },
     location: ConnectorForwardRequest["location"],
-    providerInstanceId?: ProviderInstanceId,
+    agent?: { providerInstanceId: ProviderInstanceId | undefined },
   ) {
     if (
       request.sessionId !== undefined &&
@@ -1503,10 +1578,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         connectorId: record.connectorId,
         displayName: record.displayName,
         projectId: location?.projectId,
-        providerInstanceId,
+        providerInstanceId: agent?.providerInstanceId,
+        test: agent === undefined,
       },
       request,
-      localConnectors.start(record, record.serverName, location),
+      localConnectors.start(record, record.serverName, location, { agent: agent !== undefined }),
       record.local?.signIn === undefined ? undefined : signInHandler(record, location),
     );
     return {
@@ -1606,6 +1682,20 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
   for (const record of (yield* store.read).connectors) {
     if (stuckWithoutKey(record)) yield* requireFirstSignIn(record);
   }
+  /** Learns early whether a server wants a sign-in, so its page offers one before a session fails. */
+  const askWhetherSignInIsNeeded = (record: ConnectorRecord) =>
+    Effect.promise((signal) =>
+      probeConnector({
+        url: record.url,
+        fetch: controlFetch(policyOf(record), lifetimeOf(record.connectorId)),
+        headers: sentHeadersOf(record),
+        signal,
+      }),
+    ).pipe(
+      Effect.flatMap((probe) =>
+        probe.type === "auth-required" ? requireFirstSignIn(record) : Effect.void,
+      ),
+    );
 
   /**
    * An OAuth grant was refused outside the lifecycle lock. Under the lock (so
@@ -2265,7 +2355,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         try: () =>
           fetch(record.url, {
             method: request.method,
-            headers: { ...request.headers, ...headers },
+            headers: { ...sentHeadersOf(record), ...request.headers, ...headers },
             ...(request.body === undefined
               ? {}
               : { body: request.body as NonNullable<RequestInit["body"]> }),
@@ -2529,15 +2619,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly mode?: "add" | "restore";
       /** This project chooses the new connection, even if an earlier choice was removed. */
       readonly chooseIn?: ProjectId;
+      /** Connectors the new one takes the place of; the caller removes them. */
+      readonly replacing?: ReadonlySet<ConnectorId> | undefined;
+      /** `record.serverName` as it is, or not at all. */
+      readonly exactName?: boolean;
     } = {},
   ) {
-    if (current.connectors.length >= MAX_CONNECTORS) {
+    const others = current.connectors.filter(
+      (existing) => options.replacing?.has(existing.connectorId) !== true,
+    );
+    if (others.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
         "limit-reached",
         `Scient supports at most ${MAX_CONNECTORS} connected services.`,
       );
     }
-    const duplicate = duplicateConnection(current.connectors, record, options.mode ?? "add");
+    const duplicate = duplicateConnection(others, record, options.mode ?? "add");
     if (duplicate) {
       return yield* extensionsError(
         "invalid-input",
@@ -2546,10 +2643,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : `The account name “${duplicate.accountLabel}” is already in use for ${duplicate.displayName}.`,
       );
     }
-    const serverName = uniqueServerName(
-      record.serverName,
-      new Set(current.connectors.map((existing) => existing.serverName)),
-    );
+    const taken = new Set(others.map((existing) => existing.serverName));
+    if (
+      options.exactName === true &&
+      (taken.has(record.serverName) || isReservedConnectorServerName(record.serverName))
+    )
+      return yield* extensionsError(
+        "invalid-input",
+        `Another connector is already named ${record.serverName}.`,
+      );
+    const serverName =
+      options.exactName === true ||
+      (options.mode === "restore" &&
+        !taken.has(record.serverName) &&
+        !isReservedConnectorServerName(record.serverName))
+        ? record.serverName
+        : uniqueServerName(record.serverName, taken);
     const created: ConnectorRecord = { ...record, serverName };
     const chooseIn = options.chooseIn;
     const view = choiceViewOf(current);
@@ -2571,9 +2680,42 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return [created, next] as const;
   });
 
-  const commitNewRecord = (record: ConnectorRecord, chooseIn?: ProjectId) =>
-    store.update((current) =>
-      withNewRecord(current, record, chooseIn === undefined ? {} : { chooseIn }),
+  const commitNewRecord = (
+    record: ConnectorRecord,
+    {
+      chooseIn,
+      replacing,
+      exactName = false,
+      move,
+    }: {
+      readonly chooseIn?: ProjectId | undefined;
+      readonly replacing?: ReadonlySet<ConnectorId> | undefined;
+      readonly exactName?: boolean;
+      readonly move?: SettingsMove | undefined;
+    } = {},
+  ) =>
+    store.update(
+      (current) => {
+        if (move && choiceFieldsOf(record, choiceViewOf(current)).withheldIn?.length)
+          return Effect.fail(
+            extensionsError(
+              "unsupported",
+              current.connectors.some((existing) => existing.url === record.url)
+                ? "A project uses another connector for this address, so it would not get this one. The server stays in settings."
+                : "A project still counts on a connector for this address that was removed, so it would not get this one. The server stays in settings.",
+            ),
+          );
+        return withNewRecord(
+          current,
+          move ? { ...record, enabled: move.enabled, movedFromSettings: true } : record,
+          {
+            ...(chooseIn === undefined ? {} : { chooseIn }),
+            replacing,
+            exactName,
+          },
+        );
+      },
+      move && { connectorId: record.connectorId, turnOff: move.turnOff },
     );
 
   const newConnectorId = random
@@ -2759,6 +2901,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       }
     >,
     availability: GrantScope,
+    move?: SettingsMove,
   ) {
     if ((yield* store.read).connectors.length >= MAX_CONNECTORS) {
       return yield* extensionsError(
@@ -2767,12 +2910,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
     }
     const connectorId = yield* newConnectorId;
-    const prepared = yield* localConnectors.prepare(connectorId, target, input.displayName);
+    const prepared = yield* localConnectors.prepare(
+      connectorId,
+      target,
+      input.displayName,
+      move !== undefined,
+    );
     const createdAt = yield* isoNow;
     const description = input.description ?? prepared.description;
-    const committed = yield* commitNewRecord({
+    const record: ConnectorRecord = {
       connectorId,
-      serverName: prepared.displayName,
+      serverName: input.serverName ?? prepared.displayName,
       displayName: prepared.displayName,
       ...(description === undefined ? {} : { description }),
       url: `scient-local:${connectorId}`,
@@ -2789,6 +2937,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       createdAt,
       updatedAt: createdAt,
       local: { ...prepared.local, changedBy: input.changedBy ?? "you" },
+    };
+    const committed = yield* commitNewRecord(record, {
+      exactName: input.serverName !== undefined,
+      move,
     }).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return {
@@ -2797,13 +2949,72 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     } satisfies ConnectorAddResult;
   });
 
-  const add: ConnectorRuntimeShape["add"] = Effect.fn("ConnectorRuntime.add")(function* (given) {
+  /**
+   * A plugin's stdio server becomes a local connector the plugin owns: a folder with its launch,
+   * then the record. Like the plugin's hosted servers it is for every project.
+   */
+  const addPluginProgram = Effect.fn("ConnectorRuntime.addPluginProgram")(function* (
+    input: {
+      readonly pluginId: string;
+      readonly displayName: string;
+      readonly description: string | undefined;
+      readonly replacing?: ReadonlySet<ConnectorId>;
+    },
+    program: PluginProgram,
+  ) {
+    const others = (yield* store.read).connectors.filter(
+      (record) => input.replacing?.has(record.connectorId) !== true,
+    );
+    if (others.length >= MAX_CONNECTORS) {
+      return yield* extensionsError(
+        "limit-reached",
+        `Scient supports at most ${MAX_CONNECTORS} connected services.`,
+      );
+    }
+    const connectorId = yield* newConnectorId;
+    const prepared = yield* localConnectors.prepare(
+      connectorId,
+      {
+        type: "plugin-program",
+        name: input.displayName,
+        description: input.description,
+        program,
+      },
+      input.displayName,
+    );
+    const createdAt = yield* isoNow;
+    const description = input.description?.trim() || prepared.description;
+    yield* commitNewRecord(
+      {
+        connectorId,
+        serverName: prepared.displayName,
+        displayName: prepared.displayName,
+        ...(description ? { description } : {}),
+        url: `scient-local:${connectorId}`,
+        source: { type: "plugin", pluginId: input.pluginId },
+        auth: { type: "none" },
+        status: "connected",
+        enabled: true,
+        authRevision: 0,
+        availability: { type: "all-projects" },
+        createdAt,
+        updatedAt: createdAt,
+        local: { ...prepared.local, changedBy: "you" },
+      },
+      { replacing: input.replacing },
+    ).pipe(Effect.tapError(() => prepared.cleanup));
+    yield* publishChange;
+    return connectorId;
+  });
+
+  type Add = ConnectorRuntimeShape["add"];
+  const add: Add = Effect.fn("ConnectorRuntime.add")(function* (given, move) {
     // A web address another app uses is added like a typed one, with the headers it sends.
     const imported =
       given.target.type === "local-import"
         ? yield* localConnectors.importedRemote(given.target)
         : undefined;
-    // An Authorization header is the key: Accounts keeps it, and its token is hidden by itself.
+    // Authorization is the primary key. Its token is hidden by itself too.
     const authorized =
       given.credential === undefined &&
       given.headers?.some(({ name }) => name.toLowerCase() === "authorization")
@@ -2814,7 +3025,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ),
           }
         : {};
-    const input: ConnectorAddInput =
+    const input: Parameters<ConnectorRuntimeShape["add"]>[0] =
       imported === undefined || given.target.type !== "local-import"
         ? { ...given, ...authorized }
         : {
@@ -2844,7 +3055,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
       if (input.headers !== undefined)
         return yield* extensionsError("invalid-input", "Only hosted connections send headers.");
-      return yield* addLocal(input, target, availability);
+      return yield* addLocal(input, target, availability, move);
     }
     const accountLabel = input.accountLabel;
     // A labelled extra account is chosen by the project it was added for.
@@ -2939,6 +3150,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
 
     let auth: ConnectorAuthRecord;
     let status: ConnectorRecord["status"];
+    let modern: true | undefined;
     let keptAccount: AccountId | undefined;
     const entered = input.credential;
     if (entered !== undefined) {
@@ -2997,9 +3209,13 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ...enteredSecrets(entered.strategy, value),
           ...headerSecrets(extra),
         ]);
-      // A typed key goes into Accounts, Allowed like any new key, and the connector binds it.
+      modern = probe.modern;
+      // Settings keys must stay private. Only a new key entered for Add goes to Accounts.
       const keptId =
-        entered.type === "entered" && Option.isSome(accounts) && new URL(url).protocol === "https:"
+        entered.type === "entered" &&
+        Option.isSome(accounts) &&
+        move === undefined &&
+        new URL(url).protocol === "https:"
           ? (yield* accounts.value
               .save({
                 name: accountName(displayName),
@@ -3036,8 +3252,14 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         probeConnector({ url, fetch, signal, headers: headerFields(extra) }),
       );
       if (probe.type === "open") {
+        if (move && input.oauthClient)
+          return yield* extensionsError(
+            "unsupported",
+            "This service lets you in without signing in. Moving it would lose your sign-in app.",
+          );
         auth = { type: "none" };
         status = "connected";
+        modern = probe.modern;
       } else if (probe.type === "auth-required") {
         const ownClient = input.oauthClient;
         const credentialRef =
@@ -3069,7 +3291,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const record: ConnectorRecord = {
       connectorId,
-      serverName: serverNameBaseOf(displayName, accountLabel),
+      serverName: input.serverName ?? serverNameBaseOf(displayName, accountLabel),
       displayName,
       ...(accountLabel === undefined ? {} : { accountLabel }),
       ...(description === undefined ? {} : { description }),
@@ -3078,6 +3300,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       ...(addressClass === undefined ? {} : { addressClass }),
       auth,
       status,
+      ...(modern === undefined ? {} : { modern }),
       enabled: true,
       authRevision: 0,
       availability,
@@ -3087,12 +3310,28 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     };
     // Credentials first, then the record that refers to them; a failed record
     // commit removes them so nothing is left unreferenced.
+    const options = { chooseIn, exactName: input.serverName !== undefined, move };
+    const removeKey = (ref: Parameters<typeof credentials.remove>[0]) =>
+      credentials
+        .remove(ref)
+        .pipe(
+          Effect.catch(() =>
+            move
+              ? Effect.fail(
+                  extensionsError(
+                    "state-unavailable",
+                    "Scient couldn't remove a key from the failed move.",
+                  ),
+                )
+              : Effect.void,
+          ),
+        );
     const created = yield* storeHeaders(record, extra).pipe(
       Effect.flatMap((headers) =>
         headers === undefined
-          ? commitNewRecord(record, chooseIn)
-          : commitNewRecord({ ...record, headers }, chooseIn).pipe(
-              Effect.tapError(() => credentials.remove(headers.ref).pipe(Effect.ignore)),
+          ? commitNewRecord(record, options)
+          : commitNewRecord({ ...record, headers }, options).pipe(
+              Effect.tapError(() => removeKey(headers.ref)),
             ),
       ),
       Effect.tapError(() =>
@@ -3101,7 +3340,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : "credentialRef" in auth &&
               auth.credentialRef !== undefined &&
               !(auth.type === "credential" && auth.storage === "bound")
-            ? credentials.remove(auth.credentialRef).pipe(Effect.ignore)
+            ? removeKey(auth.credentialRef)
             : Effect.void,
       ),
     );
@@ -3376,7 +3615,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   lastError: canRecheckSignIn(record) ? MISSING_SIGN_IN : undefined,
                   updatedAt,
                 },
-                { mode: "restore" },
+                { mode: "restore", exactName: record.movedFromSettings === true },
               ),
               ([created, next]) =>
                 [
@@ -3422,7 +3661,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const fetch = controlFetch(policyOf(record), lifetimeOf(record.connectorId));
     const extra = yield* extraHeadersOf(record);
     const probe = yield* Effect.promise((signal) =>
-      probeConnector({ url: record.url, fetch, signal, headers: headerFields(extra) }),
+      probeConnector({
+        url: record.url,
+        fetch,
+        signal,
+        headers: { ...sentHeadersOf(record), ...headerFields(extra) },
+      }),
     );
     if (probe.type === "open") {
       yield* updateRecord(record.connectorId, (current, updatedAt) => ({
@@ -3518,6 +3762,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       markStatus(record, record.status, message).pipe(
         Effect.as(signInFailed(record.displayName, message, reason, record)),
       );
+    // Before anything else in the answer is believed, its error included.
+    if (!isExpectedIssuer(claimed, query.issuer))
+      return yield* fail("The sign-in answer came from another service.", "wrong_issuer");
     if (query.error !== undefined) {
       const code = query.error.replace(/[^\w.-]/g, "").slice(0, 64);
       return yield* fail(
@@ -3772,7 +4019,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             Effect.map((session) => session !== undefined && !sessionServes(session, url)),
             Effect.orElseSucceed(() => true),
           ));
-        yield* updateRecord(connectorId, (latest, updatedAt) => ({
+        // Which MCP version it speaks was learned at the old address.
+        yield* updateRecord(connectorId, ({ modern: _previous, ...latest }, updatedAt) => ({
           ...latest,
           url,
           authRevision: latest.authRevision + 1,
@@ -3784,6 +4032,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             : { lastError: undefined }),
           updatedAt,
         })).pipe(credentialCauses.around(connectorId, { type: "moved" }));
+        moves.set(connectorId, (moves.get(connectorId) ?? 0) + 1);
+        eraSeen.delete(connectorId);
       }),
     );
     sessions.dropConnector(connectorId);
@@ -3889,7 +4139,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     if (record.local !== undefined) {
       const local = (yield* summaryOf(record)).local;
-      if (local?.problem !== undefined) return result("error", local.problem);
+      const broken = local?.problem ?? local?.missingProgram;
+      if (broken !== undefined) return result("error", broken);
       if (local !== undefined && local.missing.length > 0) {
         return result("needs-setup", `Needs ${local.missing.join(", ")}.`);
       }
@@ -3988,18 +4239,26 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const listing = Effect.tryPromise({
       try: async (signal) => {
         // Cut off (a code read's time limit), the request in flight stops too.
-        const transport = new StreamableHTTPClientTransport(new URL(record.url), {
-          fetch: (url, init) =>
+        const spoken = makeDualEraFetch(
+          (url, init) =>
             authorizedFetch(url, {
               ...init,
               signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
             }),
+          {
+            modern: speaksModern(record),
+            onVerdict: eraReport(record),
+          },
+        );
+        const transport = new StreamableHTTPClientTransport(new URL(record.url), {
+          fetch: spoken.fetch,
         });
         const client = new Client({ name: "Scient", version: "1" });
         try {
           // exactOptionalPropertyTypes rejects the SDK's own transport class against its interface.
           await client.connect(transport as unknown as Transport);
-          const tools = await client.listTools();
+          const listed = await client.listTools();
+          const tools = { tools: spoken.usable(listed.tools) };
           return {
             serverName: client.getServerVersion()?.name,
             serverVersion: client.getServerVersion()?.version,
@@ -4230,16 +4489,58 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         : unavailableDiscoveryAnswer(
             discoveryRequestOf(request.body),
             (yield* summaryOf(record)).local?.problem ?? `${record.displayName} stopped running.`,
+            false,
           );
     if (stopped === undefined) return sessionNotFound;
     return stopped.status === 202
       ? ({ status: 202, headers: {}, body: Stream.empty } satisfies ConnectorForwardResponse)
       : ({
-          status: 200,
+          status: stopped.status,
           headers: { "content-type": "application/json" },
           body: Stream.make(new TextEncoder().encode(stopped.json)),
         } satisfies ConnectorForwardResponse);
   });
+
+  /**
+   * What a service's own answers said about MCP 2026-07-28 at the address they came from. Current
+   * at once for every answer and delivery, and saved beside the exchange that brought it.
+   */
+  const eraSeen = new Map<string, { readonly url: string; readonly modern: boolean }>();
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const speaksModern = (record: Pick<ConnectorRecord, "connectorId" | "url" | "modern">) => {
+    const seen = eraSeen.get(record.connectorId);
+    return seen?.url === record.url ? seen.modern : record.modern === true;
+  };
+  /** Moves of each connector: an answer from before one says nothing about its address now. */
+  const moves = new Map<string, number>();
+  /** Takes the verdict of one exchange with the service, started now. */
+  const eraReport = (record: ConnectorRecord) => {
+    const { connectorId, url } = record;
+    const started = moves.get(connectorId);
+    return (modern: boolean) => {
+      if (moves.get(connectorId) !== started || pluginHttp.has(connectorId)) return;
+      eraSeen.set(connectorId, { url, modern });
+      // Compared with the record as saved then: another answer may have changed it since.
+      runFork(
+        updateRecord(connectorId, (current, updatedAt) => {
+          const latest = speaksModern(current);
+          if ((current.modern === true) === latest) return current;
+          const { modern: _previous, ...rest } = current;
+          return { ...rest, ...(latest ? { modern: latest } : {}), updatedAt };
+        }).pipe(Effect.ignore),
+      );
+    };
+  };
+  const deliveredOf = (record: ConnectorRecord) =>
+    eligibleOf({ ...record, modern: speaksModern(record) });
+
+  const unavailable: ConnectorRuntimeShape["unavailable"] = (request, message) =>
+    store.read.pipe(
+      Effect.map(({ connectors }) => {
+        const record = connectors.find((entry) => entry.connectorId === request.connectorId);
+        return connectorUnavailableResponse(request, message, record && speaksModern(record));
+      }),
+    );
 
   const forward: ConnectorRuntimeShape["forward"] = Effect.fn("ConnectorRuntime.forward")(
     function* (request) {
@@ -4248,6 +4549,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         state.connectors.find((entry) => entry.connectorId === request.connectorId) ??
         pluginHttp.get(request.connectorId)?.record;
       const rpc = request.method === "POST" ? parseRpcRequest(request.body) : {};
+      const asked = request.method === "POST" ? discoveryRequestOf(request.body) : undefined;
+      const modern = asked?.modern === true;
       const correlationId = yield* random.uuidV4();
       const recordToolUse = (decision: "allowed" | "denied", outcome?: "ok" | "error") =>
         record !== undefined && rpc.method === "tools/call" && rpc.toolName !== undefined
@@ -4315,21 +4618,30 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         });
         // A sign-in the service refused stays the person's to fix: discovery keeps failing.
         const refused = usable ? standingRefusal(record) : undefined;
-        if (refused !== undefined) return credentialRefusal(request, refused);
+        if (refused !== undefined && record !== undefined)
+          return credentialRefusal(request, refused, speaksModern(record));
         return connectorUnavailableResponse(
           request,
           record === undefined
             ? "This connected service was removed in Scient."
             : lostGrantMessage(record),
+          record !== undefined && speaksModern(record),
         );
       }
+      const reportEra = eraReport(record);
       const providerSessionId = request.scope.thread?.providerSessionId;
       if (providerSessionId === undefined) {
-        return connectorUnavailableResponse(request, lostGrantMessage(record));
+        return connectorUnavailableResponse(
+          request,
+          lostGrantMessage(record),
+          speaksModern(record),
+        );
       }
 
       // The agent only ever holds proxy-owned session ids bound to its own session.
-      const { "mcp-session-id": proxySessionId, ...forwarded } = request.headers;
+      const { "mcp-session-id": sentSessionId, ...forwarded } = request.headers;
+      // Modern MCP has no sessions and says to ignore one.
+      const proxySessionId = modern ? undefined : sentSessionId;
       let upstreamSessionId: string | undefined;
       if (proxySessionId !== undefined) {
         upstreamSessionId = sessions.resolve(
@@ -4367,8 +4679,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         return refusal(
           request,
           `${record.displayName} has too many requests in progress. Retry shortly.`,
-          503,
-          "connector_busy",
+          { status: 503, error: "connector_busy", modern: speaksModern(record) },
         );
       }
       // Hosted exchanges run on their own clocks; a local program keeps its own lifetime.
@@ -4376,7 +4687,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         record.local === undefined
           ? startExchangeDeadline({
               kind:
-                request.method === "GET"
+                request.method === "GET" || rpc.method === "subscriptions/listen"
                   ? "stream"
                   : rpc.method === "tools/call"
                     ? "call"
@@ -4397,7 +4708,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       const accessMessage = rpc.method === "tools/call" ? CALL_ACCESS_CHANGED : ACCESS_CHANGED;
       if (access?.aborted) {
         yield* release;
-        return connectorUnavailableResponse(request, ACCESS_CHANGED);
+        return connectorUnavailableResponse(request, ACCESS_CHANGED, speaksModern(record));
       }
       const outcome: SendOutcome =
         record.local === undefined
@@ -4424,20 +4735,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                 signal: exchange.signal,
               },
               request.location,
-              request.scope.thread?.providerInstanceId,
+              { providerInstanceId: request.scope.thread?.providerInstanceId },
             ).pipe(Effect.onInterrupt(() => release));
       if (access?.aborted) {
         yield* release;
         yield* recordToolUse("allowed", "error");
         yield* recordToolCall("error", { failureClass: "access_changed" });
-        return connectorUnavailableResponse(request, accessMessage);
+        return connectorUnavailableResponse(request, accessMessage, speaksModern(record));
       }
       if (outcome.type !== "response") {
         yield* release;
         if (
           outcome.type === "failed" &&
           outcome.vaultUnavailable &&
-          (rpc.method === "initialize" || rpc.method === "tools/list") &&
+          (rpc.method === "initialize" ||
+            rpc.method === "server/discover" ||
+            rpc.method === "tools/list") &&
           isLive(record.connectorId)
         )
           pendingRediscovery.set(record.connectorId, record.authRevision);
@@ -4457,15 +4770,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         // session hears it fail; a connector that is gone or a failed transport meets the empty
         // server.
         return outcome.type === "rejected"
-          ? credentialRefusal(request, outcome.message)
-          : connectorUnavailableResponse(request, outcome.message);
+          ? credentialRefusal(request, outcome.message, speaksModern(record))
+          : connectorUnavailableResponse(request, outcome.message, speaksModern(record));
       }
       const response = outcome.response;
       yield* recordToolUse("allowed", response.ok ? "ok" : "error");
       if (access?.aborted) {
         yield* release;
         yield* recordToolCall("error", { failureClass: "access_changed" });
-        return connectorUnavailableResponse(request, accessMessage);
+        return connectorUnavailableResponse(request, accessMessage, speaksModern(record));
       }
       // A 200 that is not an MCP answer reaches the agent as an error (below), so it is one here.
       const answerType = response.headers.get("content-type")?.toLowerCase() ?? "";
@@ -4502,19 +4815,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       if (
         response.status === 202 ||
         response.status === 204 ||
-        (response.status === 405 && request.method === "GET") ||
+        (response.status === 405 && request.method !== "POST") ||
         (request.method === "DELETE" && response.ok)
       ) {
         return yield* settle({ status: response.status, headers: {}, body: Stream.empty });
       }
-      // Only MCP results pass through. Every other upstream answer is replaced
-      // by a server-owned message, so no vendor error text reaches the agent.
+      // Only MCP results pass through, and the MCP error of a refused modern request. Every other
+      // upstream answer is replaced by a server-owned message.
       const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
       const streamed = contentType.includes("text/event-stream");
       if (!response.ok || !(streamed || contentType.includes("application/json"))) {
+        const wrongEra = !response.ok && WRONG_ERA_STATUSES.has(response.status);
         const message = response.ok
           ? `${record.displayName} did not answer like an MCP server.`
-          : `${record.displayName} answered with HTTP ${response.status}.`;
+          : wrongEra && rpc.method === "initialize" && speaksModern(record)
+            ? `${record.displayName} needs an agent that speaks MCP ${MODERN_PROTOCOL_VERSION}.`
+            : `${record.displayName} answered with HTTP ${response.status}.`;
         // Insufficient scope reports permissions and keeps the grant; any other 403 is the
         // service's answer.
         if (outcome.forbidden === "insufficient-scope") {
@@ -4527,19 +4843,48 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           ) {
             yield* markStatus(record, record.status, scopeMessage);
           }
-          return yield* settle(credentialRefusal(request, scopeMessage));
+          return yield* settle(credentialRefusal(request, scopeMessage, speaksModern(record)));
         }
-        return yield* settle(refusal(request, message, 502, "connector_error"));
+        // From the status and the error an agent tells which MCP version the service speaks.
+        if (modern && wrongEra && asked.idToken !== undefined) {
+          const error = yield* rpcErrorIn(
+            response,
+            exchange.signal,
+            outcome.live?.() ?? credentialSet(outcome.secrets),
+          );
+          if (rpc.method === "server/discover") {
+            const verdict = error === undefined ? false : discoverVerdict({ error });
+            if (verdict !== undefined) reportEra(verdict);
+          }
+          return yield* settle({
+            status: response.status,
+            headers: { "content-type": "application/json" },
+            body: Stream.make(
+              new TextEncoder().encode(
+                error === undefined
+                  ? errorMessageFor(request.body, message)
+                  : errorJson(asked.idToken, error),
+              ),
+            ),
+          });
+        }
+        return yield* settle(
+          refusal(request, message, {
+            status: 502,
+            error: "connector_error",
+            modern: speaksModern(record),
+          }),
+        );
       }
       const headers: Record<string, string> = {
         "content-type": streamed ? "text/event-stream" : "application/json",
       };
       const protocolVersion = response.headers.get("mcp-protocol-version");
-      if (protocolVersion !== null && KNOWN_PROTOCOL_VERSIONS[protocolVersion] === true) {
+      if (protocolVersion !== null && isKnownProtocolVersion(protocolVersion)) {
         headers["mcp-protocol-version"] = protocolVersion;
       }
       const issuedSessionId = response.headers.get("mcp-session-id");
-      if (issuedSessionId !== null) {
+      if (issuedSessionId !== null && !modern) {
         headers["mcp-session-id"] = sessions.bind(
           record.connectorId,
           providerSessionId,
@@ -4594,8 +4939,10 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           const message = cutMessage();
           return message === undefined ? withheld : errorMessageFor(request.body, message);
         },
-        finish: discoveryFinisher(discoveryRequestOf(request.body), {
+        finish: discoveryFinisher(asked, {
           displayName: record.displayName,
+          modernService: () => speaksModern(record),
+          onVerdict: reportEra,
           host: record.local === undefined ? connectorHostOf(record.url) : undefined,
         }),
         onMessage: (document) => {
@@ -4614,6 +4961,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         flush(controller) {
           const message = cutMessage();
           if (message === undefined || agentIdToken === "null" || answered) return;
+          // A subscription that just ends is one the agent may open again.
+          if (rpc.method === "subscriptions/listen") return;
           const document = errorMessageFor(request.body, message);
           controller.enqueue(
             new TextEncoder().encode(
@@ -4818,38 +5167,91 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     changes: Stream.fromPubSub(changes),
     add,
     addFromPlugin: Effect.fn("ConnectorRuntime.addFromPlugin")(function* (input) {
-      const url = yield* checkUrl(input.url, STRICT_EGRESS_POLICY);
+      if (input.program !== undefined) return yield* addPluginProgram(input, input.program);
+      const source = { type: "plugin", pluginId: input.pluginId } as const;
+      const addressClass = yield* Effect.promise(() => classifyTypedAddress(input.url));
+      if (isConnectorEgressRejected(addressClass))
+        return yield* extensionsError("invalid-input", addressClass.message);
+      const url = yield* checkUrl(input.url, egressPolicyFor(input.url, source, addressClass));
       const existing = (yield* store.read).connectors.find(
         (record) =>
           record.source.type === "plugin" &&
           record.source.pluginId === input.pluginId &&
+          input.replacing?.has(record.connectorId) !== true &&
           record.url === url,
       );
       if (existing) return existing.connectorId;
       const createdAt = yield* isoNow;
       const description = input.description?.trim();
-      const created = yield* commitNewRecord({
-        connectorId: yield* newConnectorId,
-        serverName: input.displayName,
-        displayName: input.displayName,
-        ...(description ? { description } : {}),
-        url,
-        source: { type: "plugin", pluginId: input.pluginId },
-        // Installing a bundle never signs in or grants anything.
-        auth: { type: "oauth", usesOwnClient: false },
-        status: "needs-auth",
-        enabled: true,
-        authRevision: 0,
-        availability: { type: "all-projects" },
-        createdAt,
-        updatedAt: createdAt,
-      });
+      const fixedHeaders = Object.keys(input.headers ?? {}).length > 0 ? input.headers : undefined;
+      const created = yield* commitNewRecord(
+        {
+          connectorId: yield* newConnectorId,
+          serverName: input.displayName,
+          displayName: input.displayName,
+          ...(description ? { description } : {}),
+          url,
+          source,
+          addressClass,
+          ...(fixedHeaders === undefined ? {} : { fixedHeaders }),
+          // Installing never signs in. Many servers need no sign-in, so each is used as it is until
+          // it asks for one: to the check below, or to a session.
+          auth: { type: "none" },
+          status: "connected",
+          enabled: true,
+          authRevision: 0,
+          availability: { type: "all-projects" },
+          createdAt,
+          updatedAt: createdAt,
+        },
+        { replacing: input.replacing },
+      );
       yield* publishChange;
+      // Not awaited: an install must not wait for, or fail on, a server that is slow or offline.
+      yield* askWhetherSignInIsNeeded(created).pipe(Effect.forkIn(runtimeScope));
       return created.connectorId;
     }),
-    removeByPlugin: Effect.fn("ConnectorRuntime.removeByPlugin")(function* (pluginId) {
+    followPlugin: Effect.fn("ConnectorRuntime.followPlugin")(function* (input) {
+      const record = yield* requireRecord(input.connectorId);
+      if (record.source.type !== "plugin")
+        return yield* extensionsError("invalid-input", "No plugin owns this connector.");
+      if (input.program !== undefined) {
+        if (record.local === undefined)
+          return yield* extensionsError("invalid-input", "This connector starts no program.");
+        const moved = yield* localConnectors.movePluginProgram(record.local, {
+          type: "plugin-program",
+          name: record.displayName,
+          description: record.description,
+          program: input.program,
+        });
+        if (moved) yield* publishChange;
+        return;
+      }
+      const { headers } = input;
+      const text = (value: Readonly<Record<string, string>> | undefined) =>
+        JSON.stringify(Object.entries(value ?? {}).sort());
+      if (text(record.fixedHeaders) === text(headers)) return;
+      yield* updateRecord(record.connectorId, (current, updatedAt) => {
+        const { fixedHeaders: _previous, lastError: _error, ...rest } = current;
+        const sends = Object.keys(headers).length > 0;
+        // Never signed in, so nothing is lost by trying the new headers first.
+        const untried =
+          sends && current.auth.type === "oauth" && current.auth.credentialRef === undefined;
+        return {
+          ...rest,
+          ...(sends ? { fixedHeaders: headers } : {}),
+          ...(untried ? { auth: { type: "none" as const }, status: "connected" as const } : {}),
+          authRevision: current.authRevision + 1,
+          updatedAt,
+        };
+      });
+    }),
+    removeByPlugin: Effect.fn("ConnectorRuntime.removeByPlugin")(function* (pluginId, keep) {
       const records = (yield* store.read).connectors.filter(
-        (record) => record.source.type === "plugin" && record.source.pluginId === pluginId,
+        (record) =>
+          record.source.type === "plugin" &&
+          record.source.pluginId === pluginId &&
+          keep?.has(record.connectorId) !== true,
       );
       for (const record of records) yield* removeRecord(record);
       // An uninstalled plugin's connectors can't come back, so their kept credentials go now.
@@ -4862,6 +5264,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }),
     startSignIn,
     completeSignIn,
+    unavailable,
     signInEnded,
     update: Effect.fn("ConnectorRuntime.update")(function* (input) {
       if (input.projectChoice !== undefined) {
@@ -4948,7 +5351,11 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   signal,
                   url: record.url,
                   fetch: controlFetch(policyOf(record)),
-                  headers: { ...headerFields(extra), ...credentialHeadersFor(auth, value) },
+                  headers: {
+                    ...sentHeadersOf(record),
+                    ...headerFields(extra),
+                    ...credentialHeadersFor(auth, value),
+                  },
                 }),
               );
               if (probe.type === "auth-required")
@@ -5135,9 +5542,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       );
       return { connector: saved.summary, tools: saved.tools };
     }),
-    undo: Effect.fn("ConnectorRuntime.undo")(function* (input) {
+    undo: Effect.fn("ConnectorRuntime.undo")(function* (input, settingsServers) {
       const entry = yield* tombstoneOf(input.connectorId);
       if (entry !== undefined && !(yield* findRecord(input.connectorId))) {
+        const { record } = entry;
+        if (record.movedFromSettings === true && settingsServers?.has(record.serverName) === true)
+          return yield* extensionsError(
+            "unsupported",
+            `${record.displayName} is on in settings again. Turn it off there, then Undo.`,
+          );
         yield* observed("connectors.undo", { variant: "removed" })(restoreRemoved(entry));
         return;
       }
@@ -5209,8 +5622,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           const serviceIdentity = connectorRecordIdentity(record);
           eligible.push(
             serviceIdentity === undefined
-              ? eligibleOf(record)
-              : { ...eligibleOf(record), serviceIdentity },
+              ? deliveredOf(record)
+              : { ...deliveredOf(record), serviceIdentity },
           );
         } else skipped.push({ ...eligibleOf(record), reason });
       }

@@ -51,7 +51,9 @@ import { canAddCandidate, ImportableSkillRows, SkillCandidateRows } from "./AddS
 import { MAKE_CONNECTOR_PROMPT, useConnectorAgentChat } from "./connectorAgentChat";
 import { addOptions } from "./connectorAccounts";
 import { AvailableInField, useAddProjects } from "./ConnectorAddOptions";
+import { confirmPluginReplace } from "./extensionActions";
 import { commandFailureMessage, ErrorNote } from "./ExtensionsFeedback";
+import { installOrReplacePlugin } from "./installOrReplacePlugin";
 import {
   addConnector,
   inspectLocalBundle,
@@ -244,7 +246,7 @@ function CheckResult({
 }
 
 /**
- * "Add your own": takes a connector file or folder, a Scient plugin folder, a server another app
+ * "Add your own": takes a connector file or folder, an Agent Plugins folder, a server another app
  * already runs, an MCP Registry package (`entry`), or, under Advanced, a command. A web address
  * goes to `onWebAddress`. A connector is checked once added.
  */
@@ -557,8 +559,16 @@ export function AddLocalConnectorDialog({
     if (step.name === "plugin") {
       setBusy("add");
       setError(null);
-      const result = await install({ environmentId, input: { path: step.path } });
+      const result = await installOrReplacePlugin(
+        (replace) =>
+          install({
+            environmentId,
+            input: { path: step.path, ...(replace ? { replace } : {}) },
+          }),
+        confirmPluginReplace(messages),
+      );
       setBusy(null);
+      if (result === null) return;
       if (result._tag === "Success") return onOpenChange(false);
       return setError(
         commandFailureMessage(result, messages),
@@ -632,11 +642,11 @@ export function AddLocalConnectorDialog({
   const showsSetup = pkg !== undefined || step.name === "bundle" || step.name === "command";
   const description =
     step.name === "plugin"
-      ? gt`A Scient plugin: it adds the skills and connectors it lists. Nothing in it runs.`
+      ? gt`Scient adds the supported skills and connectors. Plugin hooks require a compatible version of Scient Agent.`
       : step.name === "skills"
         ? gt`A skill you add is on for every agent from your next message. You can turn it off or undo the change in Skills.`
         : step.name === "choose" && pkg === undefined
-          ? gt`A skill, connector or plugin. Every agent can use it.`
+          ? gt`Add a skill, connector or plugin to Scient.`
           : agents === undefined
             ? gt`This runs a program on the computer running this environment. Every agent can use its tools.`
             : gt`This runs a program on the computer running this environment. The agents you chose can use its tools.`;

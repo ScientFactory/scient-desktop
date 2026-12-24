@@ -5,6 +5,7 @@ import {
   preparePluginKeyStartup,
 } from "../scient/extensions/PluginKeyStartup.ts";
 import { preparePluginKeyHttpDelivery } from "../scient/extensions/PluginKeyHttpDelivery.ts";
+import { AgentPluginRouting } from "../scient/extensions/plugins/AgentPluginRouting.ts";
 import { scientAgentCodexRemotePlugins } from "../scient/extensions/ScientAgentCodexPlugins.ts";
 import { ServerConfig } from "../config.ts";
 import {
@@ -1203,6 +1204,7 @@ export const layerWithOptions = (
               connectorDelivery.plan({
                 driver: adapter.driver,
                 mcpInjection,
+                cwd,
                 // A failed lookup (null) cannot be treated as a projectless chat (undefined).
                 // Even an all-project connector may be excluded by a project account choice.
                 projectId: projectionStore.getThread(threadId).pipe(
@@ -1296,6 +1298,15 @@ export const layerWithOptions = (
               adapter.driver === "scient"
                 ? yield* scientAgentCodexRemotePlugins(providerRegistry, providerInstanceId)
                 : [];
+            const routing = yield* Effect.serviceOption(AgentPluginRouting);
+            const agentPluginHooks =
+              adapter.driver === "scient" && Option.isSome(routing)
+                ? yield* routing.value.plan(
+                    (yield* providerRegistry.getProviders).find(
+                      (item) => item.instanceId === providerInstanceId,
+                    ),
+                  )
+                : undefined;
             // Key-bearing native servers stay suppressed until Scient supplies them.
             const pluginKeyPolicies = Option.isSome(pluginKeyBindings)
               ? yield* preparePluginKeyStartup(
@@ -1434,6 +1445,7 @@ export const layerWithOptions = (
                       connectorPlan.httpSettingsSameServiceConnectors ?? [],
                     // The agent process this session starts reads the list Codex has now.
                     codexRemotePlugins,
+                    agentPluginHooks,
                     // SCIENT-FORK:END
                     tools: yield* routeThroughGateway(existing, tools),
                   });
@@ -1527,6 +1539,7 @@ export const layerWithOptions = (
                 ),
                 ...(pluginKeyPolicies.length ? { pluginKeyPolicies } : {}),
                 ...(codexRemotePlugins.length ? { codexRemotePlugins } : {}),
+                agentPluginHooks,
                 ...(pluginKeyStdioServers.length ? { pluginKeyStdioServers } : {}),
                 ...(pluginHttp.connectors.length
                   ? { pluginKeyServerNames: pluginHttp.serverNames }
@@ -5110,7 +5123,13 @@ export const layerWithOptions = (
                                 }),
                             ),
                           ),
-                        existing.busyTurns.size === 0,
+                        existing.busyTurns.size === 0
+                          ? {
+                              hasListeningAgentServer: hasListeningAgentServerFor(
+                                existing.attachedThreadIds,
+                              ),
+                            }
+                          : undefined,
                       ))
                     ) {
                       // Joining a shared session starts a new native ownership period for this thread.

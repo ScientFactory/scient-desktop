@@ -974,6 +974,8 @@ export interface ProviderAdapterSessionRuntime extends ScientTextSnapshotRuntime
   readonly replacementRequested?: Deferred.Deferred<void>;
   /** Completes `replacementRequested` if a saved change the session has not noticed yet needs it. */
   readonly checkReplacement?: Effect.Effect<void>;
+  /** Check only on idle reuse. Hook changes can wait for a listening server to stop. */
+  readonly pluginHooksChanged?: Effect.Effect<boolean>;
   // SCIENT-FORK:END
   /** Manager-projected, instance-specific host MCP injection support. Absence is unsupported. */
   readonly mcpSessionInjection?: boolean;

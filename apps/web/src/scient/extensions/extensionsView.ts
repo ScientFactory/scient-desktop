@@ -31,6 +31,7 @@ import { msg, type Msg } from "gt-react";
 import { AVAILABLE_PROVIDER_OPTIONS } from "../../components/chat/providerIconUtils";
 import type { MessageResolver } from "../../i18n/messages";
 import { normalizeSearchText } from "../../lib/utils";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import { parseUrl } from "@t3tools/shared/url";
 
@@ -65,6 +66,7 @@ export const SKIP_REASON_LABELS: Readonly<Record<ExtensionDeliverySkipReason, st
   "same-service": msg("Same service already provided by another server"),
   "native-servers-unknown": msg("Agent's own servers couldn't be checked"),
   "registration-failed": msg("The agent couldn't connect it"),
+  "plugin-in-agent": msg("The agent already has this plugin server"),
 };
 
 /** `msg()` strings: resolve them where they are shown. */
@@ -83,6 +85,7 @@ export function connectorStatusText(
 ) {
   if (!connector.enabled) return resolve(msg({ context: "connector status, turned off" })`Off`);
   if (connector.local?.problem !== undefined) return resolve(msg("Can't read its folder"));
+  if (connector.local?.missingProgram !== undefined) return resolve(msg("Program not installed"));
   if (connector.local?.signIn?.state === "needs-user") return resolve(msg("Needs sign-in"));
   if (connector.local !== undefined && connector.local.missing.length > 0)
     return resolve(msg("Needs setup"));
@@ -177,6 +180,13 @@ export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver)
     : // oxlint-disable-next-line t3code/no-untranslated-copy -- MCP Registry is the registry's name
       "MCP Registry";
 }
+
+/** Whether a package's version is newer than the installed one; only versions that compare count. */
+export const isNewerPackageVersion = (offered: string | undefined, installed: string): boolean =>
+  offered !== undefined &&
+  parseSemver(offered) !== null &&
+  parseSemver(installed) !== null &&
+  compareSemverVersions(offered, installed) > 0;
 
 /** `example.com` from `https://www.example.com/path`; null for anything unparsable. */
 export function urlHost(url: string): string | null {
