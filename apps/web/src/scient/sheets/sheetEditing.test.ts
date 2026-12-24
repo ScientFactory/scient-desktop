@@ -1154,7 +1154,7 @@ describe("keeping edits when the file changed", () => {
 
   describe("when this window alone has them", () => {
     const note = { H20: "a note" };
-    type Write = "begin" | "append" | "update" | "claim" | "remove";
+    type Write = "begin" | "append" | "update" | "claim" | "take" | "remove";
     /** Every one of these writes fails until storing works again. */
     const broken = (...writes: readonly Write[]) => {
       const spies = writes.map((write) =>
@@ -1194,7 +1194,11 @@ describe("keeping edits when the file changed", () => {
       ["the first edit does not fit", ["begin"], false],
       ["a later edit does not fit", ["begin", "append"], true],
       ["nothing can be written", ["begin", "append", "update", "remove"], true],
-      ["the store does not even open", ["claim", "begin", "append", "update", "remove"], false],
+      [
+        "the store does not even open",
+        ["claim", "take", "begin", "append", "update", "remove"],
+        false,
+      ],
     ])("Keep takes the latest edits along when %s", async (_, writes, earlier) => {
       for (const recovers of [false, true]) {
         name++;
@@ -1242,7 +1246,7 @@ describe("keeping edits when the file changed", () => {
       disk = new Uint8Array(book());
       let document = await open();
       await run(document, enter("C3", "55"));
-      const works = broken("claim", "begin", "append", "update", "remove");
+      const works = broken("claim", "take", "begin", "append", "update", "remove");
       await run(document, enter("C3", "98"));
       document = await again(document);
       await run(document, enter("C3", "99"));
@@ -1262,7 +1266,7 @@ describe("keeping edits when the file changed", () => {
       disk = new Uint8Array(book());
       let document = await open();
       await run(document, enter("C3", "55"));
-      const works = broken("claim", "begin", "append", "update", "remove");
+      const works = broken("claim", "take", "begin", "append", "update", "remove");
       await run(document, enter("C3", "98"));
       document = await again(document);
       await run(document, enter("C3", "99"));
