@@ -462,8 +462,11 @@ export const selectSnapshotTree = (
   let aboveSeen = true;
   /** What a line is shown with: its record, or its link's text and address. */
   const unitOf = (node: Node) => node.record ?? closest(node, /^link$/) ?? node;
-  /** Whether a list hides its options. */
-  const isClosed = (list: Node | undefined) => list && !list.line.includes(" [expanded]");
+  /** Whether an option is in a closed list, which shows only the selected one. */
+  const isHidden = (option: Node) => {
+    const list = closest(option, /^combobox$/);
+    return list && !list.line.includes(" [expanded]") && !option.line.includes(" [selected]");
+  };
   // A wrapper comes with its children. A line without a box may still say something useful.
   const isWrapper = (node: Node) => node.end > node.index + 1 && !isUseful(node) && !node.record;
   for (const node of nodes) {
@@ -478,7 +481,7 @@ export const selectSnapshotTree = (
         ? onScreen.get(frame)!
         : // Boxes are in whole pixels, so one on the edge may show in part.
           x <= screen.width && y <= screen.height && x + w >= 0 && y + h >= 0;
-    } else if (box && node.role === "option" && isClosed(closest(node, /^combobox$/))) {
+    } else if (box && node.role === "option" && isHidden(node)) {
       seen = false;
     } else if (box || (node.parent && unplaced.has(node.parent))) {
       // An empty box, such as a `display: contents` link's, doesn't say where its content is.
@@ -493,8 +496,10 @@ export const selectSnapshotTree = (
     if (isContent) below = node.index + 1;
   }
   // Whatever of the screen a plain cut would show is shown, so choosing lines only adds to it.
-  // Then controls on screen: a dialog's, the page's and its menus'.
-  const controls = nodes.filter((node) => onScreen.get(node) && CONTROL.test(node.role));
+  // Then controls on screen, with what is selected: a dialog's, the page's and its menus'.
+  const controls = nodes.filter(
+    (node) => onScreen.get(node) && (CONTROL.test(node.role) || node.line.includes(" [selected]")),
+  );
   const lines = plainCut(tree, budget);
   const cut = nodes.slice(0, lines.length);
   if (
@@ -505,7 +510,7 @@ export const selectSnapshotTree = (
   ) {
     // The cut ends within a line, which has no room but for what the cut shows of it.
     const last = cut.at(-1)!;
-    last.line = lines.at(-1)!.replace(/ \[[^\]]*$/, "");
+    last.line = lines.at(-1)!;
     selection.hold([last], 1);
   }
   selection.hold(

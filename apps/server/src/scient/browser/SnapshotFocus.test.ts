@@ -130,6 +130,7 @@ it("shows every control on screen, whatever else is too large to come with it", 
     [
       "- iframe [box=0,100,300,100]:",
       '  - combobox "Framed" [ref=f1] [box=0,0,90,20]:',
+      '    - option "Chosen" [selected] [box=0,0,0,0]',
       ...options.map((option) => `    - ${option}`),
       "- table:",
       `  - row [box=0,20,800,20]:\n    - ${area(0)}`,
@@ -142,7 +143,14 @@ it("shows every control on screen, whatever else is too large to come with it", 
     15_000,
   );
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(15_000);
-  for (const shown of ["[ref=f1]", "[ref=n0]", "[ref=n3]", 'button "Edit" [ref=e9]', ...names])
+  for (const shown of [
+    "[ref=f1]",
+    '"Chosen" [selected]',
+    "[ref=n0]",
+    "[ref=n3]",
+    'button "Edit" [ref=e9]',
+    ...names,
+  ])
     expect(result).toContain(shown);
 });
 
@@ -186,7 +194,7 @@ it.each([
 it("shows links whose empty box doesn't say where they are, unlike a closed list's options", () => {
   const seats = Array.from({ length: 200 }, (_, i) => `- button "Seat ${i}" [box=0,40,20,20]`);
   const tree = [
-    '- combobox "Site" [box=0,0,80,20]:\n  - option "Closed" [box=0,0,0,0]\n  - button "Clear" [box=0,0,0,0]',
+    '- combobox "Site" [box=0,0,80,20]:\n  - option "Closed" [box=0,0,0,0]\n  - option "Chosen" [selected] [box=0,0,0,0]\n  - button "Clear" [box=0,0,0,0]',
     '- combobox "City" [expanded] [box=0,0,80,20]:\n  - option "Open" [box=0,0,0,0]',
     // Its content may be fixed on screen though the menu is not.
     '- navigation [box=0,-900,800,20]:\n  - link "Fixed" [box=0,-900,0,0]:\n    - text: Go',
@@ -199,6 +207,7 @@ it("shows links whose empty box doesn't say where they are, unlike a closed list
   expect(result).toContain('"Fixed" [box=0,-900,0,0]:\n    - text: Go');
   expect(result).toContain('button "Clear"');
   expect(result).toContain('option "Open"');
+  expect(result).toContain('option "Chosen" [selected]');
   expect(result).not.toContain("Closed");
 });
 

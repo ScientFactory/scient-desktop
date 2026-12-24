@@ -810,22 +810,22 @@ type SnapshotInput = {
   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
 };
 
-// SCIENT-FORK:START — The CSS width too, so image pixels convert to the page's coordinates.
+// SCIENT-FORK:START — The CSS size too, so image pixels convert to the page's coordinates.
 type Rendering = Pick<SnapshotInput, "page" | "cdp" | "renderScale">;
 
 interface PageRendering {
   readonly renderScale: number;
   /** In device-independent pixels. */
   readonly viewport: { readonly width: number; readonly height: number };
-  /** The viewport width in CSS pixels, the space input coordinates use. */
-  readonly cssWidth: number;
+  /** The viewport in CSS pixels, the space input coordinates use. */
+  readonly css: { readonly width: number; readonly height: number };
 }
 
-/** The scale a page renders at, its viewport in device-independent pixels, and its CSS width. */
+/** The scale a page renders at, its viewport in device-independent pixels, and its CSS size. */
 const renderingOf = async (input: Rendering): Promise<PageRendering> => {
   if (input.renderScale !== "display") {
     const viewport = input.page.viewportSize() ?? { width: 1280, height: 800 };
-    return { renderScale: input.renderScale, viewport, cssWidth: viewport.width };
+    return { renderScale: input.renderScale, viewport, css: viewport };
   }
   // The display ratio a desktop page reports includes its page zoom, and its sizes are CSS pixels.
   const page = await readPageMetrics(input.cdp);
@@ -835,7 +835,7 @@ const renderingOf = async (input: Rendering): Promise<PageRendering> => {
       width: Math.round(page.width * page.zoom),
       height: Math.round(page.height * page.zoom),
     },
-    cssWidth: page.width,
+    css: { width: page.width, height: page.height },
   };
 };
 
@@ -866,7 +866,7 @@ export const fromScreenshotPixels = async <
   if (coordinateSpace !== "screenshot" || input.x === undefined || input.y === undefined)
     return rest as A;
   const page = await renderingOf(rendering);
-  const cssPerPixel = page.cssWidth / imageSizeOf(page).width;
+  const cssPerPixel = page.css.width / imageSizeOf(page).width;
   return { ...rest, x: input.x * cssPerPixel, y: input.y * cssPerPixel } as A;
 };
 
@@ -1042,7 +1042,7 @@ const capture = async (
     url: withoutDataPayload(page.url),
     screenshot: {
       ...size,
-      ...(image === undefined ? {} : { cssPerPixel: rendering.cssWidth / size.width }),
+      ...(image === undefined ? {} : { cssPerPixel: rendering.css.width / size.width }),
     },
     ...(taken !== undefined && image === undefined
       ? { imageUnavailable: (taken as Unavailable).unavailable }
@@ -1052,11 +1052,6 @@ const capture = async (
   const screenshot = { mimeType: "image/png" as const, ...about.screenshot };
   const text = input.otherBytes === undefined ? visibleText : "";
   const room = treeBudget({ ...about, screenshot, visibleText: text }, input.otherBytes);
-  const screen = {
-    width: rendering.cssWidth,
-    // Rounded up, as a zoomed page's height is not whole and what is at its edge still shows.
-    height: Math.ceil((viewport.height * rendering.cssWidth) / viewport.width),
-  };
   const focused = input.query
     ? focusSnapshot(wholeTree, visibleText, input.query, room)
     : undefined;
@@ -1064,7 +1059,7 @@ const capture = async (
     focused?.accessibilityTree ??
     (input.otherBytes === undefined && isCramped(wholeTree, room)
       ? wholeTree.slice(0, MAX_VISIBLE_TEXT_LENGTH)
-      : selectSnapshotTree(wholeTree, screen, room));
+      : selectSnapshotTree(wholeTree, rendering.css, room));
   if (input.query && focused?.matches === 0) {
     const sections = await answered(input.page.evaluate(collapsedSections, input.query));
     if (state.generation !== generation) throw pageChanged();
