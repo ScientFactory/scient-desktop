@@ -9,6 +9,7 @@ import {
 } from "../baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "../providerInstance.ts";
 import { ServerProviders } from "../server.ts";
+import { McpServerConfig, McpServerName } from "../agentTools.ts";
 import { AccountId } from "./accounts.ts";
 import { ExtensionIconDataUri } from "./extensionIcon.ts";
 import { ProviderStoreApp } from "./providerStore.ts";
@@ -396,6 +397,8 @@ export const ExtensionsInventory = Schema.Struct({
   providerSupport: Schema.Array(ConnectorProviderSupport),
   plugins: Schema.Array(ScientPluginSummary),
   diagnostics: Schema.Array(ExtensionsDiagnostic),
+  /** This server can move a settings MCP server to a connector. Absent from older servers. */
+  movesSettingsServers: Schema.optional(Schema.Boolean),
 });
 export type ExtensionsInventory = typeof ExtensionsInventory.Type;
 
@@ -643,6 +646,13 @@ export const ConnectorAddInput = Schema.Struct({
   ),
 });
 export type ConnectorAddInput = typeof ConnectorAddInput.Type;
+
+/** An MCP server in the environment's settings, as the client shows it, to use as a connector. */
+export const SettingsServerMoveInput = Schema.Struct({
+  name: McpServerName,
+  server: McpServerConfig,
+});
+export type SettingsServerMoveInput = typeof SettingsServerMoveInput.Type;
 
 export const ConnectorAddResult = Schema.Struct({
   connector: ConnectorSummary,

@@ -2529,6 +2529,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       readonly mode?: "add" | "restore";
       /** This project chooses the new connection, even if an earlier choice was removed. */
       readonly chooseIn?: ProjectId;
+      /** `record.serverName` as it is, or not at all. */
+      readonly exactName?: boolean;
     } = {},
   ) {
     if (current.connectors.length >= MAX_CONNECTORS) {
@@ -2546,10 +2548,17 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           : `The account name “${duplicate.accountLabel}” is already in use for ${duplicate.displayName}.`,
       );
     }
-    const serverName = uniqueServerName(
-      record.serverName,
-      new Set(current.connectors.map((existing) => existing.serverName)),
-    );
+    const taken = new Set(current.connectors.map((existing) => existing.serverName));
+    if (
+      options.exactName === true &&
+      (taken.has(record.serverName) || isReservedConnectorServerName(record.serverName))
+    )
+      return yield* extensionsError(
+        "invalid-input",
+        `Another connector is already named ${record.serverName}.`,
+      );
+    const serverName =
+      options.exactName === true ? record.serverName : uniqueServerName(record.serverName, taken);
     const created: ConnectorRecord = { ...record, serverName };
     const chooseIn = options.chooseIn;
     const view = choiceViewOf(current);
@@ -2571,9 +2580,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     return [created, next] as const;
   });
 
-  const commitNewRecord = (record: ConnectorRecord, chooseIn?: ProjectId) =>
+  const commitNewRecord = (record: ConnectorRecord, chooseIn?: ProjectId, exactName = false) =>
     store.update((current) =>
-      withNewRecord(current, record, chooseIn === undefined ? {} : { chooseIn }),
+      withNewRecord(current, record, {
+        ...(chooseIn === undefined ? {} : { chooseIn }),
+        exactName,
+      }),
     );
 
   const newConnectorId = random
@@ -2770,9 +2782,9 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     const prepared = yield* localConnectors.prepare(connectorId, target, input.displayName);
     const createdAt = yield* isoNow;
     const description = input.description ?? prepared.description;
-    const committed = yield* commitNewRecord({
+    const record: ConnectorRecord = {
       connectorId,
-      serverName: prepared.displayName,
+      serverName: input.serverName ?? prepared.displayName,
       displayName: prepared.displayName,
       ...(description === undefined ? {} : { description }),
       url: `scient-local:${connectorId}`,
@@ -2789,7 +2801,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       createdAt,
       updatedAt: createdAt,
       local: { ...prepared.local, changedBy: input.changedBy ?? "you" },
-    }).pipe(Effect.tapError(() => prepared.cleanup));
+    };
+    const committed = yield* commitNewRecord(
+      record,
+      undefined,
+      input.serverName !== undefined,
+    ).pipe(Effect.tapError(() => prepared.cleanup));
     yield* publishChange;
     return {
       connector: yield* summaryOf(committed),
@@ -2814,7 +2831,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             ),
           }
         : {};
-    const input: ConnectorAddInput =
+    const input: Parameters<ConnectorRuntimeShape["add"]>[0] =
       imported === undefined || given.target.type !== "local-import"
         ? { ...given, ...authorized }
         : {
@@ -3069,7 +3086,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const record: ConnectorRecord = {
       connectorId,
-      serverName: serverNameBaseOf(displayName, accountLabel),
+      serverName: input.serverName ?? serverNameBaseOf(displayName, accountLabel),
       displayName,
       ...(accountLabel === undefined ? {} : { accountLabel }),
       ...(description === undefined ? {} : { description }),
@@ -3087,11 +3104,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     };
     // Credentials first, then the record that refers to them; a failed record
     // commit removes them so nothing is left unreferenced.
+    const exactName = input.serverName !== undefined;
     const created = yield* storeHeaders(record, extra).pipe(
       Effect.flatMap((headers) =>
         headers === undefined
-          ? commitNewRecord(record, chooseIn)
-          : commitNewRecord({ ...record, headers }, chooseIn).pipe(
+          ? commitNewRecord(record, chooseIn, exactName)
+          : commitNewRecord({ ...record, headers }, chooseIn, exactName).pipe(
               Effect.tapError(() => credentials.remove(headers.ref).pipe(Effect.ignore)),
             ),
       ),

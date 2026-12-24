@@ -46,6 +46,8 @@ import {
   ScientPluginRegistry,
   type ScientPluginRegistryShape,
 } from "./ExtensionsServices.ts";
+import type { ServerSettingsService } from "../../serverSettings.ts";
+import { moveSettingsServer } from "./SettingsServerMove.ts";
 
 /**
  * Use one revision across extension owners and compatibility-changing provider updates.
@@ -268,6 +270,7 @@ export const makeExtensionsRpcHandlers = ({
   providerInstances,
   changeFeed,
   pluginKeys,
+  settings,
 }: Pick<ScientRpcObservers, "observeRpcEffect" | "observeRpcStream"> & {
   readonly connectorRuntime: ConnectorRuntimeShape;
   readonly pluginRegistry: ScientPluginRegistryShape;
@@ -278,6 +281,7 @@ export const makeExtensionsRpcHandlers = ({
   readonly providerInstances: Pick<ProviderInstanceRegistryShape, "subscribeChanges">;
   readonly changeFeed: ExtensionsChangeFeedShape;
   readonly pluginKeys?: PluginKeyBindings["Service"] | undefined;
+  readonly settings: Pick<ServerSettingsService["Service"], "getSettings" | "updateSettings">;
 }) => {
   const traceAttributes = { "rpc.aggregate": "extensions" } as const;
   const observe = <A, E, R>(method: string, effect: Effect.Effect<A, E, R>) =>
@@ -303,6 +307,7 @@ export const makeExtensionsRpcHandlers = ({
       providerSupport: connectorProviderSupport(providers),
       plugins: plugins.plugins,
       diagnostics: [...connectors.diagnostics, ...plugins.diagnostics],
+      movesSettingsServers: true,
     } satisfies ExtensionsInventory;
   });
 
@@ -424,6 +429,11 @@ export const makeExtensionsRpcHandlers = ({
       ),
     [WS_METHODS.extensionsConnectorExport]: (input) =>
       observe(WS_METHODS.extensionsConnectorExport, connectorRuntime.exportLocal(input)),
+    [WS_METHODS.extensionsSettingsServerMove]: (input) =>
+      observe(
+        WS_METHODS.extensionsSettingsServerMove,
+        moveSettingsServer(input, { settings, connectors: connectorRuntime }),
+      ),
     [WS_METHODS.extensionsConnectorTest]: (input) =>
       observe(
         WS_METHODS.extensionsConnectorTest,

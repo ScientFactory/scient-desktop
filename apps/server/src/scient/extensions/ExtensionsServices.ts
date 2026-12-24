@@ -177,9 +177,15 @@ export interface ConnectorRuntimeShape {
   }>;
   /** Emits after every committed change to connectors (availability included). */
   readonly changes: Stream.Stream<ExtensionsChangedEvent>;
-  /** `changedBy`: who added a local connector, shown on its page; the page's own add is "you". */
+  /**
+   * `changedBy`: who added a local connector, shown on its page; the page's own add is "you".
+   * `serverName`: the exact name agents know it by; refused when it is taken.
+   */
   readonly add: (
-    input: ConnectorAddInput & { readonly changedBy?: "you" | "agent" },
+    input: ConnectorAddInput & {
+      readonly changedBy?: "you" | "agent";
+      readonly serverName?: string;
+    },
   ) => Effect.Effect<ConnectorAddResult, ExtensionsError>;
   /** Connector definitions contributed by an installed Scient plugin bundle. Never signs in. */
   readonly addFromPlugin: (input: {

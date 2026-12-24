@@ -1331,6 +1331,19 @@ describe("connector extra headers", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("takes an exact server name, or refuses rather than picking another", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const add = (path: string, serverName: string) =>
+        harness.runtime.add({ target: { type: "url", url: `${vendor.base}${path}` }, serverName });
+      // Longer than a name Scient makes itself, and ending in one of its separators.
+      const name = `${"a".repeat(46)}_`;
+      expect((yield* add("/open/mcp", name)).connector.serverName).toBe(name);
+      expect((yield* Effect.flip(add("/open/mcp/", name))).message).toContain("already named");
+      expect((yield* harness.runtime.list()).connectors).toHaveLength(1);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live("refuses one Scient or the key already sets, and keeps nothing from a failed add", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
