@@ -358,6 +358,10 @@ backed by the credential port, following MCP authorization 2025-11-25:
    is read with the proxy's own SSE parser (same line endings and event bound).
    Only a response envelope answers the probe (its id, no `method`, and a
    `result` or `error`); a server request that reuses the id is skipped.
+   If an open hosted connector later answers 401, Scient offers this same
+   sign-in on the existing connector. Its name, projects and agents stay in
+   place. Startup and Undo also repair older records marked as missing a key
+   despite having no configured credential.
 2. RFC 9728 protected-resource metadata → RFC 8414/OIDC AS discovery.
 3. Client registration priority: pre-registered client (user-supplied client id,
    optional secret bound from Secrets) → DCR. CIMD is supported by the SDK and
@@ -368,7 +372,9 @@ backed by the credential port, following MCP authorization 2025-11-25:
    at most 16 pending.
 6. Refresh: single-flight per connector, 60 s leeway, one forced refresh after an
    upstream 401, `invalid_grant`/`invalid_client`/`unauthorized_client` mark
-   `needs-auth`; transient failures keep the connection. Rotated refresh tokens
+   `needs-auth`; transient failures keep the connection. Once the refresh holds
+   the lock, cancelling the request cannot interrupt rotation or its save.
+   Removal still aborts the exchange and fences the save. Rotated refresh tokens
    are kept in memory if persisting fails. A failed read of the saved sign-in
    because storage is unavailable leaves the connection intact, including
    during Undo. Once the vault opens, a record that fails decryption or
@@ -431,8 +437,9 @@ uses one policy:
   sent there on save, and a sign-in whose RFC 8707 resource does not cover the
   new address needs a new sign-in, so its token never goes there.
 - Request ≤ 8 MiB (as in T3), response ≤ 32 MiB, and at most 32
-  upstream exchanges per connector, each held until its response body ends; a
-  full connector answers busy instead of queueing.
+  upstream exchanges per connector. A full connector answers busy instead
+  of queueing. The hosted request scope owns the permit until the body ends
+  or the request is cancelled, even before the first body read.
 - A hosted tool call has 30 minutes in all and is cut after 5 minutes with no
   upstream body bytes, before headers too. A GET stream has a 30-minute lease,
   then ends so the client reconnects. Any other request keeps a 5-minute
@@ -568,9 +575,14 @@ changed set re-issues, which matches the existing behavior for capability change
 Drivers without a reviewed delivery path skip every connector as
 `transport-unsupported` (`apps/server/src/scient/extensions/ConnectorProviderSupport.ts`).
 
-At request time the proxy re-checks the same predicate, so disconnecting,
-disabling, or narrowing availability takes effect on the next call. Adding a
-connector reaches sessions issued afterwards.
+The proxy rechecks access on each request. While a hosted call or stream
+is open, every saved change rechecks its connector, project, chosen account,
+agent and sign-in generation. Turning the connector off, replacing its sign-in
+or taking access away ends only the affected exchanges. This also covers
+agent tool calls made through Test. A rename or a refresh of the same grant
+leaves them running. An unanswered call reports that its outcome is unknown
+because stopping the relay cannot undo work at the service. Adding a connector
+reaches sessions issued afterwards.
 
 Adapters map the list into their native formats:
 
@@ -1624,7 +1636,8 @@ recordUse({ scope, target: "<connector>/<tool>", decision, outcome?, correlation
 - A real tool call through a connector from Claude and Codex sessions, before
   and after switching providers in one thread.
 - Concurrent calls during token refresh share one refresh; expired and revoked
-  sign-in mark `needs-auth`; disconnect during a call fails the next call.
+  sign-in mark `needs-auth`. Losing access during a hosted call ends the relay
+  and blocks the next call.
 - Corrupt `scient-extensions.json` is preserved and never overwritten.
 - Native server name collision is skipped and reported.
 - An agent without HTTP MCP support receives a stdio bridge or a recorded skip.

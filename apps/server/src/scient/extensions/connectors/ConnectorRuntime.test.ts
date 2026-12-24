@@ -121,6 +121,7 @@ interface Gate {
 
 interface FakeVendor {
   base: string;
+  allowAnonymous?: boolean;
   validTokens: Set<string>;
   accessTokenTtlSeconds: number;
   refreshMode: "ok" | "invalid_grant" | "unavailable";
@@ -412,6 +413,7 @@ const handleVendor = async (
   }
   if (url.pathname.startsWith("/gh/mcp")) return handleMcp(request, response, "Bearer");
   if (url.pathname.startsWith("/secure/mcp")) {
+    if (vendor.allowAnonymous) return handleMcp(request, response, undefined);
     return handleMcp(
       request,
       response,
@@ -561,6 +563,7 @@ const PROJECT = ProjectId.make("project-a");
 const OTHER_PROJECT = ProjectId.make("project-b");
 const AGENT_TOKEN = "agent-session-token";
 const OTHER_AGENT_TOKEN = "other-agent-session-token";
+const CLAUDE_TOKEN = "claude-agent-session-token";
 const CALLBACK_ORIGIN = "http://127.0.0.1:4777";
 
 /** The projects that exist (not deleted) for availability validation. */
@@ -688,7 +691,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
 
   const delivered = new Set<string>();
   let threadProject: ProjectId = PROJECT;
-  const scope = (providerSessionId: string): McpThreadInvocationScope => ({
+  const scope = (providerSessionId: string, agent = "codex"): McpThreadInvocationScope => ({
     environmentId: EnvironmentId.make("env-test"),
     capabilities: new Set(),
     issuedAt: 0,
@@ -696,7 +699,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     thread: {
       threadId: ThreadId.make(`thread-of-${providerSessionId}`),
       providerSessionId,
-      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerInstanceId: ProviderInstanceId.make(agent),
     },
     client: undefined,
     connectorIds: new Set(delivered),
@@ -714,7 +717,9 @@ const makeHarness = Effect.fn("makeHarness")(function* (
                     ? scope("provider-session-a")
                     : token === OTHER_AGENT_TOKEN
                       ? scope("provider-session-b")
-                      : undefined,
+                      : token === CLAUDE_TOKEN
+                        ? scope("provider-session-claude", "claude")
+                        : undefined,
                 ),
               touch: () => Effect.void,
             } as unknown as McpSessionRegistry.McpSessionRegistryShape),
@@ -807,6 +812,15 @@ const makeHarness = Effect.fn("makeHarness")(function* (
   return {
     config,
     runtime,
+    forwardCall: (connectorId: ConnectorId, id: number) =>
+      runtime.forward({
+        connectorId,
+        method: "POST",
+        headers: {},
+        body: new TextEncoder().encode(JSON.stringify(toolCall(id))),
+        scope: scope("provider-session-a"),
+        location: { projectId: threadProject, worktreePath: null },
+      }),
     send,
     request,
     proxy,
@@ -880,6 +894,61 @@ describe("connector probe", () => {
 });
 
 describe("connector OAuth sign-in", () => {
+  it.live.each(["proxy", "check", "previously stuck", "undo"])(
+    "offers sign-in in place when an open service starts requiring OAuth (%s)",
+    (source) =>
+      Effect.gen(function* () {
+        vendor.allowAnonymous = true;
+        let harness = yield* makeHarness();
+        const { connector } = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          displayName: "Research Library",
+          projectId: PROJECT,
+          agents: [ProviderInstanceId.make("codex")],
+        });
+        const { connectorId, displayName, serverName, availability, agents } = connector;
+        expect(connector.auth.type).toBe("none");
+        expect(availability).toEqual({ type: "projects", projectIds: [PROJECT] });
+        vendor.allowAnonymous = false;
+        if (source === "previously stuck" || source === "undo") {
+          if (source === "undo") yield* harness.runtime.remove({ connectorId });
+          const state = JSON.parse(
+            yield* Effect.promise(() => NodeFSP.readFile(harness.statePath, "utf8")),
+          );
+          Object.assign(source === "undo" ? state.removed[0].record : state.connectors[0], {
+            status: "needs-credential",
+            lastError: "The service rejected the stored credential.",
+          });
+          harness = yield* makeHarness({ seedStateFile: JSON.stringify(state) });
+          if (source === "undo") yield* harness.runtime.undo({ connectorId });
+        }
+        harness.delivered.add(connectorId);
+        if (source === "proxy") {
+          const answer = yield* harness.proxy(connectorId, toolCall(1));
+          expect(answer.status).toBe(200);
+          expect(yield* readText(answer)).toContain("sign in");
+        } else if (source === "check") {
+          expect((yield* harness.runtime.test({ connectorId })).outcome).toBe("needs-auth");
+        }
+        const identity = { connectorId, displayName, serverName, availability, agents };
+        expect((yield* harness.runtime.list()).connectors).toMatchObject([
+          {
+            ...identity,
+            auth: { type: "oauth" },
+            status: "needs-auth",
+          },
+        ]);
+        expect((yield* harness.signIn(connectorId)).response.status).toBe(200);
+        expect((yield* harness.runtime.list()).connectors).toMatchObject([
+          { ...identity, status: "connected" },
+        ]);
+        expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(2)))).toMatchObject({
+          id: 2,
+          result: { content: [{ text: "found" }] },
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live(
     "registers a client, uses PKCE S256 with the resource, and connects through the callback",
     () =>
@@ -1457,6 +1526,36 @@ describe("connector token lifecycle", () => {
       }).pipe(Effect.provide(testLayer)),
   );
 
+  it.live("keeps an active call when rediscovery advances the revision of the same grant", () =>
+    Effect.gen(function* () {
+      const { connectorId, revision } = yield* signedInOnDisk();
+      let locked = true;
+      const harness = yield* makeHarness({
+        wrapCredentials: (store) => ({
+          ...store,
+          readOwned: (ref, owner) =>
+            locked
+              ? Effect.fail(new ExtensionsError({ reason: "state-unavailable", message: "Locked" }))
+              : store.readOwned(ref, owner),
+        }),
+      });
+      harness.delivered.add(connectorId);
+      yield* readText(yield* harness.proxy(connectorId, initialize(1)));
+      locked = false;
+      const arrived = Promise.withResolvers<void>();
+      vendor.heldArrived = arrived.resolve;
+      const call = yield* harness.proxy(connectorId, toolCall(2, "hang")).pipe(Effect.forkScoped);
+      yield* Effect.promise(() => arrived.promise);
+      const delivery = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
+      expect(delivery.eligible[0]?.authRevision).toBe(revision + 1);
+      json(vendor.held.at(-1)!, 200, { jsonrpc: "2.0", id: 2, result: { content: [] } });
+      expect(yield* readJson(yield* Fiber.join(call))).toMatchObject({
+        id: 2,
+        result: { content: [] },
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   it.live.each(["damaged ciphertext", "undecodable envelope"])(
     "asks for a fresh sign-in and accepts it after %s",
     (damage) =>
@@ -1593,6 +1692,49 @@ describe("connector token lifecycle", () => {
         authRevision: revision + 1,
       });
     }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["expiry", "401"])(
+    "saves a rotation despite cancellation at the vault write after %s",
+    (trigger) =>
+      Effect.gen(function* () {
+        const writing = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          wrapCredentials: (store) => ({
+            ...store,
+            replace: (...args) =>
+              Deferred.succeed(writing, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+                Effect.andThen(store.replace(...args)),
+              ),
+          }),
+        });
+        if (trigger === "expiry") vendor.accessTokenTtlSeconds = 30;
+        const connectorId = yield* harness.connectSecure();
+        vendor.validTokens.clear();
+        const request = yield* harness
+          .forwardCall(connectorId, 1)
+          .pipe(Effect.scoped, Effect.forkScoped);
+        yield* Deferred.await(writing);
+        request.interruptUnsafe();
+        yield* Deferred.succeed(resume, undefined);
+        expect(Exit.hasInterrupts(yield* Fiber.await(request))).toBe(true);
+        expect(vendor.called).toEqual([]);
+
+        // A fresh cache must use the stored access token, then the rotated refresh token.
+        const restarted = yield* makeHarness();
+        restarted.delivered.add(connectorId);
+        yield* readJson(yield* restarted.proxy(connectorId, toolCall(2)));
+        expect(vendor.refreshCount).toBe(1);
+        expect(vendor.upstream.at(-1)?.authorization).toBe("Bearer vendor-access-token-2");
+        vendor.validTokens.clear();
+        expect(yield* readJson(yield* restarted.proxy(connectorId, toolCall(3)))).toMatchObject({
+          id: 3,
+          result: { content: [{ text: "found" }] },
+        });
+        expect(vendor.tokenRequests.at(-1)?.refresh_token).toBe("vendor-refresh-token-2");
+      }).pipe(Effect.provide(testLayer)),
   );
 
   it.live("refreshes once and replays the request after an upstream 401", () =>
@@ -3878,6 +4020,147 @@ describe("hosted exchange clocks", () => {
   };
   const progress = (step: number) =>
     sse({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: step } });
+
+  it.live.each(["off", "project", "agent", "account choice", "new sign-in"])(
+    "cuts only hosted calls and streams that lost access (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        const connectorId = yield* harness.connectSecure();
+        const waiting = held();
+        const call = yield* harness.proxy(connectorId, toolCall(1, "hang")).pipe(Effect.forkScoped);
+        const silent = yield* waiting;
+        const stream = eventsOf(yield* harness.proxy(connectorId, toolCall(2, "drip")));
+        const drip = vendor.held.at(-1)!;
+        drip.write(progress(1));
+        expect(yield* stream.next()).toMatchObject({ params: { progress: 1 } });
+        const events = eventsOf(yield* harness.request(connectorId, { method: "GET" }));
+        const feed = vendor.held.at(-1)!;
+        feed.write(progress(1));
+        expect(yield* events.next()).toMatchObject({ params: { progress: 1 } });
+
+        const other = yield* harness.runtime.add({
+          target: { type: "url", url: `${vendor.base}/secure/mcp` },
+          accountLabel: "Other",
+        });
+        const second = other.connector.connectorId;
+        harness.delivered.add(second);
+        yield* harness.signIn(second);
+        // A different project and agent on the same grant keep access after narrowing.
+        harness.setThreadProject(OTHER_PROJECT);
+        const survivor = change === "off" || change === "new sign-in" ? second : connectorId;
+        const kept = eventsOf(
+          yield* harness.proxy(survivor, toolCall(3, "drip"), { token: CLAUDE_TOKEN }),
+        );
+        const live = vendor.held.at(-1)!;
+        yield* harness.runtime.update({ connectorId, displayName: "Renamed" });
+        drip.write(progress(2));
+        expect(yield* stream.next()).toMatchObject({ params: { progress: 2 } });
+
+        switch (change) {
+          case "off":
+            yield* harness.runtime.update({ connectorId, enabled: false });
+            break;
+          case "agent":
+            yield* harness.runtime.update({
+              connectorId,
+              agents: [ProviderInstanceId.make("claude")],
+            });
+            break;
+          case "project":
+            yield* harness.runtime.update({
+              connectorId,
+              availability: { type: "projects", projectIds: [OTHER_PROJECT] },
+            });
+            break;
+          case "account choice":
+            yield* harness.runtime.update({
+              connectorId: second,
+              projectChoice: { projectId: PROJECT, chosen: true },
+            });
+            break;
+          case "new sign-in":
+            yield* harness.signIn(connectorId);
+            break;
+        }
+        // A late answer makes a missed abort fail deterministically, without a timeout.
+        const answer = (id: number) => ({ jsonrpc: "2.0", id, result: { content: [] } });
+        json(silent, 200, answer(1));
+        drip.end(sse(answer(2)));
+        feed.end(progress(3));
+        live.end(sse(answer(3)));
+        expect(yield* kept.next()).toEqual(answer(3));
+        expect(yield* kept.next()).toBe("end");
+        expect({
+          call: yield* readText(yield* Fiber.join(call)),
+          stream: yield* stream.next(),
+          end: yield* stream.next(),
+          feed: yield* events.next(),
+        }).toMatchObject({
+          call: expect.stringContaining("outcome is unknown"),
+          stream: { id: 2, error: { message: expect.stringContaining("outcome is unknown") } },
+          end: "end",
+          feed: "end",
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("stops hosted tool calls made by a connector check when access ends", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.connectSecure();
+      vendor.extraTools.push("hang");
+      const waiting = held();
+      const check = yield* harness.runtime
+        .test({ connectorId, calls: [{ tool: "hang" }] })
+        .pipe(Effect.forkScoped);
+      const upstream = yield* waiting;
+      yield* harness.runtime.update({ connectorId, enabled: false });
+      json(upstream, 200, { jsonrpc: "2.0", id: 2, result: { content: [] } });
+      expect(yield* Fiber.join(check)).toMatchObject({
+        outcome: "error",
+        message: expect.stringContaining("outcome is unknown"),
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live.each(["during audit", "before the first pull"])(
+    "returns every hosted permit when the request ends %s",
+    (when) =>
+      Effect.gen(function* () {
+        const clock = controlledTimers();
+        let reached = yield* Deferred.make<void>();
+        let blockAudit = when === "during audit";
+        const harness = yield* makeHarness({
+          exchangeTimers: clock.timers,
+          wrapCredentials: (store) => ({
+            ...store,
+            recordUse: () =>
+              blockAudit
+                ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+          }),
+        });
+        const connectorId = yield* harness.connectSecure();
+        for (let id = 1; id <= 32; id++) {
+          reached = yield* Deferred.make<void>();
+          const request = harness.forwardCall(connectorId, id).pipe(Effect.scoped);
+          if (blockAudit) {
+            const fiber = yield* request.pipe(Effect.forkScoped);
+            yield* Deferred.await(reached);
+            yield* Fiber.interrupt(fiber);
+          } else {
+            // Close the request scope without pulling the returned stream.
+            yield* request;
+          }
+        }
+        blockAudit = false;
+        expect(yield* readJson(yield* harness.proxy(connectorId, toolCall(33)))).toMatchObject({
+          id: 33,
+          result: { content: [{ text: "found" }] },
+        });
+      }).pipe(Effect.provide(testLayer)),
+  );
 
   it.live("cuts a call that sends nothing for 5 minutes, before or after its headers", () =>
     Effect.gen(function* () {
