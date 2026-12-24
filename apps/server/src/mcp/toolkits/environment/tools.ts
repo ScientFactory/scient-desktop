@@ -1,9 +1,17 @@
 import { McpServerName } from "@t3tools/contracts/agentTools";
 import { ProjectId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
-import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import {
+  OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts/orchestratorMcp";
 import { HostPressureLevel } from "@t3tools/contracts/resourceTelemetry";
-import { BackgroundActivityProfile, BackgroundActivityProfileSelection, ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
+import {
+  BackgroundActivityProfile,
+  BackgroundActivityProfileSelection,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -122,7 +130,7 @@ const McpServersReadTool = Tool.make("scient_mcp_servers_read", {
   ...mcpShared,
   description:
     // SCIENT-FORK
-    "List the MCP servers in settings, or with `projectId` that project's own. A secret shows as `{ stored }`.",
+    "List MCP servers in settings, or a project's own. A secret shows as `{ stored }`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
@@ -138,7 +146,7 @@ const McpServerUpdateTool = Tool.make("scient_mcp_server_update", {
   description:
     // SCIENT-FORK: new servers are connectors. Leaves out `eager`: without T3's gateway every
     // command starts with every session.
-    "Change or remove (`null`) an MCP server in settings. New: scient_connector_add. Values are saved as written, so a secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep one. With `projectId`, that project only; there `{ enabled }` alone switches the environment's server.",
+    "Change or remove (`null`) a server in settings. New: scient_connector_add. A secret is `${ENV_VAR}`, `{ secretRef, prefix? }` from `request_secret`, or `{ stored: true }` to keep it. `projectId`: that project's, where `{ enabled }` switches the environment's.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),

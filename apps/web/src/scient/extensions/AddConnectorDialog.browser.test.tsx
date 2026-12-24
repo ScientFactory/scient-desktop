@@ -8,9 +8,9 @@ import {
   AccountId,
   type AccountsSnapshot,
   type AccountSummary,
-  type AgentMcpServer,
   defaultAccountControls,
 } from "@t3tools/contracts/scient/accounts";
+import type { AgentMcpServer } from "@t3tools/contracts/agentTools";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";

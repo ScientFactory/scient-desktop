@@ -297,7 +297,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         );
       })}
       {/* SCIENT-FORK: servers saved here before; new ones are connectors. */}
-      {names.size > 0 ? (
+      {Object.keys(configs).length > 0 ? (
         <McpServerRows
           environmentId={environmentId}
           configs={configs}

@@ -1,6 +1,5 @@
 import { matchesExtensionAddressTemplate } from "@t3tools/contracts/scient/extensions";
 import {
-  type AgentMcpServer,
   type ConnectorAddInput,
   type ConnectorProviderSupport,
   type ConnectorStatus,
@@ -15,7 +14,11 @@ import {
   type ExtensionDeliverySkipReason,
   type ProviderStoreEntry,
 } from "@t3tools/contracts/scient/extensions";
-import type { McpServerConfig, McpServerTransport } from "@t3tools/contracts/agentTools";
+import type {
+  AgentMcpServer,
+  McpServerConfig,
+  McpServerTransport,
+} from "@t3tools/contracts/agentTools";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProvider,

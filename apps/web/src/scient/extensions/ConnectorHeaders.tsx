@@ -1,4 +1,5 @@
-import type { ConnectorSummary, EnvironmentId } from "@t3tools/contracts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
