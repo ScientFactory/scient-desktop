@@ -10242,7 +10242,6 @@
   "198aa5545f158713": "This environment runs an older version of Scient. Update it to schedule a one-time task, or pick another schedule.",
   "99799e968e7056d2": "Checkout path is required",
   "cab08d42617e77cc": "Enter the path of the checkout to run in.",
-  "c51d22afb8c551c1": "The task is saved but paused",
   "c9611b1c5741ee59": "This task just changed elsewhere",
   "a44e48c35c90d99c": "Save again to review its latest settings.",
   "e9cb2528597b7ea5": "Could not save scheduled task",

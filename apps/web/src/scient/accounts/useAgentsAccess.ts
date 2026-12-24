@@ -27,15 +27,10 @@ export function useAgentsAccess(environmentId: EnvironmentId) {
       const { connectorId, enabled } = way.connector;
       const done = await setConnector({ connectorId, enabled: on }, { quiet: true });
       if (!done.ok) return undefined;
-      const now = done.value.connectors.find((each) => each.connectorId === connectorId);
+      const ifUpdatedAt = done.value.updatedAt;
       return async () =>
-        now !== undefined &&
-        (
-          await setConnector(
-            { connectorId, enabled, ifAuthRevision: now.authRevision },
-            { quiet: true },
-          )
-        ).ok;
+        ifUpdatedAt !== undefined &&
+        (await setConnector({ connectorId, enabled, ifUpdatedAt }, { quiet: true })).ok;
     }
     const { accountId, updatedAt, controls } = way.account;
     const target = { type: "account" as const, accountId };

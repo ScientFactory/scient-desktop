@@ -201,7 +201,10 @@ export interface ConnectorRuntimeShape {
    */
   readonly signInEnded?: (state: string) => Effect.Effect<"connected" | "failed">;
   /** `availability` project ids must exist; they are deduplicated before saving. */
-  readonly update: (input: ConnectorUpdateInput) => Effect.Effect<void, ExtensionsError>;
+  /** Answers the version it wrote (`ConnectorSummary.updatedAt`). */
+  readonly update: (
+    input: ConnectorUpdateInput,
+  ) => Effect.Effect<string | undefined, ExtensionsError>;
   /** Kept for Undo for 30 days, its credential and sign-in included (see `sweepRemoved`). */
   readonly remove: (
     input: ConnectorRemoveInput & { readonly removedBy?: "you" | "agent" },

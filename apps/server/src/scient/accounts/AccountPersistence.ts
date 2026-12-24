@@ -110,14 +110,21 @@ const SignOutSave = Schema.Struct({
   operationId: Schema.String,
   ref: Schema.String.check(Schema.isPattern(/^accounts-value-[a-f0-9-]{36}$/)),
 });
+/** A sign-in as a task was given it: who, in which profile, and where. */
+const PinnedSignIn = Schema.Struct({
+  accountId: AccountId,
+  profileId: BrowserProfileId,
+  username: Schema.String,
+  /** Where it signs in (`signInAddress`), and its sites; absent on a pin made before they were. */
+  address: Schema.optional(Schema.String),
+  sites: Schema.optional(Schema.Array(Schema.String)),
+});
 /** The account a scheduled task runs as, on this computer, kept until an explicit unpin. */
 export const TaskPin = Schema.Struct({
   scheduledTaskId: TrimmedNonEmptyString,
-  accountId: AccountId,
-  profileId: BrowserProfileId,
+  ...PinnedSignIn.fields,
   environmentId: TrimmedNonEmptyString,
-  username: Schema.String,
-  /** The project that pinned it, whose tasks alone it binds. */
+  /** The project its task is in; moved to another, the task stops until it is pinned again. */
   projectId: Schema.optional(TrimmedNonEmptyString),
   last: Schema.optional(Schema.Literals(["worked", "signed-out", "not-allowed", "unreachable"])),
   /** When a run first waited; it runs once more on a newer sign-in. */
@@ -126,22 +133,13 @@ export const TaskPin = Schema.Struct({
   waitingFor: Schema.optional(Schema.Literals(["sign-in", "computer", "check", "identity"])),
   /** The sign-in (its `at`) a replay of this wait used, never used twice. */
   replayedFor: Schema.optional(IsoDateTime),
-  /** The address it signs in at (`signInAddress`); absent on a pin made before it was kept. */
-  tenant: Schema.optional(Schema.String),
   /**
    * When that sign-in doesn't work, a run may use another confirmed way into the account. Builds
    * that don't know it keep the task to `accountId`.
    */
   anyWay: Schema.optional(Schema.Literal(true)),
   /** The sign-in the last check that worked verified, when it isn't `accountId` (`pinInUse`). */
-  using: Schema.optional(
-    Schema.Struct({
-      accountId: AccountId,
-      profileId: BrowserProfileId,
-      username: Schema.String,
-      tenant: Schema.String,
-    }),
-  ),
+  using: Schema.optional(PinnedSignIn),
 });
 export type TaskPin = typeof TaskPin.Type;
 

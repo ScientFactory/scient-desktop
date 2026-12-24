@@ -157,6 +157,7 @@ export const accountsState = {
   ),
   sort: lanedCommand("sort", WS_METHODS.accountsSort),
   pinTask: lanedCommand("pinTask", WS_METHODS.accountsPinTask),
+  saveTask: lanedCommand("saveTask", WS_METHODS.accountsSaveTask),
   updateProfile: lanedCommand("updateProfile", WS_METHODS.accountsProfileUpdate),
   removeProfile: lanedCommand("removeProfile", WS_METHODS.accountsProfileRemove),
   claimProfile: lanedCommand("claimProfile", WS_METHODS.accountsProfilesClaim),

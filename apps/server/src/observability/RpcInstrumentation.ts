@@ -475,6 +475,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.accountsSetRenewAutomatically]: "accounts",
   [WS_METHODS.accountsSort]: "accounts",
   [WS_METHODS.accountsPinTask]: "accounts",
+  [WS_METHODS.accountsSaveTask]: "accounts",
   [WS_METHODS.accountsProfileUpdate]: "accounts",
   [WS_METHODS.accountsProfileRemove]: "accounts",
   [WS_METHODS.accountsProfilesStoreDone]: "accounts",

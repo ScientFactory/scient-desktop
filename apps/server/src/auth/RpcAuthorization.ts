@@ -187,6 +187,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.accountsSetRenewAutomatically]: AuthSettingsWriteScope,
   [WS_METHODS.accountsSort]: AuthSettingsWriteScope,
   [WS_METHODS.accountsPinTask]: AuthSettingsWriteScope,
+  [WS_METHODS.accountsSaveTask]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileUpdate]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfileRemove]: AuthSettingsWriteScope,
   [WS_METHODS.accountsProfilesStoreDone]: AuthSettingsWriteScope,

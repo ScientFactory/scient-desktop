@@ -1314,6 +1314,15 @@ describe("connector proxy", () => {
       expect(selected.revision).toBeGreaterThan(before);
       expect(yield* granted(PROJECT)).toBe(true);
 
+      // Turned off again since, an Undo of the first Off no longer turns it on.
+      const ifUpdatedAt = yield* harness.runtime.update({ connectorId, enabled: false });
+      for (const enabled of [true, false]) yield* harness.runtime.update({ connectorId, enabled });
+      const undo = { connectorId, enabled: true, ifUpdatedAt: ifUpdatedAt! };
+      expect((yield* Effect.flip(harness.runtime.update(undo))).reason).toBe("invalid-input");
+      expect((yield* harness.runtime.list()).connectors[0]?.enabled).toBe(false);
+      yield* harness.runtime.update({ connectorId, enabled: true });
+      const settled = yield* harness.runtime.list();
+
       // An unknown project fails the whole update; nothing is saved.
       const unknown = yield* Effect.flip(
         harness.runtime.update({
@@ -1327,8 +1336,8 @@ describe("connector proxy", () => {
         message: expect.stringContaining("project-gone"),
       });
       const unchanged = yield* harness.runtime.list();
-      expect(unchanged.connectors).toEqual(selected.connectors);
-      expect(unchanged.revision).toBe(selected.revision);
+      expect(unchanged.connectors).toEqual(settled.connectors);
+      expect(unchanged.revision).toBe(settled.revision);
 
       // An empty list means no project at all.
       yield* harness.runtime.update({
@@ -1677,15 +1686,6 @@ describe("connector token lifecycle", () => {
         expect(listed.connectors[0]?.status).toBe("needs-auth");
         // The lost grant is a new credential generation.
         expect(listed.connectors[0]?.authRevision).toBe(signedIn + 1);
-        // An Undo from before it would let agents use a sign-in nobody chose for them.
-        const undo = { connectorId, availability: { type: "projects", projectIds: [] } } as const;
-        expect(
-          (yield* Effect.flip(harness.runtime.update({ ...undo, ifAuthRevision: signedIn })))
-            .reason,
-        ).toBe("invalid-input");
-        expect((yield* harness.runtime.list()).connectors[0]?.availability).toEqual(
-          listed.connectors[0]?.availability,
-        );
         const delivery = yield* harness.runtime.resolveDelivery({ projectId: PROJECT });
         expect(delivery.eligible).toEqual([]);
         expect(delivery.skipped).toMatchObject([{ connectorId, reason: "needs-auth" }]);

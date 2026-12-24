@@ -83,6 +83,7 @@ describe("confirmedWays", () => {
       row("other", { username: "noa@example.com" }),
       row("wider", { sites: ["https://example.com", "https://other.example.com"] }),
       row("tenant", { loginUrl: "https://example.com/acme" }),
+      row("host", { loginUrl: "https://acme.example.com" }),
       row("query", { loginUrl: "https://example.com/?org=acme" }),
       row("session", { username: undefined }),
       row("campus", { institution: { name: "U", domain: "example.com" } as never }),

@@ -46,7 +46,7 @@ import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { AccountsService, typedDigest } from "../../accounts/AccountsService.ts";
+import { AccountsService, laterThan, typedDigest } from "../../accounts/AccountsService.ts";
 import { connectorKeyAuth, keepTypedConnectorKeys } from "./connectorKeyMigration.ts";
 import { accountTokenRef, boundAccountId } from "../../accounts/AccountBoundRef.ts";
 import { accountName, type AccountId } from "@t3tools/contracts";
@@ -1120,7 +1120,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     connectorId: string,
     change: (record: ConnectorRecord, updatedAt: string) => ConnectorRecord,
   ) {
-    const updatedAt = yield* isoNow;
+    const at = yield* isoNow;
     const changed = yield* store.update((current) => {
       const index = current.connectors.findIndex((record) => record.connectorId === connectorId);
       if (index === -1 || !isLive(connectorId)) {
@@ -1129,7 +1129,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         );
       }
       const previous = current.connectors[index]!;
-      const next = change(previous, updatedAt);
+      const next = change(previous, laterThan(previous.updatedAt, at));
       if (next === previous) return Effect.succeed([false, current] as const);
       const connectors = [...current.connectors];
       connectors[index] = next;
@@ -4516,7 +4516,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           );
         const { projectId, chosen } = input.projectChoice;
         yield* checkAvailability({ type: "projects", projectIds: [projectId] });
-        return yield* chooseForProject(input.connectorId, projectId, chosen);
+        yield* chooseForProject(input.connectorId, projectId, chosen);
+        return undefined;
       }
       if (input.url !== undefined) yield* moveTo(input.connectorId, input.url);
       if (input.enabled === true) {
@@ -4633,11 +4634,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           }
           local = yield* localConnectors.setup(record, input.localSetup);
         }
-        let signedInAgain = false;
+        let changedSince = false;
+        let version: string | undefined;
         yield* updateRecord(input.connectorId, (current, updatedAt) => {
-          signedInAgain =
-            input.ifAuthRevision !== undefined && input.ifAuthRevision !== current.authRevision;
-          if (signedInAgain) return current;
+          changedSince = input.ifUpdatedAt !== undefined && input.ifUpdatedAt !== current.updatedAt;
+          if (changedSince) return current;
+          version = updatedAt;
           const nextLocal = local ?? current.local;
           // null gives it to every agent again; a list keeps each agent once.
           const { agents: _previous, ...base } = current;
@@ -4682,14 +4684,15 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
             updatedAt,
           };
         });
-        if (signedInAgain)
+        if (changedSince)
           return yield* extensionsError(
             "invalid-input",
-            "This service was signed in to again since. It was left as it is.",
+            "This service changed since. It was left as it is.",
           );
+        return version;
       });
       // New setup is one more change to the connector's folder record: never inside a save.
-      yield* input.localSetup === undefined
+      const version = yield* input.localSetup === undefined
         ? commit
         : authoring.exclusive(input.connectorId)(commit);
       if (rebind !== undefined) {
@@ -4721,6 +4724,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
           input.enabled === false ? "This connector was turned off in Scient." : "Restarting.",
         );
       }
+      return version;
     }),
     remove: Effect.fn("ConnectorRuntime.remove")(function* (input) {
       yield* authoring.exclusive(input.connectorId)(

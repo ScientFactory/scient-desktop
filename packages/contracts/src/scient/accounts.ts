@@ -975,8 +975,8 @@ export const AccountsPinTaskInput = Schema.Struct({
   scheduledTaskId: TrimmedNonEmptyString,
   accountId: Schema.NullOr(AccountId),
   only: Schema.optional(Schema.Boolean),
-  /** Undo of an unpin: only while the task runs as no account. */
-  ifUnpinned: Schema.optional(Schema.Boolean),
+  /** Undo of an unpin: who the account was (`rowMark`), only while the task still runs as none. */
+  undo: Schema.optional(Schema.String),
 });
 export type AccountsPinTaskInput = typeof AccountsPinTaskInput.Type;
 

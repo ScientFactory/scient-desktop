@@ -22,6 +22,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { accountsState } from "~/scient/accounts/accountsState";
 import { toastManager } from "../ui/toast";
 import { ScheduledTasksSettings } from "./ScheduledTasksSettings";
 
@@ -66,7 +67,7 @@ const state = vi.hoisted(() => ({
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
   accounts: undefined as AccountsSnapshot | undefined,
-  pinTask: vi.fn(),
+  saveAs: vi.fn(),
 }));
 const permitted = Atom.make(true);
 const taskList = Atom.make<AsyncResult.AsyncResult<{ readonly tasks: ScheduledTask[] }>>(
@@ -92,7 +93,9 @@ function setup() {
   ]);
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
   state.accounts = undefined;
-  state.pinTask.mockReset().mockResolvedValue({ ok: true });
+  state.saveAs.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
+  vi.spyOn(accountsState.saveTask, "run").mockImplementation(state.saveAs);
+  vi.spyOn(accountsState.saveTask, "permissionAtom").mockReturnValue(permitted);
 }
 
 function environment() {
@@ -108,7 +111,6 @@ function environment() {
 vi.mock(import("~/scient/accounts/useAccounts"), async (original) => ({
   ...(await original()),
   useAccounts: (() => ({ data: state.accounts, canWrite: true })) as never,
-  useAccountCommand: (() => state.pinTask) as never,
 }));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -247,68 +249,43 @@ describe("ScheduledTasksSettings: the account a task runs as", () => {
   };
   const save = () => page.getByRole("button", { name: "Save task" }).click();
 
-  /** What each save asked for, in order, with the account set in between. */
-  const steps = () => {
-    const done: unknown[] = [];
-    state.upsert.mockImplementation((_, { input }) => {
-      done.push([input.enabled, input.expectedRevision]);
-      const revision = `settings-${done.length + 1}`;
-      return Effect.succeed({ task: { ...opened, enabled: input.enabled, revision } });
-    });
-    state.pinTask.mockImplementation(async (input) => {
-      done.push(input.accountId);
-      return { ok: true };
-    });
-    return done;
-  };
-
-  it("keeps the task paused until it runs as the account that was chosen", async () => {
+  it("saves the account that was chosen with the task, in one step, and says if it can't", async () => {
     setupAccount(false);
-    const done = steps();
-    state.pinTask.mockImplementationOnce(async () => {
-      done.push("refused");
-      return { ok: false, message: "Not now." };
-    });
-    const registry = AtomRegistry.make();
-    using _registry = { [Symbol.dispose]: () => registry.dispose() };
-    await using _screen = await render(
-      <RegistryContext.Provider value={registry}>
-        <ScheduledTasksSettings taskId={opened.id} />
-      </RegistryContext.Provider>,
-    );
-    await page.getByLabelText("Runs as").click();
-    await page.getByRole("option", { name: "ada · Journal" }).click();
-    await save();
-    await vi.waitFor(() => expect(done).toEqual([[false, "settings-1"], "refused"]));
-    // The form stays open on it, as the person filled it in.
-    await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("ada · Journal");
-    await expect.element(page.getByRole("switch", { name: "Enabled" })).toBeChecked();
-    await act(() =>
-      registry.set(
-        taskList,
-        AsyncResult.success({ tasks: [{ ...opened, enabled: false, revision: "settings-2" }] }),
-      ),
-    );
-    await save();
-    await expect.element(page.getByRole("button", { name: "Save task" })).not.toBeInTheDocument();
-    expect(done.slice(2)).toEqual([[false, "settings-2"], accountId, [true, "settings-4"]]);
-  });
-
-  it("changes neither the task nor its account when the save is refused", async () => {
-    setupAccount(true);
-    state.upsert.mockReturnValue(
+    state.saveAs.mockReturnValueOnce(
       Effect.fail(new ScheduledTaskError({ message: "Refused.", taskId: opened.id })),
     );
     await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
     await page.getByLabelText("Runs as").click();
-    await page.getByRole("option", { name: "Any account" }).click();
+    // Enter takes what was searched for, never "Any account".
+    await userEvent.fill(page.getByRole("combobox", { name: "Search accounts" }), "ada");
+    await userEvent.keyboard("{Enter}");
+    await save();
+    await vi.waitFor(() => expect(state.saveAs).toHaveBeenCalledOnce());
+    // The form stays open on it, as the person filled it in.
+    await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("ada · Journal");
+    await save();
+    await expect.element(page.getByRole("button", { name: "Save task" })).not.toBeInTheDocument();
+    expect(state.saveAs.mock.lastCall?.[1]?.input).toMatchObject({
+      task: { id: opened.id, enabled: true, expectedRevision: opened.revision },
+      accountId,
+      only: false,
+    });
+    expect(state.upsert).not.toHaveBeenCalled();
+  });
+
+  it("lets go of the account when asked, and says nothing of one left as it was", async () => {
+    setupAccount(true);
+    const taskOnly = await render(<ScheduledTasksSettings taskId={opened.id} />);
     await save();
     await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
-    expect(state.pinTask).not.toHaveBeenCalled();
-    const done = steps();
+    expect(state.saveAs).not.toHaveBeenCalled();
+    await taskOnly.unmount();
+    await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    await page.getByLabelText("Runs as").click();
+    await page.getByRole("option", { name: "Any account" }).click();
     await save();
-    await vi.waitFor(() =>
-      expect(done).toEqual([[false, "settings-1"], null, [true, "settings-2"]]),
-    );
+    await vi.waitFor(() => expect(state.saveAs).toHaveBeenCalledOnce());
+    expect(state.saveAs.mock.lastCall?.[1]?.input).toMatchObject({ accountId: null });
+    expect(state.upsert).toHaveBeenCalledOnce();
   });
 });

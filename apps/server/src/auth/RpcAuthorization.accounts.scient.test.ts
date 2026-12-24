@@ -45,6 +45,7 @@ it.effect(
         },
         plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
         pinTask: () => Effect.succeed({}),
+        saveTask: () => Effect.die("not reached"),
         restoreKeptKeys: () => Effect.void,
       });
       const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);
@@ -156,6 +157,7 @@ const paperClient = (scopes: Parameters<typeof RpcAuthorization.layer>[0]) =>
       },
       plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
       pinTask: () => Effect.succeed({}),
+      saveTask: () => Effect.die("not reached"),
       restoreKeptKeys: () => Effect.void,
     });
     const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);
@@ -240,6 +242,7 @@ it.effect("fills as before, recording each fill for a client other than this des
           },
           plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
           pinTask: () => Effect.succeed({}),
+          saveTask: () => Effect.die("not reached"),
           restoreKeptKeys: () => Effect.void,
         });
         const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);
@@ -315,6 +318,7 @@ it.effect(
         },
         plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
         pinTask: () => Effect.succeed({}),
+        saveTask: () => Effect.die("not reached"),
         restoreKeptKeys: () => Effect.void,
       });
       const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);

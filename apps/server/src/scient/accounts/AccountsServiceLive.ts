@@ -1,6 +1,7 @@
 import type { SignInFactor } from "./signInCodes.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Opaque record ids use the operating system CSPRNG.
 import * as NodeCrypto from "node:crypto";
+import * as Context from "effect/Context";
 import * as Equal from "effect/Equal";
 import {
   type AccountCodeNotice,
@@ -86,6 +87,7 @@ import {
   fail,
   privateKeyId,
   SPEECH_KEY_OUTSIDE_PROJECT,
+  laterThan,
   typedDigest,
   type AccountKeyConsumer,
   type AccountSessionScope,
@@ -123,6 +125,7 @@ import { onSignOutSites, signedOutOfSite, withoutSignOuts, withSignOut } from ".
 import { keyNeedId, withNeedsYouSettled } from "./needsYou.ts";
 import {
   pinBinds,
+  PINNED_ELSEWHERE,
   pinInUse,
   pinRefusal,
   taskPinIn,
@@ -646,11 +649,6 @@ const withProfileVersions = (
   });
   return changed ? { ...next, profiles } : next;
 };
-/** A row's `updatedAt` only moves forward, so two edits in one millisecond still differ. */
-const laterThan = (previous: string, at: string) =>
-  Date.parse(at) > Date.parse(previous)
-    ? at
-    : DateTime.formatIso(DateTime.makeUnsafe(Date.parse(previous) + 1));
 const APPROVAL_WAIT_MS = 10 * 60_000;
 const CARDS_KEPT = 500;
 const FALLBACK_GAP_MS = 24 * 60 * 60_000;
@@ -664,6 +662,11 @@ const PENDING_LOOK_GAP = Duration.minutes(1);
 const ATTEMPTS_KEPT = 500;
 
 /** An imported entry as the login it names: its site (its port included) and tenant address. */
+/** The task this fiber is editing (`withTaskEdit`). */
+const EditingTask = Context.Reference<string | undefined>("t3/scient/accounts/EditingTask", {
+  defaultValue: () => undefined,
+});
+
 const importedLogin = (entry: { site: string; username: string; loginUrl: string }) => ({
   kind: "website" as const,
   sites: [entry.site],
@@ -1919,8 +1922,10 @@ export const layer = Layer.effect(
         const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
         return row !== undefined && row.details.kind !== "website" ? undefined : UNREADABLE_PIN;
       }
-      if (pin === undefined || !pinBinds(pin, scope.projectId)) return undefined;
+      if (pin === undefined) return undefined;
       const row = target.type === "account" ? findAccount(target.accountId)?.summary : undefined;
+      if (!pinBinds(pin, scope.projectId))
+        return row !== undefined && row.details.kind !== "website" ? undefined : PINNED_ELSEWHERE;
       const inUse = pinInUse(pin, {
         accounts: pin.using ? state.accounts.map(({ summary }) => summary) : [],
         accountSets: state.accountSets,
@@ -2015,11 +2020,14 @@ export const layer = Layer.effect(
       );
     /** One pin or trigger edit at a time per scheduled task (`withTaskEdit`). */
     const taskEdits = new Map<string, Semaphore.Semaphore>();
-    const withTaskEdit = <A, E, R>(scheduledTaskId: string, effect: Effect.Effect<A, E, R>) => {
-      const lock = taskEdits.get(scheduledTaskId) ?? Semaphore.makeUnsafe(1);
-      taskEdits.set(scheduledTaskId, lock);
-      return lock.withPermits(1)(effect);
-    };
+    const withTaskEdit = <A, E, R>(scheduledTaskId: string, effect: Effect.Effect<A, E, R>) =>
+      Effect.flatMap(EditingTask, (editing) => {
+        // A save made inside an edit of the same task is part of it.
+        if (editing === scheduledTaskId) return effect;
+        const lock = taskEdits.get(scheduledTaskId) ?? Semaphore.makeUnsafe(1);
+        taskEdits.set(scheduledTaskId, lock);
+        return lock.withPermits(1)(Effect.provideService(effect, EditingTask, scheduledTaskId));
+      });
     const destinationLock = (item: string) => {
       let lock = destinationLocks.get(item);
       if (!lock) destinationLocks.set(item, (lock = Semaphore.makeUnsafe(1)));

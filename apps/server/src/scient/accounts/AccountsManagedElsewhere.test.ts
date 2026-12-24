@@ -386,6 +386,7 @@ it.effect(
         check: () => Effect.die("unused"),
         linkKey: () => Effect.die("unused"),
         pinTask: () => Effect.die("unused"),
+        saveTask: () => Effect.die("not reached"),
         restoreKeptKeys: () => Effect.die("unused"),
         paperForSource: () => Effect.die("unused"),
         plainKeys: {

@@ -54,14 +54,25 @@ export function serviceOf(site: string): string {
   return ALSO.find(([domain]) => siteUnder(site, domain))?.[1] ?? siteOf(siteHost(site));
 }
 
-/** The address a row signs in at: `/login/acme` and `/login?org=acme` are each a tenant of a site. */
-export const signInAddress = (loginUrl: string | undefined): string =>
-  loginTenant(loginUrl) + (loginUrl && URL.canParse(loginUrl) ? new URL(loginUrl).search : "");
+/**
+ * The address a row signs in at. `north.example.com`, `/login/acme` and `/login?org=acme` can each
+ * be another tenant of one site, where one username is another person.
+ */
+export const signInAddress = ({
+  loginUrl,
+  sites,
+}: {
+  readonly loginUrl?: string | undefined;
+  readonly sites: ReadonlyArray<string>;
+}): string =>
+  (loginSiteKey(loginUrl ?? sites[0] ?? "") ?? "") +
+  loginTenant(loginUrl) +
+  (loginUrl && URL.canParse(loginUrl) ? new URL(loginUrl).search : "");
 
 /** What a row is right now: who it signs in as, and where. `AccountSet` remembers it. */
 export function rowMark({ details }: Pick<IdentityRow, "details">): string {
   return details.kind === "website"
-    ? JSON.stringify([loginUserKey(details.username), signInAddress(details.loginUrl)])
+    ? JSON.stringify([loginUserKey(details.username), signInAddress(details)])
     : details.kind;
 }
 
@@ -78,7 +89,7 @@ function signInKey({ details }: Pick<IdentityRow, "details">): string | undefine
   const username = loginUserKey(details.username?.trim());
   const sites = details.sites.map(loginSiteKey);
   if (username === "" || sites.length === 0 || sites.includes(undefined)) return undefined;
-  return JSON.stringify([username, signInAddress(details.loginUrl), [...new Set(sites)].sort()]);
+  return JSON.stringify([username, signInAddress(details), [...new Set(sites)].sort()]);
 }
 
 /** The one saved row a connector acts as: its key, or the sign-in it uses and nothing else. */

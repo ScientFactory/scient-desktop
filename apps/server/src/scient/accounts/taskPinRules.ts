@@ -34,22 +34,32 @@ export const pinnedAs = (row: AccountSummary) => ({
   accountId: row.accountId,
   profileId: profileOf(row),
   username: usernameOf(row) ?? "",
-  tenant: signInAddress(row.details.kind === "website" ? row.details.loginUrl : undefined),
+  ...(row.details.kind === "website"
+    ? { address: signInAddress(row.details), sites: siteKeys(row.details) }
+    : {}),
 });
+type PinnedSignIn = NonNullable<TaskPin["using"]>;
 
-/** Whether `row` still is the sign-in `pin` names; a pin made before tenants were kept names none. */
+const siteKeys = ({ sites }: { readonly sites: ReadonlyArray<string> }) =>
+  sites.map((site) => loginSiteKey(site) ?? site);
+
+/** Whether `row` still is the sign-in `pin` names. It may open more sites since, never others. */
 export const stillPinned = (
-  pin: Pick<TaskPin, "accountId" | "profileId" | "username" | "tenant">,
+  pin: PinnedSignIn,
   row: AccountSummary | undefined,
-): row is AccountSummary =>
-  row !== undefined &&
-  row.details.kind === "website" &&
-  row.accountId === pin.accountId &&
-  profileOf(row) === pin.profileId &&
-  loginUserKey(pin.username) === loginUserKey(usernameOf(row)) &&
-  (pin.tenant === undefined || pin.tenant === signInAddress(row.details.loginUrl));
+): row is AccountSummary => {
+  if (row?.details.kind !== "website") return false;
+  const sites = siteKeys(row.details);
+  return (
+    row.accountId === pin.accountId &&
+    profileOf(row) === pin.profileId &&
+    loginUserKey(pin.username) === loginUserKey(usernameOf(row)) &&
+    (pin.address === undefined || pin.address === signInAddress(row.details)) &&
+    (pin.sites ?? []).every((site) => sites.includes(site))
+  );
+};
 
-/** A pin only binds the tasks of the project that made it. */
+/** Whether the task is still in the project it was pinned in. Moved since, it runs as nobody. */
 export const pinBinds = (pin: TaskPin, projectId: ProjectId | undefined) =>
   pin.projectId === undefined || pin.projectId === projectId;
 
@@ -60,7 +70,8 @@ export const samePin = (a: TaskPin, b: TaskPin) =>
   a.environmentId === b.environmentId &&
   a.username === b.username &&
   a.projectId === b.projectId &&
-  a.tenant === b.tenant &&
+  a.address === b.address &&
+  JSON.stringify(a.sites) === JSON.stringify(b.sites) &&
   a.anyWay === b.anyWay;
 
 /** The saved rows, and what the person said about them, that a pin's other ways are read from. */
@@ -85,7 +96,7 @@ const opensAll = (chosen: AccountSummary, row: AccountSummary) => {
     (here === undefined ||
       there === undefined ||
       loginSiteKey(here) !== loginSiteKey(there) ||
-      signInAddress(here) === signInAddress(there))
+      signInAddress(chosen.details) === signInAddress(row.details))
   );
 };
 
@@ -189,8 +200,13 @@ export function withPinsMoved<
     if (next === undefined) return entry;
     moved = true;
     const { using, ...rest } = pin;
-    const { accountId, profileId, username, tenant = "/" } = pin;
-    const checked = using ?? { accountId, profileId, username, tenant };
+    const checked = using ?? {
+      accountId: pin.accountId,
+      profileId: pin.profileId,
+      username: pin.username,
+      ...(pin.address === undefined ? {} : { address: pin.address }),
+      ...(pin.sites === undefined ? {} : { sites: pin.sites }),
+    };
     return {
       ...rest,
       ...pinnedAs(next),
@@ -269,6 +285,9 @@ export function taskPinIn(
   return pin ?? (read.nameless ? "unreadable" : undefined);
 }
 
+/** Its task was moved, so whose sign-in it is there is for the person to say. */
+export const PINNED_ELSEWHERE =
+  "This scheduled task moved to another project. Choose the account it runs as again.";
 export const UNREADABLE_PIN = "This scheduled task's pin couldn't be read. Pin it again.";
 /** Its run was checked on a way into the account that is one no longer. */
 export const WAY_GONE =

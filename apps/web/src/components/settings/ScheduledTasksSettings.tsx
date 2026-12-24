@@ -164,6 +164,7 @@ import {
   scheduledTaskChangedSince,
   scheduledTaskEditRevision,
 } from "~/scient/settings/scheduledTaskEdits";
+import { accountsState } from "~/scient/accounts/accountsState";
 import { TaskAccountField, useTaskAccount } from "~/scient/accounts/TaskAccountField";
 // SCIENT-FORK:END
 import { Label } from "../ui/label";
@@ -1756,12 +1757,14 @@ function ScheduledTaskEditorForm({
         project.id === task?.projectId,
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
-  // SCIENT-FORK: the account the task runs as, which Accounts keeps.
+  // SCIENT-FORK:START — the account the task runs as, which Accounts keeps.
   const taskAccount = useTaskAccount(
     environmentId,
     draft.editingId,
     draft.scheduleMode === "webhook",
   );
+  const saveTaskAs = useAtomCommand(accountsState.saveTask, { label: "scheduled task save" });
+  // SCIENT-FORK:END
   const submissionPending = useRef(false);
   const editingTaskMissing =
     draft.editingId !== null &&
@@ -1951,40 +1954,13 @@ function ScheduledTaskEditorForm({
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
     setSaving(true);
-    // SCIENT-FORK:START — saved paused while its account changes, so it never runs as another one
-    // or as none. A task with an account can't be a webhook's: that waits for the second save.
-    const setsAccount = taskAccount.changes(
+    // SCIENT-FORK:START — its account, when that changes, is saved with it or not at all.
+    const account = taskAccount.toSave(
       opened !== null && opened.task.projectId !== input.projectId,
     );
-    const save = (next: ScheduledTaskUpsertInput) => upsertTask({ environmentId, input: next });
-    let result = await save(
-      setsAccount
-        ? {
-            ...input,
-            enabled: false,
-            schedule: opened && schedule.type === "webhook" ? opened.task.schedule : schedule,
-          }
-        : input,
-    );
-    const paused = setsAccount && result._tag === "Success";
-    if (setsAccount && result._tag === "Success") {
-      const { task: saved } = result.value;
-      setOpened({ task: saved, draft: taskToDraft(saved) });
-      setDraft((current) => ({ ...current, editingId: saved.id }));
-      const refused = await taskAccount.set(saved.id);
-      if (refused !== undefined) {
-        setSaving(false);
-        submissionPending.current = false;
-        reportFailure(gt`The task is saved but paused`, refused);
-        return;
-      }
-      result = await save({
-        ...input,
-        id: saved.id,
-        requireExisting: true,
-        ...scheduledTaskEditRevision(saved),
-      });
-    }
+    const result = account
+      ? await saveTaskAs({ environmentId, input: { task: input, ...account } })
+      : await upsertTask({ environmentId, input });
     // SCIENT-FORK:END
     setSaving(false);
     if (result._tag === "Failure") {
@@ -2002,12 +1978,7 @@ function ScheduledTaskEditorForm({
           return;
         }
         // SCIENT-FORK:END
-        // SCIENT-FORK:START
-        reportFailure(
-          paused ? gt`The task is saved but paused` : gt`Could not save scheduled task`,
-          squashAtomCommandFailure(result),
-        );
-        // SCIENT-FORK:END
+        reportFailure(gt`Could not save scheduled task`, squashAtomCommandFailure(result));
       }
       return;
     }

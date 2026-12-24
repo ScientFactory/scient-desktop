@@ -327,8 +327,9 @@ that the sign-in you chose still works in its profile on this computer, signing 
 it can. When it doesn't work, the run uses another saved sign-in into the same account, if one is
 signed in and you allow agents to use it and its profile. That is the same username at the same site
 saved in another profile, or a sign-in you marked **Same account as…**, never a guess. **Only** one
-sign-in keeps the task to that one. No run ever uses someone else's session. **Services** lists the
-tasks under the account they run as.
+sign-in keeps the task to that one. No run ever uses someone else's session: when the profile you chose
+is signed in as another person, the task stops and tells you. **Services** lists the tasks under the
+account they run as.
 
 For Google sessions it uses Google's report for that address. On other sites it
 checks which user the site shows. If the site doesn't show a username, Scient can recognize

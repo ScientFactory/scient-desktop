@@ -10,9 +10,11 @@ import {
   PreviewAutomationNoAvailableHostError,
   ProjectId,
   ProviderInstanceId,
+  SCHEDULED_TASK_CHANGED_ELSEWHERE,
   ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
+import { rowMark } from "@t3tools/shared/scientAccountIdentity";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -49,7 +51,8 @@ import {
   ScheduledRunGate,
   scheduledRunGateLayer,
 } from "../scient/accounts/taskPins.ts";
-import { UNREADABLE_PIN } from "../scient/accounts/taskPinRules.ts";
+import { pinTask, saveTaskAs } from "../scient/accounts/pinTask.ts";
+import { PINNED_ELSEWHERE, UNREADABLE_PIN } from "../scient/accounts/taskPinRules.ts";
 import { taskResumeLayer } from "../scient/accounts/taskResume.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
@@ -1397,6 +1400,120 @@ it.effect("a trigger edit waits for a pin of the same task, then sees it", () =>
       assert.equal(kept?.schedule.type, "interval");
     }).pipe(Effect.provide(scheduler(realGate(accounts), sent)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task and the account it runs as are saved together or not at all", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sent = yield* Ref.make(0);
+    const { service: accounts } = yield* makeHarness();
+    const saved = Effect.fnUntraced(function* (profileId: string) {
+      const details = { ...website().details, profileId: BrowserProfileId.make(profileId) };
+      const { accountId } = yield* accounts.save({ ...website(), details } as ReturnType<
+        typeof website
+      >);
+      return (yield* accounts.snapshot).accounts.find((row) => row.accountId === accountId)!;
+    });
+    const [one, two] = [yield* saved("one"), yield* saved("two")];
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const save = (
+        account: typeof one | undefined,
+        task: Parameters<typeof service.upsert>[0] = hourly,
+      ) =>
+        saveTaskAs({ task, account, environmentId: EnvironmentId.make("env-here"), only: false });
+      const now = Effect.gen(function* () {
+        const task = (yield* service.list()).tasks.find(({ id }) => id === hourly.id)!;
+        return { task, pin: (yield* accounts.taskPins)[0] };
+      });
+      const { task: made } = yield* service.upsert(hourly);
+      yield* TestClock.adjust("50 minutes");
+      yield* save(one);
+      const first = yield* now;
+      expect(first.pin).toMatchObject({ accountId: one.accountId, projectId });
+      // Only its account changed: its next run stays where it was.
+      expect(first.task).toMatchObject({ enabled: true, nextRunAt: made.nextRunAt });
+
+      // Over settings that changed meanwhile, neither the task nor its account changes.
+      const other = ProjectId.make("project:other");
+      yield* service.upsert({ ...hourly, prompt: "Changed elsewhere" });
+      const stale = { ...hourly, projectId: other, expectedRevision: first.task.revision! };
+      for (const account of [two, undefined])
+        expect(yield* save(account, stale).pipe(Effect.flip)).toMatchObject({
+          reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
+        });
+      expect(yield* now).toMatchObject({
+        task: { prompt: "Changed elsewhere", projectId },
+        pin: first.pin,
+      });
+
+      // Moved without its account, it runs as nobody until the person says who again.
+      yield* service.upsert({ ...hourly, projectId: other });
+      yield* service.runNow({ id: hourly.id });
+      expect((yield* now).task.lastRunError).toBe(PINNED_ELSEWHERE);
+      const scope = { projectId: other, unattended: true, scheduledTaskId: hourly.id };
+      const target = { type: "account" as const, accountId: two.accountId };
+      expect((yield* accounts.authorizeUse(scope, target).pipe(Effect.flip)).message).toBe(
+        PINNED_ELSEWHERE,
+      );
+      expect(yield* Ref.get(sent)).toBe(0);
+      yield* save(two, { ...hourly, projectId: other, threadId: null });
+      expect((yield* now).pin).toMatchObject({ accountId: two.accountId, projectId: other });
+
+      // A webhook task has none, and a task just made gets its own.
+      yield* save(undefined, { ...hourly, schedule: { type: "webhook" } });
+      expect(yield* now).toMatchObject({ task: { schedule: { type: "webhook" } }, pin: undefined });
+      const { id: _id, threadId: _thread, ...fresh } = hourly;
+      const { task: next } = yield* save(one, fresh);
+      expect((yield* accounts.taskPins)[0]?.scheduledTaskId).toBe(next.id);
+
+      // Undo of an unpin gives it back to who it was, not to who the sign-in is by then.
+      const undo = (mark: string) =>
+        pinTask({
+          scheduledTaskId: next.id,
+          account: one,
+          environmentId: EnvironmentId.make("env-here"),
+          only: false,
+          undo: mark,
+        });
+      expect((yield* undo(rowMark(one)).pipe(Effect.flip)).message).toContain("changed since");
+      yield* accounts.updateTaskPin(next.id, () => undefined);
+      expect((yield* undo("someone else").pipe(Effect.flip)).message).toContain("changed since");
+      expect(yield* accounts.taskPins).toEqual([]);
+      yield* undo(rowMark(one));
+      expect(yield* accounts.taskPins).toHaveLength(1);
+    }).pipe(
+      Effect.provideService(AccountsService, accounts),
+      Effect.provide(scheduler(realGate(accounts), sent)),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a run that comes while its task's account is being saved waits, then uses it", () =>
+  Effect.gen(function* () {
+    const { service: accounts } = yield* makeHarness();
+    const { accountId } = yield* accounts.save(website());
+    const gate = yield* Layer.build(realGate(accounts, signedInBroker("someone-else"))).pipe(
+      Effect.map(Context.get(ScheduledRunGate)),
+    );
+    const [holding, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    const saving = yield* accounts
+      .withTaskEdit(
+        hourly.id,
+        Effect.gen(function* () {
+          yield* Deferred.succeed(holding, undefined);
+          yield* Deferred.await(release);
+          yield* accounts.updateTaskPin(hourly.id, () => taskPin(accountId));
+        }),
+      )
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(holding);
+    const run = yield* gate.beforeRun(hourly).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(saving);
+    expect(yield* Fiber.join(run)).toContain("verify");
+  }).pipe(Effect.scoped),
 );
 
 /** A scheduler whose thread has one queued occurrence of `hourly`, when `queued` says so. */

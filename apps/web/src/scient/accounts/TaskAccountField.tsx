@@ -2,6 +2,7 @@ import {
   ACCOUNTS_PROTOCOL_14,
   DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
+  type AccountsSaveTaskInput,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -21,9 +22,8 @@ import {
 import { Label } from "~/components/ui/label";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { accountsState } from "./accountsState";
 import { taskAccountChoices, taskPinValue, type TaskAccountChoice } from "./taskAccountChoices";
-import { useAccountCommand, useAccounts } from "./useAccounts";
+import { useAccounts } from "./useAccounts";
 
 const ANY = "none";
 
@@ -34,14 +34,13 @@ export function useTaskAccount(
   /** A webhook task can't wait for a sign-in, so it can only be let go of an account. */
   webhook: boolean,
 ) {
-  const gt = useGT();
   const { data, canWrite } = useAccounts(environmentId);
-  const pinTask = useAccountCommand(accountsState.pinTask, environmentId);
   const [chosen, setChosen] = useState<{ on: EnvironmentId; value: string } | null>(null);
   const pin =
     taskId === null ? undefined : data?.taskPins?.find((each) => each.scheduledTaskId === taskId);
   const saved = pin ? taskPinValue(pin) : ANY;
-  const value = webhook && !pin ? ANY : chosen?.on === environmentId ? chosen.value : saved;
+  const picked = chosen?.on === environmentId ? chosen.value : undefined;
+  const value = webhook && !pin ? ANY : (picked ?? saved);
   const choices =
     data && (data.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_14
       ? taskAccountChoices(data, pin)
@@ -53,19 +52,12 @@ export function useTaskAccount(
     webhook,
     pinned: pin !== undefined,
     choose: (next: string) => setChosen({ on: environmentId, value: next }),
-    /** Whether a save changes it: a pin binds the project its task is in, so a move does too. */
-    changes: (moved: boolean) => value !== saved || (moved && saved !== ANY),
-    /** Sets it on a saved task, or says why it couldn't. */
-    set: async (scheduledTaskId: string): Promise<string | undefined> => {
+    /** What a save says of it: nothing, unless the person chose or it goes to another project. */
+    toSave: (moved: boolean): Omit<AccountsSaveTaskInput, "task"> | undefined => {
+      if (!canWrite || (picked === undefined && !moved)) return undefined;
       const choice = choices.find((each) => each.value === value);
-      if (value !== ANY && !choice) return gt`Sign-in unavailable`;
-      const done = await pinTask(
-        choice
-          ? { scheduledTaskId, accountId: choice.accountId, only: choice.only }
-          : { scheduledTaskId, accountId: null },
-        { quiet: true },
-      );
-      return done.ok ? undefined : (done.message ?? gt`Account action failed`);
+      if (choice) return { accountId: choice.accountId, only: choice.only };
+      return value === ANY && pin ? { accountId: null } : undefined;
     },
   };
 }
@@ -104,7 +96,9 @@ export function TaskAccountField({
             part.toLowerCase().includes(text),
           ),
       );
-  const items = [ANY, ...shown.map((choice) => choice.value)];
+  // Out of the way of a search, so Enter takes what was searched for.
+  const any = text ? [] : [ANY];
+  const items = [...any, ...shown.map((choice) => choice.value)];
   const change = (next: boolean) => {
     setOpen(next);
     if (!next) setQuery("");
@@ -158,11 +152,13 @@ export function TaskAccountField({
             <T>No matches</T>
           </ComboboxEmpty>
           <ComboboxList scrollAreaClassName="max-h-72">
-            <ComboboxItem index={0} value={ANY}>
-              <T>Any account</T>
-            </ComboboxItem>
+            {any.map((none) => (
+              <ComboboxItem key={none} index={0} value={none}>
+                <T>Any account</T>
+              </ComboboxItem>
+            ))}
             {shown.map((choice, index) => (
-              <ComboboxItem key={choice.value} index={index + 1} value={choice.value}>
+              <ComboboxItem key={choice.value} index={any.length + index} value={choice.value}>
                 <span className={cn("block truncate", choice.only && "ps-4")} dir="auto">
                   {label(choice)}
                 </span>

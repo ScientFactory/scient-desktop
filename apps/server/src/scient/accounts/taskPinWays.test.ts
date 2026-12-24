@@ -191,18 +191,16 @@ describe("a task's other ways into its account", () => {
 
   it.effect("never runs as whoever else is signed in there", () =>
     Effect.gen(function* () {
-      const { service, now } = yield* twoWays();
       for (const signedIn of [
         { first: null, second: "someone-else" },
-        { first: "someone-else", second: "someone-else" },
+        // Someone else in the chosen profile stops it, whoever is in the other.
+        { first: "someone-else", second: ME },
       ] satisfies SignedIn[]) {
+        const { service, now } = yield* twoWays();
         const gate = yield* gateOf(service, browser(signedIn).service);
         expect(yield* gate.beforeRun(task)).toBeTypeOf("string");
         expect((yield* now)?.using).toBeUndefined();
       }
-      // The wrong person in the chosen profile doesn't stop the right one in the other.
-      const gate = yield* gateOf(service, browser({ first: "someone-else", second: ME }).service);
-      expect(yield* gate.beforeRun(task)).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
@@ -212,6 +210,7 @@ describe("a task's other ways into its account", () => {
     ["no username", { second: { username: undefined } }],
     ["another site", { second: { sites: ["https://other.example.com"] } }],
     ["another tenant", { second: { loginUrl: "https://example.com/acme" } }],
+    ["another tenant's host", { second: { loginUrl: "https://south.example.com/" } }],
   ] as const)("looks nowhere else: %s", ([, options]) =>
     Effect.gen(function* () {
       const { service } = yield* twoWays(options);
@@ -264,10 +263,18 @@ describe("a task's other ways into its account", () => {
         target: { type: "profile", profileId: BrowserProfileId.make("first") },
         access: "off",
       });
-      const gate = yield* gateOf(service, browser({ first: ME, second: ME }).service);
+      const signedIn: SignedIn = { first: ME, second: ME };
+      const { service: broker, opened } = browser(signedIn);
+      const gate = yield* gateOf(service, broker);
       expect(yield* gate.beforeRun(task)).toBeUndefined();
       expect(yield* now).toMatchObject({ using: { accountId: second } });
       expect(yield* uses(second, "second")).toBe("yes");
+      // With no other, or locked to it, the task stops.
+      signedIn["second"] = null;
+      expect(yield* gate.beforeRun(task)).toContain("a browser profile this task can't use");
+      yield* service.updateTaskPin(TASK, (pin) => ({ ...pin!, anyWay: undefined }));
+      expect(yield* gate.beforeRun(task)).toContain("a browser profile this task can't use");
+      expect(opened).not.toContain("first");
     }).pipe(Effect.scoped),
   );
 
@@ -395,15 +402,23 @@ describe("a task's other ways into its account", () => {
       // The same person elsewhere, as they said; the task's own site isn't signed in to there.
       expect(offered([chosen, site(other, { sites: ["https://other.example.org"] })])).toEqual([]);
       // Each address is a tenant of its own, none included.
-      const at = [undefined, "/acme", "/?org=acme", "/?org=other"].map((path) =>
-        site(chosen, { loginUrl: path && `https://example.com${path}` }),
-      );
+      const at = [
+        undefined,
+        "https://example.com/acme",
+        "https://example.com/?org=acme",
+        "https://example.com/?org=other",
+        "https://south.example.com/acme",
+      ].map((loginUrl) => site(chosen, { loginUrl }));
       for (const pinned of at) {
         const kept = pinFor(TASK, pinned, "env-here", projectId)!;
         expect(at.filter((now) => stillPinned(kept, now))).toEqual([pinned]);
       }
+      // It may open more sites than it did, not others.
+      const { sites } = chosen.details as { readonly sites: ReadonlyArray<string> };
+      expect(stillPinned(pin, site(chosen, { sites: [...sites, "https://a.example"] }))).toBe(true);
+      expect(stillPinned(pin, site(chosen, { sites: ["https://a.example"] }))).toBe(false);
       // A pin made before addresses were kept names none.
-      const { tenant: _tenant, ...older } = pin;
+      const { address: _address, ...older } = pin;
       expect(at.every((now) => stillPinned(older, now))).toBe(true);
     }).pipe(Effect.scoped),
   );

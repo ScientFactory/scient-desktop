@@ -133,6 +133,7 @@ it.effect("an app's own Accounts request opens the store only with someone at a 
       check: unused,
       linkKey: unused,
       pinTask: unused,
+      saveTask: () => Effect.die("not reached"),
       restoreKeptKeys: unused,
       paperForSource: unused,
       plainKeys: { find: unused, keep: unused },

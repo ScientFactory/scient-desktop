@@ -25,6 +25,7 @@ import {
   ConnectorTestResult,
   ConnectorUndoInput,
   ConnectorUpdateInput,
+  ConnectorUpdateResult,
   LocalBundleInspectInput,
   LocalImportablesResult,
   LocalInspection,
@@ -126,7 +127,7 @@ export const WsExtensionsConnectorStartSignInRpc = Rpc.make(
 
 export const WsExtensionsConnectorUpdateRpc = Rpc.make(
   SCIENT_EXTENSION_WS_METHODS.extensionsConnectorUpdate,
-  { payload: ConnectorUpdateInput, success: ExtensionsInventory, error: ExtensionsRpcError },
+  { payload: ConnectorUpdateInput, success: ConnectorUpdateResult, error: ExtensionsRpcError },
 );
 
 export const WsExtensionsConnectorRemoveRpc = Rpc.make(

@@ -652,8 +652,8 @@ export const ConnectorUpdateInput = Schema.Struct({
   connectorId: ConnectorId,
   displayName: Schema.optional(ConnectorNameInput),
   enabled: Schema.optional(Schema.Boolean),
-  /** Only while it is signed in as it was at this `ConnectorSummary.authRevision`. */
-  ifAuthRevision: Schema.optional(NonNegativeInt),
+  /** Only while nothing changed it since this version, from an earlier `ConnectorUpdateResult`. */
+  ifUpdatedAt: Schema.optional(IsoDateTime),
   availability: Schema.optional(GrantScope),
   /** Only these agents get it; null gives it to every agent again. */
   agents: Schema.optional(Schema.NullOr(ConnectorAgents)),
@@ -682,6 +682,12 @@ export const ConnectorUpdateInput = Schema.Struct({
   ),
 });
 export type ConnectorUpdateInput = typeof ConnectorUpdateInput.Type;
+
+export const ConnectorUpdateResult = Schema.Struct({
+  ...ExtensionsInventory.fields,
+  /** The version this update wrote. */
+  updatedAt: Schema.optional(IsoDateTime),
+});
 
 /** Undoes the last change to a local connector's folder, or brings a removed one back. */
 export const ConnectorUndoInput = Schema.Struct({ connectorId: ConnectorId });

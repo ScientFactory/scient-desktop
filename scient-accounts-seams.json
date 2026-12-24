@@ -605,7 +605,7 @@
     },
     {
       "path": "apps/web/src/components/settings/ScheduledTasksSettings.tsx",
-      "anchor": "SCIENT-FORK: the account the task runs as, which Accounts keeps.",
+      "anchor": "SCIENT-FORK:START — the account the task runs as, which Accounts keeps.",
       "purpose": "Choose the account a scheduled task runs as in its editor, set and released around the save."
     }
   ],

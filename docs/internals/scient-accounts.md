@@ -1982,16 +1982,20 @@ own write when the row changed since. The desktop window's quiet visits
 `automaticSignInOnHold` stops it, because something keeps ending it.
 
 **Pinned scheduled tasks** (`taskPins.ts`, rules in `taskPinRules.ts`).
-The task editor's "Runs as" (`accounts.pinTask`) and `scient_account_manage pin_task` keep a pin
-(`taskPins`, persisted) until an explicit unpin; both go through `pinTask.ts`. A pin records:
+The task editor's "Runs as" (`accounts.saveTask`), Services (`accounts.pinTask`) and
+`scient_account_manage pin_task` keep a pin (`taskPins`, persisted) until an explicit unpin; all go
+through `pinTask.ts`. A pin records:
 
 - the task;
-- the row, its profile, its username (a row with none can't be pinned) and its tenant;
+- the row, its profile, its username (a row with none can't be pinned), its sites and its sign-in
+  address. The row may open more sites since, never others;
 - `anyWay`, unless the task is held to this row (`only`). Pins made before it are held;
 - this server's environment;
 - the project that made it.
 
-A pin binds only that project's tasks, and only that project can replace or remove it. Stored pins
+A pin holds only in the project it was made in. A task moved to another project by anything but its
+editor, which saves the account with it, stops until its account is chosen again (`PINNED_ELSEWHERE`).
+An agent can replace or remove only its own project's pins. Stored pins
 are read one by one (`readTaskPins`). One that can't be read, such as an earlier shape, never
 stops Accounts loading: its task stays blocked until it is pinned again, and Activity names it
 once.
@@ -2001,8 +2005,8 @@ once.
 
 - the sign-in is on another computer, or was removed;
 - it moved to another profile;
-- it is now someone else (`loginUserKey`);
-- it is Off, or out of the task's project.
+- it is now someone else (`loginUserKey`), or signs in at another address or to other sites;
+- it or its profile is Off, or out of the task's project.
 
 It reads `signed-out` without a visit from an open `sign-in:` entry or a sign-out on purpose. It
 uses Google's per-address session report for Google session rows. For other rows it visits the
@@ -2022,10 +2026,11 @@ a page that never loads or a sign-in that failed otherwise is `unreachable`. The
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
 
-**Another way in.** When the chosen row doesn't work and the pin has `anyWay`, the gate looks at its
-`otherWays`: confirmed the same account, opening every site the chosen row does at the same tenant,
-and usable by the task's project without asking, profile included. These looks never type, so they spend no
-attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
+**Another way in.** When the chosen row is signed out, out of reach or not usable by the task, and the
+pin has `anyWay`, the gate looks at its `otherWays`: confirmed the same account, opening every site the
+chosen row does at the same sign-in address, and usable by the task's project without asking, profile
+included. Someone else in the chosen profile, nobody certain, or a site limiting access stops the run
+instead. These looks never type, so they spend no attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
 written with the verdict. Only a look that worked changes `using`; a failed one leaves it. A run therefore has one row and one profile: `pinInUse` gives every check
 below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
 swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
@@ -2034,9 +2039,11 @@ already going stops, since nothing has looked at that way for it. Earlier builds
 and hold the task to its chosen row. They also drop `accountSets` when they save, so what the person
 sorted has to be sorted again after going back to one.
 
-The editor saves a new or changed task paused, sets its account, and only then turns it on
-(`ScheduledTasksSettings`), so it never runs in between as the wrong account or as none. If setting
-the account fails, the task stays paused and the form open.
+**Saving a task with its account** (`accounts.saveTask`, `saveTaskAs`) is one server operation in the
+task's edit lane (`withTaskEdit`), which its gate waits for: no run starts in between. The pin is
+written before the task and put back if the scheduler refuses the task, such as for settings that
+changed meanwhile, so both change or neither does. Services' Undo of an unpin names who the task ran
+as (`undo`, a `rowMark`) and is refused once the task has an account or the row is someone else.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
@@ -2114,8 +2121,9 @@ pin it read already carried the claim, so that earlier run never takes the sign-
 Any other refusal waits for the next sign-in. The gate writes its verdict only onto the pin it decided on, and
 the renewal look returns the settled state, so a sign-in it made counts. Every resume pass drops the
 pins whose task is gone, waiting or not, and with them their task entries, and a stored pin that
-can't be read once the task it names is gone (`dropUnreadable`); it reads the pins before listing
-the tasks, so a pin written for a task just made is never taken for a deleted one. The phone's Needs you card has
+can't be read once the task it names is gone (`dropUnreadable`); it lists the
+tasks again in that task's edit lane, so a pin written just before its new task is never taken for a
+deleted one's. The phone's Needs you card has
 **Sign in** for a sign-in entry: `signInAsPerson` beside the entry's chat, else on the phone's own
 thread id, so its hand-off (push number, codes, the computer's tab) shows on the phone's list.
 

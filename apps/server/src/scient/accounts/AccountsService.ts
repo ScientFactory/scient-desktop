@@ -212,6 +212,7 @@ import { AccountId, AccountsError } from "@t3tools/contracts";
 import * as NodeCrypto from "node:crypto";
 import type { AccountAuthorization } from "@t3tools/shared/scientAccountAuthorization";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Redacted from "effect/Redacted";
 import type * as Stream from "effect/Stream";
@@ -297,6 +298,12 @@ export const privateKeyId = (use: Pick<AccountPrivateUse, "kind" | "id">) =>
         .digest("hex")
         .slice(0, 40),
   );
+
+/** A row's `updatedAt` only moves forward, so two edits in one millisecond still differ. */
+export const laterThan = (previous: string, at: string) =>
+  Date.parse(at) > Date.parse(previous)
+    ? at
+    : DateTime.formatIso(DateTime.makeUnsafe(Date.parse(previous) + 1));
 
 /** A digest of a typed value, as Accounts records it for a kept row. */
 export const typedDigest = (value: string) =>

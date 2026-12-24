@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import {
   confirmedWays,
+  rowMark,
   sameSets,
   setsTouched,
   withSorting,
@@ -141,8 +142,12 @@ function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTa
       Effect.as({ updatedAt: changed }),
     );
   };
-  const pinTask = ({ accountId, only }: AccountsPinTaskInput) =>
-    keep({ taskPins: accountId === null ? [] : [pin(accountId, !only)] });
+  const pinTask = ({ accountId, only, undo }: AccountsPinTaskInput) => {
+    // Undo names who the task ran as, so it never goes to someone else.
+    const row = kept.accounts.find((each) => each.accountId === accountId);
+    if (kept.taskPins?.length === 0) expect(undo).toBe(rowMark(row!));
+    return keep({ taskPins: accountId === null ? [] : [pin(accountId, !only)] });
+  };
   const inventory = {
     revision: 1,
     connectors: [drive],

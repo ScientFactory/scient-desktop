@@ -410,7 +410,9 @@ export const makeExtensionsRpcHandlers = ({
         WS_METHODS.extensionsConnectorUpdate,
         validateConnectorAgents(input, providerRegistry.getProviders).pipe(
           Effect.flatMap((validated) => connectorRuntime.update(validated)),
-          Effect.andThen(inventory()),
+          Effect.flatMap((updatedAt) =>
+            Effect.map(inventory(), (all) => ({ ...all, ...(updatedAt ? { updatedAt } : {}) })),
+          ),
         ),
       ),
     [WS_METHODS.extensionsConnectorRemove]: (input) =>

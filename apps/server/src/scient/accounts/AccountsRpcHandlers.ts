@@ -28,11 +28,15 @@ import {
   type AccountPlainKeyInput,
   type AccountsCheckInput,
   type AccountsPinTaskInput,
+  type AccountsSaveTaskInput,
+  type EnvironmentAuthorizationError,
+  type ScheduledTaskError,
+  type ScheduledTaskMutationResult,
   type EnvironmentId,
   type BrowserProfileId,
   ThreadId,
 } from "@t3tools/contracts";
-import { pinTask } from "./pinTask.ts";
+import { pinTask, saveTaskAs } from "./pinTask.ts";
 import { Clock, Effect, FileSystem, Option, Path, Redacted, Schema, Stream } from "effect";
 import { PreviewManager } from "../../preview/Manager.ts";
 import { isGoogleSessionRow } from "./AccountDecisions.ts";
@@ -169,6 +173,7 @@ export const makeAccountsRpcHandlers = ({
   papers,
   pageSealKey,
   pinTask,
+  saveTask,
   plainKeys,
   restoreKeptKeys,
   speechConsumers,
@@ -198,6 +203,12 @@ export const makeAccountsRpcHandlers = ({
   >;
   /** Sets or clears the account a scheduled task runs as. */
   readonly pinTask: (input: AccountsPinTaskInput) => Effect.Effect<object, AccountsError>;
+  readonly saveTask: (
+    input: AccountsSaveTaskInput,
+  ) => Effect.Effect<
+    ScheduledTaskMutationResult,
+    AccountsError | ScheduledTaskError | EnvironmentAuthorizationError
+  >;
   readonly linkKey: (input: AccountLinkKeyInput) => Effect.Effect<void, AccountsError>;
   readonly restoreKeptKeys: (
     input: AccountRestoreKeptKeysInput,
@@ -600,6 +611,7 @@ export const makeAccountsRpcHandlers = ({
       observeEmpty(WS_METHODS.accountsSort, accounts.sort(input)),
     [WS_METHODS.accountsPinTask]: (input) =>
       observeEmpty(WS_METHODS.accountsPinTask, pinTask(input)),
+    [WS_METHODS.accountsSaveTask]: (input) => observe(WS_METHODS.accountsSaveTask, saveTask(input)),
     [WS_METHODS.accountsProfileUpdate]: (input) =>
       observeEmpty(WS_METHODS.accountsProfileUpdate, accounts.updateProfile(input)),
     [WS_METHODS.accountsProfileRemove]: (input) =>
@@ -887,6 +899,25 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
   const environment = yield* ServerEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  /** The account a person chose for a task, as saved now. */
+  const taskAccount = Effect.fnUntraced(function* ({
+    accountId,
+    only,
+  }: Pick<AccountsPinTaskInput, "accountId" | "only">) {
+    const { accounts: rows } = yield* accounts.snapshot;
+    const account =
+      accountId === null ? undefined : rows.find((row) => row.accountId === accountId);
+    if (accountId !== null && account === undefined)
+      return yield* new AccountsError({
+        reason: "not-found",
+        message: "This account no longer exists.",
+      });
+    return {
+      account,
+      environmentId: yield* environment.getEnvironmentId,
+      only: only === true,
+    };
+  });
   const run = <
     A,
     E,
@@ -947,22 +978,14 @@ export const accountsUserRunsForRpc = Effect.gen(function* () {
         ),
       ),
     pinTask: Effect.fn("AccountsRpc.pinTask")(
-      function* ({ scheduledTaskId, accountId, only, ifUnpinned }: AccountsPinTaskInput) {
-        const { accounts: rows } = yield* accounts.snapshot;
-        const account =
-          accountId === null ? undefined : rows.find((row) => row.accountId === accountId);
-        if (accountId !== null && account === undefined)
-          return yield* new AccountsError({
-            reason: "not-found",
-            message: "This account no longer exists.",
-          });
-        return yield* pinTask({
-          scheduledTaskId,
-          account,
-          environmentId: yield* environment.getEnvironmentId,
-          only: only === true,
-          ifUnpinned: ifUnpinned === true,
-        });
+      function* ({ scheduledTaskId, undo, ...runsAs }: AccountsPinTaskInput) {
+        return yield* pinTask({ scheduledTaskId, undo, ...(yield* taskAccount(runsAs)) });
+      },
+      Effect.provideService(AccountsService, accounts),
+    ),
+    saveTask: Effect.fn("AccountsRpc.saveTask")(
+      function* ({ task, ...runsAs }: AccountsSaveTaskInput) {
+        return yield* saveTaskAs({ task, ...(yield* taskAccount(runsAs)) });
       },
       Effect.provideService(AccountsService, accounts),
     ),

@@ -12,7 +12,7 @@ import {
   type ConnectorSummary,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { wayKey } from "@t3tools/shared/scientAccountIdentity";
+import { rowMark, wayKey } from "@t3tools/shared/scientAccountIdentity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   CalendarClockIcon,
@@ -526,6 +526,8 @@ function AccountWays({
       )}
       {account.pins.map((pin) => {
         const task = tasks?.find(({ id }) => id === pin.scheduledTaskId);
+        const row = snapshot.accounts.find(({ accountId }) => accountId === pin.accountId);
+        const profileId = row && profileOf(row);
         return task && pin.accountId ? (
           <TaskRow
             key={pin.scheduledTaskId}
@@ -534,13 +536,8 @@ function AccountWays({
             accountId={pin.accountId}
             title={task.title}
             canWrite={canWrite}
-            place={(() => {
-              const row = snapshot.accounts.find(({ accountId }) => accountId === pin.accountId);
-              const profileId = row && profileOf(row);
-              return row
-                ? [row.name, profileId && profileName(profileId)].filter(Boolean).join(" · ")
-                : "";
-            })()}
+            place={[row?.name, profileId && profileName(profileId)].filter(Boolean).join(" · ")}
+            was={row ? rowMark(row) : ""}
           />
         ) : null;
       })}
@@ -589,6 +586,7 @@ function TaskRow({
   accountId,
   title,
   place,
+  was,
   canWrite,
 }: {
   environmentId: EnvironmentId;
@@ -597,6 +595,8 @@ function TaskRow({
   title: string;
   /** The sign-in it was given. */
   place: string;
+  /** Who that sign-in is now, for Undo. */
+  was: string;
   canWrite: boolean;
 }) {
   const gt = useGT();
@@ -652,7 +652,7 @@ function TaskRow({
                       scheduledTaskId,
                       accountId,
                       only: !pin.anyWay,
-                      ifUnpinned: true,
+                      undo: was,
                     }),
                 },
               });

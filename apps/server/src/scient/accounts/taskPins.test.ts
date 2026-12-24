@@ -36,6 +36,7 @@ const verdict = (
     projectId: PROJECT,
     agentAccess: true,
     needsYou: [],
+    profiles: [],
     ...more,
   }).class;
 
@@ -103,8 +104,8 @@ describe("pinCheckFields", () => {
     [{ found: "worked", looked: true }, true, { outcome: "pass", verdict: "worked", looked: true }],
     [{ found: "signed-out" }, false, { outcome: "fail", verdict: "signed_out", looked: false }],
     [{ found: AWAITS_PERSON }, false, { outcome: "fail", verdict: "awaits_person", looked: false }],
-    // Pinned in another project: the run goes ahead unpinned.
-    [{ found: "unbound" }, true, { outcome: "skipped", verdict: "not_allowed", looked: false }],
+    // Unpinned while it was checked: the run goes ahead.
+    [{ found: "unpinned" }, true, { outcome: "skipped", verdict: "not_allowed", looked: false }],
     // A failed check lets the run go as if unpinned, whatever it found before failing.
     [
       { found: "worked", errored: true },

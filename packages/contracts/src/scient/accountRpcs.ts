@@ -3,6 +3,11 @@ import * as Rpc from "effect/rpc/Rpc";
 
 import { EnvironmentAuthorizationError } from "../auth.ts";
 import {
+  ScheduledTaskError,
+  ScheduledTaskMutationResult,
+  ScheduledTaskUpsertInput,
+} from "../scheduledTask.ts";
+import {
   AccountBrowserSessions,
   CliPasswordStoreInput,
   CliPasswordStoreResult,
@@ -171,6 +176,7 @@ export const SCIENT_ACCOUNT_WS_METHODS = {
   accountsSetRenewAutomatically: "accounts.setRenewAutomatically",
   accountsSort: "accounts.sort",
   accountsPinTask: "accounts.pinTask",
+  accountsSaveTask: "accounts.saveTask",
   accountsProfileUpdate: "accounts.profiles.update",
   accountsProfileRemove: "accounts.profiles.remove",
   accountsProfilesStoreDone: "accounts.profiles.storeDone",
@@ -494,6 +500,20 @@ export const WsAccountsPinTaskRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsP
   payload: AccountsPinTaskInput,
   success: Empty,
   error: AccountsRpcError,
+});
+
+/** A scheduled task saved together with the account it runs as (`AccountsPinTaskInput`). */
+export const AccountsSaveTaskInput = Schema.Struct({
+  task: ScheduledTaskUpsertInput,
+  accountId: Schema.NullOr(AccountId),
+  only: Schema.optional(Schema.Boolean),
+});
+export type AccountsSaveTaskInput = typeof AccountsSaveTaskInput.Type;
+
+export const WsAccountsSaveTaskRpc = Rpc.make(SCIENT_ACCOUNT_WS_METHODS.accountsSaveTask, {
+  payload: AccountsSaveTaskInput,
+  success: ScheduledTaskMutationResult,
+  error: Schema.Union([AccountsError, ScheduledTaskError, EnvironmentAuthorizationError]),
 });
 
 export const WsAccountsProfileUpdateRpc = Rpc.make(
