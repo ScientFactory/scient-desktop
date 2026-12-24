@@ -203,7 +203,9 @@ above both groups; Snoozed and Settled keep their existing shelves.
 Opening a Done thread clears its unread status as usual but keeps its place while you
 read. Three seconds after you leave, an inactive thread moves to the first inactive
 position, below the upper group. Reopening it restarts that delay; new work cancels
-it. Other newly inactive threads can subsequently land above it.
+it. Other newly inactive threads can subsequently land above it. A thread that worked
+while the other view was showing, or while Scient was closed, takes its place there
+the next time you see the list.
 
 You can still drag threads within the inbox, within or between sections, and move whole
 sections. A drop keeps the place you choose, with one limit: active work always gets the top back.
@@ -226,7 +228,8 @@ keep moving. Its threads are rechecked when it is back.
 
 Turning the setting off reveals the saved manual order and cancels pending movements.
 Manual moves made while it was on remain saved. Turning it back on groups current
-active threads in saved order, then follows subsequent transitions. The switch and
+active threads at the top and lists the others by last activity, with threads you moved
+kept below the thread they were under. The switch and
 automatic positions belong to this client; section membership and manual order remain
 shared through the server. Refresh preserves local positions, and revalidates current
 status before moving threads. Filtering projects or collapsing a section never counts
