@@ -307,16 +307,8 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
   let syncedSkillsHidden = false;
   let skillsDirPluginsBlocked = false;
   const repositoryRoot = cwd === undefined ? undefined : yield* findRepositoryRoot(cwd);
-  // SCIENT-FORK:START — override authority needs the user and managed settings paths.
+  // SCIENT-FORK: only a personal override is writable.
   const userSettingsPath = path.join(configDirPath, "settings.json");
-  const managedDirectory = claudeManagedDirectory(path, platform, environment);
-  const programData =
-    platform === "win32" ? windowsEnvironmentValue(environment, "ProgramData") : undefined;
-  const managedSettingsPaths = new Set([
-    ...(programData ? [path.join(programData, "ClaudeCode", "managed-settings.json")] : []),
-    ...(managedDirectory ? [path.join(managedDirectory, "managed-settings.json")] : []),
-  ]);
-  // SCIENT-FORK:END
   const projectSettingsPath =
     cwd === undefined ? undefined : path.join(cwd, ".claude", "settings.json");
 
@@ -372,7 +364,7 @@ const readSkillSettings = Effect.fn("readSkillSettings")(function* (
           value,
           settingsPath === userSettingsPath
             ? "user"
-            : managedSettingsPaths.has(settingsPath)
+            : managedPaths.has(settingsPath)
               ? "managed"
               : "project",
         ),
@@ -1172,9 +1164,15 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
     // `anthropic-skills:` root, so the personal root leaves their folder alone.
     const entries = singleSkill
       ? [path.basename(root.directory)]
-      : (yield* claudeSkillEntries(fileSystem, path, root.directory)).filter(
-          (entry) =>
-            root.directory !== personalSkillsDirectory || entry.split(path.sep)[0] !== "synced",
+      : yield* claudeSkillEntries(
+          fileSystem,
+          path,
+          root.directory,
+          root.directory === personalSkillsDirectory
+            ? "personal"
+            : root.prefix && !root.synced
+              ? "plugin"
+              : "other",
         );
     // SCIENT-FORK:END
 
@@ -1182,7 +1180,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
       const skillPath = singleSkill
         ? path.join(root.directory, "SKILL.md")
         : path.join(root.directory, entry, "SKILL.md");
-      // SCIENT-FORK:START — discovery and cards use the same bounded, contained read.
+      // SCIENT-FORK:START — discovery and cards use the same bounded read.
       const contents = yield* readClaudeSkillText(fileSystem, skillPath);
       // SCIENT-FORK:END
       if (contents === undefined) {

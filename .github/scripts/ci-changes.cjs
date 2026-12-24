@@ -89,6 +89,7 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/shared",
   "@t3tools/source-control-github",
   "@t3tools/source-control-gitlab",
+  "@t3tools/web",
   "t3code-relay",
 ]);
 

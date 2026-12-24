@@ -259,7 +259,10 @@ describe("orchestrator MCP toolkit", () => {
       const layerAdapterRegistry = replayHarness
         .makeProviderAdapterRegistryLayer(transcript)
         .pipe(Layer.provide(McpProviderSessions.layer));
-      const layerTest = McpHttpServer.layerOrchestratorToolkit.pipe(
+      const layerTest = Layer.mergeAll(
+        McpHttpServer.layerOrchestratorToolkit,
+        McpHttpServer.layerThreadToolkit,
+      ).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(layerAdapterRegistry),
         Layer.provide(layerProviderRegistry),
@@ -879,7 +882,7 @@ describe("orchestrator MCP toolkit", () => {
         // Archiving detaches the provider session, so it must not land under the caller's own turn.
         const beforeSelfArchive = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(beforeSelfArchive.runs.map((run) => run.status)).toContain("running");
-        yield* invoke("t3_thread_organize", { action: "archive" });
+        yield* invoke("scient_thread_organize", { action: "archive" });
         const afterSelfArchive = yield* orchestrator.getThreadProjection(parentThreadId);
         expect(afterSelfArchive.thread.archivedAt).toBeNull();
       }).pipe(Effect.provide(layerTest));

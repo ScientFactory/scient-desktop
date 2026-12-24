@@ -19,9 +19,6 @@ import {
   runMigrations,
 } from "./Migrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
-// SCIENT-FORK:START — independent schema ledger; never consumes a T3 migration number.
-import { runScientMigrations } from "../orchestration-v2/scient-fork/scientMigrator.ts";
-// SCIENT-FORK:END
 import {
   cleanupRetiredThreadFilesystem,
   type RetiredThreadFilesystemPaths,
@@ -158,7 +155,10 @@ const makeLayerSetup = <E, R>(
           yield* sql`ANALYZE sqlite_schema;`;
         }
       }
-      // SCIENT-FORK:START
+      // SCIENT-FORK:START — keep workspace services out of CLI help and version commands.
+      const { runScientMigrations } = yield* Effect.promise(
+        () => import("../orchestration-v2/scient-fork/scientMigrator.ts"),
+      );
       yield* runScientMigrations(sql);
       // SCIENT-FORK:END
       if (filesystemPaths !== undefined) {

@@ -300,6 +300,8 @@ it.effect.each(
       replyData("permission.list", []),
       out("session.form.list", { sessionID: SESSION }),
       replyData("session.form.list", []),
+      out("session.active"),
+      replyData("session.active", {}),
       out("session.instructions.entry.put", {
         sessionID: SESSION,
         key: "t3-code",

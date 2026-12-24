@@ -522,7 +522,8 @@ export default defineConfig(({ command, mode }) => {
           cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
         },
         test: {
-          command: "vp test run --passWithNoTests --project unit --project browser",
+          // SCIENT-FORK: Include the shared unit-pure project in the full test run.
+          command: "vp test run --passWithNoTests",
           cache: {
             // Vitest reads and rewrites these caches while running otherwise unchanged tests.
             input: [
