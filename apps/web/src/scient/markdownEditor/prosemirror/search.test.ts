@@ -28,6 +28,7 @@ describe("Markdown search work", () => {
 
   // regression: "cat" → "cats" matched its own result, giving "catss dog cat".
   // "aa" → "aaba" matched from its own last letter, skipping the rest of the text.
+  // A match that the text around a replacement now makes was not listed.
   it.each([
     [
       "cat dog cat\n\nlast cat\n",
@@ -41,25 +42,35 @@ describe("Markdown search work", () => {
       ],
     ],
     ["aaaa\n", "aa", "aaba", ["aabaaa", "aabaaaba"]],
-  ])("replaces each match in %j once before returning", (source, query, replacement, steps) => {
-    let state = EditorState.create({
-      doc: scientMarkdownParser.parse(source),
-      plugins: [scientMarkdownSearchPlugin()],
-    });
-    state = state.apply(
-      configureScientMarkdownSearch(state.tr, {
-        query,
-        caseSensitive: false,
-        wholeWord: false,
-      }),
-    );
-    const replaceNext = () => {
-      const search = scientMarkdownSearchState(state);
-      const active = search.matches.slice(search.activeIndex, search.activeIndex + 1);
-      state = state.apply(replaceScientMarkdownSearchMatches(state.tr, active, replacement));
-      return state.doc.textBetween(0, state.doc.content.size, "|");
-    };
+    ["aabb cab\n", "ab", "", ["ab cab", "ab c", " c"]],
+    ["aaa cat aaa\n", "aa", "a", ["aa cat aa", "a cat a"], "all"],
+  ])(
+    "replaces each match in %j once before returning",
+    (source, query, replacement, steps, all?: string) => {
+      let state = EditorState.create({
+        doc: scientMarkdownParser.parse(source),
+        plugins: [scientMarkdownSearchPlugin()],
+      });
+      const find = () =>
+        state.apply(
+          configureScientMarkdownSearch(state.tr, {
+            query,
+            caseSensitive: false,
+            wholeWord: false,
+          }),
+        );
+      state = find();
+      const replaceNext = () => {
+        const { matches, activeIndex } = scientMarkdownSearchState(state);
+        const replaced = all ? matches : matches.slice(activeIndex, activeIndex + 1);
+        state = state.apply(replaceScientMarkdownSearchMatches(state.tr, replaced, replacement));
+        expect(scientMarkdownSearchState(state).matches).toHaveLength(
+          scientMarkdownSearchState(find()).matches.length,
+        );
+        return state.doc.textBetween(0, state.doc.content.size, "|");
+      };
 
-    expect(steps.map(replaceNext)).toEqual(steps);
-  });
+      expect(steps.map(replaceNext)).toEqual(steps);
+    },
+  );
 });

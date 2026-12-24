@@ -39,14 +39,14 @@ export type ScientSearchMatchFilter = (
   match: ScientMarkdownSearchMatch,
 ) => boolean;
 
-/** With `restart`, no match spans that position: the search starts anew there. */
+/** The matches a search of the document from position `start` on finds. */
 function documentMatches(
   doc: ProseMirrorNode,
   query: string,
   caseSensitive: boolean,
   wholeWord: boolean,
   accepts?: ScientSearchMatchFilter,
-  restart = 0,
+  start = 0,
 ): ReadonlyArray<ScientMarkdownSearchMatch> {
   if (query.length === 0) return [];
   const matches: ScientMarkdownSearchMatch[] = [];
@@ -56,16 +56,10 @@ function documentMatches(
     if (node.type.name === "code_block") return false;
     if (!node.inlineContent) return;
     const text = node.textBetween(0, node.content.size, "\uFFFC", "\uFFFC");
-    const search = (start?: number) =>
-      markdownTextMatches(text, query, caseSensitive, wholeWord, start);
-    const split = restart - position - 1;
-    const found =
-      split > 0 && split < text.length
-        ? [...search().filter(({ to }) => to <= split), ...search(split)]
-        : search();
-    for (const match of found) {
-      const placed = { from: position + 1 + match.from, to: position + 1 + match.to };
-      if (!accepts || accepts(doc, placed)) matches.push(placed);
+    const from = Math.max(0, start - position - 1);
+    for (const match of markdownTextMatches(text, query, caseSensitive, wholeWord, from)) {
+      const found = { from: position + 1 + match.from, to: position + 1 + match.to };
+      if (!accepts || accepts(doc, found)) matches.push(found);
     }
     return false;
   });
@@ -91,6 +85,7 @@ function decorationsFor(
   );
 }
 
+/** After a replacement ending at `replacedEnd`, the first match from there on becomes active. */
 function configuredState(
   doc: ProseMirrorNode,
   input: {
@@ -100,12 +95,23 @@ function configuredState(
     readonly wholeWord: boolean;
   },
   accepts?: ScientSearchMatchFilter,
-  restart?: number,
+  replacedEnd?: number,
 ): ScientMarkdownSearchState {
   const { query, caseSensitive, wholeWord } = input;
-  const matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts, restart);
-  const activeIndex =
+  let matches = documentMatches(doc, query, caseSensitive, wholeWord, accepts);
+  let activeIndex =
     matches.length === 0 ? 0 : Math.min(Math.max(0, input.activeIndex), matches.length - 1);
+  if (replacedEnd !== undefined) {
+    const rest = documentMatches(doc, query, caseSensitive, wholeWord, accepts, replacedEnd);
+    const next = rest[0];
+    activeIndex = next ? matches.findIndex((match) => match.from === next.from) : 0;
+    if (activeIndex < 0) {
+      // A match running from the new text into the old hides the next one: that one is listed.
+      const before = matches.filter((match) => match.to <= replacedEnd);
+      matches = [...before, ...rest];
+      activeIndex = before.length;
+    }
+  }
   return {
     ...input,
     activeIndex,
@@ -164,18 +170,8 @@ export function scientMarkdownSearchPlugin(
             decorations: decorationsFor(transaction.doc, previous.matches, activeIndex),
           };
         }
-        if (meta?.action === "replaced") {
-          const replaced = configuredState(transaction.doc, previous, accepts, meta.end);
-          const activeIndex = Math.max(
-            0,
-            replaced.matches.findIndex((match) => match.from >= meta.end),
-          );
-          return {
-            ...replaced,
-            activeIndex,
-            decorations: decorationsFor(transaction.doc, replaced.matches, activeIndex),
-          };
-        }
+        if (meta?.action === "replaced")
+          return configuredState(transaction.doc, previous, accepts, meta.end);
         if (!transaction.docChanged) return previous;
         return configuredState(transaction.doc, previous, accepts);
       },
