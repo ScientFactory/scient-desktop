@@ -47,7 +47,6 @@ import {
   type PreviewAutomationScrollInput,
   type PreviewAutomationSelectInput,
   type PreviewAutomationSetColorSchemeInput,
-  type PreviewAutomationSnapshotInput,
   type PreviewAutomationStatus,
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
@@ -1772,6 +1771,7 @@ const make = Effect.gen(function* () {
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
     const cdp = await context.newCDPSession(page);
     // SCIENT-FORK:START — Scient Browser: request details for agents studying a site.
+    ServerBrowserPage.watchPage(page, cdp);
     await networkStudyOf(page).watch(cdp);
     // SCIENT-FORK:END
     // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
@@ -4538,10 +4538,14 @@ const make = Effect.gen(function* () {
         return { tabId: tab.tabId, colorScheme };
       }
       case "snapshot": {
-        const snapshotInput = input as PreviewAutomationSnapshotInput | undefined;
+        // SCIENT-FORK
+        const snapshotInput = input as ServerBrowserPage.SnapshotRequest | undefined;
         const rendering = {
           ...tab,
           renderScale: tab.desktop ? "display" : RENDER_SCALE,
+          // SCIENT-FORK
+          query: snapshotInput?.query,
+          otherBytes: snapshotInput?.otherBytes,
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
         const snapshot = await withScreencastsPaused(tab, () =>
@@ -4566,18 +4570,23 @@ const make = Effect.gen(function* () {
         const clickedAt = performance.now();
         const generation = tab.navigationGeneration;
         // SCIENT-FORK:END
-        await recordAction(tab, "click", () =>
+        // SCIENT-FORK
+        const { downloadLink } = await recordAction(tab, "click", () =>
           // SCIENT-FORK
           ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab), assertCurrent),
         );
         // SCIENT-FORK:START — Scient Browser: a click that downloads returns the file.
-        // A navigation the click started may still turn out to be a download.
+        // A dialog the click opened stops the page until it is answered.
+        if (tab.dialog) return { dialog: dialogStatus(tab) };
+        // A navigation the click started may still turn out to be a download, and a download
+        // link's file starts without one.
         const download = await tab.actionDownloads.after(
           { since: clickedAt, navigation: generation },
           deadlineMs - DOWNLOAD_ANSWER_MARGIN_MS,
           () =>
-            tab.navigationGeneration > generation &&
-            tab.settledGeneration < tab.navigationGeneration,
+            downloadLink === true ||
+            (tab.navigationGeneration > generation &&
+              tab.settledGeneration < tab.navigationGeneration),
         );
         return download === undefined ? undefined : { download };
         // SCIENT-FORK:END

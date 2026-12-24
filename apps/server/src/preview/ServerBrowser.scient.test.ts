@@ -3420,6 +3420,59 @@ it.effect("a click whose navigation becomes a download waits for the file and re
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a click on a download link waits for its file, which no navigation announces", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      Object.assign(page, {
+        locator: () => ({
+          waitFor: async () => {},
+          evaluate: async (inspect: (node: unknown, arg: unknown) => unknown, arg: unknown) => {
+            const link = { closest: (css: string) => (css.includes("a[download]") ? {} : null) };
+            return inspect({ ...link, isConnected: false }, arg);
+          },
+          scrollIntoViewIfNeeded: async () => {},
+          boundingBox: async () => null,
+          click: async () => {
+            setImmediate(() =>
+              page.emit("download", fakeDownload("https://example.test/b.csv", "b.csv", "a,b\n")),
+            );
+          },
+        }),
+      });
+      const clicked = yield* broker.invoke<{ download?: unknown }>({
+        scope,
+        tabId,
+        operation: "click",
+        input: { selector: "a" },
+      });
+      expect(clicked?.download).toMatchObject({ state: "saved", fileName: "b.csv", sizeBytes: 4 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a click that opens a dialog returns it, so nothing reads the blocked page", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const dialog = {
+        type: () => "confirm",
+        message: () => "Delete it?",
+        defaultValue: () => "",
+        accept: async () => {},
+        dismiss: async () => {},
+      };
+      const click = async () => void page.emit("dialog", dialog);
+      Object.assign(page, { mouse: { move: async () => {}, click } });
+      expect(
+        yield* broker.invoke({ scope, tabId, operation: "click", input: { x: 5, y: 5 } }),
+      ).toEqual({ dialog: { type: "confirm", message: "Delete it?", defaultValue: "" } });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live(
   "does not press Enter or paste at a Docs selection the person moved, even after a short pause",
   () =>
