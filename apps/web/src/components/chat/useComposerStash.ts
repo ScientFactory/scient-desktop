@@ -90,6 +90,7 @@ import {
   offerLegacyQueueEditJournals,
   restoreLegacyQueueEditStash,
 } from "../../scient/threadQueue/legacyQueueEditStash";
+import { isOfficeEditorTarget } from "~/scient/office/officeEditorTarget"; // SCIENT-FORK
 
 const OPEN_MODAL_DIALOG_SELECTOR =
   ':is([data-slot="dialog-popup"], [data-slot="media-dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
@@ -1030,7 +1031,10 @@ export function useComposerStash(input: {
         view,
         context: readShortcutContext,
         // A side chat's composer claims the keys pressed in its pane or its popups; the main one takes the rest.
-        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
+        // SCIENT-FORK: an Office file being edited saves with these keys itself.
+        when: (event) =>
+          isSideChatShortcutTarget(event.target) === embedded &&
+          !isOfficeEditorTarget(event.target),
       },
     );
   }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext, view]);
