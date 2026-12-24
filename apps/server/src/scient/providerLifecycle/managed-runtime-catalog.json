@@ -379,61 +379,61 @@
     "droid": {
       "contractRevision": 1,
       "channel": "stable",
-      "version": "1.40.0",
+      "version": "1.41.0",
       "artifacts": {
         "darwin-arm64": {
           "artifactName": "droid",
-          "url": "https://downloads.factory.ai/factory-cli/releases/1.40.0/darwin/arm64/droid",
+          "url": "https://downloads.factory.ai/factory-cli/releases/1.41.0/darwin/arm64/droid",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "f04d0180ddc2c05e6db479525216e4cfd94955d8c26c21e2e38bc90db1714722"
+            "digest": "f567da7448762992fa98a7ce749087188be9f4ac403aa1554d4af95ca06447a5"
           },
-          "size": 159949872
+          "size": 160973616
         },
         "darwin-x64": {
           "artifactName": "droid",
-          "url": "https://downloads.factory.ai/factory-cli/releases/1.40.0/darwin/x64-baseline/droid",
+          "url": "https://downloads.factory.ai/factory-cli/releases/1.41.0/darwin/x64-baseline/droid",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "8800a568c8fe7b0a39573309aa07552aca0eae5ee1cdfa41e7f5fbfe6a7dbdc6"
+            "digest": "196484372bff1785cf9fcc246d2432ef2cd9ae5c22c2a08053ecadad13182757"
           },
-          "size": 171647088
+          "size": 172670832
         },
         "linux-arm64-glibc": {
           "artifactName": "droid",
-          "url": "https://downloads.factory.ai/factory-cli/releases/1.40.0/linux/arm64/droid",
+          "url": "https://downloads.factory.ai/factory-cli/releases/1.41.0/linux/arm64/droid",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "9808be8f4894ec2070d7e9d0b9527a3fe1fc67dbee6bc563bae1ed3a570f2e17"
+            "digest": "aedd569cdb8e62cf7e7621044b14ff2f693565b0114076ec365284695d81934c"
           },
-          "size": 179772672
+          "size": 180755712
         },
         "linux-x64-glibc": {
           "artifactName": "droid",
-          "url": "https://downloads.factory.ai/factory-cli/releases/1.40.0/linux/x64-baseline/droid",
+          "url": "https://downloads.factory.ai/factory-cli/releases/1.41.0/linux/x64-baseline/droid",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "2ef6008a78bee624532e94cf35102d5c6e57bfe4f6a221cdf665a5ca0bcd0fe6"
+            "digest": "efb7a1b32cef808e438347c45ee8884c6013be37434e256240dc029d12995afa"
           },
-          "size": 182171824
+          "size": 183183536
         },
         "win32-arm64": {
           "artifactName": "droid.exe",
-          "url": "https://downloads.factory.ai/factory-cli/releases/1.40.0/windows/arm64/droid.exe",
+          "url": "https://downloads.factory.ai/factory-cli/releases/1.41.0/windows/arm64/droid.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "e039fec954263f793bcc43b96365cbebe2a9d0079f977d4fef457e20b7dc277c"
+            "digest": "621be4e453a444c01d4720e973e929c58ed4d5da46de48111bcb072838d801a4"
           },
-          "size": 172360416
+          "size": 173401824
         },
         "win32-x64": {
           "artifactName": "droid.exe",
-          "url": "https://downloads.factory.ai/factory-cli/releases/1.40.0/windows/x64-baseline/droid.exe",
+          "url": "https://downloads.factory.ai/factory-cli/releases/1.41.0/windows/x64-baseline/droid.exe",
           "checksum": {
             "algorithm": "sha256",
-            "digest": "362965534c0919565071166a10328eff8842be09fbe36067666737d5f6d1366c"
+            "digest": "ef300c3acfd3d98f5c6f6dd5d886bd6921d1ab2b50248a568b3e39c948c253f3"
           },
-          "size": 191573216
+          "size": 192606432
         }
       }
     },
