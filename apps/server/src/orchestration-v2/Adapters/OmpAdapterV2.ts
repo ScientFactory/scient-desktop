@@ -151,8 +151,12 @@ import {
   retainedComputerPresentation,
 } from "../../provider/omp/OmpComputerPresentation.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { OMP_EVIDENCE_FAILURE_CODES } from "../../provider/omp/OmpTurnOutcome.ts";
 // SCIENT-FORK: Scient's wording for an account the agent signed out.
-import { scientAgentSignedOutNotice } from "../../provider/scient/ScientAgentSignedOut.ts";
+import {
+  scientAgentMissingSignIn,
+  scientAgentSignedOutNotice,
+} from "../../provider/scient/ScientAgentSignedOut.ts";
 import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import {
   makeNativeSessionAdapterV2,
@@ -765,6 +769,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
         let nextWarningOrdinal = 0;
         // SCIENT-FORK: each plan the agent proposes is its own card.
         let proposedPlans = 0;
+        // SCIENT-FORK: the agent's "No API key … Use /login" reads as Scient's words wherever it shows.
+        const agentFailureText = (text: string | undefined) =>
+          (target.driverKind === "scient" && text !== undefined
+            ? scientAgentMissingSignIn(text)
+            : undefined) ?? text;
         let retrySequence = 0;
         let retryId: string | undefined;
         let retryProgress:
@@ -1075,8 +1084,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     type: "error",
                     failure: makeProviderFailure({
                       message: client.redaction.text(
-                        event.errorMessage ??
-                          event.finalError ??
+                        agentFailureText(event.errorMessage ?? event.finalError) ??
                           (event.success
                             ? `${target.name} model request recovered.`
                             : `${target.name} model request failed.`),
@@ -1090,7 +1098,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               }
               if (event.type === "retry_fallback_applied")
                 return notice(
-                  `${target.name} switched from ${event.from ?? "the requested model"} to ${event.to ?? "a fallback model"}${event.reason ? `: ${event.reason}` : "."}`,
+                  `${target.name} switched from ${event.from ?? "the requested model"} to ${event.to ?? "a fallback model"}${event.reason ? `: ${agentFailureText(event.reason)}` : "."}`,
                 );
               // SCIENT-FORK: the agent's "Run /login" advice becomes Scient's, and the accounts refresh.
               const signedOut =
@@ -1301,6 +1309,15 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               )
                 ? activeModel?.provider
                 : undefined;
+              // SCIENT-FORK: a missing sign-in reads as one, unless the failure has another cause.
+              const missingSignIn =
+                target.driverKind === "scient" &&
+                update.detail !== undefined &&
+                (signedOutAccount !== undefined ||
+                  (update.failureCode !== undefined &&
+                    OMP_EVIDENCE_FAILURE_CODES.has(update.failureCode)))
+                  ? scientAgentMissingSignIn(update.detail)
+                  : undefined;
               const publish = Effect.forEach(
                 [...ordinaryTools.values()].filter((tool) => tool.status === "running"),
                 (tool) => {
@@ -1335,7 +1352,9 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                             detail: `${target.name} stopped before confirming this turn; its outcome is unknown.`,
                           }
                         : {}
-                      : { detail: client.redaction.text(update.detail) }),
+                      : {
+                          detail: client.redaction.text(missingSignIn ?? update.detail),
+                        }),
                     ...(update.outcome === "unknown" ? { failureClass: "unknown" as const } : {}),
                     ...(update.failureClass === undefined
                       ? {}
@@ -1351,7 +1370,10 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                 ),
                 Effect.andThen(
                   signedOutAccount === undefined
-                    ? Effect.void
+                    ? // SCIENT-FORK: only the account list says whether the sign-in is really gone.
+                      missingSignIn === undefined
+                      ? Effect.void
+                      : (options.onAccountSignedOut ?? Effect.void)
                     : onUpdate({
                         type: "account-signed-out",
                         account: signedOutAccount,

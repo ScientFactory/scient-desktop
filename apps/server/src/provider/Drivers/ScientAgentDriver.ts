@@ -6,6 +6,7 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import { makeScientAgentModelRefresh } from "../scient/ScientAgentModelRefresh.ts";
 import * as FileSystem from "effect/FileSystem";
@@ -275,15 +276,12 @@ export const ScientAgentDriver: ScientProviderDriver<
         },
       };
     };
-    // A model account the agent signs out leaves its account list; read the list again.
-    const refreshAccounts = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    // A model account the agent signs out leaves its account list; read the list again. Every open
+    // conversation can fail on it at once, so requests during a check share the one after it.
+    const accountChecks = yield* Queue.sliding<void>(1);
     const orchestrationAdapter = yield* makeOmpAdapterV2({
       target: scientAgentTarget,
-      onAccountSignedOut: Ref.get(refreshAccounts).pipe(
-        Effect.flatten,
-        Effect.forkDetach,
-        Effect.asVoid,
-      ),
+      onAccountSignedOut: Effect.asVoid(Queue.offer(accountChecks, undefined)),
       instanceId,
       settings: launchConfig,
       homePath: root,
@@ -542,7 +540,11 @@ export const ScientAgentDriver: ScientProviderDriver<
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
-    yield* Ref.set(refreshAccounts, Effect.asVoid(snapshot.refresh));
+    yield* Queue.take(accountChecks).pipe(
+      Effect.andThen(snapshot.refresh),
+      Effect.forever,
+      Effect.forkScoped,
+    );
     const voiceDictation = yield* makeScientAgentDictation({
       binaryPath: launchConfig.binaryPath,
       environment: processEnv,
