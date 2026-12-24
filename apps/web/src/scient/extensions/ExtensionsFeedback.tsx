@@ -57,11 +57,11 @@ export function commandFailureMove(result: AtomCommandResult<unknown, unknown>):
   return isExtensionsError(error) ? (error.movedTo ?? null) : null;
 }
 
-/** The name of the installed plugin that an install was refused for, and may replace. */
-export function commandFailureSameName(result: AtomCommandResult<unknown, unknown>): string | null {
+/** The installed plugin and the revision to return if the person agrees to replace it. */
+export function commandFailureSameName(result: AtomCommandResult<unknown, unknown>) {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
   const error = squashAtomCommandFailure(result);
-  return isExtensionsError(error) ? (error.sameNamePlugin?.displayName ?? null) : null;
+  return isExtensionsError(error) ? (error.sameNamePlugin ?? null) : null;
 }
 
 export function ActionError({ message }: { readonly message: string | null }) {

@@ -7,11 +7,11 @@ import { commandFailureSameName } from "./ExtensionsFeedback";
  * and answers `null` if the person keeps it.
  */
 export async function installOrReplacePlugin<A>(
-  install: (replace: boolean) => Promise<AtomCommandResult<A, unknown>>,
+  install: (replace?: string) => Promise<AtomCommandResult<A, unknown>>,
   confirmReplace: (installedName: string) => Promise<boolean>,
 ): Promise<AtomCommandResult<A, unknown> | null> {
-  const result = await install(false);
+  const result = await install();
   const installed = commandFailureSameName(result);
   if (installed === null) return result;
-  return (await confirmReplace(installed)) ? install(true) : null;
+  return (await confirmReplace(installed.displayName)) ? install(installed.revision) : null;
 }

@@ -421,12 +421,12 @@ export interface ScientPluginRegistryShape {
   }>;
   /**
    * Installs the plugin package in a folder on the server host, given by its absolute path. Refused
-   * with `sameNamePlugin` when a different plugin has its name, unless `replace` is set: that one
-   * is then removed, with its data and sign-ins, after this one is installed.
+   * with `sameNamePlugin` when a different plugin has its name. Return its revision in `replace`
+   * to remove that plugin and its data and sign-ins after this one is installed.
    */
   readonly install: (input: {
     readonly path: string;
-    readonly replace?: boolean | undefined;
+    readonly replace?: string | undefined;
   }) => Effect.Effect<void, ExtensionsError>;
   readonly remove: (input: ScientPluginRemoveInput) => Effect.Effect<void, ExtensionsError>;
   readonly setEnabled: (input: ScientPluginSetEnabledInput) => Effect.Effect<void, ExtensionsError>;

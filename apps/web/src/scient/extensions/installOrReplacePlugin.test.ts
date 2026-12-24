@@ -10,23 +10,27 @@ const refused = AsyncResult.failure(
     new ExtensionsError({
       reason: "invalid-input",
       message: "Scient already has a different plugin named 'lab'.",
-      sameNamePlugin: { pluginId: ScientPluginId.make("lab"), displayName: "Acme Lab" },
+      sameNamePlugin: {
+        pluginId: ScientPluginId.make("lab"),
+        displayName: "Acme Lab",
+        revision: "pair-1",
+      },
     }),
   ),
 );
 
 it.each([
-  { answer: true, calls: [false, true] },
-  { answer: false, calls: [false] },
+  { answer: true, calls: [[], ["pair-1"]] },
+  { answer: false, calls: [[]] },
 ])(
   "replaces a same-name plugin only when the person agrees: $answer",
   async ({ answer, calls }) => {
     const confirm = vi.fn(async (_installedName: string) => answer);
-    const install = vi.fn(async (replace: boolean) =>
+    const install = vi.fn(async (replace?: string) =>
       replace ? AsyncResult.success("installed") : refused,
     );
     const result = await installOrReplacePlugin(install, confirm);
-    expect(install.mock.calls.flat()).toEqual(calls);
+    expect(install.mock.calls).toEqual(calls);
     expect(confirm.mock.calls).toEqual([["Acme Lab"]]);
     expect(result?._tag).toBe(answer ? "Success" : undefined);
   },

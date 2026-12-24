@@ -177,7 +177,6 @@ export function entrySourceLabel(entry: DiscoverEntry, resolve: MessageResolver)
       "MCP Registry";
 }
 
-/** `example.com` from `https://www.example.com/path`; null for anything unparsable. */
 /** Whether a package's version is newer than the installed one; only versions that compare count. */
 export const isNewerPackageVersion = (offered: string | undefined, installed: string): boolean =>
   offered !== undefined &&
@@ -185,6 +184,7 @@ export const isNewerPackageVersion = (offered: string | undefined, installed: st
   parseSemver(installed) !== null &&
   compareSemverVersions(offered, installed) > 0;
 
+/** `example.com` from `https://www.example.com/path`; null for anything unparsable. */
 export function urlHost(url: string): string | null {
   return parseUrl(url)?.hostname.replace(/^www\./u, "") ?? null;
 }

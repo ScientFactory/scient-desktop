@@ -802,6 +802,48 @@ describe("Scient plugin registry", () => {
     }),
   );
 
+  it.effect("rejects a stale replacement if either package changed during confirmation", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const source = yield* writeBundle(bundleFiles());
+      const update = yield* writeBundle(bundleFiles({ version: "2.0.0" }));
+      const offered = (author: string) =>
+        writeBundle({
+          ...bundleFiles(),
+          "plugin.json": JSON.stringify({
+            ...JSON.parse(bundleFiles()["plugin.json"]!),
+            author: { name: author },
+          }),
+        });
+      const other = yield* offered("Other");
+      const changed = yield* offered("Changed");
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        yield* registry.install({ path: source });
+        const refusal = yield* expectRejected(registry.install({ path: other }));
+        expect(refusal.sameNamePlugin).toBeDefined();
+        const replace = refusal.sameNamePlugin!.revision;
+        const before = yield* registry.list();
+        const connectors = runtime.connectors();
+        const stale = (path: string) =>
+          expectRejected(registry.install({ path, replace })).pipe(
+            Effect.tap((error) => Effect.sync(() => expect(error.message).toContain("changed"))),
+          );
+        yield* stale(changed);
+        expect(yield* registry.list()).toEqual(before);
+        yield* registry.install({ path: update });
+        const updated = yield* registry.list();
+        yield* stale(other);
+        expect(yield* registry.list()).toEqual(updated);
+        expect(runtime.connectors()).toEqual(connectors);
+        yield* registry.remove({ pluginId: "acme.lab" });
+        yield* stale(other);
+        expect(bundlePlugin((yield* registry.list()).plugins)).toBeUndefined();
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
   it.effect("replaces another plugin of the same name on request, passing on nothing of it", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
@@ -831,21 +873,23 @@ describe("Scient plugin registry", () => {
         yield* Effect.promise(() =>
           NodeFSP.writeFile(NodePath.join(dataRoot, "acme.lab", "notes"), "old"),
         );
-        expect(yield* expectRejected(registry.install({ path: other }))).toMatchObject({
+        const refusal = yield* expectRejected(registry.install({ path: other }));
+        expect(refusal).toMatchObject({
           reason: "invalid-input",
           sameNamePlugin: { pluginId: "acme.lab", displayName: "Acme Lab" },
         });
 
+        const replace = refusal.sameNamePlugin!.revision;
         // A replacement that cannot be saved leaves the old one as it was.
         yield* withUnwritableState(
           stateDir,
-          expectRejected(registry.install({ path: other, replace: true })),
+          expectRejected(registry.install({ path: other, replace })),
         );
         expect(bundlePlugin((yield* registry.list()).plugins)).toEqual(before);
         expect(runtime.connectors()).toEqual([old]);
         expect(yield* savedFiles).toHaveLength(1);
 
-        yield* registry.install({ path: other, replace: true });
+        yield* registry.install({ path: other, replace });
         expect(bundlePlugin((yield* registry.list()).plugins)).toMatchObject({
           displayName: "Other Lab",
           enabled: true,
@@ -1212,6 +1256,38 @@ describe("Scient plugin registry", () => {
           expect.objectContaining({ pluginId: "acme.lab" }),
           unknownRecord,
         ]);
+
+        // An unreadable record pauses general cleanup. A confirmed replacement must still
+        // retire its own data and leave other folders alone.
+        const dataRoot = NodePath.join(yield* stateDirectory, "scient-plugin-data");
+        const oldData = NodePath.join(dataRoot, "acme.lab");
+        const preserved = NodePath.join(dataRoot, "future.plugin");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(preserved);
+          await NodeFSP.writeFile(NodePath.join(oldData, "notes"), "first");
+        });
+        const other = yield* writeBundle({
+          ...bundleFiles(),
+          "plugin.json": JSON.stringify({
+            ...JSON.parse(bundleFiles()["plugin.json"]!),
+            author: { name: "Someone else" },
+          }),
+        });
+        const refusal = yield* expectRejected(registry.install({ path: other }));
+        yield* registry.install({ path: other, replace: refusal.sameNamePlugin!.revision });
+        expect(yield* exists(oldData)).toBe(false);
+        expect(yield* exists(preserved)).toBe(true);
+        yield* registry.remove({ pluginId: "acme.lab" });
+        // An old session can recreate its folder after removal.
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(oldData);
+          await NodeFSP.writeFile(NodePath.join(oldData, "notes"), "late write");
+        });
+        yield* registry.install({ path: source });
+        const [active] = yield* (yield* AgentPluginRouting.AgentPluginRouting).active;
+        expect(active!.data).not.toBe(oldData);
+        expect(yield* exists(NodePath.join(active!.data, "notes"))).toBe(false);
+        expect(yield* exists(preserved)).toBe(true);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

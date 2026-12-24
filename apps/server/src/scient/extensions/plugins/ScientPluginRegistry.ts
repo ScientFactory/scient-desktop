@@ -147,8 +147,8 @@ const InstalledPluginRecord = Schema.Struct({
     ),
   ),
   /**
-   * Its folder beneath `<stateDir>/scient-plugin-data` when that is not `<pluginId>`: this plugin
-   * replaced another one of its name, whose data it must not get.
+   * The folder beneath `<stateDir>/scient-plugin-data` when a replacement or a leftover
+   * directory means this package needs its own folder beside `<pluginId>`.
    */
   dataDirectory: Schema.optional(
     Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?@[0-9a-f]{8}$/u)),
@@ -1057,10 +1057,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     yield* publishState;
   });
 
-  const removeDirectory = (directory: string) =>
+  const removeDirectory = (path: string) =>
     Effect.tryPromise({
-      try: () =>
-        NodeFSP.rm(NodePath.join(bundlesRoot, directory), { recursive: true, force: true }),
+      try: () => NodeFSP.rm(path, { recursive: true, force: true }),
       catch: () =>
         new ExtensionsError({
           reason: "state-unavailable",
@@ -1144,11 +1143,25 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         }),
     });
 
-  /** `PLUGIN_DATA` exists before any of the package's servers can start. */
-  const ensureDataDirectory = (directory: string) =>
+  /** An unknown record can pause general cleanup. A new install never takes over a leftover. */
+  const dataFolderTaken = (pluginId: string) =>
+    Effect.promise(() =>
+      NodeFSP.lstat(NodePath.join(dataRoot, pluginId)).then(
+        () => true,
+        (error: unknown) => !isNodeError(error, "ENOENT"),
+      ),
+    );
+
+  /** Only an update may reopen an existing folder, even if one appeared since the check. */
+  const ensureDataDirectory = (directory: string, updating: boolean) =>
     Effect.tryPromise({
-      try: () =>
-        NodeFSP.mkdir(NodePath.join(dataRoot, directory), { recursive: true, mode: 0o700 }),
+      try: async () => {
+        await NodeFSP.mkdir(dataRoot, { recursive: true, mode: 0o700 });
+        await NodeFSP.mkdir(NodePath.join(dataRoot, directory), {
+          recursive: updating,
+          mode: 0o700,
+        });
+      },
       catch: () =>
         new ExtensionsError({
           reason: "state-unavailable",
@@ -1243,14 +1256,33 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               (installedAs === undefined
                 ? installed.record.digest !== loaded.digest
                 : !isSameAgentPlugin(installedAs, offeredAs)));
-          if (different && input.replace !== true) {
-            return yield* new ExtensionsError({
-              reason: "invalid-input",
-              message: `Scient already has a different plugin named '${pluginId}'. Remove it to add this one.`,
-              sameNamePlugin: {
+          // A folder can change while the dialog is open. Another client can also update or
+          // remove the installed copy. Check the pair under the write permit before any writes.
+          const sameNamePlugin = different
+            ? {
                 pluginId: installed.record.pluginId,
                 displayName: installed.record.displayName,
-              },
+                revision: sha256Hex(
+                  [
+                    pluginId,
+                    installed.record.installedAt,
+                    installed.record.digest,
+                    dataDirectoryOf(installed.record),
+                    loaded.digest,
+                  ].join("\n"),
+                ),
+              }
+            : undefined;
+          if (input.replace !== undefined && input.replace !== sameNamePlugin?.revision) {
+            return yield* invalidInput(
+              "The installed plugin or the package changed. Nothing was replaced. Try again.",
+            );
+          }
+          if (sameNamePlugin && input.replace === undefined) {
+            return yield* new ExtensionsError({
+              reason: "invalid-input",
+              message: `Scient already has a different plugin named '${pluginId}'.`,
+              sameNamePlugin,
             });
           }
           // One it replaces passes on nothing: not its data, sign-ins, settings or skill names.
@@ -1258,9 +1290,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           const replacing = new Set(
             different ? installed.record.connectors.map((entry) => entry.connectorId) : [],
           );
-          const dataDirectory = different
-            ? `${pluginId}@${NodeCrypto.randomBytes(4).toString("hex")}`
-            : previous?.record.dataDirectory;
+          const updating = previous?.record.format === "agent-plugins";
+          const dataDirectory =
+            !legacy && !updating && (different || (yield* dataFolderTaken(pluginId)))
+              ? `${pluginId}@${NodeCrypto.randomBytes(4).toString("hex")}`
+              : previous?.record.dataDirectory;
           const installedAt = DateTime.formatIso(yield* DateTime.now);
           // A plugin cannot shadow a Scient skill, one the person added, or another plugin's skill,
           // whether that plugin is currently enabled or not. A package's skill waits for the name.
@@ -1408,8 +1442,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             ]),
           );
 
-          if (!legacy) yield* ensureDataDirectory(dataDirectoryOf({ pluginId, dataDirectory }));
-          const copy = yield* writeInstalledCopy(baseDirectory, bundle, legacy);
+          const data = dataDirectoryOf({ pluginId, dataDirectory });
+          if (!legacy) yield* ensureDataDirectory(data, updating);
+          const discardNewData =
+            legacy || updating ? Effect.void : removeDirectory(NodePath.join(dataRoot, data));
+          const copy = yield* writeInstalledCopy(baseDirectory, bundle, legacy).pipe(
+            Effect.onError(() => discardNewData),
+          );
           const place = {
             ...pathsOf({ pluginId, directory: copy.directory, dataDirectory }),
             platform,
@@ -1423,7 +1462,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               (entry) => connectors.remove({ connectorId: entry.connectorId }).pipe(Effect.ignore),
               { discard: true },
             ),
-          ).pipe(Effect.andThen(copy.restore));
+          ).pipe(Effect.andThen(copy.restore), Effect.andThen(discardNewData));
 
           const notes: ExtensionsDiagnostic[] = [];
           yield* Effect.gen(function* () {
@@ -1473,12 +1512,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             }
             yield* commit(candidateState(copy.directory, others, [...retained, ...added]));
           }).pipe(Effect.onError(() => rollback));
-          // The replaced plugin goes only now that this one is saved. If that fails, the
-          // reconciliation below removes what is left.
+          // Retire the old installation only after commit. An unrelated unreadable record
+          // can prevent reconciliation from cleaning up, but we know exactly which folder to remove.
           if (different) {
             yield* connectors
               .removeByPlugin(pluginId, new Set(added.map((entry) => entry.connectorId)))
               .pipe(Effect.ignore);
+            yield* removeDirectory(pathsOf(installed.record).data);
           }
           // Only now are dropped connectors retired, retained ones moved to this version, and ones
           // Scient turned off for an unverified copy turned on. A failed state write changes none.
@@ -1499,18 +1539,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         const plugin = yield* findPlugin(current, input.pluginId);
         yield* commit(current.plugins.filter((entry) => entry !== plugin));
         yield* connectors.removeByPlugin(input.pluginId);
-        if (isLegacyDirectory(plugin.record.directory))
-          yield* removeDirectory(plugin.record.directory);
-        if (plugin.record.format === "agent-plugins") {
-          yield* Effect.tryPromise({
-            try: () =>
-              NodeFSP.rm(NodePath.join(dataRoot, dataDirectoryOf(plugin.record)), {
-                recursive: true,
-                force: true,
-              }),
-            catch: () => undefined,
-          }).pipe(Effect.ignore);
-        }
+        const paths = pathsOf(plugin.record);
+        if (isLegacyDirectory(plugin.record.directory)) yield* removeDirectory(paths.root);
+        if (plugin.record.format === "agent-plugins") yield* removeDirectory(paths.data);
       }),
     ).pipe(Effect.withSpan("ScientPluginRegistry.remove"));
 
