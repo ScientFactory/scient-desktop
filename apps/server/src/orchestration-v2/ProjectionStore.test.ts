@@ -9229,6 +9229,22 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* sql`UPDATE orchestration_v2_projection_turn_items
         SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitResetAt})
         WHERE turn_item_id = ${limitItem.id}`;
+      // SCIENT-FORK:START — OpenRouter's own limit resumes at its reset, but holds no launches.
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.code', 'openrouter_spending_limit')
+        WHERE turn_item_id = ${limitItem.id}`;
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
+      );
+      assert.isTrue(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.code', NULL)
+        WHERE turn_item_id = ${limitItem.id}`;
+      // SCIENT-FORK:END
       for (const archivedAt of [now, null]) {
         yield* store.apply({
           id: EventId.make(`event:limit-shell:archived:${archivedAt !== null}`),
