@@ -123,6 +123,7 @@ describe("shared marketplace store", () => {
       Effect.gen(function* () {
         const { home } = yield* fixture;
         const id = "other@claude-plugins-official";
+        let counted = id;
         let installed = false;
         const store = yield* makeSharedPluginStore({
           kind: "claude",
@@ -142,7 +143,7 @@ describe("shared marketplace store", () => {
               Effect.succeed(
                 HttpClientResponse.fromWeb(
                   request,
-                  Response.json({ plugins: { [id]: { unique_installs: 7 } } }),
+                  Response.json({ plugins: { [counted]: { unique_installs: 7 } } }),
                 ),
               ),
             ),
@@ -153,6 +154,10 @@ describe("shared marketplace store", () => {
           .pipe(Effect.map((page) => [page.order, page.entries.map((entry) => entry.name)]));
         expect(yield* shelf).toEqual(["installs", ["other", "review"]]);
         installed = true;
+        // Nothing left on it is ranked, so it claims no order.
+        expect(yield* shelf).toEqual([undefined, ["review", "other"]]);
+        counted = "review@claude-plugins-official";
+        yield* TestClock.adjust("61 minutes");
         expect(yield* shelf).toEqual(["installs", ["review", "other"]]);
       }).pipe(Effect.provide(services)),
     ),

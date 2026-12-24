@@ -17,7 +17,8 @@ export const antigravityPicks = [
 ];
 
 /** Only promote listings from the intended source. Sort the filtered
- * copy before paging so equal ranks keep the marketplace's order. */
+ * copy before paging so equal ranks keep the marketplace's order.
+ * Says whether a pick leads the result. */
 export function prioritizeStorePicks<T extends { readonly entry: ProviderStoreEntry }>(
   rows: T[],
   picks: readonly string[],
@@ -32,4 +33,5 @@ export function prioritizeStorePicks<T extends { readonly entry: ProviderStoreEn
     return position < 0 ? picks.length : position;
   };
   rows.sort((a, b) => rank(a) - rank(b));
+  return rows[0] !== undefined && rank(rows[0]) < picks.length;
 }

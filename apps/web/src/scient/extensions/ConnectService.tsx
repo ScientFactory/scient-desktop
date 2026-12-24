@@ -148,7 +148,7 @@ export function ConnectStoreEntry({
       has={installed}
       target={{ kind: "provider-store", instanceId: provider.instanceId, entryId: entry.id }}
     >
-      <StoreEntryAgentsCard entry={entry} />
+      <StoreEntryAgentsCard entry={entry} provider={provider} />
     </ConnectCard>
   );
 }

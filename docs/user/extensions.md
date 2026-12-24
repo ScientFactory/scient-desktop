@@ -307,14 +307,14 @@ list. A plugin's page shows its contents when available and the store's review
 state, such as **Reviewed by Anthropic** or **Reviewed by a partner**. When other
 agents' stores have the same service, such as Stripe in Claude's, Codex's and
 Antigravity's stores, Discover lists it once and its page shows **Your agents**,
-with an Add for each agent's own copy. The store shelves leave out a plugin that
+with a Connect for each agent's own copy. The store shelves leave out a plugin that
 is the same service as one of Scient's connectors, which every agent gets from
-one Add.
+one Connect.
 
-Choose **Install in Claude Code** when Claude is available. Scient uses Claude
-Code's own installer; if the store was configured only in Scient Agent,
-Scient asks Claude Code to add that store first. With no Claude instance,
-choose **Install in Scient Agent**. **Add Claude Code's store** adds the official
+Choose **Connect** for the agent that should have the plugin. For Claude, Scient uses
+Claude Code's own installer; if that Claude does not have the store yet, Scient asks
+it to add the store first, and stops if it has a different store of the same name.
+With no Claude instance, Scient Agent installs the plugin itself. **Add Claude Code's store** adds the official
 store to Scient Agent only when you choose it.
 
 Shared plugins can include hooks, local MCP servers, and extension modules,

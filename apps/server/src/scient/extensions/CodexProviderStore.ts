@@ -666,7 +666,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             ),
           ),
           total,
-          ...(!query && !input.category && current.featured.length
+          ...(!query && current.featured.some((listing) => listing.plugin === page[0]?.plugin)
             ? { order: "featured" as const }
             : {}),
           ...(cursor + limit < total ? { nextCursor: String(cursor + limit) } : {}),

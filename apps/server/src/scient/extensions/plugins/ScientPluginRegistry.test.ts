@@ -25,7 +25,8 @@ import {
   BUILT_IN_DOCUMENT_LAB_SKILL_RELEASES,
   BUILT_IN_SKILL_RELEASES,
 } from "../../skills/BuiltInSkillReleases.ts";
-import { BUILT_IN_PLUGIN_PARTS } from "./BuiltInPluginContents.ts";
+import { ScientDocumentRuntimeToolkit } from "../../../mcp/toolkits/documents/tools.ts";
+import { BUILT_IN_PLUGIN_PARTS, OptionalBuiltInToolkits } from "./BuiltInPluginContents.ts";
 import {
   ConnectorRuntime,
   ScientPluginRegistry,
@@ -332,6 +333,33 @@ describe("Scient plugin registry", () => {
           "overleaf-sync",
         ]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+    }),
+  );
+
+  it.effect("lists a document tool only where its runtime is set up", () =>
+    Effect.gen(function* () {
+      const documents = Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        return (yield* registry.contents!("scient.documents")).tools!.map((tool) => tool.name);
+      });
+      const names = (layer: Layer.Layer<never>) =>
+        Effect.gen(function* () {
+          const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+          return yield* documents.pipe(
+            Effect.provide(
+              serverLayer(baseDir, makeConnectorRuntime().shape).pipe(Layer.provide(layer)),
+            ),
+          );
+        });
+      expect(yield* names(Layer.empty)).not.toContain("scient_document_runtime");
+      expect(
+        yield* names(
+          Layer.succeed(
+            OptionalBuiltInToolkits,
+            Effect.succeed({ "scient.documents": [ScientDocumentRuntimeToolkit] }),
+          ),
+        ),
+      ).toContain("scient_document_runtime");
     }),
   );
 

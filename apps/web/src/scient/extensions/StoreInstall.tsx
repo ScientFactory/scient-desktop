@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderStoreEntry } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider, ServerProviderPlugin } from "@t3tools/contracts/server";
 import { T, useGT, Var } from "gt-react";
@@ -95,6 +96,8 @@ export function useStoreInstall(
   entry: Pick<ProviderStoreEntry, "kind" | "id"> &
     Partial<Pick<ProviderStoreEntry, "publisher" | "publisherType">>,
   refresh: () => void,
+  /** The agent whose store lists `entry`, when that is not `provider`. */
+  sourceInstanceId: string = provider.instanceId,
 ) {
   const { environmentId, providers } = useExtensionsEnvironment();
   const target = storeInstallTarget(provider, entry.kind, providers) ?? provider;
@@ -129,8 +132,8 @@ export function useStoreInstall(
                 action: {
                   type: "install",
                   entryId: entry.id,
-                  ...(entry.kind === "shared" && target.instanceId !== provider.instanceId
-                    ? { sourceInstanceId: provider.instanceId }
+                  ...(entry.kind === "shared" && target.instanceId !== sourceInstanceId
+                    ? { sourceInstanceId: ProviderInstanceId.make(sourceInstanceId) }
                     : {}),
                 },
               },

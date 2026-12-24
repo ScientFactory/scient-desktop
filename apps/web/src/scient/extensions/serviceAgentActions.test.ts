@@ -4,7 +4,7 @@ import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 
 import { ACCOUNT_SERVICES, accountServiceRoutes as routesWith } from "./accountServices";
-import { servedRouteIds, storeInstallKey } from "./serviceAgentActions";
+import { routeListing, servedRouteIds, storeInstallKey } from "./serviceAgentActions";
 
 const accountServiceRoutes = (
   service: Parameters<typeof routesWith>[0],
@@ -75,5 +75,41 @@ describe("servedRouteIds", () => {
   it("keeps a row whose Add goes into another instance than the page's", () => {
     const providers = [claude("work", "/h/work"), claude("personal", "/h/personal")];
     expect(served(providers, providers[0])).toEqual(["work"]);
+  });
+});
+
+describe("routeListing", () => {
+  const codex = (id: string) =>
+    provider("codex", id, { auth: { status: "authenticated", type: "chatgpt" } });
+  const entry = (marketplace: string, disabledReason?: string) => ({
+    id: `kit@${marketplace}`,
+    name: "kit",
+    marketplace,
+    displayName: "Kit",
+    description: "",
+    kind: "codex" as const,
+    installed: false,
+    includes: [],
+    apps: [],
+    ...(disabledReason ? { disabledReason } : {}),
+  });
+  const agents = [codex("home"), codex("work")];
+  const inWork = (marketplace: string, own?: ReturnType<typeof entry>) => {
+    const listed = entry(marketplace);
+    const service = { ...telegram, stores: { codex: listed.id } };
+    return routeListing(accountServiceRoutes(service, agents)[1]!, agents, {
+      sources: { codex: { instanceId: "home", entry: listed } },
+      byAgent: new Map(own ? [["work", own]] : []),
+    });
+  };
+
+  it("never offers one Codex home's own marketplace to another", () => {
+    expect(inWork("lab")).toBe("other-store");
+    expect(inWork("openai-curated-remote")).toMatchObject({ sourceInstanceId: "home" });
+  });
+
+  it("keeps what the agent's own store says about the listing", () => {
+    const own = entry("openai-curated-remote", "Requires pro");
+    expect(inWork("openai-curated-remote", own)).toMatchObject({ entry: own });
   });
 });

@@ -621,7 +621,10 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         ...(offset + limit < matching.length
           ? { nextCursor: String(offset + limit) + (version ? ":" + version : "") }
           : {}),
-        ...(version ? { order: "installs" as const } : {}),
+        // Only a page that starts with counted plugins is led by them.
+        ...(version && matching[0] && snapshots.get(version)?.has(matching[0].entry.id)
+          ? { order: "installs" as const }
+          : {}),
         canAddOfficialStore: result.canAddOfficialStore,
         officialStoreConfigured: result.officialStoreConfigured,
       } satisfies ProviderStorePage;

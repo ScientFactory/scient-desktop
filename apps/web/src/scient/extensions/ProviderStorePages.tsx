@@ -221,10 +221,14 @@ function StoreList({
   const loading = waitingForHome || pages.some(({ result }) => AsyncResult.isInitial(result));
   const empty = !loading && rows.length === 0 && messages.length === 0;
   if (preview && empty && addStoreTo === undefined && !shown) return null;
-  const order = pages
-    .map(({ result }) => Option.getOrNull(AsyncResult.value(result))?.order)
-    .find((value) => value !== undefined);
   const visible = waitingForHome ? [] : preview ? rows.slice(0, 6) : rows;
+  // The page the first plugin came from says how it was chosen; another agent's may differ.
+  const order = Option.getOrNull(
+    AsyncResult.value(
+      pages.find(({ provider }) => provider === visible[0]?.provider)?.result ??
+        AsyncResult.initial(),
+    ),
+  )?.order;
   const contents = (
     <>
       {loading && visible.length === 0 ? (

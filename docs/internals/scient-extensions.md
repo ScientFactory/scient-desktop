@@ -73,6 +73,8 @@ The Discover row's **Connect**, the same whether or not an agent has the service
 these routes in a card (`ConnectService.tsx`), the same list as the service's page,
 so the person picks the agent before anything opens or installs. The row, not the
 card, holds the state, so a sign-in finished after the card closed is still noticed.
+A store plugin's row opens the same card. Its installs name the agent whose store listed it
+(`routeListing`), since another home's marketplace can share the name and hold another plugin.
 An `add` installs in place through `useStoreInstall`, the store pages' own install,
 so a Claude plugin for Scient Agent goes into a Claude instance.
 
@@ -1397,7 +1399,8 @@ rejected with a named reason.
 - **Built-in plugins** describe existing Scient features (Sources, Documents,
   Compute, Browser and devices, Pull requests). They appear in the library with
   settings links. `BuiltInPluginContents.ts` lists each one's tools from the toolkits agents
-  are given and names its Scient skills, so a new tool shows on its page by itself. Their on/off controls are the
+  are given and names its Scient skills, so a new tool shows on its page by itself; toolkits
+  registered only where a runtime is set up follow the same check. Their on/off controls are the
   existing settings (for example agent browser/device access); no parallel
   toggle is introduced. Skills also keep their own Settings → Skills page. The `scient.` id namespace is reserved for built-ins.
 - **Declarative bundles** contain only data: Agent Skills directories and

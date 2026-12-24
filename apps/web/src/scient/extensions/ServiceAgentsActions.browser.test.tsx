@@ -394,13 +394,28 @@ it("connects a store plugin to the agent picked in its row's card", async () => 
   await card.getByRole("button", { name: "Connect Claude Work" }).click();
   expect(act.mock.calls[0]?.[0].input).toEqual({
     instanceId: "claude-work",
-    action: { type: "install", entryId: kit.id },
+    // Another home's `kit@…` can be a different plugin; the server checks it against this source.
+    action: { type: "install", entryId: kit.id, sourceInstanceId: "claude" },
   });
+  for (const [request] of act.mock.calls.slice(1))
+    expect(request.input.action).toEqual({ type: "refresh-inventory", connectionsOnly: true });
   // Each agent keeps its own state, and an added copy leads to its page.
   await screen.rerender(row({ ...other, plugins: [{ id: kit.id, name: "kit", enabled: true }] }));
   await expect.element(card.getByText("Added", { exact: true })).toBeVisible();
   expect(card.getByRole("link", { name: "Manage plugin" }).query()).toBeTruthy();
   expect(card.getByRole("button", { name: "Connect Claude (research)" }).query()).toBeTruthy();
+
+  // A plugin that can't be added says why, as its page does.
+  await screen.rerender(
+    <Current value={[providers[1]]}>
+      <StoreEntryRow
+        provider={providers[1] as never}
+        entry={{ ...kit, disabledReason: "Not supported here" }}
+      />
+    </Current>,
+  );
+  await expect.element(card.getByText("Not supported here")).toBeVisible();
+  expect(card.getByRole("button", { name: "Connect Claude (research)" }).query()).toBeNull();
 });
 
 it("sends an outdated Antigravity to its settings without starting the update", async () => {

@@ -47,6 +47,49 @@ export function servedRouteIds(
   return new Set(served.map((route) => route.instanceId));
 }
 
+/** Where a store plugin's copies were found: ids like `kit@lab` mean different things elsewhere. */
+export interface StoreListings {
+  /** Each store's listing, and the agent whose store has it. */
+  readonly sources: Partial<
+    Record<
+      ProviderStoreEntry["kind"],
+      { readonly instanceId: string; readonly entry: ProviderStoreEntry }
+    >
+  >;
+  /** The same listing as each agent that has it reports it, such as whether its plan allows it. */
+  readonly byAgent: ReadonlyMap<string, ProviderStoreEntry>;
+}
+
+/**
+ * The listing a store row installs and the agent it comes from. `other-store`: this agent cannot
+ * install that listing, only one of the same name. Nothing for a service page's fixed plugins.
+ */
+export function routeListing(
+  route: AccountServiceRoute,
+  providers: ReadonlyArray<ServerProvider>,
+  listings: StoreListings | undefined,
+):
+  | { readonly entry: ProviderStoreEntry; readonly sourceInstanceId: string }
+  | "other-store"
+  | null {
+  if (!listings || isAccountRoute(route)) return null;
+  const source = listings.sources[route.entry.kind];
+  const provider = providers.find((item) => item.instanceId === route.instanceId);
+  if (!source || !provider) return null;
+  const target = storeInstallTarget(provider, route.entry.kind, providers) ?? provider;
+  // Claude's installs name their source, which the server checks; Codex's cannot.
+  if (
+    route.entry.kind === "codex" &&
+    target.instanceId !== source.instanceId &&
+    !source.entry.marketplace.startsWith("openai-")
+  )
+    return "other-store";
+  return {
+    entry: listings.byAgent.get(target.instanceId) ?? source.entry,
+    sourceInstanceId: source.instanceId,
+  };
+}
+
 /** Whether the page's own Add installs this Antigravity row's entry, whose state the row reads. */
 export function primaryServesRoute(
   route: AccountServiceRoute,

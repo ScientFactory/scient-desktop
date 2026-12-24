@@ -43,7 +43,11 @@ import {
   type ConnectorRuntimeShape,
   type ScientPluginRegistryShape,
 } from "../ExtensionsServices.ts";
-import { builtInPluginContents, builtInPluginSkills } from "./BuiltInPluginContents.ts";
+import {
+  builtInPluginContents,
+  builtInPluginSkills,
+  OptionalBuiltInToolkits,
+} from "./BuiltInPluginContents.ts";
 import { BUILT_IN_SCIENT_PLUGINS, isReservedScientPluginId } from "./BuiltInPlugins.ts";
 import {
   BundleRejected,
@@ -211,6 +215,7 @@ const cleanupProblem = (subject: string, message: string, error: ExtensionsError
 const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const skillRegistry = yield* ScientSkillRegistry.ScientSkillRegistry;
+  const optionalToolkits = yield* OptionalBuiltInToolkits;
   const connectors = yield* ConnectorRuntime;
   const eligibility = yield* PluginConnectorEligibility;
   const statePath = NodePath.join(config.stateDir, SCIENT_PLUGINS_STATE_FILE);
@@ -939,7 +944,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   return ScientPluginRegistry.of({
     contents: Effect.fn("ScientPluginRegistry.contents")(function* (pluginId: string) {
       if (isReservedScientPluginId(pluginId))
-        return builtInPluginContents(pluginId, (yield* skillRegistry.current).catalog);
+        return builtInPluginContents(
+          pluginId,
+          (yield* skillRegistry.current).catalog,
+          (yield* optionalToolkits)[pluginId],
+        );
       const plugin = (yield* Ref.get(state)).plugins.find(
         (item) => item.record.pluginId === pluginId,
       );
