@@ -6,6 +6,8 @@ import {
   retainUnavailableAgentModels as retainWithAccounts,
 } from "@t3tools/provider-core/server/snapshotProbe";
 
+import { mergeProviderSnapshot } from "./ProviderRegistry.ts";
+
 const retainUnavailableAgentModels = (previous: ServerProvider, next: ServerProvider) =>
   retainWithAccounts(previous, next, previous.connection?.accounts);
 const model = (slug: string): ServerProviderModel => ({
@@ -65,6 +67,21 @@ describe("native agent catalog refresh", () => {
       expect(recovered.models).toEqual(previous.models);
     },
   );
+  it("does not keep offering an agent whose last model went away", () => {
+    const identity = {
+      driver: ProviderDriverKind.make("scient"),
+      instanceId: ProviderInstanceId.make("scient"),
+    };
+    const previous = snapshot([model("ollama/llama"), model("ollama/qwen")], identity);
+    const next = snapshot([], {
+      ...identity,
+      status: "warning",
+      auth: { status: "unknown", required: false },
+    });
+    const emptied = mergeProviderSnapshot(previous, retainUnavailableAgentModels(previous, next));
+    expect(emptied.models).toHaveLength(2);
+    expect(emptied.modelsRetained).toBeUndefined();
+  });
   it("does not infer a denial from a failed probe", () => {
     const previous = snapshot([model("anthropic/claude")]);
     expect(

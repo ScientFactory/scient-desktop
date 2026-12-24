@@ -308,6 +308,14 @@ export function resolveInstanceAutomaticModel(input: {
   return options.length > 0 ? resolveAutomaticModel(driver, options) : undefined;
 }
 
+/**
+ * Whether any listed model can run. A list is not proof: it also holds models kept only to explain
+ * why they are unavailable, such as those of an account since signed out.
+ */
+export const hasUsableModel = (
+  models: ReadonlyArray<Pick<ServerProviderModel, "unavailableReason">>,
+): boolean => models.some((model) => model.unavailableReason === undefined);
+
 /** Whether a provider can take a new chat; the web picker's `isProviderInstancePickerReady`. */
 function isProviderPickerReady(provider: ServerProvider): boolean {
   const { auth, enabled, installed, models, modelsRetained, status, subProviders } = provider;

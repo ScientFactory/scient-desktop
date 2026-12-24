@@ -588,12 +588,27 @@ it("starts Claude subscription login on install and keeps its code card availabl
   await expect.element(page.getByRole("dialog")).toBeVisible();
 });
 
-it("opens model account choice after installing Scient Agent with no sign-in methods", async () => {
+it.each([
+  ["no model", []],
+  [
+    "only a model that cannot run",
+    [
+      {
+        slug: "apple/on-device",
+        name: "Apple",
+        isCustom: false,
+        capabilities: null,
+        unavailableReason: "Its context window is too small.",
+      },
+    ],
+  ],
+])("opens model account choice after installing Scient Agent with %s", async (_case, models) => {
   setup();
   const view = (p: ServerProvider) =>
     runtimeSurface("onboarding", {
       ...p,
       driver: ProviderDriverKind.make("scient-agent"),
+      models,
       connection: {
         ...p.connection!,
         methods: [],
