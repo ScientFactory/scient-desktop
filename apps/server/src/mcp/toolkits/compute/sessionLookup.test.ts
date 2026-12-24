@@ -104,7 +104,7 @@ it.effect("says a named session has ended and how to keep working", () =>
       }),
     );
     expect(error.message).toBe(
-      "Session 'agent-old' ended: The kernel exited. Its variables are gone; files on disk are unchanged. Read its runs with scient_compute_output. To run code, omit session to use this chat's own session, which starts when needed.",
+      "Session 'agent-old' ended: The kernel exited. Its variables are gone; files on disk are unchanged. Read its runs with scient_compute_output. Omit session to run code in this chat's own session, which starts when needed, or a saved script from a clean start.",
     );
   }),
 );
@@ -223,6 +223,46 @@ it.effect("waits for a clean run through its startup and then reads the result",
       },
     );
     expect(result.run).toMatchObject({ run: RUN, status: "succeeded" });
+  }),
+);
+
+it.effect("reads a run that finished just before the subscription opened", () =>
+  Effect.gen(function* () {
+    let finished = false;
+    const result = yield* withAgent(
+      readScientComputeOutput({ session: "agent-a", run: RUN, waitSeconds: 30 }),
+      {
+        getSession: () => Effect.succeed(session("agent-a")),
+        getExecution: () => Effect.succeed(execution(finished ? "succeeded" : "running")),
+        subscribeSessions: () =>
+          Effect.sync(() => {
+            finished = true;
+            // The stream cannot replay an execution that finished before we subscribed.
+            return Stream.die("Waited for a completion that already happened.");
+          }),
+      },
+    );
+    expect(result.run.status).toBe("succeeded");
+  }),
+);
+
+it.effect("recognizes a failed startup from the subscription's initial snapshot", () =>
+  Effect.gen(function* () {
+    const failed = starting({ status: "failed", lostReason: "Python did not start." });
+    const error = yield* Effect.flip(
+      withAgent(runScientComputeFile({ path: "a.py", run: RUN, waitSeconds: 30 }), {
+        findRun: () => Effect.succeed({ session: starting(), execution: null }),
+        getSession: () => Effect.succeed(failed),
+        subscribeSessions: () =>
+          Effect.succeed(
+            Stream.concat(
+              Stream.make({ _tag: "session-snapshot", session: failed }),
+              Stream.die("The failed session sends no further events."),
+            ),
+          ),
+      }),
+    );
+    expect(error.message).toBe("Python did not start.");
   }),
 );
 
@@ -347,6 +387,6 @@ it.effect("does not replace a session the agent named, and says how it ended", (
     );
     expect(started).toEqual([]);
     expect(error.message).toContain("Session 'agent-old' ended at 2026-12-18T10:00:00.000Z");
-    expect(error.message).toContain("Omit session".toLowerCase());
+    expect(error.message).toContain("Omit session to run code in this chat's own session");
   }),
 );

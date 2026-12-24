@@ -72,6 +72,7 @@ import {
   makeScientToolListLayer,
   ScientMcpProtocol,
   ScientMcpProtocol2026,
+  isUnlistedScientTool,
 } from "./ScientMcpProtocol.ts";
 import * as PendingUploadOwners from "../assets/PendingUploadOwners.ts";
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
@@ -2530,7 +2531,10 @@ const layerToolExposure = Layer.effect(
         const allows = yield* discoverableMcpTools(scope.value).pipe(
           Effect.provideService(WorkspaceBindingResolver, resolver),
         );
-        return yield* exposure.search(providerSessionId, query, { ...options, allows });
+        return yield* exposure.search(providerSessionId, query, {
+          ...options,
+          allows: (name) => allows(name) && !isUnlistedScientTool(name),
+        });
       }),
     };
     // SCIENT-FORK:END

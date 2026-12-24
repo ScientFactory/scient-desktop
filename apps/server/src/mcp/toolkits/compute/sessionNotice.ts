@@ -70,7 +70,7 @@ export const OWN_SESSION = "this chat's own session, which starts when needed";
  * the calls that work instead.
  */
 export function endedSessionMessage(session: ComputeSessionRecord): string {
-  const next = `Read its runs with scient_compute_output. To run code, omit session to use ${OWN_SESSION}.`;
+  const next = `Read its runs with scient_compute_output. Omit session to run code in ${OWN_SESSION}, or a saved script from a clean start.`;
   const ended = endedPhrase(session);
   return session.lifetime === "fresh"
     ? `Session '${session.sessionId}' ran one file once and ${ended} ${next}`

@@ -584,8 +584,9 @@ Each revision records the runtime and any recognized lockfiles at the project ro
 can also report its installed package versions. **Environment may differ** means a recorded
 lockfile changed or disappeared. Compare the saved evidence to review what differed between runs.
 
-Agents can use `scient_results_run` with parameters and input paths, `scient_results_list`
-with the analysis path to find revision IDs, and `scient_results_compare` to compare them.
+Agents run a saved script from a clean start with parameters and input paths, and publish it like
+**Run fresh** when asked for linked results. They use `scient_results_list` with the analysis path to find revision IDs, and
+`scient_results_compare` to compare them.
 
 ## Share a result for rerun
 
@@ -730,22 +731,46 @@ run or sweep returns a run ID; ask the agent to stop it and it uses `scient_note
 
 ## Working with agents
 
+Agents can run Python in their own shell too. Scient asks them to use Compute when a result
+needs what the shell cannot give you: the project's environment on any computer, including
+Windows, without setup; a record of which code, data and runtime produced each number or
+figure; and a way to rerun or hand off that result. Every agent gets the same rule:
+
+- **Analysis you will rely on runs in Compute.** Numbers, tables and figures for you come from
+  Compute snippets or saved scripts, so each has a run in Results.
+- **Mechanical work stays in the shell.** Editing files, looking through files or logs, git and
+  starting other tools leave no Compute record, which keeps Results about your analysis.
+- **Results that change real data or go into a deliverable come from a saved script run from a
+  clean start.** The agent saves its exploration as a project script, tidies it and runs it. If
+  the script only worked because of something left over from exploring, the clean run fails and
+  the agent fixes the script before relying on it.
+
 Ask an agent to run a saved script by name, for example “Run threshold.py at its default
-threshold and tell me the recall.” The file tool uses the project's Compute runtime and records
-the run under the file. Agents use their own session by default. Ask the agent to use your open
-session when you want it to see your current variables. Both kinds of run show **Agent** in Results.
+threshold and tell me the recall.” The run starts clean in the project's Compute runtime, as
+**Run fresh** does, and is recorded under the file with **Agent** in Results. Ask the agent to use
+your open session when you want the script to see your current variables; that run keeps the
+session's state and publishes nothing.
 
-Ask for parameter values and name the input files when a script needs them. The script must read
-parameter values from `SCIENT_PARAMETERS`. Compute records the values and input paths. These runs
-use a fresh session for session-based languages. Ask to publish a result when the outputs need to
-be linked in a document.
+Ask the agent to publish when a document will use the results. That run saves what the script
+writes to `SCIENT_RESULTS_DIR` as a linked result revision, like **Run fresh** (see
+[Save and compare linked results](#save-and-compare-linked-results)); other agent runs publish
+nothing, and SQLite and batch MATLAB scripts cannot. Give parameter values and name input files
+when a script needs them. The script reads parameter values as JSON from `SCIENT_PARAMETERS`.
+Values the agent does not name keep the script's own defaults, even after a published run used
+others. For a sweep, the agent runs the saved file once per setting.
 
-Agents use the code tool for snippets and notebook tools to run cells. A run from the shell leaves
-no Compute record. Parameters passed to a saved script appear in its history and chat rows.
-Use values such as `{"threshold": 0.7}` for scripts that read `SCIENT_PARAMETERS`.
-For a sweep, the agent runs the saved file once per setting. The tool reports project files
-observed changing during the run. Expand a Compute run in chat to see its output. Agents run
-code with the same authority as your own code.
+A clean run never closes your session or the chat's. When the computer has no room for another
+one, it waits for an earlier clean run to end.
+
+Agents explore with Compute snippets in their own session for the chat. Ask the agent to save
+that work: it becomes a new project script with one `# %%` cell per step that succeeded, in the
+order it ran, or a notebook with outputs. Nothing is overwritten. Steps that failed are left out,
+and the file notes where they were, because later code may rely on what they did before stopping.
+Running the saved file repeats everything it does, including writes to databases and online
+services, so check it first. This is the agent's version of **Save as notebook** in the Console.
+
+The tool reports project files observed changing during a run. Expand a Compute run in chat to
+see its output. Agents run code with the same authority as your own code.
 
 ### Files changed outside the editor
 

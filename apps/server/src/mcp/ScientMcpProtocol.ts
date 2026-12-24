@@ -19,6 +19,10 @@ import {
 } from "./McpInvocationContext.ts";
 import { scientInvocationForMcp } from "./ScientMcpInvocation.ts";
 import { outsideCall, withProjectInput } from "./toolkits/sources/outside.ts";
+import { UNLISTED_COMPUTE_TOOLS } from "./toolkits/compute/tools.ts";
+
+/** Tools still registered for agents holding an earlier list, but left out of lists and search. */
+export const isUnlistedScientTool = (name: string): boolean => UNLISTED_COMPUTE_TOOLS.has(name);
 
 class ScientToolList extends RpcMiddleware.Service<ScientToolList>()("scient/mcp/ToolList") {}
 class ScientGreeting extends RpcMiddleware.Service<ScientGreeting>()("scient/mcp/Greeting") {}
@@ -152,6 +156,7 @@ export function makeScientToolListLayer(
             ...listed,
             tools: listed.tools
               .filter((tool) => {
+                if (isUnlistedScientTool(tool.name)) return false;
                 const operation = scientOperationCatalog.forTool(tool.name);
                 return operation === undefined
                   ? host.listed(tool.name, mcpInvocation.capabilities)

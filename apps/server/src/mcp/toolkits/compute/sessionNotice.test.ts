@@ -90,7 +90,7 @@ describe("the notice for a replaced session", () => {
       session({ sessionId: "fresh", status: "stopped", lifetime: "fresh" }),
     );
     expect(message).toBe(
-      "Session 'fresh' ran one file once and was stopped. Read its runs with scient_compute_output. To run code, omit session to use this chat's own session, which starts when needed.",
+      "Session 'fresh' ran one file once and was stopped. Read its runs with scient_compute_output. Omit session to run code in this chat's own session, which starts when needed, or a saved script from a clean start.",
     );
   });
 });

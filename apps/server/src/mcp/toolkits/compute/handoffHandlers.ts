@@ -7,6 +7,7 @@ import type { ResultHandoffVerifyInput } from "@t3tools/contracts/scientResultHa
 import * as Effect from "effect/Effect";
 
 import { agentScope, computeFailed, toolError } from "./agentComputeScope.ts";
+import { projectFilePath } from "./agentProjectPath.ts";
 
 const workspaceFolder = Effect.fn("ScientResultHandoff.workspaceFolder")(function* (
   cwd: string,
@@ -48,7 +49,7 @@ export const exportScientResults = Effect.fn("ScientResultHandoff.export")(funct
   const request = {
     cwd: scope.cwd,
     ...(input.revision ? { revision: input.revision } : {}),
-    ...(input.path === undefined ? {} : { path: input.path }),
+    ...(input.path === undefined ? {} : { path: yield* projectFilePath(scope, input.path) }),
   };
   if (input.previewOnly === true) {
     return yield* scope.gateway.resultHandoffChoices(request).pipe(Effect.mapError(computeFailed));

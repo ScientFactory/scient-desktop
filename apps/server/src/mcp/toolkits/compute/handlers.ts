@@ -18,6 +18,7 @@ import {
   type ComputeManagedRuntimeStatus,
   type ComputeOutput,
   type ComputeSessionRecord,
+  type ComputeSessionStreamEvent,
   type ComputeRunHistoryInput,
   type ComputeSubmitProjectExecutionInput,
 } from "@t3tools/contracts/scient-compute";
@@ -28,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { missingPythonModule } from "@t3tools/shared/pythonPackages";
@@ -61,6 +63,7 @@ import {
   previewScientDataView,
   profileScientData,
 } from "./dataHandlers.ts";
+import { SAVED_SESSION_REPEATS_WRITES } from "../../../scient/compute/ComputeConsoleNotebook.ts";
 import { chosenRuntime } from "../../../scient/compute/ComputeSessionService.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
 import { computeTranscript, prepareTranscript } from "./computeTranscript.ts";
@@ -79,6 +82,7 @@ import {
   listScientResults,
   runScientResults,
   scientResultMarkdown,
+  scriptForAgent,
 } from "./resultHandlers.ts";
 import {
   ScientComputeToolkit,
@@ -106,6 +110,17 @@ const RECENT_RUNS = 5;
  */
 const stillRunning = (sessionId: string, runId: string) =>
   `(still running; to wait for it, call scient_compute_output with session '${sessionId}', run '${runId}' and waitSeconds up to 1800)`;
+/** The same for a file run outside any session, which scient_compute_run_file reads back. */
+const fileStillRunning = (path: string, runId: string) =>
+  `(still running; to wait for it, call scient_compute_run_file with path '${path}', run '${runId}' and waitSeconds up to 1800)`;
+
+/** The saved script a one-run session ran from a clean start, or null for any other run. */
+const cleanRunPath = (session: ComputeSessionRecord, execution: ComputeExecutionRecord | null) => {
+  const source = execution?.request.source;
+  return session.lifetime === "fresh" && source?._tag === "document" && source.origin === "file"
+    ? source.path
+    : null;
+};
 
 function ownerLabel(session: ComputeSessionRecord, threadId: string): string {
   const owner = session.owner;
@@ -264,40 +279,38 @@ const withNotice = <A extends { readonly session: ComputeToolSession }>(
 const isFinished = (execution: ComputeExecutionRecord) =>
   execution.result !== null && TERMINAL_COMPUTE_EXECUTION_STATUSES.has(execution.result.status);
 
-/** Waits on the session stream; `null` means the run is still going when the wait ends. */
+const subscribeSessions = (scope: AgentScope) =>
+  scope.gateway.subscribeSessions({ cwd: scope.cwd }).pipe(Effect.mapError(computeFailed));
+
+/** A fresh session can end before producing any execution receipt. */
 const awaitFinished = (
-  scope: AgentScope,
+  events: Stream.Stream<ComputeSessionStreamEvent>,
   sessionId: ComputeSessionId,
   executionId: ComputeExecutionId,
   waitSeconds: number,
   fresh = false,
 ) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const events = yield* scope.gateway.subscribeSessions({ cwd: scope.cwd });
-      return yield* events.pipe(
-        Stream.filter(
-          (event) =>
-            (event._tag === "execution-updated" &&
-              event.sessionId === sessionId &&
-              event.execution.request.executionId === executionId &&
-              isFinished(event.execution)) ||
-            (fresh &&
-              event._tag === "session-updated" &&
-              event.session.sessionId === sessionId &&
-              TERMINAL_COMPUTE_SESSION_STATUSES.has(event.session.status)),
-        ),
-        Stream.runHead,
-        Effect.timeoutOption(Duration.seconds(waitSeconds)),
-        Effect.map(Option.flatten),
-        Effect.map(
-          Option.flatMap((event) =>
-            event._tag === "execution-updated" ? Option.some(event.execution) : Option.none(),
-          ),
-        ),
-      );
-    }),
-  ).pipe(Effect.mapError(computeFailed));
+  events.pipe(
+    Stream.filter(
+      (event) =>
+        (event._tag === "execution-updated" &&
+          event.sessionId === sessionId &&
+          event.execution.request.executionId === executionId &&
+          isFinished(event.execution)) ||
+        (fresh &&
+          (event._tag === "session-updated" || event._tag === "session-snapshot") &&
+          event.session.sessionId === sessionId &&
+          TERMINAL_COMPUTE_SESSION_STATUSES.has(event.session.status)),
+    ),
+    Stream.runHead,
+    Effect.timeoutOption(Duration.seconds(waitSeconds)),
+    Effect.map(Option.flatten),
+    Effect.map(
+      Option.flatMap((event) =>
+        event._tag === "execution-updated" ? Option.some(event.execution) : Option.none(),
+      ),
+    ),
+  );
 
 const readExecution = (
   scope: AgentScope,
@@ -337,14 +350,22 @@ const waitedRun = Effect.fn("ScientComputeToolkit.waitedRun")(function* (
 ) {
   let execution = yield* readExecution(scope, session, executionId);
   if ((execution === null ? isLive(session) : !isFinished(execution)) && waitSeconds > 0) {
-    yield* awaitFinished(
-      scope,
-      session.sessionId,
-      executionId,
-      waitSeconds,
-      session.lifetime === "fresh",
+    execution = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const events = yield* subscribeSessions(scope);
+        // Only session snapshots are replayed. A completion before subscription is on disk.
+        const latest = yield* readExecution(scope, session, executionId);
+        if (latest !== null && isFinished(latest)) return latest;
+        yield* awaitFinished(
+          events,
+          session.sessionId,
+          executionId,
+          waitSeconds,
+          session.lifetime === "fresh",
+        );
+        return yield* readExecution(scope, session, executionId);
+      }),
     );
-    execution = yield* readExecution(scope, session, executionId);
   }
   return { session: yield* refreshed(scope, session), execution };
 });
@@ -486,7 +507,7 @@ const submitAgentExecution = Effect.fn("ScientComputeToolkit.submitAgentExecutio
     Effect.gen(function* () {
       // Subscribe before submitting so a fast run cannot finish unobserved.
       const finished = yield* awaitFinished(
-        scope,
+        yield* subscribeSessions(scope),
         session.sessionId,
         executionId,
         input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS,
@@ -579,9 +600,7 @@ const describeFileRun = (run: AnalysisRunSnapshot) => {
       output: [
         run.receipt.failureMessage,
         output.slice(-MAXIMUM_FILE_RUN_OUTPUT),
-        isFinishedRun(run)
-          ? null
-          : `(still running; to wait for it, call scient_compute_run_file with path '${run.source.relativePath}', run '${run.receipt.runId}' and waitSeconds up to 1800)`,
+        isFinishedRun(run) ? null : fileStillRunning(run.source.relativePath, run.receipt.runId),
       ]
         .filter((part) => part !== null && part !== undefined && part.length > 0)
         .join("\n"),
@@ -594,6 +613,16 @@ const describeFileRun = (run: AnalysisRunSnapshot) => {
     changed: [...(run.writtenFiles ?? []), ...run.artifacts.map((artifact) => artifact.label)],
   };
 };
+
+const OUTSIDE_WORKSPACE_ERRORS: ReadonlySet<unknown> = new Set([
+  "WorkspacePathOutsideRootError",
+  "WorkspaceFilePathEscapeError",
+]);
+const isOutsideWorkspace = (cause: unknown) =>
+  typeof cause === "object" &&
+  cause !== null &&
+  "_tag" in cause &&
+  OUTSIDE_WORKSPACE_ERRORS.has(cause._tag);
 
 function unreadableFileMessage(scope: AgentScope, path: string, reason: string): string {
   switch (reason) {
@@ -608,6 +637,40 @@ function unreadableFileMessage(scope: AgentScope, path: string, reason: string):
       return `Cannot read '${path}' in this chat's workspace (${scope.cwd}).`;
   }
 }
+
+/**
+ * The revision a clean run of a saved file made, found by the run itself, so a sweep's runs each
+ * report their own numbers. Empty for a run nobody asked to publish; a failed or unfinished run
+ * reports nothing either, since its own output says why. `asked` runs always get an answer.
+ */
+const cleanRunPublication = Effect.fn("ScientComputeToolkit.cleanRunPublication")(function* (
+  scope: AgentScope,
+  session: ComputeSessionRecord,
+  execution: ComputeExecutionRecord | null,
+  asked = false,
+) {
+  const scriptPath = cleanRunPath(session, execution);
+  if (scriptPath === null || execution?.result?.status !== "succeeded") return {};
+  const { sessionId, executionId } = execution.request;
+  const unread = asked
+    ? {
+        unpublished: `Whether this run's results were published could not be read yet. Check with scient_compute_output, session '${sessionId}' and run '${executionId}'.`,
+      }
+    : {};
+  const outcome = yield* scope.gateway
+    .resultPublication({ cwd: scope.cwd, sessionId, executionId, scriptPath })
+    .pipe(Effect.orElseSucceed(() => ({ _tag: "unavailable" as const })));
+  if (outcome._tag === "failed") return { unpublished: outcome.message };
+  if (outcome._tag === "unavailable" || outcome.revision === undefined) return unread;
+  const { revision } = outcome;
+  const { scripts } = yield* scope.gateway
+    .listResults({ cwd: scope.cwd, revision })
+    .pipe(Effect.orElseSucceed(() => ({ scripts: [] })));
+  const script = scripts.find(({ latest }) => latest.revision === revision);
+  if (script === undefined) return unread;
+  const { latest, values, figures, tables } = scriptForAgent(script);
+  return { published: { revision: latest, values, figures, tables } };
+});
 
 /** A session run read back once it finishes or the wait ends, shaped like a file run's result. */
 const readSessionRun = Effect.fn("ScientComputeToolkit.readSessionRun")(function* (
@@ -629,6 +692,7 @@ const readSessionRun = Effect.fn("ScientComputeToolkit.readSessionRun")(function
       : yield* describeRun(scope, current, execution, includeImages)),
     runtime: current.runtime?.displayName ?? current.label,
     wrote: execution?.result?.writtenFiles ?? [],
+    ...(yield* cleanRunPublication(scope, current, execution)),
   };
 });
 
@@ -647,8 +711,46 @@ function parameterJsonText(value: Schema.Json): string {
   return JSON.stringify(value);
 }
 
+/**
+ * Waits for room between clean runs, which end by themselves. Two agents or a sweep then take
+ * turns instead of failing, and no session is closed for them.
+ */
+const CLEAN_RUN_ROOM_CHECK = Duration.seconds(1);
+
+/** No room for a clean run: what the agent can do without losing anyone's variables. */
+const noRoomForCleanRun = Effect.fn("ScientComputeToolkit.noRoomForCleanRun")(function* (
+  scope: AgentScope,
+  languageId: string,
+  relativePath: string,
+  message: string,
+  canReuseSession: boolean,
+) {
+  const own = yield* scope.gateway
+    .ownedSessions({ cwd: scope.cwd, owner: { _tag: "agent", threadId: scope.threadId } })
+    .pipe(
+      Effect.map((sessions) =>
+        sessions.findLast(
+          (session) =>
+            session.status === "ready" &&
+            session.languageId === languageId &&
+            session.lifetime !== "fresh",
+        ),
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+  return toolError(
+    "compute-failed",
+    `'${relativePath}' could not start in a fresh session. ${message} Wait for a run to finish and try again.${
+      own === undefined || !canReuseSession
+        ? ""
+        : ` To run it with this chat's variables instead, pass session '${own.sessionId}'.`
+    }`,
+  );
+});
+
 export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(function* (input: {
   readonly path: string;
+  readonly publish?: boolean | undefined;
   readonly parameters?: AgentFileParameters | undefined;
   readonly inputs?: ReadonlyArray<string> | undefined;
   readonly session?: string | undefined;
@@ -682,6 +784,15 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
     return yield* toolError(
       "compute-failed",
       `Pass run without session: scient_compute_run_file finds run '${input.run}' by its id. Or call scient_compute_output with session '${input.session}' and run '${input.run}'.`,
+    );
+  }
+  const publish = input.publish === true;
+  if (publish && (input.session !== undefined || input.run !== undefined)) {
+    return yield* toolError(
+      "compute-failed",
+      input.run === undefined
+        ? "Only a run from a clean start can publish, because anyone can repeat it. Omit session to publish."
+        : "publish starts a new run, so it cannot go with run. A run that published says so when you read it.",
     );
   }
   const waited = (
@@ -765,7 +876,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
   if (requestedSession !== undefined && requestedSession.languageId !== language) {
     return yield* toolError(
       "compute-failed",
-      `Session '${requestedSession.sessionId}' runs ${requestedSession.languageId}, but '${relativePath}' ${language === undefined ? "does not run in a session" : `is ${language}`}. Omit session to use this chat's own session for the file.`,
+      `Session '${requestedSession.sessionId}' runs ${requestedSession.languageId}, but '${relativePath}' ${language === undefined ? "does not run in a session" : `is ${language}`}. Omit session to run the file from a clean start.`,
     );
   }
   const sqlite = language === "sql" && isSqliteScript(file.contents);
@@ -807,16 +918,20 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
       bufferState: "saved",
       range: null,
     } as const;
-    if (hasSetup) {
+    // A saved script runs from a clean start unless the caller names a session to run it in, so
+    // what passes here also passes for whoever reruns the file. Omitted parameters and inputs are
+    // the script's own, never those of an earlier published run, so equal calls run equal code.
+    if (requestedSession === undefined) {
       const sessionId = ComputeSessionId.make(NodeCrypto.randomUUID());
       const executionId = ComputeExecutionId.make(NodeCrypto.randomUUID());
+      const waitSeconds = input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS;
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const finished = yield* awaitFinished(
-            scope,
+            yield* subscribeSessions(scope),
             sessionId,
             executionId,
-            input.waitSeconds ?? DEFAULT_RUN_WAIT_SECONDS,
+            waitSeconds,
             true,
           ).pipe(Effect.forkScoped);
           const session = yield* gateway
@@ -827,16 +942,38 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
               executable: null,
               owner: { _tag: "agent", threadId: scope.threadId },
               requester: "agent",
-              publishResults: false,
+              ...(publish ? {} : { publishResults: false as const }),
               runOnce: {
                 executionId,
                 code: file.contents,
                 source,
                 actor: { _tag: "agent", threadId: scope.threadId },
+                ...(publish ? { parameters: {}, inputs: [] } : {}),
                 ...setup,
               },
             })
-            .pipe(Effect.mapError(computeFailed));
+            .pipe(
+              Effect.retry({
+                while: (error) => error.reason === "capacity-reached",
+                schedule: Schedule.spaced(CLEAN_RUN_ROOM_CHECK).pipe(
+                  Schedule.upTo({ duration: Duration.seconds(waitSeconds) }),
+                ),
+              }),
+              Effect.catch((error) =>
+                error.reason === "capacity-reached"
+                  ? Effect.flatMap(
+                      noRoomForCleanRun(
+                        scope,
+                        language,
+                        relativePath,
+                        error.message,
+                        !hasSetup && !publish,
+                      ),
+                      Effect.fail,
+                    )
+                  : Effect.fail(computeFailed(error)),
+              ),
+            );
           const done = yield* Fiber.join(finished);
           const current = yield* refreshed(scope, session);
           const execution = Option.isSome(done)
@@ -851,6 +988,7 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
               ...(yield* describeRun(scope, current, execution, input.includeImages ?? true)),
               runtime,
               wrote: execution.result?.writtenFiles ?? [],
+              ...(yield* cleanRunPublication(scope, current, execution, publish)),
             };
           }
           return {
@@ -890,6 +1028,12 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
       `Nothing on this computer runs '${relativePath}'. scient_compute_inventory lists what is installed.`,
     );
   }
+  if (publish) {
+    return yield* toolError(
+      "compute-failed",
+      `Runs of '${relativePath}' use ${runtime.label}, which cannot publish linked results. Linked results come from Python, R, Julia and DuckDB SQL. Omit publish to run it.`,
+    );
+  }
   const runId = AnalysisRunId.make(NodeCrypto.randomUUID());
   const run = yield* waited(
     relativePath,
@@ -905,6 +1049,85 @@ export const runScientComputeFile = Effect.fn("ScientComputeToolkit.runFile")(fu
     }),
   ).pipe(Effect.mapError(computeFailed));
   return describeFileRun(run);
+});
+
+const isNotebookPath = (path: string) => path.toLowerCase().endsWith(".ipynb");
+
+const MAXIMUM_LISTED_OMISSIONS = 20;
+
+/**
+ * Saves what worked in the chat's own sessions of one language (all of them, oldest first, so work
+ * from before a restart or a closed idle session is kept), or in a named session.
+ */
+export const saveScientComputeSession = Effect.fn("ScientComputeToolkit.save")(function* (input: {
+  readonly path: string;
+  readonly session?: string | undefined;
+}) {
+  const scope = yield* agentScope();
+  const relativePath = yield* projectFilePath(scope, input.path);
+  const fileLanguage = isNotebookPath(relativePath) ? null : fileSessionLanguage(relativePath);
+  if (fileLanguage === undefined) {
+    return yield* toolError(
+      "compute-failed",
+      "Save as .ipynb or as a script in a Compute language: .py, .r, .jl, .sql or .m.",
+    );
+  }
+  const sessions: ReadonlyArray<ComputeSessionRecord> =
+    input.session !== undefined
+      ? [yield* requireSession(scope, input.session, "existing")]
+      : yield* scope.gateway
+          .ownedSessions({ cwd: scope.cwd, owner: { _tag: "agent", threadId: scope.threadId } })
+          .pipe(
+            Effect.mapError(computeFailed),
+            Effect.map((all) => {
+              const mine = all
+                // A clean run's code is already a project file.
+                .filter((session) => session.lifetime !== "fresh")
+                .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
+              const language = fileLanguage ?? mine.at(-1)?.languageId;
+              return mine.filter((session) => session.languageId === language);
+            }),
+          );
+  const language = sessions[0]?.languageId;
+  if (language === undefined) {
+    return yield* toolError(
+      "session-not-found",
+      fileLanguage === null
+        ? "This chat has no Compute session to save yet. Run code with scient_compute_run first."
+        : `This chat has no ${fileLanguage} session to save yet. Run code with scient_compute_run first.`,
+    );
+  }
+  if (fileLanguage !== null && language !== fileLanguage) {
+    return yield* toolError(
+      "compute-failed",
+      `Session '${sessions[0]?.sessionId}' runs ${language}. Save it as .ipynb or with that language's extension.`,
+    );
+  }
+  const saved = yield* scope.gateway
+    .saveSessionFile({ cwd: scope.cwd, sessions, relativePath })
+    .pipe(
+      Effect.mapError((error) =>
+        isOutsideWorkspace(error.cause)
+          ? toolError("compute-failed", outsideWorkspaceMessage(scope, input.path))
+          : computeFailed(error),
+      ),
+    );
+  const { omitted } = saved;
+  return {
+    path: saved.relativePath,
+    cells: saved.cells,
+    leftOut: omitted
+      .slice(-MAXIMUM_LISTED_OMISSIONS)
+      .map(({ executionId, status }) => ({ run: executionId, status })),
+    note: [
+      ...(omitted.length === 0
+        ? []
+        : [
+            `${omitted.length} ${omitted.length === 1 ? "run that did not succeed is" : "runs that did not succeed are"} not in the file, which notes where each was. Later code may depend on what ${omitted.length === 1 ? "it" : "they"} did before stopping.`,
+          ]),
+      SAVED_SESSION_REPEATS_WRITES,
+    ].join(" "),
+  };
 });
 
 export const readScientComputeOutput = Effect.fn("ScientComputeToolkit.output")(function* (input: {
@@ -969,9 +1192,12 @@ const describeSessionRun = Effect.fn("ScientComputeToolkit.describeSessionRun")(
   includeImages: boolean,
 ) {
   const { session: current, execution } = yield* waitedRun(scope, session, runId, waitSeconds);
-  return execution === null
-    ? yield* describeUnstartedRun(scope, current, runId)
-    : yield* describeRun(scope, current, execution, includeImages);
+  return {
+    ...(execution === null
+      ? yield* describeUnstartedRun(scope, current, runId)
+      : yield* describeRun(scope, current, execution, includeImages)),
+    ...(yield* cleanRunPublication(scope, current, execution)),
+  };
 });
 
 export const listScientComputeSessions = Effect.fn("ScientComputeToolkit.sessions")(function* (
@@ -1229,6 +1455,7 @@ const handlers = {
   scient_notebook_stop: stopScientNotebook,
   scient_compute_run: runScientCompute,
   scient_compute_run_file: runScientComputeFile,
+  scient_compute_save: saveScientComputeSession,
   scient_compute_output: readScientComputeOutput,
   scient_compute_sessions: listScientComputeSessions,
   scient_compute_variables: listScientComputeVariables,
