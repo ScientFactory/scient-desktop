@@ -164,8 +164,9 @@ export type OmpProviderStatus = ServerProviderDraft & {
 };
 
 /**
- * The product lists only models it can use, so a listed model whose account is not signed in needs
- * no sign-in: Ollama's key, for one, is optional.
+ * The product lists only models it would try, so it does not count on a sign-in for a listed model
+ * whose account has none: Ollama's key, for one, is optional. It may list a server's cached models
+ * after that server starts to refuse; the first turn on one shows that.
  */
 const withOptionalSignIns = (
   accounts: ReadonlyArray<ProviderConnectionAccount>,

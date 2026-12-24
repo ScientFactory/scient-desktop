@@ -59,8 +59,8 @@ export const ProviderConnectionAccount = Schema.Struct({
   /** A sign-in is stored for it, so signing out has something to remove. */
   canDisconnect: Schema.Boolean,
   /**
-   * Not signed in, and its models run anyway, as on a local server that asks for no key. Absent
-   * once a failure proves the server wants one.
+   * Not signed in, but the provider offers its models anyway, as for a local server that usually
+   * asks for no key. A server may still refuse; a turn that proves it does clears this.
    */
   signInOptional: Schema.optionalKey(Schema.Literal(true)),
   /**
