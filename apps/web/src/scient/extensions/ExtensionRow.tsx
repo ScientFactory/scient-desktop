@@ -58,7 +58,7 @@ export type ExtensionTarget =
   | { readonly kind: "account"; readonly serviceId: string };
 
 /** The detail page of `target`, carrying the settings scope like every settings link. */
-function ExtensionLink({
+export function ExtensionLink({
   target,
   className,
   children,

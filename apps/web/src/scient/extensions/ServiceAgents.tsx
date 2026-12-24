@@ -33,20 +33,17 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
-import { areStoreTwins } from "./extensionsView";
+import { areStoreTwins, installedStorePlugin } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import {
   primaryServesRoute,
+  routeListing,
   servedRouteIds,
   storeInstallKey,
   type StoreInstallKey,
+  type StoreListings,
 } from "./serviceAgentActions";
-import {
-  needsAntigravityConnectionSignIn,
-  StoreInstall,
-  storeProviders,
-  useStoreInstall,
-} from "./StoreInstall";
+import { needsAntigravityConnectionSignIn, storeProviders, useStoreInstall } from "./StoreInstall";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
 
 /**
@@ -75,13 +72,17 @@ export function useAccountService(service: AccountService) {
     serviceInventoryRead(providerInventory.phase),
     messages,
   );
-  // A Claude plugin added for one agent reaches the others that load Claude's plugins too.
+  // A Claude plugin added for one agent reaches the others that load Claude's plugins too. Codex's
+  // whole store is left alone: what it lists does not change with a connection.
   const reread = () => {
     if (providerInventory.readDenied) return;
     for (const route of routes)
       void act({
         environmentId,
-        input: { instanceId: route.instanceId, action: { type: "refresh-inventory" } },
+        input: {
+          instanceId: route.instanceId,
+          action: { type: "refresh-inventory", connectionsOnly: true },
+        },
       });
   };
   useWindowFocusRefresh(() => {
@@ -110,33 +111,32 @@ export function useAccountService(service: AccountService) {
   };
 }
 
-/** One agent's Add for a store plugin, named for the agent that keeps it. */
+/** One agent's Connect for a store plugin: it installs the copy that agent loads. */
 function StoreRouteAction({
-  route,
+  label,
+  entry,
+  sourceInstanceId,
   provider,
   refresh,
 }: {
-  readonly route: StorePluginRoute;
+  readonly label: string;
+  readonly entry: StorePluginRoute["entry"] | ProviderStoreEntry;
+  readonly sourceInstanceId?: string | undefined;
   readonly provider: ServerProvider;
   readonly refresh: () => void;
 }) {
   const gt = useGT();
-  const { target, allowed, lock, install } = useStoreInstall(provider, route.entry, refresh);
+  const { allowed, lock, install } = useStoreInstall(provider, entry, refresh, sourceInstanceId);
   return (
     <>
       <Button
         variant="ghost-primary"
         size="sm"
+        aria-label={lock.busy ? undefined : gt`Connect ${{ name: label }}`}
         disabled={!allowed || lock.locked}
         onClick={install}
       >
-        {lock.busy
-          ? gt`Adding…`
-          : target.driver === "codex"
-            ? gt`Add to Codex`
-            : target.driver === "claudeAgent"
-              ? gt`Add to Claude Code`
-              : gt`Add to Scient Agent`}
+        {lock.busy ? gt`Connecting…` : gt({ context: "verb, connects a service" })`Connect`}
       </Button>
       <ActionFeedback feedback={lock.feedback} />
     </>
@@ -178,6 +178,7 @@ const ROUTE_STATE_TEXT = {
 function RouteAction({
   service,
   route,
+  listing,
   provider,
   open,
   reread,
@@ -185,6 +186,7 @@ function RouteAction({
 }: {
   readonly service: AccountService;
   readonly route: AccountServiceRoute;
+  readonly listing: Exclude<ReturnType<typeof routeListing>, "other-store">;
   readonly provider: ServerProvider | undefined;
   readonly open: (page: string) => void;
   readonly reread: () => void;
@@ -206,8 +208,22 @@ function RouteAction({
               : gt`Connect on claude.ai`}
       </Button>
     );
+  if (route.state === "add" && listing?.entry.disabledReason)
+    return (
+      <StatusText>
+        <T>Unavailable</T>
+      </StatusText>
+    );
   if (route.state === "add" && provider && !served)
-    return <StoreRouteAction route={route} provider={provider} refresh={reread} />;
+    return (
+      <StoreRouteAction
+        label={route.label}
+        entry={listing ? { ...listing.entry, id: route.entry.id } : route.entry}
+        sourceInstanceId={listing?.sourceInstanceId}
+        provider={provider}
+        refresh={reread}
+      />
+    );
   if ((route.state === "sign-in" || route.state === "update") && provider)
     return <AgentSetupLink provider={provider} />;
   return (
@@ -368,9 +384,10 @@ function AntigravityServiceRow({
             <T>Not added</T>
           </StatusText>
         ) : (
-          <StoreInstall
-            provider={provider}
+          <StoreRouteAction
+            label={route.label}
             entry={entry.data!}
+            provider={provider}
             refresh={() => registry.refresh(atom)}
           />
         )
@@ -384,6 +401,8 @@ interface ServiceAgentsProps {
   readonly showPluginLink?: boolean;
   /** The install the page's own Add runs; rows it serves show their status, not a second Add. */
   readonly primary?: StoreInstallKey | undefined;
+  /** For a plugin from a store: which listing each agent would install. */
+  readonly listings?: StoreListings | undefined;
 }
 
 /** Each agent's place for a service, with its action, as on Gmail's page and plugin pages. */
@@ -396,6 +415,7 @@ export function ServiceAgentsList({
   service,
   showPluginLink = false,
   primary,
+  listings,
   access,
 }: ServiceAgentsProps & { readonly access: ReturnType<typeof useAccountService> }) {
   const gt = useGT();
@@ -460,8 +480,15 @@ export function ServiceAgentsList({
                 served={primaryServesRoute(route, primary)}
               />
             ) : null;
+          const listing = routeListing(route, providers, listings);
+          if (listing === "other-store") return null;
+          const unavailable = route.state === "add" ? listing?.entry.disabledReason : undefined;
           const plugin =
-            showPluginLink && provider ? accountServicePlugin(provider, service) : undefined;
+            showPluginLink && provider
+              ? isAccountRoute(route)
+                ? accountServicePlugin(provider, service)
+                : installedStorePlugin(provider, route.entry.id)
+              : undefined;
           return (
             <AgentRow
               key={route.instanceId}
@@ -476,13 +503,18 @@ export function ServiceAgentsList({
                   >
                     <T>Manage plugin</T>
                   </Link>
+                ) : unavailable ? (
+                  <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {unavailable}
+                  </span>
                 ) : undefined
               }
-              caption={caption(route)}
+              caption={unavailable ? undefined : caption(route)}
               action={
                 <RouteAction
                   service={service}
                   route={route}
+                  listing={listing}
                   provider={provider}
                   open={open}
                   reread={reread}
@@ -507,27 +539,21 @@ export function ServiceAgentsList({
 const STORE_KINDS = ["shared", "codex", "antigravity"] as const;
 
 /**
- * A store plugin's page lists every agent, when other agents' stores have the same service: each
- * agent's row adds its own store's copy, as a service page does.
+ * A store plugin as a service: every agent that can load this listing, or its twin from that
+ * agent's own store, once those stores answer. `provider` is the agent whose store lists it.
  */
-export function StoreEntryAgents({
-  entry,
-  provider,
-}: {
-  readonly entry: ProviderStoreEntry;
-  /** The agent whose store the page shows; its Add is the page's own. */
-  readonly provider: ServerProvider;
-}) {
-  const gt = useGT();
+function useStoreEntryService(entry: ProviderStoreEntry, provider: ServerProvider) {
   const { environmentId, providers } = useExtensionsEnvironment();
-  // Every agent reading another store, searched for this entry's name: instances can read
-  // different homes, so one may list a copy another does not.
-  const others = STORE_KINDS.filter((kind) => kind !== entry.kind).flatMap((kind) =>
-    storeProviders(providers, kind).map((reader) => ({ kind, reader })),
+  // Every other agent's store, searched for this entry's name: instances can read different
+  // homes, so one may list a copy another does not.
+  const readers = STORE_KINDS.flatMap((kind) =>
+    storeProviders(providers, kind)
+      .filter((reader) => reader.instanceId !== provider.instanceId)
+      .map((reader) => ({ kind, reader })),
   );
   const matches = useAtomValue(
     Atom.make((get) =>
-      others.flatMap(({ kind, reader }) => {
+      readers.flatMap(({ kind, reader }) => {
         const result = get(
           extensionsProviderStorePage({
             environmentId,
@@ -540,25 +566,36 @@ export function StoreEntryAgents({
             },
           }),
         );
-        const twin = (Option.getOrNull(AsyncResult.value(result))?.entries ?? []).find(
-          (candidate) => areStoreTwins(candidate, entry),
+        const listing = (Option.getOrNull(AsyncResult.value(result))?.entries ?? []).find(
+          (candidate) =>
+            kind === entry.kind ? candidate.id === entry.id : areStoreTwins(candidate, entry),
         );
-        return twin ? [[kind, twin.id] as const] : [];
+        return listing ? [{ kind, instanceId: reader.instanceId, entry: listing }] : [];
       }),
     ),
   );
-  // One copy per store. Readers of one store that list it under different ids (separate Claude
-  // homes with differently named marketplaces) leave that store out: one id serves every agent
-  // reading it, and a wrong id would fail to install.
+  // One copy per other store. Readers of one store that list it under different ids (separate
+  // Claude homes with differently named marketplaces) leave that store out: one id serves every
+  // agent reading it, and a wrong id would fail to install.
   const found = matches.filter(
-    ([kind, id], index) =>
-      matches.findIndex(([other]) => other === kind) === index &&
-      matches.every(([other, otherId]) => other !== kind || otherId === id),
+    (match, index) =>
+      match.kind !== entry.kind &&
+      matches.findIndex(({ kind }) => kind === match.kind) === index &&
+      matches.every(({ kind, entry: { id } }) => kind !== match.kind || id === match.entry.id),
   );
-  if (found.length === 0) return null;
+  const listings: StoreListings = {
+    sources: Object.fromEntries([
+      [entry.kind, { instanceId: provider.instanceId, entry }],
+      ...found.map((match) => [match.kind, match]),
+    ]),
+    byAgent: new Map([
+      [provider.instanceId, entry],
+      ...matches.map((match) => [match.instanceId, match.entry] as const),
+    ]),
+  };
   const ids: Partial<Record<ProviderStoreEntry["kind"], string>> = Object.fromEntries([
     [entry.kind, entry.id],
-    ...found,
+    ...found.map((match) => [match.kind, match.entry.id]),
   ]);
   const service: AccountService = {
     id: `store:${entry.kind}:${entry.id}`,
@@ -572,9 +609,44 @@ export function StoreEntryAgents({
       ...(ids.antigravity ? { antigravity: ids.antigravity } : {}),
     },
   };
+  return { service, listings, hasTwin: found.length > 0 };
+}
+
+/**
+ * A store plugin's page lists every agent, when other agents' stores have the same service: each
+ * agent's row adds its own store's copy, as a service page does.
+ */
+export function StoreEntryAgents({
+  entry,
+  provider,
+}: {
+  readonly entry: ProviderStoreEntry;
+  /** The agent whose store the page shows; its Connect is the page's own. */
+  readonly provider: ServerProvider;
+}) {
+  const gt = useGT();
+  const { providers } = useExtensionsEnvironment();
+  const { service, listings, hasTwin } = useStoreEntryService(entry, provider);
+  if (!hasTwin) return null;
   return (
     <DetailSection title={gt`Your agents`}>
-      <ServiceAgents service={service} primary={storeInstallKey(provider, entry, providers)} />
+      <ServiceAgents
+        service={service}
+        listings={listings}
+        primary={storeInstallKey(provider, entry, providers)}
+      />
     </DetailSection>
   );
+}
+
+/** The same agents in a store row's card, where each one has its own Connect. */
+export function StoreEntryAgentsCard({
+  entry,
+  provider,
+}: {
+  readonly entry: ProviderStoreEntry;
+  readonly provider: ServerProvider;
+}) {
+  const { service, listings } = useStoreEntryService(entry, provider);
+  return <ServiceAgents service={service} listings={listings} showPluginLink />;
 }

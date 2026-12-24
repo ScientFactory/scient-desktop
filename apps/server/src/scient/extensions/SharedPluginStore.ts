@@ -1,4 +1,3 @@
-import { claudePicks, prioritizeStorePicks } from "./StorePicks.ts";
 import type {
   ExtensionPluginContents,
   ProviderStoreEntry,
@@ -566,7 +565,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
       );
       const [start, snapshot, extra] = (input.cursor || "0").split(":");
       const offset = Number(start);
-      const directory = !terms.length && !input.category && !input.preview;
+      const directory = !terms.length && !input.category;
       if (
         !start ||
         !Number.isSafeInteger(offset) ||
@@ -592,9 +591,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
           message: "Refresh the store to load the remaining plugins.",
         };
       }
-      if (!terms.length && input.preview) {
-        prioritizeStorePicks(matching, claudePicks, officialListing);
-      } else if (version) {
+      if (version) {
         const installs = snapshots.get(version)!;
         // Other configured marketplaces keep their positions.
         const official = matching.filter(officialListing);
@@ -603,6 +600,14 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         let index = 0;
         for (const [i, item] of matching.entries())
           if (officialListing(item)) matching[i] = official[index++]!;
+      }
+      // A shelf offers what can be added now, the ranked store first.
+      if (directory && input.preview) {
+        const last = ({ entry }: (typeof matching)[number]) =>
+          entry.installed || entry.disabledReason ? 2 : 0;
+        matching.sort(
+          (a, b) => last(a) + (officialListing(a) ? 0 : 1) - last(b) - (officialListing(b) ? 0 : 1),
+        );
       }
       const limit = Math.min(input.limit ?? (input.preview ? 6 : 30), 50);
       return {
@@ -615,6 +620,10 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
         ...(result.sourceFailures.length ? { sourceFailures: result.sourceFailures } : {}),
         ...(offset + limit < matching.length
           ? { nextCursor: String(offset + limit) + (version ? ":" + version : "") }
+          : {}),
+        // Only a page that starts with counted plugins is led by them.
+        ...(version && matching[0] && snapshots.get(version)?.has(matching[0].entry.id)
+          ? { order: "installs" as const }
           : {}),
         canAddOfficialStore: result.canAddOfficialStore,
         officialStoreConfigured: result.officialStoreConfigured,

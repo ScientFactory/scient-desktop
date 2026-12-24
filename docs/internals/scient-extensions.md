@@ -73,6 +73,8 @@ The Discover row's **Connect**, the same whether or not an agent has the service
 these routes in a card (`ConnectService.tsx`), the same list as the service's page,
 so the person picks the agent before anything opens or installs. The row, not the
 card, holds the state, so a sign-in finished after the card closed is still noticed.
+A store plugin's row opens the same card. Its installs name the agent whose store listed it
+(`routeListing`), since another home's marketplace can share the name and hold another plugin.
 An `add` installs in place through `useStoreInstall`, the store pages' own install,
 so a Claude plugin for Scient Agent goes into a Claude instance.
 
@@ -1082,9 +1084,9 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
   Antigravity preserves Google's official and partner feed order in the full store.
-  Discover alone promotes Scient's picks. When browsing the full Claude Code
-  store, the server orders official plugins by Anthropic's public unique install
-  counts. Other sources keep their positions. Only the fixed public statistics
+  Its Discover shelf alone leads with Scient's picks (`StorePicks.ts`). On the shelf and in the
+  full Claude Code store, the server orders official plugins by Anthropic's public unique install
+  counts. A page's `order` says what leads it, for the shelf's label. Other sources keep their positions. Only the fixed public statistics
   file is requested, with no account data, query or plugin names. A missing
   count leaves that plugin after counted entries in manifest order. If the
   file fails to load within three seconds, use the last counts or manifest order.
@@ -1281,9 +1283,7 @@ contents to provider snapshots. Store and detail routes are
 
 Each Codex instance owns one server-side `plugin/list` cache, refreshed after
 one hour of use or on Refresh. Only filtered pages cross the client boundary.
-The home preview starts with available, uninstalled picks from the OpenAI
-directory and fills remaining places with Codex's available, uninstalled
-featured listings. Picks match both the native and remote IDs. The full store
+The home preview lists Codex's available, uninstalled featured listings. The full store
 leads with eligible featured listings in the order Codex supplies, then keeps
 the rest in directory order. Ambiguous featured IDs stay in the directory
 without promotion. Text searches skip curation. An API
@@ -1400,10 +1400,11 @@ rejected with a named reason.
 
 - **Built-in plugins** describe existing Scient features (Sources, Documents,
   Compute, Browser and devices, Pull requests). They appear in the library with
-  their contributed tools and settings links. Their on/off controls are the
+  settings links. `BuiltInPluginContents.ts` lists each one's tools from the toolkits agents
+  are given and names its Scient skills, so a new tool shows on its page by itself; toolkits
+  registered only where a runtime is set up follow the same check. Their on/off controls are the
   existing settings (for example agent browser/device access); no parallel
-  toggle is introduced. Skills are not listed: they keep their own Settings →
-  Skills page. The `scient.` id namespace is reserved for built-ins.
+  toggle is introduced. Skills also keep their own Settings → Skills page. The `scient.` id namespace is reserved for built-ins.
 - **Declarative bundles** contain only data: Agent Skills directories and
   connector definitions. They are installed from an absolute directory path on
   the server host and read once into memory. The requested root is `lstat`ed

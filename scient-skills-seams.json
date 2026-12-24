@@ -373,6 +373,11 @@
       "purpose": "Offer enabled plugin bundles' immutable add-on skill releases (origin addon:<id>@<version>) through the Scient skill registry; never default-active (ScientPluginRegistry.test.ts)."
     },
     {
+      "path": "apps/server/src/scient/extensions/plugins/BuiltInPluginContents.ts",
+      "anchor": "builtInPluginSkills",
+      "purpose": "Name each built-in feature's own Scient skills and read them from the live catalog for its page (ScientPluginRegistry.test.ts)."
+    },
+    {
       "path": "apps/server/src/scient/extensions/plugins/ScientPluginManifest.ts",
       "anchor": "isStrictSemver",
       "purpose": "Apply the skill release loader's exact SemVer rule to plugin versions (ScientPluginManifest.test.ts)."
