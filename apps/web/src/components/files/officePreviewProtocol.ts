@@ -87,6 +87,8 @@ export type OfficeWorkerResult =
   | {
       readonly type: "docx" | "xlsx" | "pptx";
       readonly bytes: ArrayBuffer;
+      // SCIENT-FORK: the exact project bytes, before preview preparation.
+      readonly originalOfficeBytes?: ArrayBuffer;
       readonly truncated: boolean;
       /** For a workbook; undefined for other files. */
       readonly view: WorkbookView | undefined;
