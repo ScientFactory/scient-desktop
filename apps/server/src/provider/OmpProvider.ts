@@ -164,6 +164,21 @@ export type OmpProviderStatus = ServerProviderDraft & {
   readonly checkFailure?: ProviderStatusCheckFailure;
 };
 
+/**
+ * The product lists only models it would try, so it does not count on a sign-in for a listed model
+ * whose account has none: Ollama's key, for one, is optional. It may list a server's cached models
+ * after that server starts to refuse; the first turn on one shows that.
+ */
+const withOptionalSignIns = (
+  accounts: ReadonlyArray<ProviderConnectionAccount>,
+  modelProviders: ReadonlySet<string>,
+): ReadonlyArray<ProviderConnectionAccount> =>
+  accounts.map((account) =>
+    !account.connected && modelProviders.has(account.sameAccountAs ?? account.id)
+      ? { ...account, signInOptional: true }
+      : account,
+  );
+
 export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(function* (
   target: OmpTarget,
   settings: OmpLaunchSettings,
@@ -357,6 +372,13 @@ export const checkOmpProviderStatus = Effect.fn("checkOmpProviderStatus")(functi
           },
         }
       : {}),
-    ...(discovery.value.accounts ? { accounts: discovery.value.accounts } : {}),
+    ...(discovery.value.accounts
+      ? {
+          accounts: withOptionalSignIns(
+            discovery.value.accounts,
+            new Set(discovery.value.models.map((model) => model.provider)),
+          ),
+        }
+      : {}),
   };
 });
