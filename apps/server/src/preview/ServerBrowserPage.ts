@@ -43,8 +43,8 @@ import {
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
 const MAX_VISIBLE_TEXT_LENGTH = 20_000;
-// SCIENT-FORK: A picture adds its scale and the path it was saved at to a snapshot's reply.
-const PICTURE_FIELDS_BYTES = 400;
+// SCIENT-FORK: A reply may also say where its picture was saved, which isn't known here.
+const SAVED_PATH_BYTES = 300;
 const MAX_SCREENSHOT_WIDTH = 1280;
 // Two attempts must fit in a snapshot's 10-second deadline.
 const SCREENSHOT_TIMEOUT_MS = 3_000;
@@ -1036,10 +1036,23 @@ const capture = async (
     },
   );
   const visibleText = mask(page.visibleText);
-  const room = treeBudget(
-    { ...page, visibleText, screenshot: { mimeType: "image/png", ...imageSizeOf(rendering) } },
-    (input.otherBytes ?? 0) + (metadataOnly ? 0 : PICTURE_FIELDS_BYTES),
-  );
+  // Without a picture, the size it would have; with one, its scale too.
+  const size = image === undefined ? imageSizeOf(rendering) : pngSize(image.data);
+  const about = {
+    ...page,
+    url: withoutDataPayload(page.url),
+    screenshot: {
+      ...size,
+      ...(image === undefined ? {} : { cssPerPixel: rendering.cssWidth / size.width }),
+    },
+    ...(taken !== undefined && image === undefined
+      ? { imageUnavailable: (taken as Unavailable).unavailable }
+      : {}),
+  };
+  // The reply always names the picture's type. An action's result has no page text.
+  const screenshot = { mimeType: "image/png" as const, ...about.screenshot };
+  const text = input.otherBytes === undefined ? visibleText : "";
+  const room = treeBudget({ ...about, screenshot, visibleText: text }, input.otherBytes);
   const focused = input.query
     ? focusSnapshot(wholeTree, visibleText, input.query, room)
     : undefined;
@@ -1052,6 +1065,7 @@ const capture = async (
         height: (viewport.height * rendering.cssWidth) / viewport.width,
       },
       room,
+      metadataOnly ? 0 : SAVED_PATH_BYTES,
     );
   if (input.query && focused?.matches === 0) {
     const sections = await answered(input.page.evaluate(collapsedSections, input.query));
@@ -1061,8 +1075,7 @@ const capture = async (
   }
   // SCIENT-FORK:END
   return {
-    ...page,
-    url: withoutDataPayload(page.url),
+    ...about, // SCIENT-FORK
     // Mask text before truncating so a value crossing the cut cannot leak its prefix.
     // SCIENT-FORK: A query's text is its matching lines.
     visibleText: focused?.visibleText ?? visibleText.slice(0, MAX_VISIBLE_TEXT_LENGTH),
@@ -1070,23 +1083,11 @@ const capture = async (
     consoleEntries: [...input.consoleEntries],
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
-    // SCIENT-FORK:START — Without a picture, the size it would have; with one, its scale too.
-    ...(image === undefined
-      ? {
-          screenshot: imageSizeOf(rendering),
-          ...(taken === undefined ? {} : { imageUnavailable: (taken as Unavailable).unavailable }),
-        }
-      : {
-          screenshot: {
-            mimeType: "image/png" as const,
-            data: image.data,
-            ...pngSize(image.data),
-            cssPerPixel: rendering.cssWidth / pngSize(image.data).width,
-          },
-          ...(image.full !== undefined
-            ? { fullScreenshot: { data: image.full, ...pngSize(image.full) } }
-            : {}),
-        }),
+    // SCIENT-FORK:START
+    ...(image === undefined ? {} : { screenshot: { ...screenshot, data: image.data } }),
+    ...(image?.full === undefined
+      ? {}
+      : { fullScreenshot: { data: image.full, ...pngSize(image.full) } }),
     // SCIENT-FORK:END
   };
 };

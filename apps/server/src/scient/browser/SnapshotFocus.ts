@@ -48,17 +48,15 @@ const cutText = (text: string, most: number) =>
 export const replyName = (name: string) => cutText(name, REPLY_NAME_CHARS);
 
 /**
- * The room a reply has for a page's tree, beside the page's other fields with their logs emptied,
- * the text it always keeps, and `otherBytes`.
+ * The room a reply has for a page's tree: beside its other fields as the reply shows them, with
+ * their logs emptied and the text it always keeps, and beside `otherBytes`.
  */
 export const treeBudget = (
   page: Pick<PreviewAutomationSnapshot, "url" | "title" | "visibleText"> &
     Partial<PreviewAutomationSnapshot>,
   otherBytes = 0,
-) =>
-  REPLY_BYTES -
-  otherBytes -
-  replyBytes({
+) => {
+  const fields = replyBytes({
     ...page,
     url: replyName(page.url),
     title: replyName(page.title),
@@ -68,11 +66,14 @@ export const treeBudget = (
     networkEntries: [],
     actionTimeline: [],
   });
+  // The empty tree's quotes are the tree's own.
+  return REPLY_BYTES - otherBytes - (fields - replyBytes(""));
+};
 
 /** How many of a tree's lines a reply with this room would show if it were only cut short. */
 const linesInPlainCut = (tree: string, budget: number) => {
   let cut = tree.slice(0, REPLY_TREE_CHARS);
-  while (replyBytes(cut) > budget) cut = cut.slice(0, cut.length / 2);
+  while (cut !== "" && replyBytes(cut) > budget) cut = cut.slice(0, cut.length / 2);
   return cut.split("\n").length;
 };
 
@@ -421,6 +422,7 @@ export const selectSnapshotTree = (
   tree: string,
   screen: { readonly width: number; readonly height: number },
   budget: number,
+  otherFieldsBytes = 0,
 ) => {
   if (replyBytes(tree) <= budget) return tree;
   const nodes = parse(tree);
@@ -429,30 +431,36 @@ export const selectSnapshotTree = (
   const selection = new Selection(
     nodes,
     budget,
-    replyBytes(notice(nodes.length)) + OMITTED_FIELDS_BYTES,
+    replyBytes(notice(nodes.length)) + OMITTED_FIELDS_BYTES + otherFieldsBytes,
   );
 
   const onScreen = new Map<Node, boolean>();
   const content = new Set<Node>();
   const navigation = new Set<Node>();
   let below = 0;
+  let aboveSeen = true;
   /** What a line is shown with: its record, or its link's text and address. */
   const unitOf = (node: Node) => node.record ?? closest(node, /^link$/) ?? node;
   // A wrapper comes with its children. A line without a box may still say something useful.
   const isWrapper = (node: Node) => node.end > node.index + 1 && !isUseful(node) && !node.record;
   for (const node of nodes) {
+    // All zero for what has no box of its own, such as a `display: contents` link.
     const box = /\[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/.exec(node.line)?.slice(1).map(Number);
-    let seen = node.parent && onScreen.get(node.parent);
-    if (box) {
+    // A line without a box shows where what holds it does, or what is above it.
+    let seen: boolean = node.parent ? onScreen.get(node.parent)! : aboveSeen;
+    if (box?.some((value) => value !== 0)) {
       const [x, y, w, h] = box as [number, number, number, number];
       // A frame's boxes are measured inside it, so what it holds shows if the frame does.
       const frame = closest(node.parent, /^iframe$/);
-      const inView = frame
-        ? onScreen.get(frame) === true
-        : x < screen.width && y < screen.height && x + w > 0 && y + h > 0;
-      seen = w > 0 && h > 0 && inView;
+      seen = frame
+        ? onScreen.get(frame)!
+        : x < screen.width && y < screen.height && x + w >= 0 && y + h >= 0;
+    } else if (box && closest(node.parent, /^combobox$/)) {
+      // A closed list's options.
+      seen = false;
     }
-    if (seen !== undefined) onScreen.set(node, seen);
+    if (!node.parent) aboveSeen = seen;
+    onScreen.set(node, seen);
     if (!seen || isWrapper(node)) continue;
     const unit = unitOf(node);
     const isContent = !closest(unit, SITE_CHROME);
@@ -479,7 +487,7 @@ export const selectSnapshotTree = (
   selection.hold(controls, 1 / 2);
   selection.addCurrent();
 
-  const seenFirst = usefulFirst((node) => onScreen.get(node) === true);
+  const seenFirst = usefulFirst((node) => onScreen.get(node)!);
   for (const unit of [...content, ...navigation]) {
     if (unit.record) selection.addRecord(unit, seenFirst);
     else selection.add(unit, unit.role === "link" ? { end: unit.end } : {});
@@ -501,7 +509,9 @@ export const selectSnapshotTree = (
     }
   const lines = selection.render();
   const first = notice(selection.omitted);
-  return (replyBytes(first) <= selection.left ? [first, ...lines] : lines).join("\n");
+  // With no room for any line, the notice still says there is more to read.
+  const fits = lines.length === 0 || replyBytes(first) <= selection.left;
+  return (fits ? [first, ...lines] : lines).join("\n");
 };
 
 /**

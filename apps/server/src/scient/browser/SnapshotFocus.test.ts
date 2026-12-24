@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { focusSnapshot, selectSnapshotTree } from "./SnapshotFocus.ts";
+import { focusSnapshot, replyBytes, selectSnapshotTree, treeBudget } from "./SnapshotFocus.ts";
 
 const screen = { width: 800, height: 800 };
 
@@ -170,6 +170,36 @@ it.each([
   expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(budget);
   expect(result.split("\n")).toEqual(expect.arrayContaining(cut.split("\n").slice(2, -1)));
   expect(result).not.toContain("Framed");
+});
+
+// regression: a `display: contents` link has an empty box, and was taken to be off screen.
+it("shows a link without a box of its own where what holds it is on screen", () => {
+  const links = (top: number) => [
+    `- generic [box=0,${top},800,20]:`,
+    ...Array.from({ length: 20 }, (_, i) => `  - link "To ${top} ${i}" [box=0,0,0,0]`),
+  ];
+  const seats = Array.from({ length: 200 }, (_, i) => `- button "Seat ${i}" [box=0,40,20,20]`);
+  const tree = [...links(-900), ...links(20), ...seats].join("\n");
+  const result = selectSnapshotTree(tree, screen, 5_000);
+  expect(result.match(/"To 20 /g)).toHaveLength(20);
+  expect(result).not.toContain('"To -900 ');
+});
+
+it("gives a page's tree exactly the room its reply has left", () => {
+  const page = {
+    url: `https://example.org/${"a".repeat(3_000)}`,
+    title: "漢".repeat(3_000),
+    visibleText: "",
+    loading: false,
+    screenshot: { mimeType: "image/png" as const, data: "", width: 1280, height: 800 },
+  };
+  const short = { ...page, url: `${page.url.slice(0, 2_048)}…`, title: `${"漢".repeat(2_048)}…` };
+  const logs = { consoleEntries: [], networkEntries: [], actionTimeline: [] };
+  const tree = "x".repeat(treeBudget(page, 500) - 2);
+  expect(replyBytes({ ...short, accessibilityTree: tree, ...logs })).toBe(19_500);
+  // regression: with no room left, sizing a plain cut of the tree never ended.
+  expect(treeBudget(page, 15_000)).toBeLessThan(0);
+  expect(selectSnapshotTree(filler(50), screen, treeBudget(page, 15_000))).toContain("omitted");
 });
 
 it("finds one record by its text, never by a ref or position", () => {
