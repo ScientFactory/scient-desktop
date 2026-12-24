@@ -10,7 +10,7 @@ import { WRITING_COMMAND_LABELS } from "../../writing/commandNames";
 import { countSelectedWords, tableCaretPosition } from "../../writing/caretStatus";
 import { DockDivider, DockMenu } from "../../writing/dockChrome";
 import type { ScientMarkdownEditorSnapshot, ScientMarkdownEditorView } from "../prosemirror/view";
-import { TableActions, TableMenuItems } from "./ScientMarkdownControls";
+import { TableActions, TableMenuItems } from "./MarkdownTableActions";
 import { countDocumentWords } from "./markdownWordCount";
 
 /** Where the caret is, in the words the bar uses for the same things. */
