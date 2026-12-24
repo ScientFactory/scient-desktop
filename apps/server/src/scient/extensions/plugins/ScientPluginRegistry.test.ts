@@ -22,6 +22,11 @@ import * as ScientSkillManagement from "../../skills/ScientSkillManagement.ts";
 import * as ScientSkillPolicy from "../../skills/ScientSkillPolicy.ts";
 import * as ScientSkillRegistry from "../../skills/ScientSkillRegistry.ts";
 import {
+  BUILT_IN_DOCUMENT_LAB_SKILL_RELEASES,
+  BUILT_IN_SKILL_RELEASES,
+} from "../../skills/BuiltInSkillReleases.ts";
+import { BUILT_IN_PLUGIN_PARTS } from "./BuiltInPluginContents.ts";
+import {
   ConnectorRuntime,
   ScientPluginRegistry,
   type ConnectorRuntimeShape,
@@ -307,6 +312,25 @@ describe("Scient plugin registry", () => {
         expect(
           (yield* expectRejected(registry.remove({ pluginId: "scient.sources" }))).reason,
         ).toBe("invalid-input");
+        for (const { pluginId } of plugins) {
+          const contents = yield* registry.contents!(pluginId);
+          // Its page lists tools one by one, and every skill named for it exists.
+          expect(contents.tools!.length, pluginId).toBeGreaterThan(0);
+          const ids = BUILT_IN_PLUGIN_PARTS[pluginId]!.skills;
+          const known = new Set(
+            [...BUILT_IN_SKILL_RELEASES, ...BUILT_IN_DOCUMENT_LAB_SKILL_RELEASES].map(
+              (release) => release.id,
+            ),
+          );
+          expect(ids.filter((id) => !known.has(id))).toEqual([]);
+          for (const skill of contents.skills)
+            expect((yield* registry.skillDocument!(pluginId, skill.id)).instructions).toContain(
+              "\n",
+            );
+        }
+        expect((yield* registry.contents!("scient.overleaf")).skills.map((s) => s.name)).toEqual([
+          "overleaf-sync",
+        ]);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

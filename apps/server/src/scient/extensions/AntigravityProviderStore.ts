@@ -604,6 +604,7 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
         : {}),
       ...(offset + limit < matching.length ? { nextCursor: String(offset + limit) } : {}),
       ...(message ? { message } : {}),
+      ...(input.preview && !terms.length ? { order: "suggested" as const } : {}),
     } satisfies ProviderStorePage;
   });
 

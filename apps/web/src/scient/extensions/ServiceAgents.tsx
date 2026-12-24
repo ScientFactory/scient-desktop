@@ -33,7 +33,7 @@ import {
   extensionsProviderStoreEntry,
   extensionsProviderStorePage,
 } from "./extensionsState";
-import { areStoreTwins } from "./extensionsView";
+import { areStoreTwins, installedStorePlugin } from "./extensionsView";
 import { openAuthorizationPage } from "./openAuthorizationPage";
 import {
   primaryServesRoute,
@@ -41,12 +41,7 @@ import {
   storeInstallKey,
   type StoreInstallKey,
 } from "./serviceAgentActions";
-import {
-  needsAntigravityConnectionSignIn,
-  StoreInstall,
-  storeProviders,
-  useStoreInstall,
-} from "./StoreInstall";
+import { needsAntigravityConnectionSignIn, storeProviders, useStoreInstall } from "./StoreInstall";
 import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
 
 /**
@@ -110,33 +105,30 @@ export function useAccountService(service: AccountService) {
   };
 }
 
-/** One agent's Add for a store plugin, named for the agent that keeps it. */
+/** One agent's Connect for a store plugin: it installs the copy that agent loads. */
 function StoreRouteAction({
-  route,
+  label,
+  entry,
   provider,
   refresh,
 }: {
-  readonly route: StorePluginRoute;
+  readonly label: string;
+  readonly entry: StorePluginRoute["entry"] | ProviderStoreEntry;
   readonly provider: ServerProvider;
   readonly refresh: () => void;
 }) {
   const gt = useGT();
-  const { target, allowed, lock, install } = useStoreInstall(provider, route.entry, refresh);
+  const { allowed, lock, install } = useStoreInstall(provider, entry, refresh);
   return (
     <>
       <Button
         variant="ghost-primary"
         size="sm"
+        aria-label={lock.busy ? undefined : gt`Connect ${{ name: label }}`}
         disabled={!allowed || lock.locked}
         onClick={install}
       >
-        {lock.busy
-          ? gt`Adding…`
-          : target.driver === "codex"
-            ? gt`Add to Codex`
-            : target.driver === "claudeAgent"
-              ? gt`Add to Claude Code`
-              : gt`Add to Scient Agent`}
+        {lock.busy ? gt`Connecting…` : gt({ context: "verb, connects a service" })`Connect`}
       </Button>
       <ActionFeedback feedback={lock.feedback} />
     </>
@@ -207,7 +199,14 @@ function RouteAction({
       </Button>
     );
   if (route.state === "add" && provider && !served)
-    return <StoreRouteAction route={route} provider={provider} refresh={reread} />;
+    return (
+      <StoreRouteAction
+        label={route.label}
+        entry={route.entry}
+        provider={provider}
+        refresh={reread}
+      />
+    );
   if ((route.state === "sign-in" || route.state === "update") && provider)
     return <AgentSetupLink provider={provider} />;
   return (
@@ -368,9 +367,10 @@ function AntigravityServiceRow({
             <T>Not added</T>
           </StatusText>
         ) : (
-          <StoreInstall
-            provider={provider}
+          <StoreRouteAction
+            label={route.label}
             entry={entry.data!}
+            provider={provider}
             refresh={() => registry.refresh(atom)}
           />
         )
@@ -461,7 +461,11 @@ export function ServiceAgentsList({
               />
             ) : null;
           const plugin =
-            showPluginLink && provider ? accountServicePlugin(provider, service) : undefined;
+            showPluginLink && provider
+              ? isAccountRoute(route)
+                ? accountServicePlugin(provider, service)
+                : installedStorePlugin(provider, route.entry.id)
+              : undefined;
           return (
             <AgentRow
               key={route.instanceId}
@@ -507,18 +511,10 @@ export function ServiceAgentsList({
 const STORE_KINDS = ["shared", "codex", "antigravity"] as const;
 
 /**
- * A store plugin's page lists every agent, when other agents' stores have the same service: each
- * agent's row adds its own store's copy, as a service page does.
+ * A store plugin as a service: every agent that can load this listing, or its twin from that
+ * agent's own store, once those stores answer.
  */
-export function StoreEntryAgents({
-  entry,
-  provider,
-}: {
-  readonly entry: ProviderStoreEntry;
-  /** The agent whose store the page shows; its Add is the page's own. */
-  readonly provider: ServerProvider;
-}) {
-  const gt = useGT();
+function useStoreEntryService(entry: ProviderStoreEntry) {
   const { environmentId, providers } = useExtensionsEnvironment();
   // Every agent reading another store, searched for this entry's name: instances can read
   // different homes, so one may list a copy another does not.
@@ -555,7 +551,6 @@ export function StoreEntryAgents({
       matches.findIndex(([other]) => other === kind) === index &&
       matches.every(([other, otherId]) => other !== kind || otherId === id),
   );
-  if (found.length === 0) return null;
   const ids: Partial<Record<ProviderStoreEntry["kind"], string>> = Object.fromEntries([
     [entry.kind, entry.id],
     ...found,
@@ -572,9 +567,33 @@ export function StoreEntryAgents({
       ...(ids.antigravity ? { antigravity: ids.antigravity } : {}),
     },
   };
+  return { service, hasTwin: found.length > 0 };
+}
+
+/**
+ * A store plugin's page lists every agent, when other agents' stores have the same service: each
+ * agent's row adds its own store's copy, as a service page does.
+ */
+export function StoreEntryAgents({
+  entry,
+  provider,
+}: {
+  readonly entry: ProviderStoreEntry;
+  /** The agent whose store the page shows; its Connect is the page's own. */
+  readonly provider: ServerProvider;
+}) {
+  const gt = useGT();
+  const { providers } = useExtensionsEnvironment();
+  const { service, hasTwin } = useStoreEntryService(entry);
+  if (!hasTwin) return null;
   return (
     <DetailSection title={gt`Your agents`}>
       <ServiceAgents service={service} primary={storeInstallKey(provider, entry, providers)} />
     </DetailSection>
   );
+}
+
+/** The same agents in a store row's card, where each one has its own Connect. */
+export function StoreEntryAgentsCard({ entry }: { readonly entry: ProviderStoreEntry }) {
+  return <ServiceAgents service={useStoreEntryService(entry).service} showPluginLink />;
 }

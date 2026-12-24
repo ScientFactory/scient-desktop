@@ -1521,32 +1521,29 @@ export function ServerDetailPage({ name }: { readonly name: string }) {
   );
 }
 
-type ComponentGroupLabel = "Connected services" | "Tools" | "Other";
+type ComponentGroupLabel = "Connected services" | "Tools" | "Panels";
 /** A plugin's parts other than its skills, which have their own section. */
 type PluginPart = ExtensionComponent & {
-  readonly type: Exclude<ExtensionComponent["type"], "skill">;
+  readonly type: Exclude<ExtensionComponent["type"], "skill" | "settings">;
 };
 
-/** `kind` is a `msg()` string. */
-const COMPONENT_KINDS: Readonly<
-  Record<PluginPart["type"], { readonly group: ComponentGroupLabel; readonly kind: string }>
-> = {
-  connector: { group: "Connected services", kind: msg("Connected service") },
-  "mcp-tools": { group: "Tools", kind: msg("Tools") },
-  settings: { group: "Other", kind: msg("Settings") },
-  panel: { group: "Other", kind: msg("Panel") },
+const COMPONENT_GROUPS: Readonly<Record<PluginPart["type"], ComponentGroupLabel>> = {
+  connector: "Connected services",
+  // Only servers before tools moved to the plugin's contents send these.
+  "mcp-tools": "Tools",
+  panel: "Panels",
 };
 
 const COMPONENT_GROUP_LABELS: Readonly<Record<ComponentGroupLabel, string | Msg>> = {
   "Connected services": msg("Connected services"),
   Tools: msg("Tools"),
-  Other: msg({ context: "other plugin parts" })`Other`,
+  Panels: msg({ context: "side panels in Scient" })`Panels`,
 };
 
 const COMPONENT_GROUP_ORDER: ReadonlyArray<ComponentGroupLabel> = [
   "Connected services",
   "Tools",
-  "Other",
+  "Panels",
 ];
 
 function componentGroups(
@@ -1556,21 +1553,26 @@ function componentGroups(
   return COMPONENT_GROUP_ORDER.map((label) => ({
     label: resolve(COMPONENT_GROUP_LABELS[label]),
     rows: components
-      .filter((component) => COMPONENT_KINDS[component.type].group === label)
-      .map((component) => ({
-        key: `${component.type}:${component.name}`,
-        name:
-          component.type === "mcp-tools" ? (
-            <span className="font-mono text-xs leading-5">{component.name}</span>
-          ) : (
-            component.name
-          ),
-        detail:
-          component.detail ??
-          (label === "Other" ? resolve(COMPONENT_KINDS[component.type].kind) : undefined),
-      })),
+      .filter((component) => COMPONENT_GROUPS[component.type] === label)
+      .flatMap((component): ReadonlyArray<DetailRow> =>
+        component.type === "mcp-tools"
+          ? (component.detail ?? component.name)
+              .split(", ")
+              .map((name) => ({ key: name, name: <Mono>{name}</Mono> }))
+          : [
+              {
+                key: `${component.type}:${component.name}`,
+                name: component.name,
+                detail: component.detail,
+              },
+            ],
+      ),
   }));
 }
+
+/** Its own page shows a plugin's skills, and its settings are a link. */
+const isPluginPart = (component: ExtensionComponent): component is PluginPart =>
+  component.type !== "skill" && component.type !== "settings";
 
 function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
   const gt = useGT();
@@ -1629,16 +1631,11 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
         pluginName={plugin.displayName}
         input={{ pluginId: plugin.pluginId }}
       />
-      {plugin.components.some((component) => component.type !== "skill") ? (
+      {plugin.components.some(isPluginPart) ? (
         <DetailSection title={gt`Includes`}>
           <GroupsCard
             label={gt`Parts`}
-            groups={componentGroups(
-              plugin.components.filter(
-                (component): component is PluginPart => component.type !== "skill",
-              ),
-              messages,
-            )}
+            groups={componentGroups(plugin.components.filter(isPluginPart), messages)}
           />
         </DetailSection>
       ) : null}

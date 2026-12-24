@@ -7,7 +7,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { ACCOUNT_SERVICES } from "./accountServices";
-import { ProviderStoreDetailPage, ProviderStorePage } from "./ProviderStorePages";
+import { ProviderStoreDetailPage, ProviderStorePage, StoreEntryRow } from "./ProviderStorePages";
 import { ServiceAgents } from "./ServiceAgents";
 import { page } from "vite-plus/test/browser";
 import { AccountServiceDetailPage, AccountServiceItem } from "./AccountServicePages";
@@ -178,9 +178,9 @@ it("unlocks Capture and asks to check Installed if the Codex install never answe
         }),
     );
   await using screen = await render(<ServiceAgents service={capture} />, { container: narrow() });
-  const add = screen.getByRole("button", { name: "Add to Codex" });
+  const add = screen.getByRole("button", { name: "Connect Codex" });
   await add.click();
-  await expect.element(screen.getByRole("button", { name: "Adding…" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Connecting…" })).toBeDisabled();
   expect(timeout).toHaveBeenCalledWith(180_000);
   deadline.abort();
   await expect.element(add).toBeEnabled();
@@ -234,7 +234,7 @@ it("links to the selected Codex and waits for setup in Providers before offering
   await screen.rerender(
     <Retained value={[{ ...missing, ...work }]}>{captureWith({ ...codex, ...work })}</Retained>,
   );
-  expect(screen.getByRole("button", { name: "Add to Codex" }).query()).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Connect Work" }).query()).toBeTruthy();
   expect(screen.container.textContent).not.toContain("Set up");
 });
 
@@ -353,11 +353,54 @@ it("adds a plugin to an agent only from the row's card", async () => {
     </Current>,
   );
   await screen.getByRole("button", { name: "Connect Capture" }).click();
-  const add = page.getByRole("dialog").getByRole("button", { name: "Add to Codex" });
+  const add = page.getByRole("dialog").getByRole("button", { name: "Connect Codex" });
   await expect.element(add).toBeVisible();
   expect(act).not.toHaveBeenCalled();
   await add.click();
   expect(act).toHaveBeenCalled();
+});
+
+it("connects a store plugin to the agent picked in its row's card", async () => {
+  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [] }));
+  const kit = {
+    id: "kit@claude-plugins-official",
+    name: "kit",
+    marketplace: "claude-plugins-official",
+    displayName: "Kit",
+    description: "",
+    kind: "shared" as const,
+    installed: false,
+    includes: [],
+    apps: [],
+  };
+  const other = {
+    ...providers[1],
+    instanceId: "claude-work",
+    displayName: "Claude Work",
+    pluginHomes: { claude: "/h/claude-work" },
+  };
+  const row = (work: object) => (
+    <Current value={[providers[1], work]}>
+      <StoreEntryRow provider={providers[1] as never} entry={kit} />
+    </Current>
+  );
+  await using screen = await render(row(other));
+  await screen.getByRole("button", { name: "Connect Kit" }).click();
+  const card = page.getByRole("dialog", { name: "Kit" });
+  await expect
+    .element(card.getByRole("button", { name: "Connect Claude (research)" }))
+    .toBeVisible();
+  expect(act).not.toHaveBeenCalled();
+  await card.getByRole("button", { name: "Connect Claude Work" }).click();
+  expect(act.mock.calls[0]?.[0].input).toEqual({
+    instanceId: "claude-work",
+    action: { type: "install", entryId: kit.id },
+  });
+  // Each agent keeps its own state, and an added copy leads to its page.
+  await screen.rerender(row({ ...other, plugins: [{ id: kit.id, name: "kit", enabled: true }] }));
+  await expect.element(card.getByText("Added", { exact: true })).toBeVisible();
+  expect(card.getByRole("link", { name: "Manage plugin" }).query()).toBeTruthy();
+  expect(card.getByRole("button", { name: "Connect Claude (research)" }).query()).toBeTruthy();
 });
 
 it("sends an outdated Antigravity to its settings without starting the update", async () => {
@@ -418,10 +461,10 @@ it("uses an existing ChatGPT account without switching the API key", async () =>
       { ...codex, instanceId: "work", displayName: "Work", pluginHomes },
     ),
   );
-  expect(rowOf(screen, "Work").textContent).toContain("Add to Codex");
-  expect(rowOf(screen, "Scient Agent").textContent).not.toContain("Add to Codex");
+  expect(rowOf(screen, "Work").textContent).toContain("Connect");
+  expect(screen.getByRole("button", { name: "Connect Scient Agent" }).query()).toBeNull();
   expect(screen.container.textContent).not.toContain("Sign in with ChatGPT");
-  await screen.getByRole("button", { name: "Add to Codex" }).click();
+  await screen.getByRole("button", { name: "Connect Work" }).click();
   expect(act.mock.calls[0]?.[0]).toEqual({
     environmentId: "local",
     input: {
@@ -452,9 +495,7 @@ it("shows Added after Codex confirms a plugin and leaves no setup or add action"
     }),
   );
   expect(rowOf(screen, "Codex").textContent).toContain("Added");
-  expect(screen.container.textContent).not.toMatch(
-    /Add to Codex|Install Codex|Sign in with ChatGPT/,
-  );
+  expect(screen.container.textContent).not.toMatch(/Connect|Install Codex|Sign in with ChatGPT/);
 });
 
 it("keeps a shared local copy visible without prompting to replace the current sign-in", async () => {
@@ -495,7 +536,7 @@ it("leaves working alternatives alone and never offers to enable a disabled Code
       <ServiceAgents service={message} />
     </Current>,
   );
-  expect(screen.container.textContent).toContain("Add to Claude Code");
+  expect(screen.getByRole("button", { name: "Connect Claude (research)" }).query()).toBeTruthy();
   expect(screen.container.querySelector('a[href*="/settings/providers"]')).toBeNull();
   await screen.rerender(captureWith({ ...missing, enabled: false }));
   expect(screen.container.textContent).toContain("Turned off");

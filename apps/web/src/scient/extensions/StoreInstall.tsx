@@ -150,26 +150,17 @@ export function StoreInstall({
   provider,
   entry,
   refresh,
-  compact = false,
 }: {
   readonly provider: ServerProvider;
   readonly entry: ProviderStoreEntry;
   readonly refresh: () => void;
-  /** In a list under the store's own heading: "Add" and "Remove", the agent goes without saying. */
-  readonly compact?: boolean;
 }) {
   const gt = useGT();
   const { target, plugin, allowed, lock, install } = useStoreInstall(provider, entry, refresh);
   const installed = entry.installed || plugin !== undefined;
   if (entry.storeUnavailable && !installed) return <AgentSetupLink provider={provider} />;
   if (installed && plugin?.canUninstall)
-    return <StoreRemove provider={target} plugin={plugin} refresh={refresh} compact={compact} />;
-  if (compact && installed)
-    return (
-      <span className="text-sm text-muted-foreground">
-        <T>Added</T>
-      </span>
-    );
+    return <StoreRemove provider={target} plugin={plugin} refresh={refresh} />;
   return (
     <>
       <PrimaryAction
@@ -178,18 +169,16 @@ export function StoreInstall({
         onClick={install}
       >
         {lock.busy
-          ? gt`Adding…`
-          : compact
-            ? gt({ context: "verb, adds an extension" })`Add`
-            : installed
-              ? gt`Added`
-              : target.driver === "codex"
-                ? gt`Add to Codex`
-                : target.driver === "antigravity"
-                  ? gt`Add to Antigravity`
-                  : target.driver === "claudeAgent"
-                    ? gt`Add to Claude Code`
-                    : gt`Add to Scient Agent`}
+          ? gt`Connecting…`
+          : installed
+            ? gt`Added`
+            : target.driver === "codex"
+              ? gt`Connect to Codex`
+              : target.driver === "antigravity"
+                ? gt`Connect to Antigravity`
+                : target.driver === "claudeAgent"
+                  ? gt`Connect to Claude Code`
+                  : gt`Connect to Scient Agent`}
       </PrimaryAction>
       {installed ? (
         <MutedLine>
@@ -211,12 +200,10 @@ function StoreRemove({
   provider,
   plugin,
   refresh,
-  compact,
 }: {
   readonly provider: ServerProvider;
   readonly plugin: ServerProviderPlugin;
   readonly refresh: () => void;
-  readonly compact: boolean;
 }) {
   const gt = useGT();
   const actions = useProviderPluginActions(
@@ -229,17 +216,14 @@ function StoreRemove({
     <>
       <Button
         variant="destructive-outline"
-        {...(compact ? { size: "sm" as const } : {})}
         disabled={actions.locked}
         onClick={() => void actions.uninstall().then(refresh)}
       >
         {actions.busy
           ? gt`Removing…`
-          : compact
-            ? gt`Remove`
-            : provider.displayName === undefined
-              ? gt`Remove from this agent`
-              : gt`Remove from ${{ agent: provider.displayName }}`}
+          : provider.displayName === undefined
+            ? gt`Remove from this agent`
+            : gt`Remove from ${{ agent: provider.displayName }}`}
       </Button>
       <ActionFeedback feedback={actions.feedback} />
     </>
