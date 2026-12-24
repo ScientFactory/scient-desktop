@@ -336,6 +336,33 @@ const stdioKey = (server: Extract<AgentPluginServer, { type: "stdio" }>) =>
 const retentionKey = (stored: string) =>
   /^https?:/iu.test(stored) ? normalizedUrl(stored) : stored;
 
+/**
+ * Whether the installed copy still has the server a connector was made from. Editing the copy's
+ * `mcp.json` can take it out, and then the connector is not delivered either.
+ */
+const serves = (plugin: Pick<InstalledPlugin, "bundle">, entry: OwnedConnector) =>
+  plugin.bundle?.servers.some((server) => server.key === retentionKey(entry.url)) === true;
+
+/** A `stdio:<name>:<sha256>` key without its hash. */
+const stdioName = (key: string) =>
+  key.startsWith("stdio:") ? key.slice(0, -":".length - 64) : undefined;
+
+/** A stdio server edited in the installed copy keeps its connector, which then runs the new one. */
+const withEditedPrograms = (plugin: InstalledPlugin): InstalledPlugin => {
+  const { record, bundle } = plugin;
+  if (bundle === undefined) return plugin;
+  const owned = new Set(record.connectors.map((entry) => entry.url));
+  const connectors = record.connectors.map((entry) => {
+    const name = stdioName(entry.url);
+    if (name === undefined || serves(plugin, entry)) return entry;
+    const edited = bundle.servers.find(
+      (server) => stdioName(server.key) === name && !owned.has(server.key),
+    );
+    return edited === undefined ? entry : { ...entry, url: edited.key };
+  });
+  return { ...plugin, record: { ...record, connectors } };
+};
+
 /** A package path (`./…`) on this computer, beneath the installed copy. */
 const underRoot = (root: string, relative: string) =>
   NodePath.join(root, ...relative.split("/").filter((segment) => segment !== ""));
@@ -641,7 +668,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         preserved.push(entry);
         continue;
       }
-      initialPlugins.push(yield* verifyInstalled(decoded.value));
+      initialPlugins.push(withEditedPrograms(yield* verifyInstalled(decoded.value)));
     }
   }
   if (persisted.status === "unreadable") {
@@ -672,7 +699,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       current.unreadable
         ? undefined
         : new Set(
-            active.flatMap((plugin) => plugin.record.connectors.map((entry) => entry.connectorId)),
+            active.flatMap((plugin) =>
+              plugin.record.connectors
+                .filter((entry) => serves(plugin, entry))
+                .map((entry) => entry.connectorId),
+            ),
           ),
     );
     yield* skillRegistry.replaceAddonReleases(
@@ -864,7 +895,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           entry.held !== true &&
           connector.enabled &&
           plugin?.record.enabled === true &&
-          plugin.bundle === undefined,
+          !serves(plugin, entry),
       )
       .map(({ connector }) => connector.connectorId);
     if (holding.length > 0) {
@@ -888,7 +919,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       }
       const bundle = plugin?.bundle;
       const eligible =
-        entry !== undefined && plugin?.record.enabled === true && bundle !== undefined;
+        entry !== undefined && plugin?.record.enabled === true && serves(plugin, entry);
       if (!eligible && connector.enabled) {
         yield* attempt(
           connectors.update({ connectorId, enabled: false }),
@@ -1417,14 +1448,16 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                   enabled: input.enabled,
                   // Turned on while unverified: its connectors follow once the copy verifies.
                   connectors: entry.record.connectors.map((connector) =>
-                    withHeld(connector, input.enabled && plugin.bundle === undefined),
+                    withHeld(connector, input.enabled && !serves(plugin, connector)),
                   ),
                 },
               }
             : entry,
         );
         const setConnectors = (enabled: boolean) =>
-          liveOwned(plugin.record.connectors).pipe(
+          liveOwned(
+            plugin.record.connectors.filter((entry) => !enabled || serves(plugin, entry)),
+          ).pipe(
             Effect.flatMap((live) =>
               Effect.forEach(
                 live.filter((connector) => connector.enabled !== enabled),
@@ -1441,8 +1474,8 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           return;
         }
         yield* commit(updated);
-        // An unverified copy keeps its connectors disabled until reinstalled.
-        if (plugin.bundle !== undefined) yield* setConnectors(true);
+        // An unverified copy serves none, so its connectors stay off until it is reinstalled.
+        yield* setConnectors(true);
       }),
     ).pipe(Effect.withSpan("ScientPluginRegistry.setEnabled"));
 
@@ -1473,6 +1506,44 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       }),
     };
   });
+
+  /** Where a package's servers and its connectors disagree; nothing while the store is unreadable. */
+  const connectorNotes = (
+    plugin: InstalledPlugin,
+    inventory: ConnectorInventory,
+  ): ReadonlyArray<AgentPluginNote> => {
+    const liveIds = authoritativeIds(inventory);
+    if (liveIds === undefined) return [];
+    const owned = plugin.record.connectors.filter((entry) => liveIds.has(entry.connectorId));
+    const note = { kind: "server-not-connected" } as const;
+    return [
+      ...ownedIn(
+        inventory,
+        owned.filter((entry) => !serves(plugin, entry)),
+      ).map(({ displayName }) => ({
+        ...note,
+        server: displayName.slice(0, 200),
+        reason: "not-in-file" as const,
+      })),
+      ...(plugin.bundle?.servers ?? [])
+        .filter((server) => !owned.some((entry) => retentionKey(entry.url) === server.key))
+        .map((server) => {
+          const other = inventory.connectors.find(
+            (connector) => server.url !== undefined && normalizedUrl(connector.url) === server.key,
+          );
+          return {
+            ...note,
+            server: server.displayName.slice(0, 200),
+            ...(other === undefined
+              ? { reason: "no-connector" as const }
+              : {
+                  reason: "already-connected" as const,
+                  connector: other.displayName.slice(0, 200),
+                }),
+          };
+        }),
+    ];
+  };
 
   const list: ScientPluginRegistryShape["list"] = Effect.fn("ScientPluginRegistry.list")(
     function* () {
@@ -1556,7 +1627,11 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                   hasSkills: agentPlugin.hasSkills,
                   hasServers: agentPlugin.hasServers,
                   hookEvents: [...agentPlugin.hookEvents],
-                  notes: [...agentPlugin.notes, ...skills.notes],
+                  notes: [
+                    ...agentPlugin.notes,
+                    ...skills.notes,
+                    ...connectorNotes(plugin, inventory),
+                  ],
                 },
               }),
         });

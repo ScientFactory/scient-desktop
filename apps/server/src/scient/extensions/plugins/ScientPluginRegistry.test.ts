@@ -1236,6 +1236,62 @@ describe("Scient plugin registry", () => {
     }),
   );
 
+  it.effect("follows an edited mcp.json in the installed copy, on the page and in delivery", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
+      const runtime = makeConnectorRuntime();
+      const mcp = (args: ReadonlyArray<string>) =>
+        JSON.stringify({
+          $schema: `${AGENT_PLUGINS}/mcp.schema.json`,
+          mcpServers: {
+            Acme: { type: "streamable-http", url: "https://mcp.acme.example/mcp" },
+            Tool: { type: "stdio", command: "node", args },
+          },
+        });
+      const source = yield* writeBundle({ ...bundleFiles(), "mcp.json": mcp(["one"]) });
+      const installedMcp = yield* Effect.gen(function* () {
+        yield* (yield* ScientPluginRegistry).install({ path: source });
+        const stateDir = yield* stateDirectory;
+        const [directory] = yield* installedDirectories(stateDir);
+        return NodePath.join(stateDir, "scient-plugins", directory!, "mcp.json");
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      const ids = runtime.connectors().map((connector) => connector.connectorId);
+      /** The page's connectors and connection notes after a start, and which are delivered. */
+      const afterStart = Effect.gen(function* () {
+        const plugin = bundlePlugin((yield* (yield* ScientPluginRegistry).list()).plugins)!;
+        return {
+          page: plugin.components.flatMap((item) => (item.type === "connector" ? [item.name] : [])),
+          notes: plugin.agentPlugin!.notes,
+          delivered: yield* Effect.filter(runtime.connectors(), isEligible),
+        };
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      const note = { kind: "server-not-connected" };
+
+      yield* Effect.promise(() => NodeFSP.rm(installedMcp));
+      expect(yield* afterStart).toEqual({
+        page: [],
+        notes: [
+          { ...note, server: "Acme", reason: "not-in-file" },
+          { ...note, server: "Tool", reason: "not-in-file" },
+        ],
+        delivered: [],
+      });
+      expect(runtime.connectors().map(({ enabled }) => enabled)).toEqual([false, false]);
+
+      // Back, with the program edited: the same connectors are on again and run the edited one.
+      yield* Effect.promise(() => NodeFSP.writeFile(installedMcp, mcp(["two"])));
+      const back = yield* afterStart;
+      expect(back).toMatchObject({ page: ["Acme", "Tool"], notes: [] });
+      expect(back.delivered.map(({ connectorId }) => connectorId)).toEqual(ids);
+      expect(runtime.movedTo().at(-1)?.args).toEqual(["two"]);
+
+      yield* runtime.shape.remove({ connectorId: ids[0]! });
+      expect((yield* afterStart).notes).toEqual([
+        { ...note, server: "Acme", reason: "no-connector" },
+      ]);
+    }),
+  );
+
   it.effect("disables a tampered plugin's signed-in connectors until it is reinstalled", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
