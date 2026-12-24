@@ -385,18 +385,28 @@ export class SheetDocument {
   }
 
   /** What was last copied here, so that pasting it keeps formulas, looks and all digits. */
-  private copied: { readonly sheet: number; readonly box: CellBox } | undefined;
-  copying(sheet: number, box: CellBox) {
-    this.copied = { sheet, box };
+  private copied:
+    | { readonly mark: string; readonly sheet: number; readonly box: CellBox }
+    | undefined;
+  /** Gives the mark that has to go on the clipboard with the cells' text. */
+  copying(sheet: number, box: CellBox): string {
+    const mark = randomUUID();
+    this.copied = { mark, sheet, box };
+    return mark;
   }
-  /** The cells the clipboard's text was copied from, if it was here and they still show the same. */
-  async source(text: string) {
+  /**
+   * The cells that what is on the clipboard was copied from. Only the mark tells: text from anywhere else can read
+   * the same as a cell here that holds a formula.
+   */
+  async source(text: string, mark: string) {
     const { copied, engine } = this;
-    if (!copied || !engine || boxCells(copied.box) > 200_000) return undefined;
+    if (!copied || copied.mark !== mark || !engine || boxCells(copied.box) > 200_000)
+      return undefined;
     const input = { sheet: copied.sheet, range: copied.box };
     const now = await engine.call("copy", input).catch(() => undefined);
     const plain = (value: string) => value.replaceAll("\r\n", "\n").replace(/\n$/, "");
-    return now !== undefined && plain(now) === plain(text) ? copied : undefined;
+    if (now === undefined || plain(now) !== plain(text)) return undefined;
+    return { sheet: copied.sheet, box: copied.box };
   }
 
   dismiss(what: "message" | "notes") {

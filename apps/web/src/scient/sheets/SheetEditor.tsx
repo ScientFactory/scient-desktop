@@ -22,6 +22,7 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { cn, isMacPlatform } from "~/lib/utils";
 
+import { copiedMark } from "./sheetClipboard";
 import type { SheetDocument, SheetState } from "./sheetDocument";
 import type { SheetGridHandle } from "./sheetGrid";
 
@@ -242,10 +243,10 @@ function CellEditor(props: {
       focus: { row: box.bottom, col: box.right },
     }),
   );
-  const paste = useEffectEvent(async (text: string) => {
+  const paste = useEffectEvent(async (text: string, mark: string) => {
     const range = grid.range();
     const to = boxCells(range) > mostRepeated ? boxOf({ row: range.top, col: range.left }) : range;
-    const from = await editing.source(text);
+    const from = await editing.source(text, mark);
     const rows = parseDelimited(text, "\t");
     const [[only] = []] = rows;
     const repeated =
@@ -344,14 +345,7 @@ function CellEditor(props: {
       done();
       fillDown();
     } else if (pressed("x")) done();
-    else if (pressed("c")) {
-      const [range, used] = [grid.range(), grid.used()];
-      editing.copying(sheet, {
-        ...range,
-        bottom: Math.min(range.bottom, Math.max(range.top, used?.bottom ?? 0)),
-        right: Math.min(range.right, Math.max(range.left, used?.right ?? 0)),
-      });
-    } else if (event.key.length === 1 && !command && !(event.key === " " && event.shiftKey))
+    else if (event.key.length === 1 && !command && !(event.key === " " && event.shiftKey))
       // The field takes it, and typing starts with its input event.
       event.stopImmediatePropagation();
     else if (event.key.startsWith("Arrow")) home.current = undefined;
@@ -477,7 +471,7 @@ function CellEditor(props: {
             if (typing) return;
             event.preventDefault();
             const text = event.clipboardData.getData("text/plain");
-            if (text !== "") void paste(text);
+            if (text !== "") void paste(text, copiedMark(event.clipboardData));
           }}
         />
         {items.length > 0 && !typing ? (

@@ -50,6 +50,7 @@ import {
 } from "~/scient/office/officeQuote";
 import { CellQuoteActions, type CellQuotable } from "~/scient/office/cellQuote";
 import { tableText } from "~/scient/dataTable/dataGridModel";
+import { copyCells } from "~/scient/sheets/sheetClipboard";
 import { SheetEditor } from "~/scient/sheets/SheetEditor";
 import { SheetToolbar } from "~/scient/sheets/SheetToolbar";
 import { sheetSaveKeys } from "~/scient/sheets/sheetSaveKeys";
@@ -867,8 +868,10 @@ function SpreadsheetGrid(props: {
       }
       void engine
         .call("copy", { sheet, range: clipped }, { signal: controller.signal })
-        .then((text) => {
+        .then<unknown>((text) => {
           if (text === undefined) throw new Error("No cells");
+          // SCIENT-FORK: pasted into the same workbook, the cells keep their formulas and looks.
+          if (editing) return copyCells(root.ownerDocument, text, editing.copying(sheet, clipped));
           return writeTextToClipboard(text);
         })
         .catch(() => {
