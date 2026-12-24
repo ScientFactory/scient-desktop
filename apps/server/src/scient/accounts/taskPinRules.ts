@@ -29,7 +29,7 @@ export const usernameOf = (account: AccountSummary) =>
   account.details.kind === "website" ? account.details.username : undefined;
 
 /** The address a row signs in at, once it has one: another tenant there is another account. */
-export const tenantOf = (account: AccountSummary) =>
+const tenantOf = (account: AccountSummary) =>
   account.details.kind === "website" && account.details.loginUrl !== undefined
     ? loginTenant(account.details.loginUrl)
     : undefined;

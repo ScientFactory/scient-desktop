@@ -313,6 +313,29 @@ compares fixed-length SHA-256 digests with `timingSafeEqual`, returning only `ne
 `password-changed` or `same` and the matching account id. Optional `profileId` separates accounts
 with the same origin and username in different profiles.
 
+### Whose account a way is
+
+An account belongs to its service; Scient holds ways into it (rows and connectors).
+`@t3tools/shared/scientAccountIdentity` computes which ways are one account, on every read. Nothing
+about identity is written on a row, and two relations are never mixed:
+
+- **Shown together** (`accountServices`), to look at only: one service (`serviceOf`, the registrable
+  domain and a short alias table) and one username, its domain forms included. A connector sits with
+  the row it acts as, and keys of one value together.
+- **Confirmed** (`confirmedWays`), which may be acted on: the same non-empty username, exactly the same
+  sites and the same address on them; a connector whose only credential is that row; or ways the
+  person put together. A university's row is never confirmed by likeness.
+
+The person's sorting is the only thing stored: `accountSets`, written by `accounts.sort`. A way in a
+set is no longer guessed about; a set of one is an account of its own. Each member keeps what it was
+(`as`: username and tenant, or a connector's `authRevision`). Once that differs the way is still shown
+there, but confirmed no longer. Undo is the opposite sorting.
+
+**Services** (`ServicesDialog.tsx`, protocol 14) shows the first relation. Its "Turn off for agents"
+writes each listed way's own control, so there is no second, account-level permission to combine, and
+a way added later follows its own setting. Tasks use only the second relation, and agents see it as
+`sameAccount` in `scient_accounts_list`. Papers, sign-ins and shares choose rows as before.
+
 ### Browser profiles
 
 Profiles are upstream T3 (`browserProfile.ts`, client settings `browserProfiles`). Scient keeps a
@@ -1112,7 +1135,7 @@ writes a Netscape cookie jar. It needs the profile's `scriptSignIn`, on by defau
 ## The user's side
 
 - **Settings → Accounts & secrets**: the global switch and the sign-ins added on purpose, then one
-  row each for lists that grow on their own (Saved passwords, API keys, Apps and connectors you
+  row each for lists that grow on their own (Services, Saved passwords, API keys, Apps and connectors you
   sign in to in Claude, Codex, Droid, Source Control or Extensions), each opening a dialog; then browser profiles, each opening
   its sites (its sign-in rows with access and status, then other cookie sites), and password stores. The route stays `/settings/accounts`.
   Built from the existing settings components; labels say what a thing is and status appears only
@@ -1955,11 +1978,12 @@ own write when the row changed since. The desktop window's quiet visits
 `automaticSignInOnHold` stops it, because something keeps ending it.
 
 **Pinned scheduled tasks** (`taskPins.ts`, rules in `taskPinRules.ts`).
-`scient_account_manage pin_task` keeps a pin (`taskPins`, persisted) until an explicit unpin. A
-pin records:
+The task editor's "Runs as" (`accounts.pinTask`) and `scient_account_manage pin_task` keep a pin
+(`taskPins`, persisted) until an explicit unpin; both go through `pinTask.ts`. A pin records:
 
 - the task;
-- the row, its profile and its username (a row with none can't be pinned);
+- the row, its profile, its username (a row with none can't be pinned) and its tenant;
+- `anyWay`, unless the task is held to this row (`only`). Pins made before it are held;
 - this server's environment;
 - the project that made it.
 
@@ -1993,6 +2017,16 @@ failed navigation (the browser's `navigation_network` failure of the open itself
 a page that never loads or a sign-in that failed otherwise is `unreachable`. The class comes from
 this visit, not the row: a university that keeps its last signed-in through a failed visit is still
 `unreachable` for the run.
+
+**Another way in.** When the chosen row doesn't work and the pin has `anyWay`, the gate looks at its
+`otherWays`: confirmed the same account, opening every site the chosen row does at the same tenant,
+and Allowed for the task's project, profile included. These looks never type, so they spend no
+attempt and no code. The first one signed in and verified as its username becomes the pin's `using`,
+written with the verdict. A run therefore has one row and one profile: `pinInUse` gives every check
+below the way its gate verified, and a `using` that is a way no longer is refused (`WAY_GONE`), never
+swapped. The chosen row passing clears it. A chosen row that changed stops the task whatever else is
+saved; one that was removed hands the pin to another way in the same write (`withPinsMoved`). Earlier
+builds ignore these fields and hold the task to its chosen row.
 
 Once a pin was read, a check that fails, a defect included, never lets the run through: it
 returns `CHECK_FAILED` as the run's reason. When `taskPinOf` itself fails (other than
@@ -2036,8 +2070,9 @@ profile or username changed (reason `pinned`). `forSession` lists only the pinne
 run's tabs, existing ones included, are in it. Papers the run asks for carry the task
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
-signs in. A run whose records the route can't read is `UNKNOWN_RUN`, which no website row or
-profile serves. API keys aren't bound.
+signs in. A connector the person put with another username at the pin's service is refused
+(`connectorIsSomeoneElse`); one nobody sorted may be anyone's and stays usable. A run whose records
+the route can't read is `UNKNOWN_RUN`, which no website row or profile serves. API keys aren't bound.
 
 Pinning checks the task where it lives: it must be this project's and not webhook-run, since a
 skipped delivery can't be replayed. The scheduler refuses an edit that makes a pinned task

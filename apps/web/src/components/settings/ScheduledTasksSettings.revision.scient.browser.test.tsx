@@ -2,6 +2,9 @@ import * as Effect from "effect/Effect";
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
+  ACCOUNTS_PROTOCOL_14,
+  AccountId,
+  type AccountsSnapshot,
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProjectId,
@@ -62,6 +65,8 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
+  accounts: undefined as AccountsSnapshot | undefined,
+  pinTask: vi.fn(),
 }));
 const permitted = Atom.make(true);
 const taskList = Atom.make<AsyncResult.AsyncResult<{ readonly tasks: ScheduledTask[] }>>(
@@ -86,6 +91,8 @@ function setup() {
     },
   ]);
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ task: opened }));
+  state.accounts = undefined;
+  state.pinTask.mockReset().mockResolvedValue({ ok: true });
 }
 
 function environment() {
@@ -98,6 +105,11 @@ function environment() {
   };
 }
 
+vi.mock(import("~/scient/accounts/useAccounts"), async (original) => ({
+  ...(await original()),
+  useAccounts: (() => ({ data: state.accounts, canWrite: true })) as never,
+  useAccountCommand: (() => state.pinTask) as never,
+}));
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: () => true,
@@ -214,5 +226,63 @@ describe("ScheduledTasksSettings: edits of a task changed elsewhere", () => {
       .element(page.getByRole("textbox", { name: "Name" }))
       .toHaveValue("Review issues daily");
     toasts.mockRestore();
+  });
+});
+
+describe("ScheduledTasksSettings: the account a task runs as", () => {
+  const accountId = AccountId.make("acc_journal0");
+  const setupAccount = (pinned: boolean) => {
+    setup();
+    state.accounts = {
+      accountsProtocol: ACCOUNTS_PROTOCOL_14,
+      accounts: [
+        {
+          accountId,
+          name: "Journal",
+          details: { kind: "website", sites: ["https://journal.example.com"], username: "ada" },
+        },
+      ],
+      taskPins: pinned ? [{ scheduledTaskId: opened.id, accountId, anyWay: true }] : [],
+    } as unknown as AccountsSnapshot;
+  };
+  const save = () => page.getByRole("button", { name: "Save task" }).click();
+
+  it("saves the task first, and stays open when its account could not be set", async () => {
+    setupAccount(false);
+    state.pinTask.mockImplementationOnce(async () => {
+      expect(state.upsert).toHaveBeenCalledOnce();
+      return { ok: false };
+    });
+    await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    await page.getByLabelText("Runs as").click();
+    await page.getByRole("option", { name: "ada · Journal" }).click();
+    await save();
+    await vi.waitFor(() => expect(state.pinTask).toHaveBeenCalledOnce());
+    await expect.element(page.getByLabelText("Runs as")).toHaveTextContent("ada · Journal");
+    await save();
+    await vi.waitFor(() => expect(state.pinTask).toHaveBeenCalledTimes(2));
+    expect(state.pinTask).toHaveBeenLastCalledWith({
+      scheduledTaskId: opened.id,
+      accountId,
+      only: false,
+    });
+    await expect.element(page.getByRole("button", { name: "Save task" })).not.toBeInTheDocument();
+  });
+
+  it("lets go of the account before the task saves, and saves nothing when it can't", async () => {
+    setupAccount(true);
+    state.pinTask.mockResolvedValueOnce({ ok: false });
+    await using _screen = await render(<ScheduledTasksSettings taskId={opened.id} />);
+    await page.getByLabelText("Runs as").click();
+    await page.getByRole("option", { name: "Any account" }).click();
+    await save();
+    await vi.waitFor(() =>
+      expect(state.pinTask).toHaveBeenCalledWith({ scheduledTaskId: opened.id, accountId: null }),
+    );
+    expect(state.upsert).not.toHaveBeenCalled();
+    await save();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    // Let go of, and not given again.
+    expect(state.pinTask).toHaveBeenCalledTimes(2);
   });
 });

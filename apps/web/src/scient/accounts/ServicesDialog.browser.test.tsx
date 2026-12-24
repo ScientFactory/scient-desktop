@@ -1,0 +1,229 @@
+import "~/index.css";
+
+import {
+  ACCOUNTS_PROTOCOL_14,
+  AccountId,
+  BrowserProfileId,
+  ConnectorId,
+  WS_METHODS,
+  defaultAccountControls,
+  type AccountControls,
+  type AccountSetControlsInput,
+  type AccountSummary,
+  type AccountsPinTaskInput,
+  type AccountsSnapshot,
+  type AccountsSortInput,
+  type AccountTaskPin,
+  type ConnectorSummary,
+} from "@t3tools/contracts";
+import { confirmedWays, wayKey } from "@t3tools/shared/scientAccountIdentity";
+import type * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import type * as Context from "effect/Context";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
+import { openApp } from "../../../test/openApp";
+
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- the one seam `fakeEnvironment` plugs into; everything above the wire is the app's own.
+vi.mock(
+  "../../../../../packages/client-runtime/src/connection/driver.ts",
+  async (importOriginal) => {
+    const [actual, { fakeDriver }, Layer] = await Promise.all([
+      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+      import("../../../test/fakeEnvironment"),
+      import("effect/Layer"),
+    ]);
+    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+  },
+);
+
+const AT = "2026-12-24T00:00:00.000Z";
+const DRIVE = ConnectorId.make("con_drive000");
+const drive: ConnectorSummary = {
+  connectorId: DRIVE,
+  serverName: "drive",
+  displayName: "Drive",
+  url: "https://drive.example.com/mcp",
+  source: { type: "url" },
+  auth: { type: "oauth", usesOwnClient: false },
+  status: "connected",
+  enabled: true,
+  authRevision: 1,
+  availability: { type: "all-projects" },
+  createdAt: AT,
+  updatedAt: AT,
+};
+
+const site = (
+  name: string,
+  username: string,
+  host: string,
+  controls: Partial<AccountControls> = {},
+): AccountSummary => ({
+  accountId: AccountId.make(`acc_${name.toLowerCase().padEnd(8, "0")}`),
+  name,
+  details: {
+    kind: "website",
+    sites: [`https://${host}`],
+    username,
+    profileId: BrowserProfileId.make("default"),
+  },
+  secrets: { password: { source: { type: "scient" } } },
+  controls: { ...defaultAccountControls("website"), ...controls },
+  status: "ready",
+  createdAt: AT,
+  updatedAt: AT,
+});
+const pin = (accountId: AccountId, anyWay: boolean): AccountTaskPin => ({
+  scheduledTaskId: "digest",
+  accountId,
+  anyWay,
+});
+
+/** A server that keeps what Services sends it, with `accounts`, one connector and one task. */
+function accountsServer(accounts: ReadonlyArray<AccountSummary>, pins: AccountTaskPin[] = []) {
+  let kept = { accounts, accountSets: [], taskPins: pins } as Pick<
+    AccountsSnapshot,
+    "accounts" | "accountSets" | "taskPins"
+  >;
+  const watching = new Set<Queue.Enqueue<AccountsSnapshot, Cause.Done>>();
+  const now = (): AccountsSnapshot => ({
+    ...kept,
+    accountsProtocol: ACCOUNTS_PROTOCOL_14,
+    agentAccess: true,
+    profiles: [],
+    approvals: [],
+    recentActivity: [],
+    customModelKeys: [],
+    stores: {
+      scient: { protection: "keychain" },
+      keychain: { available: false, platform: "linux" },
+      onePassword: { state: "not-connected" },
+    },
+  });
+  const keep = (next: Partial<typeof kept>) =>
+    Effect.suspend(() => {
+      kept = { ...kept, ...next };
+      return Effect.forEach(watching, (queue) => Queue.offer(queue, now())).pipe(Effect.as({}));
+    });
+  const sort = ({ ways, sets }: AccountsSortInput) => {
+    const named = new Set(ways.map(wayKey));
+    const rest = (kept.accountSets ?? []).filter(
+      (set) => !set.ways.some(({ way }) => named.has(wayKey(way))),
+    );
+    return keep({ accountSets: [...rest, ...sets] });
+  };
+  const setControls = ({ target, updatedAt, ...controls }: AccountSetControlsInput) =>
+    keep({
+      accounts: kept.accounts.map((row) => {
+        if (target.type !== "account" || row.accountId !== target.accountId) return row;
+        expect(updatedAt).toBe(row.updatedAt);
+        const changed = new Date(Date.parse(row.updatedAt) + 1).toISOString();
+        return {
+          ...row,
+          controls: { ...row.controls, ...controls } as AccountControls,
+          updatedAt: changed,
+        };
+      }),
+    });
+  const pinTask = ({ accountId, only }: AccountsPinTaskInput) =>
+    keep({ taskPins: accountId === null ? [] : [pin(accountId, !only)] });
+  const inventory = {
+    revision: 1,
+    connectors: [drive],
+    providerSupport: [],
+    plugins: [],
+    diagnostics: [],
+  };
+  const server = new DisposableStack();
+  server.use(installFakeEnvironment([]));
+  const answers: ReadonlyArray<readonly [string, (input: never) => unknown]> = [
+    [WS_METHODS.accountsSnapshot, () => Effect.sync(now)],
+    [
+      WS_METHODS.accountsSubscribeChanges,
+      () => Stream.callback<AccountsSnapshot>((queue) => Effect.sync(() => watching.add(queue))),
+    ],
+    [WS_METHODS.accountsSort, sort],
+    [WS_METHODS.accountsSetControls, setControls],
+    [WS_METHODS.accountsPinTask, pinTask],
+    [WS_METHODS.extensionsList, () => Effect.succeed(inventory)],
+    [
+      WS_METHODS.scheduledTasksSubscribe,
+      () =>
+        Stream.concat(
+          Stream.make({ tasks: [{ id: "digest", title: "Weekly digest" }], timeZone: "UTC" }),
+          Stream.never,
+        ),
+    ],
+  ];
+  for (const [method, answer] of answers) server.use(answerRpc(method, answer));
+  return { now, [Symbol.dispose]: () => server.dispose() };
+}
+
+const group = (name: string) => page.getByRole("group", { name });
+const menuOf = (name: string, index = 0) =>
+  group(name).getByRole("button", { name: "Account menu" }).nth(index);
+const undo = () => page.getByRole("button", { name: "Undo" }).first().click();
+const services = () => page.getByRole("button", { name: /^example\.com/ });
+
+// One flow, one app: the app keeps what it read from its server for as long as the page lives.
+it("sorts, turns off and runs a task as an account, each with a way back", async () => {
+  const journal = site("Journal", "ada", "journal.example.com", { access: "ask" });
+  const noa = site("Other", "noa", "journal.example.com");
+  using server = accountsServer(
+    [
+      journal,
+      site("Archive", "ada", "archive.example.com"),
+      site("Forum", "ada", "forum.example.com", { access: "off" }),
+      noa,
+    ],
+    [pin(journal.accountId, true)],
+  );
+  await using _app = await openApp("/settings/accounts");
+  await page.getByRole("button", { name: "Show services" }).click();
+  await services().click();
+
+  // Off covers every way into the account, and nobody else's; Undo gives each its own back.
+  const access = () => server.now().accounts.map(({ controls }) => controls.access);
+  const turn = (to: "on" | "off") =>
+    group("ada").getByRole("button", { name: `Turn ${to} for agents` });
+  await turn("off").click();
+  await expect.element(turn("on")).toBeVisible();
+  expect(access()).toEqual(["off", "off", "off", "allowed"]);
+  await undo();
+  await expect.element(turn("off")).toBeVisible();
+  expect(access()).toEqual(["ask", "allowed", "off", "allowed"]);
+
+  // The task is held to one sign-in, let go of the account, and given back as it was.
+  const held = group("ada").getByText("Runs only with Journal · Main");
+  await expect.element(group("ada").getByText("Runs as this account")).toBeVisible();
+  await menuOf("ada", 3).click();
+  await page.getByRole("menuitemcheckbox", { name: "Only with Journal · Main" }).click();
+  await expect.element(held).toBeVisible();
+  await page.getByRole("menuitem", { name: "Stop running as this account" }).click();
+  await expect.element(group("ada").getByText("Weekly digest")).not.toBeInTheDocument();
+  await undo();
+  await expect.element(held).toBeVisible();
+
+  // The person says whose the connector is.
+  const waysOfNoa = () =>
+    confirmedWays({
+      accounts: server.now().accounts,
+      connectors: [drive],
+      sets: server.now().accountSets,
+    })({ type: "account", accountId: noa.accountId });
+  await menuOf("Drive").click();
+  await page.getByRole("menuitem", { name: "Same account as…" }).click();
+  await expect.element(page.getByRole("heading", { name: "Same account as Drive" })).toBeVisible();
+  await userEvent.fill(page.getByRole("searchbox", { name: "Find an account" }), "noa");
+  await page.getByRole("button", { name: /^noa/ }).click();
+  await expect.element(group("noa").getByRole("switch")).toBeChecked();
+  expect(waysOfNoa()).toHaveLength(2);
+  await undo();
+  await expect.element(group("Drive")).toBeVisible();
+  expect(waysOfNoa()).toHaveLength(1);
+});

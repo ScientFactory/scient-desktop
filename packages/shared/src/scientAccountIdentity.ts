@@ -84,7 +84,7 @@ function signInKey({ details }: Pick<IdentityRow, "details">): string | undefine
 }
 
 /** The one saved row a connector acts as: its key, or the sign-in it uses and nothing else. */
-export function connectorRow(connector: IdentityConnector): string | undefined {
+function connectorRow(connector: IdentityConnector): string | undefined {
   if (connector.auth.type === "credential") return connector.auth.accountId;
   return connector.auth.type === "none" &&
     !connector.local?.setup.some(({ field }) => field.sensitive)
@@ -96,6 +96,8 @@ export interface IdentityInput {
   readonly accounts: ReadonlyArray<IdentityRow>;
   readonly connectors?: ReadonlyArray<IdentityConnector> | undefined;
   readonly sets?: ReadonlyArray<AccountSet> | undefined;
+  /** Saved keys holding one value (`AccountsSnapshot.sameKeys`), shown as one account. */
+  readonly sameKeys?: ReadonlyArray<ReadonlyArray<string>> | undefined;
 }
 
 /** What the person said, by way: the first set naming it, and whether it still is what it was. */
@@ -192,7 +194,7 @@ interface Way {
   readonly under: string | undefined;
 }
 
-function rowWay(row: IdentityRow): Way {
+function rowWay(row: IdentityRow, firstOf: ReadonlyMap<string, string>): Way {
   const { details } = row;
   const site = "sites" in details ? details.sites[0] : undefined;
   return {
@@ -201,7 +203,7 @@ function rowWay(row: IdentityRow): Way {
     service:
       site !== undefined ? serviceOf(site) : details.kind === "database" ? details.host : row.name,
     username: details.kind === "website" ? details.username?.trim() || undefined : undefined,
-    under: undefined,
+    under: firstOf.get(row.accountId),
   };
 }
 
@@ -223,18 +225,33 @@ function connectorWay(connector: IdentityConnector): Way {
   };
 }
 
+/** `ada`, `CC\\ada` and `ada@northfield.edu` are most likely one person at `northfield.edu`. */
+function bareName(service: string, username: string): string {
+  const name = username.toLowerCase().split("\\").at(-1)!;
+  const at = name.lastIndexOf("@");
+  return at > 0 && serviceOf(name.slice(at + 1)) === service ? name.slice(0, at) : name;
+}
+
 /**
  * Every way in, by service and account, to look at: what the person sorted first, then ways of one
- * service with one username, and a connector beside the row it acts as. A way that says no name is
- * an account of its own.
+ * service with one username, and a connector or a key kept twice beside the row it is. A way that
+ * says no name is an account of its own.
  */
 export function accountServices(input: IdentityInput): AccountService[] {
   const saidOf = sorting(input);
-  const ways = [...input.accounts.map(rowWay), ...(input.connectors ?? []).map(connectorWay)];
+  const firstOf = new Map(
+    (input.sameKeys ?? []).flatMap(([first, ...rest]) =>
+      rest.map((id) => [id, `account:${first}`] as const),
+    ),
+  );
+  const ways = [
+    ...input.accounts.map((row) => rowWay(row, firstOf)),
+    ...(input.connectors ?? []).map(connectorWay),
+  ];
   const nameKey = (way: Way) =>
     way.username === undefined
       ? undefined
-      : JSON.stringify([way.service, loginUserKey(way.username)]);
+      : JSON.stringify([way.service, bareName(way.service, way.username)]);
   const groups: Way[][] = [];
   const groupOf = new Map<string, Way[]>();
   const named = new Map<string, Way[]>();

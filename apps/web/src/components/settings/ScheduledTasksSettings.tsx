@@ -164,6 +164,7 @@ import {
   scheduledTaskChangedSince,
   scheduledTaskEditRevision,
 } from "~/scient/settings/scheduledTaskEdits";
+import { TaskAccountField, useTaskAccount } from "~/scient/accounts/TaskAccountField";
 // SCIENT-FORK:END
 import { Label } from "../ui/label";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
@@ -1755,6 +1756,8 @@ function ScheduledTaskEditorForm({
         project.id === task?.projectId,
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
+  // SCIENT-FORK: the account the task runs as, which Accounts keeps.
+  const taskAccount = useTaskAccount(environmentId, draft.editingId);
   const submissionPending = useRef(false);
   const editingTaskMissing =
     draft.editingId !== null &&
@@ -1944,6 +1947,13 @@ function ScheduledTaskEditorForm({
     // Lock before React renders, and keep successful creates locked until the form closes.
     submissionPending.current = true;
     setSaving(true);
+    // SCIENT-FORK:START — let go of its account first: a task with one can't become a webhook's.
+    if (!(await taskAccount.release())) {
+      setSaving(false);
+      submissionPending.current = false;
+      return;
+    }
+    // SCIENT-FORK:END
     const result = await upsertTask({ environmentId, input });
     setSaving(false);
     if (result._tag === "Failure") {
@@ -1965,6 +1975,19 @@ function ScheduledTaskEditorForm({
       }
       return;
     }
+    // SCIENT-FORK:START — saved without its account, the form stays open on the saved task.
+    const saved = result.value.task;
+    setSaving(true);
+    const applied = await taskAccount.apply(saved, opened?.task);
+    setSaving(false);
+    if (!applied) {
+      const next = { ...draft, editingId: saved.id };
+      setOpened({ task: saved, draft: next });
+      setDraft(next);
+      submissionPending.current = false;
+      return;
+    }
+    // SCIENT-FORK:END
     onClose();
   };
 
@@ -2642,6 +2665,10 @@ function ScheduledTaskEditorForm({
               </div>
             )}
           </div>
+
+          {/* SCIENT-FORK:START — the account the task runs as. */}
+          <TaskAccountField {...taskAccount} webhook={draft.scheduleMode === "webhook"} />
+          {/* SCIENT-FORK:END */}
 
           {offersGateScripts && draft.scheduleMode !== "webhook" ? (
             <div className="space-y-2">

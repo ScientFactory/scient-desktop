@@ -1652,6 +1652,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["CSV", "keychain", "1Password", "Bitwarden", "Proton Pass"],
   },
   {
+    id: "accounts-services",
+    title: msg("Services"),
+    to: "/settings/accounts",
+    targetId: "accounts-services",
+    searchTerms: ["accounts", "same account", "sign-ins by service"],
+  },
+  {
     id: "accounts-saved-passwords",
     title: msg("Saved passwords"),
     to: "/settings/accounts",

@@ -187,6 +187,34 @@ describe("accountServices", () => {
     ]);
   });
 
+  it("reads one name through its domain forms, and never acts on it", () => {
+    const at = (id: string, username: string, host = "sso.northfield.edu") =>
+      row(id, { username, sites: [`https://${host}`] });
+    const accounts = [
+      at("plain", "ada"),
+      at("domain", "CC\\Ada", "library.northfield.edu"),
+      at("mail", "ada@northfield.edu", "mail.northfield.edu"),
+      at("elsewhere", "ada@example.com"),
+      at("other", "noa"),
+    ];
+    const [service] = accountServices({ accounts });
+    expect(service!.accounts.map(({ ways }) => names(ways))).toEqual([
+      ["domain", "mail", "plain"],
+      ["elsewhere"],
+      ["other"],
+    ]);
+    expect(names(confirmedWays({ accounts })(of(accounts[0]!)))).toEqual(["plain"]);
+  });
+
+  it("shows a key saved twice once, until the person sets one apart", () => {
+    const [a, b] = [key("a"), key("b")];
+    const input = { accounts: [a, b], sameKeys: [[a.accountId, b.accountId]] };
+    const waysIn = (sets: AccountSet[]) =>
+      accountServices({ ...input, sets })[0]!.accounts.map(({ ways }) => names(ways));
+    expect(waysIn([])).toEqual([["a", "b"]]);
+    expect(waysIn([set(b)]).toSorted()).toEqual([["a"], ["b"]]);
+  });
+
   it("shows what the person sorted, and adds a later copy to it", () => {
     const [a, late] = [row("a"), row("late")];
     const other = row("other", { username: "noa@example.com" });

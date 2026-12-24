@@ -17,7 +17,7 @@ import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { makeHarness, website } from "./Accounts.testkit.ts";
 import { AccountsService, type AccountsServiceShape } from "./AccountsService.ts";
-import { WAY_GONE } from "./taskPinRules.ts";
+import { otherWays, stillPinned, WAY_GONE } from "./taskPinRules.ts";
 import { pinFor, ScheduledRunGate, scheduledRunGateLayer } from "./taskPins.ts";
 
 const TASK = "task:hours";
@@ -307,6 +307,46 @@ describe("a task's other ways into its account", () => {
       expect(opened).not.toContain("second");
       yield* service.sort({ ways: [two], sets: [] });
       expect((yield* service.snapshot).accountSets).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("offers no sign-in that is another person's, project's, site's or tenant's", () =>
+    Effect.gen(function* () {
+      const { first, second, row, now } = yield* twoWays();
+      const pin = (yield* now)!;
+      const [chosen, other] = [yield* row(first), yield* row(second)];
+      const site = (account: typeof chosen, details: Record<string, unknown>) =>
+        ({ ...account, details: { ...account.details, ...details } }) as typeof chosen;
+      const said = (...rows: Array<typeof chosen>) => [
+        {
+          ways: rows.map((item) => ({
+            way: { type: "account" as const, accountId: item.accountId },
+            as: rowMark(item),
+          })),
+        },
+      ];
+      const offered = (rows: Array<typeof chosen>, sets = said(...rows)) =>
+        otherWays(pin, { accounts: rows, accountSets: sets }).map(({ accountId }) => accountId);
+      expect(offered([chosen, other])).toEqual([second]);
+      // Both rows now are someone else, who is not who the task was given.
+      expect(
+        offered([chosen, other].map((item) => site(item, { username: "someone-else" }))),
+      ).toEqual([]);
+      const elsewhere = {
+        type: "projects" as const,
+        projectIds: [ProjectId.make("project:other")],
+      };
+      expect(
+        offered([chosen, { ...other, controls: { ...other.controls, scope: elsewhere } }]),
+      ).toEqual([]);
+      // The same person elsewhere, as they said; the task's own site isn't signed in to there.
+      expect(offered([chosen, site(other, { sites: ["https://other.example.org"] })])).toEqual([]);
+      const acme = site(chosen, { loginUrl: "https://example.com/acme" });
+      const acmePin = pinFor(TASK, acme, "env-here", projectId)!;
+      expect(stillPinned(acmePin, acme)).toBe(true);
+      expect(stillPinned(acmePin, site(acme, { loginUrl: "https://example.com/other" }))).toBe(
+        false,
+      );
     }).pipe(Effect.scoped),
   );
 });
