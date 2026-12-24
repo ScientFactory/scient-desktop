@@ -45,7 +45,8 @@ export interface RenderedUpdates {
 
 /**
  * The one owner of a Rendered editor's updates: one round at a time, most urgent work first.
- * More urgent work cancels a running round; the work it interrupts gets another one after it.
+ * A round that needs the worker replaces a less urgent one there, which gets another turn after
+ * it.
  */
 export function createRenderedUpdates(controller: ScientMarkdownEditorView): RenderedUpdates {
   interface Entry {
@@ -99,17 +100,20 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
     later(shown === "again" ? RETRY_MS : 0);
   };
 
-  /** Runs the most urgent work's next round, unless that is what runs. */
+  /**
+   * Runs the most urgent work's next round, unless that is what runs. A round of less urgent work
+   * goes on until this one needs the worker.
+   */
   function go(): void {
     clearTimer();
     const entry = first();
     if (entry === undefined || running?.entry === entry) return;
-    cancelRound();
     const change = entry.work.round();
     if (change === null) return end(entry, null);
     if (change === "wait") return later(RETRY_MS);
     const prepared = controller.session.prepareSourceUpdate(change);
     if (prepared.kind !== "pending") return settle(entry, change, prepared);
+    // The session has cancelled the round this replaces.
     const round = { entry, cancel: prepared.cancel };
     running = round;
     entry.work.pending?.();

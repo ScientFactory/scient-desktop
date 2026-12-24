@@ -345,6 +345,26 @@ describe("an outside change a shown paired Rendered view prepares in the worker"
 });
 
 describe("a shown paired Rendered view the writer undoes in", () => {
+  it("goes on with an outside change's parse when an undo finds nothing to take", async () => {
+    const parses = heldParses();
+    const source = longDocument("Kept");
+    await using screen = await renderRendered("empty-undo", source, parses);
+    const { controller } = screen;
+    const outside = `Intro.\n\n${source.replace("Paragraph 299 ", "Paragraph last ")}`;
+    parses.hold();
+    const opening = parses.started();
+    screen.changeOnDisk(outside);
+    await expect.poll(() => parses.state.waiting.length).toBe(1);
+    const asked = screen.projected.length;
+    controller.view!.focus();
+    for (let press = 0; press < 3; press += 1)
+      await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    parses.release();
+    await expect.poll(() => controller.session.session.draftSource).toBe(outside);
+    // One parse, asked for again only once it was done.
+    expect(parses.started()).toBe(opening + 1);
+    expect(screen.projected.slice(asked)).toEqual([expect.any(Function)]);
+  });
   it("lets an undo waiting for its parse, and a redo queued behind it, go before an outside change", async () => {
     const parses = heldParses();
     const before = longDocument("Before");
