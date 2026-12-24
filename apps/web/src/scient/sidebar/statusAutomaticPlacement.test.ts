@@ -139,6 +139,46 @@ it("restores a shelf row at its displayed drop without saving the promoted rows'
   });
 });
 
+it.each(["pinned", "settled", "snoozed"] as const)(
+  "splits neighbours two servers gave one key for a %s thread, or refuses the drop",
+  (activeSection) => {
+    const tied = {
+      ...input(),
+      activeKey: "shelf",
+      activeSection,
+      activeOrder: ["a", "b"],
+      activeKeysById: new Map([
+        ["a", "n"],
+        ["b", "n"],
+      ]),
+      placement: {
+        placementOrder: ["a", "b"],
+        groupOf: () => null,
+        savedAfter: () => ({ order: ["a", "b"], keys: new Map<string, string>() }),
+      },
+      target: {
+        section: "active" as const,
+        pinnedOrder: [],
+        activeOrder: ["a", "shelf", "b"],
+      },
+    };
+    for (const writable of ["a", "b"]) {
+      const plan = planStatusThreadDrop({
+        ...tied,
+        activeReorderableKeys: new Set(["shelf", writable]),
+      });
+      if (plan.kind !== "move-active") throw Error("Missing drop");
+      const keys = new Map<string, string>(tied.activeKeysById);
+      for (const { id, orderKey } of plan.assignments) keys.set(id, orderKey);
+      expect(keys.get("a")! < keys.get("shelf")!).toBe(true);
+      expect(keys.get("shelf")! < keys.get("b")!).toBe(true);
+    }
+    expect(planStatusThreadDrop({ ...tied, activeReorderableKeys: new Set(["shelf"]) })).toEqual({
+      kind: "none",
+    });
+  },
+);
+
 it("waits for hidden order writes too, and releases a drop superseded by another client or deletion", () => {
   const input = {
     destinationKeys: ["visible"],

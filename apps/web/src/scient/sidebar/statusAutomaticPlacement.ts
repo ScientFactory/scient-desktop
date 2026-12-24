@@ -290,9 +290,12 @@ export function planStatusThreadDrop(
         target: { ...slot, activeOrder: place.order, ...(bounds ? { bounds } : {}) },
       });
     // Bounds give a key the row does not hold yet, which is how other windows notice a drop back
-    // on its saved place. Tied neighbours leave no such key; then the order itself decides.
+    // on its saved place. Tied neighbours leave no such key; then the order itself decides. A
+    // shelved thread's plan has no key either then, only its move to Active.
     const plan = planned(place.bounds);
-    return plan.kind === "none" && target.bounds === undefined ? planned(undefined) : plan;
+    const keyless =
+      plan.kind === "none" || (plan.kind === "move-active" && plan.assignments.length === 0);
+    return keyless && target.bounds === undefined ? planned(undefined) : plan;
   };
   // The next member of a group takes the place where the group shows, not the dragged member's
   // saved one: that can be anywhere, and every other window would move the group there.
