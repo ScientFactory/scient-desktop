@@ -6,13 +6,19 @@ import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { decodeAgyOutputLine, makeAgySession, type AgySessionEvent } from "./AgySession.ts";
+import {
+  decodeAgyOutputLine,
+  makeAgySession,
+  type AgySessionError,
+  type AgySessionEvent,
+} from "./AgySession.ts";
 
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockPath = NodePath.join(__dirname, "../../../scripts/agy-stream-mock.ts");
@@ -175,6 +181,35 @@ it.layer(TestLayer)("AgySession", (it) => {
       const exited = yield* Effect.flip(exitSession.prompt({ text: "EXIT" }));
       assert.strictEqual(exited.stage, "process");
       assert.match(exited.detail, /mock process failure/);
+    }),
+  );
+
+  it.effect("does not blame an earlier spent quota for a different failure", () =>
+    Effect.gen(function* () {
+      const mock = makeMockBinary();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(mock.directory, { recursive: true, force: true })),
+      );
+      const exit = yield* Deferred.make<AgySessionError>();
+      const open = (onUnexpectedExit?: (error: AgySessionError) => Effect.Effect<void>) =>
+        makeAgySession({
+          binaryPath: mock.binaryPath,
+          cwd: process.cwd(),
+          environment: process.env,
+          ...(onUnexpectedExit === undefined ? {} : { onUnexpectedExit }),
+        });
+      // The run's last report names another failure than its result did.
+      const other = yield* open((error) => Deferred.succeed(exit, error).pipe(Effect.asVoid));
+      assert.isTrue((yield* other.prompt({ text: "QUOTA_THEN_OTHER" })).failure?.usageLimit);
+      const reported = yield* Deferred.await(exit);
+      assert.strictEqual(reported.detail, "Internal process failure");
+      assert.isFalse(reported.failure?.usageLimit);
+      // The next turn's process ends without a word.
+      const silent = yield* open();
+      assert.isTrue((yield* silent.prompt({ text: "QUOTA_STAYS" })).failure?.usageLimit);
+      const crashed = yield* Effect.flip(silent.prompt({ text: "SILENT_EXIT" }));
+      assert.match(crashed.detail, /exited with code 17/);
+      assert.isUndefined(crashed.failure);
     }),
   );
 });

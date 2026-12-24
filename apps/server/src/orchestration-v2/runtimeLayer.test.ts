@@ -11,6 +11,9 @@ import { PullRequestUnavailableError } from "@t3tools/contracts/pullRequest";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+// SCIENT-FORK:START
+import { usageLimitRecoveryResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
+// SCIENT-FORK:END
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
@@ -14796,6 +14799,15 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       autoResume: true,
       manualSnooze: true,
     },
+    // SCIENT-FORK:START — only the user can lift it, so the first refusal gives up.
+    {
+      name: "an OpenRouter limit that never resets",
+      key: "never-resets",
+      reset: "none",
+      autoResume: true,
+      manualSnooze: false,
+    },
+    // SCIENT-FORK:END
   ] as const)("retries a usage-limit continuation the provider refuses with $name", (row) =>
     Effect.gen(function* () {
       const scenario = row.key;
@@ -14873,7 +14885,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
                   failure: {
                     class: "usage_limit",
                     message: "Plan limit reached.",
-                    code: "usageLimitExceeded",
+                    // SCIENT-FORK:START
+                    code:
+                      row.key === "never-resets" && resetAt === null
+                        ? "openrouter_spending_limit"
+                        : "usageLimitExceeded",
+                    // SCIENT-FORK:END
                     retryable: null,
                     resetAt,
                   },
@@ -14952,7 +14969,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       let refused = yield* continuesAt(source.id, Date.parse(resetAt));
 
       // Three refusals in a row retry after 2, 5 and 15 minutes; the fourth gives up.
-      for (const minutes of [2, 5, 15, null]) {
+      // SCIENT-FORK:START
+      for (const minutes of row.key === "never-resets" ? [null] : [2, 5, 15, null]) {
+        // SCIENT-FORK:END
         yield* TestClock.adjust("6 seconds");
         // Codex reports no reset; a probe can report the window that just expired.
         yield* failRun(refused, row.reset === "none" ? null : resetAt);
@@ -14980,6 +14999,10 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* sweep();
         }
         if (minutes === null) {
+          // SCIENT-FORK:START — what clients show as the retry time.
+          const failed = yield* orchestrator.getThreadProjection(threadId);
+          assert.isNull(usageLimitRecoveryResetAt(refused, failed.runs, failed.turnItems));
+          // SCIENT-FORK:END
           assert.notStrictEqual(
             (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.runId,
             refused.id,
