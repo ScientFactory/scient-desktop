@@ -1,4 +1,5 @@
 import { initWasm, openPresentation } from "@betteroffice/pptx";
+import { textLayout, paintHebrewLine } from "./textLayout";
 import type { preview } from "./preview";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -13,10 +14,11 @@ import { drafts } from "./recovery";
 import { officeReaderPlaceKey } from "../officeReaderPlace";
 const part = "ppt/slides/slide1.xml";
 
-it("keeps a narrow editor in one row and recovers a disconnected save after undo and redo", async () => {
+const media = new Uint8Array([1, 2, 3]);
+function example(text: string, center = false) {
   const encode = (s: string) => new TextEncoder().encode(s);
-  const media = new Uint8Array([1, 2, 3]);
-  const source = await pack(
+
+  return pack(
     new Map([
       [
         main,
@@ -45,12 +47,15 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
       [
         part,
         encode(
-          `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="400000"/><a:ext cx="6000000" cy="800000"/></a:xfrm></p:spPr><p:txBody><a:p><a:r><a:t>Before</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+          `<p:sld xmlns:p="${P}" xmlns:a="${A}"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="400000" y="400000"/><a:ext cx="6000000" cy="800000"/></a:xfrm></p:spPr><p:txBody><a:p><a:pPr rtl="1" ${center ? 'algn="ctr"' : ""}/><a:r><a:t>${text}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
         ),
       ],
       ["ppt/media/image.png", media],
     ]),
   );
+}
+it("keeps a narrow editor in one row and recovers a disconnected save after undo and redo", async () => {
+  const source = await example("שלום");
   // Vitest instruments module workers with a window-only import hook.
   // Use the real engine in this realm and omit bitmap painting.
   await initWasm();
@@ -59,6 +64,7 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
     signal.throwIfAborted();
     const deck = openPresentation(new Uint8Array(bytes));
     const snapshot = deck.snapshot();
+    const boxes = textLayout(deck.layoutSlide(0));
     deck.dispose();
     const slides = snapshot.slides.map((slide) => ({
       part: slide.sourcePartPath,
@@ -78,7 +84,12 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
     return {
       parts,
       bytes,
-      opened: { slides, paint: async () => {}, reader: { thumbnail: async () => {} } },
+      opened: {
+        slides,
+        editLayout: async () => boxes,
+        paint: async () => {},
+        reader: { thumbnail: async () => {} },
+      },
       close: () => {},
     };
   };
@@ -114,9 +125,15 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
   await expect.element(page.getByRole("menuitem", { name: "New slide" })).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await title.click();
-  await page.getByRole("textbox", { name: "Title" }).fill("Results • שלום");
+  const input = page.getByRole("textbox", { name: "Title" });
+  await expect.element(input).toHaveAttribute("dir", "rtl");
+  expect(getComputedStyle(input.element()).textAlign).toBe("left");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(save).toBeDisabled();
+  await title.click();
+  await input.fill("Results • שלום");
   await button("Undo").click();
-  await expect.element(title).toHaveAttribute("aria-description", "Before");
+  await expect.element(title).toHaveAttribute("aria-description", "שלום");
   await button("Redo").click();
   await expect.element(title).toHaveAttribute("aria-description", "Results • שלום");
   await save.click();
@@ -136,4 +153,32 @@ it("keeps a narrow editor in one row and recovers a disconnected save after undo
   await button("Done").click();
   await button("Discard").click();
   await vi.waitFor(async () => expect(await drafts(key)).toEqual([]));
+});
+
+it("paints parentheses with the Hebrew line without changing the stored text or its hit targets", async () => {
+  await initWasm();
+  const text = "נכללו 42 משתתפים (75%)";
+  const bytes = await example(text, true);
+  const deck = openPresentation(new Uint8Array(bytes));
+  const frame = deck.layoutSlide(0);
+  deck.dispose();
+  expect(textLayout(frame).get(2)?.align).toBe("center");
+  const box = frame.primitives.find((o) => o.kind === "textBox")!;
+  const paint = paintHebrewLine(box);
+  expect(paint.kind === "textBox" && paint.lines[0]?.runs[0]?.text).toBe(
+    "\u2067" + text + "\u2069",
+  );
+  expect(box.lines[0]?.runs.length).toBeGreaterThan(1);
+  expect(box.lines[0]?.runs.map((r) => r.text).join("")).toBe(text);
+  expect(
+    paintHebrewLine({
+      ...box,
+      lines: box.lines.map((l) => ({
+        ...l,
+        runs: l.runs.map((r, i) => ({ ...r, bold: i === 0 })),
+      })),
+    }),
+  ).toMatchObject({
+    lines: [{ runs: expect.arrayContaining([expect.objectContaining({ bold: false })]) }],
+  });
 });

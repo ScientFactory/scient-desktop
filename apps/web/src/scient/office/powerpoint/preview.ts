@@ -10,7 +10,9 @@ export async function preview(parts: Parts, signal: AbortSignal, save = false) {
   const session = openPresentationSession(bytes, true);
   return new Promise<{
     parts: Parts;
-    opened: Pick<Opened, "slides" | "paint"> & { reader: Pick<Opened["reader"], "thumbnail"> };
+    opened: Pick<Opened, "slides" | "paint" | "editLayout"> & {
+      reader: Pick<Opened["reader"], "thumbnail">;
+    };
     bytes: ArrayBuffer;
     close: () => void;
   }>((resolve, reject) => {

@@ -52,6 +52,8 @@ import {
 } from "./slides";
 import { Handles, position } from "./Handles";
 import { preview } from "./preview";
+import { useEditorFonts } from "./editorFonts";
+import { paragraphAlignment, type TextLayout } from "./textLayout";
 
 type Props = {
   file: Extract<OfficeFile, { path: string }>;
@@ -118,6 +120,11 @@ function Editor({
   const [past, setPast] = useState<Point[]>([]),
     [future, setFuture] = useState<Point[]>([]);
   const [view, setView] = useState<View>();
+  const [layout, setLayout] = useState<{
+    slide: View["opened"]["slides"][number];
+    boxes: ReadonlyMap<number, TextLayout>;
+  }>();
+  const editorFont = useEditorFonts(layout?.boxes);
   const [selected, setSelected] = useState<number>();
   const [typing, setTyping] = useState<number>();
   const [sidebar, setSidebar] = useState(false);
@@ -167,6 +174,15 @@ function Editor({
     const target = canvas.current;
     if (!view || !target || !slide) return;
     const controller = new AbortController();
+    void view.opened
+      .editLayout(page, controller.signal)
+      .then((boxes) => {
+        if (!controller.signal.aborted) setLayout({ slide, boxes });
+      })
+      .catch(() => {
+        // If layout metadata is unavailable, retain the authored alignment.
+        if (!controller.signal.aborted) setLayout({ slide, boxes: new Map() });
+      });
     void view.opened.paint(page, target, 1, controller.signal).catch(() => {
       if (!controller.signal.aborted) setFailed(true);
     });
@@ -286,7 +302,10 @@ function Editor({
           const el = shape(doc, box.id);
           const picture = el.localName === "pic";
           const text = picture ? "" : shapeText(el);
-          const dir = el.getElementsByTagNameNS(A, "pPr")[0]?.getAttribute("rtl");
+          const first = el.getElementsByTagNameNS(A, "p")[0];
+          const paragraph = first && child(first, A, "pPr");
+          const dir = paragraph?.getAttribute("rtl");
+          const metrics = layout?.slide === slide ? layout.boxes.get(box.id) : undefined;
           const props = el.getElementsByTagNameNS(A, "rPr")[0];
           const color =
             props && child(props, A, "solidFill")?.firstElementChild?.getAttribute("val");
@@ -295,6 +314,8 @@ function Editor({
               ...box,
               picture,
               dir,
+              metrics,
+              align: metrics?.align ?? paragraphAlignment(paragraph?.getAttribute("algn")),
               text,
               font: Number(props?.getAttribute("sz")) || 2200,
               bold: props?.getAttribute("b") === "1",
@@ -683,6 +704,7 @@ function Editor({
               />
               {objects.map((o) => {
                 const style = position(o, width, height);
+                const cqw = (pixels: number) => (100 * pixels) / slide.width + "cqw";
                 return typing === o.id ? (
                   <textarea
                     key={o.id}
@@ -705,12 +727,21 @@ function Editor({
                       }
                     }}
                     onChange={(e) => replace(o.id, e.target.value)}
-                    className="absolute z-10 resize-none overflow-auto bg-white px-[0.75cqw] py-[0.375cqw] leading-tight outline-1 outline-blue-600"
+                    className="absolute z-10 resize-none overflow-auto bg-white leading-[1.2] outline-1 outline-blue-600"
                     style={{
                       ...style,
-                      fontFamily: "Arial",
-                      fontSize: Math.max(1.5, (o.font * 4) / (3 * slide.width)) + "cqw",
-                      fontWeight: o.bold ? 700 : 400,
+                      fontFamily: o.metrics ? `"${editorFont(o.metrics.fontId)}", Arial` : "Arial",
+                      textAlign: o.align,
+                      // Physical slide insets stay fixed when the text direction changes.
+                      padding: [
+                        cqw(o.metrics?.top ?? 4.8),
+                        cqw(o.metrics?.right ?? 9.6),
+                        "0",
+                        cqw(o.metrics?.left ?? 9.6),
+                      ].join(" "),
+                      fontSize: cqw(o.metrics?.size ?? o.font / 75),
+                      fontWeight: (o.metrics?.bold ?? o.bold) ? 700 : 400,
+                      fontStyle: o.metrics?.italic ? "italic" : "normal",
                       color: o.color,
                     }}
                   />

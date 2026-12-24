@@ -29,6 +29,7 @@ import {
   slidePlainText,
   slideTextSpans,
 } from "~/scient/office/slideText";
+import { textLayout, paintHebrewLine } from "~/scient/office/powerpoint/textLayout";
 import type { WordSpan } from "./word-protocol";
 // SCIENT-FORK:END
 import { PreviewError } from "../previewFailure";
@@ -147,6 +148,7 @@ serveWorker<SlideMethods>({
   },
   vectors: (input) => required().vectors(input),
   // SCIENT-FORK:START
+  editLayout: (input) => required().editLayout(input.index),
   text: (input) => required().text(input.index),
   find: async (input) => {
     const deck = required();
@@ -247,6 +249,10 @@ function createDeck(
 
   return {
     // SCIENT-FORK:START
+    editLayout: async (index: number) => {
+      const laid = await frame(index);
+      return laid ? textLayout(laid) : new Map();
+    },
     text: (index: number) => {
       const cached = texts.get(index);
       if (cached) return cached;
@@ -337,7 +343,9 @@ function createDeck(
         );
 
       const primitives: SlidePrimitive[] = [];
-      for (const primitive of laid.primitives) primitives.push(await tileScale(primitive));
+      // SCIENT-FORK: keep bidi punctuation with its line when painting.
+      for (const primitive of laid.primitives)
+        primitives.push(await tileScale(paintHebrewLine(primitive)));
       const scaled = { ...laid, primitives };
       const shadowed = await attempt(scaled);
 

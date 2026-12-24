@@ -2,6 +2,7 @@
 import type { VectorBitmap, VectorRequest } from "./vector-pictures";
 import type { Method } from "./worker-rpc";
 // SCIENT-FORK:START
+import type { TextLayout } from "~/scient/office/powerpoint/textLayout";
 import type { WordSpan } from "./word-protocol";
 import type { OfficeFindHit } from "~/scient/office/wordFind";
 // SCIENT-FORK:END
@@ -52,6 +53,7 @@ export type SlideMethods = {
   /** Hands over SVG pictures rasterized for `VectorRequest`s. */
   readonly vectors: Method<readonly VectorBitmap[], void>;
   // SCIENT-FORK:START — the reader's text layer and find, in the Word layer's units.
+  readonly editLayout: Method<{ readonly index: number }, ReadonlyMap<number, TextLayout>>;
   readonly text: Method<{ readonly index: number }, readonly WordSpan[]>;
   readonly find: Method<{ readonly query: string }, readonly OfficeFindHit[]>;
   // SCIENT-FORK:END

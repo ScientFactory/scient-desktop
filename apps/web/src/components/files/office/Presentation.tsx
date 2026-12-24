@@ -8,6 +8,7 @@ import type { PaintPage } from "./OfficePages";
 import { use, lazy, Suspense } from "react";
 import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
 import { useEnvironmentScope } from "~/state/session";
+import type { TextLayout } from "~/scient/office/powerpoint/textLayout";
 import { EditPresentationButton } from "~/scient/office/powerpoint/EditPresentationButton";
 import { officeReaderPlaceKey } from "~/scient/office/officeReaderPlace";
 import { OfficeFileContext } from "~/scient/office/officeQuote";
@@ -29,6 +30,7 @@ export type Opened = {
   slides: readonly SlideSummary[];
   paint: PaintPage;
   reader: Pick<OfficeReaderDocument, "thumbnail" | "find">;
+  editLayout: (index: number, signal: AbortSignal) => Promise<ReadonlyMap<number, TextLayout>>;
   text: Parameters<typeof SlideTextLayer>[0]["text"];
 };
 // SCIENT-FORK:START — the opened presentation lives in a session, kept with its file for a reader
@@ -109,6 +111,7 @@ export function openPresentationSession(
               paint(index, canvas, scale, signal, false, "thumbnail"),
             find: (query, signal) => engine.call("find", { query }, { signal }),
           },
+          editLayout: (index, signal) => engine.call("editLayout", { index }, { signal }),
           text: (index, signal) => engine.call("text", { index }, { signal }),
         },
       });
