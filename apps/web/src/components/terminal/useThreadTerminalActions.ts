@@ -8,7 +8,7 @@ import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { useProject, useQuietThreadProjection, useThreadWorkspace } from "../../state/entities";
+import { useProject, useThreadOutline, useThreadWorkspace } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useKnownTerminalSessions } from "../../state/terminalSessions";
@@ -39,7 +39,7 @@ export function useThreadTerminalActions(
     threadRef ? store.getDraftThreadByRef(threadRef) : null,
   );
   // SCIENT-FORK:START
-  const detailThread = useQuietThreadProjection(
+  const detailThread = useThreadOutline(
     options?.includeDetail === true && (draftThread === null || serverWorkspace !== null)
       ? threadRef
       : null,

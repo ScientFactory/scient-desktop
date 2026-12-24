@@ -432,13 +432,11 @@ describe("Regressions: Run Execution", () => {
 
       // Stop commits while the provider is still accepting the prompt.
       Story.when(Thread.stop(t1)),
-      // SCIENT-FORK: interrupt only the accepted native turn, after its receipt.
+      // SCIENT-FORK:START — Stop wins at Codex admission before a native turn exists.
       Story.runs(t1, ["running"]),
       Story.succeed(Provider.startTurn),
-      Story.emit(Provider.turnRunning(t1)),
-      Story.turnInterrupts(t1),
-      // Let the receipt retry see the settled turn and retire without a second interrupt.
-      Story.advance("1 second"),
+      Story.projection(t1, (p) => assert.isEmpty(p.providerTurns)),
+      // SCIENT-FORK:END
       Story.runs(t1, ["interrupted"]),
     );
   });

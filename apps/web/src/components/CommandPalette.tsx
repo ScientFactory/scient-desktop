@@ -4406,8 +4406,9 @@ function OpenCommandPaletteDialog(props: {
       onItemHighlighted={(value, eventDetails) => {
         if (eventDetails.reason === "none" && highlightClearedRef.current) return;
         highlightClearedRef.current = false;
-        // SCIENT-FORK:START — also tracks why the row is highlighted
-        handleItemHighlighted(value, eventDetails);
+        // SCIENT-FORK:START — only path browsing needs the highlight reason for Enter.
+        if (isBrowsing) handleItemHighlighted(value, eventDetails);
+        else highlightItem(typeof value === "string" ? value : null);
         // SCIENT-FORK:END
         if (eventDetails.reason === "keyboard" || eventDetails.reason === "pointer") {
           markSearchInteracted();

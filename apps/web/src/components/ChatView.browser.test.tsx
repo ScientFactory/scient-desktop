@@ -1569,6 +1569,8 @@ it("a tool call's start and finish reach the timeline without rendering the chat
     command(id, index + 3, "completed");
   }
   await vi.waitFor(() => expect(delivered()).toContainEqual(["second", "completed"]));
-  await expect.element(page.getByText("Ran ls")).toBeVisible();
+  // SCIENT-FORK:START — the live activity sweep has an aria-hidden copy of the label.
+  await expect.element(page.getByRole("button", { name: "Ran ls", exact: true })).toBeVisible();
+  // SCIENT-FORK:END
   expect(renders, "ChatView rendered for a tool status change").not.toHaveBeenCalled();
 });
