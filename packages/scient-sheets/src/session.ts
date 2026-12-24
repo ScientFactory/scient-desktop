@@ -94,6 +94,13 @@ export type SheetCommand =
       readonly to: CellBox;
       readonly how?: FillHow;
     }
+  /** Copies cells as they are, with their looks and with formulas that move along. Repeats them to fill `to`. */
+  | {
+      readonly kind: "copy";
+      readonly from: { readonly sheet: number; readonly box: CellBox };
+      readonly sheet: number;
+      readonly to: CellBox;
+    }
   | { readonly kind: "clear"; readonly sheet: number; readonly box: CellBox }
   | {
       readonly kind: "replace";
@@ -112,6 +119,15 @@ export type SheetCommand =
       readonly sheet: number;
       readonly box: CellBox;
       readonly other: number;
+    }
+  /** Only for the screen so far: a saved file keeps its own widths and heights. */
+  | {
+      readonly kind: "size";
+      readonly sheet: number;
+      readonly axis: "row" | "column";
+      readonly index: number;
+      /** Characters for a column, points for a row, as Excel counts them. */
+      readonly size: number;
     }
   | { readonly kind: "undo" }
   | { readonly kind: "redo" };
@@ -165,6 +181,13 @@ interface Pending {
   readonly reading: Reading;
   /** The whole style to take, as a filled cell does, instead of the cell's own. */
   readonly style?: number | null;
+}
+
+/** A formula going from one cell to another. */
+interface Move {
+  readonly from: CellPoint;
+  readonly to: CellPoint;
+  readonly formula: string;
 }
 
 interface Change {
@@ -253,6 +276,8 @@ export class SheetSession {
         return this.set(command.sheet, command.at, command.rows);
       case "fill":
         return this.fill(command.sheet, command.from, command.to, command.how ?? "auto");
+      case "copy":
+        return this.copy(command.from, command.sheet, command.to);
       case "clear":
         return this.clear(command.sheet, command.box);
       case "replace":
@@ -261,6 +286,8 @@ export class SheetSession {
         return this.markText(command.sheet, command.col);
       case "choose":
         return this.choose(command.sheet, command.box, command.other);
+      case "size":
+        return this.resize(command);
       case "undo":
         return this.step(this.done, this.undone);
       case "redo":
@@ -306,6 +333,12 @@ export class SheetSession {
     const rule = ruleAt(this.rulesOf(sheet), at);
     if (!rule?.dropDown) return undefined;
     return listValues(rule, this.reader(sheet))?.map((item) => item.shown);
+  }
+
+  /** Whether what is entered below this column's values stays text. */
+  isMarked(sheet: number, col: number): boolean {
+    const row = Math.min((this.usedBox(sheet)?.bottom ?? -1) + 1, lastRow);
+    return formatKind(this.styleAt(sheet, { row, col }).format) === "text";
   }
 
   /** Whether saving would change the file. */
@@ -574,7 +607,7 @@ export class SheetSession {
     const source = this.read(sheet, from);
     const styles = this.stylesIn(sheet, from);
     const pending: Pending[] = [];
-    const moves: { from: CellPoint; to: CellPoint; formula: string }[] = [];
+    const moves: Move[] = [];
     const lines = down ? from.right - from.left + 1 : from.bottom - from.top + 1;
     const length = down ? from.bottom - from.top + 1 : from.right - from.left + 1;
     const count = down ? to.bottom - to.top + 1 : to.right - to.left + 1;
@@ -599,7 +632,50 @@ export class SheetSession {
         pending.push({ at, reading: settled(value), style: styles(origin.at).index });
       }
     }
-    const moved = moves.length > 0 ? translateFormulasOn(this.workbook, moves) : [];
+    return this.writeMoved(sheet, to, pending, moves);
+  }
+
+  private copy(
+    from: { readonly sheet: number; readonly box: CellBox },
+    sheet: number,
+    to: CellBox,
+  ): SheetResult {
+    const height = from.box.bottom - from.box.top + 1;
+    const width = from.box.right - from.box.left + 1;
+    const rows = to.bottom - to.top + 1;
+    const columns = to.right - to.left + 1;
+    const fits = rows % height === 0 && columns % width === 0;
+    const box = blockBox(
+      { row: to.top, col: to.left },
+      fits ? rows : height,
+      fits ? columns : width,
+    );
+    if (!box) return outside({ row: to.top, col: to.left });
+    const source = this.read(from.sheet, from.box);
+    const styles = this.stylesIn(from.sheet, from.box);
+    const pending: Pending[] = [];
+    const moves: Move[] = [];
+    for (let row = box.top; row <= box.bottom; row++)
+      for (let col = box.left; col <= box.right; col++) {
+        const at = { row, col };
+        const down = (row - box.top) % height;
+        const across = (col - box.left) % width;
+        const origin = { row: from.box.top + down, col: from.box.left + across };
+        const value = valueOf(source[down]?.[across]);
+        if (value.kind === "formula") moves.push({ from: origin, to: at, formula: value.formula });
+        pending.push({ at, reading: settled(value), style: styles(origin).index });
+      }
+    return this.writeMoved(sheet, box, pending, moves);
+  }
+
+  /** Writes copied cells, with the references in their formulas moved as far as the formulas were. */
+  private writeMoved(
+    sheet: number,
+    box: CellBox,
+    pending: readonly Pending[],
+    moves: readonly Move[],
+  ): SheetResult {
+    const moved = moves.length > 0 ? translateFormulasOn(this.workbook, [...moves]) : [];
     const formulas = new Map(moves.map(({ to: at }, index) => [cellName(at), moved[index]]));
     const refused: Refusal[] = [];
     const translated = pending.map((one) => {
@@ -612,7 +688,7 @@ export class SheetSession {
       return one;
     });
     if (refused.length > 0) return refusal(refused);
-    return this.write(sheet, to, translated, new Map());
+    return this.write(sheet, box, translated, new Map());
   }
 
   private clear(sheet: number, box: CellBox): SheetResult {
@@ -740,6 +816,18 @@ export class SheetSession {
     });
     if (pending.length === 0) return { ok: true, sheet, box: undefined, notes: [] };
     return this.write(sheet, box, pending, new Map());
+  }
+
+  private resize({ sheet, axis, index, size }: Extract<SheetCommand, { kind: "size" }>) {
+    this.workbook.applyOps([
+      axis === "column"
+        ? { type: "setColWidth", sheet, col: index, width: size }
+        : { type: "setRowHeight", sheet, row: index, height: size },
+    ]);
+    const at = axis === "column" ? { row: 0, col: index } : { row: index, col: 0 };
+    // One step of the engine's own history, so it has to be one here as well.
+    this.remember({ sheet, box: boxOf(at), after: new Map(), readings: new Map() });
+    return { ok: true as const, sheet, box: undefined, notes: [] };
   }
 
   private step(from: Change[], to: Change[]): SheetResult {
@@ -1277,7 +1365,8 @@ function notesOf(cells: readonly { at: CellPoint; reading: Reading }[]): SheetNo
 function uncheckedNotes(
   cells: readonly { at: CellPoint; reading: Reading; reason: string }[],
 ): SheetNote[] {
-  const groups = Map.groupBy(cells, (one) => one.reason);
+  const groups = new Map<string, (typeof cells)[number][]>();
+  for (const one of cells) groups.set(one.reason, [...(groups.get(one.reason) ?? []), one]);
   return [...groups].map(([reason, group]) => ({
     kind: "unchecked",
     box: around(group.map((one) => one.at)),

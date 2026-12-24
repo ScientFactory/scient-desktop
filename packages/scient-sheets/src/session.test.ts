@@ -350,6 +350,19 @@ describe("what agents say outright", () => {
   });
 });
 
+describe("a column of text cells", () => {
+  it("goes on with every row typed below it", () => {
+    const cell = (at: string) => `<c r="${at}" s="1" t="inlineStr"><is><t>00001</t></is></c>`;
+    const rows = `<row r="5">${cell("M5")}</row><row r="6">${cell("M6")}</row>`;
+    const book = open(makeWorkbook({ Data: `<sheetData>${rows}</sheetData>` }));
+    for (const row of [7, 8, 9, 10]) {
+      const result = book.type(`M${row}`, String(row));
+      expect(result.ok && result.notes).toEqual([]);
+      expect(book.value(`M${row}`)).toBe(String(row));
+    }
+  });
+});
+
 describe("filling", () => {
   it("continues numbers, codes, dates and formulas", () => {
     const book = open();
@@ -382,6 +395,37 @@ describe("filling", () => {
       to: { top: 3, left: 3, bottom: 20, right: 3 },
     });
     expect(reasons(result)[0]).toBe("D12: Allowed: a whole number 0–120");
+  });
+});
+
+describe("copying cells", () => {
+  const box = (top: number, left: number, bottom: number, right: number) => ({
+    top,
+    left,
+    bottom,
+    right,
+  });
+
+  it("keeps all digits, looks and identifiers, and moves formulas along", () => {
+    const book = open();
+    book.set("E2", [[{ number: 1.23456789 }]]);
+    expect(book.shown("E2")).toBe("1.23");
+    const from = { sheet: 0, box: box(1, 0, 1, 6) };
+    book.session.run({ kind: "copy", from, sheet: 0, to: box(3, 0, 3, 0) });
+    expect([book.value("A4"), book.shown("B4")]).toEqual(["00012", book.shown("B2")]);
+    expect([book.value("E4"), book.shown("E4")]).toEqual([1.23456789, "1.23"]);
+    expect([book.formula("G4"), book.value("G4")]).toEqual(["D4*2", 60]);
+    expect(book.session.save().ok).toBe(true);
+    book.session.run({ kind: "undo" });
+    expect([book.value("A4"), book.formula("G4")]).toEqual([null, null]);
+  });
+
+  it("repeats the cells when the place is a multiple of them", () => {
+    const book = open();
+    const from = { sheet: 0, box: box(1, 0, 2, 0) };
+    book.session.run({ kind: "copy", from, sheet: 0, to: box(4, 12, 7, 13) });
+    expect(book.column("M5", 4)).toEqual(["00012", "00013", "00012", "00013"]);
+    expect(book.column("N5", 4)).toEqual(["00012", "00013", "00012", "00013"]);
   });
 });
 

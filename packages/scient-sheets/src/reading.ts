@@ -1,5 +1,5 @@
 import type { Reading, ReadingChoice, ReadingContext } from "./choices.ts";
-import { formatKind, general } from "./formats.ts";
+import { formatKind } from "./formats.ts";
 import { readNumber } from "./numbers.ts";
 import { readDate, readTime } from "./times.ts";
 
@@ -11,7 +11,9 @@ export function readTyped(input: string, context: ReadingContext): Reading {
   if (input === "") return { as: "empty", value: { kind: "empty" }, label: "", others: [] };
   if (context.apostrophe && input.startsWith("'") && input.length > 1)
     return { ...text(input.slice(1)), protect: true, others: [] };
-  if (formatKind(context.format ?? general) === "text") return { ...text(input), others: [] };
+  const { format } = context;
+  // The mark is written with the value, so that a marked column goes on however far it grows.
+  if (format && formatKind(format) === "text") return { ...text(input), format, others: [] };
 
   const typed = input.replace(ignorable, "").trim();
   if (/^=[^=\s]/.test(typed)) {
