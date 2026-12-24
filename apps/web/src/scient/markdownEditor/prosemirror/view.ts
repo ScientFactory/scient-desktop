@@ -45,9 +45,8 @@ import type {
   ScientMarkdownImageNodeViewRegistration,
 } from "../nodes/imageNodeView";
 import type { MarkdownDocumentFont } from "../documentFont";
+import { documentFontEditable, documentFontOf } from "./frontMatterFont";
 import {
-  documentFontEditable,
-  documentFontOf,
   filterScientMarkdownSlashCommands,
   runScientMarkdownCommand,
   runScientMarkdownDocumentFont,

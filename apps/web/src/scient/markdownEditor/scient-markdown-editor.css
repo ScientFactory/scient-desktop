@@ -265,16 +265,6 @@
   unicode-bidi: isolate;
 }
 
-/* Resolved automatic direction and explicit choices are both semantic and stable. */
-.scient-markdown-document
-  :is(p, h1, h2, h3, h4, h5, h6, blockquote, td, th):is([dir="ltr"], [dir="rtl"]) {
-  unicode-bidi: isolate;
-}
-
-.scient-markdown-document table:is([dir="ltr"], [dir="rtl"]) :is(th, td) {
-  unicode-bidi: isolate;
-}
-
 .scient-markdown-document :is(code, pre, .scient-markdown-math-render) {
   direction: ltr;
   unicode-bidi: isolate;
