@@ -1481,6 +1481,18 @@ const layerBase: Layer.Layer<
       );
     // SCIENT-FORK:END
 
+    // SCIENT-FORK:START — Stop may be nested in a guest command or a queued send.
+    // Recovery also writes cleanup events, but its provider changes must be applied.
+    const stopCommands = new Set([
+      "thread.background-work.settle",
+      "thread.stop",
+      "run.interrupt",
+      "thread.room.guest-dispatch",
+      "message.dispatch",
+      "queued-message.promote-to-steer",
+    ]);
+    // SCIENT-FORK:END
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -1588,6 +1600,38 @@ const layerBase: Layer.Layer<
               ? input.events
               : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
           );
+          // SCIENT-FORK:START — Stop's cleanup reselects a provider. Keep this batch's
+          // last edit or the row an adapter updated while Stop probed another session.
+          if (stopCommands.has(input.commandType)) {
+            for (let index = normalized.length - 1; index >= 0; index--) {
+              const event = normalized[index]!;
+              if (
+                event.type !== "provider-thread.updated" ||
+                event.cleanup !== true ||
+                event.payload.appThreadId !== input.threadId ||
+                event.threadId !== input.threadId
+              )
+                continue;
+              const id = event.payload.id;
+              const previous = normalized.findLast(
+                (entry, at) =>
+                  at < index && entry.type === "provider-thread.updated" && entry.payload.id === id,
+              );
+              const current =
+                previous?.type === "provider-thread.updated"
+                  ? previous.payload
+                  : (yield* projectionStore.getThreadRecords(event.threadId, ["providerThreads"], {
+                      providerThreadIds: [id],
+                    })).providerThreads[0];
+              if (current?.id === id && current.appThreadId === input.threadId) {
+                normalized[index] = { ...event, payload: current };
+              } else {
+                // Never recreate a row that no longer belongs to this thread.
+                normalized.splice(index, 1);
+              }
+            }
+          }
+          // SCIENT-FORK:END
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,

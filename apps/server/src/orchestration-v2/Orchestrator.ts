@@ -16881,7 +16881,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly projection: Pick<
       OrchestrationV2ThreadProjection,
-      "runs" | "nodes" | "subagents" | "turnItems" | "providerThreads"
+      "thread" | "runs" | "nodes" | "subagents" | "turnItems" | "providerThreads"
     >;
     readonly stoppedProviderThreadId: OrchestrationV2ProviderThread["id"] | null;
     readonly throughRunOrdinal: number;
@@ -16972,6 +16972,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
       });
     }
+    // SCIENT-FORK:START — a provider-thread update also selects that provider.
+    const activeId = input.projection.thread.activeProviderThreadId;
+    let restoreSelection = false;
+    // SCIENT-FORK:END
     for (const providerThread of input.projection.providerThreads) {
       if ((providerThread.pendingBackgroundTasks?.length ?? 0) === 0) continue;
       if (providerThread.id === input.stoppedProviderThreadId) {
@@ -16999,7 +17003,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: input.now,
         },
       });
+      // SCIENT-FORK: only the final roster update for this thread determines selection.
+      if (providerThread.appThreadId === input.command.threadId)
+        restoreSelection = providerThread.id !== activeId;
     }
+    // SCIENT-FORK:START — selection only. EventSink resolves the provider row at commit.
+    if (restoreSelection && activeId !== null) {
+      const active = input.projection.providerThreads.find((owner) => owner.id === activeId);
+      if (active !== undefined) {
+        yield* emitEvent({
+          type: "provider-thread.updated",
+          threadId: input.command.threadId,
+          cleanup: true,
+          occurredAt: input.now,
+          payload: active,
+        });
+      }
+    }
+    // SCIENT-FORK:END
   });
 
   const runInterruptReason = Effect.fnUntraced(function* (
@@ -18101,8 +18122,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
         });
       }
-      // SCIENT-FORK: a Stop can also own the start still waiting for its first receipt.
-      let pendingOwner: OrchestrationV2ProviderThread | undefined;
       // A new turn may have started since Stop; its work is not this Stop's.
       if (
         projection.runs.some(
@@ -18112,7 +18131,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       ) {
         // SCIENT-FORK:START — earlier work stopped by this command need not wait for a receipt.
-        pendingOwner = yield* pendingStartOwnerForSettlement(
+        const pendingOwner = yield* pendingStartOwnerForSettlement(
           effectOutbox,
           projection,
           command,
@@ -18128,27 +18147,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         throughRunOrdinal: stoppedRun.ordinal,
         now,
       });
-      // SCIENT-FORK:START — clearing an earlier roster also selects its provider. Keep the
-      // pending owner selected under the same lock used to store its first receipt.
-      if (pendingOwner !== undefined) {
-        const updates = (yield* Ref.get(events)).flatMap((event) =>
-          event.type === "provider-thread.updated" && event.payload.appThreadId === command.threadId
-            ? [event.payload]
-            : [],
-        );
-        const selected = updates.at(-1);
-        if (selected !== undefined && selected.id !== pendingOwner.id) {
-          const emitEvent = emit(events, command);
-          yield* emitEvent({
-            type: "provider-thread.updated",
-            threadId: command.threadId,
-            cleanup: true,
-            occurredAt: now,
-            payload: updates.findLast((owner) => owner.id === pendingOwner.id) ?? pendingOwner,
-          });
-        }
-      }
-      // SCIENT-FORK:END
       return cancellation;
     },
   );
