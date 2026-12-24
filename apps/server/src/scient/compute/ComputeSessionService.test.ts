@@ -1447,6 +1447,7 @@ describe("compute session analytics", () => {
         properties: {
           // `docx` on the index is not the package that provides the module `docx`.
           packageName: "unlisted",
+          installer: "uv",
           installStep: "identify",
           failureCategory: "runtime-changed",
           failureOwner: "scient",

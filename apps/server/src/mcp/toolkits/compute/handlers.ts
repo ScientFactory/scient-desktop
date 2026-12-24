@@ -739,6 +739,7 @@ const noRoomForCleanRun = Effect.fn("ScientComputeToolkit.noRoomForCleanRun")(fu
       }`,
     ),
     "compute_capacity_reached",
+    "scient",
   );
 });
 

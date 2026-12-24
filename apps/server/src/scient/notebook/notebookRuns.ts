@@ -56,7 +56,7 @@ import type { NotebookStore } from "./NotebookStore.ts";
 import type { WorkspacePaths } from "../../workspace/WorkspacePaths.ts";
 import { executedNotebookCells, notebookExecutionDigest } from "./notebookRevisionSource.ts";
 import { planNotebookRun } from "./notebookRunPlan.ts";
-import { computeRunAttribution } from "../../telemetry/FailureAttribution.ts";
+import { computeRunAttribution, failedExecutionFacts } from "../../telemetry/FailureAttribution.ts";
 import {
   failedNotebookRun,
   failedNotebookRunFrom,
@@ -430,18 +430,14 @@ export function makeNotebookRuns(deps: {
         const interrupted =
           ran.some((entry) => entry.result?.status === "cancelled") &&
           !ran.some((entry) => entry.result?.status === "lost");
-        // A cell's own error says whose failure it was, as its compute run reports it.
-        return failure === undefined
+        return failure?.result == null
           ? failedNotebookRun(
               interrupted ? "stopped" : "cells-incomplete",
               "The notebook stopped before all cells finished.",
             )
           : failedNotebookRun(
               computeRunAttribution(
-                {
-                  kind: "runtime-reported",
-                  errorName: failure.result?.diagnostics[0]?.errorName,
-                },
+                failedExecutionFacts(failure.result),
                 session.runtime?.source === "managed",
               ),
               "A notebook cell failed. Open Compute history for its error.",

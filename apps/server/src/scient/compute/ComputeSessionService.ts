@@ -110,6 +110,7 @@ import { makeOperationAnalytics } from "../../telemetry/OperationAnalytics.ts";
 import {
   computeRunAttribution,
   COMPUTE_BRIDGE_LOSS_PREFIXES,
+  failedExecutionFacts,
   packageInstallAttribution,
   type ComputeLossReason,
   type ComputeRunFailureFacts,
@@ -1567,10 +1568,7 @@ const make = Effect.gen(function* () {
       result === null
         ? null
         : result.status === "failed"
-          ? // A failed admission also records outcome "failed", but the runtime never accepted it.
-            result.startedAt !== null || result.diagnostics.length > 0
-            ? { kind: "runtime-reported", errorName: result.diagnostics[0]?.errorName }
-            : { kind: "not-admitted" }
+          ? failedExecutionFacts(result)
           : result.status === "lost"
             ? // An admission that timed out never started, but the runtime did not fail to start.
               result.startedAt === null &&

@@ -1,4 +1,5 @@
 import type { ScientLatexBuildFailureClass } from "@t3tools/contracts/scientLatex";
+import type { ComputeExecutionResultRecord } from "@scientfactory/compute";
 import type { FailureCategory, FailureOwner } from "@scientfactory/analytics";
 import type { ComputeCaptureReason } from "../scient/compute/ComputeCaptureStatus.ts";
 
@@ -107,6 +108,15 @@ export type ComputeRunFailureFacts =
   | { readonly kind: "lost"; readonly reason: ComputeLossReason }
   /** The session never became ready; its own failure, when known, is the run's too. */
   | { readonly kind: "runtime-start"; readonly start?: FailureAttribution | undefined };
+
+/** A refused dispatch also ends in "failed", even though the runtime never accepted the code. */
+export function failedExecutionFacts(
+  result: Pick<ComputeExecutionResultRecord, "startedAt" | "diagnostics">,
+): ComputeRunFailureFacts {
+  return result.startedAt !== null || result.diagnostics.length > 0
+    ? { kind: "runtime-reported", errorName: result.diagnostics[0]?.errorName }
+    : { kind: "not-admitted" };
+}
 
 /** The fixed starts of the bridge's own fatal reasons (scient_compute_bridge.py `_fail_fatal`). */
 export const COMPUTE_BRIDGE_LOSS_PREFIXES: ReadonlyArray<readonly [string, ComputeLossReason]> = [

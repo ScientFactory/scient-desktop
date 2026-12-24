@@ -19,19 +19,13 @@ import {
   failedNotebookRunFrom,
   observeNotebookRun,
 } from "./NotebookRunAnalytics.ts";
-import { makeOperationAnalytics, type OperationObservation } from "./OperationAnalytics.ts";
+import type { OperationObservation } from "./OperationAnalytics.ts";
 import {
   installerStepFailure,
   markPackageInstallFailure,
   packageInstallFacts,
 } from "./PackageInstallAnalytics.ts";
 import { ScientAnalyticsAvailability } from "./ScientAnalytics.ts";
-import {
-  scientToolOutcome,
-  ToolFailureNote,
-  noteToolFailure,
-  withFailureClass,
-} from "./ScientMcpAnalytics.ts";
 import { makeWorkspacePreparationAnalytics } from "./WorkspacePreparationAnalytics.ts";
 
 function recorder() {
@@ -412,26 +406,6 @@ describe("compute tool failures", () => {
       }),
     ).toEqual({ failureClass: "compute_operation_failed", failureOwner: "external" });
   });
-
-  it.effect("reports a compute tool failure with its class and owner", () =>
-    Effect.gen(function* () {
-      const facts = {};
-      const error = withFailureClass(
-        { _tag: "ScientComputeToolError", code: "compute-failed", message: "private" },
-        "compute_capacity_reached",
-        "scient",
-      );
-      yield* noteToolFailure(error).pipe(Effect.provideService(ToolFailureNote, facts));
-      expect(
-        scientToolOutcome({ content: [{ type: "text", text: "private" }], isError: true }, facts),
-      ).toMatchObject({
-        outcome: "error",
-        errorCode: "compute_failed",
-        failureClass: "compute_capacity_reached",
-        failureOwner: "scient",
-      });
-    }),
-  );
 });
 
 describe("notebook run analytics", () => {
@@ -564,37 +538,6 @@ describe("worktree provisioning analytics", () => {
           platformReason: "PermissionDenied",
         });
         expect(values(f.events).filter((value) => PRIVATE.test(value))).toEqual([]);
-      }),
-    );
-  });
-
-  it.effect("passes package and runtime details through the operation observer", () => {
-    const f = recorder();
-    return f.provide(
-      Effect.gen(function* () {
-        const observe = yield* makeOperationAnalytics;
-        const base = {
-          key: "install",
-          operationKind: "compute-package-install" as const,
-          startedAt: 0,
-          trigger: "user" as const,
-        };
-        yield* observe({ ...base, status: "active", details: { packageName: "pandas" } });
-        yield* observe({
-          ...base,
-          status: "failed",
-          finishedAt: 10,
-          attribution: { failureOwner: "external", failureCategory: "network" },
-          details: { packageName: "pandas", installer: "uv", installStep: "download" },
-        });
-        expect(f.events[1]?.properties).toMatchObject({
-          operationKind: "compute-package-install",
-          packageName: "pandas",
-          installer: "uv",
-          installStep: "download",
-          failureOwner: "external",
-          failureCategory: "network",
-        });
       }),
     );
   });

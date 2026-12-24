@@ -20,6 +20,7 @@ import { WorkspaceBindingResolver } from "../../../scient/projectScope/Workspace
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import {
   noteToolFailure,
+  scientToolOutcome,
   ToolFailureNote,
   type ToolFailureFacts,
 } from "../../../telemetry/ScientMcpAnalytics.ts";
@@ -353,7 +354,14 @@ it.live("keeps why a full host refused, through the real handlers", () =>
       const facts: ToolFailureFacts = {};
       if (result._tag === "Failure")
         yield* noteToolFailure(result.failure).pipe(Effect.provideService(ToolFailureNote, facts));
-      expect(facts).toMatchObject({ failureClass: "compute_capacity_reached" });
+      expect(
+        scientToolOutcome({ content: [{ type: "text", text: "private" }], isError: true }, facts),
+      ).toMatchObject({
+        outcome: "error",
+        errorCode: "compute_failed",
+        failureClass: "compute_capacity_reached",
+        failureOwner: "scient",
+      });
     }
     // The clean run's last attempt says it no longer waits, so its refusal is counted once.
     expect(waits.slice(-2)).toEqual([undefined, undefined]);
