@@ -524,7 +524,16 @@ export class MarkdownPersistenceRegistry {
       },
       classifyFailure: (error) =>
         isCheckpointAdmissionError(error) ? "terminal" : transport.classifyFailure(error),
-      read: transport.read,
+      read: () => {
+        const { checkpoint, coordinator } = getEntry();
+        const reading = transport.read();
+        // Only unsaved text is compared with what is read.
+        if (checkpoint === undefined || !coordinator.getSnapshot().pending) return reading;
+        return reading.then(async (disk) => {
+          await checkpoint.noticeTaken();
+          return disk;
+        });
+      },
       ...(transport.readForReview ? { readForReview: transport.readForReview } : {}),
       ...(transport.resolve ? { resolve: transport.resolve } : {}),
       // A save refused admission here was never sent.

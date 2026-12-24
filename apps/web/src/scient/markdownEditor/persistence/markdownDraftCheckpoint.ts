@@ -915,13 +915,27 @@ export class MarkdownDraftCheckpointWriter {
   }
 
   private report(status: RecoveryCopyFailureKind | null): void {
-    if (status === this.status) return;
+    // Each refusal counts: what another editor saves after it may be newer.
+    if (status === this.status && status !== "owned") return;
     this.status = status;
     try {
       this.onStatus?.(status);
     } catch (error) {
       console.error("Markdown recovery status observer failed:", error);
     }
+  }
+
+  /**
+   * Says that another editor took this copy as soon as the file is read: what that editor saved
+   * must not pass for an ordinary change from outside.
+   */
+  async noticeTaken(): Promise<void> {
+    while (this.writing !== undefined) await this.writing;
+    const token = this.token;
+    if (token === undefined) return;
+    const stored = await this.store.read(this.key).catch(() => null);
+    if (stored !== null && stored?.token !== token && this.token === token)
+      this.onStatus?.("owned");
   }
 
   /**

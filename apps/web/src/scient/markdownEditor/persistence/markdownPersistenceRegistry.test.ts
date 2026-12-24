@@ -1951,6 +1951,75 @@ describe("durable publication admission", () => {
     },
   );
 
+  it.each(["notes.md", "paper.tex", "refs.bib"])(
+    "asks again when the text chosen in %s waited once more and a newer save came first",
+    async (relativePath) => {
+      const world = windows();
+      const file = { ...target, relativePath };
+      const other = world.open();
+      const a = await world.open().open(file);
+      const b = await other.open(file);
+      const type = (lease: typeof a, first: string) =>
+        lease.change(`${first}\n\ntwo\n`, lease.getSnapshot().editVersion);
+      type(a, "one A1");
+      expect(await a.flushNow()).toBe(true);
+      world.full = true;
+      type(a, "one A2");
+      await vi.advanceTimersByTimeAsync(600);
+      type(b, "one B1");
+      await vi.advanceTimersByTimeAsync(600);
+      type(b, "one B2");
+      await vi.advanceTimersByTimeAsync(600);
+      expect(b.getSnapshot()).toMatchObject({ restoredDraft: true });
+      expect(await b.resolveRestoredDraft("keep")).toBe(false);
+      b.release();
+      type(a, "one A3");
+      world.full = false;
+      expect(await a.flushNow()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe("one A3\n\ntwo\n");
+      expect((await other.open(file)).getSnapshot()).toMatchObject({
+        draftSource: "one B2\n\ntwo\n",
+        restoredDraft: true,
+      });
+    },
+  );
+
+  it.each([
+    { when: "types on after a save that failed", undoes: false },
+    { when: "undoes everything and types again", undoes: true },
+  ])("asks a window that $when about what the one that took its copy saved", async ({ undoes }) => {
+    const world = windows();
+    const type = (lease: typeof a, first: string) =>
+      lease.change(`${first}\n\ntwo\n`, lease.getSnapshot().editVersion);
+    const a = await world.open().open(target);
+    world.full = !undoes;
+    type(a, "one A");
+    if (!undoes) {
+      // Typed on since the save that failed, so what reached the file is read first.
+      await vi.advanceTimersByTimeAsync(20_000);
+      type(a, "one A1");
+    }
+    await vi.advanceTimersByTimeAsync(250);
+    const b = await world.open().open(target);
+    world.full = true;
+    type(b, "one B");
+    await vi.advanceTimersByTimeAsync(125);
+    if (undoes) {
+      type(a, "one");
+      await vi.advanceTimersByTimeAsync(450);
+      type(a, "one A1");
+    }
+    await vi.advanceTimersByTimeAsync(1_000);
+    world.full = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one B\n\ntwo\n");
+    expect(a.getSnapshot()).toMatchObject({
+      draftSource: "one A1\n\ntwo\n",
+      restoredDraft: true,
+    });
+  });
+
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {
     const { store, values } = durableStore();
     const firstWrite = vi.fn(() => new Promise<{ revision: string }>(() => {}));
