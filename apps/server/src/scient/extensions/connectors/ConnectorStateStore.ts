@@ -116,6 +116,13 @@ export const ConnectorRecord = Schema.Struct({
    */
   addressClass: Schema.optional(Schema.Literals(["public", "private", "loopback"])),
   auth: ConnectorAuthRecord,
+  /** Extra request headers. Their values are one connector-owned vault entry. */
+  headers: Schema.optional(
+    Schema.Struct({
+      ref: VaultSecretRef,
+      names: Schema.Array(Schema.Struct({ name: TrimmedNonEmptyString, secret: Schema.Boolean })),
+    }),
+  ),
   status: ConnectorStatus,
   enabled: Schema.Boolean,
   /** Credential generation (see `ConnectorSummary.authRevision`); absent in older records. */
@@ -163,12 +170,15 @@ const STATE_FORMAT_VERSION = 2;
 const AGENTS_FORMAT_VERSION = 3;
 /** Account labels or project choices; older builds that would deliver every account refuse it. */
 const ACCOUNTS_FORMAT_VERSION = 4;
+/** Extra request headers; older builds that would drop them, and their stored values, refuse it. */
+const HEADERS_FORMAT_VERSION = 5;
 
 const PersistedFile = Schema.Struct({
   formatVersion: Schema.Literals([
     STATE_FORMAT_VERSION,
     AGENTS_FORMAT_VERSION,
     ACCOUNTS_FORMAT_VERSION,
+    HEADERS_FORMAT_VERSION,
   ]),
   connectors: Schema.Array(Schema.Unknown),
   /** The user removed GitHub, so Source Control's account is not connected again on its own. */
@@ -387,6 +397,7 @@ const formatVersionOf = (state: LoadedState) => {
     ...state.removed.map((entry) => entry.record),
     ...state.unreadableRemoved,
   ];
+  if (records.some((record) => hasField(record, "headers"))) return HEADERS_FORMAT_VERSION;
   if (state.projectChoices.length > 0 || records.some((record) => hasField(record, "accountLabel")))
     return ACCOUNTS_FORMAT_VERSION;
   return [...state.connectors, ...state.unreadableConnectors].some((record) =>

@@ -10,6 +10,7 @@ import {
   type AccountSummary,
   defaultAccountControls,
 } from "@t3tools/contracts/scient/accounts";
+import type { AgentMcpServer } from "@t3tools/contracts/agentTools";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
@@ -91,7 +92,10 @@ vi.mock("./extensionsState", () => ({
   updateConnector: "update",
   startConnectorSignIn: "start-sign-in",
 }));
-vi.mock("../../state/environments", () => ({ usePrimaryEnvironmentId: () => "local" }));
+vi.mock("../../state/environments", () => ({
+  usePrimaryEnvironmentId: () => "local",
+  useEnvironmentHttpBaseUrl: () => "http://127.0.0.1:3773",
+}));
 vi.mock("../../state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/entities")>()),
   useProjects: () => state.projects,
@@ -158,6 +162,7 @@ vi.mock("../../components/ui/toast", () => ({ toastManager: { add: state.toast }
 vi.mock("../../components/chat/providerIconUtils", () => ({ AVAILABLE_PROVIDER_OPTIONS: [] }));
 
 import { accountsState } from "../accounts/accountsState";
+import { AddAgentServerDialog } from "./AddAgentServerDialog";
 import { AddConnectorDialog } from "./AddConnectorDialog";
 import { AddLocalConnectorDialog } from "./AddLocalConnectorDialog";
 
@@ -288,6 +293,39 @@ describe("AddConnectorDialog validation", () => {
     expect(field<HTMLInputElement>("connector-key").value).toBe("");
     expect(field<HTMLInputElement>("connector-header-name").value).toBe("X-API-Key");
     expect(state.onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it("sends extra headers beside a sign-in, and clears the ones marked Key once sent", async () => {
+    await using fixture = setup();
+    state.add.mockResolvedValue({
+      _tag: "Failure",
+      cause: Cause.fail(new ExtensionsError({ reason: "unreachable", message: "No answer." })),
+    });
+    await fixture.render();
+    await userEvent.fill(field<HTMLInputElement>("connector-url"), "https://api.example.com/mcp");
+    await press("Add header");
+    await page.getByLabelText("Header name").fill("X-Org");
+    await submit();
+    expect(errorText("connector-headers")).toBe("Enter a value for X-Org.");
+    expect(state.add).not.toHaveBeenCalled();
+    await page.getByLabelText("X-Org value").fill("acme");
+    await press("Add header");
+    await page.getByLabelText("Header name").nth(1).fill("X-Tenant-Key");
+    await page.getByLabelText("X-Tenant-Key value").fill("t-1");
+    await page.getByRole("checkbox", { name: "Key" }).nth(1).click();
+    await submit();
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        target: { type: "url", url: "https://api.example.com/mcp" },
+        headers: [
+          { name: "X-Org", value: "acme", secret: false },
+          { name: "X-Tenant-Key", value: "t-1", secret: true },
+        ],
+      },
+    });
+    await expect.element(page.getByLabelText("X-Org value")).toHaveValue("acme");
+    await expect.element(page.getByLabelText("X-Tenant-Key value")).toHaveValue("");
   });
 
   it("shows why Scient's store is closed without telling the person to retry the key", async () => {
@@ -696,5 +734,102 @@ describe("AddConnectorDialog accounts and projects", () => {
     await press("Later");
     expect(state.onOpenChange).toHaveBeenCalledWith(false);
     expect(state.onAdded).toHaveBeenCalledExactlyOnceWith(work);
+  });
+});
+
+describe("AddAgentServerDialog", () => {
+  const server = (transport: AgentMcpServer["transport"]): AgentMcpServer => ({
+    name: "tracker",
+    valuesToEnter: [],
+    dropped: [],
+    sources: [],
+    ...(transport === undefined ? {} : { transport }),
+  });
+  const open = (transport: AgentMcpServer["transport"]) =>
+    renderScreen(
+      <AddAgentServerDialog
+        environmentId={environmentId}
+        server={server(transport)}
+        onClose={state.onOpenChange}
+      />,
+    );
+
+  it("asks again for the agent's keys and variables, and adds its command as a connector", async () => {
+    await using _fixture = setup();
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector: { ...connector, status: "connected" }, nextStep: "ready" },
+    });
+    state.test.mockResolvedValue({ _tag: "Success", value: { outcome: "ok", tools: [] } });
+    await using _screen = await open({
+      type: "stdio",
+      command: "uvx",
+      args: ["tracker mcp", "--read-only"],
+      env: [
+        { name: "TRACKER_KEY", value: "${TRACKER_KEY}", sensitive: false },
+        { name: "REGION", value: "eu", sensitive: false },
+      ],
+    });
+    await expect.element(page.getByLabelText("TRACKER_KEY value")).toHaveValue("");
+    await page.getByLabelText("TRACKER_KEY value").fill("t-1");
+    await submit();
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        target: {
+          type: "local-command",
+          command: "uvx",
+          args: ["tracker mcp", "--read-only"],
+          environment: [
+            { name: "TRACKER_KEY", value: "t-1", secret: true },
+            { name: "REGION", value: "eu", secret: false },
+          ],
+        },
+        displayName: "tracker",
+      },
+    });
+  });
+
+  it("asks for an agent's Authorization header as the connector's key", async () => {
+    await using _fixture = setup();
+    await using _screen = await open({
+      type: "http",
+      url: "https://api.example.com/mcp",
+      headers: [
+        { name: "Authorization", value: "Bearer ${EXAMPLE_KEY}", sensitive: false },
+        { name: "X-Org", value: "acme", sensitive: false },
+      ],
+    });
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector: { ...connector, status: "connected" }, nextStep: "ready" },
+    });
+    await userEvent.fill(field<HTMLInputElement>("connector-key"), "sk-1");
+    await submit();
+    expect(state.add).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        target: { type: "url", url: "https://api.example.com/mcp" },
+        displayName: "tracker",
+        headers: [{ name: "X-Org", value: "acme", secret: false }],
+        credential: { type: "entered", strategy: "bearer", value: "sk-1" },
+      },
+    });
+  });
+
+  it("offers an added address its sign-in", async () => {
+    await using _fixture = setup();
+    state.add.mockResolvedValue({
+      _tag: "Success",
+      value: { connector, nextStep: "sign-in-required" },
+    });
+    await using _screen = await open({
+      type: "http",
+      url: "https://mcp.linear.app/mcp",
+      headers: [],
+    });
+    expect(field<HTMLInputElement>("connector-url").value).toBe("https://mcp.linear.app/mcp");
+    await submit();
+    await expect.element(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   });
 });

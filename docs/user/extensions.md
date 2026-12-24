@@ -49,8 +49,7 @@ agents over the internet.
    browser. Complete it there, then return to Scient.
 
 When the setup form shows **Available in**, choose a project to limit access from
-the start. The default is **All projects**. For a server you manage directly in
-**Settings → Tools**, use **Add → Configure MCP server…**.
+the start. The default is **All projects**.
 
 To add a service that is not listed, choose **Add** at the top of **Extensions**, then
 **Add from a file, folder or link** if a menu opens. Paste the server's URL, choose
@@ -65,7 +64,10 @@ says it moved to another path on the same site, Scient shows the new address and
 **Save new address**. Under **Authentication**, keep **Sign in if the server asks**, or choose
 **API key** when the service gives you a key instead of a sign-in page. With
 sign-in, **Advanced** lets you use an OAuth client that you registered with the
-service yourself.
+service yourself. If the service needs anything else with each request, such as an
+organization ID, choose **Add header**. Tick **Key** on a header that holds a key: Scient
+hides it wherever the service repeats it. To change headers later, open the service's page and
+use **Edit** beside **Request headers**, or **⋯ → Request headers…** when it has none.
 
 With **API key**, choose **Use an existing account** in the key picker when a
 matching API-key account is saved in **Settings → Accounts & secrets**, or paste a key, which
@@ -117,10 +119,14 @@ own**. Then:
   address adds a connected service that runs online.
 - Or open **From your other apps**: servers you already set up in Claude
   Desktop, Claude Code, Codex or Cursor on that computer, or in a project's
-  `.mcp.json`. One click adds it for every agent. Servers that only run inside
-  their own app, such as an app's built-in helpers, are not listed.
+  `.mcp.json`. One click adds it for every agent, with the keys and headers it has there.
+  An online service that signs in asks you to sign in once more, in Scient. Servers that
+  only run inside their own app, such as an app's built-in helpers, are not listed, nor
+  are ones that need a variable Scient can't find or have a key in their web address. The
+  list shows where each one goes and which variables it takes from this computer.
 - **Run a command…** (for developers) takes a command such as `uvx my-mcp-server` and
-  environment variables. Tick **Key** on a variable that holds a key.
+  environment variables. Tick **Key** on a variable that holds a key. The command runs in
+  the folder of the project the chat works in.
 
 Servers in **Browse all MCP servers** that are published as npm or PyPI packages
 can be added with **Connect** too. They run through `npx` (Node.js) or `uvx` (uv), which

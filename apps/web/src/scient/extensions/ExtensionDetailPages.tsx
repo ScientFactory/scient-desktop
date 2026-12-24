@@ -104,6 +104,7 @@ import {
 import { useInstalledEntries } from "./installedEntries";
 import { providerInventoryMessage } from "./providerInventoryCopy";
 import { ConnectorAccountKey } from "./ConnectorAccountKey";
+import { EditHeadersDialog, takesHeaders } from "./ConnectorHeaders";
 import { accountName, canAddAnotherAccount, sameServiceConnections } from "./connectorAccounts";
 import { useConnectorProjectChoice } from "./connectorProjectChoice";
 import { ownDirectionProps } from "~/scient/bidi/interfaceDirection";
@@ -840,6 +841,7 @@ function ConnectorDetail({
   const allowed = connectorActions(connector);
   const [editing, setEditing] = useState(false);
   const [addingAccount, setAddingAccount] = useState(false);
+  const [editingHeaders, setEditingHeaders] = useState(false);
   const connections = sameServiceConnections(connector, inventory?.connectors ?? []);
   const startChat = useConnectorAgentChat(environmentId);
   const signInPerson = useSignIn(environmentId);
@@ -931,6 +933,11 @@ function ConnectorDetail({
               >
                 {gt({ context: "verb, tests a connector" })`Test`}
               </MenuItem>
+              {takesHeaders(connector) && connector.headers === undefined ? (
+                <MenuItem disabled={actions.locked} onClick={() => setEditingHeaders(true)}>
+                  <T>Request headers…</T>
+                </MenuItem>
+              ) : null}
               {connector.local !== undefined ? (
                 <>
                   <MenuItem disabled={actions.locked} onClick={() => void actions.restart()}>
@@ -951,6 +958,24 @@ function ConnectorDetail({
                 <T>Key</T>
               </span>
               <ConnectorAccountKey environmentId={environmentId} connector={connector} />
+            </CardRow>
+          ) : null}
+          {connector.headers !== undefined ? (
+            <CardRow>
+              <span className="min-w-0 flex-1 text-sm">
+                <T>Request headers</T>
+              </span>
+              <span className="min-w-0 truncate text-sm text-muted-foreground">
+                {connector.headers.map((header) => header.name).join(", ")}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={actions.locked}
+                onClick={() => setEditingHeaders(true)}
+              >
+                <T>Edit</T>
+              </Button>
             </CardRow>
           ) : null}
           {local !== undefined && (local.changedBy !== undefined || local.forkedFrom) ? (
@@ -1085,6 +1110,13 @@ function ConnectorDetail({
             connector={{ ...connector, local: connector.local }}
             environmentId={environmentId}
             onClose={() => setEditing(false)}
+          />
+        ) : null}
+        {editingHeaders ? (
+          <EditHeadersDialog
+            environmentId={environmentId}
+            connector={connector}
+            onClose={() => setEditingHeaders(false)}
           />
         ) : null}
         {addingAccount ? (

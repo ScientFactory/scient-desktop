@@ -14,7 +14,11 @@ import {
   type ExtensionDeliverySkipReason,
   type ProviderStoreEntry,
 } from "@t3tools/contracts/scient/extensions";
-import type { McpServerConfig, McpServerTransport } from "@t3tools/contracts/agentTools";
+import type {
+  AgentMcpServer,
+  McpServerConfig,
+  McpServerTransport,
+} from "@t3tools/contracts/agentTools";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ServerProvider,
@@ -959,6 +963,22 @@ export function serverTransportText(transport: McpServerTransport): string {
   return [transport.command, ...transport.args]
     .map((part) => (/^[^\s'"]+$/u.test(part) ? part : `'${part.replaceAll("'", `'"'"'`)}'`))
     .join(" ");
+}
+
+/** Whether a connector already reaches the same address or runs the same command. */
+export function isAgentServerConnector(
+  { transport }: Pick<AgentMcpServer, "transport">,
+  connectors: ReadonlyArray<ConnectorSummary>,
+): boolean {
+  if (transport === undefined) return false;
+  if (transport.type === "http") {
+    if (!URL.canParse(transport.url)) return false;
+    const { href } = new URL(transport.url);
+    return connectors.some((connector) => connector.url === href);
+  }
+  const plain = (commandLine: string) => commandLine.replaceAll(/["']/gu, "");
+  const command = plain([transport.command, ...transport.args].join(" "));
+  return connectors.some(({ local }) => plain(local?.commandLine ?? "") === command);
 }
 
 /** `transport` with its URL or command replaced by what was typed, or why it can't be. */
