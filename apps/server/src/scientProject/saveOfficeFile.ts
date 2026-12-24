@@ -72,11 +72,13 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
     Effect.mapError(() => invalid),
   );
   const bytes = yield* read(input.temporaryPath);
-  const original = yield* read(path.join(cwd, target.canonicalRelativePath));
+  const destination = path.join(cwd, target.canonicalRelativePath);
+  const original = yield* read(destination);
+  const requestedRevision = revisionForBytes(bytes);
   const currentRevision = revisionForBytes(original);
   // Let the writer check its receipt when the first reply was lost. Its atomic revision
   // guard still applies even after these preliminary checks and the history copy.
-  if (currentRevision !== expectedRevision && currentRevision !== revisionForBytes(bytes))
+  if (currentRevision !== expectedRevision && currentRevision !== requestedRevision)
     return yield* new OfficeSaveError({
       mutationId,
       failure: "revision_conflict",
@@ -135,5 +137,15 @@ export const saveOfficeFile = Effect.fn("ScientProject.saveOfficeFile")(function
           }),
       ),
     );
+  // A receipt proves a previous publication, even if the project has since
+  // been restored to expectedRevision. Only acknowledge bytes still on disk.
+  const published = revisionForBytes(yield* read(destination));
+  if (published !== requestedRevision)
+    return yield* new OfficeSaveError({
+      mutationId,
+      failure: "revision_conflict",
+      currentRevision: published,
+      message: "The file changed outside this editor.",
+    });
   return { revision: result.revision, mutationId };
 });
