@@ -63,6 +63,7 @@ import {
   type ConnectorForwardRequest,
   type ConnectorForwardResponse,
   type ConnectorRuntimeShape,
+  type PluginProgram,
   type EligibleConnector,
 } from "../ExtensionsServices.ts";
 import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibility.ts";
@@ -225,6 +226,19 @@ const FORBIDDEN_CREDENTIAL_HEADERS: Readonly<Record<string, true>> = {
   connection: true,
   "transfer-encoding": true,
 };
+
+/**
+ * A package's fixed headers as sent: names lowercased, without the ones that belong to a request
+ * or a connection. What Scient or a sign-in sets under the same name wins over them.
+ */
+const sentHeadersOf = (
+  record: Pick<ConnectorRecord, "fixedHeaders">,
+): Readonly<Record<string, string>> =>
+  Object.fromEntries(
+    Object.entries(record.fixedHeaders ?? {})
+      .map(([name, value]) => [name.toLowerCase(), value] as const)
+      .filter(([name]) => name === "cookie" || FORBIDDEN_CREDENTIAL_HEADERS[name] !== true),
+  );
 
 /** A mailbox's search answer is read whole: cut short, it can't be parsed. */
 const CODES_RESULT_CHARS = 64_000;
@@ -421,6 +435,7 @@ const toSummary = (record: ConnectorRecord, view?: ConnectorChoiceView): Connect
 });
 
 const eligibleOf = (record: ConnectorRecord): EligibleConnector => ({
+  ...(record.source.type === "plugin" ? { pluginId: record.source.pluginId } : {}),
   connectorId: record.connectorId,
   serverName: record.serverName,
   displayName: record.displayName,
@@ -2144,7 +2159,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
         try: () =>
           fetch(record.url, {
             method: request.method,
-            headers: { ...request.headers, ...headers },
+            headers: { ...sentHeadersOf(record), ...request.headers, ...headers },
             ...(request.body === undefined
               ? {}
               : { body: request.body as NonNullable<RequestInit["body"]> }),
@@ -2671,6 +2686,57 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       connector: yield* summaryOf(committed),
       nextStep: "ready",
     } satisfies ConnectorAddResult;
+  });
+
+  /**
+   * A plugin's stdio server becomes a local connector the plugin owns: a folder with its launch,
+   * then the record. Like the plugin's hosted servers it is for every project.
+   */
+  const addPluginProgram = Effect.fn("ConnectorRuntime.addPluginProgram")(function* (
+    input: {
+      readonly pluginId: string;
+      readonly displayName: string;
+      readonly description: string | undefined;
+    },
+    program: PluginProgram,
+  ) {
+    if ((yield* store.read).connectors.length >= MAX_CONNECTORS) {
+      return yield* extensionsError(
+        "limit-reached",
+        `Scient supports at most ${MAX_CONNECTORS} connected services.`,
+      );
+    }
+    const connectorId = yield* newConnectorId;
+    const prepared = yield* localConnectors.prepare(
+      connectorId,
+      {
+        type: "plugin-program",
+        name: input.displayName,
+        description: input.description,
+        program,
+      },
+      input.displayName,
+    );
+    const createdAt = yield* isoNow;
+    const description = input.description?.trim() || prepared.description;
+    yield* commitNewRecord({
+      connectorId,
+      serverName: prepared.displayName,
+      displayName: prepared.displayName,
+      ...(description ? { description } : {}),
+      url: `scient-local:${connectorId}`,
+      source: { type: "plugin", pluginId: input.pluginId },
+      auth: { type: "none" },
+      status: "connected",
+      enabled: true,
+      authRevision: 0,
+      availability: { type: "all-projects" },
+      createdAt,
+      updatedAt: createdAt,
+      local: { ...prepared.local, changedBy: "you" },
+    }).pipe(Effect.tapError(() => prepared.cleanup));
+    yield* publishChange;
+    return connectorId;
   });
 
   const add: ConnectorRuntimeShape["add"] = Effect.fn("ConnectorRuntime.add")(function* (input) {
@@ -3244,7 +3310,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     const fetch = controlFetch(policyOf(record), lifetimeOf(record.connectorId));
     const probe = yield* Effect.promise((signal) =>
-      probeConnector({ url: record.url, fetch, signal }),
+      probeConnector({ url: record.url, fetch, signal, headers: sentHeadersOf(record) }),
     );
     if (probe.type === "open") {
       yield* updateRecord(record.connectorId, (current, updatedAt) => ({
@@ -3661,7 +3727,8 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     }
     if (record.local !== undefined) {
       const local = (yield* summaryOf(record)).local;
-      if (local?.problem !== undefined) return result("error", local.problem);
+      const broken = local?.problem ?? local?.missingProgram;
+      if (broken !== undefined) return result("error", broken);
       if (local !== undefined && local.missing.length > 0) {
         return result("needs-setup", `Needs ${local.missing.join(", ")}.`);
       }
@@ -4583,7 +4650,12 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     changes: Stream.fromPubSub(changes),
     add,
     addFromPlugin: Effect.fn("ConnectorRuntime.addFromPlugin")(function* (input) {
-      const url = yield* checkUrl(input.url, STRICT_EGRESS_POLICY);
+      if (input.program !== undefined) return yield* addPluginProgram(input, input.program);
+      const source = { type: "plugin", pluginId: input.pluginId } as const;
+      const addressClass = yield* Effect.promise(() => classifyTypedAddress(input.url));
+      if (isConnectorEgressRejected(addressClass))
+        return yield* extensionsError("invalid-input", addressClass.message);
+      const url = yield* checkUrl(input.url, egressPolicyFor(input.url, source, addressClass));
       const existing = (yield* store.read).connectors.find(
         (record) =>
           record.source.type === "plugin" &&
@@ -4593,16 +4665,22 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       if (existing) return existing.connectorId;
       const createdAt = yield* isoNow;
       const description = input.description?.trim();
+      const fixedHeaders = Object.keys(input.headers ?? {}).length > 0 ? input.headers : undefined;
+      // A server on this computer, or one the package brings headers for, is used as it is; if it
+      // answers that it needs a sign-in after all, the connector asks for one then.
+      const ready = addressClass === "loopback" || fixedHeaders !== undefined;
       const created = yield* commitNewRecord({
         connectorId: yield* newConnectorId,
         serverName: input.displayName,
         displayName: input.displayName,
         ...(description ? { description } : {}),
         url,
-        source: { type: "plugin", pluginId: input.pluginId },
+        source,
+        addressClass,
+        ...(fixedHeaders === undefined ? {} : { fixedHeaders }),
         // Installing a bundle never signs in or grants anything.
-        auth: { type: "oauth", usesOwnClient: false },
-        status: "needs-auth",
+        auth: ready ? { type: "none" } : { type: "oauth", usesOwnClient: false },
+        status: ready ? "connected" : "needs-auth",
         enabled: true,
         authRevision: 0,
         availability: { type: "all-projects" },
@@ -4611,6 +4689,41 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
       });
       yield* publishChange;
       return created.connectorId;
+    }),
+    followPlugin: Effect.fn("ConnectorRuntime.followPlugin")(function* (input) {
+      const record = yield* requireRecord(input.connectorId);
+      if (record.source.type !== "plugin")
+        return yield* extensionsError("invalid-input", "No plugin owns this connector.");
+      if (input.program !== undefined) {
+        if (record.local === undefined)
+          return yield* extensionsError("invalid-input", "This connector starts no program.");
+        const moved = yield* localConnectors.movePluginProgram(record.local, {
+          type: "plugin-program",
+          name: record.displayName,
+          description: record.description,
+          program: input.program,
+        });
+        if (moved) yield* publishChange;
+        return;
+      }
+      const { headers } = input;
+      const text = (value: Readonly<Record<string, string>> | undefined) =>
+        JSON.stringify(Object.entries(value ?? {}).sort());
+      if (text(record.fixedHeaders) === text(headers)) return;
+      yield* updateRecord(record.connectorId, (current, updatedAt) => {
+        const { fixedHeaders: _previous, lastError: _error, ...rest } = current;
+        const sends = Object.keys(headers).length > 0;
+        // Never signed in, so nothing is lost by trying the new headers first.
+        const untried =
+          sends && current.auth.type === "oauth" && current.auth.credentialRef === undefined;
+        return {
+          ...rest,
+          ...(sends ? { fixedHeaders: headers } : {}),
+          ...(untried ? { auth: { type: "none" as const }, status: "connected" as const } : {}),
+          authRevision: current.authRevision + 1,
+          updatedAt,
+        };
+      });
     }),
     removeByPlugin: Effect.fn("ConnectorRuntime.removeByPlugin")(function* (pluginId) {
       const records = (yield* store.read).connectors.filter(
@@ -4700,7 +4813,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
                   signal,
                   url: record.url,
                   fetch: controlFetch(policyOf(record)),
-                  headers: credentialHeadersFor(auth, value),
+                  headers: { ...sentHeadersOf(record), ...credentialHeadersFor(auth, value) },
                 }),
               );
               if (probe.type === "auth-required")

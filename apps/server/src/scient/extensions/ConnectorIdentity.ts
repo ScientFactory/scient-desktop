@@ -35,7 +35,13 @@ export const connectorRecordIdentity = (record: ConnectorRecord): string | undef
   const auth = record.auth;
   switch (auth.type) {
     case "none":
-      return identityOf(record.url, "none");
+      return identityOf(
+        record.url,
+        // Fixed headers may name an account, so only the same ones prove the same service.
+        record.fixedHeaders === undefined
+          ? "none"
+          : `headers:${JSON.stringify(Object.entries(record.fixedHeaders).sort())}`,
+      );
     case "credential":
       return identityOf(
         record.url,

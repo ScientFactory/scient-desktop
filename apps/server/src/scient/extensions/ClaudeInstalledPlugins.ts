@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import { scientAgentTarget } from "../../provider/scient/ScientAgentTarget.ts";
 import { sharedPluginDisplayName } from "./SharedPluginStore.ts";
+import { declaredHookEvents } from "./plugins/AgentPluginPackage.ts";
+import { readAgentPluginRow } from "./LocalPluginContents.ts";
 import { readPluginJson } from "./LocalPluginFiles.ts";
 
 const Registry = Schema.Struct({
@@ -31,6 +33,23 @@ const decodeSettings = Schema.decodeUnknownEffect(
 const decodeSourceSetting = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ value: Schema.Array(Schema.String) })),
 );
+
+/**
+ * What a provider's plugin row says from its folder: the hooks in Claude Code's own format, which
+ * other agents do not run, apart from a portable package's. Unreadable files declare none.
+ */
+export const pluginRowHooks = Effect.fn("pluginRowHooks")(function* (root: string) {
+  const path = yield* Path.Path;
+  const hookEvents = yield* readPluginJson(path.join(root, "hooks", "hooks.json")).pipe(
+    Effect.map((value) => declaredHookEvents(value).slice(0, 50)),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+  const agentPlugin = yield* Effect.promise(() => readAgentPluginRow(root));
+  return {
+    ...(hookEvents.length ? { hookEvents } : {}),
+    ...(agentPlugin === undefined ? {} : { agentPlugin }),
+  };
+});
 
 export const readClaudeInstalledPlugins = Effect.fn("readClaudeInstalledPlugins")(function* (
   home: string,
@@ -89,6 +108,7 @@ export const readClaudeInstalledPlugins = Effect.fn("readClaudeInstalledPlugins"
           : canonicalCwd;
         if (overrides[name] !== true && projectPath !== projectRoot) continue;
       }
+      const hooks = yield* pluginRowHooks(entry.installPath);
       plugins.push({
         id: `claude:${entry.scope}:${name}:${index}`,
         name,
@@ -100,6 +120,7 @@ export const readClaudeInstalledPlugins = Effect.fn("readClaudeInstalledPlugins"
         source: "local",
         sourceLabel: "Claude Code's plugins",
         ...(entry.version ? { version: entry.version } : {}),
+        ...hooks,
         ...(name.includes("@") ? { marketplace: name.slice(name.lastIndexOf("@") + 1) } : {}),
       });
     }

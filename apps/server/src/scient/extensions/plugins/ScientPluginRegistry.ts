@@ -1,15 +1,16 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Plugin bundle storage is a Node filesystem boundary, like skill releases.
 /**
- * Never execute bundle content. Publish enabled/verified ownership for grant-time checks, and
- * reconcile declared URLs at startup/before changes so crashes or failed writes cannot retain
- * orphan authority. Disabled/unverified ownership must revoke delivery independently of durable
- * connector writes.
+ * Scient's plugin layer. Ownership is published for grant-time checks and reconciled at startup and
+ * before changes, so a crash or failed write leaves no orphan authority. An installed version's
+ * folder is never moved or changed: servers and hooks may run from it until Scient next starts.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import {
+  addonSkillReleaseFromFiles,
+  isStrictSemver,
   loadEmbeddedSkillRelease,
   skillOriginKey,
   skillReleaseKey,
@@ -19,12 +20,16 @@ import {
 import {
   ConnectorId,
   ExtensionsError,
+  isSameAgentPlugin,
   ScientPluginId,
+  type AgentPluginIdentity,
+  type AgentPluginNote,
   type ExtensionComponent,
   type ExtensionsDiagnostic,
   type ScientPluginSummary,
 } from "@t3tools/contracts/scient/extensions";
 import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -41,30 +46,45 @@ import {
   ConnectorRuntime,
   ScientPluginRegistry,
   type ConnectorRuntimeShape,
+  type PluginProgram,
   type ScientPluginRegistryShape,
 } from "../ExtensionsServices.ts";
+import {
+  AGENT_PLUGIN_MANIFEST_FILE,
+  agentPluginSchemaVersion,
+  expandPluginPlaceholders,
+  isAgentPluginComponentPath,
+  packageIdentityOf,
+  pluginRelativePath,
+  readAgentPluginPackage,
+  type AgentPluginPackage,
+  type AgentPluginServer,
+} from "./AgentPluginPackage.ts";
+import { AgentPluginRouting, type ActiveAgentPlugin } from "./AgentPluginRouting.ts";
 import { BUILT_IN_SCIENT_PLUGINS, isReservedScientPluginId } from "./BuiltInPlugins.ts";
 import {
+  AGENT_PLUGIN_BUNDLE_LIMITS,
   BundleRejected,
   compareStrings,
   isNodeError,
   snapshotBundle,
+  type BundleLimits,
   type BundleSnapshot,
 } from "./BundleSnapshot.ts";
 import { PluginConnectorEligibility } from "./PluginConnectorEligibility.ts";
-import {
-  parseScientPluginManifest,
-  SCIENT_PLUGIN_MANIFEST_FILE,
-  type ScientPluginManifest,
-} from "./ScientPluginManifest.ts";
+import { parseScientPluginManifest, SCIENT_PLUGIN_MANIFEST_FILE } from "./ScientPluginManifest.ts";
 
 const isBundleRejected = Schema.is(BundleRejected);
+const isExtensionsError = Schema.is(ExtensionsError);
 
 export const SCIENT_PLUGINS_STATE_FILE = "scient-plugins.json";
 export const SCIENT_PLUGINS_DIRECTORY = "scient-plugins";
+/** Each Agent Plugins package's `PLUGIN_DATA`, kept across updates and removed with it. */
+export const SCIENT_PLUGIN_DATA_DIRECTORY = "scient-plugin-data";
 /** One budget for writing and reading `scient-plugins.json`. */
 export const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_INSTALLED_PLUGINS = 100;
+const STAGING_PREFIX = ".staging-";
 /** The longest id `ConnectorId` admits; sizes connectors not yet created. */
 const LONGEST_CONNECTOR_ID = ConnectorId.make(`con_${"0".repeat(64)}`);
 
@@ -72,18 +92,44 @@ const Sha256Digest = Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$
 
 const OwnedConnector = Schema.Struct({
   connectorId: ConnectorId,
-  /** The URL as declared by the manifest that created it. */
+  /**
+   * What it was made from: a hosted server's declared URL, or `stdio:<name>:<sha256>` of a
+   * package's stdio server definition.
+   */
   url: TrimmedNonEmptyString,
+  /**
+   * Scient, not the user, turned it off, because the installed copy could not be verified. It is
+   * turned on again once the copy verifies.
+   */
+  held: Schema.optional(Schema.Literal(true)),
 });
 type OwnedConnector = typeof OwnedConnector.Type;
 type ConnectorInventory = Effect.Success<ReturnType<ConnectorRuntimeShape["listStored"]>>;
 
 const InstalledPluginRecord = Schema.Struct({
   pluginId: ScientPluginId,
-  version: TrimmedNonEmptyString,
+  /** Absent for a package that is not versioned (Agent Plugins `version` is optional). */
+  version: Schema.optional(TrimmedNonEmptyString),
   digest: Sha256Digest,
-  /** `<id>@<version>-<digest12>` beneath `<stateDir>/scient-plugins`. */
-  directory: Schema.String.check(Schema.isPattern(/^[a-z0-9.-]+@[0-9A-Za-z.+-]+-[0-9a-f]{12}$/u)),
+  /** An Agent Plugins package. Records without it are `scient.plugin.json` bundles. */
+  format: Schema.optional(Schema.Literal("agent-plugins")),
+  /**
+   * SHA-256 of an installed package's `plugin.json`. Servers and hooks write into their own folder
+   * (`__pycache__`, `.venv`), so loading checks which package it is, not every file.
+   */
+  manifestDigest: Schema.optional(Sha256Digest),
+  /** The files of its skills, so one written beside them later is not read as part of a skill. */
+  skillFiles: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * Beneath `<stateDir>/scient-plugins`: `<name>@<digest12>` for Agent Plugins,
+   * `<id>@<version>-<digest12>` for old bundles, then `-<8 hex>` when that folder was taken.
+   * `PLUGIN_ROOT` changes with an update; `PLUGIN_DATA` does not.
+   */
+  directory: Schema.String.check(
+    Schema.isPattern(
+      /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?:@(?:[0-9A-Za-z.+-]+-)?[0-9a-f]{12}(?:-[0-9a-f]{8})?)?$/u,
+    ),
+  ),
   displayName: TrimmedNonEmptyString,
   description: TrimmedNonEmptyString,
   publisher: TrimmedNonEmptyString,
@@ -104,10 +150,47 @@ const decodePersistedPluginsState = Schema.decodeUnknownExit(PersistedPluginsSta
 const encodePersistedPluginsState = Schema.encodeEffect(PersistedPluginsStateJson);
 const decodeInstalledPluginRecord = Schema.decodeUnknownExit(InstalledPluginRecord);
 
+/** A server the plugin's layer makes into a connector, keyed for retention across updates. */
+interface PluginServerEntry {
+  readonly key: string;
+  readonly displayName: string;
+  readonly description: string | undefined;
+  /** Shown on the plugin's page: the host, or the program. */
+  readonly detail: string;
+  readonly url?: string;
+  /** Sent with every request to `url`. */
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly program?: (where: PluginPlace) => PluginProgram;
+}
+
+interface PluginPlace {
+  readonly root: string;
+  readonly data: string;
+  readonly platform: NodeJS.Platform;
+}
+
+/** What a stored or offered plugin contributes, whichever format it came in. */
 interface LoadedBundle {
-  readonly manifest: ScientPluginManifest;
+  readonly format: "scient" | "agent-plugins";
+  readonly pluginId: string;
+  readonly version: string | undefined;
+  readonly displayName: string;
+  readonly description: string;
+  readonly publisher: string;
   readonly digest: string;
+  /** The add-on version its skills' origin names. */
+  readonly skillAddonVersion: string;
   readonly releases: ReadonlyArray<SkillRelease>;
+  readonly servers: ReadonlyArray<PluginServerEntry>;
+  /** The package files `releases` were read from. */
+  readonly skillFiles?: ReadonlyArray<string>;
+  readonly agentPlugin?: {
+    readonly identity: AgentPluginIdentity;
+    readonly hasSkills: boolean;
+    readonly hasServers: boolean;
+    readonly hookEvents: ReadonlyArray<string>;
+    readonly notes: ReadonlyArray<AgentPluginNote>;
+  };
 }
 
 interface InstalledPlugin {
@@ -131,9 +214,18 @@ interface RegistryState {
 const invalidInput = (message: string) => new ExtensionsError({ reason: "invalid-input", message });
 
 /** Read-only and cancellable: interruption aborts the scan before any side effect. */
-const snapshot = (root: string) =>
+const snapshot = (
+  root: string,
+  limits?: BundleLimits,
+  include?: (relativePath: string) => boolean,
+) =>
   Effect.tryPromise({
-    try: (signal) => snapshotBundle(root, { signal }),
+    try: (signal) =>
+      snapshotBundle(root, {
+        signal,
+        ...(limits === undefined ? {} : { limits }),
+        ...(include === undefined ? {} : { include }),
+      }),
     catch: (cause) =>
       isBundleRejected(cause)
         ? invalidInput(cause.message)
@@ -143,8 +235,13 @@ const snapshot = (root: string) =>
           }),
   });
 
-/** Validate the manifest and load every contributed skill from the in-memory snapshot. */
-const loadBundle = Effect.fn("ScientPluginRegistry.loadBundle")(function* (bundle: BundleSnapshot) {
+/**
+ * A `scient.plugin.json` bundle: validate the manifest and load every contributed skill from the
+ * in-memory snapshot.
+ */
+const loadLegacyBundle = Effect.fn("ScientPluginRegistry.loadLegacyBundle")(function* (
+  bundle: BundleSnapshot,
+) {
   const manifestFile = bundle.files.find(
     (file) => file.relativePath === SCIENT_PLUGIN_MANIFEST_FILE,
   );
@@ -192,13 +289,224 @@ const loadBundle = Effect.fn("ScientPluginRegistry.loadBundle")(function* (bundl
     }
     releases.push(release);
   }
-  return { manifest, digest: bundle.digest, releases } satisfies LoadedBundle;
+  return {
+    format: "scient",
+    pluginId: manifest.id,
+    version: manifest.version,
+    displayName: manifest.displayName,
+    description: manifest.description,
+    publisher: manifest.publisher,
+    digest: bundle.digest,
+    skillAddonVersion: manifest.version,
+    releases,
+    servers: (manifest.contributes.connectors ?? []).map((definition) => ({
+      key: normalizedUrl(definition.url),
+      displayName: definition.displayName,
+      description: definition.description,
+      detail: new URL(definition.url).host,
+      url: definition.url,
+    })),
+  } satisfies LoadedBundle;
 });
 
-const bundleDirectoryName = (manifest: ScientPluginManifest, digest: string): string =>
-  `${manifest.id}@${manifest.version}-${digest.slice("sha256:".length, "sha256:".length + 12)}`;
-
 const normalizedUrl = (url: string): string => (URL.canParse(url) ? new URL(url).href : url);
+
+const sha256Hex = (value: string | Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex");
+
+const stdioKey = (server: Extract<AgentPluginServer, { type: "stdio" }>) =>
+  `stdio:${server.name}:${sha256Hex(
+    JSON.stringify([server.command, server.args, Object.entries(server.env).sort(), server.cwd]),
+  )}`;
+
+/** A stored server key as it compares: addresses normalized, Scient's own keys as they are. */
+const retentionKey = (stored: string) =>
+  /^https?:/iu.test(stored) ? normalizedUrl(stored) : stored;
+
+/** A package path (`./…`) on this computer, beneath the installed copy. */
+const underRoot = (root: string, relative: string) =>
+  NodePath.join(root, ...relative.split("/").filter((segment) => segment !== ""));
+
+/** A stdio server as Scient runs it: package paths absolute, placeholders expanded once. */
+const pluginProgram = (
+  server: Extract<AgentPluginServer, { type: "stdio" }>,
+  paths: PluginPlace,
+): PluginProgram => {
+  const expand = (value: string) => expandPluginPlaceholders(value, paths);
+  const relativeCommand = server.command.startsWith("./")
+    ? pluginRelativePath(server.command)
+    : undefined;
+  const relativeCwd = server.cwd?.startsWith("./") ? pluginRelativePath(server.cwd) : undefined;
+  return {
+    command:
+      relativeCommand === undefined ? server.command : underRoot(paths.root, relativeCommand),
+    args: server.args.map(expand),
+    env: {
+      ...Object.fromEntries(
+        Object.entries(server.env)
+          // Windows ignores case in names, so there these are the ones Scient sets.
+          .filter(([name]) => paths.platform !== "win32" || !/^PLUGIN_(?:ROOT|DATA)$/iu.test(name))
+          .map(([name, value]) => [name, expand(value)]),
+      ),
+      PLUGIN_ROOT: paths.root,
+      PLUGIN_DATA: paths.data,
+    },
+    cwd:
+      server.cwd === undefined
+        ? paths.root
+        : relativeCwd !== undefined
+          ? underRoot(paths.root, relativeCwd)
+          : NodePath.normalize(expand(server.cwd)),
+  };
+};
+
+/**
+ * Which of a package's servers Scient's layer carries, and why it leaves out the rest.
+ */
+const pluginServerEntries = (pkg: AgentPluginPackage) => {
+  const entries: PluginServerEntry[] = [];
+  const notes: AgentPluginNote[] = [];
+  const description = `From the ${pkg.manifest.displayName ?? pkg.manifest.name} plugin.`;
+  for (const server of pkg.servers) {
+    if (server.type === "stdio") {
+      entries.push({
+        key: stdioKey(server),
+        displayName: server.name,
+        description,
+        detail: server.command,
+        program: (where) => pluginProgram(server, where),
+      });
+      continue;
+    }
+    const key = normalizedUrl(server.url);
+    // Connectors speak Streamable HTTP, and Scient keeps one connector per address.
+    const reason =
+      server.type === "sse"
+        ? "sse"
+        : entries.some((entry) => entry.key === key)
+          ? "same-address"
+          : undefined;
+    if (reason !== undefined) {
+      notes.push({ kind: "server-not-carried", server: server.name.slice(0, 200), reason });
+      continue;
+    }
+    entries.push({
+      key,
+      displayName: server.name,
+      description,
+      detail: new URL(server.url).host,
+      url: server.url,
+      headers: server.headers,
+    });
+  }
+  return { entries, notes };
+};
+
+/**
+ * What an Agent Plugins package contributes. Skills that are not valid Agent Skills are left
+ * out with a note rather than refusing the whole package, as the specification asks.
+ */
+const loadAgentPluginBundle = (
+  bundle: BundleSnapshot,
+): Effect.Effect<LoadedBundle, ExtensionsError> => {
+  const pkg = readAgentPluginPackage(bundle.files);
+  if (isExtensionsError(pkg)) return Effect.fail(pkg);
+  const { manifest } = pkg;
+  const skillAddonVersion =
+    manifest.version !== undefined && isStrictSemver(manifest.version) ? manifest.version : "0.0.0";
+  const displayName = manifest.displayName ?? manifest.name;
+  const notes: AgentPluginNote[] = [...pkg.problems];
+  const releases: SkillRelease[] = [];
+  const skillFiles: string[] = [];
+  for (const directory of pkg.skillDirectories) {
+    const prefix = `${directory}/`;
+    const name = NodePath.posix.basename(directory);
+    const files = bundle.files.filter((file) => file.relativePath.startsWith(prefix));
+    const leftOut = (reason: Extract<AgentPluginNote, { kind: "skill-left-out" }>["reason"]) =>
+      notes.push({ kind: "skill-left-out", skill: name.slice(0, 200), reason });
+    try {
+      const release = addonSkillReleaseFromFiles(
+        name,
+        Object.fromEntries(
+          files.map((file) => [file.relativePath.slice(prefix.length), file.bytes] as const),
+        ),
+        { addonId: manifest.name, addonVersion: skillAddonVersion, category: displayName },
+      );
+      if (releases.some((other) => other.name.toLowerCase() === release.name.toLowerCase())) {
+        leftOut("duplicate");
+        continue;
+      }
+      releases.push(release);
+      skillFiles.push(...files.map((file) => file.relativePath));
+    } catch {
+      leftOut("invalid");
+    }
+  }
+  const servers = pluginServerEntries(pkg);
+  return Effect.succeed({
+    format: "agent-plugins",
+    pluginId: manifest.name,
+    version: manifest.version,
+    displayName,
+    description: manifest.description ?? "A plugin you added.",
+    publisher: manifest.author?.name ?? "Not stated",
+    digest: bundle.digest,
+    skillAddonVersion,
+    releases,
+    servers: servers.entries,
+    skillFiles,
+    agentPlugin: {
+      identity: packageIdentityOf(manifest),
+      hasSkills: pkg.skillDirectories.length > 0,
+      hasServers: pkg.servers.length > 0,
+      hookEvents: pkg.hookEvents,
+      notes: [...notes, ...servers.notes],
+    },
+  });
+};
+
+const isLegacyBundle = (bundle: BundleSnapshot) => {
+  const manifest = bundle.files.find((file) => file.relativePath === AGENT_PLUGIN_MANIFEST_FILE);
+  return (
+    (manifest === undefined || agentPluginSchemaVersion(manifest.bytes) === undefined) &&
+    bundle.files.some((file) => file.relativePath === SCIENT_PLUGIN_MANIFEST_FILE)
+  );
+};
+
+const withHeld = (entry: OwnedConnector, held: boolean): OwnedConnector => ({
+  connectorId: entry.connectorId,
+  url: entry.url,
+  ...(held ? { held: true } : {}),
+});
+
+const manifestDigestOf = (bundle: BundleSnapshot) => {
+  const manifest = bundle.files.find((file) => file.relativePath === AGENT_PLUGIN_MANIFEST_FILE);
+  return manifest === undefined ? undefined : `sha256:${sha256Hex(manifest.bytes)}`;
+};
+
+/** A relative path and every folder above it. */
+const withParents = (relativePath: string) =>
+  relativePath.split("/").map((_, index, segments) => segments.slice(0, index + 1).join("/"));
+
+/** What an installed package is loaded from: its components, without files its skills gained. */
+const installedComponents = (skillFiles: ReadonlyArray<string>) => {
+  const admitted = new Set(skillFiles.flatMap(withParents));
+  return (relativePath: string) => {
+    if (!isAgentPluginComponentPath(relativePath)) return false;
+    const [top, skill] = relativePath.split("/", 2);
+    // A skill left out at install has no listed files; it is read again to say why.
+    return (
+      top !== "skills" ||
+      skill === undefined ||
+      !admitted.has(`skills/${skill}`) ||
+      admitted.has(relativePath)
+    );
+  };
+};
+
+const digest12 = (digest: string) => digest.slice("sha256:".length, "sha256:".length + 12);
+/** An old bundle's folder: it holds data only, so nothing can be running from it. */
+const isLegacyDirectory = (name: string) => /@.+-[0-9a-f]{12}(?:-[0-9a-f]{8})?$/u.test(name);
 
 const cleanupProblem = (subject: string, message: string, error: ExtensionsError) =>
   ({
@@ -214,6 +522,13 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const eligibility = yield* PluginConnectorEligibility;
   const statePath = NodePath.join(config.stateDir, SCIENT_PLUGINS_STATE_FILE);
   const bundlesRoot = NodePath.join(config.stateDir, SCIENT_PLUGINS_DIRECTORY);
+  const dataRoot = NodePath.join(config.stateDir, SCIENT_PLUGIN_DATA_DIRECTORY);
+  const routing = yield* Effect.serviceOption(AgentPluginRouting);
+  const platform = yield* HostProcess.Platform;
+  const pathsOf = (pluginId: string, directory: string) => ({
+    root: NodePath.join(bundlesRoot, directory),
+    data: NodePath.join(dataRoot, pluginId),
+  });
   const writePermit = yield* Semaphore.make(1);
   const changes = yield* PubSub.unbounded<void>();
 
@@ -241,21 +556,36 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     catch: () => undefined,
   }).pipe(Effect.orElseSucceed(() => ({ status: "unreadable" as const })));
 
-  /** Re-snapshot an installed copy and require the digest recorded at install time. */
+  /**
+   * Load an installed copy. A package must still be the one installed (its `plugin.json`), and only
+   * the files Scient reads are read. An old bundle, which holds data only, must match in full; so
+   * must a package recorded without a `manifestDigest`.
+   */
   const verifyInstalled = (record: InstalledPluginRecord) =>
-    snapshot(NodePath.join(bundlesRoot, record.directory)).pipe(
+    snapshot(
+      NodePath.join(bundlesRoot, record.directory),
+      record.format === "agent-plugins" ? AGENT_PLUGIN_BUNDLE_LIMITS : undefined,
+      record.manifestDigest === undefined
+        ? undefined
+        : installedComponents(record.skillFiles ?? []),
+    ).pipe(
       Effect.flatMap((bundle) =>
-        bundle.digest === record.digest
-          ? loadBundle(bundle)
-          : Effect.fail(
+        (
+          record.manifestDigest === undefined
+            ? bundle.digest !== record.digest
+            : manifestDigestOf(bundle) !== record.manifestDigest
+        )
+          ? Effect.fail(
               invalidInput(
                 "The installed plugin files changed after installation. Reinstall or remove it.",
               ),
-            ),
+            )
+          : record.format === "agent-plugins"
+            ? loadAgentPluginBundle({ ...bundle, digest: record.digest })
+            : loadLegacyBundle(bundle),
       ),
       Effect.filterOrFail(
-        (bundle) =>
-          bundle.manifest.id === record.pluginId && bundle.manifest.version === record.version,
+        (bundle) => bundle.pluginId === record.pluginId && bundle.version === record.version,
         () => invalidInput("The installed plugin does not match its record."),
       ),
       Effect.match({
@@ -320,10 +650,28 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
     const rejections = yield* skillRegistry.replaceAddonReleases(
       active.map((plugin) => ({
         addonId: plugin.record.pluginId,
-        addonVersion: plugin.record.version,
+        addonVersion: plugin.bundle.skillAddonVersion,
         releases: plugin.bundle.releases,
+        activeByDefault: plugin.bundle.format === "agent-plugins",
       })),
     );
+    if (routing._tag === "Some") {
+      yield* routing.value.publish(
+        active.flatMap(({ record, bundle }): ReadonlyArray<ActiveAgentPlugin> => {
+          const agentPlugin = bundle.agentPlugin;
+          if (agentPlugin === undefined) return [];
+          return [
+            {
+              pluginId: record.pluginId,
+              identity: agentPlugin.identity,
+              ...pathsOf(record.pluginId, record.directory),
+              digest: record.digest,
+              hookEvents: agentPlugin.hookEvents,
+            },
+          ];
+        }),
+      );
+    }
     yield* Ref.update(state, (previous) => ({
       ...previous,
       skillRejections: rejections.map((rejection): ExtensionsDiagnostic => ({
@@ -333,98 +681,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       })),
     }));
   });
-
-  /**
-   * Converge connectors and storage on the committed plugin records. Fails
-   * closed: when ownership cannot be established (unreadable state or
-   * unreadable records), plugin connectors are disabled rather than removed.
-   */
-  const reconcile = Effect.gen(function* () {
-    const current = yield* Ref.get(state);
-    const problems: ExtensionsDiagnostic[] = [];
-    const inventory = yield* connectors.listStored();
-    const ownershipKnown = !current.unreadable && current.preserved.length === 0;
-    for (const connector of inventory.connectors) {
-      if (connector.source.type !== "plugin") continue;
-      const pluginId = connector.source.pluginId;
-      const plugin = current.plugins.find((entry) => entry.record.pluginId === pluginId);
-      const owned =
-        plugin?.record.connectors.some((entry) => entry.connectorId === connector.connectorId) ??
-        false;
-      if (!owned && ownershipKnown) {
-        yield* connectors
-          .remove({ connectorId: connector.connectorId })
-          .pipe(
-            Effect.catch((error) =>
-              Effect.sync(() =>
-                problems.push(
-                  cleanupProblem(
-                    pluginId,
-                    `Connector '${connector.displayName}' no longer belongs to an installed plugin and could not be removed.`,
-                    error,
-                  ),
-                ),
-              ),
-            ),
-          );
-        continue;
-      }
-      const eligible =
-        owned && plugin !== undefined && plugin.record.enabled && plugin.bundle !== undefined;
-      if (!eligible && connector.enabled) {
-        yield* connectors
-          .update({ connectorId: connector.connectorId, enabled: false })
-          .pipe(
-            Effect.catch((error) =>
-              Effect.sync(() =>
-                problems.push(
-                  cleanupProblem(
-                    pluginId,
-                    `Connector '${connector.displayName}' of a disabled or unverified plugin could not be disabled.`,
-                    error,
-                  ),
-                ),
-              ),
-            ),
-          );
-      }
-    }
-    if (ownershipKnown) {
-      const referenced = new Set(current.plugins.map((plugin) => plugin.record.directory));
-      yield* Effect.tryPromise({
-        try: async () => {
-          const names = await NodeFSP.readdir(bundlesRoot).catch((error: unknown) => {
-            if (isNodeError(error, "ENOENT")) return [] as string[];
-            throw error;
-          });
-          for (const name of names) {
-            if (!referenced.has(name)) {
-              await NodeFSP.rm(NodePath.join(bundlesRoot, name), { recursive: true, force: true });
-            }
-          }
-        },
-        catch: () =>
-          new ExtensionsError({
-            reason: "state-unavailable",
-            message: "Leftover plugin files could not be removed.",
-          }),
-      }).pipe(
-        Effect.catch(() =>
-          Effect.sync(() =>
-            problems.push({
-              code: "plugin-invalid",
-              subject: SCIENT_PLUGINS_DIRECTORY,
-              message:
-                "Leftover plugin files could not be removed; Scient retries on the next change.",
-            }),
-          ),
-        ),
-      );
-    }
-    yield* Ref.update(state, (previous) => ({ ...previous, cleanupProblems: problems }));
-  });
-
-  yield* Effect.uninterruptible(publishState.pipe(Effect.andThen(reconcile)));
 
   const writeState = (contents: string) =>
     Effect.tryPromise({
@@ -448,6 +704,219 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           message: "Scient plugin state could not be saved.",
         }),
     });
+
+  /**
+   * Encode the full state, preserved entries included. It must fit the startup
+   * reader's budget, otherwise the next start could not read it.
+   */
+  const encodeWithinBudget = Effect.fn("ScientPluginRegistry.encodeWithinBudget")(function* (
+    plugins: ReadonlyArray<InstalledPlugin>,
+  ) {
+    const current = yield* Ref.get(state);
+    const contents = yield* encodePersistedPluginsState({
+      formatVersion: 1,
+      plugins: [...plugins.map((plugin) => plugin.record), ...current.preserved],
+    }).pipe(
+      Effect.mapError(
+        () =>
+          new ExtensionsError({
+            reason: "state-unavailable",
+            message: "Scient plugin state could not be encoded.",
+          }),
+      ),
+    );
+    if (Buffer.byteLength(contents, "utf8") > MAX_STATE_BYTES) {
+      return yield* new ExtensionsError({
+        reason: "limit-reached",
+        message: `Scient plugin state would exceed ${MAX_STATE_BYTES / 1024} KiB. Remove a plugin and try again.`,
+      });
+    }
+    return contents;
+  });
+
+  /** Records which connectors Scient itself turned off. Grants do not depend on it. */
+  const setHeld = Effect.fn("ScientPluginRegistry.setHeld")(function* (
+    ids: ReadonlySet<ConnectorId>,
+    held: boolean,
+  ) {
+    const plugins = (yield* Ref.get(state)).plugins.map((plugin) => ({
+      ...plugin,
+      record: {
+        ...plugin.record,
+        connectors: plugin.record.connectors.map((entry) =>
+          ids.has(entry.connectorId) ? withHeld(entry, held) : entry,
+        ),
+      },
+    }));
+    yield* writeState(yield* encodeWithinBudget(plugins));
+    yield* Ref.update(state, (previous) => ({ ...previous, plugins }));
+  });
+
+  /**
+   * Remove folders no record names, and data of removed packages. Only `startup` removes a
+   * package's version folder: until then a server or a session's hooks may still run from it.
+   */
+  const removeLeftovers = async (
+    plugins: ReadonlyArray<InstalledPlugin>,
+    startup: boolean,
+    /** Plugins with a connector that still starts from an earlier version's folder. */
+    behind: ReadonlySet<string>,
+  ): Promise<number> => {
+    let left = 0;
+    const listed = (root: string) =>
+      NodeFSP.readdir(root).catch((error: unknown): string[] => {
+        if (!isNodeError(error, "ENOENT")) left += 1;
+        return [];
+      });
+    const discard = (path: string) =>
+      NodeFSP.rm(path, { recursive: true, force: true }).catch(() => {
+        left += 1;
+      });
+    const referenced = new Set(plugins.map((plugin) => plugin.record.directory));
+    for (const name of await listed(bundlesRoot)) {
+      if (referenced.has(name) || behind.has(name.split("@", 1)[0]!)) continue;
+      if (startup || name.startsWith(STAGING_PREFIX) || isLegacyDirectory(name))
+        await discard(NodePath.join(bundlesRoot, name));
+    }
+    // A package's data outlives updates, not removal.
+    const packages = new Set(
+      plugins
+        .filter((plugin) => plugin.record.format === "agent-plugins")
+        .map((plugin) => plugin.record.pluginId),
+    );
+    for (const name of await listed(dataRoot)) {
+      if (!packages.has(name)) await discard(NodePath.join(dataRoot, name));
+    }
+    return left;
+  };
+
+  /**
+   * Converge connectors and storage on the committed plugin records. Fails
+   * closed: when ownership cannot be established (unreadable state or
+   * unreadable records), plugin connectors are disabled rather than removed.
+   */
+  const reconcileWith = Effect.fn("ScientPluginRegistry.reconcile")(function* (startup: boolean) {
+    const current = yield* Ref.get(state);
+    const problems: ExtensionsDiagnostic[] = [];
+    /** Runs a step; a failure is reported and answers false. */
+    const attempt = <A>(
+      step: Effect.Effect<A, ExtensionsError>,
+      subject: string,
+      message: string,
+    ): Effect.Effect<boolean> =>
+      step.pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            problems.push(cleanupProblem(subject, message, error));
+            return false;
+          }),
+        ),
+      );
+    const inventory = yield* connectors.listStored();
+    const ownershipKnown = !current.unreadable && current.preserved.length === 0;
+    const pluginConnectors = inventory.connectors.flatMap((connector) => {
+      if (connector.source.type !== "plugin") return [];
+      const { pluginId } = connector.source;
+      const plugin = current.plugins.find((entry) => entry.record.pluginId === pluginId);
+      const entry = plugin?.record.connectors.find(
+        (owned) => owned.connectorId === connector.connectorId,
+      );
+      return [{ connector, pluginId, plugin, entry }];
+    });
+    // Recorded before turning them off: without its mark a connector stays off after a repair.
+    const holding = pluginConnectors
+      .filter(
+        ({ connector, plugin, entry }) =>
+          entry !== undefined &&
+          entry.held !== true &&
+          connector.enabled &&
+          plugin?.record.enabled === true &&
+          plugin.bundle === undefined,
+      )
+      .map(({ connector }) => connector.connectorId);
+    if (holding.length > 0) {
+      yield* attempt(
+        setHeld(new Set(holding), true),
+        SCIENT_PLUGINS_STATE_FILE,
+        "Connectors of an unverified plugin stay off after it is repaired.",
+      );
+    }
+    const released = new Set<ConnectorId>();
+    const behind = new Set<string>();
+    for (const { connector, pluginId, plugin, entry } of pluginConnectors) {
+      const { connectorId, displayName } = connector;
+      if (entry === undefined && ownershipKnown) {
+        yield* attempt(
+          connectors.remove({ connectorId }),
+          pluginId,
+          `Connector '${displayName}' no longer belongs to an installed plugin and could not be removed.`,
+        );
+        continue;
+      }
+      const bundle = plugin?.bundle;
+      const eligible =
+        entry !== undefined && plugin?.record.enabled === true && bundle !== undefined;
+      if (!eligible && connector.enabled) {
+        yield* attempt(
+          connectors.update({ connectorId, enabled: false }),
+          pluginId,
+          `Connector '${displayName}' of a disabled or unverified plugin could not be disabled.`,
+        );
+      }
+      if (entry === undefined || plugin === undefined || bundle === undefined) continue;
+      // An update keeps a connector whose server is unchanged; it moves to the installed version.
+      const server = bundle.servers.find((item) => item.key === retentionKey(entry.url));
+      if (server !== undefined) {
+        const moved = yield* attempt(
+          connectors.followPlugin({
+            connectorId,
+            ...(server.program === undefined
+              ? { headers: server.headers ?? {} }
+              : {
+                  program: server.program({
+                    ...pathsOf(pluginId, plugin.record.directory),
+                    platform,
+                  }),
+                }),
+          }),
+          pluginId,
+          `Connector '${displayName}' still uses the previous version.`,
+        );
+        if (!moved) behind.add(pluginId);
+      }
+      if (!eligible || entry.held !== true) continue;
+      const on =
+        connector.enabled ||
+        (yield* attempt(
+          connectors.update({ connectorId, enabled: true }),
+          pluginId,
+          `Connector '${displayName}' could not be re-enabled; enable it in Settings.`,
+        ));
+      if (on) released.add(connectorId);
+    }
+    if (released.size > 0) {
+      yield* attempt(
+        setHeld(released, false),
+        SCIENT_PLUGINS_STATE_FILE,
+        "The repaired plugin's connectors could not be recorded.",
+      );
+    }
+    if (ownershipKnown) {
+      const left = yield* Effect.promise(() => removeLeftovers(current.plugins, startup, behind));
+      if (left > 0) {
+        problems.push({
+          code: "plugin-invalid",
+          subject: SCIENT_PLUGINS_DIRECTORY,
+          message: "Leftover plugin files could not be removed; Scient retries on the next change.",
+        });
+      }
+    }
+    yield* Ref.update(state, (previous) => ({ ...previous, cleanupProblems: problems }));
+  });
+  const reconcile = reconcileWith(false);
+
+  yield* Effect.uninterruptible(publishState.pipe(Effect.andThen(reconcileWith(true))));
 
   /**
    * Ids of every connector the runtime holds, or `undefined` when its
@@ -485,35 +954,6 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         );
 
   /**
-   * Encode the full state, preserved entries included. It must fit the startup
-   * reader's budget, otherwise the next start could not read it.
-   */
-  const encodeWithinBudget = Effect.fn("ScientPluginRegistry.encodeWithinBudget")(function* (
-    plugins: ReadonlyArray<InstalledPlugin>,
-  ) {
-    const current = yield* Ref.get(state);
-    const contents = yield* encodePersistedPluginsState({
-      formatVersion: 1,
-      plugins: [...plugins.map((plugin) => plugin.record), ...current.preserved],
-    }).pipe(
-      Effect.mapError(
-        () =>
-          new ExtensionsError({
-            reason: "state-unavailable",
-            message: "Scient plugin state could not be encoded.",
-          }),
-      ),
-    );
-    if (Buffer.byteLength(contents, "utf8") > MAX_STATE_BYTES) {
-      return yield* new ExtensionsError({
-        reason: "limit-reached",
-        message: `Scient plugin state would exceed ${MAX_STATE_BYTES / 1024} KiB. Remove a plugin and try again.`,
-      });
-    }
-    return contents;
-  });
-
-  /**
    * Persist, then publish in memory. Callers run it inside an uninterruptible
    * section. A commit that would exceed the state budget fails with
    * `limit-reached` and writes nothing.
@@ -539,32 +979,79 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         }),
     }).pipe(Effect.ignore);
 
-  /** Copy the snapshot into its content-addressed directory; reuse an intact existing copy. */
-  const writeInstalledCopy = (directory: string, bundle: BundleSnapshot) =>
+  /**
+   * Copy the snapshot into its version's folder, reusing one that still holds it. A folder already
+   * there is never moved or replaced, because a program may be running from it (Windows refuses
+   * that, and elsewhere the program would lose its files): a changed one gets a new folder beside
+   * it. `restore` removes what this wrote if the install does not commit.
+   */
+  const writeInstalledCopy = (base: string, bundle: BundleSnapshot, legacy: boolean) =>
     Effect.tryPromise({
-      try: async (): Promise<{ readonly created: boolean }> => {
+      try: async (): Promise<{
+        readonly directory: string;
+        readonly restore: Effect.Effect<void>;
+      }> => {
+        const packaged = new Set(bundle.files.flatMap((file) => withParents(file.relativePath)));
+        // A package may have written files of its own there; an old bundle never does.
+        const existing = await snapshotBundle(
+          NodePath.join(bundlesRoot, base),
+          legacy
+            ? {}
+            : { limits: AGENT_PLUGIN_BUNDLE_LIMITS, include: (path) => packaged.has(path) },
+        ).catch(() => undefined);
+        if (
+          existing?.digest === bundle.digest &&
+          existing.files.every((file, index) => file.executable === bundle.files[index]?.executable)
+        )
+          return { directory: base, restore: Effect.void };
+        const taken = await NodeFSP.lstat(NodePath.join(bundlesRoot, base)).then(
+          () => true,
+          (error: unknown) => {
+            if (isNodeError(error, "ENOENT")) return false;
+            throw error;
+          },
+        );
+        const directory = taken ? `${base}-${NodeCrypto.randomBytes(4).toString("hex")}` : base;
         const target = NodePath.join(bundlesRoot, directory);
-        const existing = await snapshotBundle(target).catch(() => undefined);
-        if (existing?.digest === bundle.digest) return { created: false };
         await NodeFSP.mkdir(bundlesRoot, { recursive: true, mode: 0o700 });
-        const staging = NodePath.join(bundlesRoot, `.staging-${NodeCrypto.randomUUID()}`);
+        const staging = NodePath.join(bundlesRoot, `${STAGING_PREFIX}${NodeCrypto.randomUUID()}`);
         try {
           for (const file of bundle.files) {
             const destination = NodePath.join(staging, ...file.relativePath.split("/"));
             await NodeFSP.mkdir(NodePath.dirname(destination), { recursive: true, mode: 0o700 });
-            await NodeFSP.writeFile(destination, file.bytes, { flag: "wx", mode: 0o600 });
+            // A package's servers and hooks are programs: they keep their execute bit.
+            await NodeFSP.writeFile(destination, file.bytes, {
+              flag: "wx",
+              mode: file.executable === true ? 0o700 : 0o600,
+            });
           }
-          await NodeFSP.rm(target, { recursive: true, force: true });
           await NodeFSP.rename(staging, target);
         } finally {
           await NodeFSP.rm(staging, { recursive: true, force: true });
         }
-        return { created: true };
+        return {
+          directory,
+          restore: Effect.tryPromise({
+            try: () => NodeFSP.rm(target, { recursive: true, force: true }),
+            catch: () => undefined,
+          }).pipe(Effect.ignore),
+        };
       },
       catch: () =>
         new ExtensionsError({
           reason: "state-unavailable",
-          message: "The plugin bundle could not be copied into Scient's plugin storage.",
+          message: "The plugin could not be copied into Scient's plugin storage.",
+        }),
+    });
+
+  /** `PLUGIN_DATA` exists before any of the package's servers can start. */
+  const ensureDataDirectory = (pluginId: string) =>
+    Effect.tryPromise({
+      try: () => NodeFSP.mkdir(NodePath.join(dataRoot, pluginId), { recursive: true, mode: 0o700 }),
+      catch: () =>
+        new ExtensionsError({
+          reason: "state-unavailable",
+          message: "Scient could not create the plugin's data folder.",
         }),
     });
 
@@ -625,30 +1112,52 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       }
       yield* requireWritable;
       // Reading and validating are side-effect free and stay interruptible.
-      const bundle = yield* snapshot(input.path);
-      const loaded = yield* loadBundle(bundle);
-      const { manifest } = loaded;
-      if (isReservedScientPluginId(manifest.id)) {
-        return yield* invalidInput(`Plugin id '${manifest.id}' is reserved for Scient.`);
+      const offered = yield* snapshot(input.path, AGENT_PLUGIN_BUNDLE_LIMITS);
+      const legacy = isLegacyBundle(offered);
+      const bundle = legacy ? yield* snapshot(input.path) : offered;
+      const read = Effect.gen(function* () {
+        if (legacy) return yield* loadLegacyBundle(bundle);
+        return yield* loadAgentPluginBundle(bundle);
+      });
+      const loaded: LoadedBundle = yield* read;
+      const { pluginId } = loaded;
+      if (isReservedScientPluginId(pluginId)) {
+        return yield* invalidInput(`Plugin name '${pluginId}' is reserved for Scient.`);
       }
+      const version = legacy ? `${loaded.version}-` : "";
+      const baseDirectory = `${pluginId}@${version}${digest12(loaded.digest)}`;
+      const manifestDigest = legacy ? undefined : manifestDigestOf(bundle);
       yield* mutate(
         Effect.gen(function* () {
           const current = yield* requireWritable;
-          const previous = current.plugins.find((plugin) => plugin.record.pluginId === manifest.id);
+          const previous = current.plugins.find((plugin) => plugin.record.pluginId === pluginId);
           if (previous === undefined && current.plugins.length >= MAX_INSTALLED_PLUGINS) {
             return yield* new ExtensionsError({
               reason: "limit-reached",
               message: `At most ${MAX_INSTALLED_PLUGINS} Scient plugins can be installed.`,
             });
           }
-          // A bundle cannot shadow a Scient skill or another plugin's skill,
+          // Names are not unique: an update may not replace, or take over the data and sign-ins of,
+          // another plugin that happens to share the name.
+          const replaced = previous?.bundle?.agentPlugin?.identity;
+          const offeredAs = loaded.agentPlugin?.identity;
+          if (
+            replaced !== undefined &&
+            offeredAs !== undefined &&
+            !isSameAgentPlugin(replaced, offeredAs)
+          ) {
+            return yield* invalidInput(
+              `Scient already has a different plugin named '${pluginId}'. Remove it to add this one.`,
+            );
+          }
+          // A package cannot shadow a Scient skill or another plugin's skill,
           // whether that plugin is currently enabled or not.
           const registered = [
             ...(yield* skillRegistry.current).catalog.releases.filter(
               (release) => !release.origin.startsWith("addon:"),
             ),
             ...current.plugins
-              .filter((plugin) => plugin.record.pluginId !== manifest.id)
+              .filter((plugin) => plugin.record.pluginId !== pluginId)
               .flatMap((plugin) => plugin.bundle?.releases ?? []),
           ];
           for (const release of loaded.releases) {
@@ -665,9 +1174,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
 
           const enabled = previous?.record.enabled ?? true;
           const installedAt = DateTime.formatIso(yield* DateTime.now);
-          const directory = bundleDirectoryName(manifest, loaded.digest);
-          const others = current.plugins.filter((plugin) => plugin.record.pluginId !== manifest.id);
+          const others = current.plugins.filter((plugin) => plugin.record.pluginId !== pluginId);
           const candidateState = (
+            directory: string,
             otherPlugins: ReadonlyArray<InstalledPlugin>,
             pluginConnectors: ReadonlyArray<OwnedConnector>,
           ) =>
@@ -675,13 +1184,20 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               ...otherPlugins,
               {
                 record: {
-                  pluginId: manifest.id,
-                  version: manifest.version,
+                  pluginId,
+                  ...(loaded.version === undefined ? {} : { version: loaded.version }),
                   digest: loaded.digest,
+                  ...(manifestDigest === undefined
+                    ? {}
+                    : {
+                        format: "agent-plugins" as const,
+                        manifestDigest,
+                        skillFiles: loaded.skillFiles ?? [],
+                      }),
                   directory,
-                  displayName: manifest.displayName,
-                  description: manifest.description,
-                  publisher: manifest.publisher,
+                  displayName: loaded.displayName,
+                  description: loaded.description,
+                  publisher: loaded.publisher,
                   enabled,
                   installedAt,
                   connectors: pluginConnectors,
@@ -694,7 +1210,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
           // Reconcile against a complete connector inventory before committing removals. A degraded
           // listing can make a retained connector appear dropped and erase its ownership/sign-in.
           const owned = previous?.record.connectors ?? [];
-          const wanted = manifest.contributes.connectors ?? [];
+          const wanted = loaded.servers;
           // One listing answers both: is it complete, and which owned connectors are live.
           const inventory = yield* connectors.listStored();
           const liveIds = authoritativeIds(inventory);
@@ -706,34 +1222,30 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             });
           }
           const live = ownedIn(inventory, owned);
-          const wantedUrls = new Set(wanted.map((definition) => normalizedUrl(definition.url)));
+          // An update keeps a connector whose server is unchanged, and with it any sign-in. A
+          // hosted server keeps its connector across the move from `scient.plugin.json`.
+          const wantedKeys = new Set(wanted.map((server) => server.key));
           const retained = owned.filter(
             (entry) =>
-              wantedUrls.has(normalizedUrl(entry.url)) &&
+              wantedKeys.has(retentionKey(entry.url)) &&
               live.some((connector) => connector.connectorId === entry.connectorId),
           );
-          const retainedUrls = new Set(retained.map((entry) => normalizedUrl(entry.url)));
-          const dropped = live.filter(
-            (connector) => !retained.some((entry) => entry.connectorId === connector.connectorId),
-          );
-          const toAdd = wanted.filter(
-            (definition) => !retainedUrls.has(normalizedUrl(definition.url)),
-          );
+          const retainedKeys = new Set(retained.map((entry) => retentionKey(entry.url)));
+          const toAdd = wanted.filter((server) => !retainedKeys.has(server.key));
 
           // Size the full candidate before creating/retiring anything. Count longest-ID
           // placeholders because they are not live yet; prune only other plugins as the eventual
           // commit will.
           yield* encodeWithinBudget(
-            candidateState(pruneOwnership(others, liveIds), [
+            candidateState(`${baseDirectory}-00000000`, pruneOwnership(others, liveIds), [
               ...retained,
-              ...toAdd.map((definition) => ({
-                connectorId: LONGEST_CONNECTOR_ID,
-                url: definition.url,
-              })),
+              ...toAdd.map((server) => ({ connectorId: LONGEST_CONNECTOR_ID, url: server.key })),
             ]),
           );
 
-          const copy = yield* writeInstalledCopy(directory, bundle);
+          if (!legacy) yield* ensureDataDirectory(pluginId);
+          const copy = yield* writeInstalledCopy(baseDirectory, bundle, legacy);
+          const place = { ...pathsOf(pluginId, copy.directory), platform };
           const added: OwnedConnector[] = [];
           // Anything left behind by a failed rollback is an orphan, which the
           // next reconciliation removes.
@@ -743,23 +1255,45 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               (entry) => connectors.remove({ connectorId: entry.connectorId }).pipe(Effect.ignore),
               { discard: true },
             ),
-          ).pipe(
-            Effect.andThen(
-              copy.created && directory !== previous?.record.directory
-                ? removeDirectory(directory)
-                : Effect.void,
-            ),
-          );
+          ).pipe(Effect.andThen(copy.restore));
 
+          const notes: ExtensionsDiagnostic[] = [];
           yield* Effect.gen(function* () {
-            for (const definition of toAdd) {
-              const connectorId = yield* connectors.addFromPlugin({
-                pluginId: manifest.id,
-                url: definition.url,
-                displayName: definition.displayName,
-                description: definition.description,
-              });
-              added.push({ connectorId, url: definition.url });
+            for (const server of toAdd) {
+              const connectorId = yield* connectors
+                .addFromPlugin(
+                  server.program === undefined
+                    ? {
+                        pluginId,
+                        url: server.url ?? server.key,
+                        headers: server.headers ?? {},
+                        displayName: server.displayName,
+                        description: server.description,
+                      }
+                    : {
+                        pluginId,
+                        program: server.program(place),
+                        displayName: server.displayName,
+                        description: server.description,
+                      },
+                )
+                .pipe(
+                  // One server Scient cannot carry leaves the rest of the plugin working.
+                  Effect.catch((error) =>
+                    Effect.sync(() => {
+                      notes.push(
+                        cleanupProblem(
+                          pluginId,
+                          `Server '${server.displayName}' was not added as a connector.`,
+                          error,
+                        ),
+                      );
+                      return undefined;
+                    }),
+                  ),
+                );
+              if (connectorId === undefined) continue;
+              added.push({ connectorId, url: server.key });
               if (!enabled) yield* connectors.update({ connectorId, enabled: false });
             }
             // Revoking retained connectors is safe before the commit; granting
@@ -774,48 +1308,15 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                 }
               }
             }
-            for (const connector of dropped) {
-              yield* connectors.remove({ connectorId: connector.connectorId });
-            }
-            yield* commit(candidateState(others, [...retained, ...added]));
+            yield* commit(candidateState(copy.directory, others, [...retained, ...added]));
           }).pipe(Effect.onError(() => rollback));
-
-          // Committed and published: retained connectors of an enabled plugin
-          // (for example after repairing a tampered copy) may be granted again.
-          // A failure leaves them disabled and is reported, not rolled back.
-          if (enabled) {
-            const failures: ExtensionsDiagnostic[] = [];
-            for (const connector of live) {
-              if (
-                connector.enabled ||
-                !retained.some((entry) => entry.connectorId === connector.connectorId)
-              ) {
-                continue;
-              }
-              yield* connectors
-                .update({ connectorId: connector.connectorId, enabled: true })
-                .pipe(
-                  Effect.catch((error) =>
-                    Effect.sync(() =>
-                      failures.push(
-                        cleanupProblem(
-                          manifest.id,
-                          `Connector '${connector.displayName}' could not be re-enabled; enable it in Settings.`,
-                          error,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-            }
-            yield* Ref.update(state, (previous) => ({
-              ...previous,
-              cleanupProblems: [...previous.cleanupProblems, ...failures],
-            }));
-          }
-          if (previous !== undefined && previous.record.directory !== directory) {
-            yield* removeDirectory(previous.record.directory);
-          }
+          // Only now are dropped connectors retired, retained ones moved to this version, and ones
+          // Scient turned off for an unverified copy turned on. A failed state write changes none.
+          yield* reconcile;
+          yield* Ref.update(state, (previous) => ({
+            ...previous,
+            cleanupProblems: [...previous.cleanupProblems, ...notes],
+          }));
         }),
       );
     },
@@ -826,11 +1327,20 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       Effect.gen(function* () {
         const current = yield* requireWritable;
         const plugin = yield* findPlugin(current, input.pluginId);
-        // Connectors go first: a failure leaves the plugin installed, so a
-        // retry converges instead of orphaning its connectors.
-        yield* connectors.removeByPlugin(input.pluginId);
         yield* commit(current.plugins.filter((entry) => entry !== plugin));
-        yield* removeDirectory(plugin.record.directory);
+        yield* connectors.removeByPlugin(input.pluginId);
+        if (isLegacyDirectory(plugin.record.directory))
+          yield* removeDirectory(plugin.record.directory);
+        if (plugin.record.format === "agent-plugins") {
+          yield* Effect.tryPromise({
+            try: () =>
+              NodeFSP.rm(NodePath.join(dataRoot, plugin.record.pluginId), {
+                recursive: true,
+                force: true,
+              }),
+            catch: () => undefined,
+          }).pipe(Effect.ignore);
+        }
       }),
     ).pipe(Effect.withSpan("ScientPluginRegistry.remove"));
 
@@ -841,7 +1351,17 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
         const plugin = yield* findPlugin(current, input.pluginId);
         const updated = current.plugins.map((entry) =>
           entry === plugin
-            ? { ...entry, record: { ...entry.record, enabled: input.enabled } }
+            ? {
+                ...entry,
+                record: {
+                  ...entry.record,
+                  enabled: input.enabled,
+                  // Turned on while unverified: its connectors follow once the copy verifies.
+                  connectors: entry.record.connectors.map((connector) =>
+                    withHeld(connector, input.enabled && plugin.bundle === undefined),
+                  ),
+                },
+              }
             : entry,
         );
         const setConnectors = (enabled: boolean) =>
@@ -903,17 +1423,16 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
             name: release.name,
             detail: release.description,
           })),
-          ...(plugin.bundle?.manifest.contributes.connectors ?? []).map(
-            (definition): ExtensionComponent => ({
-              type: "connector",
-              name: definition.displayName,
-              detail: new URL(definition.url).host,
-            }),
-          ),
+          ...(plugin.bundle?.servers ?? []).map((server): ExtensionComponent => ({
+            type: "connector",
+            name: server.displayName,
+            detail: server.detail,
+          })),
         ];
+        const agentPlugin = plugin.bundle?.agentPlugin;
         return {
           pluginId: plugin.record.pluginId,
-          version: plugin.record.version,
+          version: plugin.record.version ?? "unversioned",
           displayName: plugin.record.displayName,
           description: plugin.record.description,
           publisher: plugin.record.publisher,
@@ -929,6 +1448,17 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               inventory.connectors.some((connector) => connector.connectorId === entry.connectorId),
             )
             .map((entry) => entry.connectorId),
+          ...(agentPlugin === undefined
+            ? {}
+            : {
+                agentPlugin: {
+                  ...agentPlugin.identity,
+                  hasSkills: agentPlugin.hasSkills,
+                  hasServers: agentPlugin.hasServers,
+                  hookEvents: [...agentPlugin.hookEvents],
+                  notes: [...agentPlugin.notes],
+                },
+              }),
         };
       });
       return { plugins: [...BUILT_IN_SCIENT_PLUGINS, ...bundles], diagnostics };
@@ -951,6 +1481,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               documentAvailable: true,
               enabled: plugin?.record.enabled === true,
             })),
+            ...(plugin?.bundle?.agentPlugin?.hookEvents.length
+              ? { hooks: [...plugin.bundle.agentPlugin.hookEvents] }
+              : {}),
             commands: [],
             agents: [],
           };

@@ -15,6 +15,8 @@ import * as Schema from "effect/Schema";
 export interface BundleFile {
   readonly relativePath: string;
   readonly bytes: Uint8Array;
+  /** Any execute bit was set: plugin servers and hooks are programs and must stay runnable. */
+  readonly executable?: boolean;
 }
 
 export interface BundleSnapshot {
@@ -39,9 +41,23 @@ export const DEFAULT_BUNDLE_LIMITS: BundleLimits = {
   depth: 16,
 };
 
+/**
+ * Agent Plugins packages may carry their own programs (servers, hooks), so they get the folder
+ * limits local connectors already have rather than the data-only bundle limits.
+ */
+export const AGENT_PLUGIN_BUNDLE_LIMITS: BundleLimits = {
+  entries: 25_000,
+  files: 20_000,
+  bytes: 200 * 1024 * 1024,
+  fileBytes: 100 * 1024 * 1024,
+  depth: 32,
+};
+
 export interface SnapshotOptions {
   readonly signal?: AbortSignal;
   readonly limits?: BundleLimits;
+  /** Read only the entries (and the folders' contents) this admits; skip the rest unread. */
+  readonly include?: (relativePath: string) => boolean;
   /**
    * Test seam: runs after the requested root was checked and before it is
    * canonicalized ("root"), and just before a directory is verified and listed
@@ -252,6 +268,7 @@ export async function snapshotBundle(
       checkAborted();
       if (IGNORED_ENTRY_NAMES[name] === true) continue;
       const relativePath = prefix === "" ? name : `${prefix}/${name}`;
+      if (options.include !== undefined && !options.include(relativePath)) continue;
       if (name.includes("\\")) {
         throw new BundleRejected({
           message: `Bundle entry '${relativePath}' must use a portable file name.`,
@@ -288,7 +305,11 @@ export async function snapshotBundle(
       // out the swap-and-restore window described in the module header.
       await verifyDirectory(directoryPath, prefix, verified);
       totalBytes += bytes.byteLength;
-      files.push({ relativePath, bytes });
+      files.push({
+        relativePath,
+        bytes,
+        ...((stat.mode & 0o111) !== 0 ? { executable: true } : {}),
+      });
     }
   }
 

@@ -953,10 +953,19 @@ export const DiscoverPage = Schema.Struct({
 });
 export type DiscoverPage = typeof DiscoverPage.Type;
 
-export const ScientPluginInstallInput = Schema.Struct({
-  /** Absolute path on the server host to a bundle directory containing `scient.plugin.json`. */
-  path: TrimmedNonEmptyString,
-});
+export const ScientPluginInstallInput = Schema.Union([
+  /** Absolute path on the server host to an Agent Plugins package (root `plugin.json`). */
+  Schema.Struct({ path: TrimmedNonEmptyString }),
+  /**
+   * An Agent Plugins package one agent already has installed, copied into Scient's layer so
+   * every agent gets it.
+   */
+  Schema.Struct({
+    instanceId: ProviderInstanceId,
+    pluginId: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)),
+    cwd: Schema.optional(TrimmedNonEmptyString),
+  }),
+]);
 export type ScientPluginInstallInput = typeof ScientPluginInstallInput.Type;
 
 export const ScientPluginRemoveInput = Schema.Struct({ pluginId: ScientPluginId });
