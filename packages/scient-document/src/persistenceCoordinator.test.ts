@@ -872,6 +872,27 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     await typeFor(4);
     expect(h.write).toHaveBeenCalledTimes(3);
     expect(shown).toEqual(["full", null]);
+    // So does text whose check fails before any save of it, asked for before or after typing.
+    full = false;
+    const read = h.read.getMockImplementation()!;
+    for (const check of [
+      () => h.coordinator.noteFreshnessHint(),
+      () => h.coordinator.noteMutationFailure("unknown"),
+    ]) {
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+      h.write.mockClear();
+      h.read.mockImplementation(() => Promise.reject("closed"));
+      check();
+      h.coordinator.change("a=2\n");
+      check();
+      await vi.advanceTimersByTimeAsync(4_500);
+      expect(h.write).not.toHaveBeenCalled();
+      h.read.mockImplementation(read);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(h.disk().source).toBe("a=2\n");
+      h.coordinator.change("a=3\n");
+    }
   });
 
   it("goes on after a conflict meets a save already failing", async () => {

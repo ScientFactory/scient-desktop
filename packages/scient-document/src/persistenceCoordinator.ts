@@ -333,7 +333,7 @@ export class DocumentPersistenceCoordinator<
   private io: DocumentPersistenceIo<R>;
   private publicationUncertain = false;
   /**
-   * A save failed or was refused and goes again, whatever its error shows or its reads do. Ends
+   * A save, or the check before it, failed and goes again, whatever its error shows. Ends
    * when a write starts, nothing is left to save, or saving stops for the person (`publish`).
    */
   private saveDue = false;
@@ -1620,6 +1620,17 @@ export class DocumentPersistenceCoordinator<
         return;
       }
       const kind = this.classify(error);
+      // Text typed since the last save is due too, though no save of it was tried yet.
+      const { draftSource, baselineSource, conflict, attention } = this.snapshot;
+      if (
+        kind === "transient" &&
+        operation.request.purpose.type !== "disk" &&
+        draftSource !== baselineSource &&
+        conflict === null &&
+        attention === null &&
+        this.stopped === null
+      )
+        this.saveDue = true;
       const delays = this.options.retryDelaysMs ?? [250, 1_000, 3_000];
       // The check before a save goes again is one of that save's tries.
       const failures = this.saveDue ? this.saveFailures : this.readFailures;

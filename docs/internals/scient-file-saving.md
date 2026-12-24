@@ -66,7 +66,8 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
   as it takes. Typing on doesn't shorten the delay or hide a failure that lasts; a
   save that lands, a reconnect or `retry` starts over. Saving by hand doesn't wait out
   the delay. Before going again over newer typing or an undo it reads what landed, so
-  undone text is never sent. That a save is due is one fact (`saveDue`), never worked out
+  undone text is never sent. A read that fails while text waits for its first save counts
+  as a failed save too. That a save is due is one fact (`saveDue`), never worked out
   from the shown error: with unsaved text, a connection, and nothing put off or waiting for
   the person, a write, a read or a timer is always outstanding.
 - Brief holds stay out of sight. A failure that lasts, or isn't transient, shows one
