@@ -64,6 +64,22 @@ describe("Office project saves", () => {
         expect(revisionForBytes(yield* f.read)).toEqual(result.revision);
       }),
     );
+    it.effect.each(["deck", "workbook"])(
+      "checks the current %s before replaying a receipt",
+      (kind) =>
+        Effect.gen(function* () {
+          const f = yield* fixture(kind === "workbook");
+          const input = yield* f.save("edit-" + kind);
+          const result = yield* saveOfficeFile(input);
+          expect(yield* saveOfficeFile(input)).toEqual(result);
+          yield* Effect.promise(() => NodeFSP.writeFile(f.file, f.original));
+          expect(yield* Effect.result(saveOfficeFile(input))).toMatchObject({
+            _tag: "Failure",
+            failure: { failure: "revision_conflict", currentRevision: input.expectedRevision },
+          });
+          expect(yield* f.read).toEqual(f.original);
+        }),
+    );
     it.effect("admits only one of two concurrent edits and refuses a stale base", () =>
       Effect.gen(function* () {
         const f = yield* fixture();
