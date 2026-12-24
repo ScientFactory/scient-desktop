@@ -1,7 +1,8 @@
 // SCIENT-FORK:START — isolate composer callbacks from the thread render scope.
 import type { AssistantCitationSourceAnchor } from "../../lib/assistantTextSelection";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
+import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import type { ResponseContextRecord } from "@t3tools/contracts/composerContext";
 import { msg, useMessages } from "gt-react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";

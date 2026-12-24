@@ -3,9 +3,9 @@ import type {
   ComputeSessionGeneration,
   ComputeSessionId,
   ComputeLanguageId,
-  EnvironmentId,
-} from "@t3tools/contracts";
-import { TERMINAL_COMPUTE_SESSION_STATUSES } from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { TERMINAL_COMPUTE_SESSION_STATUSES } from "@t3tools/contracts/scient-compute";
 import { msg } from "gt-react";
 import {
   isAtomCommandInterrupted,

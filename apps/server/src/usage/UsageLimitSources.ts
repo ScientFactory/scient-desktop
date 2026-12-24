@@ -1,18 +1,20 @@
 import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+  type ServerSettings,
+  UsageLimitSourceConfig,
+} from "@t3tools/contracts/settings";
+import {
   HttpQuotaResponse,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
-  type ProviderDriverKind,
-  type ServerSettings,
-  UsageLimitSourceConfig,
-  settingsSecretLiteral,
-  type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
+import type { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { ResetActivity } from "@t3tools/contracts";
+import type { ResetActivity } from "@t3tools/contracts/server";
 import type { ResetAttempt } from "../provider/expiringReset.ts"; // SCIENT-FORK
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
@@ -32,7 +34,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClientError from "effect/http/HttpClientError";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -342,6 +347,7 @@ export const make = Effect.gen(function* () {
     attempt?: ResetAttempt, // SCIENT-FORK
   ) {
     const settings = yield* settingsService.getSettings.pipe(
+      // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
       Effect.mapError(() => new UsageLimitSourceError({ detail: "Could not read hub settings." })),
     );
     const config = settings.usageLimitSources[input.sourceId];
@@ -412,7 +418,7 @@ export const make = Effect.gen(function* () {
     interval.pipe(
       Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
       Effect.flatMap((wait) =>
-        // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off -- races the interval against a settings-change signal, not a timeout
+        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
         Effect.raceFirst(
           Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds").pipe(Effect.as(true)),
           Queue.take(intervalChanges).pipe(Effect.as(false)),

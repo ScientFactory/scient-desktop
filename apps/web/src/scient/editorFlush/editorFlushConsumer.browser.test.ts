@@ -1,9 +1,11 @@
-import {
-  EnvironmentId,
-  type EditorFlushResponse,
-  type EditorFlushStreamEvent,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EditorFlushResponse,
+  EditorFlushStreamEvent,
+} from "@t3tools/contracts/scient/editorFlush";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { createEditorFlushConsumerAtom } from "./editorFlushConsumer";

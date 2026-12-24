@@ -1,4 +1,4 @@
-import type { DataTableColumn, DataTableColumnType } from "@t3tools/contracts";
+import type { DataTableColumn, DataTableColumnType } from "@t3tools/contracts/scientData";
 import { msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

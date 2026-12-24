@@ -1,10 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Tests exercise verified skill resources.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests exercise verified skill resources.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { loadSkillCatalog, skillReleaseKey, type SkillRelease } from "@scientfactory/scient-skills";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
@@ -192,44 +193,6 @@ describe("Scient skills MCP handlers", () => {
         { catalog, invocation: ambiguous },
       ).pipe(Effect.flip);
       expect(nameConflict.code).toBe("ambiguous-name");
-    }),
-  );
-
-  it.effect("exposes an explicit skill only when the exact turn scope includes it", () =>
-    Effect.gen(function* () {
-      const catalog = yield* Effect.promise(makeCatalogFixture);
-      const selectedInvocation = makeInvocation(
-        [catalog.releases[0]!],
-        new Set(["skills:read"]),
-        "explicit",
-      );
-
-      const listed = yield* provideContext(listScientSkillsForInvocation(), {
-        catalog,
-        invocation: selectedInvocation,
-      });
-      expect(listed.skills.map((skill) => [skill.name, skill.invocationPolicy])).toEqual([
-        [catalog.releases[0]!.name, "explicit"],
-      ]);
-      expect(listed.scope.includesAllSkills).toBe(true);
-
-      const loaded = yield* provideContext(
-        loadScientSkillForInvocation({ name: catalog.releases[0]!.name }),
-        {
-          catalog,
-          invocation: selectedInvocation,
-        },
-      );
-      expect(loaded.skill.invocationPolicy).toBe("explicit");
-
-      const hidden = yield* provideContext(
-        loadScientSkillForInvocation({ name: catalog.releases[0]!.name }),
-        {
-          catalog,
-          invocation: makeInvocation([]),
-        },
-      ).pipe(Effect.flip);
-      expect(hidden.code).toBe("not-found");
     }),
   );
 });

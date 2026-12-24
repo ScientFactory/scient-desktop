@@ -200,8 +200,18 @@ When Scient-managed Python already has the package, **Use managed Python** appea
 It rechecks the environment, stops this tab's idle session, and starts an empty managed session, so
 variables reset. Scient recognizes about 120 common scientific packages. An unknown import is often
 one of your own modules, and the package index may have an unrelated package under that name, so
-Scient does not guess. Ask the agent instead: it can read your code and add any package the same
-way. Missing submodules get no action.
+Scient does not guess. Ask the agent instead: it can read your code and add any package. Missing
+submodules get no action.
+
+When the agent adds a package and the session runs your project's own virtual environment (such as
+`.venv` in the project folder), the package goes into that environment instead, installed with uv,
+so the code also runs outside Scient. In a uv project (`pyproject.toml` and `uv.lock`) it is added
+with `uv add`, which records it in both files; otherwise a `requirements.txt` at the project root
+gets a line such as `pyyaml>=6.0.3`. Any other Python (the installation itself, a conda
+environment, or a virtual environment kept outside the project) is never changed: the package goes
+in Scient's folder beside it, and the agent is told that nothing in the project records it. Tell
+the agent to leave your project environment alone and it adds the package to Scient's folder there
+too.
 
 ## R, Julia, and SQL
 
@@ -529,8 +539,11 @@ run concurrently within the host's resource limit.
 Sessions, fresh runs, connection tests, and MATLAB batch share one host budget. The default allows
 one slot per 4 GiB of total host memory, with a minimum of one and maximum of sixteen. This limits
 simultaneous runtimes, not open tabs, and does not reserve or enforce memory for individual programs.
-When the host is full, a new run closes the session that has been idle longest, and that file says so
-where its variables were; its results stay. Running work is never stopped. If everything is busy, the
+When the host is full, a new run closes the script or agent session that has been idle longest, and
+that file says so where its variables were; its results stay. Consoles and notebooks are never closed
+to make room, and an agent's idle session never blocks your own run. Running work is never stopped.
+An agent's session also closes after an hour without use, to free its memory; the agent is told on
+its next call and runs its setup again. If everything is busy, the
 capacity menu offers **Stop this session and run fresh…**, with confirmation that its variables will
 be lost, and Cancel keeps the session.
 

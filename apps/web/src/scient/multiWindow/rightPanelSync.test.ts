@@ -1,5 +1,5 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -9,12 +9,12 @@ import {
 } from "../../../test/scientAppWindows";
 import type { ThreadRightPanelState } from "../../rightPanelStore";
 
-// Each window reloads the store and its own modules; the immutable contracts module is
-// evaluated once and shared, as it would be by any two copies of the same app build.
-const shared = vi.hoisted(() => ({
-  contracts: undefined as Promise<typeof import("@t3tools/contracts")> | undefined,
+// Rebuilding the immutable preview schema for every window slows these tests.
+// Keep the mock local. Chromium users of the shared helper already loaded the module.
+const schemas = vi.hoisted(() => ({
+  preview: undefined as Promise<typeof import("@t3tools/contracts/preview")> | undefined,
 }));
-vi.mock(import("@t3tools/contracts"), (importOriginal) => (shared.contracts ??= importOriginal()));
+vi.mock(import("@t3tools/contracts/preview"), (load) => (schemas.preview ??= load()));
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
 const threadA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));

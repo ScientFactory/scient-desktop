@@ -20,6 +20,7 @@ import * as ProviderRuntimeRequests from "./providerLifecycle/ProviderRuntimeReq
 import * as ManagedRuntimeCatalogReconciler from "./providerLifecycle/ManagedRuntimeCatalogReconciler.ts";
 import * as ProviderModelFreshness from "./providerLifecycle/ProviderModelFreshness.ts";
 import * as ScientAgentBackgroundRuntime from "./providerLifecycle/ScientAgentBackgroundRuntime.ts";
+import * as NameLookupFallback from "./nameLookup/NameLookupFallback.ts";
 import * as ToolDiscovery from "./compute/ToolDiscovery.ts";
 import * as AnalysisService from "./analysis/AnalysisService.ts";
 import * as ScientificRunServices from "./analysis/ScientificRunServices.ts";
@@ -102,6 +103,7 @@ export const WorkspaceBindingResolverLayerLive = WorkspaceBindingResolver.layer.
 export const ScientProviderLifecycleLive = Layer.mergeAll(
   ScientAgentBackgroundRuntime.layer,
   ProviderRuntimeRecovery.layer,
+  NameLookupFallback.layer,
 ).pipe(
   Layer.provideMerge(
     Layer.mergeAll(

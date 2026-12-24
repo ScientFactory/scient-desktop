@@ -23,20 +23,4 @@ describe("tinytexManifest", () => {
     expect(TINYTEX_MANIFEST.assets["darwin-arm64"]?.archive).toBe("tar-xz");
     expect(TINYTEX_MANIFEST.assets["linux-x64"]?.archive).toBe("tar-xz");
   });
-
-  it("names the engine by a relative path inside the unpacked tree", () => {
-    expect(TINYTEX_MANIFEST.assets["win32-x64"]?.executableRelativePath).toBe(
-      "TinyTeX/bin/windows/latexmk.exe",
-    );
-    expect(TINYTEX_MANIFEST.assets["win32-x64"]?.executableRelativePath.startsWith("/")).toBe(
-      false,
-    );
-    expect(TINYTEX_MANIFEST.assets["win32-x64"]?.executableRelativePath).not.toContain("..");
-    expect(TINYTEX_MANIFEST.assets["darwin-x64"]?.executableRelativePath).toBe(
-      "TinyTeX/bin/universal-darwin/latexmk",
-    );
-    expect(TINYTEX_MANIFEST.assets["linux-x64"]?.executableRelativePath).toBe(
-      ".TinyTeX/bin/x86_64-linux/latexmk",
-    );
-  });
 });

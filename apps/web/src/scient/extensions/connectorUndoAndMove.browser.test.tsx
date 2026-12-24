@@ -3,17 +3,13 @@ import {
   ConnectorId,
   type ConnectorSummary,
   type ConnectorTestResult,
-  ExtensionsError,
-  type RemovedConnectorSummary,
-} from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+} from "@t3tools/contracts/scient/extensions";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { act, render } from "../../../test/render";
+import { render } from "../../../test/render";
 import { ConnectorToolsSection } from "./ExtensionDetailPages";
-import { type ConnectorActionsState, useConnectorActions } from "./extensionActions";
+import { useConnectorActions } from "./extensionActions";
 import { removeConnector, testConnector, undoConnector, updateConnector } from "./extensionsState";
-import { RecentlyRemoved } from "./InstalledPage";
 
 const state = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -57,11 +53,6 @@ vi.mock("../../state/use-atom-command", () => ({
 }));
 vi.mock("../../components/ui/toast", () => ({ toastManager: { add: state.toast } }));
 
-const refusal = "This service is already connected as Linear (work).";
-const refused = {
-  _tag: "Failure" as const,
-  cause: Cause.fail(new ExtensionsError({ reason: "provider-rejected", message: refusal })),
-};
 const linear = {
   connectorId: ConnectorId.make("con_linear0001"),
   displayName: "Linear",
@@ -73,52 +64,6 @@ const linear = {
 function reset() {
   for (const mock of Object.values(state)) mock.mockReset();
 }
-
-async function renderActions() {
-  const latest: { current: ConnectorActionsState | null } = { current: null };
-  function Probe() {
-    latest.current = useConnectorActions(linear);
-    return null;
-  }
-  const screen = await render(<Probe />);
-  return { screen, actions: () => latest.current! };
-}
-
-it("says why an Undo was refused, on its Recently removed row and from the Removed toast", async () => {
-  reset();
-  state.undo.mockResolvedValue(refused);
-  const removed: RemovedConnectorSummary = {
-    connectorId: linear.connectorId,
-    displayName: "Linear",
-    serverName: "linear",
-    kind: "hosted",
-    removedAt: "2026-12-01T10:00:00.000Z",
-    expiresAt: "2026-12-31T10:00:00.000Z",
-    removedBy: "you",
-  };
-  {
-    await using screen = await render(<RecentlyRemoved removed={[removed]} canWrite />);
-    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector('[role="alert"]')?.textContent).toBe(refusal),
-    );
-  }
-
-  state.remove.mockResolvedValue({ _tag: "Success", value: undefined });
-  const { screen, actions } = await renderActions();
-  await using _screen = screen;
-  await act(() => actions().remove());
-  const removedToast = state.toast.mock.calls.at(-1)?.[0];
-  expect(removedToast).toMatchObject({ title: "Removed Linear" });
-  removedToast.actionProps.onClick();
-  await vi.waitFor(() =>
-    expect(state.toast.mock.calls.at(-1)?.[0]).toMatchObject({
-      type: "error",
-      title: "Couldn't bring back Linear",
-      description: refusal,
-    }),
-  );
-});
 
 it("leaves the stored address alone after Test finds a move, until Save new address", async () => {
   reset();

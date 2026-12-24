@@ -1,10 +1,10 @@
 import { markdownProseTextSpans } from "@scientfactory/scient-markdown";
+import type { ProviderCitationPresentation } from "@t3tools/contracts/providerCitationPresentation";
+import type { OrchestrationV2ProviderRef } from "@t3tools/contracts/orchestrationV2";
 import type {
-  ProviderCitationPresentation,
-  OrchestrationV2ProviderRef,
   RuntimeCitationSource,
   RuntimeTextCitation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerRuntime";
 import { parseUrl } from "@t3tools/shared/url";
 
 export const CODEX_CITATION_MARKER_PREFIX = "\uE200cite\uE202";

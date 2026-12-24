@@ -404,6 +404,8 @@ export async function readTiffPlane(
   const format = sampleFormat === 3 ? "float" : sampleFormat === 2 ? "int" : "uint";
   const colorMap = photometric === 3 ? await directory.loadValue("ColorMap") : undefined;
   const palette = colorMap ? Array.from(colorMap, Number) : null;
+  // Match libtiff: keep 0-255 color maps unscaled and shift 16-bit maps right by 8.
+  const paletteShift = palette?.every((value) => value < 256) ? 0 : 8;
   if (photometric === 3 && !palette) throw tiffPreviewError("This TIFF's palette is missing.");
   const extras = await extraSamples(image);
   const colourSamples = samples - extras.length;
@@ -613,7 +615,7 @@ export async function readTiffPlane(
       const target = orient.at(x, y) * 4;
       if (palette) {
         const size = palette.length / 3;
-        for (let c = 0; c < 3; c++) rgba[target + c] = palette[c * size + first]! / 257;
+        for (let c = 0; c < 3; c++) rgba[target + c] = palette[c * size + first]! >> paletteShift;
       } else if (photometric === 6) {
         const cb = values[source + 1]! - 128;
         const cr = values[source + 2]! - 128;

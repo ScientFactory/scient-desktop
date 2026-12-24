@@ -1,12 +1,12 @@
 import {
   RoomMessageId,
   RoomParticipantId,
-  RoomStreamEvent,
   ThreadRoomId,
-  TurnItemId,
   type RoomGuestView,
   type RoomRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/threadRoom";
+import { RoomStreamEvent } from "@t3tools/contracts/scient/threadRoomStream";
+import { TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";

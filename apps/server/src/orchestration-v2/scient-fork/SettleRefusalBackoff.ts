@@ -3,7 +3,7 @@
  * background work, a pending request). Without memory, every scheduled sweep would retry and
  * report the same refusal once a minute for as long as the blocker lasts.
  */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

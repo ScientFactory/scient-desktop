@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated runner in a real shell.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeNet from "node:net";
 import * as NodeSqlite from "node:sqlite";
@@ -8,8 +7,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { captureLauncher, runLauncher } from "./launcherTestHarness.ts";
 import * as SshTunnel from "./tunnel.ts";
 import {
   buildRemoteScientHomeMigrationScript,
@@ -81,6 +82,26 @@ const runScript = (
 
 describe("launch script", () => {
   const windowsHost = HostProcess.Platform.defaultValue() === "win32";
+  it.effect.skipIf(windowsHost)(
+    "explains how to recover an abandoned launch lock when the host cannot guard it",
+    () =>
+      Effect.gen(function* () {
+        const withoutGuard = `command() {
+  case "$*" in "-v flock" | "-v perl") return 1 ;; esac
+  (unset -f command; command "$@")
+}
+`;
+        const result = runLauncher(withoutGuard + (yield* captureLauncher), {
+          launchLocks: { lock: "99999999\n", breakLock: "99999999\n" },
+          allowFailure: true,
+        });
+        assert.equal(result.status, 1);
+        assert.isTrue(result.breakLockExists);
+        assert.include(result.stderr, "Cannot safely recover");
+        assert.include(result.stderr, ".launch.lock.break and retry.");
+      }),
+  );
+
   const FAKE_SERVER = `const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");

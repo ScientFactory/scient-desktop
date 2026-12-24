@@ -2,7 +2,8 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { ProviderCitationPresentation } from "./providerCitationPresentation.ts";
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ProviderThreadId } from "./index.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderSessionId, ProviderThreadId } from "./baseSchemas.ts";
 import {
   OrchestrationV2CheckpointScope,
   OrchestrationV2CheckpointScopeJson,
@@ -10,8 +11,6 @@ import {
   OrchestrationV2GetWorktreeThreadIdsInput,
   OrchestrationV2DroidHeldSteer,
   OrchestrationV2Notification,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2ProviderTurnJson,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
   OrchestrationV2ThreadLaunchInput,
@@ -30,20 +29,6 @@ const isOrchestrationV2Command = Schema.is(OrchestrationV2Command);
 const decodeOrchestrationV2TurnItem = Schema.decodeUnknownSync(OrchestrationV2TurnItem);
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
-const providerTurnCodec = Schema.toCodecJson(OrchestrationV2ProviderTurn);
-const decodeEffortTurn = Schema.decodeUnknownSync(providerTurnCodec);
-const decodeEffortTurnJson = Schema.decodeUnknownSync(OrchestrationV2ProviderTurnJson);
-const oldEffortTurn = {
-  id: "observed-effort-turn",
-  providerThreadId: "observed-effort-thread",
-  nodeId: "observed-effort-root",
-  runAttemptId: null,
-  nativeTurnRef: null,
-  ordinal: 1,
-  status: "completed",
-  startedAt: null,
-  completedAt: null,
-};
 const decodeDroidHeldSteer = Schema.decodeUnknownSync(OrchestrationV2DroidHeldSteer);
 const droidHeldSteerJson = Schema.fromJsonString(OrchestrationV2DroidHeldSteer);
 const encodeDroidHeldSteerJson = Schema.encodeSync(droidHeldSteerJson);
@@ -234,15 +219,6 @@ describe("inert citation presentation bounds", () => {
       { ...valid, sources: [{ id: "s", url: { toString: () => "https://example.test" } }] },
     ])
       expect(decodeCitationPresentation(value)._tag).toBe("None");
-  });
-});
-
-describe("optional observed native root effort", () => {
-  it("keeps transport undefined distinct from a typed JSON clear", () => {
-    expect(
-      decodeEffortTurn({ ...oldEffortTurn, observedEffort: null }).observedEffort,
-    ).toBeUndefined();
-    expect(() => decodeEffortTurnJson({ ...oldEffortTurn, observedEffort: null })).toThrow();
   });
 });
 

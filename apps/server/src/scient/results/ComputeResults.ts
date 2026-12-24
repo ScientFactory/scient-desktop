@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a run's results folder is checked on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- a run's results folder is checked on disk.
 import * as NodeFSP from "node:fs/promises";
 
 import {
@@ -14,7 +14,7 @@ import {
   type ComputeResultResolution,
   type ComputeResultScript,
   type ComputeResultSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";

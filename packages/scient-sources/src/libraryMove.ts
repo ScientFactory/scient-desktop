@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The move copies a project's Sources files into the personal library.
-// @effect-diagnostics globalDate:off -- Journals and project files use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- The move copies a project's Sources files into the personal library.
+// oxlint-disable effecttsgo/global-date -- Journals and project files use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -243,7 +243,7 @@ export interface ScientLibraryMoveProgress {
   readonly total: number;
 }
 
-// @effect-diagnostics-next-line extendsNativeError:off - The source stores are Promise-based; callers catch native errors.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- The source stores are Promise-based; callers catch native errors.
 export class ScientLibraryMoveCrash extends Error {
   constructor(point: string) {
     super(`Simulated crash at ${point}.`);
@@ -957,7 +957,7 @@ async function isCutShortCopyOf(shorter: string, longer: string): Promise<boolea
 }
 
 /** A PDF path that holds other bytes than its name says, and not the start of the right ones. */
-// @effect-diagnostics-next-line extendsNativeError:off - The source stores are Promise-based; callers catch native errors.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- The source stores are Promise-based; callers catch native errors.
 class DamagedPdfCopy extends Error {}
 
 function parsesAsJson(bytes: Buffer): boolean {

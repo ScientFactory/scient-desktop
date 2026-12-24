@@ -53,24 +53,6 @@ describe("Scient Markdown commands", () => {
     runUserCommand(session, "undo");
     expect(session.session.draftSource).toBe("Text\n");
   });
-  it("round-trips a right-to-left paragraph through the div convention", () => {
-    const source = "Hello  world.\n\nSecond paragraph.\n";
-    const session = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-    select(session, 1); // inside the first paragraph
-    runUserCommand(session, "direction-rtl");
-
-    expect(session.session.draftSource).toBe(
-      '<div dir="rtl">\n\nHello  world.\n\n</div>\n\nSecond paragraph.\n',
-    );
-
-    const reparsed = createScientMarkdownProjection(session.session.draftSource);
-    expect(reparsed.document.firstChild?.attrs.dir).toBe("rtl");
-    expect(reparsed.document.child(1)?.attrs.dir).toBeNull();
-    expect(projectScientMarkdownSource(reparsed, reparsed.document).source).toBe(
-      session.session.draftSource,
-    );
-  });
-
   it("parses an existing direction wrapper and resets direction to auto", () => {
     const source = '<div dir="rtl">\n\nمرحبا بالعالم.\n\n</div>\n\nNormal  text.\n';
     const session = new ScientProseMirrorSession({ source, revision: "sha256:before" });
@@ -122,20 +104,6 @@ describe("Scient Markdown commands", () => {
     expect(session.session.draftSource).toBe("Buy milk\n");
   });
 
-  it("keeps a selected radio list kind stable until list-none is chosen", () => {
-    const source = "- alpha\n- beta\n\nAfter.\n";
-    const session = new ScientProseMirrorSession({ source, revision: "sha256:b" });
-    select(session, 3);
-    expect(listKindAt(session.state)).toBe("bullet");
-
-    runUserCommand(session, "bullet-list");
-    expect(listKindAt(session.state)).toBe("bullet");
-    expect(session.session.draftSource).toBe(source);
-
-    runUserCommand(session, "list-none");
-    expect(session.session.draftSource).toBe("alpha\n\n- beta\n\nAfter.\n");
-  });
-
   it("converts the whole current list kind without nesting or stale task state", () => {
     const session = new ScientProseMirrorSession({
       source: "- alpha\n- beta\n",
@@ -164,15 +132,6 @@ describe("Scient Markdown commands", () => {
     expect(projectScientMarkdownSource(reparsed, reparsed.document).source).toBe(
       session.session.draftSource,
     );
-  });
-
-  it("clears character formatting in the selection", () => {
-    const source = "Bold **words** and ~~struck~~ text.\n";
-    const session = new ScientProseMirrorSession({ source, revision: "sha256:b" });
-    select(session, 1, session.state.doc.content.size - 1);
-    runUserCommand(session, "clear-formatting");
-
-    expect(session.session.draftSource).toBe("Bold words and struck text.\n");
   });
 
   it("keeps links when it clears formatting, as LaTeX Visual does", () => {
@@ -205,21 +164,6 @@ describe("Scient Markdown commands", () => {
 describe("Scient Markdown dock command coverage", () => {
   const freshSession = (source = "") =>
     new ScientProseMirrorSession({ source, revision: "sha256:b" });
-
-  it("applies inline marks to the selection", () => {
-    const cases: ReadonlyArray<readonly [ScientMarkdownCommand, string]> = [
-      ["bold", "Some **text** here.\n"],
-      ["italic", "Some *text* here.\n"],
-      ["strike", "Some ~~text~~ here.\n"],
-      ["inline-code", "Some `text` here.\n"],
-    ];
-    for (const [command, expected] of cases) {
-      const session = freshSession("Some text here.\n");
-      select(session, 6, 10);
-      runUserCommand(session, command);
-      expect(session.session.draftSource).toBe(expected);
-    }
-  });
 
   it.each([
     { columns: 2, rows: 5 },

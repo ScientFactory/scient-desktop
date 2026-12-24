@@ -1,4 +1,5 @@
-import { AccountId, BrowserProfileId, type AccountSummary } from "@t3tools/contracts";
+import { AccountId, type AccountSummary } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { expect, it } from "vite-plus/test";
 import { signedOutOfSite, withoutSignOuts, withSignOut } from "./signOuts.ts";
 

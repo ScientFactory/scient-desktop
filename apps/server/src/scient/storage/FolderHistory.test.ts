@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises folder changes in a scratch folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises folder changes in a scratch folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

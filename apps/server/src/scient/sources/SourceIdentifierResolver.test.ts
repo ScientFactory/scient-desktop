@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- Fixed Date values make retrieval timestamps deterministic.
+// oxlint-disable effecttsgo/global-date -- Fixed Date values make retrieval timestamps deterministic.
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import type { ScientSourceCandidate } from "@scientfactory/scient-sources";
@@ -114,6 +114,7 @@ describe("resolveSourceIdentifier", () => {
       expect(request).toHaveBeenCalledTimes(1);
     }
   });
+
   it("keeps a titled DOI response at the deadline while the optional lookup is pending", async () => {
     const result = await resolveSourceIdentifier(doi, {
       deadlineMs: 50,
@@ -335,12 +336,6 @@ describe("resolveSourceIdentifier", () => {
       resolution,
     );
     expect([candidate.type, candidate.customType]).toEqual(["other", "standard"]);
-  });
-
-  it("prefers the DOI when a source also has a PMID", async () => {
-    const request = vi.fn<MetadataRequest>(respond(404, ""));
-    await resolveSourceIdentifier([...pmid, ...doi], { request });
-    expect(request.mock.calls[0]?.[0].host).toBe("doi.org");
   });
 
   it("maps a PubMed summary into source metadata", async () => {

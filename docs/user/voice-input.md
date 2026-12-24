@@ -21,11 +21,11 @@ environment as soon as you attach it. The agent receives it with your text
 when you send. It skips transcription and cleanup and stays in the thread
 for playback.
 
-Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` file.
+Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` or `.m4a` file.
 
-- Codex sends audio to models that advertise audio input.
-- [Antigravity](./providers-antigravity.md#skills-and-attachments) supports WAV and other audio formats up to 20 MiB per file.
-- [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. Other files remain available by path.
+- Codex on a [ChatGPT account connection](./providers-codex.md#connect-a-chatgpt-account) uses dictation even when **Raw audio** is on. Codex signed in through the Codex CLI sends recordings to models that support audio.
+- [Antigravity](./providers-antigravity.md#models-files-and-permissions) supports WAV and other audio formats up to 20 MiB per file.
+- [ACP Registry and local ACP agents](./providers-acp.md) that advertise audio prompts receive up to 10 MiB of WAV audio per message. If FFmpeg is available on the host, Scient can convert AAC recordings in M4A files to WAV within that limit. Other files remain available by path.
 
 ## Choose where audio goes
 
@@ -42,6 +42,10 @@ Read aloud stays available.
 On mobile, the first use may download a speech model. Keep Scient open while
 dictating on Android. If you choose a paired environment and it goes offline,
 Scient waits for that environment.
+
+If a client sends an M4A recording for transcription on an environment, that
+environment needs FFmpeg on its PATH to decode it. Cloud engines receive M4A
+without FFmpeg.
 
 For cloud dictation, choose **OpenAI** or **Grok Voice Transcribe** via the environment
 you want to use. If it needs a key, enter one and choose **Save and enable**.
@@ -90,7 +94,7 @@ matching the selected environment's transcription backend. Recommendations use
 the same reference tier for every selected language. Choose **All languages** to
 browse without a language preference. Filtering does not switch your model.
 
-**Advanced** controls GPU or CPU use and when an idle model is unloaded. **Unload now** frees the
+**Advanced** controls GPU or CPU use and when an idle model is unloaded. On mobile, go to **Settings → Voice → Advanced → Model memory**. **Unload now** frees the
 loaded model from memory while the engine is idle; the model stays downloaded and selected and
 loads again when you next transcribe. With hardware set to
 **Auto**, a recording that fails on the GPU is retried once on that same

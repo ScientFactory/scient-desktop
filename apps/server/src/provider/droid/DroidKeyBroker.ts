@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalTimers:off -- Node request handlers own and clear their transport deadlines.
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-timers -- Node request handlers own and clear their transport deadlines.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -7,7 +7,7 @@ import * as NodeHttps from "node:https";
 import * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
 import * as NodeZlib from "node:zlib";
-import type { CustomModelProtocol } from "@t3tools/contracts";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

@@ -2,8 +2,8 @@ import type {
   BrowserImportFailureReason,
   BrowserImportSource,
   BrowserImportUnavailableReason,
-  SessionCookie,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/browserImport";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 
 import type {

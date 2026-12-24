@@ -1,21 +1,21 @@
 import { expect, it } from "@effect/vitest";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  ThreadId,
-  type AccountSummary,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
-import { Effect, Fiber, Layer, Stream } from "effect";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { McpInvocationContext } from "../../../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { makeHarness } from "../Accounts.testkit.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { findProfiles } from "./findProfiles.ts";
+import { PERSON_SIGN_IN_PENDING, personSignInKey } from "./personSignIn.ts";
 import { previewProfileFallback } from "./previewProfileFallback.ts";
 
 const threadId = ThreadId.make("fallback-thread");
@@ -31,9 +31,11 @@ function browser(
   opens: (url: string, tabId: string) => boolean,
   shown: Record<string, unknown> = {},
   tabProfile = "work",
+  /** Pages refused with Google's localized "Access required" (403) instead of a sign-in. */
+  refused: (url: string, tabId: string) => boolean = () => false,
 ) {
   const urls = new Map<string, string>([["tab-work", ""]]);
-  const calls: Array<{ operation: string; input: Record<string, unknown> }> = [];
+  const calls: Array<{ operation: string; input: Record<string, unknown>; tabId?: string }> = [];
   const status = (tabId = "tab-work"): PreviewAutomationStatus => ({
     available: true,
     visible: true,
@@ -47,8 +49,8 @@ function browser(
   const invoke = <A>(request: { operation: string; input: unknown; tabId?: string }) =>
     Effect.sync(() => {
       const input = (request.input ?? {}) as Record<string, unknown>;
-      calls.push({ operation: request.operation, input });
       const tabId = request.tabId ?? "tab-work";
+      calls.push({ operation: request.operation, input, tabId });
       if (request.operation === "open") {
         const opened = `tab-${String(input.profileId)}`;
         urls.set(opened, String(input.url));
@@ -60,12 +62,20 @@ function browser(
         return (
           opens(url, tabId)
             ? { finalUrl: url, title: "Docs", passwordField: false, deniedText: false, ...shown }
-            : {
-                finalUrl: "https://accounts.google.com/signin",
-                title: "Sign in",
-                passwordField: true,
-                deniedText: false,
-              }
+            : refused(url, tabId)
+              ? {
+                  finalUrl: url,
+                  title: "הגישה נדחתה",
+                  passwordField: false,
+                  deniedText: false,
+                  status: 403,
+                }
+              : {
+                  finalUrl: "https://accounts.google.com/signin",
+                  title: "Sign in",
+                  passwordField: true,
+                  deniedText: false,
+                }
         ) as A;
       }
       return (request.operation === "status" ? status(tabId) : {}) as A;
@@ -125,9 +135,18 @@ const saveWebsite = (service: Accounts, name: string, site: string, profileId: s
     secrets: {},
   });
 
-it.effect(
-  "tries the profile's other Google accounts in the same tab, and remembers the winner",
-  () =>
+const UNVERIFIED = "; the page doesn't show which account is signed in. Check it before acting.";
+
+it.effect.each([
+  // Google can ignore authuser and open the file as another of the profile's accounts.
+  { shown: "first@example.com", note: "Opened as first@example.com in Work." },
+  {
+    shown: undefined,
+    note: `Opened in Work, asking Google for second@example.com${UNVERIFIED}`,
+  },
+])(
+  "tries the profile's other Google accounts in the same tab, and names only the one shown ($shown)",
+  ({ shown, note }) =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
       yield* service.googleSessionsSeen({
@@ -137,10 +156,13 @@ it.effect(
           { email: "second@example.com", valid: true },
         ],
       });
-      const fake = browser((url) => url.includes("authuser=second%40example.com"));
+      const fake = browser(
+        (url) => url.includes("authuser=second%40example.com"),
+        shown ? { identity: shown } : {},
+      );
       const url = "https://docs.google.com/document/d/synthetic";
       const result = yield* openThrough(service, fake, url);
-      expect(result.accountsNote).toBe("Opened as second@example.com in Work.");
+      expect(result.accountsNote).toBe(note);
       expect(
         fake.calls
           .filter(({ operation }) => operation === "navigate")
@@ -442,6 +464,37 @@ it.effect("never looks at or signs in on a page in the person's Chrome", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect("an open that downloaded a file checks no sign-in and opens it nowhere else", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = browser(() => false);
+    const url = "https://docs.google.com/spreadsheets/d/synthetic/export?format=xlsx";
+    const status = {
+      ...fake.status(),
+      url: "about:blank",
+      download: {
+        state: "saved" as const,
+        fileName: "Budget.xlsx",
+        url,
+        path: "/downloads/budget",
+        sizeBytes: 3,
+      },
+    };
+    const result = yield* previewProfileFallback(scope, status, {
+      operation: "open",
+      requestedUrl: url,
+      targetsExistingTab: false,
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service)),
+      ),
+    );
+    expect(result).toEqual(status);
+    // regression: the blank tab left behind read as a page to sign in on, in other profiles too.
+    expect(fake.calls).toEqual([]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a sign-in copied into Main at import is marked when a Main page shows it", () =>
   Effect.gen(function* () {
     const { service } = yield* makeHarness();
@@ -535,4 +588,262 @@ it.effect(
       );
       expect(yield* needsYou).toBeUndefined();
     }).pipe(Effect.scoped),
+);
+
+it.effect.each([
+  { shown: "home@example.com", note: "Opened as home@example.com in Home:", reopens: "home" },
+  // Google showed the file as another account Home holds: the tab opens as that one.
+  { shown: "other@example.com", note: "Opened as other@example.com in Home:", reopens: "other" },
+  {
+    shown: undefined,
+    note: `Opened in Home, asking Google for home@example.com${UNVERIFIED}`,
+    reopens: "home",
+  },
+])(
+  "opens a Google page as the account another profile holds, and says which ($shown)",
+  ({ shown, note, reopens }) =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      yield* service.googleSessionsSeen({
+        profileId: BrowserProfileId.make("home"),
+        sessions: [{ email: "home@example.com", valid: true }],
+      });
+      // Only Home's account can open the file; the agent guessed an account number.
+      const fake = browser(
+        (url) => /authuser=(home|other)%40example\.com/u.test(url),
+        shown ? { identity: shown } : {},
+      );
+      const result = yield* openThrough(
+        service,
+        fake,
+        "https://docs.google.com/document/u/1/d/synthetic/edit",
+      );
+      const as = (who: string) =>
+        `https://docs.google.com/document/d/synthetic/edit?authuser=${who}%40example.com`;
+      expect(result.accountsNote).toBe(`${note} Work showed a sign-in page.`);
+      expect(result.tabId).toBe("tab-home");
+      expect(
+        fake.calls.filter(({ operation }) => operation === "open").map(({ input }) => input.url),
+      ).toEqual([as("home"), as(reopens)]);
+      const thread = (yield* service.snapshot).profileChoices?.threads[threadId];
+      expect(thread?.sites["docs.google.com"]?.profileId).toBe("home");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("never switches to a profile refused access, and says which profiles can't open it", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("home"),
+      sessions: [{ email: "home@example.com", valid: true }],
+    });
+    // Home is signed in to Google but its account has no access; Work and Main need a sign-in.
+    const fake = browser(
+      () => false,
+      {},
+      "work",
+      (_url, tabId) => tabId === "tab-home",
+    );
+    const result = yield* openThrough(
+      service,
+      fake,
+      "https://docs.google.com/spreadsheets/d/synthetic/edit",
+      true,
+    );
+    expect(result.tabId).toBe("tab-work");
+    // Every other open was a hidden check; none opened the page for the agent.
+    expect(
+      fake.calls
+        .filter(({ operation }) => operation === "open")
+        .every(({ input }) => input.open === false),
+    ).toBe(true);
+    expect(result.accountsNote).toBe(
+      "No signed-in browser profile can open this page, so the tab stays in Work. Access denied: Home. Needs sign-in: Work, Main. Ask the user to sign in with an account that has access, or to allow a profile in Settings → Accounts & secrets.",
+    );
+    expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps the original tab when the page reopened in the found profile fails", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    // Home's hidden check opens the page; the tab then opened for the agent asks to sign in.
+    let homeLooks = 0;
+    const fake = browser((_url, tabId) => tabId === "tab-home" && ++homeLooks === 1);
+    const url = "https://www.overleaf.com/project";
+    const result = yield* openThrough(service, fake, url);
+    expect(homeLooks).toBe(2);
+    expect(result.tabId).toBe("tab-work");
+    expect(result.accountsNote).toBe(
+      "Home passed the check but showed a sign-in page when opened, so the tab stays in Work, which showed a sign-in page.",
+    );
+    const closed = fake.calls.filter(({ operation }) => operation === "close");
+    expect(closed.map(({ tabId }) => tabId)).not.toContain("tab-work");
+    expect(closed.at(-1)?.tabId).toBe("tab-home");
+    // Nothing is remembered for the thread and site from a page that didn't open.
+    expect((yield* service.snapshot).profileChoices?.threads[threadId]).toBeUndefined();
+  }).pipe(Effect.scoped),
+);
+
+it.effect("names the account unverified when the reopened page shows none", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("home"),
+      sessions: [{ email: "home@example.com", valid: true }],
+    });
+    // Discovery's check showed Home's account; the tab opened for the agent shows none.
+    let looks = 0;
+    const fake = browser((url) => url.includes("authuser=home%40example.com"), {
+      get identity() {
+        return ++looks === 1 ? "home@example.com" : undefined;
+      },
+    });
+    const result = yield* openThrough(
+      service,
+      fake,
+      "https://docs.google.com/document/d/synthetic/edit",
+    );
+    expect(looks).toBe(2);
+    expect(result.accountsNote).toBe(
+      `Opened in Home, asking Google for home@example.com${UNVERIFIED} Work showed a sign-in page.`,
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("says which Google account a page opened as", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const url = "https://docs.google.com/spreadsheets/d/synthetic/edit";
+    const named = yield* openThrough(
+      service,
+      browser(() => true, { identity: "ada@example.com" }),
+      url,
+    );
+    expect(named.accountsNote).toBe("Opened as ada@example.com in Work.");
+    // No account button read: nothing proves which of the profile's accounts opened it.
+    yield* service.googleSessionsSeen({
+      profileId: BrowserProfileId.make("work"),
+      sessions: [{ email: "only@example.com", valid: true }],
+    });
+    const only = yield* openThrough(
+      service,
+      browser(() => true),
+      url,
+    );
+    expect(only.accountsNote).toBe(
+      "Opened in Work; the page doesn't show which Google account is signed in (this profile has only@example.com). Check it before acting.",
+    );
+  }).pipe(Effect.scoped),
+);
+
+const docsUrl = "https://docs.google.com/document/d/synthetic/edit";
+const signInPage = "https://accounts.google.com/v3/signin/challenge/pwd";
+
+/**
+ * No profile can open the file: every tab shows Google's sign-in until the person signs in on the
+ * agent's tab, which happens after they have been shown it and `looksBeforeDone` status reads.
+ */
+function signInBrowser(looksBeforeDone: number) {
+  let signedIn = false;
+  let revealed = false;
+  let looks = 0;
+  const pageOf = (tabId: string) => (tabId === "tab-work" && signedIn ? docsUrl : signInPage);
+  const status = (tabId: string): PreviewAutomationStatus => ({
+    available: true,
+    visible: true,
+    tabId,
+    url: pageOf(tabId),
+    title: "",
+    loading: false,
+    profiles,
+    tabs: [{ tabId: "tab-work", url: pageOf("tab-work"), profileId: "work" }],
+  });
+  const invoke = <A>(request: { operation: string; input: unknown; tabId?: string }) =>
+    Effect.sync(() => {
+      const input = (request.input ?? {}) as Record<string, unknown>;
+      const tabId = request.tabId ?? "tab-work";
+      if (request.operation === "open") {
+        if (request.tabId === "tab-work" && input.open === true) {
+          revealed = true;
+          return status(tabId) as A;
+        }
+        return status(`tab-${String(input.profileId)}`) as A;
+      }
+      if (request.operation === "status") {
+        if (revealed && tabId === "tab-work" && ++looks > looksBeforeDone) signedIn = true;
+        return status(tabId) as A;
+      }
+      if (request.operation === "evaluate")
+        return {
+          finalUrl: pageOf(tabId),
+          title: "Sign in",
+          passwordField: !signedIn,
+          deniedText: false,
+        } as A;
+      return {} as A;
+    });
+  return {
+    layer: Layer.mock(PreviewAutomationBroker)({ invoke }),
+    status,
+    revealed: () => revealed,
+  };
+}
+
+const openAsAgent = (
+  service: AccountsService["Service"],
+  fake: ReturnType<typeof signInBrowser>,
+  unattended = false,
+) =>
+  previewProfileFallback({ ...scope, unattended }, fake.status("tab-work"), {
+    operation: "open",
+    requestedUrl: docsUrl,
+    targetsExistingTab: false,
+  }).pipe(
+    Effect.provide(Layer.mergeAll(fake.layer, invocation, Layer.succeed(AccountsService, service))),
+  );
+
+it.effect("shows the person a sign-in no profile can pass and carries on once they finish", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = signInBrowser(3);
+    const opening = yield* Effect.forkChild(openAsAgent(service, fake));
+    yield* TestClock.adjust("5 seconds");
+    const result = yield* Fiber.join(opening);
+    expect(fake.revealed()).toBe(true);
+    expect(result.url).toBe(docsUrl);
+    expect(result.accountsNote).toBe(
+      "The person finished signing in and the page opened. Take a fresh preview_snapshot before acting.",
+    );
+    const { personSignIns } = yield* service.signInAttempts;
+    expect(personSignIns.size).toBe(0);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("returns within the wait while the person is still signing in, and marks the tab", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = signInBrowser(Number.POSITIVE_INFINITY);
+    const opening = yield* Effect.forkChild(openAsAgent(service, fake));
+    yield* TestClock.adjust("30 seconds");
+    const result = yield* Fiber.join(opening);
+    expect(result.accountsNote).toContain(
+      "No signed-in browser profile can open this page, so the tab stays in Work. Needs sign-in: Work, Main, Home. This page needs the person to sign in",
+    );
+    expect(result.accountsNote).toContain(PERSON_SIGN_IN_PENDING);
+    const { personSignIns } = yield* service.signInAttempts;
+    expect(personSignIns.get(personSignInKey(threadId, "tab-work"))).toEqual({
+      requestedUrl: docsUrl,
+    });
+  }).pipe(Effect.scoped),
+);
+
+it.effect("never waits for a person in an unattended run", () =>
+  Effect.gen(function* () {
+    const { service } = yield* makeHarness();
+    const fake = signInBrowser(0);
+    const result = yield* openAsAgent(service, fake, true);
+    expect(fake.revealed()).toBe(false);
+    expect(result.accountsNote).toContain("No signed-in browser profile can open this page");
+  }).pipe(Effect.scoped),
 );

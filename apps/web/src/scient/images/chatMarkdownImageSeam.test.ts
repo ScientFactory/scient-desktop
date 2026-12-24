@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Static audit for the inherited chat-markdown seam.
+// oxlint-disable effecttsgo/node-builtin-import -- Static audit for the inherited chat-markdown seam.
 import * as NodeFS from "node:fs";
 
 import { describe, expect, it } from "vite-plus/test";

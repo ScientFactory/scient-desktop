@@ -22,6 +22,8 @@ import * as DevLaunchControl from "../scient/devLaunch/DevLaunchControl.ts";
 // SCIENT-FORK:START — Scient keeps running in the background.
 import * as DesktopBackgroundRunning from "../scient/backgroundRunning/DesktopBackgroundRunning.ts";
 // SCIENT-FORK:END
+// SCIENT-FORK: an update an earlier run downloaded installs at launch.
+import { installAtLaunch } from "../scient/automaticUpdates/installAtLaunch.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -205,8 +207,8 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
   const state = yield* DesktopState.DesktopState;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   let startedWith = (yield* HostProcess.Environment).T3CODE_FEATURE_FLAGS;
+  // A fallback can change flags before the login shell settles the telemetry preference.
   yield* shellEnvironment.updates.pipe(
-    Stream.filter((snapshot) => snapshot.discovered),
     Stream.runForEach(
       Effect.fnUntraced(function* (snapshot) {
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
@@ -308,13 +310,6 @@ const startLocalBackend = Effect.gen(function* () {
     yield* logBootstrapInfo("bootstrap enabled network access", {
       endpointUrl: serverExposureState.endpointUrl,
     });
-  } else if (
-    settings.serverExposureMode === "network-accessible" &&
-    serverExposureState.mode === "local-only"
-  ) {
-    yield* logBootstrapWarning(
-      "bootstrap fell back to local-only because no advertised network host was available",
-    );
   }
 
   if (yield* Ref.get(state.quitting)) {
@@ -453,7 +448,7 @@ const startup = Effect.gen(function* () {
   }
 
   yield* appIdentity.configure;
-  yield* lifecycle.register;
+  yield* lifecycle.register(updates.isInstallActive);
   const languageReady = yield* Deferred.make<void>();
   const lifecycleContext =
     yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();
@@ -482,6 +477,10 @@ const startup = Effect.gen(function* () {
   yield* appIdentity.configure;
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
+  // SCIENT-FORK:START — before the backend starts nothing runs and no window holds work, so an
+  // update an earlier run downloaded installs here. A shutdown requested meanwhile ends startup.
+  if (!(yield* installAtLaunch)) return;
+  // SCIENT-FORK:END
   yield* DesktopRemoteUpdates.listen;
   yield* DesktopStartupRecovery.listen;
   // SCIENT-FORK:START — Scient keeps running in the background: the Windows/Linux tray icon.

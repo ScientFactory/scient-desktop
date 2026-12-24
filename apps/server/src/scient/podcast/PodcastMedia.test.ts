@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The fake runner reads FFmpeg's input in Promise land.
+// oxlint-disable effecttsgo/node-builtin-import -- The fake runner reads FFmpeg's input in Promise land.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";

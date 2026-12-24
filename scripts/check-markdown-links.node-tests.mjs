@@ -25,6 +25,21 @@ NodeTest.test("collects inline, image, and reference destinations", () => {
   ]);
 });
 
+NodeTest.test("checks links inside footnotes without treating footnote text as a path", () => {
+  const markdown = [
+    "A claim[^n1] and a [reference][r1].",
+    "",
+    "[^n1]: First see [the guide](./missing.md).",
+    "",
+    "[r1]: ./reference.md",
+  ].join("\n");
+
+  NodeAssert.deepEqual(markdownDestinations(markdown), [
+    { destination: "./missing.md", line: 3 },
+    { destination: "./reference.md", line: 5 },
+  ]);
+});
+
 NodeTest.test("ignores external URLs and document anchors", () => {
   const root = "/repository";
   const file = "/repository/docs/readme.md";

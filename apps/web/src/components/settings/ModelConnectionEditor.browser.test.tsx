@@ -1,11 +1,8 @@
 import { render } from "../../../test/render";
 import "../../index.css";
 
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type CustomModelSaveInput,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CustomModelSaveInput } from "@t3tools/contracts/customModels";
 
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vitest/browser";

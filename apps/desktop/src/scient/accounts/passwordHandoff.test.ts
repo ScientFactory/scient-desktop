@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { ACCOUNTS_DESKTOP_PASSWORDS_PATH } from "@t3tools/contracts";
+import { ACCOUNTS_DESKTOP_PASSWORDS_PATH } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HttpClient from "effect/http/HttpClient";
@@ -76,7 +76,7 @@ describe("a browser's passwords go from the desktop to its own backend (round 6f
       const event = { sender: { id: 1 }, senderFrame: frame } as never;
       const run = (input: unknown) =>
         // The browser's own reading is mocked away: only the handoff runs here.
-        // @effect-diagnostics-next-line unsafeEffectTypeAssertion:off
+        // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion
         importBrowserPasswordsHere(input, event).pipe(
           Effect.provide(layer),
         ) as Effect.Effect<unknown>;

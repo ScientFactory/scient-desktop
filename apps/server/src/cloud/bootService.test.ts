@@ -1,4 +1,4 @@
-import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -11,7 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import { CliError } from "effect/cli";
+import * as CliError from "effect/cli/CliError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
@@ -32,6 +32,8 @@ import {
 } from "./serviceProtocol.ts";
 
 const SCHTASKS = "D:\\WinNT\\System32\\schtasks.exe";
+const TASKKILL = "D:\\WinNT\\System32\\taskkill.exe";
+const POWERSHELL = "D:\\WinNT\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
 
 const windowsTaskOptions = {
   userId: "PC\\theo",
@@ -123,6 +125,8 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     task?: { xml: string; enabled: boolean };
     // SCIENT-FORK: `node --version` output of the Node.js executables on PATH.
     nodeVersions?: Record<string, string>;
+    /** What Win32_Process lists for the launcher query. */
+    processes?: ReadonlyArray<object>;
   } = {
     failCommand: undefined,
     linger: "yes",
@@ -179,8 +183,10 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
           control.task.enabled = input.args.includes("/ENABLE");
         }
         if (input.args[0] === "/Delete") delete control.task;
-        if (input.args[0] === "/End") control.launcher?.close();
+        // Ending a task that is not registered does not reach a launcher it started.
+        if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
       }
+      if (command === `${TASKKILL} /PID 4242 /F`) control.launcher?.close();
       if (
         !failed &&
         (command.startsWith("systemctl --user restart ") ||
@@ -223,39 +229,41 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       // SCIENT-FORK:END
       return {
         stdout:
-          input.command === "busctl"
-            ? JSON.stringify({
-                type: "as",
-                data: [
-                  "/usr/lib/systemd/user",
-                  `${managerUnitDir}.control`,
-                  "/run/user/501/systemd/transient",
-                  managerUnitDir,
-                  "/etc/systemd/user",
-                ],
-              })
-            : input.args[1] === "__service-preflight"
-              ? JSON.stringify(
-                  runServicePreflight({
-                    version:
-                      /versions[\\/]([^\\/]+)[\\/]/.exec(input.args[0] ?? "")?.[1] ?? "1.2.3",
-                    databasePath: input.args[3]!,
-                    launcherProtocol: Number(input.args[5]),
-                  }),
-                )
-              : input.command === SCHTASKS && input.args.includes("/XML")
-                ? control.task?.enabled === false
-                  ? disabledServiceTask(control.task.xml)
-                  : (control.task?.xml ?? "")
-                : input.command === "loginctl" && input.args[0] === "show-user"
-                  ? `${control.linger ?? ""}\n`
-                  : input.command === "launchctl" && input.args[0] === "print-disabled"
-                    ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
-                    : input.args[1] === "is-enabled"
-                      ? control.enabled
-                        ? "enabled\n"
-                        : "disabled\n"
-                      : "",
+          input.command === POWERSHELL
+            ? JSON.stringify(control.processes ?? [])
+            : input.command === "busctl"
+              ? JSON.stringify({
+                  type: "as",
+                  data: [
+                    "/usr/lib/systemd/user",
+                    `${managerUnitDir}.control`,
+                    "/run/user/501/systemd/transient",
+                    managerUnitDir,
+                    "/etc/systemd/user",
+                  ],
+                })
+              : input.args[1] === "__service-preflight"
+                ? JSON.stringify(
+                    runServicePreflight({
+                      version:
+                        /versions[\\/]([^\\/]+)[\\/]/.exec(input.args[0] ?? "")?.[1] ?? "1.2.3",
+                      databasePath: input.args[3]!,
+                      launcherProtocol: Number(input.args[5]),
+                    }),
+                  )
+                : input.command === SCHTASKS && input.args.includes("/XML")
+                  ? control.task?.enabled === false
+                    ? disabledServiceTask(control.task.xml)
+                    : (control.task?.xml ?? "")
+                  : input.command === "loginctl" && input.args[0] === "show-user"
+                    ? `${control.linger ?? ""}\n`
+                    : input.command === "launchctl" && input.args[0] === "print-disabled"
+                      ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
+                      : input.args[1] === "is-enabled"
+                        ? control.enabled
+                          ? "enabled\n"
+                          : "disabled\n"
+                        : "",
         stderr: "",
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
@@ -269,10 +277,11 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   input.args[0] === "show-user" &&
                   control.linger === undefined) ||
                 (input.args[1] === "is-active" && !control.active) ||
-                (input.command === "launchctl" && input.args[0] === "print" && !control.active) ||
                 (input.args[1] === "is-enabled" && !control.enabled)
               ? 1
-              : 0,
+              : input.command === "launchctl" && input.args[0] === "print" && !control.active
+                ? 113
+                : 0,
         ),
         timedOut: false,
         stdoutTruncated: false,
@@ -341,7 +350,12 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                 ...(insideService
                   ? {
                       T3_BOOT_SERVICE_UNIT:
-                        platform === "win32" ? "scient-task.xml" : "scient.service",
+                        // SCIENT-FORK: Scient's service identity.
+                        platform === "win32"
+                          ? "scient-task.xml"
+                          : platform === "darwin"
+                            ? "com.scientfactory.scient.service.plist"
+                            : "scient.service",
                     }
                   : {}),
                 ...(underSudo ? { SUDO_USER: "julius" } : {}),
@@ -1255,6 +1269,86 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("install stops a Windows launcher whose task was deleted while it ran", () =>
+    Effect.gen(function* () {
+      const { service, control, commands } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      // As Win32_Process reports them: conhost quotes only the launcher arguments that need it.
+      const host = (baseDir: string) =>
+        `C:\\Windows\\System32\\conhost.exe --headless "C:\\t3\\t3.exe" "__service-launcher" "--base-dir" "${baseDir}" "--log-file" "C:\\t3\\x.log"`;
+      const launcherOf = (baseDir: string) =>
+        `C:\\t3\\t3.exe __service-launcher --base-dir ${baseDir} --log-file C:\\t3\\x.log`;
+      control.processes = [
+        {
+          ProcessId: 4242,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: host(plan.baseDir),
+        },
+        {
+          ProcessId: 4243,
+          ParentProcessId: 4242,
+          Name: "t3.exe",
+          CommandLine: launcherOf(plan.baseDir),
+        },
+        // Another home's launcher keeps running.
+        {
+          ProcessId: 5252,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: host(`${plan.baseDir}2`),
+        },
+        {
+          ProcessId: 5253,
+          ParentProcessId: 5252,
+          Name: "t3.exe",
+          CommandLine: launcherOf(`${plan.baseDir}2`),
+        },
+      ];
+      delete control.task;
+
+      const exit = yield* service.install().pipe(Effect.exit);
+      if (launcher.isOpen) launcher.close();
+
+      expect(exit).toMatchObject({ _tag: "Success" });
+      expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
+        `${TASKKILL} /PID 4242 /F`,
+      ]);
+    }),
+  );
+
+  it.effect("repair starts again a Windows launcher whose task was deleted while it ran", () =>
+    Effect.gen(function* () {
+      const { service, control, commands } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      control.processes = [
+        {
+          ProcessId: 4242,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: `C:\\Windows\\System32\\conhost.exe --headless "C:\\t3\\t3.exe" "__service-launcher" "--base-dir" "${plan.baseDir}"`,
+        },
+        { ProcessId: 4243, ParentProcessId: 4242, Name: "t3.exe", CommandLine: null },
+      ];
+      delete control.task;
+      commands.length = 0;
+
+      const repaired = yield* service.withStopped(Effect.succeed("repaired")).pipe(Effect.exit);
+      if (launcher.isOpen) launcher.close();
+
+      expect(repaired).toMatchObject({ _tag: "Success", value: "repaired" });
+      expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
+      expect(control.task).toMatchObject({ enabled: true });
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN scient-PC-theo`);
+    }),
+  );
+
   it.effect("hands an in-service install and restart to Task Scheduler on Windows", () =>
     Effect.gen(function* () {
       const {
@@ -1301,6 +1395,53 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.exists(relayMarker)).toBe(false);
       expect(markersAtPreparation.at(-1)).toBe(false);
       expect(markersAtStop).toEqual([true, true]);
+    }),
+  );
+
+  it.effect("hands an in-service install and restart to launchd on macOS", () =>
+    Effect.gen(function* () {
+      const { service, fs, baseDir, statePath, commands, invocations, control, makeService } =
+        yield* makeHarness("darwin");
+      const path = yield* Path.Path;
+      const plan = yield* service.install();
+      const state = yield* fs.readFileString(statePath);
+      const inside = yield* makeService(undefined, "1.2.4", undefined, true);
+      const target = `gui/501/${BootService.BOOT_SERVICE_LAUNCHD_LABEL}`;
+      const bootout = `launchctl bootout --wait ${target}`;
+      const relayMarker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      const readHandoff = Effect.gen(function* () {
+        expect(commands).not.toContain(bootout);
+        const plistPath = invocations.findLast(({ args }) => args[0] === "bootstrap")!.args[2]!;
+        expect(plistPath).not.toBe(plan.unitPath);
+        const plist = yield* fs.readFileString(plistPath);
+        return Array.from(plist.matchAll(/<string>([^<]*)<\/string>/g), (match) => match[1]);
+      });
+
+      commands.length = 0;
+      expect(yield* inside.install({ allowDowngrade: true })).toMatchObject({
+        handedOff: true,
+        logPath: plan.logPath,
+      });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect((yield* readHandoff).join(" ")).toContain(
+        // SCIENT-FORK: Scient's runtime paths do not depend on the platform; Node runs the entry.
+        `/usr/bin/node ${pinnedRuntimePaths(path, baseDir, "1.2.4").entryPath} service install --base-dir ${baseDir} --allow-downgrade`,
+      );
+
+      // A probe that fails without saying "not loaded" must not stop the job from inside it.
+      control.failCommand = `launchctl print ${target}`;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect((yield* readHandoff).join(" ")).toContain(`${target} gui/501 ${plan.unitPath}`);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
+      control.failCommand = undefined;
+
+      // A shell that outlived the service still carries its marker; nothing is left to protect.
+      control.active = false;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("restarted");
+      expect(commands).toContain(bootout);
+      expect(control.active).toBe(true);
     }),
   );
 

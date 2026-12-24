@@ -8,7 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
-import type { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import type { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ProviderAdapterInterruptError,
   ProviderAdapterInterruptTimeoutError,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Transport fixtures use isolated real loopback sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- Transport fixtures use isolated real loopback sockets.
 import * as NodeHttp from "node:http";
 
 import type { NodeHttpRequest } from "./nodeHttpResponse.ts";

@@ -1,33 +1,22 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSetupError,
-  type ProviderAuthState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  guardMuseTextGeneration,
-  makeMuseAuth,
-  readMuseDeviceInteraction,
-  usesMuseApiKey,
-} from "./MuseAuth.ts";
+import { makeMuseAuth, readMuseDeviceInteraction, usesMuseApiKey } from "./MuseAuth.ts";
 import * as Coordinator from "./ProviderLifecycleCoordinator.ts";
 
 const instanceId = ProviderInstanceId.make("muse-auth-fixture");
@@ -146,6 +135,7 @@ describe("Muse native account boundary", () => {
       assert.isUndefined(yield* h.coordinator.currentForProvider(driver));
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
+
   it("resolves explicit API keys with platform-correct environment case semantics", () => {
     assert.isFalse(usesMuseApiKey({ meta_api_key: "fixture" }, "darwin"));
     assert.isFalse(usesMuseApiKey({ meta_api_key: "fixture" }, "linux"));
@@ -153,6 +143,7 @@ describe("Muse native account boundary", () => {
     assert.isTrue(usesMuseApiKey({ META_API_KEY: "fixture" }, "darwin"));
     assert.isFalse(usesMuseApiKey({ meta_api_key: "fixture", META_API_KEY: "" }, "win32"));
   });
+
   it("extracts a device interaction, not a callback to paste into Scient", () => {
     assert.deepEqual(
       readMuseDeviceInteraction(
@@ -447,39 +438,6 @@ describe("Muse native account boundary", () => {
     }).pipe(
       Effect.scoped,
       Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    ),
-  );
-
-  it.effect("reports a sign-in that stops in-flight generation as a generation error", () =>
-    Effect.gen(function* () {
-      const h = yield* harness();
-      const entered = yield* Deferred.make<void>();
-      const unused = () => Effect.die("Not used by this test.");
-      const generation = guardMuseTextGeneration(h.controller, {
-        generateCommitMessage: unused,
-        generatePrContent: unused,
-        generateThreadTitle: unused,
-        generateReviewGuide: unused,
-        generateTranscriptionPostProcessing: unused,
-        generateBranchName: () =>
-          Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
-      });
-      const input = { cwd: process.cwd(), message: "Fixture", modelSelection: {} as never };
-      const running = yield* generation.generateBranchName(input).pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
-      yield* h.controller.start("owner", Effect.void, "muse_device");
-      const exit = yield* Fiber.await(running);
-      assert.isTrue(Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause));
-      // While the account lease is held, new generation is refused.
-      yield* Deferred.await(h.spawned);
-      assert.strictEqual(
-        (yield* generation.generateBranchName(input).pipe(Effect.result))._tag,
-        "Failure",
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provideService(HostProcess.Platform, "darwin"),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     ),
   );

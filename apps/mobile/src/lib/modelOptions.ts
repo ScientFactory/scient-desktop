@@ -6,19 +6,20 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { msg, type M, mSource } from "gt-react-native";
 
-import type {
-  ModelCapabilities,
-  ModelSelection,
-  ProjectId,
-  RuntimeMode,
-  ServerConfig as T3ServerConfig,
-} from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
+import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
+import { isProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import {
-  isManagedDriverAllowed,
-  isProviderDriverKind,
-  resolveReportedProviderEnabled,
-} from "@t3tools/contracts";
-import { normalizeSelectionOptions } from "@t3tools/shared/model";
+  normalizeSelectionOptions,
+  preferReadyDefaults,
+  resolveHiddenModels,
+  resolveInstanceAutomaticModel,
+} from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 // SCIENT-FORK:START — Scient provider names and order
@@ -45,6 +46,7 @@ export type ModelOption = {
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerDriver: string;
+  readonly supportsAudioInput?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
   readonly providerBadge?: {
@@ -272,6 +274,17 @@ export function resolveSelectableModelSelection(
   );
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  // The new-thread picker never lists a hidden model, so a remembered one is stale.
+  const model = findSelectedModel(provider, selection.model);
+  if (
+    model &&
+    !model.isCustom &&
+    config.settings?.providerModelPreferences?.[selection.instanceId]?.hiddenModels?.includes(
+      model.slug,
+    )
+  ) {
+    return null;
+  }
   if (driver === "antigravity") {
     return isProjectDisabledOverride(config, selection.instanceId, projectId) ? null : selection;
   }
@@ -279,11 +292,7 @@ export function resolveSelectableModelSelection(
     isProviderEnabledForProject(config, provider, projectId) &&
     provider.installed &&
     provider.auth.status !== "unauthenticated"
-    ? normalizeSelectionOptions(
-        selection,
-        driver,
-        findSelectedModel(provider, selection.model)?.capabilities,
-      )
+    ? normalizeSelectionOptions(selection, driver, model?.capabilities)
     : null;
 }
 
@@ -480,7 +489,21 @@ function computeModelOptions(
         }
       : undefined;
     const preferences = config?.settings?.providerModelPreferences?.[provider.instanceId];
-    const hiddenModels = new Set(preferences?.hiddenModels ?? []);
+    // SCIENT-FORK:START — the default among the models the person shows, in their order.
+    const favoriteSlugs = (config?.settings?.favorites ?? []).flatMap((favorite) =>
+      favorite.provider === provider.instanceId ? [favorite.model] : [],
+    );
+    const automaticModel = resolveInstanceAutomaticModel({
+      driver: provider.driver,
+      models: provider.models,
+      preferences,
+      favoriteSlugs,
+    });
+    // SCIENT-FORK:END
+    // SCIENT-FORK: Scient's curated defaults hide models the person has not turned on or starred.
+    const hiddenModels = new Set(
+      resolveHiddenModels(provider.driver, provider.models, preferences, favoriteSlugs),
+    );
     const order = new Map((preferences?.modelOrder ?? []).map((slug, index) => [slug, index]));
     const models = provider.models.filter(
       (model) => includeHidden || model.isCustom || !hiddenModels.has(model.slug),
@@ -499,13 +522,14 @@ function computeModelOptions(
         providerKey: provider.instanceId,
         providerLabel,
         providerDriver: provider.driver,
+        ...(model.supportsAudioInput ? { supportsAudioInput: true } : {}),
         providerBadge,
         ...(provider.supportedRuntimeModes === undefined
           ? {}
           : { supportedRuntimeModes: provider.supportedRuntimeModes }),
         ...(provider.iconUrl ? { providerIconUrl: provider.iconUrl } : {}),
         isHidden: !model.isCustom && hiddenModels.has(model.slug),
-        isDefault: model.isDefault === true,
+        isDefault: model.slug === automaticModel, // SCIENT-FORK
         isLegacy: model.isLegacy === true,
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
@@ -537,6 +561,7 @@ function computeModelOptions(
       });
     } else if (
       // A hidden model adds no row. Hidden models are saved by slug, also for a saved alias.
+      // SCIENT-FORK: a saved choice hidden only by Scient's curated default keeps its row.
       model?.isCustom ||
       !config?.settings?.providerModelPreferences?.[
         fallbackModelSelection.instanceId
@@ -580,7 +605,7 @@ function computeModelOptions(
     }
   }
 
-  return [...options.values()];
+  return preferReadyDefaults([...options.values()], config?.providers ?? []); // SCIENT-FORK
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

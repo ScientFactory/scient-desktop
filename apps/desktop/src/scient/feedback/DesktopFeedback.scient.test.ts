@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off -- synthetic profile with a real analytics outbox and a captured upload.
+// oxlint-disable effecttsgo/node-builtin-import -- synthetic profile with a real analytics outbox and a captured upload.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -6,7 +6,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { FEEDBACK_CLIENT_ID_HEADER, FeedbackReport } from "@t3tools/contracts";
+import { FEEDBACK_CLIENT_ID_HEADER, FeedbackReport } from "@t3tools/contracts/scient/feedback";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";

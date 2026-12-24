@@ -4,22 +4,23 @@ import { scientAntigravityInstallationLayer } from "./scient/providerLifecycle/S
 // SCIENT-FORK:END
 import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts";
 import * as DocumentHostBroker from "./scient/documents/DocumentHostBroker.ts";
-import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
-import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
 import * as Random from "effect/Random";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as GithubRunWatch from "./orchestration-v2/GithubRunWatch.ts"; // SCIENT-FORK
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeHttp from "node:http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -37,17 +38,19 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 // SCIENT-FORK:START — keep-awake reads Scient's definition of work.
+import * as HighCpuReport from "./scient/highCpu/HighCpuReport.ts";
 import * as ScientKeepAwakeService from "./scient/keepAwake/KeepAwakeService.ts";
 // SCIENT-FORK:END
 import * as ServerConfig from "./config.ts";
-import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import { largeRequestBodyLayer } from "./scient/largeRequestBodies.ts";
@@ -58,8 +61,7 @@ import {
   keepIdleConnections,
   rejectRequestsUntilServing,
 } from "./httpResponseErrorGuard.ts";
-import { pointServicePathAtRuntime, resolveLauncherPath } from "./cloud/pinnedRuntime.ts";
-import { fixPath } from "./os-jank.ts";
+import { claimLoopback, needsLoopbackClaim } from "./loopbackClaim.ts";
 import * as Ws from "./ws.ts";
 import * as AgentScopeLive from "./process/agentScope.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -126,6 +128,7 @@ import * as DocumentText from "./provider/DocumentText.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as SourceControlBuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
@@ -150,12 +153,8 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
-import * as McpClientOAuth from "./mcp/McpClientOAuth.ts";
-import * as McpGateway from "./mcp/McpGateway.ts";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import * as McpServerIcons from "./mcp/McpServerIcons.ts";
-import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
-import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 // SCIENT-FORK:START — Scient WhatsApp link.
@@ -236,6 +235,7 @@ import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
@@ -317,7 +317,6 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
@@ -345,6 +344,8 @@ import { finishLibraryRestoreAtStart } from "./scient/sources/LibraryRestoreRuns
 import { generatedImageTempSweepLayer } from "./generatedImageAttachments.ts";
 // SCIENT-FORK:END
 import { conversationImportUploadRouteLayer } from "./scient/conversationImport/http.ts";
+// SCIENT-FORK: chunked file uploads for relay and tunnel routes (new file).
+import { chunkedAttachmentUploadRouteLayer } from "./scient/attachments/ChunkedAttachmentUpload.ts";
 // SCIENT-FORK: update facts over HTTP for a backend without the telemetry pipes.
 import * as DesktopUpdateFactsRoute from "./telemetry/DesktopUpdateFactsRoute.ts";
 import {
@@ -378,8 +379,7 @@ export const HTTP_ROUTER_CONFIG = {
 // Skip Effect's default 20 s grace; WebSocket scope finalizers already close connections gracefully.
 const HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS = 0;
 const layerResourceAttribution = ResourceAttribution.layer;
-const layerApplicationObservability = EventLoopMonitor.layer.pipe(
-  Layer.provideMerge(Observability.layer),
+const layerApplicationObservability = Observability.layer.pipe(
   Layer.provideMerge(layerResourceAttribution),
 );
 
@@ -420,8 +420,23 @@ const layerServerEnvironment = ServerEnvironment.layer.pipe(
 const layerNativeTelemetry = NativeTelemetryClient.layer.pipe(
   Layer.provide(ResourceMonitorBinary.layer),
 );
-const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
+// SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer. One reference,
+// so every build site below shares one analytics runtime.
+/** The analytics the server composes; T3's PostHog layer is never built. */
+export const layerAnalytics = ScientAnalytics.layer satisfies Layer.Layer<
+  AnalyticsService.AnalyticsService,
+  unknown,
+  unknown
+>;
+const layerScientAnalytics = layerAnalytics.pipe(Layer.provide(ManagedPolicy.layer));
+// SCIENT-FORK:END
+/** @internal Exported for the analytics composition test. */
+export const layerDesktopTelemetryReceiver = DesktopTelemetryReceiver.layer.pipe(
   Layer.provideMerge(layerServerSettings),
+  // SCIENT-FORK: the receiver reads analytics once, when built, and its first build site (the
+  // external launcher) sits outside the runtime's analytics. Without this it falls back to the
+  // never-sent ingest, so desktop-journaled facts and app.health terminations are dropped.
+  Layer.provide(layerScientAnalytics),
 );
 
 // The launcher reads the receiver optionally, so the dependency has to be provided by hand.
@@ -497,7 +512,6 @@ const layerRelayClient = Layer.unwrap(
 
 // NodeServices and NodeHttpServer each output Node's own spawner and file system, so each is
 // followed by these.
-const layerSpawner = SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer));
 const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
 
 const layerHttpServer = Layer.unwrap(
@@ -514,7 +528,8 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-    return NodeHttpServer.layer(
+    let httpServer: NodeHttp.Server | undefined;
+    const layerListen = NodeHttpServer.layer(
       () => {
         const server = rejectRequestsUntilServing(
           exemptLongUploadsFromRequestTimeout(
@@ -525,6 +540,7 @@ const layerHttpServer = Layer.unwrap(
         if (config.privateNetworkOnly) {
           runSync(closeNonPrivateNetworkConnections(server));
         }
+        httpServer = server;
         return server;
       },
       {
@@ -537,7 +553,17 @@ const layerHttpServer = Layer.unwrap(
         // `threshold` when context takeover is disabled).
         websocket: { perMessageDeflate: true },
       },
-    ).pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+    );
+    const layerServe = needsLoopbackClaim(yield* HostProcess.Platform, bindHost)
+      ? Layer.effectDiscard(Effect.suspend(() => claimLoopback(httpServer!))).pipe(
+          Layer.provideMerge(layerListen),
+        )
+      : layerListen;
+    return PrivateNetworkListener.layer(() => httpServer!).pipe(
+      Layer.provideMerge(layerServe),
+      Layer.merge(SpawnWorker.layerServer),
+      Layer.merge(layerFileSystem),
+    );
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
@@ -548,7 +574,7 @@ const layerHttpServer = Layer.unwrap(
 const layerPlatformServices = DocumentText.layer.pipe(
   Layer.provideMerge(ProcessLauncher.layerServer),
   Layer.provideMerge(
-    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner, layerFileSystem),
+    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SpawnWorker.layerServer, layerFileSystem),
   ),
 );
 
@@ -701,7 +727,15 @@ const layerDevice = DeviceService.layer.pipe(
 );
 
 // SCIENT-FORK:START — one WhatsApp link for the server: RPC routes and agent tools share it.
-const layerWhatsApp = WhatsAppServiceLive.layer.pipe(Layer.provide(WacliInstallLive.layer));
+const layerSpeech = SpeechService.layer.pipe(
+  Layer.provide(layerServerSettings),
+  Layer.provide(SpeechCleanupTagger.layer),
+);
+const layerWhatsApp = WhatsAppServiceLive.layer.pipe(
+  Layer.provide(WacliInstallLive.layer),
+  Layer.provide(MediaToolsLive.layer),
+  Layer.provide(layerSpeech.pipe(Layer.provide(SpeechModelStore.layer))),
+);
 // SCIENT-FORK:END
 
 const layerWorkspaceEntries = WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer));
@@ -829,7 +863,7 @@ const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
     const orchestrator = yield* OrchestratorV2;
     const service = yield* BackgroundCompactionService.make;
-    yield* service.start(orchestrator.streamDomainEvents);
+    yield* service.start(orchestrator.streamReactorEvents("withTurnItems"));
   }),
 ).pipe(Layer.provide(ProjectionStoreV2.layer));
 
@@ -890,19 +924,25 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
-  StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  StorageCleanup.layer.pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, ThreadCommandExecutor.layer)),
+  ),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),
     Layer.provide(layerServerRestart),
   ),
   layerThreadPullRequestWorker,
-  // SCIENT-FORK:START — keep-awake reads Scient's definition of work.
-  KeepAwake.layer.pipe(
+  // SCIENT-FORK:START — keep-awake reads Scient's definition of work, as the high-CPU report does.
+  Layer.merge(KeepAwake.layer, HighCpuReport.layer).pipe(
     Layer.provide(ScientKeepAwakeService.layer),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   // SCIENT-FORK:END
   DelegatedTaskAnalytics.layer,
+  GithubRunWatch.layer.pipe(
+    Layer.provide(layerPersistence),
+    Layer.provide(layerSourceControlProviderRegistry),
+  ), // SCIENT-FORK
   Layer.effectDiscard(
     Effect.gen(function* () {
       const service = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -1092,15 +1132,6 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-// SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer
-/** The analytics the server composes; T3's PostHog layer is never built. */
-export const layerAnalytics = ScientAnalytics.layer satisfies Layer.Layer<
-  AnalyticsService.AnalyticsService,
-  unknown,
-  unknown
->;
-// SCIENT-FORK:END
-
 const layerRuntimeBaseDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
@@ -1110,15 +1141,23 @@ const layerRuntimeBaseDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(TraceDiagnostics.layer),
   Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
   // Layers memoize by reference, so this is the same policy the settings layer reads.
+  // The event loop monitor reports stalls to analytics, so it is built over it.
+  Layer.provideMerge(EventLoopMonitor.layer),
   // SCIENT-FORK:START — Scient's first-party analytics replaces T3's PostHog layer; credential
-  // lifecycles (sign-ins, connectors, keys) share one ledger above it.
+  // lifecycles (sign-ins, connectors, keys) share one ledger above it. T3's HealthTelemetry
+  // reports only at its Full tier, which Scient does not offer, so it is not built.
   Layer.provideMerge(CredentialAnalytics.layer),
-  Layer.provideMerge(layerAnalytics.pipe(Layer.provide(ManagedPolicy.layer))),
+  Layer.provideMerge(layerScientAnalytics),
   // SCIENT-FORK:END
   Layer.provideMerge(GeneratedDocumentStore.layer.pipe(Layer.provide(layerServerEnvironment))),
   Layer.provideMerge(layerExternalLauncher),
-  Layer.provideMerge(RemoteOpenTargets.layer),
-  Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
+  Layer.provideMerge(RemoteOpenTargets.layer.pipe(Layer.provide(ProcessRunner.layer))),
+  Layer.provideMerge(
+    DirectEndpoints.layer.pipe(
+      Layer.provide(layerServerEnvironment),
+      Layer.provide(layerCloudManagedEndpointRuntime.pipe(Layer.provide(ManagedPolicy.layer))),
+    ),
+  ),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
@@ -1175,6 +1214,8 @@ export const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     // SCIENT-FORK:START — signed-URL requests that match no route are traced and logged redacted too.
     SignedUrlRouteMisses.layer,
+    // Files past a route's body limit, in chunks under the same signed upload token.
+    chunkedAttachmentUploadRouteLayer,
     // SCIENT-FORK:END
     GuestHttp.layer,
     // SCIENT-FORK: thread room guest routes.
@@ -1217,18 +1258,7 @@ export const layerMakeRoutes = Layer.mergeAll(
     TranscriptionCompletion.layer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
   ),
-  McpGatewayHttp.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        ProjectionStoreV2.layer,
-        McpSignInNotices.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, IdAllocator.layer),
-          ),
-        ),
-      ),
-    ),
-  ),
+  // SCIENT-FORK: no T3 MCP gateway route; see "T3's MCP gateway is not mounted" below.
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
@@ -1298,14 +1328,7 @@ export const layerMakeRoutes = Layer.mergeAll(
               ),
             ),
           ),
-        ).pipe(
-          Layer.provideMerge(
-            SpeechService.layer.pipe(
-              Layer.provide(layerServerSettings),
-              Layer.provide(SpeechCleanupTagger.layer),
-            ),
-          ),
-        ),
+        ).pipe(Layer.provideMerge(layerSpeech)),
       ),
       Layer.provideMerge(MediaToolsLive.layer),
     ),
@@ -1333,11 +1356,11 @@ export const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(Layer.merge(ServerHttp.layerBrowserApiCors, ServerHttp.layerHttpCompression)),
 );
 
-const layerMakeServer = Layer.unwrap(
+/** `serverStartup.ts` provides the ownership and prepares the environment these services copy. */
+export const layerApplication = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
-    // Before anything opens the database: one server per T3 home.
-    const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    const ownership = yield* ServerOwnership.ServerOwnership;
     // SCIENT-FORK:START — recover the Accounts vault and Library under exclusive server ownership.
     yield* finishVaultMoveAtStart();
     yield* finishLibraryRestoreAtStart(config.stateDir);
@@ -1351,12 +1374,6 @@ const layerMakeServer = Layer.unwrap(
     const cloudLinkParked = yield* Deferred.make<void>();
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
-
-    // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
-    const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
-    // Before fixPath: its login shell probe inherits PATH.
-    yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
-    yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
 
     const layerHttpListening = Layer.effectDiscard(
       Effect.gen(function* () {
@@ -1486,16 +1503,19 @@ const layerMakeServer = Layer.unwrap(
             const localOrigin = `http://${loopbackUrlHostForAddress(address)}:${address.port}`;
             const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
             const runManagedTunnelRecovery = yield* makeManagedTunnelRecovery({
-              recover: (config: RelayManagedEndpointRuntimeConfig) =>
+              recover: (config, { onRelayRequest }) =>
                 cloudLink.recoverManagedTunnel(localOrigin, config, {
                   retryRuntimeFailures: true,
+                  onRelayRequest,
                 }),
               isRetryable: (error) =>
                 CloudLink.shouldRetryCloudLink(error) &&
                 error._tag !== "CloudLinkEndpointUnavailableError",
             });
-            const recoverManagedTunnel = (config: RelayManagedEndpointRuntimeConfig) =>
-              runManagedTunnelRecovery(config).pipe(
+            const recoverManagedTunnel = (
+              request: CloudManagedEndpointRuntime.CloudManagedEndpointRecoveryRequest,
+            ) =>
+              runManagedTunnelRecovery(request.config, request).pipe(
                 Effect.tap((recovered) =>
                   recovered
                     ? Effect.logInfo("Scient Connect managed tunnel recovered")
@@ -1721,20 +1741,22 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerRuntimeServices),
       // Serve and session recovery can shut down together while the HTTP listener still owns its port.
       Layer.merge(layerTailscaleServe),
-      // One gateway for the sessions that route through it and the /mcp/up route that serves them.
-      Layer.provideMerge(
-        McpGateway.layer.pipe(
-          Layer.provideMerge(McpClientOAuth.layer.pipe(Layer.provide(ServerSecretStore.layer))),
-        ),
-      ),
-      Layer.provideMerge(AgentMcpServers.layer),
+      // SCIENT-FORK: T3's MCP gateway is not mounted (UPSTREAM.md Decision A). Scient's connectors
+      // are the one gateway. Sessions, sign-in and Claude look McpGateway, McpClientOAuth and
+      // CommandRelay up as optional services, so leaving them out turns every path off.
+      Layer.provideMerge(AgentMcpServers.layer.pipe(Layer.provide(layerServerSettings))),
       Layer.provideMerge(McpServerIcons.layer),
       Layer.provideMerge(McpSessionRegistry.layer.pipe(Layer.provide(layerServerEnvironment))),
       Layer.provide(layerActivation),
       Layer.provideMerge(
-        RelayTracing.layerServerRelayBroker.pipe(Layer.provide(ManagedPolicy.layer)),
+        RelayTracing.layerServerRelayBroker.pipe(
+          Layer.provide(ManagedPolicy.layer),
+          Layer.provide(layerServerSettings),
+        ),
       ),
-      Layer.provideMerge(layerHttpServer),
+      Layer.provideMerge(
+        Layer.merge(layerHttpServer, ServiceLauncherClient.layerReportTrialMigrations),
+      ),
       Layer.provide(DatabaseMigrationProgress.layer),
       Layer.provide(layerApplicationObservability),
       Layer.provideMerge(FetchHttpClient.layer),
@@ -1749,14 +1771,6 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(AgentScopeLive.layer),
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
-      Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
     );
   }),
-).pipe(Layer.provide(ProcessRunner.layer));
-
-export const runServer = Layer.launch(
-  // For the layers above whose spawner requirement is not met by one of them.
-  layerMakeServer.pipe(
-    Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(layerSpawner))),
-  ),
 );

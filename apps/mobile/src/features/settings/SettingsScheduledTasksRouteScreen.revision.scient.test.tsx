@@ -2,15 +2,14 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
-  ProviderInstanceId,
-  SCHEDULED_TASK_CHANGED_ELSEWHERE,
-  type ScheduledTask,
-  ScheduledTaskError,
   ScheduledTaskId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SCHEDULED_TASK_CHANGED_ELSEWHERE } from "@t3tools/contracts/scient/scheduledTaskRevision";
+import { type ScheduledTask, ScheduledTaskError } from "@t3tools/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";

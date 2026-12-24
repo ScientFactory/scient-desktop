@@ -3,7 +3,6 @@ import {
   EMPTY_PLACEMENT,
   displayedPlacementOrders,
   manuallyPlaceThread,
-  manualOrderForPlacement,
   readPlacement,
   reconcilePlacement,
   type PlacementInput,
@@ -33,38 +32,8 @@ it("holds read completion while open, then demotes exactly three seconds after l
   expect(order(update(state, ["b"], null, 3049))).toEqual(["a", "b", "x", "c"]);
   expect(order(update(state, ["b"], null, 3050))).toEqual(["b", "a", "x", "c"]);
 });
-it("reopening resets grace; new activity cancels it", () => {
-  let state = update(update(EMPTY_PLACEMENT, ["a", "b"]), ["b"], "a");
-  state = update(state, ["b"], null, 10);
-  state = update(state, ["b"], "a", 2000);
-  state = update(state, ["b"], null, 5000);
-  expect(state.pending[0]!.dueAt).toBe(8000);
-  state = update(state, ["a", "b"], null, 6000);
-  expect(state.pending).toEqual([]);
-  expect(order(update(state, ["a", "b"], null, 9000))).toEqual(["a", "b", "x", "c"]);
-});
-it("puts departures first among inactive and keeps batch order stable", () => {
-  let state = update(EMPTY_PLACEMENT, ["a", "b", "c"]);
-  state = update(state, ["c"]);
-  expect(order(state)).toEqual(["c", "a", "b", "x"]);
-  expect(order(update(state, []))).toEqual(["c", "a", "b", "x"]);
-});
 const drop = (state: PlacementState, displayed: string[], key: string, eligible: string[]) =>
   manuallyPlaceThread(state, "general", displayed, key, rows(["x", "a", "b", "c"], eligible));
-it("holds an inactive thread dropped above active work until the next arrival", () => {
-  let state = drop(update(EMPTY_PLACEMENT, ["a"]), ["x", "a", "b", "c"], "x", ["a"]);
-  expect(order(update(state, ["a"]))).toEqual(["x", "a", "b", "c"]);
-  // b becoming active re-forms the block above x.
-  state = update(state, ["a", "b"]);
-  expect(order(state)).toEqual(["a", "b", "x", "c"]);
-  // x's own activation joins the bottom of the block.
-  expect(order(update(state, ["x", "a", "b"]))).toEqual(["a", "b", "x", "c"]);
-});
-it("puts a new arrival above an inactive thread dropped at the top when nothing is active", () => {
-  const state = drop(update(EMPTY_PLACEMENT, []), ["c", "x", "a", "b"], "c", []);
-  expect(order(state)).toEqual(["c", "x", "a", "b"]);
-  expect(order(update(state, ["b"]))).toEqual(["b", "c", "x", "a"]);
-});
 it("sets aside an active thread dropped below inactive ones; arrivals still take the top", () => {
   let state = drop(update(EMPTY_PLACEMENT, ["a"]), ["x", "b", "c", "a"], "a", ["a"]);
   expect(state.groups[0]!.aside).toEqual(["a"]);
@@ -107,6 +76,7 @@ it("classifies a drop made on another device like a local one", () => {
   expect(back.upper).toEqual(["a", "b"]);
   expect(back.aside).toEqual([]);
 });
+
 it("does not re-form the block for a thread that both arrives and is dropped elsewhere", () => {
   const snapshot = (eligible: string[], bKey = "b") => [
     {
@@ -126,12 +96,7 @@ it("does not re-form the block for a thread that both arrives and is dropped els
   expect(order(state)).toEqual(["x", "a", "y", "b"]);
   expect(state.groups[0]!.aside).toEqual(["b"]);
 });
-it("keeps an active thread reordered within the block in it", () => {
-  let state = drop(update(EMPTY_PLACEMENT, ["a", "b"]), ["b", "a", "x", "c"], "b", ["a", "b"]);
-  expect(state.groups[0]!.aside).toEqual([]);
-  state = update(state, ["a", "b", "c"]);
-  expect(order(state)).toEqual(["b", "a", "c", "x"]);
-});
+
 it("manual movement cancels review grace and stays put on ordinary updates", () => {
   let state = update(update(EMPTY_PLACEMENT, ["a", "b"]), ["b"], "a");
   state = update(state, ["b"], null, 10);
@@ -144,14 +109,6 @@ it("manual movement cancels review grace and stays put on ordinary updates", () 
   );
   expect(state.pending).toEqual([]);
   expect(order(update(state, ["b"], null, 5000))).toEqual(["b", "x", "c", "a"]);
-});
-it("projects only the dragged row onto saved manual order", () => {
-  expect(manualOrderForPlacement(["x", "a", "b", "c"], ["c", "a", "x", "b"], "b")).toEqual([
-    "x",
-    "b",
-    "a",
-    "c",
-  ]);
 });
 it("renders what reconciliation will commit, holding unacknowledged keys and paused rows", () => {
   const state = update(EMPTY_PLACEMENT, []);

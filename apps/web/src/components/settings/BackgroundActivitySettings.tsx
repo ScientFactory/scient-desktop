@@ -2,8 +2,10 @@ import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
 import { SettingsIcon } from "lucide-react";
 import { msg, plural, T, useGT, useMessages, type Msg } from "gt-react";
 import { useRef, useState } from "react";
-import { type BackgroundActivityProfile } from "@t3tools/contracts";
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  type BackgroundActivityProfile,
+  DEFAULT_UNIFIED_SETTINGS,
+} from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -56,7 +58,7 @@ const BACKGROUND_ACTIVITY_PROFILE_OPTION_LABELS: Record<
 // SCIENT-FORK:START — background-activity power signals: no client reports low power mode or
 // battery, and the desktop app reports the host's lock and battery state but not its low power
 // mode. Name only what the policy can see; stored low-power choices keep working on the server.
-export const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile, string> = {
+const BACKGROUND_ACTIVITY_PROFILE_DESCRIPTIONS: Record<BackgroundActivityProfile, string> = {
   balanced: msg("Pauses probes for idle clients or locked hosts."),
   performance: msg(
     "Allows scoped background probes while any subscribed client remains connected.",

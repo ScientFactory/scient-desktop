@@ -1,11 +1,9 @@
-import {
-  EventId,
-  MessageId,
-  OrchestrationThreadActivity,
-  TurnId,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { EventId, MessageId, TurnId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationThreadActivity } from "@t3tools/contracts/scientConversationView";
+import type {
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ConversationSnapshotThread } from "@scientfactory/conversation";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";

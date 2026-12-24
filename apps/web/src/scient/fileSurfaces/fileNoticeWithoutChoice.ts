@@ -1,5 +1,5 @@
 import { projectFileOperationKey } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 export interface FileNoticeTarget {
   readonly environmentId: EnvironmentId;

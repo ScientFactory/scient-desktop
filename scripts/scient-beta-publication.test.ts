@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Rehearse the Linux publisher with local command fixtures and no network credential.
+// oxlint-disable effecttsgo/node-builtin-import -- Rehearse the Linux publisher with local command fixtures and no network credential.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

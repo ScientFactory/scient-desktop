@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderDriverKind,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
 
 import { getComposerProviderState } from "./composerProviderState";
 
@@ -64,28 +61,6 @@ it.each([undefined, "default", "invalid", "low"])(
     expect(state.modelOptionsForDispatch).toEqual(selections(["thinkingLevel", expected]));
   },
 );
-
-it("does not dispatch a synthetic reasoning option for native Antigravity variants", () => {
-  const provider = ProviderDriverKind.make("antigravity");
-  const models = ["High", "Medium", "Low"].map((level) => ({
-    slug: `gemini-3.8-flash-${level.toLowerCase()}`,
-    name: `Gemini 3.8 Flash (${level})`,
-    isCustom: false,
-    capabilities: {
-      optionDescriptors: [],
-    },
-  }));
-  for (const model of models) {
-    const state = getComposerProviderState({
-      provider,
-      models,
-      model: model.slug,
-      modelOptions: undefined,
-    });
-    expect(state.modelOptionsForDispatch).toBeUndefined();
-    expect(state.promptEffort).toBeNull();
-  }
-});
 
 describe("strict Pi thinking", () => {
   it("preserves invalid Pi thinking for server validation", () => {

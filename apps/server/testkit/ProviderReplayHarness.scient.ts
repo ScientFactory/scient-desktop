@@ -2,7 +2,7 @@
  * What Scient's product adds to T3's provider replay harness: options, errors, extra outputs
  * and one layer of Scient's orchestration services, built from the harness's own layers.
  */
-import type { ResponseStreamingMode } from "@t3tools/contracts";
+import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";

@@ -1,6 +1,7 @@
 /** Actual Droid ACP writes through V2 command, restart and queue ownership. */
 import { assert, it } from "@effect/vitest";
-import { CommandId, MessageId, ProviderDriverKind } from "@t3tools/contracts";
+import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as DateTime from "effect/DateTime";

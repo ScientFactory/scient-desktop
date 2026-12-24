@@ -1,17 +1,23 @@
 import {
+  ACCOUNTS_PROTOCOL_12,
+  ACCOUNTS_PROTOCOL_13,
   ACCOUNTS_PROTOCOL_4,
   ACCOUNTS_PROTOCOL_6,
-  INCOGNITO_BROWSER_PROFILE_ID,
-  ThreadId,
   type AccountId,
-  type DesktopLoginForm,
-  type EnvironmentId,
-} from "@t3tools/contracts";
-import { automaticSignInOnHold } from "@t3tools/shared/scientAccountSignIn";
-import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
+} from "@t3tools/contracts/scient/accounts";
+import {
+  DEFAULT_BROWSER_PROFILE_ID,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from "@t3tools/contracts/browserProfile";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopLoginForm } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import { universityDetails } from "@t3tools/shared/scientPaperLinks";
+import { automaticSignInOnHold, hujiTabLogin } from "@t3tools/shared/scientAccountSignIn";
+import { hujiEmail, loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import { isLoginPlace } from "@t3tools/shared/scientSignInPage";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { readThreadPreviewState, whenPreviewTabClosed } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
@@ -176,6 +182,144 @@ export function watchAccountAutofill(
       last = next.value.code;
     }
   };
+  /**
+   * Each tab's HUJI code refresh: woken when its "With OTP" tab shows again in that document, ended
+   * by a newer one in the tab and when this watcher stops.
+   */
+  const hujiRefreshes = new Map<
+    string,
+    { readonly documentId: string; readonly wake: () => void; readonly stop: () => void }
+  >();
+  let stopped = false;
+  /**
+   * HUJI's code tabs in the person's own tab, any profile: the login's ID into its ID box, its
+   * email beside it on the texted-code tab, and with proven codes "With OTP" chosen and its PIN and
+   * code put in, refreshed each period while still as Scient typed it. The person presses Enter.
+   */
+  const fillHuji = async (form: DesktopLoginForm & { readonly hujiStep: "sms" | "otp" }) => {
+    const accounts = await snapshot();
+    // An older server gives neither the ID nor the code.
+    if (stopped || !accounts || (accounts.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_12) return;
+    const chosen = hujiTabLogin(accounts.accounts, form.profileId);
+    if (!chosen) return;
+    const tab = runtimeTab(form.tabId);
+    if (tab?.environmentId !== environmentId) return;
+    const read = () =>
+      runQuietly(registry, accountsState.fillValues, environmentId, {
+        accountId: chosen.account.accountId,
+        origin: form.url,
+        tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+        hujiTab: true,
+      });
+    const userOf = (username: string | undefined) =>
+      username === undefined ? undefined : loginUserKey(username);
+    const person =
+      chosen.account.details.kind === "website"
+        ? userOf(chosen.account.details.username)
+        : undefined;
+    // A code lasts from the period it was read in: the next is due then, however long filling took.
+    let readAt = Date.now();
+    const values = await read();
+    if (
+      stopped ||
+      values._tag !== "Success" ||
+      !(await stillShows(form.tabId, form.documentId, form.url))
+    )
+      return;
+    const { username, hujiId, hujiCode, hujiPeriod } = values.value;
+    // The ID and email of one read, of the person chosen: a login changed meanwhile fills nothing.
+    // With no ID saved yet, the texted-code tab takes the email alone; the ID the person types
+    // there is kept for next time (`onHujiIdTyped`).
+    if (stopped || userOf(username) !== person) return;
+    const email = hujiEmail(username) ? username : undefined;
+    if (hujiId === undefined && (form.hujiStep !== "sms" || email === undefined)) return;
+    const fill = (extra: { hujiCode?: string; hujiCodeExpected?: string }) =>
+      bridge
+        // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- The desktop bridge's fill, not Array.fill.
+        .fill({
+          tabId: form.tabId,
+          expectedOrigin: form.url,
+          documentId: form.documentId,
+          automatic: true,
+          hujiStep: form.hujiStep,
+          ...(hujiId === undefined ? {} : { hujiId }),
+          ...(email === undefined ? {} : { hujiEmail: email }),
+          ...extra,
+        })
+        .catch(() => false);
+    const done = await fill(hujiCode === undefined ? {} : { hujiCode });
+    if (!done) return;
+    filled.set(form.tabId, { accountId: chosen.account.accountId, url: form.pageUrl ?? form.url });
+    for (const listener of listeners) listener();
+    if (
+      stopped ||
+      form.hujiStep !== "otp" ||
+      hujiId === undefined ||
+      hujiCode === undefined ||
+      hujiPeriod === undefined
+    )
+      return;
+    let last = hujiCode;
+    let periodMs = hujiPeriod * 1000;
+    // A wake while a read or fill is out is kept: the next turn reads at once.
+    let woken = false;
+    let ended = false;
+    let settle: (() => void) | undefined;
+    const refresh = {
+      documentId: form.documentId,
+      wake: () => {
+        woken = true;
+        settle?.();
+      },
+      stop: () => {
+        ended = true;
+        settle?.();
+      },
+    };
+    hujiRefreshes.get(form.tabId)?.stop();
+    hujiRefreshes.set(form.tabId, refresh);
+    // Bounded by time, not by turns: returning to the tab costs nothing of it.
+    const until = Date.now() + OTP_REFRESHES * periodMs;
+    const current = () =>
+      !ended && !stopped && hujiRefreshes.get(form.tabId) === refresh && Date.now() < until;
+    try {
+      while (current()) {
+        if (!woken) {
+          const due = Math.min(until, (Math.floor(readAt / periodMs) + 1) * periodMs + 500);
+          await new Promise<void>((settled) => {
+            const timer = setTimeout(settled, Math.max(0, due - Date.now()));
+            settle = () => {
+              clearTimeout(timer);
+              settled();
+            };
+          });
+          settle = undefined;
+        }
+        woken = false;
+        if (!current() || !(await stillShows(form.tabId, form.documentId, form.url)) || !current())
+          return;
+        readAt = Date.now();
+        const next = await read();
+        // Another ID or username saved meanwhile is another person: never beside this one's.
+        if (
+          !current() ||
+          next._tag !== "Success" ||
+          next.value.hujiId !== hujiId ||
+          userOf(next.value.username) !== person ||
+          next.value.hujiCode === undefined
+        )
+          return;
+        // A setup replaced for the same ID keeps its own period.
+        if (next.value.hujiPeriod !== undefined) periodMs = next.value.hujiPeriod * 1000;
+        if (next.value.hujiCode === last) continue;
+        // Refused while another tab shows or the person typed: tried again when it shows or due.
+        if (await fill({ hujiCode: next.value.hujiCode, hujiCodeExpected: last }))
+          last = next.value.hujiCode;
+      }
+    } finally {
+      if (hujiRefreshes.get(form.tabId) === refresh) hujiRefreshes.delete(form.tabId);
+    }
+  };
   /** What Scient last typed as a password in each tab, and in which document. */
   const typedIn = new Map<string, { documentId: string; password: string }>();
   /** When each tab last showed a username or password box, and on which site; gone with the tab. */
@@ -285,6 +429,15 @@ export function watchAccountAutofill(
       });
       return;
     }
+    // HUJI's ID tabs, in the person's own tab only: Scient's own sign-in runs in an agent's or a
+    // connection's tab, and reads those forms itself.
+    const { hujiStep } = form;
+    if (hujiStep) {
+      const refresh = hujiRefreshes.get(form.tabId);
+      if (hujiStep === "otp" && refresh?.documentId === form.documentId) refresh.wake();
+      if (!agentTab && automaticSignIn(form)) await fillHuji({ ...form, hujiStep });
+      return;
+    }
     // The page reports a form once per set of login boxes, and when the user clicks into one.
     const replacing =
       expected !== undefined &&
@@ -313,19 +466,33 @@ export function watchAccountAutofill(
     const pageUrl = form.pageUrl ?? form.url;
     // Only a sign-in page: a form asking for the password on "close account" looks just the same.
     // The server grants a submit by itself (`submit`) only with no failure on the site in the hour.
+    const university = universityDetails(account.details);
+    const away =
+      university &&
+      // Older entries without a profile follow the tab until the person chooses a scope.
+      (university.profileId !== undefined || university.universityProfiles !== undefined) &&
+      (university.profileId ?? DEFAULT_BROWSER_PROFILE_ID) !== form.profileId &&
+      (accounts.accountsProtocol ?? 0) >= ACCOUNTS_PROTOCOL_13;
     const mayTry =
       followUp === undefined &&
       !agentTab &&
       form.hasPassword &&
       matches.length === 1 &&
       account.details.kind === "website" &&
-      (account.details.profileId ?? form.profileId) === form.profileId &&
+      (away
+        ? university.universityProfiles !== undefined
+        : (account.details.profileId ?? form.profileId) === form.profileId) &&
       !automaticSignInOnHold(account, Date.now(), true) &&
       isLoginPlace(new URL(pageUrl));
     const values = await runQuietly(registry, accountsState.fillValues, environmentId, {
       accountId: account.accountId,
       origin: form.url,
-      tab: { threadId: ThreadId.make(tab.threadId), tabId: tab.tabId, url: form.url },
+      tab: {
+        threadId: ThreadId.make(tab.threadId),
+        tabId: tab.tabId,
+        url: form.url,
+        ...(away ? { universityProfileId: form.profileId } : {}),
+      },
       ...(mayTry ? { autoSubmit: true as const } : {}),
     });
     if (values._tag !== "Success" || !(await stillShows(form.tabId, form.documentId, form.url)))
@@ -480,8 +647,32 @@ export function watchAccountAutofill(
     await fill(form, typed?.documentId === form.documentId ? { expected: typed.password } : {});
   };
   const stopForms = bridge.onLoginFormDetected((form) => void onForm(form));
+  // The ID the person typed beside an email on HUJI's texted-code tab, once HUJI matched the two,
+  // in their own tab: kept for the HUJI login saved under that email, so every profile fills it.
+  const stopHujiIds =
+    bridge.onHujiIdTyped?.((typed) => {
+      const tab = runtimeTab(typed.tabId);
+      if (tab?.environmentId !== environmentId || typed.profileId === INCOGNITO_BROWSER_PROFILE_ID)
+        return;
+      const threadRef = { environmentId, threadId: ThreadId.make(tab.threadId) };
+      if (readThreadPreviewState(threadRef).sessions[tab.tabId]?.automationOwner !== undefined)
+        return;
+      void (async () => {
+        const accounts = await snapshot();
+        if (stopped || (accounts?.accountsProtocol ?? 0) < ACCOUNTS_PROTOCOL_12) return;
+        await runQuietly(registry, accountsState.rememberHujiId, environmentId, {
+          origin: typed.url,
+          id: typed.hujiId,
+          email: typed.email,
+        });
+      })();
+    }) ?? (() => {});
   return () => {
+    stopped = true;
+    for (const refresh of hujiRefreshes.values()) refresh.stop();
+    hujiRefreshes.clear();
     stopForms();
+    stopHujiIds();
     stopCaptures();
     for (const stop of loginShownStops.values()) stop();
   };

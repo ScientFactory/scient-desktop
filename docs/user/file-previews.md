@@ -6,6 +6,10 @@ first. You can edit an existing text file in another folder directly in Files.
 Changes save to the original file on the connected computer. Its folder stays
 outside the project. HTML links open in the integrated browser.
 
+Files linked in chat open in the side panel. To open them in a dialog over the chat instead, change
+**Settings → Chat → Open file links in**. In the dialog, **Open in panel** moves the file to the
+side panel.
+
 A connection limited to project writes can only view files elsewhere. Protected
 files, symbolic links to files and files the computer won't let
 you write also open read-only. You can still select text in a Markdown document

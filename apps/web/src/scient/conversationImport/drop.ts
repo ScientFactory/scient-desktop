@@ -1,4 +1,4 @@
-import { SCIC_FILE_EXTENSION, SCIC_MEDIA_TYPE } from "@t3tools/contracts";
+import { SCIC_FILE_EXTENSION, SCIC_MEDIA_TYPE } from "@t3tools/contracts/scientConversationImport";
 
 import { dropConversationImportFile } from "./requests";
 
@@ -10,7 +10,7 @@ import { dropConversationImportFile } from "./requests";
  */
 export type ConversationFileDrag = "conversation" | "possible-conversation";
 
-export function conversationFileDrag(
+function conversationFileDrag(
   dataTransfer: Pick<DataTransfer, "types" | "items"> | null,
 ): ConversationFileDrag | null {
   if (dataTransfer === null || !dataTransfer.types.includes("Files")) return null;

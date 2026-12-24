@@ -7,3 +7,4 @@ export * from "./managedRelayState.ts";
 // SCIENT-FORK:START account-deletion
 export * from "./accountDeletion.ts";
 // SCIENT-FORK:END account-deletion
+export * from "./hostRequestNotice.ts";

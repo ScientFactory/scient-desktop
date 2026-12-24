@@ -8,21 +8,21 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewScreenshotArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   FILL_PREVIEW_VIEWPORT,
-  type PreviewAnnotationPayload,
-  type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAdjustInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/preview";
+import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import {
   normalizePreviewUrl,
   isPreviewUrlNormalizationError,
@@ -43,6 +43,7 @@ import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerD
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
 import { readComposerImageBytes } from "../chat/composerAttachmentFiles";
 import { ensureLocalApi } from "~/localApi";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { getClientSettings } from "~/hooks/useSettings";
 import {
   previewNavStatus,
@@ -54,12 +55,9 @@ import {
   resolveDiscoveredServerUrl,
   resolveExternalServerUrl,
 } from "~/browser/browserTargetResolver";
+import { environmentCatalog } from "~/connection/catalog";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
-import {
-  useEnvironment,
-  useEnvironmentHttpBaseUrl,
-  usePrimaryEnvironmentId,
-} from "~/state/environments";
+import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { previewEnvironment } from "~/state/preview";
 import { usePreviewStreamAccess } from "~/state/previewStream";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -124,7 +122,10 @@ import { SaveToLibraryMenuItem } from "~/scient/sources/SaveToLibraryMenuItem";
 import { PanelTabNewWindowItem } from "~/scient/multiWindow/PanelTabNewWindowItem";
 // SCIENT-FORK:END
 import { useComposerHandleContext } from "~/composerHandleContext";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 // SCIENT-FORK:START — Scient Accounts: browser profile switcher.
 import { ProfileSwitcher } from "~/scient/accounts/ProfileSwitcher";
@@ -150,6 +151,10 @@ import { useShowPreviewStartPage } from "~/scient/multiWindow/previewTabShown";
 import { parseUrl } from "@t3tools/shared/url";
 // SCIENT-FORK:END
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import { useEnvironmentMachine } from "~/state/environments";
+import { isHiddenFromPanel } from "./agentOpenedPreviews";
+import { toggleDesktopTabDevTools } from "~/browser/desktopTabLifetime";
+import { rendersServerTabNatively } from "~/browser/previewRuntime";
 
 type SavedCaptureArtifact = Pick<
   DesktopPreviewScreenshotArtifact | SavedBrowserRecording,
@@ -271,7 +276,10 @@ export function PreviewView({
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
-  const environmentLabel = useEnvironment(threadRef.environmentId)?.label ?? null;
+  const environmentLabel = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.get(threadRef.environmentId)?.target.label ?? null,
+  );
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
@@ -361,6 +369,39 @@ export function PreviewView({
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? browserDefaults.profileId;
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
+  // Desktop and server browsers keep separate cookies under the same profile name.
+  // Only the desktop app can show both.
+  const hasTabInOtherBrowser =
+    isElectron &&
+    snapshot !== null &&
+    Object.values(previewState.sessions).some(
+      (session) =>
+        !isHiddenFromPanel(session, previewState.closingTabIds) &&
+        isServerTab !==
+          (session.runtime === "server" &&
+            !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, session)),
+    );
+  const environmentMachine = useEnvironmentMachine(threadRef.environmentId);
+  const serverBrowserName =
+    (threadRef.environmentId === primaryEnvironmentId ? null : environmentLabel) ??
+    messages(msg("Server"));
+  const profileLocation =
+    !isElectron || snapshot === null
+      ? null
+      : isServerTab
+        ? serverBrowserName
+        : messages(msg("Desktop app"));
+  const profileLabel = (
+    <>
+      <bdi>{activeProfileName}</bdi>
+      {profileLocation === null ? null : (
+        <>
+          {" · "}
+          <bdi>{profileLocation}</bdi>
+        </>
+      )}
+    </>
+  );
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
   );
@@ -676,7 +717,7 @@ export function PreviewView({
         clearCache: () => void adjustServerTab({ clear: "cache" }),
         ...(nativeServerTab && previewBridge
           ? {
-              openDevTools: desktopCall(previewBridge.openDevTools),
+              openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
               toggleNativePictureInPicture: () => handleNativePictureInPicture(),
               ...(canFindInPage ? { find: handleFind } : {}),
             }
@@ -700,7 +741,7 @@ export function PreviewView({
             void previewBridge
               ?.clearCache(threadRef.environmentId, activeProfileId)
               .catch(() => undefined),
-          openDevTools: desktopCall(previewBridge.openDevTools),
+          openDevTools: desktopCall((id) => toggleDesktopTabDevTools(threadRef, id)),
           toggleNativePictureInPicture: () => handleNativePictureInPicture(),
           ...(canFindInPage ? { find: handleFind } : {}),
         }
@@ -751,9 +792,15 @@ export function PreviewView({
       if (await byPath) return null;
       // Any other agent gets an upload of the recorder's bytes, where the route takes the size.
       if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
-        return "error" in limit
-          ? limit.error
-          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, messages);
+        if ("error" in limit) return limit.error;
+        return artifact.blob
+          ? uploadTooLargeMessage(
+              { name, sizeBytes: artifact.sizeBytes },
+              maxBytes,
+              limit.indirectRoute,
+              messages,
+            )
+          : fileAttachmentTooLargeMessage(name, readableBytes, messages);
       }
       if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
       file = new File([artifact.blob], name, { type: artifact.mimeType });
@@ -849,12 +896,9 @@ export function PreviewView({
               : gt`Unable to copy recording path`,
           description,
         });
-      if (!navigator.clipboard?.writeText) {
-        reportCopyFailure(gt`Clipboard API unavailable.`);
-        return;
-      }
-      void navigator.clipboard.writeText(artifact.path).then(
-        () => {
+      void writeTextToClipboard(artifact.path).then(
+        (copied) => {
+          if (!copied) return;
           pathCopied = true;
           renderCaptureToast();
           window.setTimeout(() => {
@@ -1214,7 +1258,7 @@ export function PreviewView({
           tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
         }
         pictureInPictureDisabled={
-          isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
+          showEmptyState || isUnreachable || (!isServerTab && !desktopOverlay?.hasWebContents)
         }
         onPickElement={previewBridge && tabId && !isServerTab ? handlePickElement : undefined}
         pickActive={pickActive}
@@ -1230,6 +1274,14 @@ export function PreviewView({
             threadRef={threadRef}
             url={url}
             activeProfileId={activeProfileId}
+            location={profileLocation}
+            machine={
+              isElectron &&
+              isServerTab &&
+              (activeProfileId !== browserDefaults.profileId || hasTabInOtherBrowser)
+                ? environmentMachine
+                : null
+            }
             onOpenInProfile={(profileId) =>
               void openPreviewSession({
                 openPreview: open,
@@ -1288,7 +1340,7 @@ export function PreviewView({
               {...(moveTarget
                 ? { move: { label: moveLabel, onMove: () => void handleMoveTab() } }
                 : {})}
-              profileName={activeProfileName}
+              profileLabel={profileLabel}
               findShortcutLabel={shortcutLabelForCommand(keybindings, "preview.find", {
                 context: { previewFocus: true },
               })}

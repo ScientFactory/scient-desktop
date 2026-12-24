@@ -1,14 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off -- inputs are streamed from the project filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- inputs are streamed from the project filesystem.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import type { ComputeResultRevision } from "@t3tools/contracts/scientComputeResults";
 import type {
-  ComputeResultRevision,
   ResultHandoffExportProgress,
   ResultHandoffInputFile,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientResultHandoff";
 
 import {
   copyPackageFile,

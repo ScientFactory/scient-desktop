@@ -1,8 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Capture identity and content hashing stay server-owned.
+// oxlint-disable effecttsgo/node-builtin-import -- Capture identity and content hashing stay server-owned.
 import { LogicalDocumentKey } from "@scientfactory/document-artifacts";
 import {
   DocumentWarning,
-  EnvironmentFilePath,
+  Sha256Digest,
+  type DocumentBundle,
+} from "@t3tools/contracts/scientConversationExport";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
+import {
   SCIENT_DOCUMENT_CAPTURE_ENTRY_FILE,
   SCIENT_DOCUMENT_CAPTURE_INPUT_FILE,
   SCIENT_DOCUMENT_MAX_MARKDOWN_LENGTH,
@@ -10,9 +14,7 @@ import {
   ScientDocumentPageExpectation,
   ScientDocumentPageInput,
   ScientDocumentPdfExportError,
-  Sha256Digest,
-  type DocumentBundle,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

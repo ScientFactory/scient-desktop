@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real helper binary on real disk images.
+// oxlint-disable effecttsgo/node-builtin-import -- Real helper binary on real disk images.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";

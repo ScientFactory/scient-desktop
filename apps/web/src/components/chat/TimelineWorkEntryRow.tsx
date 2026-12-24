@@ -1,4 +1,10 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
+// SCIENT-FORK:START — Scient's trace icons ahead of the shared ones (scient/presentation/traceIcons.ts).
+import {
+  TRACE_ICON_STROKE,
+  scientWorkEntryIconName as workEntryIconName,
+} from "~/scient/presentation/traceIcons";
+// SCIENT-FORK:END
 import { workEntryPathPresentation } from "./MessagesTimeline.logic";
 import { activityIssuePolicy } from "@t3tools/client-runtime/work-log/issue-presentation";
 import { CircleXIcon } from "lucide-react";
@@ -7,7 +13,6 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 // SCIENT-FORK:START — work entry labels keep their reading order right to left.
 import { workEntryLabelDirectionProps } from "~/scient/bidi/interfaceDirection";
 // SCIENT-FORK:END
-import { TRACE_ICON_STROKE } from "~/scient/presentation/traceIcons";
 // SCIENT-FORK:START — Compute calls own a single work-log disclosure.
 import { ComputeToolWorkRow } from "~/scient/compute/ComputeToolActivity";
 import { isComputeRunTool } from "~/scient/compute/computeToolRunProjection";
@@ -18,12 +23,14 @@ import {
   getQuestionTextPreview,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type EnvironmentId,
-  type ThreadId,
-} from "@t3tools/contracts";
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
@@ -31,6 +38,7 @@ import {
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
+  workEntryViewedImageDimensions,
   workEntryViewedImagePath,
   // SCIENT-FORK: a viewed image is the server's kept copy.
   viewedImageKey,
@@ -38,6 +46,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
+  threadActionReference,
   threadReadTarget,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
@@ -65,22 +74,20 @@ import {
   connectorRecoveryTarget,
 } from "~/scient/extensions/ConnectorRecoveryAction";
 import { RequestedMcpSignInAction } from "~/scient/extensions/RequestedMcpSignIn";
-import { isMcpSignInRequestNotice } from "@t3tools/contracts";
+import { isMcpSignInRequestNotice } from "@t3tools/contracts/threadMcpStatus";
 // SCIENT-FORK:END
 import * as DateTime from "effect/DateTime";
 import { ChevronRightIcon, CircleAlertIcon, ExternalLinkIcon, RotateCcwIcon } from "lucide-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
-import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { environmentThreadShells } from "../../state/threads";
+import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "../../state/presentation";
-import { orchestrationEnvironment } from "../../state/orchestration";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -88,6 +95,7 @@ import { textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
+import { ThreadNameLink } from "./ThreadNameLink";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -103,11 +111,11 @@ import {
   ToolActivityIconView,
 } from "./TimelineToolActivityIcon";
 import {
-  workToneIcon,
+  workToneIconClassName,
   workEntryRawCommand,
   buildToolCallExpandedBody,
-  workEntryIconName,
   sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
   thoughtPreviewMarkdown,
 } from "./TimelineWorkEntryRow.logic";
 // SCIENT-FORK:START — computer control permission notice.
@@ -119,10 +127,6 @@ import { customEndpointFailureNote } from "../../scient/providerConnection/custo
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
 const NO_TARGET = Atom.make(null);
-const readShellTitle = (shell: { readonly title: string } | null) =>
-  shell === null ? null : shell.title.trim();
-const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
-  AsyncResult.getOrElse(result, () => null);
 
 export function useThreadReadTarget(
   entry: TimelineWorkEntry,
@@ -139,24 +143,10 @@ export function useThreadReadTarget(
     (environment) => environment?.connection.phase ?? null,
   );
   const connected = connectionPhase === "connected";
-  const shellTitle = useAtomValue(
-    canNavigate && ref !== null ? environmentThreadShells.quietThreadShellAtom(ref) : NO_TARGET,
-    readShellTitle,
-  );
-  const titles = useEnvironmentQuerySelector(
-    canNavigate && ref && shellTitle === null && (!remote || connected)
-      ? orchestrationEnvironment.threadTitles({
-          environmentId: ref.environmentId,
-          input: { threadIds: [ref.threadId] },
-        })
-      : null,
-    readThreadTitles,
-  );
+  const knownTitle = useThreadTitle(canNavigate ? ref : null, sourceEnvironmentId);
   if (target === null) return null;
   const { environmentId, threadId } = target.ref;
-  const lookedUpTitle = titles?.[threadId];
-  const title =
-    shellTitle || (typeof lookedUpTitle === "string" ? lookedUpTitle.trim() : "") || target.title;
+  const title = knownTitle || target.title;
   if (!title) return null;
   return {
     environmentId,
@@ -241,9 +231,7 @@ export function ThreadReadLabel({
     children: label.title,
   };
   const title = !linked ? (
-    // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
-    // scroll container's text at the wrong offset, so this clips without scrolling.
-    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+    <span className="min-w-0 truncate" dir={dir}>
       {label.title}
     </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
@@ -384,6 +372,19 @@ type WorkEntryRowProps = {
   groupAnchorKey?: string;
 };
 
+/** The threads a row names: what a notice is about, who answered, or what a tool call acted on. */
+function rowRelatedThreads(
+  item: OrchestrationV2TurnItem | undefined,
+  environmentId: EnvironmentId,
+): ReadonlyArray<OrchestrationV2ThreadReference> {
+  if (item?.type === "notification") return item.threads ?? [];
+  const reference =
+    item?.type === "user_input_request"
+      ? item.answeredBy
+      : threadActionReference(item, environmentId);
+  return reference ? [reference] : [];
+}
+
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
@@ -416,7 +417,7 @@ export function ViewedImagesTimelineRow({
   return (
     <div className="flex flex-wrap items-start gap-2 px-0.5" data-image-gallery>
       {/* SCIENT-FORK:START — one tile per kept copy, so an overwritten file keeps both looks. */}
-      {row.images.map(({ path, pending, chatImageId }) => {
+      {row.images.map(({ path, pending, chatImageId, dimensions }) => {
         const image = resolveViewedImageAsset(path, {
           threadId: threadRef.threadId,
           workspaceRoot,
@@ -430,6 +431,7 @@ export function ViewedImagesTimelineRow({
             pending={pending}
             alt={image.alt}
             srcFragment={image.srcFragment}
+            knownSize={dimensions}
             workspaceRoot={workspaceRoot}
             maxHeightRem={10}
             onImageExpand={onImageExpand}
@@ -462,6 +464,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     workEntry.projectedItem?.item.type === "notification"
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
+  const canOpenThreads = use(SideThreadsOpenContext);
+  const relatedThreads = canOpenThreads
+    ? rowRelatedThreads(workEntry.projectedItem?.item, ctx.activeThreadEnvironmentId)
+    : [];
   const groupView = use(WorkGroupViewCtx);
   const expandedEntries =
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
@@ -489,6 +495,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? gt`Thinking`
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
+  const thoughtPreview =
+    isReasoning && !expanded ? sliceThoughtPreviewSource(workEntry.detail ?? previewText) : null;
   const item = workEntry.projectedItem?.item;
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
@@ -502,8 +510,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     measure();
     return observeResize(label, measure);
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
-  const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
-  const selectableLabel = wrapLabel || opensFileName;
+  const labelUncut = expanded && (labelOnly || (opensFileName && labelCutOff));
+  // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
+  const threadNames =
+    item?.type === "notification"
+      ? splitThreadNames(previewText, relatedThreads)
+      : { parts: [previewText], unnamed: relatedThreads };
+  // Every name in the label is a link, so none may be cut off.
+  const wrapLabel = labelUncut || threadNames.parts.length > 1;
+  const selectableLabel = labelUncut || opensFileName;
   const commandNotice =
     !wrapLabel && item?.type === "notification" && item.summary === previewText
       ? commandNotificationLabel(item)
@@ -520,7 +535,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         icon={
           <ToolActivityIconView
             icon={workEntry.toolIcon ?? workEntry.toolSource?.icon}
-            fallbackName={workEntryIconName(workEntry, m)}
+            fallbackName={workEntryIconName(workEntry)}
             className="size-4 text-muted-foreground"
             muted
           />
@@ -651,7 +666,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       </WorkLogRow>
     );
   }
-  const iconConfig = workToneIcon(workEntry.tone);
+  const toneIconClassName = workToneIconClassName(workEntry.tone);
   const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
   const showFailedIndicator =
     !showWarningIndicator && workEntryDisplayIndicatesToolFailure(workEntry);
@@ -660,9 +675,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     showFailedIndicator &&
     (workEntrySignalsSevereFailure(workEntry) || !workLogEntryIsToolLike(workEntry));
   const entryIconName =
-    showWarningIndicator || showDestructiveRowStyle
-      ? "circle-alert"
-      : workEntryIconName(workEntry, m);
+    showWarningIndicator || showDestructiveRowStyle ? "circle-alert" : workEntryIconName(workEntry);
   const entryToolIcon =
     showWarningIndicator || showDestructiveRowStyle
       ? undefined
@@ -813,7 +826,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ? failedToolIconClassName
           : workEntry.tone === "tool"
             ? "text-trace-icon"
-            : iconConfig.className,
+            : toneIconClassName,
   );
   // SCIENT-FORK:END
   const headingClass = showWarningIndicator
@@ -842,6 +855,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? gt`${{ label: accessiblePreview }}, operation failed`
       : gt`${{ label: accessiblePreview }}, tool call failed`
     : accessiblePreview;
+  const threadLink = (reference: OrchestrationV2ThreadReference) => (
+    <ThreadNameLink
+      key={`${reference.environmentId ?? ""}:${reference.threadId}`}
+      environmentId={ctx.activeThreadEnvironmentId}
+      reference={reference}
+      onOpenThread={ctx.onOpenThread}
+    />
+  );
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
@@ -931,11 +952,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 selectableLabel && "select-text!",
                 headingClass,
               )}
+              dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
             >
-              {isReasoning && !expanded ? (
+              {thoughtPreview !== null ? (
                 <ChatMarkdown
                   inline
-                  text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
+                  text={thoughtPreview}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={
@@ -954,16 +976,24 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
               ) : (
-                // SCIENT-FORK:START — the path shows compactly, with its full path on hover.
-                <TracePathLabel
-                  text={previewText}
-                  path={workEntryPathPresentation(workEntry, workspaceRoot, m)}
-                />
-                // SCIENT-FORK:END
+                threadNames.parts.map((part) =>
+                  typeof part === "string" ? (
+                    // SCIENT-FORK:START — the path shows compactly, with its full path on hover.
+                    <TracePathLabel
+                      key={part}
+                      text={part}
+                      path={workEntryPathPresentation(workEntry, workspaceRoot, m)}
+                    />
+                  ) : (
+                    // SCIENT-FORK:END
+                    threadLink(part)
+                  ),
+                )
               )}
             </span>
             {answerPreview ? (
               <span
+                dir="auto"
                 className={cn(
                   "min-w-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
@@ -976,6 +1006,27 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           </p>
         </div>
       }
+      beside={
+        threadNames.unnamed.length === 0
+          ? undefined
+          : threadNames.unnamed.map((reference) => (
+              <span
+                key={`${reference.environmentId ?? ""}:${reference.threadId}`}
+                className="flex max-w-full min-w-0"
+              >
+                {item?.type === "user_input_request" ? (
+                  <span className="flex min-w-0 gap-1 text-muted-foreground">
+                    <T context="the thread's name follows">
+                      <span className="shrink-0">answered by</span>{" "}
+                      <Var>{threadLink(reference)}</Var>
+                    </T>
+                  </span>
+                ) : (
+                  threadLink(reference)
+                )}
+              </span>
+            ))
+      }
       trailing={
         <>
           {/* Notices skip the timestamp so hovering never moves Sign in. */}
@@ -983,6 +1034,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <TimelineRowTimestamp
               createdAt={workEntry.createdAt}
               timestampFormat={timestampFormat}
+              className="leading-6"
             />
           ) : null}
           {createdThread ? (
@@ -1048,6 +1100,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             resource={viewedImage.resource}
             alt={viewedImage.alt}
             srcFragment={viewedImage.srcFragment}
+            knownSize={workEntryViewedImageDimensions(workEntry)}
             workspaceRoot={workspaceRoot}
             maxHeightRem={16}
             onImageExpand={expandImage}
@@ -1135,7 +1188,7 @@ function QuestionAnswerHistory({
   hidden,
   revealRef,
 }: {
-  answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  answer: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
   hidden: boolean;
   revealRef: ReturnType<typeof findRevealRef>;

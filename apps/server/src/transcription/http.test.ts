@@ -11,12 +11,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
-  ProjectId,
   type AuthEnvironmentScope,
-  DEFAULT_SERVER_SETTINGS,
-  SecretProviderId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { vi } from "vite-plus/test";
@@ -25,7 +24,9 @@ import { makeHarness } from "../scient/accounts/Accounts.testkit.ts";
 import { AccountsService } from "../scient/accounts/AccountsService.ts";
 import * as Cloud from "./CloudEngines.ts";
 import * as Layer from "effect/Layer";
-import { Etag, HttpPlatform, HttpRouter } from "effect/http";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Auth from "../auth/EnvironmentAuth.ts";
 import * as Jobs from "./TranscriptionJobs.ts";
 import * as Http from "./http.ts";

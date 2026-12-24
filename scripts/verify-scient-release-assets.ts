@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Standalone release verifier checks immutable artifact files before publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone release verifier checks immutable artifact files before publication.
 
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

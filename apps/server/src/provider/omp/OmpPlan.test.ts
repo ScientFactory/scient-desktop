@@ -43,25 +43,6 @@ it.effect("turns plan mode on and leaves the task to be sent as the prompt", () 
   }),
 );
 
-it.effect("answers in the conversation when there is nothing to send", () =>
-  Effect.gen(function* () {
-    const off = yield* planTurn("/plan off");
-    assert.deepEqual(off.sent, ["exit"]);
-    assert.deepEqual(off.notices, ["Plan mode is off."]);
-    assert.deepEqual(off.updates, ["offered", "accepted"]);
-    assert.isTrue((yield* planTurn("/plan")).answered);
-    const old = yield* planTurn("/plan the analysis", "Unknown command: plan");
-    assert.deepEqual(old.notices, [
-      "This Scient Agent version cannot plan. Update Scient Agent to use /plan.",
-    ]);
-    const refused = yield* planTurn(
-      "/plan the analysis",
-      "Drop or finish the goal before planning.",
-    );
-    assert.deepEqual(refused.notices, ["Drop or finish the goal before planning."]);
-  }),
-);
-
 it("reads the plan the agent proposed, and whether it is planning, from its frames", () => {
   assert.strictEqual(
     ompProposedPlan({ type: "plan_proposed", raw: { type: "plan_proposed", markdown: "# Fit" } }),

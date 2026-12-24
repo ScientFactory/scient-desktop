@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- fingerprints hash and configured paths are host paths.
+// oxlint-disable effecttsgo/node-builtin-import -- fingerprints hash and configured paths are host paths.
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as NodeCrypto from "node:crypto";

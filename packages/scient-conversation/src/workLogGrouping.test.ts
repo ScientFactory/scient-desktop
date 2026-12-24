@@ -1,12 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { TurnId } from "@t3tools/contracts";
+import { TurnId } from "@t3tools/contracts/baseSchemas";
 
-import {
-  deriveTerminalAssistantMessageIds,
-  deriveTurnFolds,
-  deriveUnsettledTurnId,
-  type GroupingTimelineEntry,
-} from "./workLogGrouping.ts";
+import { deriveTurnFolds, type GroupingTimelineEntry } from "./workLogGrouping.ts";
 
 const turn = TurnId.make("t1");
 const at = (second: number) => `2026-09-27T14:00:${String(second).padStart(2, "0")}.000Z`;
@@ -48,10 +43,6 @@ const entries: GroupingTimelineEntry[] = [
 ];
 
 describe("work-log grouping", () => {
-  it("finds the terminal assistant message of each response", () => {
-    expect([...deriveTerminalAssistantMessageIds(entries)]).toEqual(["a2"]);
-  });
-
   it("folds a settled turn's work behind a timed label", () => {
     const folds = deriveTurnFolds({
       timelineEntries: entries,
@@ -69,14 +60,5 @@ describe("work-log grouping", () => {
         label: "Worked for 20s",
       },
     ]);
-  });
-
-  it("treats a running turn as unsettled", () => {
-    expect(deriveUnsettledTurnId({ turnId: turn, state: "running", completedAt: null }, null)).toBe(
-      turn,
-    );
-    expect(
-      deriveUnsettledTurnId({ turnId: turn, state: "completed", completedAt: at(9) }, null),
-    ).toBeNull();
   });
 });

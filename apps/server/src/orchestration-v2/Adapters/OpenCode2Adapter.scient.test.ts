@@ -3,22 +3,28 @@
  * confirmed boundary, Extensions connectors beside the thread's own MCP server, and pooled
  * native projects.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Expected connector names are computed synchronously, independent of the adapter's own hashing.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Expected connector names are computed synchronously, independent of the adapter's own hashing.
 import * as NodeCrypto from "node:crypto";
 import { assert, describe, it } from "@effect/vitest";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
 import {
-  ConnectorId,
+  ContextHandoffId,
+  NodeId,
+  RunAttemptId,
+  RunId,
   EnvironmentId,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2ProviderTurn,
-  type ProviderReplayEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderThread,
+  OrchestrationV2ProviderTurn,
+  ProviderReplayEntry,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type {
   McpConnectorRegistrationReporter,
@@ -31,17 +37,12 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ConnectorSessionDelivery from "../../scient/extensions/ConnectorSessionDelivery.ts";
 import * as ExtensionDeliveryReceipts from "../../scient/extensions/ExtensionDeliveryReceipts.ts";
 import { ExtensionDeliveryReceipts as ExtensionDeliveryReceiptsTag } from "../../scient/extensions/ExtensionsServices.ts";
-import {
-  OPENCODE2_HTTP_PROTOCOL,
-  openCode2ReplayAdapter,
-  replayServer,
-} from "./OpenCode2Adapter.testkit.ts";
+import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
 const WORK = "/work/opencode2";
@@ -93,6 +94,12 @@ const mcpRules = [
   rule("t3-code-*", "*", "deny"),
   rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
   rule("t3u-*", "*", "deny"),
+  // OpenCode's own scheduler stays out of every session.
+  rule("automation_create", "*", "deny"),
+  rule("automation_update", "*", "deny"),
+  rule("automation_pause", "*", "deny"),
+  rule("automation_resume", "*", "deny"),
+  rule("automation_delete", "*", "deny"),
 ];
 const t3Rules = [rule("*", "*", "allow"), ...mcpRules];
 const buildPaths = [
@@ -176,6 +183,7 @@ const opening = [out("event.subscribe"), ...req("model.list", "<any>", modelCata
 const openRequests = [
   ...reqData("permission.list", { sessionID: SESSION }, []),
   ...reqData("session.form.list", { sessionID: SESSION }, []),
+  ...reqData("session.active", undefined, {}),
 ];
 const dirModels = (dir: string) =>
   req(
@@ -502,6 +510,113 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
     }),
   );
 
+  it.effect.each([false, true])(
+    "publishes only the accepted fork row (portable fallback: %s)",
+    (fallback) =>
+      Effect.gen(function* () {
+        const clone = "ses_f1484db83ffeLGtrRCFimo1H0e";
+        const accepted = fallback ? "ses_f248ca2deffeJcwCnRQtb0YFNX" : clone;
+        const targetThreadId = ThreadId.make("thread:opencode2-adapter:fork");
+        const id = ProviderThreadId.make("destination-row");
+        const harness = yield* openHarness([
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests,
+          ...reqData("session.fork", { sessionID: SESSION }, sessionInfo({ id: clone })),
+          ...req("session.update", { sessionID: clone, permissions: "<any>" }),
+          ...(fallback
+            ? reqData(
+                "session.create",
+                {
+                  location: { directory: WORK },
+                  model: { providerID: "opencode", id: "big-pickle" },
+                  permissions: "<any>",
+                },
+                sessionInfo({ id: accepted }),
+              )
+            : []),
+          ...req("session.instructions.entry.put", {
+            sessionID: accepted,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          out("session.prompt", { sessionID: accepted, id: PROMPT_ID, text: "<any>" }),
+          reply("session.prompt", { data: promptBody({ sessionID: accepted }) }),
+          ev("session.model.selected", {
+            sessionID: clone,
+            model: { ...defaultModel, id: "changed" },
+          }),
+          ev("session.execution.succeeded", { sessionID: accepted }),
+        ]);
+        const thread = yield* harness.ensureThread({
+          threadId,
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        const sourceProviderThread = thread.currentProviderThread();
+        const forked = yield* harness.session.forkThread({
+          sourceProviderThread,
+          targetThreadId,
+          targetProviderThreadId: id,
+          runtimePolicy: policy(),
+        });
+        assert.equal(forked.id, id);
+        assert.equal(forked.nativeThreadRef?.nativeId, clone);
+        const loaded = fallback
+          ? yield* harness.session.ensureThread({
+              threadId: targetThreadId,
+              existingProviderThread: { ...forked, nativeThreadRef: null, forkedFrom: null },
+              forceNewNativeThread: true,
+              modelSelection: bigPickle,
+              runtimePolicy: policy(),
+            })
+          : forked;
+        const row = {
+          ...loaded,
+          handoffIds: [ContextHandoffId.make("accepted-handoff")],
+          forkedFrom: fallback
+            ? null
+            : {
+                providerThreadId: sourceProviderThread.id,
+                providerTurnId: ProviderTurnId.make("cut"),
+              },
+        };
+        yield* harness.session.startTurn({
+          appThread: { ...thread.appThread, id: targetThreadId, activeProviderThreadId: id },
+          threadId: targetThreadId,
+          modelSelection: bigPickle,
+          runtimePolicy: policy(),
+          runId: RunId.make("fork-run"),
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: RunAttemptId.make("fork-attempt"),
+          rootNodeId: NodeId.make("fork-node"),
+          providerThread: row,
+          message: AdapterHarness.turnMessage("hi"),
+        });
+        const terminal = yield* harness.awaitEventOf("turn.terminal");
+        assert.equal(terminal.providerThreadId, id);
+        assert.equal(terminal.status, "completed");
+        const updates = harness.eventsOf("provider_thread.updated").map((e) => e.providerThread);
+        assert.isTrue(updates.some((update) => update.id === id && update.status === "active"));
+        assert.equal(
+          updates.some(
+            (update) => update.nativeMetadata?.modelSelection?.model === "opencode/changed",
+          ),
+          !fallback,
+        );
+        for (const update of updates) {
+          if (update.nativeThreadRef?.nativeId === SESSION) {
+            assert.equal(update.id, sourceProviderThread.id);
+            continue;
+          }
+          assert.equal(update.id, id);
+          assert.equal(update.nativeThreadRef?.nativeId, accepted);
+          assert.deepEqual(update.handoffIds, row.handoffIds);
+          assert.deepEqual(update.forkedFrom, row.forkedFrom);
+        }
+      }),
+  );
+
   // Native projects stay apart inside one pooled server.
   it.effect("creates distinct native project locations inside one pooled OpenCode server", () =>
     Effect.gen(function* () {
@@ -511,7 +626,7 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
         t3Rules[0],
         mcpRules[0],
         rule("t3-code-5647c758f75b4d13_*", "*", "allow"),
-        mcpRules[2],
+        ...mcpRules.slice(2),
       ];
       const harness = yield* openHarness([
         ...opening,
@@ -556,57 +671,6 @@ it.layer(testLayer)("OpenCode2 adapter (Scient)", (it) => {
       assert.equal(a.providerSessionId, b.providerSessionId);
       assert.notEqual(a.id, b.id);
     }),
-  );
-
-  // A recovering runtime subscribes, reads history over HTTP, and only then reads its events.
-  it.effect(
-    "replays past a subscriber that is not reading yet, and still sends it every frame",
-    () =>
-      Effect.gen(function* () {
-        const started = ev("session.execution.started", { sessionID: SESSION });
-        const succeeded = ev("session.execution.succeeded", { sessionID: SESSION });
-        const server = yield* replayServer({
-          provider: "opencode",
-          protocol: OPENCODE2_HTTP_PROTOCOL,
-          version: "2.0.18",
-          scenario: "opencode2_unread_subscriber",
-          entries: [
-            out("event.subscribe"),
-            out("event.subscribe"),
-            started,
-            succeeded,
-            started,
-            ...req("model.list", "<any>", modelCatalog),
-            succeeded,
-            started,
-            succeeded,
-            { type: "runtime_exit", status: "success" },
-          ],
-        });
-        const expected = [
-          "session.execution.started",
-          "session.execution.succeeded",
-          "session.execution.started",
-          "session.execution.succeeded",
-          "session.execution.started",
-          "session.execution.succeeded",
-        ];
-        yield* server.withConnection((connection) =>
-          Effect.gen(function* () {
-            const types = <E>(events: Stream.Stream<{ readonly type: string }, E>) =>
-              events.pipe(
-                Stream.map((event) => event.type),
-                Stream.runCollect,
-              );
-            const reading = yield* connection.events;
-            const unread = yield* connection.events;
-            const read = yield* types(reading).pipe(Effect.forkScoped);
-            yield* connection.client.model.list({ location: { directory: WORK } });
-            assert.deepEqual(yield* Fiber.join(read), expected);
-            assert.deepEqual(yield* types(unread), expected);
-          }),
-        );
-      }),
   );
 
   describe("Scient connectors", () => {

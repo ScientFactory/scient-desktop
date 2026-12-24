@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the reader streams ZIP members through Node streams and hashes.
+// oxlint-disable effecttsgo/node-builtin-import -- the reader streams ZIP members through Node streams and hashes.
 /**
  * Validate archive structure and manifest before any staging write; never write outside staging.
  * Read raw names for precise unsafe-path rejection, then verify size/digests, snapshot canonical
@@ -15,14 +15,16 @@ import { waitForWritableDrain } from "./waitForWritableDrain.ts";
 
 import {
   ConversationImportRejectionReason,
-  ConversationSnapshotV1,
   SCIC_FORMAT_MAJOR_VERSION,
   SCIC_FORMAT_MINOR_VERSION,
   SCIC_MEDIA_TYPE,
   type ConversationImportId,
   type ConversationImportWarning,
+} from "@t3tools/contracts/scientConversationImport";
+import {
+  ConversationSnapshotV1,
   type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationExport";
 import { snapshotAttachments } from "@scientfactory/conversation";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -108,7 +110,7 @@ const MAX_REPORTED_ENTRY_CHARS = 512;
  * ending inside a surrogate pair, trimmed, and null when nothing is left, so
  * it always fits the contract's bounded, trimmed, non-empty entry text.
  */
-export function reportedEntryName(entry: string | null): string | null {
+function reportedEntryName(entry: string | null): string | null {
   if (entry === null) return null;
   let bounded = entry.slice(0, MAX_REPORTED_ENTRY_CHARS);
   const last = bounded.charCodeAt(bounded.length - 1);

@@ -11,7 +11,8 @@ import {
 } from "@scientfactory/compute";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { WorkspaceAuthorityGeneration } from "@scientfactory/operations";
-import { DEFAULT_SERVER_SETTINGS, NotebookError } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { NotebookError } from "@t3tools/contracts/scientNotebook";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -158,7 +159,17 @@ function computeStub(overrides: Partial<GatewayCompute> = {}): GatewayCompute {
     managedRuntimeStatus: () => Effect.succeed(managedRuntime),
     manageRuntime: () => Effect.succeed(managedRuntime),
     cancelManagedRuntime: () => Effect.succeed(managedRuntime),
-    addPythonLibrary: () => Effect.void,
+    addPythonLibrary: (input) =>
+      Effect.succeed({
+        package: input.distribution,
+        python: PROFILE.executable,
+        pythonVersion: "3.12",
+        into: "scient",
+        installed: [],
+        changed: [],
+        recorded: null,
+        note: "",
+      }),
     startSession: (input) => Effect.succeed(record(input.projectId, input.sessionId)),
     listSessions: () => Effect.succeed([]),
     getSession: () => Effect.succeed(null),

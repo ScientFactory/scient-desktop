@@ -1,11 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- agent package paths must stay in the bound workspace.
+// oxlint-disable effecttsgo/node-builtin-import -- agent package paths must stay in the bound workspace.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import type { ComputeResultRevisionId, ResultHandoffVerifyInput } from "@t3tools/contracts";
+import type { ComputeResultRevisionId } from "@t3tools/contracts/scientComputeResults";
+import type { ResultHandoffVerifyInput } from "@t3tools/contracts/scientResultHandoff";
 import * as Effect from "effect/Effect";
 
 import { agentScope, computeFailed, toolError } from "./agentComputeScope.ts";
+import { projectFilePath } from "./agentProjectPath.ts";
 
 const workspaceFolder = Effect.fn("ScientResultHandoff.workspaceFolder")(function* (
   cwd: string,
@@ -47,7 +49,7 @@ export const exportScientResults = Effect.fn("ScientResultHandoff.export")(funct
   const request = {
     cwd: scope.cwd,
     ...(input.revision ? { revision: input.revision } : {}),
-    ...(input.path === undefined ? {} : { path: input.path }),
+    ...(input.path === undefined ? {} : { path: yield* projectFilePath(scope, input.path) }),
   };
   if (input.previewOnly === true) {
     return yield* scope.gateway.resultHandoffChoices(request).pipe(Effect.mapError(computeFailed));

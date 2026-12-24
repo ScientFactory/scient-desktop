@@ -467,16 +467,35 @@ classification as `scient_account_find_profile`. A new tab without an explicit p
 switch to the first other Allowed profile that opens the URL, checking at most eight profiles.
 The final open preserves the caller's show flags, rechecks the grant without prompting, and
 closes the failed tab. Explicit profiles and existing tabs, including `preview_navigate`, receive
-an `accountsNote` directing the agent to profile discovery instead. No matching profile yields
-sign-in/settings guidance. Detection and discovery errors leave the normal preview status intact;
+an `accountsNote` directing the agent to profile discovery instead. A document load answering 403
+counts as access denied in any language, so Google's localized "Access required" page never
+counts as opening. Only a profile seen to open the page is switched to; when none does, the tab
+stays in its profile and the note lists which profiles were denied, need a sign-in or weren't
+tried. Detection and discovery errors leave the normal preview status intact;
 page text is never included in the note.
+
+Google pages are tried as accounts, not account numbers. A `/u/N` path counts only one browser's
+order of its accounts, so each try drops it and names the account with `authuser=<email>`: first
+the tab's own profile's other Google accounts, then each other profile's (its signed-in Google rows
+from `ListAccounts`, oldest first, at most three). The note names only an account the page's own
+account button shows. Google can show another of the profile's accounts than the one `authuser`
+asked for; the account shown is the one reported and reopened. A page that shows no account is
+reported as unverified (`unverifiedAccount` in discovery), never as the account asked for.
+
+When no profile or saved sign-in can pass a sign-in or "Verify it's you" page, an attended agent's
+`preview_open` or `preview_navigate` shows the tab in the panel and waits up to 25 seconds, the
+same as for a person editing the tab, for the person to finish. The tab stays marked
+(`SignInAttempts.personSignIns`) and each later `preview_snapshot` of it waits again before reading
+it. Unattended runs, job stores and pages the agent asked to be a sign-in page don't wait.
 
 Without a selection, discovery checks the site's identities first, then the remaining profiles
 in browser order. With `profileIds`, it checks only those IDs, once each in the order supplied.
 Get IDs and access from `scient_accounts_list`. If Desktop misses a temporary tab, the result
 marks that profile with `desktopMissed` and returns `profileWarning` once for the search.
 The check can still succeed in the separate server browser. A result of `opens` describes page access only. Verify the signed-in identity.
-To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false.
+To continue, open a new tab with `profileId` set to `best` and `reuseExistingTab` set to false,
+at the result's `openUrl` when it names a Google account. With `urls` (up to ten) instead of `url`,
+one call returns `pages`, each with its own `best`, `account` and `openUrl`.
 
 ### Browser password import
 
@@ -848,16 +867,21 @@ tab. Both require current sharing, account authorization and exclusive ownership
 a borrowed tab in place. Once a person has used the tab, Desktop leaves it
 open even if it created it.
 
-A click or edit pauses only that tab. Leaving ends the pause. Otherwise
-allow five quiet seconds, or 15 with an editor focused. Keep waiting during
-composition or a held press. Navigation starts a fresh quiet period.
+A click or edit makes only that tab the person's while they use it, and the
+agent waits instead of being refused (owner decision, December 18, superseding
+the December 17 refuse-then-snapshot behavior). The use ends when they leave,
+or after one quiet second, three with an editor focused. Composition, a held
+press and a page load keep it going. The agent's next step, and any of its input
+already on the way, is held where it starts and where the transport dispatches it,
+and goes on once the person pauses. A short use asks nothing more of the agent.
 
-An interrupted preview action, navigation or evaluation can wait up to
-25 seconds outside the input queue, as can a snapshot. After checking the
-profile and sign-in again, return a fresh page snapshot to the active
-caller. If editing continues, the caller can take another snapshot to wait.
-Never queue the old action for replay or start a new turn. Stop and revoked
-access still win.
+A use of ten seconds or more, or one that changed the page, hands the agent's
+step back instead of sending it: the held input is dropped, never sent late, and
+the agent must take a fresh snapshot before it acts. Input from an action that
+ended meanwhile is dropped too. Such a step can wait up to 25 seconds outside
+the input queue, as can a snapshot, then returns a fresh page snapshot to the
+active caller. Never queue the old action for replay or start a new turn. Stop
+and revoked access still win.
 
 Only an agent has to look again. Scient's own work (`scientOwnWork`: papers,
 checks, connectors, and clearing or closing after a sign-in) goes on as soon
@@ -866,14 +890,15 @@ In a tab the person opened, what Scient runs for them (a code fill, opening an
 article through their university) never pauses: it answers what they just did.
 A sign-in still joins an agent's tab while the person's streamed view holds it
 (its join only observes), and types once they pause. A page dialog the person
-left open is the agent's to answer once they pause: the first answer is refused
-with the dialog's kind and text, the next goes through, and anything else still
-needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
+left open after a long use is the agent's to answer once they pause: the first
+answer is refused with the dialog's kind and text, the next goes through, and
+anything else still needs a fresh snapshot. Typing a prompt's answer happens in the viewer, not the
 page, so the viewer sends a content-free `dialogEdit` that keeps them busy. An
 HTTP sign-in dialog stays the person's.
 
-**Take over** on an agent's tab is the same pause started by a button: it ends by
-the same quiet period, when the person leaves, or with **Hand back**. A streamed
+**Take over** on an agent's tab is the same use started by a button: the owner's
+next step takes the tab back after the same quiet period, when the person leaves,
+or with **Hand back**. A streamed
 tab with no agent owner stays the person's until they release it. Hiding the
 stream leaves the tab once the input already sent has landed. The server marks
 its control messages with `gestures`; on an older server a click takes nothing,
@@ -918,7 +943,7 @@ Family `accounts`, capability `accounts`, granted to every provider session by
 | `scient_account_fill`            | Types one saved field into the agent's own tab on a page of the account's sites; the agent handles the page, in any language. One password fill per account every 15 minutes                                                                                                                           |
 | `scient_account_credentials`     | Readable accounts only: writes owner-only files for this session and returns their paths and how to use them                                                                                                                                                                                           |
 | `scient_account_request`         | Brokered HTTP with a hidden API key, only to the account's sites; read-only allows `GET`/`HEAD`                                                                                                                                                                                                        |
-| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles without prompting. Returns access labels and the first that opens. With optional `profileIds`, reports `uncheckedProfileIds` for skipped selections. Otherwise reports skipped names.                                                      |
+| `scient_account_find_profile`    | Checks up to eight Allowed, in-scope non-incognito profiles and their Google accounts without prompting; `urls` checks several pages. Returns access labels and the first that opens. With `profileIds`, reports `uncheckedProfileIds` for skipped ones.                                               |
 | `scient_account_browser_session` | A profile's cookies for one site as a cookie-jar file, for scripts; needs `scriptSignIn`                                                                                                                                                                                                               |
 | `scient_account_add`             | The private Accounts card: `api-key` saves a key; `website`/`university` with `secret` save a password or 2FA key on that login (replace by `accountId`); without `secret`, the person signs in in the conversation's card. Returns the id and usage                                                   |
 | `scient_account_check`           | Read-only, as the agent, only what it may use now without asking (its profile included): a website in a hidden tab, never signing in, or a key against its service (`checkKey`: one read-only request where one is known, else the saved value); returns state, reason, last worked, profile, hold     |
@@ -1598,11 +1623,18 @@ Renewal runs on the server (`renewal.ts`), not in a window, so it works with no 
 ten minutes it takes the one row most overdue (`dueRenewals`): a row whose login is held never
 (`loginHeld`: `signInHeld` on the newest sign-in among the login's copies, the engine's own hold,
 so a stop on one copy holds every copy and a newer success on any copy lifts an older stop); a row
-whose own stop has lifted at once, unless renewal tried it since; any other a day after its own last
-look or renewal (each copy's session is its profile's, so another copy's sign-in doesn't count),
-or, never seen, once used; used rows first. A deferred row and a row a task waits on obey the same
+whose own stop has lifted at once, unless renewal tried it since; any other a day after it was last
+seen working or renewed (each copy's session is its profile's, so another copy's sign-in doesn't
+count), or, never seen, once used; used rows first. A look that finds the session ended, or can't
+tell, never dates the row: it once did, and each look put the renewal off another day. A
+university found signed out that Scient can sign back in to alone (`restoresAlone`) is due an hour
+after its last renewal rather than a day. Four lanes take turns (`LANES`): those universities,
+deferred rows, rows a task waits on, then the rest, each row in its first lane only, so rows that
+keep coming back in one lane starve no other. A deferred row and a row a task waits on obey the same
 hold. Each finished turn is recorded (`renewedAt`, persisted), and
-an unreachable browser is retried next turn, three times at most. It skips every Google site and
+an unreachable browser is retried next turn, three times at most. A defect in a turn counts as
+that and is logged by kind and code file only (`crashSite`); before, it ended the loop, and nothing was renewed again
+until the server restarted. It skips every Google site and
 rows signed out on purpose. It runs Check's look in the row's profile, else Main (`renewAccount`,
 OpenAthens asked for its own answer) and, if signed out, one sign-in as caller `renewal`: automatic,
 so every stop and the moments-ago guard apply, and an unattended sign-in that reaches Google's
@@ -2393,7 +2425,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   A setup that specifies 60 seconds keeps it. Never retry a refusal with a different interval.
   For imports without an interval, including bare keys and migration exports, match a phone sample locally to a single interval, allowing a code from the preceding interval.
   The settings reveal command can return one current code with its remaining lifetime
-  for a Scient-held authenticator. This action records activity and excludes the PIN and key.
+  for a Scient-held authenticator. The open Verification codes dialog refreshes each row at expiry.
+  Each login records one Activity entry per view, including a fresh entry on reopening or after a
+  long pause. The view ID only groups entries. Each read checks access and excludes the PIN and key.
   The window stays open for recovery during the trial. A missing PIN requires manual confirmation. Only the owning
   window can signal completion for that trial. Success closes the guide. Failure leaves the
   original page open until the person closes it, subject to HUJI's own expiration.
@@ -2438,6 +2472,41 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   keeps the choice bound to the login and revision. A different username never replaces it.
   An explicit verification skips the two-minute glance cache. Only a confirmed result continues
   that login's waiting papers. Opening the menu only looks.
+- **HUJI in the person's own tab**: HUJI's sign-in (`idp.cc.huji.ac.il/simplesaml/module.php/hujicc/`)
+  shows the tabs each service allows. Moodle offers only **With temporary code** (`hujicc-tz9`, the
+  ID masked as a password, beside `hujicc-sms-email`) and **With OTP** (`hujicc-otp-username`, then
+  `hujicc-otp-password` for the PIN and code). Other services may add a password tab
+  (`hujicc-username`, `hujicc-password-input`), which fills and captures like any site.
+  `collectLoginFields` reports the ID box as the username box and the email beside it as the
+  second box, never as a password, with `hujiStep` (`sms` or `otp`). It never reports the PIN-and-code
+  box. Capture never keeps these tabs as a login. Each submission there goes as `huji-id`: with
+  `hujiId` and the email beside it when the person typed a 9-digit ID on the texted-code tab, and
+  empty otherwise (Scient's own fill, "With OTP", no ID), which drops any earlier one. The desktop
+  holds the last one per tab, with the document that sent it. The next HUJI document in that tab
+  settles it: the code step (`hujicc-form-sms-verify`, `huji-confirmed`), which HUJI shows only
+  when the ID and email match, sends it to `rememberHujiId` once. Any other HUJI document
+  (`huji-page`), a page reached by Back, Forward or reload, leaving HUJI, three minutes, or closing the tab
+  drops it; the sending document's own late load decides nothing. The server saves it in Scient
+  as `hujiId` on each HUJI login whose username is that email and that has no codes setup, and
+  replaces an older ID. Such a `hujiId` must be a 9-digit value kept in Scient, and changing the
+  login's username clears it. Removing the codes setup removes its ID; the next one HUJI confirms
+  is kept again. HUJI's code
+  step itself is any site's code step, as before 0.6.42. Scient's own sign-in
+  passes `skipHujiIdBoxes` and reads these forms by id, so it never sends a text by itself.
+  On a `hujiStep` form in the person's own tab, any profile, autofill asks `hujiTabLogin` with a
+  server at `ACCOUNTS_PROTOCOL_12` or later. It picks the tab profile's own HUJI login, else the only
+  one saved, and never chooses between two people. Rows without a username are each their own
+  person. Another copy's proven codes are used only when it has the same saved username.
+  `fillValues` with `hujiTab` reads only the HUJI fields and returns `hujiId`. Without one, the
+  texted-code tab gets the email alone. With codes HUJI accepted and has not refused since, it also returns
+  `hujiCode` (the PIN and the authenticator's current code) and `hujiPeriod`. The desktop's own HUJI
+  fill (`hujiStep`, `hujiId`, `hujiEmail`, `hujiCode`) fills only the boxes of the tab the values
+  were meant for, while that tab still shows and nothing in its form was typed. That is the ID box,
+  plus the email box on the texted-code tab or the PIN-and-code box on "With OTP". With a code on the
+  texted-code tab, it clicks "With OTP" once per page, so a person who goes back keeps the texted
+  code. Each period a fresher code replaces only Scient's own earlier one (`hujiCodeExpected`). The
+  person presses Enter: nothing is submitted, and only Scient's own sign-in signs in by itself. A
+  saved username never goes into an ID box.
   Other failures may carry a redacted form notice to the person's press only. A failed page
   left open for inspection closes on the next press only while still on the original host. A tab the web client opened for a press
   remembers the panel tab the press came from (`returnTo` on the browser surface); when it closes
@@ -2453,8 +2522,9 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   password, last second step `none` in `snapshot.signInFactors`, or `totp` with the 2FA key still
   saved, and no block from the one rule (`automaticSignInBlocks`, `unattended`, over
   `snapshot.accounts`) with the row's unexpired hour from `snapshot.signInHours` (`signInHourOf`),
-  but `site-busy`: the person's own tab settles that. The session's state ("Signed out",
-  "Couldn't check") shows beside it; the row in Settings follows the same rule. Both screens look
+  but `site-busy`: the person's own tab settles that. "Signs in when needed" shows beside it,
+  never "Signed out", which read as a connection to mend; the row in Settings follows the same rule
+  and keeps Sign in to its menu. Both screens look
   again when a hold or an hour ends (`holdEnds`, `useNowPast`): a failed attempt end gives way to
   "Ready" once its row's hold and hour have lifted, and stays beside it ("Ready · Sign-in failed"). The quiet check's cache is per membership, route and profile (`glanceKey`).
 - **Attempt ends and sign-out**: the server keeps each row's last person sign-in end in memory
@@ -2485,21 +2555,42 @@ sign-in) or, for one model account, `clearProviderAccountAuthenticationFailure`.
   a sign-in only looks (`checkAccountNow`), so it never starts a second sign-in inside the first's
   lock, and its own answer decides.
 - **Browsing access**: `accounts.universities.browse` (`universityBrowsing.ts`) runs 2.5 s after a
-  tab settles on an `https` address, only for a university signed in and living in that tab's
-  profile, never for private or local hosts. If the loaded page names a DOI or a journal for
+  tab settles on an `https` address, only for a university enabled in that tab's profile and signed
+  in, or signed out and `restoresAlone` (`articleUniversities`), never for private or local hosts. If the loaded page names a DOI or a journal for
   indexers, it is reloaded once per profile, account and journal host (six hours, kept only after
   the reroute happened; a definite "no way in" is kept an hour) through the university: for
   OpenAthens, the server asks `go.openathens.net/redirector/<domain>` with the article's address
   minus query and fragment, without following redirects, and uses the journal route it answers
   with; otherwise the library link or a known platform's institutional link. The tab is reread just
-  before navigating and left alone if the person moved on. Pages that aren't articles never leave
-  the machine.
+  before navigating and left alone if the person moved on. An ended session is opened again between
+  finding the way in and navigating: `reconnectUniversity`, the renewal look in the connection's own
+  profile, queued with every other look, so articles opened together share one sign-in. The page
+  waits a minute at most for it; the sign-in goes on without the page. A way in read from a row
+  edited meanwhile isn't used. Pages that aren't articles never leave the machine.
+- **Renewal beside the person**: renewal's look holds its login's lock (`exclusive`) for the whole
+  visit (`renewalLook`), so a university's Sign out waits for it and the person's sign-in follows
+  it. It never waits for that lock itself: a login being signed in to is left for another turn, and
+  an article waits for that sign-in outside the look queue and adds none of its own. A row
+  that names another login by the time Scient would sign in gets no sign-in. Sign-outs of a site by
+  itself take no lock: renewal opens nothing where one stands, and a renewal look that one overtakes
+  clears the session its late answer left, on every host the sign-out covers in that profile
+  (`lateSession`), as long as the sign-out
+  still stands. Neither cleanup touches a site someone
+  signed back in to since that site's own latest sign-out (`notSignedInSince`), on whatever row that
+  was kept. `recordCheck` takes the
+  `signOutSequence` a look began at and drops it if a sign-in was acted on, or the site signed out
+  of, since. The sequence, not the clock, orders them; a look inside a sign-in uses the sign-in's.
 - **Papers**: `scient_paper_get` and `scient_papers_queue` go through one queue. Universities are
   tried in `routeUniversities` order, among those the request may use: the group that last
   delivered at this publisher, else the most recently signed in, then at most one other; each
   group's signed-in rows first, and one address once per profile. Article browsing walks the same
-  route steps among rows signed in in the tab's profile, the publisher's last working row and route
-  first. An article returning to the same tab confirms routing. A proxy rewrite still needs
+  route steps among connections enabled in the tab's profile, the publisher's last working row and route
+  first. Protocol 13 adds `universityProfiles` for journal browsing. A local university row takes
+  precedence, including a deliberate sign-out. A shared route uses the destination tab's own
+  browser session. It neither copies cookies nor moves the Library, agent or renewal profile.
+  A verified password may be submitted once on the university's known sign-in origin in the
+  routed tab within two minutes, subject to the usual holds. A success there cannot establish
+  a session in the connection's original profile. HUJI's ID tabs still wait for Enter. An article returning to the same tab confirms routing. A proxy rewrite still needs
   the proxy for later raw links. Only a download verifies access to a PDF. Routes reaching one login page in one profile
   (`routeLogin`: OpenAthens for a domain, a proxy's origin with its port and path, a sign-in
   service) are one try. Only a second university route that actually asks for a sign-in calls

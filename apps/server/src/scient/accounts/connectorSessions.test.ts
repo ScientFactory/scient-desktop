@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the session files the module writes in a scratch folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the session files the module writes in a scratch folder.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,13 +10,12 @@ import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts"
 import { guardedSignIn, keepTyped } from "./agent/guardedSignIn.ts";
 import {
   defaultAccountControls,
-  ThreadId,
   type AccountSummary,
   AccountId,
   AccountsError,
-  EnvironmentId,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ThreadId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { cookieValueDigest } from "@t3tools/shared/scientCookieWriteBack";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";

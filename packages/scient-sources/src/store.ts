@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The store is Scient's explicit project and library filesystem boundary.
-// @effect-diagnostics globalDate:off -- Portable records and receipts use interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- The store is Scient's explicit project and library filesystem boundary.
+// oxlint-disable effecttsgo/global-date -- Portable records and receipts use interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { AccountsError, BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
-import { Effect, Fiber, Redacted, Stream } from "effect";
-import { TestClock } from "effect/testing";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeHarness, memoryStore, website } from "./Accounts.testkit.ts";
 

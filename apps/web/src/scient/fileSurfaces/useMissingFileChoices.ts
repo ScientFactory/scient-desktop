@@ -1,9 +1,7 @@
 import { collapseAbsoluteFilePath } from "@t3tools/shared/path";
-import type {
-  EnvironmentFileLinkResolution,
-  EnvironmentId,
-  ProjectFileErrorReason,
-} from "@t3tools/contracts";
+import type { EnvironmentFileLinkResolution } from "@t3tools/contracts/fileOpening";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectFileErrorReason } from "@t3tools/contracts/project";
 
 import { chatFileLinkResolveInput } from "~/scient/fileOpening/chatFileLinkResolution";
 import { environmentFileLinkResolution } from "~/scient/fileOpening/environmentFileState";
@@ -25,9 +23,7 @@ const NO_CHOICES: MissingFileChoices = { paths: [], incomplete: false };
  * by itself: a tab can lose its file for reasons a link click does not have,
  * such as a rename while it was open, so even a single match is a choice here.
  */
-export function missingFileChoices(
-  resolution: EnvironmentFileLinkResolution | null,
-): MissingFileChoices {
+function missingFileChoices(resolution: EnvironmentFileLinkResolution | null): MissingFileChoices {
   switch (resolution?._tag) {
     case "recovered":
       return { paths: [resolution.path], incomplete: false };

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Scient's Sources tools over a real Library in a temporary folder, made from a case's
  * `world.library`. The stores, the toolkit registration and the handlers are the product's; only
@@ -9,14 +9,16 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
+import * as McpSchema from "effect/ai/McpSchema";
 // oxlint-disable-next-line t3code/no-raw-mcp-registration -- the eval calls the tools McpHttpServer registered and registers none.
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpServer from "effect/ai/McpServer";
 
 import { ServerConfig } from "../../apps/server/src/config.ts";
 import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
@@ -433,8 +435,8 @@ export const makeSourcesLibrary = Effect.fn("evaluateMcpToolUse.makeSourcesLibra
   const context = yield* Layer.build(
     McpHttpServer.ScientSourcesToolkitRegistrationLive.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      // Thread callers only: the project registry serves outside clients.
-      Layer.provide(Layer.mock(ProjectService)({})),
+      // The thread's project is the only one, so nothing is inside it and no other can be named.
+      Layer.provide(Layer.mock(ProjectService)({ listShells: () => Effect.succeed([]) })),
       Layer.provide(
         Layer.succeed(WorkspaceBindingResolver, {
           ...resolver,

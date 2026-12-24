@@ -1,4 +1,3 @@
-// @effect-diagnostics console:off -- Qualification output records where the time of a key goes.
 import "../../index.css";
 import "./scient-latex.css";
 import { mSource } from "gt-react";

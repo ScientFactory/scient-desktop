@@ -64,13 +64,6 @@ describe("Scient right-panel surfaces", () => {
     expect(normalizeScientRightPanelSurface({ ...surface, projectId: "" })).toBeNull();
   });
 
-  it("restores the Sessions tab for every project", () => {
-    const surface = scientRecordingsSurface();
-    expect(surface).toEqual({ id: "scient:recordings", kind: "scient", module: "recordings" });
-    expect(normalizeScientRightPanelSurface(JSON.parse(JSON.stringify(surface)))).toEqual(surface);
-    expect(normalizeScientRightPanelSurface({ ...surface, projectId: 7 })).toBeNull();
-  });
-
   it("builds stable Sources and source-PDF descriptors", () => {
     expect(scientSourcesSurface()).toEqual({
       id: "scient:sources",
@@ -220,27 +213,6 @@ describe("Scient right-panel surfaces", () => {
       scientGeneratedPdfSurface(generatedPdf).id,
     );
     expect(scientGeneratedPdfSurface(nextRevision).source.revisionId).toBe("revision-2");
-  });
-
-  it("builds stable direct-file descriptors without embedding authorized URLs", () => {
-    const surface = scientEnvironmentFileSurface({ path: "/tmp/results/paper.pdf", line: 42 });
-    expect(surface).toEqual({
-      id: "scient:file:%2Ftmp%2Fresults%2Fpaper.pdf",
-      kind: "scient",
-      module: "file",
-      path: "/tmp/results/paper.pdf",
-      line: 42,
-    });
-    expect(JSON.stringify(surface)).not.toContain("api/assets");
-  });
-
-  it("titles a file tab by its basename for Windows paths", () => {
-    expect(
-      scientRightPanelSurfaceTitle(
-        scientEnvironmentFileSurface({ path: "C:\\Research\\figures\\result.svg" }),
-        mSource,
-      ),
-    ).toBe("result.svg");
   });
 
   it("keeps an Overleaf review tab across a restart, one per link", () => {

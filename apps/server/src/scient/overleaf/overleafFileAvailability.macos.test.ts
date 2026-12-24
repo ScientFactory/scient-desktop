@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads platform metadata only.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import { overleafFilesAvailability } from "./overleafFileAvailability.ts";

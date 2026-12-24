@@ -7,10 +7,6 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
   isOrchestrationV2WorkActive,
-  CommandId,
-  type EventId,
-  type ModelSelection,
-  type NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ContextHandoff,
@@ -23,15 +19,20 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  CommandId,
+  type EventId,
+  type NodeId,
   type ProviderSessionId,
   type ProviderThreadId,
   type ProviderTurnId,
   type RunAttemptId,
   type ThreadId,
   type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -62,7 +63,11 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { hasMessageMediaMarkup, readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
+import {
+  hasMessageMediaMarkup,
+  readMessageMediaSizes,
+  readViewedImageSize,
+} from "../assets/MessageMediaSizes.ts";
 // SCIENT-FORK: the chat keeps its own copy of the images it shows from files.
 import { ChatImageKeeper, makeChatImageCapture } from "./scient-provider/ChatImageKeeper.ts";
 import * as FileSystem from "effect/FileSystem";
@@ -96,7 +101,10 @@ import { makeRunningForkTextSnapshots } from "./scient-fork/runningForkSource.ts
 // SCIENT-FORK:START — refused child threads cannot route or reserve positions.
 import { makeRefusedChildThreads } from "./scient-fork/RefusedChildThreads.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — a Stop before native acceptance settles the declined start.
+// SCIENT-FORK:START — Stop before a receipt handles both accepted and declined starts.
+import * as Cache from "effect/Cache";
+import * as Deferred from "effect/Deferred";
+import { ImmediateStartInterrupts } from "./scient-fork/PendingStartInterrupt.ts";
 import {
   cancelDeclinedPendingStart,
   settleCancelledStart,
@@ -221,6 +229,11 @@ const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
   "command_execution",
   "dynamic_tool",
 ]);
+
+type WorktreeHandoffTool = {
+  readonly item: OrchestrationV2TurnItem;
+  readonly node: OrchestrationV2ExecutionNode | undefined;
+};
 
 type OpenRunOwnedSubagentProjection = {
   readonly subagents: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
@@ -803,6 +816,9 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
+  readonly loadWorktreeHandoffTool?: (
+    providerTurnId: ProviderTurnId,
+  ) => Effect.Effect<WorktreeHandoffTool | undefined>;
   /** Restores inline context handoffs if the provider drops this turn's prompt before persisting it. */
   readonly loadDroppedInlineHandoffs?: () => Effect.Effect<
     ReadonlyArray<OrchestrationV2ContextHandoff>,
@@ -891,13 +907,20 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const immediateInterrupts = yield* ImmediateStartInterrupts; // SCIENT-FORK
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
     const chatImageKeeper = yield* ChatImageKeeper; // SCIENT-FORK
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
-    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
-      readMessageMediaSizes(markdown, workspaceRoot).pipe(
+    const readWithinDeadline = <A, E>(
+      read: Effect.Effect<
+        A,
+        E,
+        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+      >,
+    ) =>
+      read.pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -913,6 +936,8 @@ export const layer: Layer.Layer<
         ),
         Effect.map(Option.getOrUndefined),
       );
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot));
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -933,6 +958,7 @@ export const layer: Layer.Layer<
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
+        readonly handoffTool?: WorktreeHandoffTool;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
@@ -1078,6 +1104,34 @@ export const layer: Layer.Layer<
           updatedAt: completedAt,
         };
         const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
+        // Detaching can interrupt the tool before it can report success. Commit its outcome
+        // with the handoff run so a racing Stop rejects both updates together.
+        const handoffEvents: Array<OrchestrationV2DomainEvent> = [];
+        if (input.handoffTool !== undefined) {
+          const { item, node } = input.handoffTool;
+          const common = {
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: completedAt,
+          };
+          if (node !== undefined) {
+            handoffEvents.push({
+              ...common,
+              id: yield* allocateEventId(),
+              type: "node.updated",
+              nodeId: node.id,
+              payload: { ...node, status: "completed", completedAt },
+            });
+          }
+          handoffEvents.push({
+            ...common,
+            id: yield* allocateEventId(),
+            type: "turn-item.updated",
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            payload: { ...item, status: "completed", completedAt, updatedAt: completedAt },
+          });
+        }
         const runEventId = yield* allocateEventId();
         const nodeEventId = yield* allocateEventId();
         const providerThreadEventId = yield* allocateEventId();
@@ -1119,6 +1173,7 @@ export const layer: Layer.Layer<
             // SCIENT-FORK:START
             ...cascadedSubagentEvents,
             // SCIENT-FORK:END
+            ...handoffEvents,
             ...(yield* interruptLostToolCalls({
               run: input.run,
               toolCalls: input.lostToolCalls ?? [],
@@ -1313,6 +1368,12 @@ export const layer: Layer.Layer<
           status: input.terminal.status,
           completedAt,
           childrenRunning: hasOpenSubagentProjection && cascadedSubagentEvents.length === 0,
+          ...(input.terminal.failure == null
+            ? {}
+            : {
+                failureClass: input.terminal.failure.class,
+                failureCode: input.terminal.failure.code,
+              }),
         });
         yield* input.refreshAfterTurn;
         return true;
@@ -1636,6 +1697,12 @@ export const layer: Layer.Layer<
               onRunOwnerLost?: Effect.Effect<void>,
               // SCIENT-FORK:END
             ) {
+              const completingHandoff =
+                terminal.status === "interrupted" && settledTerminal.status === "completed";
+              const handoffTool =
+                completingHandoff && input.loadWorktreeHandoffTool !== undefined
+                  ? yield* input.loadWorktreeHandoffTool(terminal.providerTurnId)
+                  : undefined;
               const restoredHandoffs =
                 settledTerminal.promptDropped === true &&
                 input.loadDroppedInlineHandoffs !== undefined
@@ -1656,7 +1723,7 @@ export const layer: Layer.Layer<
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running" as const,
-                        unlessInterruptRequested: settledTerminal !== terminal,
+                        unlessInterruptRequested: completingHandoff,
                       },
                     }),
                 ...(input.hasUnpairedRunInterruptRequest === undefined
@@ -1669,6 +1736,7 @@ export const layer: Layer.Layer<
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
+                ...(handoffTool === undefined ? {} : { handoffTool }),
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
@@ -2104,6 +2172,20 @@ export const layer: Layer.Layer<
               ? event
               : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
           }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.status === "completed" &&
+            event.turnItem.viewedImagePath !== undefined &&
+            event.turnItem.viewedImageDimensions === undefined
+          ) {
+            const viewedImageDimensions = yield* readWithinDeadline(
+              readViewedImageSize(event.turnItem.viewedImagePath, input.checkpointScope.cwd),
+            );
+            return viewedImageDimensions
+              ? { ...event, turnItem: { ...event.turnItem, viewedImageDimensions } }
+              : event;
+          }
           return event;
         });
         const routeEvent = Effect.fnUntraced(function* (
@@ -2518,24 +2600,57 @@ export const layer: Layer.Layer<
           const shouldStartProviderTurn = input.shouldStartProviderTurn;
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
-            // Stop plans under this lock from stored turns. Storing the first turn and rechecking
-            // the attempt under it means Stop either saw the turn or already settled the run.
-            const [stored, owned] = yield* threadCommands.withLock(
+            // SCIENT-FORK:START — steering also supersedes an attempt. Only a recorded
+            // Stop on this attempt targets earlier background work on the provider thread.
+            const { stored, owned, immediate } = yield* threadCommands.withLock(
               input.run.threadId,
-              Effect.all([
-                ingestDelivered(event, deliveredEvent),
-                shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
-              ]),
+              Effect.gen(function* () {
+                const owned = yield* shouldStartProviderTurn().pipe(
+                  Effect.orElseSucceed(() => true),
+                );
+                const stopped =
+                  !owned &&
+                  (yield* (
+                    input.shouldFinalizeRun?.().pipe(Effect.orElseSucceed(() => false)) ??
+                    Effect.succeed(false)
+                  )) &&
+                  (yield* input.hasUnpairedRunInterruptRequest?.() ?? Effect.succeed(false));
+                const immediate = stopped ? yield* Deferred.make<boolean>() : undefined;
+                // Register before the worker can see the receipt.
+                if (immediate !== undefined)
+                  yield* Cache.set(immediateInterrupts, input.attempt.id, {
+                    turnId: startedRootTurn.id,
+                    stopped: immediate,
+                  });
+                const stored = yield* ingestDelivered(event, deliveredEvent);
+                return { stored, owned, immediate };
+              }),
             );
             storedEventCount = stored;
             if (!owned) {
+              // A current Stop must also reach work left by earlier turns. Keep the adapter's
+              // session-close fallback for a recorded Stop that already settled the attempt.
+              const closeSession =
+                immediate !== undefined ||
+                (input.session.closeSessionOnStop === true &&
+                  (yield* input.loadRunInterruptReason?.() ?? Effect.undefined) !== undefined);
+              // SCIENT-FORK:END
               yield* Ref.get(latestProviderThread).pipe(
                 Effect.flatMap((providerThread) =>
                   input.session.interruptTurn({
                     providerThread,
                     providerTurnId: startedRootTurn.id,
+                    ...(closeSession ? { requestRuntimeRestart: true } : {}),
                   }),
                 ),
+                // SCIENT-FORK:START — a failed immediate control must leave the durable retry eligible.
+                Effect.onExit((exit) =>
+                  immediate === undefined
+                    ? Effect.void
+                    : Deferred.succeed(immediate, Exit.isSuccess(exit)),
+                ),
+                Effect.onError(() => Cache.invalidate(immediateInterrupts, input.attempt.id)),
+                // SCIENT-FORK:END
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
@@ -2764,7 +2879,7 @@ export const layer: Layer.Layer<
                       ),
                     );
                     if (handedOff) {
-                      // Its tool calls, the handoff's own among them, died with that process.
+                      // Any other open tools died with the process.
                       yield* endWorkLostAfterRootRun(completedAt);
                       return;
                     }
@@ -2910,6 +3025,7 @@ export const layer: Layer.Layer<
                         return yield* Effect.fail(writeCause);
                       }),
                     ),
+                    // oxlint-disable-next-line t3code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
                     Effect.retry({
                       schedule: Schedule.exponential("1 second").pipe(
                         Schedule.modifyDelay(({ duration }) =>
@@ -3188,4 +3304,4 @@ export const layer: Layer.Layer<
       }),
     } satisfies RunExecutionServiceV2Shape);
   }),
-);
+).pipe(Layer.provide(ImmediateStartInterrupts.layer)); // SCIENT-FORK

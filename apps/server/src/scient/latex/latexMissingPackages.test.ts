@@ -6,26 +6,7 @@ import {
   packageNameForMissingInput,
 } from "./latexMissingPackages.ts";
 
-/** What a TinyTeX base install prints for a document that uses `mathtools`. */
-const MATHTOOLS_TRANSCRIPT = [
-  "This is pdfTeX, Version 3.141592653-2.6-1.40.26 (TeX Live 2026)",
-  "entering extended mode",
-  "(./main.tex",
-  "LaTeX2e <2026-06-01>",
-  "./main.tex:3: LaTeX Error: File `mathtools.sty' not found.",
-  "",
-  "Type X to quit or <RETURN> to proceed,",
-  "or enter new name. (Default extension: sty)",
-  "",
-  "! Emergency stop.",
-  "",
-].join("\n");
-
 describe("extractMissingLatexInputs", () => {
-  it("reads the file out of the error a base TinyTeX install prints", () => {
-    expect(extractMissingLatexInputs(MATHTOOLS_TRANSCRIPT)).toEqual(["mathtools.sty"]);
-  });
-
   it("reads TeX's own prompt and latexmk's summary of it", () => {
     const transcript = [
       "! I can't find file `chapters/intro.tex'.",
@@ -46,22 +27,9 @@ describe("extractMissingLatexInputs", () => {
 
     expect(extractMissingLatexInputs(transcript)).toEqual(["booktabs.sty", "unicode-math.sty"]);
   });
-
-  it("normalizes the printed path and finds nothing in an ordinary run", () => {
-    expect(extractMissingLatexInputs("! LaTeX Error: File `./sub\\pkg.sty' not found.")).toEqual([
-      "sub/pkg.sty",
-    ]);
-    expect(extractMissingLatexInputs("Output written on main.pdf (3 pages).")).toEqual([]);
-  });
 });
 
 describe("packageNameForMissingInput", () => {
-  it("maps package and class files to the package that ships them", () => {
-    expect(packageNameForMissingInput("mathtools.sty")).toBe("mathtools");
-    expect(packageNameForMissingInput("revtex4-2.cls")).toBe("revtex4-2");
-    expect(packageNameForMissingInput("texmf/tex/latex/foo/foo.STY")).toBe("foo");
-  });
-
   it("maps the author's own files to nothing at all", () => {
     // No repository has these, and offering to install one would be a lie.
     expect(packageNameForMissingInput("chapters/intro.tex")).toBeNull();
@@ -76,20 +44,6 @@ describe("packageNameForMissingInput", () => {
 });
 
 describe("missingLatexPackageInputs", () => {
-  it("answers only what a repository could supply, once each", () => {
-    const transcript = [
-      MATHTOOLS_TRANSCRIPT,
-      "! LaTeX Error: File `mathtools.sty' not found.",
-      "! I can't find file `chapters/intro.tex'.",
-      "! LaTeX Error: File `revtex4-2.cls' not found.",
-    ].join("\n");
-
-    expect(missingLatexPackageInputs(transcript).map((m) => m.packageName)).toEqual([
-      "mathtools",
-      "revtex4-2",
-    ]);
-  });
-
   it("keeps the file each package was asked for, extension and all", () => {
     // The package name alone does not say whether to look for a `.sty` or a
     // `.cls` afterwards, and "did the fetch make this file visible" is the

@@ -1,6 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { ScientPdfEditSourceJson, type ScientPdfEditSaveResult } from "@t3tools/contracts";
+import {
+  ScientPdfEditSourceJson,
+  type ScientPdfEditSaveResult,
+} from "@t3tools/contracts/scientPdfEdits";
 import type { PreparedConnection } from "../connection/model.ts";
 import { executeScientEnvironmentHttpRequest } from "./scientEnvironmentHttp.ts";
 

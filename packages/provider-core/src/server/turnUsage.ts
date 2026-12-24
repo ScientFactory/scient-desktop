@@ -1,4 +1,5 @@
-import type { OrchestrationV2ProviderTurn, TurnTokenUsage } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 
 /** One model request's counts, as a native agent reports them; added up per provider turn. */
 export interface NativeRequestUsage {

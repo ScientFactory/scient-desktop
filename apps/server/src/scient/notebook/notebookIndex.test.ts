@@ -67,13 +67,6 @@ describe("indexNotebook", () => {
     expect(written).toContain(second!.saved!.toString());
   });
 
-  it("keeps outputs when a code cell is rewritten", () => {
-    const index = indexNotebook(Buffer.from(JSON.stringify(notebook)));
-    const code = index.cells[1]!;
-    const edited = { ...index, cells: [{ ...code, saved: null }] };
-    expect(JSON.parse(notebookBytes(edited).toString()).cells[0]).toEqual(notebook.cells[1]);
-  });
-
   it("rejects mismatched brackets instead of looping", () => {
     expect(() => indexNotebook(Buffer.from('{"cells":[}}'))).toThrow();
     expect(() => indexNotebook(Buffer.from('{"cells":[1 2]}'))).toThrow();

@@ -1,12 +1,12 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
-  ProviderInstanceId,
   type AccountSummary,
   type AccountsSnapshot,
-  type ConnectorSummary,
-  type EnvironmentId,
-  type LibraryKeyUse,
   referencedAccountId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import type { ConnectorSummary } from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { LibraryKeyUse } from "@t3tools/contracts/scient/sourcesSettings";
 import { msg } from "gt-react";
 import type { KeyUse } from "./accountsView";
 import type { MessageResolver } from "~/i18n/messages";

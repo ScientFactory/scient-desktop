@@ -3,7 +3,7 @@ import type {
   ScientLatexManagedInstallFailureStep,
   ScientLatexManagedInstallState,
   ScientLatexUnusableToolchain,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import type { LatexDocumentCompiler } from "./latexCompiler";

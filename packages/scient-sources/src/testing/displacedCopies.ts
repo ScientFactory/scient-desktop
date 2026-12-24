@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test support: reads a project's displaced-copy file.
+// oxlint-disable effecttsgo/node-builtin-import -- Test support: reads a project's displaced-copy file.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

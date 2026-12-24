@@ -3,18 +3,18 @@
  * with every request injected, so the web app runs it and a test can wire it to a receiver.
  */
 
-import {
-  type AccountSessionsApplied,
-  type AccountSessionsReceiveInput,
-  type AccountSessionsReceiveResult,
-  type AccountsSnapshot,
-  type BrowserProfileRecord,
-  type DesktopAccountsBridge,
-  type EnvironmentId,
-  type ProfileSendLog,
-  type ProfileSharedWith,
-  type SessionCookie,
-} from "@t3tools/contracts";
+import type {
+  AccountSessionsApplied,
+  AccountSessionsReceiveInput,
+  AccountSessionsReceiveResult,
+  AccountsSnapshot,
+  BrowserProfileRecord,
+  ProfileSendLog,
+  ProfileSharedWith,
+  SessionCookie,
+} from "@t3tools/contracts/scient/accounts";
+import type { DesktopAccountsBridge } from "@t3tools/contracts/scient/desktopAccountsBridge";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 

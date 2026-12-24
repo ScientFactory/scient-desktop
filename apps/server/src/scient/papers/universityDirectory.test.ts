@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { searchUniversities, universitiesFrom } from "./universityDirectory.ts";
 
 const entry = (fields: Record<string, unknown>) => ({
@@ -11,21 +12,6 @@ const entry = (fields: Record<string, unknown>) => ({
   hidden: "false",
   registrationAuthority: ["https://openathens.net"],
   ...fields,
-});
-
-it("turns directory entries into universities, the exact domain first", () => {
-  const found = universitiesFrom(
-    [
-      entry({ title: "HighWire", entityID: "https://h.org/x", scope: "x.huji.ac.il", domain: "x" }),
-      entry({}),
-    ],
-    "huji.ac.il",
-  );
-  expect(found[0]).toEqual({
-    name: "Hebrew University of Jerusalem",
-    entityId: "https://idp.huji.ac.il/openathens",
-    domain: "huji.ac.il",
-  });
 });
 
 it("hides test entries and national services that cover many universities", () => {

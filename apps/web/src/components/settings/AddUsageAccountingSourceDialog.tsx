@@ -1,4 +1,5 @@
-import { type EnvironmentId, UsageAccountingSourceId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { UsageAccountingSourceId } from "@t3tools/contracts/usageAccountingSourceId";
 import { T, useGT } from "gt-react";
 import { ExternalLinkIcon, InfoIcon } from "lucide-react";
 import { useState } from "react";

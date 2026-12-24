@@ -4,7 +4,7 @@ import type {
   ComputeResultsCompareInput,
   ComputeResultScript,
   ComputeResultSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientComputeResults";
 import {
   formatResultFigureMarkdown,
   formatResultTableCaption,
@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import type * as Schema from "effect/Schema";
 
 import { agentScope, computeFailed } from "./agentComputeScope.ts";
+import { declaredInputs, projectFilePath } from "./agentProjectPath.ts";
 
 const DEFAULT_WAIT_SECONDS = 120;
 
@@ -94,10 +95,13 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
   readonly waitSeconds?: number | undefined;
 }) {
   const scope = yield* agentScope();
+  const scriptPath = yield* projectFilePath(scope, input.path);
+  const inputs =
+    input.inputs === undefined ? undefined : yield* declaredInputs(scope, input.inputs);
   const outcome = yield* scope.gateway
     .rerunResults({
       cwd: scope.cwd,
-      scriptPath: input.path,
+      scriptPath,
       threadId: scope.threadId,
       parameters:
         input.parameters === undefined
@@ -108,7 +112,7 @@ export const runScientResults = Effect.fn("ScientResultsTools.run")(function* (i
                 JSON.stringify(value),
               ]),
             ),
-      inputs: input.inputs,
+      inputs,
     })
     .pipe(
       Effect.timeoutOption(Duration.seconds(input.waitSeconds ?? DEFAULT_WAIT_SECONDS)),
@@ -175,11 +179,13 @@ export const listScientResults = Effect.fn("ScientResultsTools.list")(function* 
         .pipe(Effect.mapError(computeFailed)),
     };
   }
+  const scriptPath =
+    input.path === undefined ? undefined : yield* projectFilePath(scope, input.path);
   const { scripts } = yield* scope.gateway
     .listResults({ cwd: scope.cwd })
     .pipe(Effect.mapError(computeFailed));
-  if (input.path === undefined) return { scripts: scripts.map(scriptForAgent) };
-  const script = scripts.find(({ latest }) => latest.scriptPath === input.path);
+  if (scriptPath === undefined) return { scripts: scripts.map(scriptForAgent) };
+  const script = scripts.find(({ latest }) => latest.scriptPath === scriptPath);
   const {
     history: { latest, revisions },
     setup,
@@ -187,10 +193,10 @@ export const listScientResults = Effect.fn("ScientResultsTools.list")(function* 
     {
       history: scope.gateway.resultHistory({
         cwd: scope.cwd,
-        scriptPath: input.path,
+        scriptPath,
         includeLatest: true,
       }),
-      setup: scope.gateway.resultSetup({ cwd: scope.cwd, scriptPath: input.path }),
+      setup: scope.gateway.resultSetup({ cwd: scope.cwd, scriptPath }),
     },
     { concurrency: "unbounded" },
   ).pipe(Effect.mapError(computeFailed));
@@ -228,10 +234,11 @@ export const scientResultMarkdown = Effect.fn("ScientResultsTools.markdown")(fun
   readonly alt?: string | undefined;
 }) {
   const scope = yield* agentScope();
+  const documentPath = yield* projectFilePath(scope, input.document);
   const target = { revision: input.revision, output: input.output, pointer: input.pointer ?? null };
   if (/\.tex$/iu.test(input.document)) {
     const placed = yield* scope.gateway
-      .placeLatexResult({ cwd: scope.cwd, documentPath: input.document, ...target })
+      .placeLatexResult({ cwd: scope.cwd, documentPath, ...target })
       .pipe(Effect.mapError(computeFailed));
     return {
       markdown: placed.insert.source,
@@ -278,7 +285,7 @@ export const scientResultMarkdown = Effect.fn("ScientResultsTools.markdown")(fun
   const { src } = yield* scope.gateway
     .placeResultFigure({
       cwd: scope.cwd,
-      documentPath: input.document,
+      documentPath,
       revision: input.revision,
       output: input.output,
     })
@@ -299,9 +306,10 @@ export const checkScientResults = Effect.fn("ScientResultsTools.check")(function
   readonly document: string;
 }) {
   const scope = yield* agentScope();
+  const documentPath = yield* projectFilePath(scope, input.document);
   if (/\.tex$/iu.test(input.document)) {
     const { scripts } = yield* scope.gateway
-      .latexResultFiles({ cwd: scope.cwd, documentPath: input.document, build: null })
+      .latexResultFiles({ cwd: scope.cwd, documentPath, build: null })
       .pipe(Effect.mapError(computeFailed));
     return {
       results: scripts.flatMap((script) =>
@@ -324,7 +332,7 @@ export const checkScientResults = Effect.fn("ScientResultsTools.check")(function
     };
   }
   const checked = yield* scope.gateway
-    .checkResults({ cwd: scope.cwd, documentPath: input.document })
+    .checkResults({ cwd: scope.cwd, documentPath })
     .pipe(Effect.mapError(computeFailed));
   return {
     results: checked.map(({ reference, line, resolution, state }) => {

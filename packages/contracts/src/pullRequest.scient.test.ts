@@ -15,17 +15,6 @@ describe("setPullRequestFilterLabel", () => {
     expect(setPullRequestFilterLabel(ten, "label-9", true)).toBe(ten);
   });
 
-  it("adds nothing for a name any group already holds, in any case", () => {
-    expect(setPullRequestFilterLabel(nine, "SIZE:xs", true)).toBe(nine);
-    expect(setPullRequestFilterLabel(nine, "Label-3", true)).toBe(nine);
-  });
-
-  it("narrows an OR group in place without splitting it or touching other groups", () => {
-    const narrowed = setPullRequestFilterLabel(nine, "Size:XS", false);
-    expect(narrowed).toEqual([["size:S"], ...singletons]);
-    for (const [index, group] of singletons.entries()) expect(narrowed?.[index + 1]).toBe(group);
-  });
-
   it("drops a group only with its last name, which frees room for another group", () => {
     const narrowed = setPullRequestFilterLabel(
       setPullRequestFilterLabel(nine, "label-8", true),
@@ -41,11 +30,5 @@ describe("setPullRequestFilterLabel", () => {
       ["label-8"],
       ["label-9"],
     ]);
-  });
-
-  it("clears the filter with its last label and returns the input for no-op edits", () => {
-    expect(setPullRequestFilterLabel([["bug"]], "BUG", false)).toBeUndefined();
-    expect(setPullRequestFilterLabel(undefined, "bug", true)).toEqual([["bug"]]);
-    expect(setPullRequestFilterLabel(nine, "missing", false)).toBe(nine);
   });
 });

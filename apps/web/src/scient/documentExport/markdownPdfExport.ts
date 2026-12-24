@@ -1,12 +1,12 @@
+import type { DocumentWarning } from "@t3tools/contracts/scientConversationExport";
 import type {
-  DocumentWarning,
   ScientDocumentPageRenderOutcome,
   ScientDocumentPageRenderRequest,
   ScientDocumentPdfPrepared,
   ScientDocumentPdfPublished,
   ScientDocumentPdfPublishInput,
   ScientMarkdownPdfPrepareInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
 import * as Schema from "effect/Schema";
 
 /**

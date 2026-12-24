@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 /**
  * Bulk requests close application admission immediately and fence nested physical checkouts.
  * Advance epochs on start/end even on failure. Same-fiber nesting may reuse ownership; awaiting

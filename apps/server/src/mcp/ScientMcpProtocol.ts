@@ -2,7 +2,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { McpProtocol, type Tool } from "effect/ai";
+import * as McpProtocol from "effect/ai/McpProtocol";
+import type * as Tool from "effect/ai/Tool";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
@@ -55,7 +56,7 @@ function scientMcpInstructions(capabilities: ReadonlySet<McpCapability>): string
 }
 
 /** Listed tools are the server's registered descriptors, so each copy is made once per tool. */
-export function makeScientToolCopy() {
+function makeScientToolCopy() {
   const standard = new WeakMap<object, unknown>();
   const outside = new WeakMap<object, unknown>();
   return <T extends object>(tool: T, isOutside: boolean): T => {

@@ -1,17 +1,16 @@
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   EnvironmentId,
   MessageId,
-  OrchestrationV2DispatchCommandError,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/shell";
 import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -45,7 +44,7 @@ import type { useQueuedRunEdit } from "./useQueuedRunEdit";
 import { toastManager } from "../ui/toast";
 // SCIENT-FORK: `/feedback` opens Send feedback to Scient.
 import { useFeedbackDraft } from "../../scient/feedback/feedbackStore";
-import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { responseContextRecord, threadContextReference } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 
@@ -75,6 +74,25 @@ vi.mock("../../lib/imageCompression", { spy: true });
 vi.mock("../../lib/attachmentUploadQueue", { spy: true });
 vi.mock("../../scient/room/roomComposer", { spy: true });
 vi.mock("../ChatView.logic", { spy: true });
+// Every server here is still saved, so a failed send returns its draft; a removed one does not.
+vi.mock("../../state/presentation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/presentation")>();
+  const { Atom } = await import("effect/reactivity");
+  const presentations = actual.environmentPresentations.presentationsAtom;
+  const saved = { entry: { target: {} } };
+  class SavedEnvironments extends Map<unknown, unknown> {
+    override get(environmentId: unknown) {
+      return super.get(environmentId) ?? saved;
+    }
+  }
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationsAtom: Atom.make((get) => new SavedEnvironments(get(presentations))) as never,
+    },
+  };
+});
 
 /** Holds the send at its submission identity, its first yield before dispatch. */
 function heldSubmissionIdentity() {
@@ -254,7 +272,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
       currentRouteThreadKeyRef: route,
       serverProjection: null,
       hasHeldQueuedRuns: false,
-      onForkConversation: noop,
+      onForkLatest: undefined,
       captureSendReadingPosition: () => ({
         atEnd: true,
         firstMessage: false,
@@ -371,6 +389,7 @@ async function setup(overrides: Partial<ComposerSendInput> = {}) {
         questionAttachmentTarget: null,
         attachmentTargetKey: composerTargetKey(target),
         fileStagingLimit: 100 * 1024 * 1024,
+        indirectUploadRoute: null,
         promptRef: input.promptRef,
         composerImagesRef,
         composerFilesRef,
@@ -650,6 +669,10 @@ describe("mounted composer send admission owner", () => {
       const requestId = RuntimeRequestId.make("local-command-feedback");
       const respond = vi.fn();
       const onForkConversation = vi.fn();
+      // The fork opens once the typed command is consumed, as ChatView's `/fork` does.
+      const onForkLatest = async (consumeCommand: () => boolean) => {
+        if (consumeCommand()) onForkConversation();
+      };
       await using fixture = await setup({
         pendingApprovals: [
           {
@@ -661,7 +684,7 @@ describe("mounted composer send admission owner", () => {
           },
         ],
         onRespondToApproval: respond,
-        onForkConversation,
+        onForkLatest,
       });
       fixture.context = { ...fixture.context, prompt, shownPendingApprovalIds: [requestId] };
       fixture.input.promptRef.current = prompt;

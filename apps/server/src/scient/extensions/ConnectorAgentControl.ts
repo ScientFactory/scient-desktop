@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolves a bundle path against the chat's folder.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolves a bundle path against the chat's folder.
 /**
  * Agents see, add and run the user's connectors, hosted and local, through the same runtime calls
  * the Extensions page makes: Discover's entries, the add, turning on and off, restarting, the test
@@ -10,14 +10,14 @@ import {
   type ConnectorAccountLabel,
   type ConnectorAddInput,
   type ConnectorSummary,
-  type ProjectId,
-  type ProviderInstanceId,
   type DiscoverEntry,
   ExtensionsError,
   isConnectorAvailableIn,
   resolveConnectorReference,
-  type VaultSecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

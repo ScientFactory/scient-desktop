@@ -1,6 +1,5 @@
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-// Subject reloads must not include the shared schema graph's cold loader work.
-import "@t3tools/contracts";
 const key = "scient:timeline-reading-position:v1";
 function storage(initial?: string) {
   const values = new Map(initial ? [[key, initial]] : []);
@@ -27,6 +26,15 @@ it("restores semantic identity after a renderer reload without persisting a bare
     scrollOffset: 99999,
     atEnd: true,
     neighborMessageIds: ["prompt"],
+    disclosures: {
+      runs: {
+        expandedRunIds: new Set([RunId.make("chosen"), RunId.make("latest")]),
+        autoExpandedRunId: RunId.make("latest"),
+      },
+      workGroups: new Set(),
+      attempts: new Set(),
+      workGroupState: { scrollPositions: new Map(), expandedEntries: new Set() },
+    },
   });
   flushTimelinePositions();
   expect(values.get(key)).not.toContain("scrollOffset");
@@ -37,9 +45,37 @@ it("restores semantic identity after a renderer reload without persisting a bare
     turnId: "turn",
     offsetWithinRow: 123.5,
     scrollOffset: 0,
+    disclosures: {
+      runs: {
+        expandedRunIds: new Set(["chosen", "latest"]),
+        autoExpandedRunId: "latest",
+      },
+    },
   });
   expect(readTimelinePosition("another-environment:thread")).toBeUndefined();
 });
+it("restores runs opened before auto-expansion as the reader's choices", async () => {
+  storage(
+    JSON.stringify([
+      [
+        "old",
+        {
+          rowId: "row",
+          offsetWithinRow: 0,
+          atEnd: false,
+          disclosures: { runs: ["chosen"] },
+        },
+      ],
+    ]),
+  );
+  vi.resetModules();
+  const { readTimelinePosition } = await import("./timelineScrollAnchoring");
+  expect(readTimelinePosition("old")?.disclosures?.runs).toEqual({
+    expandedRunIds: new Set(["chosen"]),
+    autoExpandedRunId: null,
+  });
+});
+
 it("ignores corrupt records and bounds retained thread positions", async () => {
   storage(JSON.stringify([["broken", { rowId: "row", offsetWithinRow: "bad", atEnd: false }]]));
   vi.resetModules();

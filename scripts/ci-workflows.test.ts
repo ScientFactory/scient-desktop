@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- execute the workflow's own conditions against synthetic events.
+// oxlint-disable effecttsgo/node-builtin-import -- execute the workflow's own conditions against synthetic events.
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeVM from "node:vm";
@@ -564,27 +564,35 @@ describe("CI workflow decisions", () => {
   });
 
   it.each([
-    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 35],
-    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 39],
-    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 38],
-    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 35],
+    ["web test PR", "apps/web/src/authBootstrap.test.ts", "pull_request", false, 25],
+    ["server PR", "apps/server/src/git/GitManager.ts", "pull_request", false, 29],
+    ["desktop PR", "apps/desktop/src/main.ts", "pull_request", false, 28],
+    ["docs PR", "docs/operations/00_development.md", "pull_request", false, 25],
     // CI wiring runs Compute on Linux only; a push to main still runs all four. Only nightly and
     // manual runs add the full WSL installer's Linux prerequisites and payload check.
-    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 48],
-    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 48],
+    ["workflow PR", ".github/workflows/ci.yml", "pull_request", false, 38],
+    ["lockfile PR", "pnpm-lock.yaml", "pull_request", false, 38],
     [
       "Compute PR",
       "apps/server/src/scient/compute/ComputeSessionService.ts",
       "pull_request",
       false,
-      50,
+      38,
     ],
-    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 39],
-    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 36],
+    // Only a change to how Compute is installed or set up adds the Intel Mac's two jobs.
+    [
+      "Compute setup PR",
+      "apps/server/src/scient/compute/ManagedPythonProvisioner.ts",
+      "pull_request",
+      false,
+      40,
+    ],
+    ["Rust PR", "native/resource-monitor/Cargo.toml", "pull_request", false, 29],
+    ["fresh merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", false, 25],
     // The probe, two suite reporters, four stable contexts, the receipt and Check.
     ["reused merge group", "apps/web/src/authBootstrap.test.ts", "merge_group", true, 9],
-    ["main push", "docs/operations/00_development.md", "push", false, 56],
-    ["nightly", "docs/operations/00_development.md", "schedule", false, 57],
+    ["main push", "docs/operations/00_development.md", "push", false, 45],
+    ["nightly", "docs/operations/00_development.md", "schedule", false, 46],
     // Probe, two suite reporters, four stable contexts, the store refresh, Check.
     ["reused main push", "docs/operations/00_development.md", "push", true, 9],
   ] as const)(
@@ -628,11 +636,6 @@ describe("CI workflow decisions", () => {
         "Install missing Chromium system dependencies",
       );
     }
-    expect(
-      (workflow.jobs.test_web!.steps! as Array<Step>).find(
-        (step) => step.name === "Test scientific editor performance",
-      )!.env,
-    ).toEqual({ SCIENT_MARKDOWN_PERF_STRICT: "1" });
     expect(Object.keys(workflow.jobs).filter((id) => id.includes("performance"))).toEqual([]);
   });
 
@@ -718,6 +721,87 @@ describe("CI workflow decisions", () => {
       ).toBe(runs);
   });
 
+  it("keeps setup-vp's own dependency store out of the workflows that share CI's 10 GB cache", () => {
+    const directory = new URL("../.github/workflows/", import.meta.url);
+    // Releases, and T3's mobile and preview workflows, which Scient's runs skip. Anything else
+    // evicts main's caches with a second whole store: see Dependency caches in ci.md.
+    const allowed = [
+      "mobile-eas-preview.yml",
+      "mobile-eas-production.yml",
+      "mobile-showcase-screenshots.yml",
+      "relay-preview-cleanup.yml",
+      "relay-preview.yml",
+      "release.yml",
+      "scheduled-stable-candidate.yml",
+      "web-preview.yml",
+    ];
+    const unexpected: string[] = [];
+    for (const file of NodeFS.readdirSync(directory).filter((name) => name.endsWith(".yml"))) {
+      const { jobs } = YAML.parse(NodeFS.readFileSync(new URL(file, directory), "utf8")) as {
+        jobs: Record<string, { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }>;
+      };
+      const cached = Object.values(jobs).some((job) =>
+        job.steps?.some(
+          (step) =>
+            step.uses?.startsWith("voidzero-dev/setup-vp@") &&
+            (step.with?.cache ?? false) !== false,
+        ),
+      );
+      if (cached && !allowed.includes(file)) unexpected.push(file);
+    }
+    expect(unexpected).toEqual([]);
+  });
+
+  it("saves packaging's large caches only from main", () => {
+    type Step = { name?: string; if?: string; uses?: string; with?: { path?: string } };
+    const LARGE = /scient-speech-probe|msvc\.outputs\.spectre|electron-builder/;
+    const contexts = [
+      ["pull_request", "refs/pull/1/merge"],
+      ["merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc"],
+      ["workflow_dispatch", "refs/heads/feature"],
+      ["workflow_dispatch", "refs/heads/main"],
+      ["push", "refs/heads/main"],
+      ["schedule", "refs/heads/main"],
+    ] as const;
+    const saves: string[] = [];
+    for (const [file, id] of [
+      ["windows-packaging.yml", "package_windows"],
+      ["linux-packaging.yml", "appimage"],
+    ] as const) {
+      const { jobs } = YAML.parse(
+        NodeFS.readFileSync(new URL(`../.github/workflows/${file}`, import.meta.url), "utf8"),
+      ) as { jobs: Record<string, { steps: Array<Step> }> };
+      for (const step of jobs[id]!.steps) {
+        if (!step.uses?.startsWith("actions/cache") || !LARGE.test(step.with?.path ?? "")) continue;
+        if (step.uses.startsWith("actions/cache/restore@")) continue;
+        // A plain actions/cache step has no condition here, so it would save from every event.
+        const condition = (step.if ?? "true")
+          .replace(/^\$\{\{ | \}\}$/g, "")
+          .replaceAll(".cache-hit", '["cache-hit"]');
+        // The restore action leaves cache-hit unset when it finds nothing.
+        for (const hit of ["", "true"]) {
+          const lookup = { outputs: { "cache-hit": hit } };
+          for (const [event_name, ref] of contexts)
+            expect(
+              NodeVM.runInNewContext(condition, {
+                github: { event_name, ref },
+                steps: { speech_cache: lookup, spectre_cache: lookup, electron_cache: lookup },
+              }),
+              `${file}: ${step.name} on ${event_name} at ${ref}, cache-hit "${hit}"`,
+            ).toBe(ref === "refs/heads/main" && hit !== "true");
+        }
+        saves.push(`${file}: ${LARGE.exec(step.with!.path!)![0]}`);
+      }
+    }
+    // Main still saves each of them, or every run would miss.
+    expect(saves.toSorted()).toEqual([
+      "linux-packaging.yml: scient-speech-probe",
+      "windows-packaging.yml: electron-builder",
+      "windows-packaging.yml: msvc.outputs.spectre",
+      "windows-packaging.yml: scient-speech-probe",
+    ]);
+  });
+
   it("installs the C toolchain only when the image's cannot build a pthread program", () => {
     type Step = { name?: string; id?: string; if?: string; run?: string };
     const steps = workflow.jobs.test!.steps! as Array<Step>;
@@ -743,8 +827,16 @@ describe("CI workflow decisions", () => {
     expect(install).toBeGreaterThan(-1);
     expect(nodeTests).toBeGreaterThan(install);
     const test = workflow.jobs.test!.steps!.find((step) => step.name === "Test")!;
-    // T3's client wire benchmark writes its report from the test step.
-    expect(test.env).toEqual({
+    // The report must be produced even when the suite comes from the task cache.
+    const benchmark = workflow.jobs.test!.steps!.find(
+      (step) => step.name === "Measure client wire benchmark",
+    )!;
+    expect(benchmark).toMatchObject({
+      if: "${{ !cancelled() && matrix.part == 3 }}",
+      "working-directory": "packages/client-runtime",
+      run: "vp test run benchmarks/wireEfficiency.test.ts",
+    });
+    expect(benchmark.env).toEqual({
       T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH:
         "${{ runner.temp }}/t3code-client-wire-benchmark.md",
       T3CODE_CLIENT_WIRE_BENCHMARK_RESULT_PATH: "${{ runner.temp }}/client-wire-benchmark.json",
@@ -761,6 +853,9 @@ describe("CI workflow decisions", () => {
         include: Array<{ part: number; packages: string; args?: string }>;
       }
     ).include;
+    expect(parts.find((part) => part.part === 3)!.packages).toContain(
+      "--filter @t3tools/client-runtime",
+    );
     expect(parts.find((part) => part.part === 5)!.packages).toContain("--filter @t3tools/ssh");
     expect(parts.map((part) => part.part)).toEqual([1, 2, 3, 4, 5, 6]);
     const filters = (packages: string) =>

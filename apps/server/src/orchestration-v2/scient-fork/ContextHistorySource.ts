@@ -2,20 +2,19 @@ import { summaryChunkSql, verifyHistoryBody } from "./SummaryFrames.ts";
 /** SCIENT-OWNED. Immutable handoff membership uses the existing history owners.
  * Bodies are kept only before their owner rewrites them. Legacy payloads remain
  * lossless; routine reads return a reference before SQLite creates JS strings. */
+import { ContextHandoffId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ContextHandoffId,
   IDLE_COMPACTION_TEXT,
   OrchestrationV2HistoricalMessage,
   OrchestrationV2ContextHandoffJson,
-  ThreadId,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import {
   createHistorySelection,
   historyCost,
@@ -28,13 +27,13 @@ import { JAVASCRIPT_TRIM_WHITESPACE } from "../deferredCommandMessage.ts";
 import { forkContextFilter, readForkContext } from "./ForkContextBoundary.ts";
 import { presentInheritedItem } from "./ForkHistory.ts";
 import { decodeTurnItemRow } from "./projectionRowJson.ts";
-import { handoffMetadataSql } from "./ContextHistorySql.ts";
+import { handoffMetadataSql, handoffReferenceCasesSql } from "./ContextHistorySql.ts";
 import { readJsonStringFieldPage } from "./JsonStringFieldPage.ts";
 import {
   HANDOFF_ITEM_SUMMARY_BODY_FIELD,
   SHARED_SUMMARY_FIELD,
   convertLegacySourceToShared,
-  listLargeHandoffItemSummaries,
+  scanHandoffItemSummaries,
   readSharedSource,
   shareHandoffItemSummary,
 } from "./SharedHistoryBodies.ts";
@@ -241,13 +240,16 @@ export const shareLegacyContextHistories = Effect.fn("ContextHistory.shareLegacy
   const counts = { converted: 0, skipped: 0, failed: 0, items: 0 };
   let after = "";
   while (true) {
-    const rows = yield* sql<{ readonly source_id: string }>`
-      SELECT source.source_id FROM scient_handoff_legacy_sources AS source
-      WHERE source.source_id > ${after} AND NOT EXISTS (
-        SELECT 1 FROM scient_handoff_shared_sources AS shared WHERE shared.source_id = source.source_id)
-      ORDER BY source.source_id LIMIT 16`;
+    // Already shared sources count toward the scan budget too.
+    const rows = yield* sql<{ readonly source_id: string; readonly candidate: number }>`
+      SELECT source.source_id, NOT EXISTS (
+        SELECT 1 FROM scient_handoff_shared_sources AS shared WHERE shared.source_id = source.source_id
+      ) AS candidate FROM scient_handoff_legacy_sources AS source
+      WHERE source.source_id > ${after}
+      ORDER BY source.source_id LIMIT 128`.pipe(readOnly);
     if (rows.length === 0) break;
     for (const row of rows) {
+      if (!row.candidate) continue;
       const result = yield* shareLegacyContextHistory(
         sql,
         ContextHandoffId.make(row.source_id),
@@ -266,13 +268,15 @@ export const shareLegacyContextHistories = Effect.fn("ContextHistory.shareLegacy
       yield* between;
     }
     after = rows.at(-1)!.source_id;
+    yield* between;
   }
   // Timeline items whose large summary equals their own converted source's summary.
   let afterItem = "";
   while (true) {
-    const rows = yield* listLargeHandoffItemSummaries(sql, afterItem);
+    const rows = yield* scanHandoffItemSummaries(sql, afterItem);
     if (rows.length === 0) return counts;
     for (const row of rows) {
+      if (!row.candidate) continue;
       const result = yield* shareHandoffItemSummary(sql, row.turn_item_id).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not share a handoff item summary", {
@@ -286,6 +290,7 @@ export const shareLegacyContextHistories = Effect.fn("ContextHistory.shareLegacy
       yield* between;
     }
     afterItem = rows.at(-1)!.turn_item_id;
+    yield* between;
   }
 });
 
@@ -407,8 +412,10 @@ export class ContextHistoryReadError extends Schema.TaggedError<ContextHistoryRe
 const contextItemSql = (
   sql: SqlClient.SqlClient,
   payload: import("effect/sql/Statement").Fragment,
+  viewThreadId: import("effect/sql/Statement").Fragment,
 ) => sql`
   CASE json_extract(${payload}, '$.type')
+    ${handoffReferenceCasesSql(sql, payload, viewThreadId)}
     WHEN 'file_change' THEN json_remove(${payload}, '$.diffStr', '$.oldStr', '$.newStr')
     WHEN 'user_message' THEN CASE
       WHEN EXISTS (
@@ -598,10 +605,10 @@ const contextCandidates = Effect.fn("ContextHistory.candidates")(function* (
             AND json_valid(item.payload_json) AND json_valid(decoded.payload)
             AND item.type = json_extract(item.payload_json, '$.type')
             AND item.type = json_extract(decoded.payload, '$.type')
-            THEN octet_length(decoded.payload) END
-          FROM (SELECT CAST(scient_unpack_v1(item.scient_packed) AS TEXT) AS payload) AS decoded
+            THEN octet_length(${contextItemSql(sql, sql`decoded.payload`, sql`history.view_thread_id`)}) END
+          FROM (SELECT CAST(scient_unpack_v1(item.scient_packed) AS TEXT) AS payload LIMIT -1 OFFSET 0) AS decoded
         )
-        ELSE octet_length(${contextItemSql(sql, payload)})
+        ELSE octet_length(${contextItemSql(sql, payload, sql`history.view_thread_id`)})
       END AS bytes
     FROM (${handoffHistoryRowsSql(sql, sql`${source.id}`)}) AS history
     LEFT JOIN scient_handoff_frozen_items AS body ON body.body_id = history.body_id
@@ -666,32 +673,35 @@ const readCapturedPage = (
   sql: SqlClient.SqlClient,
   page: ReadonlyArray<{ readonly row: CapturedItem }>,
 ) => sql<{ readonly payload_json: string }>`
-  SELECT CASE WHEN frozen.item_json IS NULL AND body.item_json IS NULL AND item.packed_output
-    THEN item.payload_json
-    ELSE ${contextItemSql(sql, sql`COALESCE(frozen.item_json, body.item_json, item.payload_json)`)}
-  END AS payload_json
-  FROM json_each(${encodeJson(page.map(({ row }) => row))}) AS requested
-  LEFT JOIN scient_handoff_frozen_items AS body
-    ON body.body_id = json_extract(requested.value, '$.body_id')
-  LEFT JOIN scient_fork_frozen_items AS frozen
-    ON frozen.thread_id = json_extract(requested.value, '$.view_thread_id')
-    AND frozen.position = json_extract(requested.value, '$.fork_position')
-  LEFT JOIN scient_read_turn_items AS item
-    ON item.turn_item_id = json_extract(requested.value, '$.source_item_id')
-    AND item.thread_id = json_extract(requested.value, '$.source_thread_id')
-  ORDER BY requested.key
+  SELECT ${contextItemSql(sql, sql`payload`, sql`view_thread_id`)} AS payload_json
+  FROM (
+    SELECT requested.key AS position, COALESCE(frozen.item_json, body.item_json, item.payload_json) AS payload,
+      json_extract(requested.value, '$.view_thread_id') AS view_thread_id
+    FROM json_each(${encodeJson(page.map(({ row }) => row))}) AS requested
+    LEFT JOIN scient_handoff_frozen_items AS body
+      ON body.body_id = json_extract(requested.value, '$.body_id')
+    LEFT JOIN scient_fork_frozen_items AS frozen
+      ON frozen.thread_id = json_extract(requested.value, '$.view_thread_id')
+      AND frozen.position = json_extract(requested.value, '$.fork_position')
+    LEFT JOIN scient_read_turn_items AS item
+      ON item.turn_item_id = json_extract(requested.value, '$.source_item_id')
+      AND item.thread_id = json_extract(requested.value, '$.source_thread_id')
+    -- Prevent SQLite from inlining a packed decode into every reference field.
+    LIMIT -1 OFFSET 0
+  ) ORDER BY position
 `;
 
 const capturedMessage = Effect.fn("ContextHistorySource.read")(function* (
   row: CapturedItem,
   payload: string,
+  attachmentsDir: string | undefined,
 ) {
   const original = yield* decodeTurnItemRow(payload);
   const item =
     row.fork_position === null || original.threadId === row.view_thread_id
       ? original
       : presentInheritedItem(original, row.fork_position, ThreadId.make(row.view_thread_id));
-  const message = historicalMessage(limitCommandOutput(withContextSources(item)));
+  const message = historicalMessage(limitCommandOutput(withContextSources(item, attachmentsDir)));
   return message === null
     ? null
     : {
@@ -710,7 +720,7 @@ const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(funct
 ) {
   const shared = yield* readSharedSource(sql, sourceId);
   if (shared !== undefined)
-    return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+    return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
       field: SHARED_SUMMARY_FIELD,
       alignedFrames: true,
       offset,
@@ -728,7 +738,7 @@ const readContextSummaryPage = Effect.fn("ContextHistory.readSummaryPage")(funct
         return rows[0].chunk;
       }),
     });
-  return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+  return yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
     field: "summaryText",
     offset,
     maxChars,
@@ -759,6 +769,7 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     readonly coverage: string;
     readonly budget: number;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
+    readonly attachmentsDir?: string;
   },
 ) {
   let coverage = input.coverage;
@@ -818,7 +829,11 @@ const selectCapturedContextHistory = Effect.fn("ContextHistory.selectCaptured")(
     const bodies = yield* readCapturedPage(sql, page);
     for (const [offset, { index, row }] of page.entries()) {
       if (!selection.canRead(candidates[index]!)) continue;
-      const message = yield* capturedMessage(row, bodies[offset]!.payload_json);
+      const message = yield* capturedMessage(
+        row,
+        bodies[offset]!.payload_json,
+        input.attachmentsDir,
+      );
       admit(index, message);
     }
     page.length = 0;
@@ -969,7 +984,7 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
         return {
           handoff,
           textBytes: saved.bytes,
-          ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+          ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
             field: SHARED_SUMMARY_FIELD,
             alignedFrames: true,
             offset,
@@ -993,7 +1008,7 @@ AND json_extract(COALESCE(frozen.item_json, item.payload_json), '$.contextHandof
       return {
         handoff,
         textBytes: saved.bytes,
-        ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError>({
+        ...(yield* readJsonStringFieldPage<E | ContextHistoryReadError | SqlError.SqlError>({
           field: "summary",
           offset,
           maxChars,

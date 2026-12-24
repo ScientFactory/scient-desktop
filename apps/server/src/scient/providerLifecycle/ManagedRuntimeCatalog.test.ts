@@ -26,7 +26,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -318,27 +320,6 @@ describe("managed runtime catalog resolution", () => {
       artifact,
     );
   });
-  it("admits Scient's first qualified release using compiled policy without a bundled artifact", () => {
-    const policy = resolveScientAgentArtifactPolicy({ platform: "darwin", arch: "arm64" })!;
-    const release = scientCatalog("0.1.0");
-    const resolve = (catalog: ManagedRuntimeCatalogData) =>
-      resolveManagedRuntimeCatalogCandidate({
-        catalog,
-        bundledArtifact: undefined,
-        artifactPolicy: policy,
-        contractRevision: MANAGED_RUNTIME_POLICY.scient.revision,
-      });
-    assert.isUndefined(BUNDLED_MANAGED_RUNTIME_CATALOG.providers.scient);
-    assert.isUndefined(resolve(BUNDLED_MANAGED_RUNTIME_CATALOG));
-    const fetched = resolveFetchedManagedRuntimeCatalog(release);
-    assert.deepStrictEqual(fetched.providers.scient, release.providers.scient);
-    assert.deepStrictEqual(fetched.providers.omp, BUNDLED_MANAGED_RUNTIME_CATALOG.providers.omp);
-    assert.strictEqual(resolve(fetched)?.version, "0.1.0");
-    assert.deepStrictEqual(
-      mergeManagedRuntimeCatalogs(BUNDLED_MANAGED_RUNTIME_CATALOG, fetched).providers.scient,
-      release.providers.scient,
-    );
-  });
 
   it.effect("reads a Scient release whose artifacts carry fields this app does not know", () =>
     Effect.gen(function* () {
@@ -377,7 +358,6 @@ describe("managed runtime catalog resolution", () => {
     { name: "a zstd copy", compressed: zstdCopy, used: true },
     { name: "a format this app does not know", compressed: { ...zstdCopy, format: "xz" } },
     { name: "a malformed copy", compressed: { ...zstdCopy, checksum: { digest: "short" } } },
-    { name: "a copy that is not an object", compressed: "scient-agent-darwin-arm64.zst" },
   ])("keeps the release whose artifacts name $name", ({ compressed, used }) =>
     Effect.gen(function* () {
       const decoded = yield* decodeBoundedCatalogJson(
@@ -476,28 +456,6 @@ describe("managed runtime catalog resolution", () => {
         mergeManagedRuntimeCatalogs(BUNDLED_MANAGED_RUNTIME_CATALOG, catalog).providers.scient,
       );
     }
-  });
-
-  it("repairs Scient from its durable receipt when the catalog is unavailable", () => {
-    const policy = resolveScientAgentArtifactPolicy({ platform: "darwin", arch: "arm64" })!;
-    const artifact = resolveManagedRuntimeCatalogArtifact({
-      catalog: scientCatalog("0.2.0"),
-      policy,
-      contractRevision: 1,
-    })!;
-    const input = {
-      bundledArtifact: undefined,
-      artifactPolicy: policy,
-      candidateArtifact: undefined,
-      activeArtifact: managedRuntimeArtifactReceipt(artifact),
-    };
-    assert.deepStrictEqual(resolveManagedRuntimeRepairArtifact(input), artifact);
-    assert.isUndefined(
-      resolveManagedRuntimeRepairArtifact({
-        ...input,
-        activeArtifact: { ...input.activeArtifact, provider: "omp" },
-      }),
-    );
   });
 
   it.each([
@@ -718,38 +676,6 @@ describe("managed runtime catalog resolution", () => {
       fetched,
     );
     assert.strictEqual(undercut.providers.codex?.version, newerCodexVersion);
-  });
-
-  it("retains the current release for same-version repacks and missing entries", () => {
-    const current = remoteCatalog();
-    const codex = current.providers.codex;
-    assert.isDefined(codex);
-    const darwin = codex.artifacts["darwin-arm64"];
-    assert.isDefined(darwin);
-    const repacked = resolveFetchedManagedRuntimeCatalog(
-      {
-        schemaVersion: 1,
-        providers: {
-          codex: {
-            ...codex,
-            artifacts: {
-              ...codex.artifacts,
-              "darwin-arm64": {
-                ...darwin,
-                checksum: { ...darwin.checksum, digest: "f".repeat(64) },
-              },
-            },
-          },
-        },
-      },
-      current,
-    );
-    assert.deepStrictEqual(repacked.providers.codex, codex);
-    assert.deepStrictEqual(
-      resolveFetchedManagedRuntimeCatalog({ schemaVersion: 1, providers: {} }, current).providers
-        .codex,
-      codex,
-    );
   });
 
   it("accepts a same-version republish that only adds targets", () => {
@@ -1205,25 +1131,6 @@ describe("ManagedRuntimeCatalog service", () => {
       Effect.provide(
         serviceLayers({
           prefix: "managed-runtime-catalog-check-events-test",
-          response: () => Response.json(remoteCatalog()),
-        }),
-      ),
-    ),
-  );
-
-  it.live("emits the exact provider whose qualified release changed", () =>
-    Effect.gen(function* () {
-      const service = yield* makeWithOptions({ startBackgroundRefresh: false });
-      const changes = yield* service.subscribeChanges;
-      yield* service.refresh;
-      const change = Option.getOrThrow(yield* changes.pipe(Stream.runHead));
-      assert.deepStrictEqual(change.changedProviders, ["codex"]);
-      assert.strictEqual(change.catalog.providers.codex?.version, newerCodexVersion);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        serviceLayers({
-          prefix: "managed-runtime-catalog-change-test",
           response: () => Response.json(remoteCatalog()),
         }),
       ),

@@ -5,14 +5,14 @@ import { page } from "vite-plus/test/browser";
 import {
   AccountId,
   defaultAccountControls,
-  EnvironmentId,
   type AccountSummary,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { render, stubGlobal } from "../../../test/render";
 import { VerificationCode } from "./VerificationCode";
-import { HujiSetup } from "./HujiSetup";
 import { AccountDialog } from "./AccountDialog";
+import { HujiSetup } from "./HujiSetup";
 
 const emptySnapshot: AccountsSnapshot = {
   agentAccess: true,
@@ -245,43 +245,48 @@ it("signs in to a signed-in suggestion through Scient, in its profile, only wher
   expect(closed).toHaveBeenCalledOnce();
 });
 
-it("keeps a university password finding in the editor beside the password", async () => {
-  const account: AccountSummary = {
-    accountId: AccountId.make("acc_synthetic01"),
-    name: "Example library",
-    details: {
-      kind: "website",
-      username: "reader",
-      sites: ["example.edu"],
-      institution: {
-        name: "Example",
-        domain: "example.edu",
-        entityId: "https://idp.example.edu/sso",
-      },
+const exampleUniversity = (): AccountSummary => ({
+  accountId: AccountId.make("acc_synthetic01"),
+  name: "Example library",
+  details: {
+    kind: "website",
+    username: "reader",
+    sites: ["example.edu"],
+    institution: {
+      name: "Example",
+      domain: "example.edu",
+      entityId: "https://idp.example.edu/sso",
     },
-    secrets: { password: { source: { type: "scient" } } },
-    controls: defaultAccountControls("website"),
-    status: "ready",
-    createdAt: "2026-10-26T00:00:00.000Z",
-    updatedAt: "2026-10-26T00:00:00.000Z",
-  };
+  },
+  secrets: { password: { source: { type: "scient" } } },
+  controls: defaultAccountControls("website"),
+  status: "ready",
+  createdAt: "2026-10-26T00:00:00.000Z",
+  updatedAt: "2026-10-26T00:00:00.000Z",
+});
+
+it("keeps a legacy university local until the person chooses all profiles", async () => {
+  const account = exampleUniversity();
   await using _screen = await render(
     <AccountDialog
       environmentId={EnvironmentId.make("synthetic")}
-      snapshot={{
-        ...emptySnapshot,
-        accounts: [account],
-        passwordHealth: [{ accountId: account.accountId, finding: "leaked" }],
-      }}
+      snapshot={{ ...emptySnapshot, accountsProtocol: 13, accounts: [account] }}
       account={account}
       canWrite
       onClose={() => undefined}
     />,
   );
-  await expect.element(page.getByText("Password · Leaked")).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Fix", exact: true }))
-    .not.toBeInTheDocument();
+  const select = page.getByRole("combobox", { name: "University access" });
+  await expect.element(select).toHaveValue("selected");
+  await select.selectOptions("all");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(browser.saved.at(-1)).toMatchObject({
+      accountId: account.accountId,
+      details: { universityProfiles: "all" },
+      secrets: {},
+    }),
+  );
 });
 
 it("enables HUJI only on supporting servers and shares just the chosen website password", async () => {
@@ -704,44 +709,7 @@ it("prefills an editable ID for the same HUJI version and discards edits when th
   expect(enrollHuji).toHaveBeenCalledTimes(1);
 });
 
-it("offers the HUJI address of the account's browser profile", async () => {
-  const account: AccountSummary = {
-    accountId: AccountId.make("acc_synthetic01"),
-    name: "Example library",
-    details: { kind: "website", sites: ["huji.ac.il"], profileId: "work" },
-    secrets: {},
-    controls: defaultAccountControls("website"),
-    status: "ready",
-    createdAt: "2026-10-26T00:00:00.000Z",
-    updatedAt: "2026-10-26T00:00:00.000Z",
-  };
-  const google: AccountSummary = {
-    ...account,
-    accountId: AccountId.make("acc_synthetic02"),
-    details: {
-      kind: "website",
-      sites: ["google.com"],
-      profileId: "work",
-      username: "reader@mail.huji.ac.il",
-    },
-  };
-  using _bridge = stubGlobal("desktopBridge", { accounts: { enrollHuji: vi.fn() } });
-  await using _screen = await render(
-    <HujiSetup
-      environmentId={EnvironmentId.make("synthetic")}
-      account={account}
-      snapshot={{ ...emptySnapshot, accounts: [account, google] }}
-      canEnroll
-      accountsProtocol={10}
-      onSaved={() => undefined}
-      onClose={() => undefined}
-    />,
-  );
-  await page.getByRole("button", { name: /Continue with HUJI/ }).click();
-  await expect.element(page.getByText("reader@mail.huji.ac.il")).toBeVisible();
-});
-
-it("only requests a verification code on demand and hides it on blur", async () => {
+it("shows the code on open, keeps it on blur and replaces it at the server deadline", async () => {
   const account: AccountSummary = {
     accountId: AccountId.make("acc_synthetic04"),
     name: "Example",
@@ -753,7 +721,11 @@ it("only requests a verification code on demand and hides it on blur", async () 
     updatedAt: "2026-10-26T00:00:00.000Z",
   };
   const before = browser.saved.length;
-  await using _screen = await render(
+  browser.setupError
+    .mockReturnValueOnce({ ok: true, value: { value: "123456", remainingMs: 15000 } })
+    .mockReturnValueOnce({ ok: true, value: { value: "654321", remainingMs: 60000 } });
+  using now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  await using screen = await render(
     <VerificationCode
       account={account}
       environmentId={EnvironmentId.make("synthetic")}
@@ -761,17 +733,41 @@ it("only requests a verification code on demand and hides it on blur", async () 
     />,
   );
   await expect.element(page.getByText("reader@example.org · Work")).toBeVisible();
-  expect(browser.saved).toHaveLength(before);
-  browser.setupError.mockReturnValueOnce({
-    ok: true,
-    value: { value: "123456", remainingMs: 15000 },
-  });
-  await page.getByRole("button", { name: "Show", exact: true }).click();
-  expect(browser.saved.at(-1)).toEqual({ accountId: account.accountId, field: "verification" });
+  const request = {
+    accountId: account.accountId,
+    field: "verification",
+    verificationViewId: expect.any(String),
+  };
+  expect(browser.saved.slice(before)).toEqual([request]);
   await expect.element(page.getByText("123456")).toBeVisible();
+  await expect.element(page.getByText("15s")).toBeVisible();
   expect(
     parseFloat(getComputedStyle(page.getByText("123456").element()).fontSize),
   ).toBeGreaterThanOrEqual(20);
   window.dispatchEvent(new Event("blur"));
+  await expect.element(page.getByText("123456")).toBeVisible();
+  now.mockReturnValue(Date.now() + 15000);
+  await expect.element(page.getByText("654321")).toBeVisible();
+  await expect.element(page.getByText("60s")).toBeVisible();
   await expect.element(page.getByText("123456")).not.toBeInTheDocument();
+  expect(browser.saved.slice(before)).toEqual([request, browser.saved[before]]);
+  await screen.rerender(<div />);
+  now.mockReturnValue(Date.now() + 60000);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(browser.saved.slice(before)).toEqual([request, request]);
+});
+
+it("offers a retry if a verification code cannot be read", async () => {
+  browser.setupError
+    .mockReturnValueOnce({ ok: false, message: "Check the authenticator setup." })
+    .mockReturnValueOnce({ ok: true, value: { value: "12345678", remainingMs: 30000 } });
+  await using _screen = await render(
+    <VerificationCode
+      account={exampleUniversity()}
+      environmentId={EnvironmentId.make("synthetic")}
+    />,
+  );
+  await expect.element(page.getByText("Check the authenticator setup.")).toBeVisible();
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect.element(page.getByText("12345678")).toBeVisible();
 });

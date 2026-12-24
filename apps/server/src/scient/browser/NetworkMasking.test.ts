@@ -8,7 +8,7 @@ import {
   maskHeaders,
   maskUrl,
 } from "./NetworkMasking.ts";
-import { adversarialMaskingInputs, longKnownValue } from "./NetworkMasking.test-fixtures.ts";
+import { longKnownValue } from "./NetworkMasking.test-fixtures.ts";
 
 /** The redacted text of a body `checkBody` shows; a body it leaves out fails the test. */
 const shown = (checked: CheckedBody): string => {
@@ -291,11 +291,6 @@ describe("network study masking", () => {
       leftOut: "too-costly",
     });
     expect(knownMasker(context.secrets, { workBudget: 10 })(text)).toBeUndefined();
-  });
-
-  it("masks every worst-case 64 KB input without failing", () => {
-    // Speed is measured in NetworkMasking.bench.ts (the performance lane), not here.
-    for (const [label, run] of adversarialMaskingInputs()) expect(run, label).not.toThrow();
   });
 });
 

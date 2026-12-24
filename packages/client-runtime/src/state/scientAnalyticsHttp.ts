@@ -1,4 +1,4 @@
-import type { ScientAnalyticsUiEvent } from "@t3tools/contracts";
+import type { ScientAnalyticsUiEvent } from "@t3tools/contracts/scientAnalytics";
 import * as Effect from "effect/Effect";
 
 import type { PreparedConnection } from "../connection/model.ts";

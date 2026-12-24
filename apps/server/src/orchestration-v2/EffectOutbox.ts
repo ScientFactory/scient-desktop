@@ -3,20 +3,22 @@ import {
   CheckpointScopeId,
   CommandId,
   MessageId,
-  ModelSelection,
   NodeId,
   NonNegativeInt,
-  OrchestrationV2ProviderThread,
   ProviderSessionId,
   RunAttemptId,
-  ProviderApprovalDecision,
-  ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  ProviderApprovalDecision,
+  ProviderUserInputAnswers,
+} from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -41,6 +43,10 @@ import { checkpointCaptureLaneBarrier } from "./scient-fork/CheckpointCaptureLan
 // SCIENT-FORK:END checkpoint-capture-lane
 // SCIENT-FORK:START — receipt-aware Stop uses a private run interrupt request.
 import { PendingStartInterruptRequest } from "./scient-fork/PendingStartInterrupt.ts";
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START — stable retry reason stored in last_error only for a missing receipt.
+export const WAITING_FOR_PROVIDER_RECEIPT = "provider-run.interrupt:receipt_pending";
 // SCIENT-FORK:END
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
@@ -365,6 +371,10 @@ export interface EffectOutboxV2Shape {
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   /** Resolves once the effect is neither pending nor running, or right away when it does not exist. */
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
+  /** Resolves once the thread's interrupted turns have been resumed or declined. */
+  readonly awaitRestartContinuations: (
+    threadId: ThreadId,
+  ) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
     EffectOutboxError
@@ -555,6 +565,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     ? sql`active.effect_type != 'provider-runtime.continue'`
                     : sql`1 = 1`
                 }
+                -- SCIENT-FORK:START pending-child-stop
+                -- Only a retry records the missing receipt, and each claim clears it. This gives
+                -- the parent the first attempt without making children wait for its receipt.
+                AND NOT (
+                  candidate.effect_type = 'delegated-tasks.stop'
+                  AND active.effect_type = 'provider-run.interrupt'
+                  AND active.command_id = candidate.command_id
+                  AND active.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT}
+                )
+                -- SCIENT-FORK:END pending-child-stop
                 -- SCIENT-FORK:START rollback-prune-ordering
                 -- A rollback prune is file cleanup after the rewind committed. Each attempt rechecks
                 -- every owner under the thread lock, and it can defer indefinitely while a native
@@ -814,6 +834,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         yield* signalSettled([effectId]);
       }),
+      awaitRestartContinuations: Effect.fn("EffectOutbox.awaitRestartContinuations")(
+        function* (threadId) {
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+          `.pipe(NodeSqliteClient.readOnly);
+          yield* Effect.forEach(rows, ({ effect_id }) => service.awaitSettled(effect_id), {
+            discard: true,
+          });
+        },
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "await-restart-continuations", cause }),
+        ),
+      ),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`

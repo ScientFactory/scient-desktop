@@ -1,5 +1,5 @@
 import { mSource } from "gt-react";
-import { DOMSerializer, type Node as ProseMirrorNode } from "prosemirror-model";
+import { type Node as ProseMirrorNode } from "prosemirror-model";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { DecorationSet, type EditorView } from "prosemirror-view";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -121,7 +121,7 @@ describe("Scient math node view", () => {
     _clearOwnedDOM(_fixture);
   });
 
-  it("does not overwrite a focused source field during an external render", async () => {
+  it("leaves a field an input method is composing in alone during an outside change", async () => {
     await using _fixture = _createFixture();
 
     const type = { name: "display_math" };
@@ -138,6 +138,7 @@ describe("Scient math node view", () => {
     expect(sourceEditor).not.toBeNull();
     sourceEditor!.hidden = false;
     sourceEditor!.focus();
+    sourceEditor!.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     sourceEditor!.value = "composing value";
 
     expect(
@@ -153,15 +154,40 @@ describe("Scient math node view", () => {
     _clearOwnedDOM(_fixture);
   });
 
-  it("keeps an authored backslash display delimiter in serialized DOM", () => {
-    const math = scientMarkdownSchema.nodes.display_math!.create({
-      delimiter: "\\[",
-      tex: "E = mc^2",
-    });
-    const dom = DOMSerializer.fromSchema(scientMarkdownSchema).serializeNode(math);
+  it("shows an outside change in the focused field, keeping the caret by its text", async () => {
+    await using _fixture = _createFixture();
 
-    expect(dom.textContent).toBe("\\[\nE = mc^2\n\\]");
-    expect((dom as HTMLElement).dataset.delimiter).toBe("\\[");
+    const type = { name: "display_math" };
+    const node = { attrs: { tex: "a+b=c" }, type } as unknown as ProseMirrorNode;
+    const view = { dispatch: vi.fn(), focus: vi.fn() } as unknown as EditorView;
+    const nodeView = createScientMathNodeView(
+      node,
+      view,
+      () => 0,
+      () => mSource,
+    );
+    document.body.append(_ownDOM(_fixture, nodeView.dom));
+    const sourceEditor = nodeView.dom.querySelector("textarea")!;
+    sourceEditor.hidden = false;
+    sourceEditor.focus();
+    // The caret after "a+b"; an outside change puts "x" before it and "!" after it.
+    sourceEditor.setSelectionRange(3, 3);
+    nodeView.update?.(
+      { attrs: { tex: "xa+b=c" }, type } as unknown as ProseMirrorNode,
+      [],
+      DecorationSet.empty,
+    );
+    nodeView.update?.(
+      { attrs: { tex: "xa+b=c!" }, type } as unknown as ProseMirrorNode,
+      [],
+      DecorationSet.empty,
+    );
+    expect(sourceEditor.value).toBe("xa+b=c!");
+    expect([sourceEditor.selectionStart, sourceEditor.selectionEnd]).toEqual([4, 4]);
+    expect(document.activeElement).toBe(sourceEditor);
+
+    nodeView.destroy?.();
+    _clearOwnedDOM(_fixture);
   });
 
   it("commits inline math IME text once when composition ends", async () => {

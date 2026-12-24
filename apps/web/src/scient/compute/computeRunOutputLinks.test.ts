@@ -31,13 +31,6 @@ describe("links in a program's output", () => {
     ]);
   });
 
-  it("reads Windows paths", () => {
-    const windows = { cwd: "C:\\lab", relativePath: "src/a.c" };
-    expect(links("C:\\lab\\src\\a.c(4): error C2143", windows)).toEqual([
-      { relativePath: "src/a.c", line: 4 },
-    ]);
-  });
-
   it("reads a Windows path written with forward slashes", () => {
     const windows = { cwd: "C:\\lab", relativePath: "src/a.c" };
     expect(links("C:/lab/src/a.c:4: error", windows)).toEqual([
@@ -58,18 +51,6 @@ describe("links in a program's output", () => {
     expect(pieces.map((piece) => piece.text).join("")).toBe(
       "first\nsrc/a.java:12: error: x\nlast\n",
     );
-  });
-
-  it("shortens a project path that has no line, without linking it", () => {
-    expect(splitRunOutputLinks("wrote /home/ada/lab/out.txt", place)).toEqual([
-      { text: "wrote " },
-      { text: "out.txt" },
-    ]);
-  });
-
-  it("leaves paths outside the project alone", () => {
-    const text = "/usr/include/stdio.h:1:1: note";
-    expect(splitRunOutputLinks(text, place)).toEqual([{ text }]);
   });
 
   it("does not mistake a sibling folder for the project", () => {

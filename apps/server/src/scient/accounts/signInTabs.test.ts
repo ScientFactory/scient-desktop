@@ -1,9 +1,9 @@
 import {
   AccountId,
-  BrowserProfileId,
   defaultAccountControls,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
 import { expect, it } from "@effect/vitest";
 import * as Redacted from "effect/Redacted";
 import { foldStoredAccounts, withStoredAccountsFolded } from "./AccountPersistence.ts";

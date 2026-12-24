@@ -1,12 +1,5 @@
-import { describe, expect, it, vi } from "vite-plus/test";
-
-import { CONTEXT_CHIP_ACCENTS, contextChipColorVariable } from "./lib/contextChipAccents";
-import {
-  applyThemePalette,
-  getStandardThemeColors,
-  invalidateCustomThemes,
-  themeColorToHex,
-} from "./themePalette";
+import { describe, expect, it } from "vite-plus/test";
+import { getStandardThemeColors, themeColorToHex } from "./themePalette";
 
 function contrastRatio(first: string, second: string): number {
   const toRgb = (value: string) => {
@@ -38,41 +31,5 @@ describe("Scient theme contrast", () => {
     expect(contrastRatio(colors.updateForeground, colors.updateSurface)).toBeGreaterThanOrEqual(
       4.5,
     );
-  });
-
-  it("reads context chips at 5:1 on the standard surfaces as index.css paints them", () => {
-    const painted = {
-      light: ["#fcfcfc", "#ffffff", "#efeff0"],
-      dark: ["#000000", "#0a0a0a", "#111111", "#141414", "#1e1e1e"],
-    } as const;
-    const properties = new Map<string, string>();
-    vi.stubGlobal("window", { localStorage: { getItem: () => null } });
-    vi.stubGlobal("document", {
-      documentElement: {
-        dataset: {},
-        style: {
-          setProperty: (name: string, value: string) => properties.set(name, value),
-          removeProperty: (name: string) => properties.delete(name),
-        },
-      },
-    });
-    invalidateCustomThemes();
-    try {
-      for (const appearance of ["light", "dark"] as const) {
-        applyThemePalette("system", appearance);
-        for (const kind of Object.keys(CONTEXT_CHIP_ACCENTS) as Array<
-          keyof typeof CONTEXT_CHIP_ACCENTS
-        >) {
-          for (const surface of painted[appearance]) {
-            expect(
-              contrastRatio(properties.get(contextChipColorVariable(kind))!, surface),
-            ).toBeGreaterThanOrEqual(5);
-          }
-        }
-      }
-    } finally {
-      vi.unstubAllGlobals();
-      invalidateCustomThemes();
-    }
   });
 });

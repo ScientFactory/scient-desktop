@@ -3,6 +3,8 @@ import StarterKit from "@tiptap/starter-kit";
 import { TaskList } from "@tiptap/extension-task-list";
 import { describe, expect, it } from "vite-plus/test";
 
+// The composer reads formulas through the app's installed finder.
+import "./composer-markdown-math";
 import {
   buildDocJson,
   ComposerBlockExtensions,
@@ -12,7 +14,7 @@ import {
   ComposerTaskItemExtension,
   serializeEditorDoc,
   skillChipReplacements,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 function stubAtom(name: string, attrs: Record<string, { default: unknown }>) {
   return Node.create({

@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import * as NodeCrypto from "node:crypto";
 
-import type { PaperItem, PaperRequest } from "@t3tools/contracts";
+import type { PaperItem, PaperRequest } from "@t3tools/contracts/scient/accounts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

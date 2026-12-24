@@ -1,5 +1,5 @@
 import { listEnvironmentScientThreadQueue } from "@t3tools/client-runtime/state/scient-thread-queue";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";

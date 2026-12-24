@@ -14,6 +14,7 @@ import { UPDATE_NOTICE } from "../../ipc/channels.ts";
 import { DesktopState } from "../../app/DesktopState.ts";
 import { DesktopAppSettings } from "../../settings/DesktopAppSettings.ts";
 import { DesktopUpdates } from "../../updates/DesktopUpdates.ts";
+import { DesktopUpdateFacts } from "../updateOutcomes/DesktopUpdateFacts.ts";
 import { makeHarness } from "../../updates/updatesTestHarness.ts";
 import { startAutomaticUpdates } from "./controller.ts";
 
@@ -454,3 +455,64 @@ it.effect("Quit waits for an idle final save before taking over without a relaun
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   }),
 );
+
+it.effect("a Quit that leaves a downloaded update records why, once per Quit", () => {
+  const skipped: Array<Record<string, unknown>> = [];
+  const harness = makeHarness();
+  const facts = Layer.succeed(
+    DesktopUpdateFacts,
+    DesktopUpdateFacts.of({
+      record: (name, properties) =>
+        Effect.sync(() => {
+          if (name === "app.update.outcome" && properties.outcome === "skipped")
+            skipped.push(properties);
+        }),
+      deliveries: () => Stream.empty,
+      sourceReady: () => Effect.void,
+      sourceRemoved: () => Effect.void,
+      acknowledge: () => Effect.void,
+      pending: Effect.succeed([]),
+    }),
+  );
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const updates = yield* DesktopUpdates;
+      const state = yield* DesktopState;
+      yield* updates.configure;
+      const onQuitBeforeDownload = yield* startAutomaticUpdates(Effect.succeed(false)).pipe(
+        Effect.andThen(Ref.get(state.updateOnQuit)),
+      );
+      // Nothing downloaded: no opportunity, nothing recorded.
+      assert.equal(yield* onQuitBeforeDownload(false), "proceed");
+      const { changes } = yield* updates.subscribe;
+      harness.emit("update-downloaded", { version: "1.2.4" });
+      yield* Stream.runHead(changes);
+      const onQuit = yield* Ref.get(state.updateOnQuit);
+      assert.equal(yield* onQuit(false), "proceed");
+      assert.equal(yield* onQuit(true), "proceed");
+      assert.deepEqual(
+        skipped.map(({ installMode, skipReason, targetVersion, trigger }) => ({
+          installMode,
+          skipReason,
+          targetVersion,
+          trigger,
+        })),
+        [
+          {
+            installMode: "quit",
+            skipReason: "work-running",
+            targetVersion: "1.2.4",
+            trigger: "background",
+          },
+          {
+            installMode: "quit",
+            skipReason: "quit-confirmed",
+            targetVersion: "1.2.4",
+            trigger: "background",
+          },
+        ],
+      );
+      assert.equal(harness.quitAndInstalls(), 0);
+    }),
+  ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer.pipe(Layer.provide(facts)))));
+});

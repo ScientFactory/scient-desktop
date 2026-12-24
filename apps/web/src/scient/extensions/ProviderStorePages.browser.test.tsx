@@ -1,4 +1,5 @@
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { it, expect, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { ProviderStoreShelves } from "./ProviderStorePages";

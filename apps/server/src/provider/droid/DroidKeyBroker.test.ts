@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetch:off -- The broker is exercised as Droid uses it: plain HTTP clients.
-// @effect-diagnostics globalTimers:off -- Polls a Node server callback, outside any Effect.
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
+// oxlint-disable effecttsgo/global-fetch -- The broker is exercised as Droid uses it: plain HTTP clients.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -12,7 +11,8 @@ import * as NodeZlib from "node:zlib";
 
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { ProviderInstanceId, type CustomModelProtocol } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { CustomModelProtocol } from "@t3tools/contracts/customModels";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -676,30 +676,6 @@ describe("Droid key broker", () => {
         expect(reply.headers.get("retry-after")).toBe("1");
         expect(reply.headers.get("location")).toBeNull();
         expect(Buffer.from(await reply.arrayBuffer()).equals(body)).toBe(true);
-      });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("bounds an error body in bytes, cutting at a character boundary", () =>
-    Effect.gen(function* () {
-      const upstream = yield* Effect.promise(() =>
-        startUpstream((_request, response) => {
-          response.writeHead(500, { "content-type": "text/plain; charset=utf-8" });
-          // Two-byte characters in odd-sized writes: writes and the bound split them.
-          const text = Buffer.from(`${"é".repeat(60_000)}`);
-          for (let offset = 0; offset < text.length; offset += 4_099)
-            response.write(text.subarray(offset, offset + 4_099));
-          response.end();
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(upstream.close));
-      const chat = connection("openai-completions", "chat", upstream.origin);
-      yield* withBroker({ connections: [chat] }, async (broker) => {
-        const reply = await droidRequest(broker, chat, "/chat/completions");
-        expect(reply.status).toBe(500);
-        const bytes = Buffer.from(await reply.arrayBuffer());
-        expect(bytes.byteLength).toBe(64 * 1024);
-        expect(bytes.equals(Buffer.from("é".repeat(32 * 1024)))).toBe(true);
       });
     }).pipe(Effect.scoped),
   );

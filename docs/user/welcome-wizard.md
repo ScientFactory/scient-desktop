@@ -9,6 +9,10 @@ Scient finds directories that Claude Code, Codex or Pi has used. The default
 selection includes git repositories active within the last 30 days with at least three conversations. Select **Choose**
 to include older projects or change the selection.
 
+To import conversations stored directly in your home folder, add that folder
+as a project first. The importer does not suggest your home folder,
+Downloads or the system temporary folder as projects on their own.
+
 Linked worktrees of bare repositories can be offered as separate projects.
 Conversations in other linked git worktrees count toward their main checkout,
 so a repository is offered even if you only worked in its worktrees. Codex

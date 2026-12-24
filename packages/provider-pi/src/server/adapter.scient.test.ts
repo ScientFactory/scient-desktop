@@ -1,17 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import {
-  ChatAttachmentId,
-  ChatFileAttachment,
   CheckpointId,
   EnvironmentId,
   NodeId,
   ProviderSessionId,
   ProviderTurnId,
   ThreadId,
-  type ModelSelection,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";

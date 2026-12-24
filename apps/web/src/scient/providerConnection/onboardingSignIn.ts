@@ -1,4 +1,5 @@
-import type { ProviderConnectionOperation, ServerProvider } from "@t3tools/contracts";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { createContext } from "react";
 import type { ProviderSignInKey } from "./providerSignInRequests";
 

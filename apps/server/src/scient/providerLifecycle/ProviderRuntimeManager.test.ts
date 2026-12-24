@@ -3,13 +3,10 @@ import * as NodeOS from "node:os";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderSessionId,
-  type ProviderRuntimeSummary,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderRuntimeSummary } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -188,7 +185,12 @@ function makeHarness(
       return providers;
     });
     const registry: ProviderRegistryShape = {
+      reserveInstanceModelRefresh: (instance) =>
+        Effect.succeed(instance.refreshModels?.() ?? Effect.void),
+      runModelRefreshRequest: (_key, run) => run,
       getProviders: SubscriptionRef.get(providersRef),
+      // SCIENT-FORK: publish a completed model refresh without a probe.
+      synchronizeInstanceSnapshot: () => SubscriptionRef.get(providersRef),
       refresh: () => SubscriptionRef.get(providersRef),
       prepareUpdate: () => Effect.void,
       preloadAdapter: () => Effect.void,
@@ -200,6 +202,7 @@ function makeHarness(
       refreshUsageLimits: () => Effect.void,
       refreshInstance: () => SubscriptionRef.get(providersRef),
       refreshWorkspaceSnapshot: () => SubscriptionRef.get(providersRef),
+      rescanWorkspace: () => Effect.void,
       refreshInstanceStrict: () => SubscriptionRef.get(providersRef),
       refreshInstanceAfterAccountChange: () => SubscriptionRef.get(providersRef),
       readFreshInstance: () => Effect.die("Runtime changes never read fresh account state."),

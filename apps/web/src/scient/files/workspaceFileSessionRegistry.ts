@@ -1,6 +1,6 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { msg, type Msg } from "gt-react";
-import type { ProjectFilePublicationAttention } from "@t3tools/contracts";
+import type { ProjectFilePublicationAttention } from "@t3tools/contracts/project";
 import type {
   DocumentRenameIntent,
   MarkdownDraftCheckpointStore,
@@ -45,6 +45,8 @@ interface WorkspaceFileSessionTransport<A, E> {
   readonly resolveRecovery?: WorkspaceFileSaveCoordinatorOptions<A, E>["resolveRecovery"];
   /** Shared cache publication that must run once per successful write. */
   readonly onPersisted?: (contents: string, value: A) => boolean | void;
+  /** Drops the shared cache's draft, once per applied discard, even with no view left open. */
+  readonly onDiscarded?: () => void;
 }
 
 export interface WorkspaceFileSessionLeaseOptions<A, E> extends WorkspaceFileSessionTransport<
@@ -205,6 +207,7 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         ? {}
         : { resolveRecovery: options.resolveRecovery }),
       ...(options.onPersisted === undefined ? {} : { onPersisted: options.onPersisted }),
+      ...(options.onDiscarded === undefined ? {} : { onDiscarded: options.onDiscarded }),
     };
     if (entry === undefined) {
       entry = this.createEntry(options, transport);
@@ -524,8 +527,11 @@ export class WorkspaceFileSessionRegistry<A = unknown, E = unknown> {
         broadcast(entry, (callbacks) => callbacks.onFailure?.(contents, result));
       },
       onResolutionApplied: (action) => {
-        if (action === "discard") entry.lastFailure = null;
         entry.restoredRefusal = false;
+        if (action === "discard") {
+          entry.lastFailure = null;
+          activeTransport(entry).onDiscarded?.();
+        }
         broadcast(entry, (callbacks) => callbacks.onResolutionApplied?.(action));
       },
     });

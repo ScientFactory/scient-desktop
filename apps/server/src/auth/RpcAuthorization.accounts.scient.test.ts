@@ -1,20 +1,22 @@
 import { expect, it } from "@effect/vitest";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
+import { PreviewTabId } from "@t3tools/contracts/preview";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  AccountId,
-  PreviewTabId,
-  ThreadId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
-  WS_METHODS,
-  WsAccountsRpcGroup,
-  RpcScopeAuthorization,
-} from "@t3tools/contracts";
-import { Effect, Layer, Stream } from "effect";
-import { RpcTest } from "effect/rpc";
+} from "@t3tools/contracts/auth";
+import { WS_METHODS, WsAccountsRpcGroup, RpcScopeAuthorization } from "@t3tools/contracts/rpc";
+import { normalizeInheritedEvent } from "@scientfactory/analytics";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as RpcTest from "effect/rpc/RpcTest";
 import { makeAccountsRpcHandlers, type TabShows } from "../scient/accounts/AccountsRpcHandlers.ts";
 import { makeHarness, syntheticValue, website } from "../scient/accounts/Accounts.testkit.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 
 it.effect(
   "permits account observation but blocks every account change and autofill before execution",
@@ -265,4 +267,70 @@ it.effect("fills as before, recording each fill for a client other than this des
     // A tab now on another page gets nothing.
     expect(yield* fill("desktop-bootstrap", "elsewhere", { tab })).toBe("refused");
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "reports a fill's row kind and sign-in health without waiting on an Accounts snapshot",
+  () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness();
+      const value = syntheticValue();
+      const { accountId } = yield* service.save(website(value));
+      const sent: Array<Readonly<Record<string, unknown>> | undefined> = [];
+      const handlers = makeAccountsRpcHandlers({
+        // A snapshot waits on Accounts' lock and checks; a fill's analytics must never ask for one.
+        accounts: { ...service, snapshot: Effect.die("a fill read a snapshot") },
+        analytics: {
+          ...makeTestAnalytics(),
+          record: (event, properties) =>
+            Effect.sync(() => {
+              sent.push(
+                normalizeInheritedEvent(event, properties ?? {}, {
+                  appVersion: "1.0.0",
+                  buildChannel: "stable",
+                })?.properties,
+              );
+              return true;
+            }),
+          flush: Effect.void,
+        },
+        caller: { sessionId: "session-desktop", subject: "desktop-bootstrap", client: "desktop" },
+        observeRpcEffect: (_method, effect) => effect,
+        observeRpcStream: (_method, stream) => stream,
+        check: () => Effect.succeed({ checked: 0 }),
+        linkKey: () => Effect.void,
+        paperForSource: () => Effect.die("not reached"),
+        papers: {
+          request: () => Effect.die("not reached"),
+          continue: () => Effect.die("not reached"),
+          list: () => Effect.die("not reached"),
+          signInAsPerson: () => Effect.die("not reached"),
+          tabCode: () => Effect.die("not reached"),
+          universityBrowse: () => Effect.die("not reached"),
+          universities: () => Effect.die("not reached"),
+          universitySignOut: () => Effect.die("not reached"),
+        },
+        plainKeys: { find: () => Effect.succeed([]), keep: () => Effect.void },
+        restoreKeptKeys: () => Effect.void,
+      });
+      const group = WsAccountsRpcGroup.middleware(RpcScopeAuthorization);
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(group.toLayer(handlers), RpcAuthorization.layer([AuthSettingsWriteScope])),
+        ),
+      );
+      const filled = yield* client[WS_METHODS.accountsFillValues]({
+        accountId,
+        origin: "https://example.com",
+      });
+      expect(filled.password).toBe(value);
+      expect(sent).toEqual([
+        expect.objectContaining({
+          feature: "accounts.fill",
+          accountKind: "website",
+          signInState: "unknown",
+          outcome: "ok",
+        }),
+      ]);
+    }).pipe(Effect.scoped),
 );

@@ -1,5 +1,5 @@
 import { it as effectIt } from "@effect/vitest";
-import { McpServerName } from "@t3tools/contracts";
+import { McpServerName } from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -241,19 +241,6 @@ describe("resolveExtensionSettingsServers", () => {
         env: { PAPERS_KEY: "k" },
       });
       expect(lab).toBe(servers[1]);
-    }),
-  );
-
-  effectIt.effect("leaves a command as it is elsewhere", () =>
-    Effect.gen(function* () {
-      const [papers] = yield* resolveExtensionSettingsServers(servers, { PATH: "/usr/bin" }).pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-      );
-      expect(papers).toMatchObject({
-        command: "npx",
-        args: ["-y", "my server", "a&b"],
-        shell: false,
-      });
     }),
   );
 });

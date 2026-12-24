@@ -1,12 +1,9 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildEnableProviderPatch, withProviderInstanceEnabled } from "./providerEnablement";
+import { buildEnableProviderPatch } from "./providerEnablement";
 
 const codex = {
   driver: ProviderDriverKind.make("codex"),
@@ -14,23 +11,6 @@ const codex = {
 } satisfies Pick<ServerProvider, "driver" | "instanceId">;
 
 describe("buildEnableProviderPatch", () => {
-  it("normalizes the direct Settings enable action", () => {
-    expect(
-      withProviderInstanceEnabled(
-        {
-          driver: codex.driver,
-          enabled: false,
-          config: { enabled: false, binaryPath: "/opt/codex" },
-        },
-        true,
-      ),
-    ).toEqual({
-      driver: codex.driver,
-      enabled: true,
-      config: { binaryPath: "/opt/codex" },
-    });
-  });
-
   it("enables an existing instance and removes a conflicting legacy flag", () => {
     const patch = buildEnableProviderPatch(
       {

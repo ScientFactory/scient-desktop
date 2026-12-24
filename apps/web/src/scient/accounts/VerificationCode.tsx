@@ -1,14 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useGT } from "gt-react";
-import type { AccountSummary, EnvironmentId } from "@t3tools/contracts";
+import type { AccountSummary } from "@t3tools/contracts/scient/accounts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "~/components/ui/button";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { toastManager } from "~/components/ui/toast";
+import { randomUUID } from "~/lib/utils";
 import { accountsState } from "./accountsState";
 import { useAccountCommand } from "./useAccounts";
 
-// A reveal is deliberate and lasts at most one code. Never stream successive
-// codes, fetch on mount, or send the setup key to the renderer.
+// Only mounted in the open Verification codes dialog. The setup key stays on the server.
 export function VerificationCode({
   account,
   environmentId,
@@ -20,59 +21,75 @@ export function VerificationCode({
 }) {
   const gt = useGT();
   const reveal = useAccountCommand(accountsState.reveal, environmentId);
-  const [shown, setShown] = useState<{ value: string; until: number } | null>(null);
-  const [seconds, setSeconds] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const generation = useRef(0);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Ignore pending reveals after leaving the window or closing the dialog.
+  const [verificationViewId] = useState(randomUUID);
+  const request = useEffectEvent(() =>
+    reveal(
+      { accountId: account.accountId, field: "verification", verificationViewId },
+      { quiet: true },
+    ),
+  );
+  const [shown, setShown] = useState<{ value: string; until: number; seconds: number } | null>(
+    null,
+  );
+  const [error, setError] = useState<string | null>(null);
+  const failure = gt`Account action failed`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follow the authenticator's own deadline while the dialog is visible, including when another window has focus.
   useEffect(() => {
-    const hide = () => {
-      generation.current++;
-      setShown(null);
+    if (error !== null) return;
+    let closed = false;
+    let timer: number | undefined;
+    let code: { value: string; until: number } | undefined;
+    let loading = false;
+    let missedDeadline = false;
+    const update = async () => {
+      window.clearTimeout(timer);
+      if (document.hidden || loading) return;
+      if (!code || code.until <= Date.now()) {
+        setShown(null);
+        loading = true;
+        const start = Date.now();
+        const result = await request();
+        if (closed) return;
+        loading = false;
+        if (!result.ok || !result.value.remainingMs) {
+          setError(result.ok ? failure : (result.message ?? failure));
+          return;
+        }
+        code = { value: result.value.value, until: start + result.value.remainingMs };
+      }
+      const left = code.until - Date.now();
+      // A request sent just before rollover can arrive after its code expired.
+      if (left <= 0) {
+        if (missedDeadline) setError(failure);
+        else {
+          missedDeadline = true;
+          timer = window.setTimeout(update, 250);
+        }
+        return;
+      }
+      missedDeadline = false;
+      setShown({ ...code, seconds: Math.ceil(left / 1000) });
+      timer = window.setTimeout(update, left % 1000 || 1000);
     };
-    window.addEventListener("blur", hide);
-    document.addEventListener("visibilitychange", hide);
+    void update();
+    document.addEventListener("visibilitychange", update);
     return () => {
-      generation.current++;
-      window.removeEventListener("blur", hide);
-      document.removeEventListener("visibilitychange", hide);
+      closed = true;
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
     };
-  }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the visible lifetime in sync with the server's remaining interval and hide on focus loss.
-  useEffect(() => {
-    if (!shown) return;
-
-    const timer = window.setInterval(() => {
-      const left = shown.until - Date.now();
-      if (left <= 0) setShown(null);
-      else setSeconds(Math.ceil(left / 1000));
-    }, 250);
-
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [shown]);
-  const readCode = async (copy: boolean) => {
-    const request = generation.current;
-    const start = Date.now();
-    const result = await reveal({ accountId: account.accountId, field: "verification" });
-    if (!result.ok || !result.value.remainingMs || request !== generation.current) return;
-    const until = start + result.value.remainingMs;
-    if (until <= Date.now()) {
+  }, [error, failure]);
+  const copy = async () => {
+    if (!shown || shown.until <= Date.now()) {
       toastManager.add({ type: "info", title: gt`That code expired. Try again.` });
       return;
     }
-    if (copy) {
-      await writeTextToClipboard(result.value.value);
+    try {
+      await writeTextToClipboard(shown.value);
       toastManager.add({ type: "success", title: gt`Copied` });
-    } else {
-      setSeconds(Math.ceil((until - Date.now()) / 1000));
-      setShown({ value: result.value.value, until });
+    } catch {
+      toastManager.add({ type: "error", title: gt`Failed to copy text to the clipboard.` });
     }
-  };
-  const read = (copy: boolean) => {
-    setBusy(true);
-    return readCode(copy).finally(() => setBusy(false));
   };
   return (
     <div className="flex flex-wrap items-center gap-2 border-b p-3 text-sm">
@@ -97,26 +114,24 @@ export function VerificationCode({
                   shown.value
                 )}
               </span>
-              <span className="min-w-[3ch] text-xs text-muted-foreground">{seconds}s</span>
+              <span className="min-w-[3ch] text-xs text-muted-foreground">{shown.seconds}s</span>
             </>
-          ) : (
-            <span className="font-mono text-base">••• •••</span>
+          ) : error !== null ? null : (
+            <span className="text-muted-foreground">…</span>
           )}
         </span>
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          disabled={busy}
-          onClick={() => (shown ? setShown(null) : void read(false))}
-        >
-          {shown ? gt`Hide` : gt`Show`}
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          disabled={busy}
-          onClick={() => void read(true)}
-        >{gt`Copy`}</Button>
+        {error !== null ? (
+          <>
+            <span className="text-xs text-muted-foreground">{error}</span>
+            <Button size="xs" variant="ghost-muted" onClick={() => setError(null)}>
+              {gt`Retry`}
+            </Button>
+          </>
+        ) : (
+          <Button size="xs" variant="ghost-muted" disabled={!shown} onClick={() => void copy()}>
+            {gt`Copy`}
+          </Button>
+        )}
       </span>
     </div>
   );

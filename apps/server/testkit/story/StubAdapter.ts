@@ -1,16 +1,17 @@
 import {
   type MessageId,
   type NodeId,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ProviderThread,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
   type RunId,
   type ThreadId,
-} from "@t3tools/contracts";
+  ProviderThreadId,
+  ProviderTurnId,
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +20,11 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilities } from "../../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
+// SCIENT-FORK:START — the Codex stub checks admission at the same point as its adapter.
+import { checkCodexPromptAdmission } from "../../src/orchestration-v2/scient-provider/CodexNativeSession.ts";
+// SCIENT-FORK:END
 import type { Calls } from "./Calls.ts";
+import { makeProviderSession, makeProviderThread } from "../PersistenceFixtures.ts";
 
 export interface StoryProviderConfig {
   readonly driver?: string;
@@ -34,7 +39,12 @@ export interface StoryProviderConfig {
   readonly scriptEnsureThread?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly reportsSteerAcceptance?: boolean;
+  readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly hasRunningDetachedCommand?: Effect.Effect<boolean>;
+  readonly idleTimeoutMs?: number;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -117,31 +127,29 @@ export const make = (input: {
         threadId: providerThread.appThreadId ?? session.threadId,
         providerThreadId: providerThread.id,
       });
+      let freshThreads = 0;
       const newProviderThread = (
         threadId: ThreadId,
         at: DateTime.Utc,
         forkedFrom: OrchestrationV2ProviderThread["forkedFrom"],
-      ): OrchestrationV2ProviderThread => ({
-        id: providerThreadIdOf(threadId),
-        driver,
-        providerInstanceId: instanceId,
-        providerSessionId: session.providerSessionId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: {
+        // SCIENT-FORK:START — accept the app row like the native adapters.
+        providerThreadId?: ProviderThreadId,
+        // SCIENT-FORK:END
+      ): OrchestrationV2ProviderThread =>
+        // SCIENT-FORK: derive an id only for a new row.
+        makeProviderThread(threadId, providerThreadId ?? providerThreadIdOf(threadId), at, {
           driver,
-          nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
-          strength: "strong",
-        },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: null,
-        lastRunOrdinal: null,
-        handoffIds: [],
-        forkedFrom,
-        createdAt: at,
-        updatedAt: at,
-      });
+          providerInstanceId: instanceId,
+          providerSessionId: session.providerSessionId,
+          nativeThreadRef: {
+            driver,
+            nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
+            strength: "strong",
+          },
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          forkedFrom,
+        });
 
       const rememberTurn = (
         turn:
@@ -174,31 +182,54 @@ export const make = (input: {
         instanceId,
         driver,
         providerSessionId: session.providerSessionId,
-        providerSession: {
-          id: session.providerSessionId,
+        providerSession: makeProviderSession(session.providerSessionId, now, {
           driver,
           providerInstanceId: instanceId,
-          status: "ready",
           cwd: session.runtimePolicy.cwd ?? "/story",
           model: session.modelSelection.model,
           capabilities,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
+        }),
+        prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
+        reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
+        ...(input.config.hasPendingBackgroundWork === undefined
+          ? {}
+          : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
+        ...(input.config.hasRunningDetachedCommand === undefined
+          ? {}
+          : { hasRunningDetachedCommand: input.config.hasRunningDetachedCommand }),
+        ...(input.config.idleTimeoutMs === undefined
+          ? {}
+          : { idleTimeoutMs: input.config.idleTimeoutMs }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
           : {}),
         events: Stream.fromQueue(events),
-        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({ threadId }) {
+        ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({
+          threadId,
+          forceNewNativeThread,
+          // SCIENT-FORK:START — accept an existing app row.
+          existingProviderThread,
+          // SCIENT-FORK:END
+        }) {
           if (input.config.scriptEnsureThread) {
             yield* calls.suspend("ensureThread", { ...base, threadId });
           }
-          return newProviderThread(threadId, now, null);
+          // SCIENT-FORK:START — retain the row on replacement.
+          const thread = newProviderThread(threadId, now, null, existingProviderThread?.id);
+          // SCIENT-FORK:END
+          return forceNewNativeThread === true && thread.nativeThreadRef !== null
+            ? {
+                ...thread,
+                nativeThreadRef: {
+                  ...thread.nativeThreadRef,
+                  nativeId: `${thread.nativeThreadRef.nativeId}:fresh-${++freshThreads}`,
+                },
+              }
+            : thread;
         }),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
@@ -228,11 +259,16 @@ export const make = (input: {
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: turn.message.text,
+            attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });
+          yield* turn.onPromptOffer ?? Effect.void;
+          // SCIENT-FORK:START — a declined start never reports a native turn.
+          if (driver === "codex") yield* checkCodexPromptAdmission(turn);
+          // SCIENT-FORK:END
           rememberTurn(turn, startedAt);
         }),
         compactThread: Effect.fn("Story.StubAdapter.compactThread")(function* (turn) {
@@ -255,6 +291,8 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              requeuedIfUnread: steer.requeuedIfUnread === true,
+              delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,
             })
             .pipe(Effect.asVoid),
@@ -325,13 +363,22 @@ export const make = (input: {
             )?.ordinal,
             sourceTurnOrdinals: (fork.sourceProviderTurns ?? []).map((turn) => turn.ordinal),
           });
+          // SCIENT-FORK:START — use the allocated fork destination unless the story supplies a result.
           return (
             forked ??
-            newProviderThread(fork.targetThreadId, forkedAt, {
-              providerThreadId: fork.sourceProviderThread.id,
-              ...(fork.providerTurnId === undefined ? {} : { providerTurnId: fork.providerTurnId }),
-            })
+            newProviderThread(
+              fork.targetThreadId,
+              forkedAt,
+              {
+                providerThreadId: fork.sourceProviderThread.id,
+                ...(fork.providerTurnId === undefined
+                  ? {}
+                  : { providerTurnId: fork.providerTurnId }),
+              },
+              fork.targetProviderThreadId,
+            )
           );
+          // SCIENT-FORK:END
         }),
       };
     }),

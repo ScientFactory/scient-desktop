@@ -3,8 +3,9 @@
  * enter through the optional resolver; protocol, probing and sessions remain
  * provider-package code.
  */
-import type { ServerProvider, ServerSettings } from "@t3tools/contracts";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -13,7 +14,6 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { PiSettings } from "../settings.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -45,6 +45,8 @@ import {
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -109,7 +111,6 @@ export interface PiRuntimeResolution<Requirements = never, Extension extends obj
   ) => Effect.Effect<ProviderInstance & Extension, ProviderDriverError, Requirements>;
   readonly decorateSnapshot?: (snapshot: ServerProvider) => ServerProvider;
 }
-
 export interface PiDriverOptions<Requirements = never, Extension extends object = {}> {
   readonly resolveRuntime?: (
     input: PiRuntimeResolverInput,
@@ -173,6 +174,10 @@ export function makePiDriver<Requirements = never, Extension extends object = {}
       const effectiveConfig = {
         ...runtime.effectiveConfig,
         enabled: input.enabled,
+        binaryPath: expandHomePath(
+          runtime.effectiveConfig.binaryPath,
+          yield* HostProcess.HomeDirectory,
+        ),
       } satisfies PiSettings;
       const effectiveEnvironment = runtime.effectiveEnvironment;
       const makeRpcClient = runtime.makeRpcClient ?? makePiRpcClient;

@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { Button } from "../../components/ui/button";
 import { formatMegabytes } from "../wordExport/pandocToolModel";

@@ -1,10 +1,9 @@
 /** Readers for persisted Scient origin rows; no legacy execution or event replay. */
-import {
-  MessageId,
-  ThreadId,
-  type OrchestrationConversationImport,
-  type OrchestrationForkLineage,
-} from "@t3tools/contracts";
+import { MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationConversationImport,
+  OrchestrationForkLineage,
+} from "@t3tools/contracts/scientConversationOrigin";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";

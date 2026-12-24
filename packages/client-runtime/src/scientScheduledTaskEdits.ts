@@ -1,8 +1,8 @@
 import {
   isScheduledTaskChangedElsewhere,
-  type ScheduledTask,
   scheduledTaskRevisionAccepts,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/scheduledTaskRevision";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 
 export { isScheduledTaskChangedElsewhere };
 

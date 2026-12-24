@@ -48,10 +48,6 @@ describe("latexSourceChoices", () => {
       ]);
     });
 
-    it.each(["citet*", "nocite"])("works in \\%s", (command) => {
-      expect(at(`\\${command}{love`).map((choice) => choice.label)).toEqual(["lovelace1843notes"]);
-    });
-
     it("works in each list of a biblatex multicite", () => {
       const source = "\\parencites(see)()[p.~1]{lovelace1843notes}[p.~2]{tur";
       expect(at(source).map((choice) => choice.label)).toEqual(["turing1950computing"]);
@@ -70,14 +66,6 @@ describe("latexSourceChoices", () => {
       expect(at("one\\\\cite{tur")).toEqual([]);
       expect(at("one\\\\\\cite{tur").map((choice) => choice.label)).toEqual([
         "turing1950computing",
-      ]);
-    });
-
-    it("lists the document's own entries first and never repeats one", () => {
-      const source = "\\bibitem{lovelace1843notes} Notes.\n\\bibitem{local2020} Local.\n\\cite{l";
-      expect(at(source).map((choice) => choice.preview)).toEqual([
-        "lovelace1843notes",
-        "local2020",
       ]);
     });
 

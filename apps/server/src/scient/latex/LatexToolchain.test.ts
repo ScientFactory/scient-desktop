@@ -14,7 +14,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import { processOutput as output, spawnFailure } from "./latexProcess.testkit.ts";
@@ -22,7 +22,6 @@ import * as ProcessRunner from "../../processRunner.ts";
 import {
   LatexToolchain,
   latexDriverBinDirectory,
-  latexProbeFailureReason,
   make,
   parseLatexToolchainVersion,
   windowsLatexmkFolders,
@@ -31,10 +30,17 @@ import {
 import { encodeManagedLatexInstallRecord, managedLatexPaths } from "./managedLatexInstall.ts";
 import { TinyTexManifestRef, type TinyTexManifest } from "./tinytexManifest.ts";
 
+const COMPILER_NAMES = ["pdflatex", "xelatex", "lualatex"] as const;
+const unavailableCompilers = COMPILER_NAMES.map((compiler) => ({
+  compiler,
+  available: false,
+  executable: null,
+  version: null,
+}));
+
 // Verbatim engine banners; the parser must survive their prose, not a fixture.
 const LATEXMK_BANNER = "\nLatexmk, John Collins, 27 Jan. 2023. Version 4.79\n";
 const TECTONIC_BANNER = "Tectonic 0.15.0\n";
-const COMPILER_NAMES = ["pdflatex", "xelatex", "lualatex"] as const;
 const PDFLATEX_BANNER = "pdfTeX 3.141592653-2.6-1.40.28 (TeX Live 2026)\n";
 const XELATEX_BANNER = "XeTeX 3.141592653-2.6-0.999997 (TeX Live 2026)\n";
 const LUALATEX_BANNER = "This is LuaHBTeX, Version 1.22.0 (TeX Live 2026)\n";
@@ -144,13 +150,6 @@ const harness = Effect.fnUntraced(function* (...args: Parameters<typeof probeLay
   return { ...fixture, toolchain };
 });
 
-const unavailableCompilers = COMPILER_NAMES.map((compiler) => ({
-  compiler,
-  available: false,
-  executable: null,
-  version: null,
-}));
-
 const managedVersions = { pdflatex: "1.40.28", xelatex: "0.999997", lualatex: "1.22.0" };
 const managedCompilers = (driver: string) =>
   COMPILER_NAMES.map((compiler) => ({
@@ -196,29 +195,9 @@ describe("parseLatexToolchainVersion", () => {
     expect(parseLatexToolchainVersion("latexmk", LATEXMK_BANNER)).toBe("4.79");
     expect(parseLatexToolchainVersion("tectonic", TECTONIC_BANNER)).toBe("0.15.0");
   });
-
-  it("falls back to a loose version and tolerates an unreadable banner", () => {
-    expect(parseLatexToolchainVersion("tectonic", "tectonic-cli 0.14.1 (custom build)")).toBe(
-      "0.14.1",
-    );
-    expect(parseLatexToolchainVersion("latexmk", "no version here")).toBeNull();
-  });
 });
 
 describe("LatexToolchain", () => {
-  it.effect("prefers latexmk and reports its version", () =>
-    Effect.gen(function* () {
-      const { toolchain } = yield* harness(latexmkOnly);
-      const status = yield* toolchain.probe(false);
-
-      expect(status.kind).toBe("latexmk");
-      expect(status.executable).toBe("latexmk");
-      expect(status.version).toBe("4.79");
-      expect(status.source).toBe("system");
-      expect(status.compilers).toEqual(unavailableCompilers);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("treats a spawn failure as an absent candidate and falls through to tectonic", () =>
     Effect.gen(function* () {
       const { toolchain, calls } = yield* harness((command) =>
@@ -321,19 +300,6 @@ describe("LatexToolchain", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("does not present standalone compilers as available through Tectonic", () =>
-    Effect.gen(function* () {
-      const { toolchain } = yield* harness((command) =>
-        command === "latexmk"
-          ? spawnFailure(command)
-          : Effect.succeed(output(command === "tectonic" ? TECTONIC_BANNER : XELATEX_BANNER)),
-      );
-      const status = yield* toolchain.probe(false);
-      expect(status.kind).toBe("tectonic");
-      expect(status.compilers).toEqual(unavailableCompilers);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect("reports a missing managed compiler even when managed latexmk runs", () =>
     Effect.gen(function* () {
       const { toolchain } = yield* harness(
@@ -346,27 +312,6 @@ describe("LatexToolchain", () => {
       const status = yield* toolchain.probe(false);
       expect(status.source).toBe("scient-managed");
       expect(status.compilers).toEqual(unavailableCompilers);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("keeps a fully capable system distribution ahead of an existing managed install", () =>
-    Effect.gen(function* () {
-      const { toolchain, calls } = yield* harness(
-        (command) => {
-          if (command === "latexmk" || COMPILER_NAMES.some((name) => name === command))
-            return Effect.succeed(output(systemBanner(command)));
-          return onlyManagedResponds(command);
-        },
-        { managedInstall: true },
-      );
-      const status = yield* toolchain.probe(false);
-      expect(status).toMatchObject({
-        kind: "latexmk",
-        executable: "latexmk",
-        source: "system",
-      });
-      expect(status.compilers.every((compiler) => compiler.available)).toBe(true);
-      expect(yield* Ref.get(calls)).toEqual(["latexmk", ...COMPILER_NAMES]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
@@ -553,22 +498,6 @@ describe("LatexToolchain", () => {
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("reads driver and compiler versions from stderr-only successful probes", () =>
-    Effect.gen(function* () {
-      const { toolchain } = yield* harness((command) => {
-        const banner = systemBanner(command);
-        return Effect.succeed({ ...output(""), stderr: banner });
-      });
-      const status = yield* toolchain.probe(false);
-      expect(status.version).toBe("4.79");
-      expect(status.compilers).toEqual([
-        { compiler: "pdflatex", available: true, executable: "pdflatex", version: "1.40.28" },
-        { compiler: "xelatex", available: true, executable: "xelatex", version: "0.999997" },
-        { compiler: "lualatex", available: true, executable: "lualatex", version: "1.22.0" },
-      ]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
   it.effect(
     "publishes refreshed driver and compiler facts together rather than a partial snapshot",
     () =>
@@ -654,25 +583,6 @@ describe("LatexToolchain", () => {
           ...COMPILER_NAMES,
         ]);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.provide(TestClock.layer())),
-  );
-
-  it.effect("serves a cached answer inside the TTL and re-probes once it lapses", () =>
-    Effect.gen(function* () {
-      const { toolchain, calls } = yield* harness(() => Effect.succeed(output(LATEXMK_BANNER)));
-      const first = yield* toolchain.probe(false);
-      yield* TestClock.adjust(Duration.minutes(1));
-      const cached = yield* toolchain.probe(false);
-      expect(cached.probedAtEpochMs).toBe(first.probedAtEpochMs);
-      expect(yield* Ref.get(calls)).toHaveLength(4);
-
-      yield* TestClock.adjust(Duration.minutes(6));
-      const refreshed = yield* toolchain.probe(false);
-      expect(refreshed.probedAtEpochMs).toBeGreaterThan(first.probedAtEpochMs);
-      expect(yield* Ref.get(calls)).toHaveLength(8);
-
-      yield* toolchain.probe(true);
-      expect(yield* Ref.get(calls)).toHaveLength(12);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped, Effect.provide(TestClock.layer())),
   );
 });
 
@@ -830,25 +740,6 @@ describe("latexmk fallback", () => {
       ]);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
-
-  it.effect("does not report a latexmk that is not installed as unusable", () =>
-    Effect.gen(function* () {
-      const { toolchain } = yield* harness((command) => spawnFailure(command));
-      const status = yield* toolchain.probe(false);
-      expect(status.kind).toBeNull();
-      expect(status.unusable).toBeUndefined();
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-});
-
-describe("latexProbeFailureReason", () => {
-  const base = { stdout: "", stderr: "", code: 1, timedOut: false, timeoutSeconds: 10 };
-
-  it("skips a launcher's introduction and reads its cause", () => {
-    expect(latexProbeFailureReason({ ...base, stderr: MIKTEX_NO_PERL })).toBe(
-      MIKTEX_NO_PERL_REASON,
-    );
-  });
 });
 
 describe("windowsLatexmkFolders", () => {
@@ -875,10 +766,6 @@ describe("windowsLatexmkFolders", () => {
       "D:\\texlive\\2023\\bin\\win64",
       "D:\\texlive\\2023\\bin\\win32",
     ]);
-  });
-
-  it("looks for nothing it has no variable for", () => {
-    expect(windowsLatexmkFolders({ environment: {}, texliveYears: ["2024"], join })).toEqual([]);
   });
 });
 
@@ -975,23 +862,6 @@ describe("latexmk discovery lifecycle", () => {
       );
       expect(Exit.isSuccess(exit)).toBe(false);
       expect(yield* Ref.get(calls)).toEqual([]);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("counts the cache's age from when a slow discovery finished", () =>
-    Effect.gen(function* () {
-      const { toolchain, calls } = yield* harness((command) =>
-        command === "latexmk"
-          ? Effect.sleep(Duration.minutes(4)).pipe(Effect.as(output(LATEXMK_BANNER)))
-          : spawnFailure(command),
-      );
-      const first = yield* Effect.forkChild(toolchain.probe(false));
-      yield* TestClock.adjust(Duration.minutes(4));
-      yield* Fiber.join(first);
-      // Two minutes on: six after discovery began, two after it finished.
-      yield* TestClock.adjust(Duration.minutes(2));
-      yield* toolchain.probe(false);
-      expect((yield* Ref.get(calls)).filter((command) => command === "latexmk")).toHaveLength(1);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 

@@ -10,7 +10,8 @@ Packaged Scient releases check their selected update track shortly after
 startup, every hour while the app is open, and shortly after the computer wakes
 from sleep. When a release is available, Scient
 downloads it in the background; the update control stays quiet meanwhile, and
-its tooltip shows the download.
+its tooltip shows the download. When Windows or Linux NetworkManager marks the
+connection as metered, Scient waits for you to choose the update instead.
 
 **Automatically install updates** is on by default in **Settings → About**.
 When an update is ready and work can be saved, quitting Scient installs it
@@ -21,6 +22,15 @@ Scient can also restart after 30 minutes without activity on your computer.
 Move the pointer or press a key during the 30-second notice to postpone it.
 Scient waits if it detects running or queued work, an active remote session
 or a recent WhatsApp conversation, or if it cannot check the local server.
+
+If Scient closes another way, for example when the computer shuts down or
+Scient is force-quit, the next time it opens it installs the update it had
+already downloaded before anything else starts, then reopens. Nothing is
+running and no work is open at that moment. If Scient cannot confirm the
+update within a few seconds, for example while offline, it opens as usual.
+It tries this once for each update, and not when Scient was opened with a
+file or link, which it opens first. Quitting while it installs leaves
+Scient closed.
 
 Turn the setting off to keep background downloads and choose when to install.
 You can always restart manually:
@@ -107,6 +117,16 @@ Automatic update checks require an official packaged build and a configured
 release feed. On Linux they additionally require running the AppImage. If the
 updater is unavailable, download the current installer from the
 [official Scient download page](https://scientfactory.com/download/).
+
+## On your phone
+
+Open **Settings → Environments** to update a connected computer or its
+providers. In **Settings → Providers**, open an account and choose the
+computer to update just that installation.
+
+On iPhone or iPad, **Settings → About** can offer a newer App Store
+release. You can also rate Scient there. For Android, download the latest
+APK from [Scient for mobile](https://scientfactory.com/mobile/).
 
 ## Update other machines and providers
 
@@ -228,6 +248,13 @@ updated by restarting it from the newer release.
    older version or changing its release URL.
 4. If a desktop update cannot be checked or downloaded, install the same or a
    newer official release manually; do not remove the existing data directory.
+
+If an older background service might time out during a large database upgrade,
+Scient refuses the update and keeps the service running. On the server machine,
+open a terminal outside Scient. Stop the service and back up the named database
+along with any matching `-wal` and `-shm` files. Run the command from the warning,
+including `--base-dir`, to update that installation. The server is unavailable
+until the upgrade finishes.
 
 If you decline the restart for a background service installed by an older
 release, the service can stay down after a crash or reboot until you run

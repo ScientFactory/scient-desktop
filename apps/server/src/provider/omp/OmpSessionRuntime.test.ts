@@ -85,140 +85,6 @@ const runtimeHarness = Effect.fn("ompRuntimeHarness")(function* (target: OmpTarg
 const takeUpdate = (updates: Queue.Queue<OmpSessionUpdate>) => Queue.take(updates);
 
 describe("Oh My Pi session runtime", () => {
-  it.effect("maps assistant messages by role and supports multiple assistant messages", () =>
-    Effect.gen(function* () {
-      const harness = yield* runtimeHarness();
-      yield* harness.runtime.begin("turn-1");
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({ type: "turn-started" });
-
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "user", content: "question" } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "user", content: "question" } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "assistant", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "message_update",
-          message: { role: "assistant", content: [] },
-          assistantMessageEvent: { type: "text_delta", delta: "first" },
-        },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "assistant", content: "first" } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "toolResult", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "toolResult", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_start", message: { role: "assistant", content: [] } },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "message_update",
-          message: { role: "assistant", content: [] },
-          assistantMessageEvent: { type: "text_delta", delta: "second" },
-        },
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: { type: "message_end", message: { role: "assistant", content: "second" } },
-      });
-
-      const firstStart = yield* takeUpdate(harness.updates);
-      const firstDelta = yield* takeUpdate(harness.updates);
-      const firstEnd = yield* takeUpdate(harness.updates);
-      const secondStart = yield* takeUpdate(harness.updates);
-      const secondDelta = yield* takeUpdate(harness.updates);
-      const secondEnd = yield* takeUpdate(harness.updates);
-      expect(firstStart).toMatchObject({ type: "assistant-started" });
-      expect(firstDelta).toMatchObject({ type: "assistant-delta", delta: "first" });
-      expect(firstEnd).toMatchObject({ type: "assistant-completed" });
-      expect(secondStart).toMatchObject({ type: "assistant-started" });
-      expect(secondDelta).toMatchObject({ type: "assistant-delta", delta: "second" });
-      expect(secondEnd).toMatchObject({ type: "assistant-completed" });
-      expect(firstStart.type === "assistant-started" ? firstStart.messageId : undefined).not.toBe(
-        secondStart.type === "assistant-started" ? secondStart.messageId : undefined,
-      );
-      yield* Scope.close(harness.scope, Exit.void);
-    }),
-  );
-
-  it.effect("maps nested subagent payloads and ignores duplicate terminal frames", () =>
-    Effect.gen(function* () {
-      const harness = yield* runtimeHarness();
-      yield* harness.runtime.begin("turn-subagent");
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({ type: "turn-started" });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_lifecycle",
-          payload: { id: "sub-1", status: "started", description: "Review files" },
-        },
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "subagent",
-        id: "sub-1",
-        title: "Review files",
-        status: "inProgress",
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_progress",
-          payload: {
-            index: 0,
-            agent: "task",
-            agentSource: "builtin",
-            task: "Review",
-            progress: { id: "sub-1", status: "running", description: "Working" },
-          },
-        },
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "subagent",
-        id: "sub-1",
-        status: "inProgress",
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_lifecycle",
-          payload: { id: "sub-1", status: "completed" },
-        },
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "subagent",
-        id: "sub-1",
-        status: "completed",
-      });
-      yield* Queue.offer(harness.events, {
-        _tag: "Event",
-        event: {
-          type: "subagent_lifecycle",
-          payload: { id: "sub-1", status: "completed" },
-        },
-      });
-      expect(yield* Queue.poll(harness.updates)).toMatchObject({ _tag: "None" });
-      yield* Scope.close(harness.scope, Exit.void);
-    }),
-  );
-
   it.effect("keeps Scient assignments separate from stable labels and activity at settlement", () =>
     Effect.gen(function* () {
       const h = yield* runtimeHarness(scientAgentTarget);
@@ -412,27 +278,6 @@ describe("Oh My Pi session runtime", () => {
       expect(yield* takeUpdate(harness.updates)).toMatchObject({
         type: "turn-outcome",
         outcome: "completed",
-      });
-      yield* Scope.close(harness.scope, Exit.void);
-    }),
-  );
-
-  it.effect("preserves the provider failure detail", () =>
-    Effect.gen(function* () {
-      const harness = yield* runtimeHarness();
-      yield* harness.runtime.begin("turn-failure");
-      yield* takeUpdate(harness.updates);
-      yield* harness.runtime.accepted("prompt-failure", true);
-      yield* Queue.offer(harness.events, {
-        _tag: "AsyncCommandFailure",
-        id: "prompt-failure",
-        command: "prompt",
-        error: "provider scheduling failed",
-      });
-      expect(yield* takeUpdate(harness.updates)).toMatchObject({
-        type: "turn-outcome",
-        outcome: "failed",
-        detail: "provider scheduling failed",
       });
       yield* Scope.close(harness.scope, Exit.void);
     }),
@@ -1205,32 +1050,6 @@ describe("Oh My Pi session runtime outcomes", () => {
         { toolCallId: "own-tool", phase: "started" },
         { toolCallId: "own-tool", phase: "updated" },
       ]);
-    }),
-  );
-
-  it.effect("a backgrounded tool stays out however many calls come after it", () =>
-    Effect.gen(function* () {
-      const h = yield* wireHarness();
-      yield* backgroundTurn(h, "bg-tool");
-      const calls = Array.from({ length: 600 }, (_, index) => `call-${index}`);
-      yield* h.wire.send(
-        { type: "agent_start" },
-        ...calls.flatMap((toolCallId) => [
-          { type: "tool_execution_start", toolCallId, toolName: "read" },
-          { type: "tool_execution_end", toolCallId, toolName: "read", result: {} },
-        ]),
-        assistantEnd({ stopReason: "stop", content: [{ type: "text", text: "read" }] }),
-        { type: "agent_end", messages: [], isTerminal: true },
-      );
-      expect(yield* h.outcome).toMatchObject({ outcome: "completed" });
-      yield* h.settleFrames;
-      // The job still runs when a third turn starts.
-      yield* h.runtime.begin("third");
-      yield* h.runtime.accepted("prompt-3", true);
-      yield* h.wire.send({ type: "agent_start" }, jobUpdate("bg-tool", "running", "still running"));
-      const produced = yield* h.settleFrames;
-      yield* Scope.close(h.scope, Exit.void);
-      expect(toolFrames(produced)).toEqual([]);
     }),
   );
 

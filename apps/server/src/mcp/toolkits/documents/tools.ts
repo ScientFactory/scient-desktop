@@ -2,23 +2,27 @@ import { OrchestratorV2 } from "../../../orchestration-v2/Orchestrator.ts";
 import { PdfSourceDescriptor } from "@scientfactory/document-artifacts";
 import {
   ScientLatexBuildFailureClass,
+  ScientLatexToolchainStatus,
+} from "@t3tools/contracts/scientLatex";
+import {
   ScientLatexPdfBuildDiagnostic,
   ScientLatexPdfBuildInput,
   ScientLatexPdfBuildResult,
-  ScientLatexToolchainStatus,
+} from "@t3tools/contracts/latexPdfBuild";
+import {
   ScientDocumentExportInput,
   ScientDocumentExportResult,
-  ScientPdfBuildInput,
-  ScientPdfBuildResult,
-  ProjectFilePublicationOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import { ScientPdfBuildInput, ScientPdfBuildResult } from "@t3tools/contracts/htmlPdfBuild";
+import { ProjectFilePublicationOutcome } from "@t3tools/contracts/project";
 import * as Schema from "effect/Schema";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 import { ScientOperation, type OperationDefinition } from "../../ScientOperationTool.ts";
 
 import * as ServerConfig from "../../../config.ts";

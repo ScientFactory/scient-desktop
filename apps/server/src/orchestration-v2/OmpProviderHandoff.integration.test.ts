@@ -12,9 +12,9 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,8 +24,8 @@ import * as NetAddress from "effect/net/NetAddress";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
-import { ChildProcessSpawner } from "effect/process";
+import * as HttpServer from "effect/http/HttpServer";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { makeOmpRpcClient } from "effect-omp-rpc/client";
 import { OmpRpcProtocolError } from "effect-omp-rpc/errors";
 import * as ServerConfig from "../config.ts";
@@ -51,6 +51,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { layerWithRegistry as makeOrchestratorV2ReplayLayerWithRegistry } from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 
 const Bootstrap = Schema.Struct({
   endpoint: Schema.NullOr(Schema.String),
@@ -86,6 +87,7 @@ const policyLayer = RuntimePolicy.layerFromProjectStore.pipe(
     }),
   ),
   Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+  Layer.provide(AgentSourceControlEnvironment.layerNone),
   Layer.provide(
     Layer.mergeAll(
       projectsLayer,

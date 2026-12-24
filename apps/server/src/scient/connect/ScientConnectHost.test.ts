@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import type { ScientConnectHostStatus } from "@t3tools/contracts";
+import type { ScientConnectHostStatus } from "@t3tools/contracts/scient/connectHost";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

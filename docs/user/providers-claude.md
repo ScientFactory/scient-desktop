@@ -160,7 +160,7 @@ over 200,000 tokens. Each Claude provider's settings can override it:
 A scheduled task that continues the same thread compacts it right after its run when its next
 run comes after the cache expires. **Never** turns this off.
 
-**Background compaction** in **Settings → Labs** lets Scient prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction.
+**Background compaction** in **Settings → Labs** lets Scient prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction. While a server the agent started is running, such as a dev server or a database, Claude compacts the conversation in place, because switching to the copy would stop that server.
 
 ## Usage limits
 
@@ -187,11 +187,10 @@ custom endpoint names the server it went to under the error.
 
 ## Steering
 
-Claude reads a steer in the same turn once its running tool calls finish. If a shell
-command or subagent has been running for three seconds and Claude still hasn't read the
-steer, Scient asks Claude to move that work to the background, so Claude can read your
-message while the work continues. Other tool calls may need to finish first. The message
-shows as unread until Claude reads it. If Claude drops it before
+Claude reads a steer in the same turn once its running tool calls finish. When you steer,
+Scient asks Claude right away to move running shell commands and subagents to the
+background, so Claude can read your message while that work continues. Other tool calls may
+need to finish first. The message shows as unread until Claude reads it. If Claude drops it before
 reading it, the message is sent as the next turn, after any messages queued before it.
 If Claude exits or the server restarts first, the message waits in the queue in that
 same place until you resume it. If you press Stop, Scient shows a notice with the text

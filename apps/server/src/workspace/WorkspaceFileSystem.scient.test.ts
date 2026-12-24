@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO or intercept the native open during a save.
+// oxlint-disable effecttsgo/node-builtin-import -- FileSystem cannot create a FIFO or intercept the native open during a save.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it, describe, expect } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -24,6 +25,7 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { filePublicationTestHelper } from "../scient/workspace/fileExchange.testkit.ts";
 import * as WorkspaceFileMutations from "../scient/workspace/WorkspaceFileMutations.ts";
@@ -765,6 +767,68 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive (Sci
         expect(yield* fs.readFileString(path.join(cwd, "nested/main.tex"))).toBe("A");
       }),
     );
+    // Stands in for T3's test of the same name. Scient's saves write a temporary file and rename
+    // it, and own their workspace meanwhile, so the other saves here are in another workspace.
+    it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const otherWorkspace = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        yield* writeTextFile(cwd, "notes.md", "one\n");
+        yield* writeTextFile(otherWorkspace, "other.md", "one\n");
+        const save = (contents: string) =>
+          service.writeFile({
+            cwd,
+            relativePath: "notes.md",
+            contents,
+            ifRevisions: [fileContentRevision("one\n")],
+          });
+
+        const open = vi.mocked(NodeFSP.open);
+        const actualOpen = open.getMockImplementation()!;
+        const hung = Promise.withResolvers<void>();
+        const disk = Promise.withResolvers<void>();
+        let temporaries = 0;
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            open.mockImplementation(async (...args: Parameters<typeof NodeFSP.open>) => {
+              const temporary = args[1] === "wx" && String(args[0]).includes("notes.md");
+              if (temporary && ++temporaries === 1) {
+                hung.resolve();
+                await disk.promise;
+              }
+              return actualOpen(...args);
+            });
+          }),
+          () =>
+            Effect.sync(() => {
+              disk.resolve();
+              open.mockImplementation(actualOpen);
+            }),
+        );
+
+        const first = yield* Effect.forkChild(save("first\n"));
+        yield* Effect.promise(() => hung.promise);
+        // Returns although the disk still hangs, and the save it left behind goes on.
+        yield* Fiber.interrupt(first);
+        const next = yield* Effect.forkChild(Effect.flip(save("next\n")));
+        // Two whole saves elsewhere take longer than the way to the disk that `next` has.
+        for (const contents of ["two\n", "three\n"]) {
+          yield* service.writeFile({ cwd: otherWorkspace, relativePath: "other.md", contents });
+        }
+        expect(next.pollUnsafe()).toBeUndefined();
+        expect(temporaries).toBe(1);
+        expect(yield* fs.readFileString(file)).toBe("one\n");
+
+        disk.resolve();
+        expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fs.readFileString(file)).toBe("first\n");
+      }),
+    );
+
     it.effect("rejects absolute and escaping targets without creating an outside file", () =>
       Effect.gen(function* () {
         const api = yield* WorkspaceFileSystem.WorkspaceFileSystem,

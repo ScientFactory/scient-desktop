@@ -179,12 +179,18 @@ jobs:
       - name: Pin the disposable machine to the loopback feed
         if: runner.os != 'Windows'
         shell: bash
+        env:
+          SCENARIO: ${{ matrix.scenario }}
         run: |
           set -euo pipefail
           policy='/etc/scient/policy.json'
           [[ "$RUNNER_OS" != macOS ]] || policy='/Library/Application Support/Scient/policy.json'
           [[ ! -e "$policy" ]]
-          printf '%s\n' '{"schemaVersion":1,"organization":"Synthetic update qualification","limits":{"connect":false,"telemetry":false,"webhookTasks":false,"updates":{"mode":"auto","feedUrl":"https://127.0.0.1:3000","allowNightly":false}}}' > "$RUNNER_TEMP/update-policy.json"
+          feed='https://127.0.0.1:3000'
+          if [[ "$RUNNER_OS" == macOS && "$SCENARIO" == upgrade-2 ]]; then
+            feed+='/s3.amazonaws.com/'
+          fi
+          printf '{"schemaVersion":1,"organization":"Synthetic update qualification","limits":{"connect":false,"telemetry":false,"webhookTasks":false,"updates":{"mode":"auto","feedUrl":"%s","allowNightly":false}}}\n' "$feed" > "$RUNNER_TEMP/update-policy.json"
           sudo mkdir -p "$(dirname "$policy")"
           sudo cp "$RUNNER_TEMP/update-policy.json" "$policy"
       - name: Pin the disposable Windows machine to the loopback feed
@@ -207,7 +213,11 @@ jobs:
         run: |
           set -euo pipefail
           scenario="$SCENARIO"
-          [[ "$scenario" != upgrade-* ]] || scenario=upgrade
+          if [[ "$RUNNER_OS" == macOS && "$scenario" == upgrade-2 ]]; then
+            scenario=differential-upgrade
+          elif [[ "$scenario" == upgrade-* ]]; then
+            scenario=upgrade
+          fi
           command=(node scripts/qualify-desktop-update.mjs --source update-source --source-sha "$SOURCE_SHA" --target update-target --target-sha "$TARGET_SHA" --scenario "$scenario" --output "update-evidence/$SCENARIO.json" --tls-dir "$FEED_TLS_DIR" --windows-signature "$WINDOWS_SIGNATURE")
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run --auto-servernum "${command[@]}"

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This store owns its app-private state file.
+// oxlint-disable effecttsgo/node-builtin-import -- This store owns its app-private state file.
 /**
  * Preserve undecodable entries verbatim and refuse mutations when the file cannot load, rather than
  * overwriting recoverable state. Migrate format 1 to 2 atomically on load.
@@ -17,15 +17,16 @@ import {
   CredentialStrategy,
   ExtensionsError,
   type ExtensionsDiagnostic,
-  GrantScope,
-  IsoDateTime,
   LocalConnectorKind,
   LocalImportSource,
+} from "@t3tools/contracts/scient/extensions";
+import { GrantScope, VaultSecretRef } from "@t3tools/contracts/scient/secrets";
+import {
+  IsoDateTime,
   NonNegativeInt,
   ProjectId,
   TrimmedNonEmptyString,
-  VaultSecretRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -472,6 +473,7 @@ const syncDirectory = async (directory: string, platform: NodeJS.Platform) => {
 
 export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(function* (
   stateDir: string,
+  onCommit?: (state: ConnectorStateData) => void,
 ) {
   const statePath = NodePath.join(stateDir, CONNECTOR_STATE_FILE);
   const platform = yield* HostProcess.Platform;
@@ -562,6 +564,8 @@ export const makeConnectorStateStore = Effect.fn("ConnectorStateStore.make")(fun
               }),
           });
           yield* Ref.set(state, nextState);
+          // Recheck active grants in commit order, before another write can restore access.
+          onCommit?.(nextState);
           return result;
         }),
       ),

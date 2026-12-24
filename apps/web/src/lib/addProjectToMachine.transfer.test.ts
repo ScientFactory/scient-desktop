@@ -1,14 +1,11 @@
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
-import {
-  EnvironmentId,
-  ProjectId,
-  type ProjectCloneSnapshot,
-  type ProjectReadFileResult,
-  type ProjectWriteFileInput,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectCloneSnapshot } from "@t3tools/contracts/projectClone";
+import type { ProjectReadFileResult, ProjectWriteFileInput } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const transport = vi.hoisted(() => ({

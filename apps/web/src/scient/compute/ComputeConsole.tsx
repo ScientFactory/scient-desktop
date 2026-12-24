@@ -1,12 +1,9 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { Play } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  ComputeExecutionId,
-  type ComputeSessionRecord,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { ComputeExecutionId, type ComputeSessionRecord } from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 
 import {

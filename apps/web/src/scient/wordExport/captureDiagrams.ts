@@ -1,4 +1,7 @@
-import type { ScientWordDiagramCapture, ScientWordDiagramPlan } from "@t3tools/contracts";
+import type {
+  ScientWordDiagramCapture,
+  ScientWordDiagramPlan,
+} from "@t3tools/contracts/scientConversationExport";
 
 import { mermaidSvgToPngBlob } from "../diagrams/mermaidExport";
 import { MAX_MERMAID_SOURCE_LENGTH, renderMermaidDiagram } from "../diagrams/mermaidRuntime";

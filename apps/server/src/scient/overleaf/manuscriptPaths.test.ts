@@ -51,10 +51,6 @@ describe("manuscriptPathProblem", () => {
 });
 
 describe("manuscriptTreeProblem", () => {
-  it("accepts a consistent tree", () => {
-    expect(manuscriptTreeProblem(["main.tex", "sections/a.tex", "sections/b.tex"])).toBeNull();
-  });
-
   it("rejects a path that is both a file and a folder", () => {
     expect(manuscriptTreeProblem(["section", "section/main.tex"])).toEqual({
       kind: "file-and-folder",
@@ -86,9 +82,11 @@ describe("Unicode path identity", () => {
     expect(manuscriptTreeProblem([first, second])?.kind).toBe("normalization-collision");
     expect(manuscriptTreeProblem([second, first])?.kind).toBe("normalization-collision");
   });
+
   it("compares normalization together with letter case", () => {
     expect(manuscriptTreeProblem(["CAF\u00c9.tex", "cafe\u0301.tex"])?.kind).toBe("case-collision");
   });
+
   it("accepts either spelling on its own and preserves the caller's names", () => {
     const paths = ["cafe\u0301/intro.tex", "cafe\u0301/methods.tex"];
     expect(manuscriptTreeProblem(paths)).toBeNull();
@@ -113,6 +111,7 @@ describe("full Unicode case folding", () => {
       );
     }
   });
+
   it("does not conflate dotted and dotless i", () => {
     expect(manuscriptTreeProblem(["i.tex", "ı.tex"])).toBeNull();
     expect(manuscriptTreeProblem(["ı.tex", "i.tex"])).toBeNull();

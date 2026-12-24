@@ -1,4 +1,4 @@
-import type { AccountSummary, AccountsSnapshot, KeyUser } from "@t3tools/contracts";
+import type { AccountSummary, AccountsSnapshot, KeyUser } from "@t3tools/contracts/scient/accounts";
 import { useGT, plural, part } from "gt-react";
 import type { ComponentProps } from "react";
 import { NativeSelect } from "~/components/ui/select";

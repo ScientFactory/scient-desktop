@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Captured bytes are staged in a private folder for Git.
+// oxlint-disable effecttsgo/node-builtin-import -- Captured bytes are staged in a private folder for Git.
 /**
  * Reviews write/send nothing. Different inputs or choices must produce a new immutable
  * review/digest so confirmation cannot authorize a changed applier plan.

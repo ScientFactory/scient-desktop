@@ -65,4 +65,82 @@ describe("snapshotBundledManagedRuntimeCatalog", () => {
     expect(changes).toEqual([]);
     expect(catalog.providers.claudeAgent?.version).toBe("2.1.102");
   });
+
+  it("keeps a provider whole until a complete release soaks, without holding back others", () => {
+    const codex = bundled.providers.codex!;
+    const nextCodex: typeof codex = JSON.parse(
+      JSON.stringify(codex).replaceAll(codex.version, "0.999.0"),
+    );
+    const older = published(1, "2.1.101");
+    const release = older.catalog.providers.claudeAgent;
+    const subset = {
+      ...release,
+      artifacts: Object.fromEntries(
+        Object.entries(release.artifacts).filter(([key]) => !key.endsWith("-musl")),
+      ),
+    };
+    const history = [
+      {
+        ...older,
+        catalog: { ...older.catalog, providers: { claudeAgent: subset, codex: nextCodex } },
+      },
+      published(8, "2.1.102"),
+    ];
+    const current = withClaude("2.1.100");
+    const messages: string[] = [];
+    const early = snapshotBundledManagedRuntimeCatalog({
+      bundled: current,
+      report: (message) => messages.push(message),
+      history,
+      now: 10 * DAY,
+      soakMs: 3 * DAY,
+    });
+    expect(messages).toEqual([
+      expect.stringMatching(/claudeAgent.*linux-arm64-musl.*linux-x64-musl/),
+    ]);
+    expect(early.catalog.providers.claudeAgent).toEqual(current.providers.claudeAgent);
+    expect(early.catalog.providers.codex).toEqual(nextCodex);
+    expect(early.changes).toEqual([{ provider: "codex", from: codex.version, to: "0.999.0" }]);
+    const later = snapshotBundledManagedRuntimeCatalog({
+      bundled: early.catalog,
+      history,
+      now: 11 * DAY,
+      soakMs: 3 * DAY,
+    });
+    expect(later.catalog.providers.claudeAgent).toEqual(
+      withClaude("2.1.102").providers.claudeAgent,
+    );
+  });
+
+  it("uses a later expansion of the same soaked version", () => {
+    const first = published(1, "2.1.101");
+    const release = first.catalog.providers.claudeAgent;
+    const subset = {
+      ...release,
+      artifacts: { "darwin-arm64": release.artifacts["darwin-arm64"]! },
+    };
+    const { catalog } = snapshot("2.1.100", [
+      { ...first, catalog: { ...first.catalog, providers: { claudeAgent: subset } } },
+      published(9, "2.1.101"),
+    ]);
+    expect(catalog.providers.claudeAgent).toEqual(release);
+  });
+
+  it("still rejects invalid artifacts in an incomplete release", () => {
+    const entry = published(1, "2.1.101");
+    const release = entry.catalog.providers.claudeAgent;
+    const one = release.artifacts["darwin-arm64"]!;
+    const attempt = (artifacts: typeof release.artifacts) =>
+      snapshot("2.1.100", [
+        {
+          ...entry,
+          catalog: { ...entry.catalog, providers: { claudeAgent: { ...release, artifacts } } },
+        },
+      ]);
+    expect(() => attempt({})).toThrow(/does not contain any app-approved targets/);
+    expect(() => attempt({ unknown: one })).toThrow(/unapproved targets/);
+    expect(() =>
+      attempt({ "darwin-arm64": { ...one, url: "https://invalid.example/app" } }),
+    ).toThrow(/violates app-owned runtime policy/);
+  });
 });

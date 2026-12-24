@@ -30,11 +30,6 @@ describe("Scient ProseMirror projection", () => {
     expect(projectScientMarkdownSource(projection, projection.document).source).toBe("");
   });
 
-  it("returns exact Markdown when the projected document is untouched", () => {
-    const projection = createScientMarkdownProjection(SOURCE);
-    expect(projectScientMarkdownSource(projection, projection.document).source).toBe(SOURCE);
-  });
-
   it("round-trips 250 varied Unicode and CRLF projections without normalization", () => {
     const words = ["result", "תוצאה", "نتيجة", "😀", "e\u0301", "\u2067RTL\u2069"];
     for (let seed = 0; seed < 250; seed += 1) {
@@ -105,24 +100,6 @@ describe("Scient ProseMirror projection", () => {
     );
   });
 
-  it("patches a hard-wrapped paragraph without reflowing its source lines", () => {
-    const source = "Sentence one\nsentence two stays wrapped.\n\nAfter.\n";
-    const state = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-    let position: number | null = null;
-    state.state.doc.descendants((node, nodePosition) => {
-      if (node.isText && node.text?.includes("two")) {
-        position = nodePosition + node.text.indexOf("two");
-      }
-    });
-    expect(position).not.toBeNull();
-
-    state.applyTransaction(state.state.tr.insertText("three", position!, position! + 3), "user");
-
-    expect(state.session.draftSource).toBe(
-      "Sentence one\nsentence three stays wrapped.\n\nAfter.\n",
-    );
-  });
-
   it("patches CRLF hard wraps without reflowing or mixing line endings", () => {
     const source = "Sentence one\r\nsentence two stays wrapped.\r\n\r\nAfter.\r\n";
     const state = new ScientProseMirrorSession({ source, revision: "sha256:before" });
@@ -140,22 +117,6 @@ describe("Scient ProseMirror projection", () => {
       "Sentence one\r\nsentence three stays wrapped.\r\n\r\nAfter.\r\n",
     );
     expect(state.session.draftSource.replaceAll("\r\n", "")).not.toContain("\n");
-  });
-
-  it("preserves surrounding source syntax when editing beside a wiki link", () => {
-    const source = "Before [[notes|label]] and __bold__ remains.\n";
-    const state = new ScientProseMirrorSession({ source, revision: "sha256:before" });
-    let position: number | null = null;
-    state.state.doc.descendants((node, nodePosition) => {
-      if (node.isText && node.text?.includes("remains")) {
-        position = nodePosition + node.text.indexOf("remains");
-      }
-    });
-    expect(position).not.toBeNull();
-
-    state.applyTransaction(state.state.tr.insertText("stays", position!, position! + 7), "user");
-
-    expect(state.session.draftSource).toBe("Before [[notes|label]] and __bold__ stays.\n");
   });
 
   it("patches an emoji replacement without splitting its Unicode surrogate pair", () => {

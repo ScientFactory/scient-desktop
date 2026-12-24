@@ -514,9 +514,11 @@ export default async function scientOmpExtension(pi) {
         return [];
       }
       shared.taken.add(tool.name);
+      const core = coreTools.has(tool.name);
       return [{
         ...tool, remoteName: tool.name, label: "Scient", request, serverName: "Scient", serverDescription: description ?? "Scient workspace tools",
-        loadMode: coreTools.has(tool.name) ? "essential" : shared.connectorLoadMode,
+        core,
+        loadMode: core ? "essential" : shared.connectorLoadMode,
         // Scient derives its read-only hint from each tool's declared effect.
         effect: tool.readOnlyHint === true ? "read" : "write",
       }];
@@ -542,10 +544,16 @@ export default async function scientOmpExtension(pi) {
         loadMode: tool.loadMode,
         effect,
         ...(readOnlyHint === undefined ? {} : { mcpReadOnlyHint: readOnlyHint }),
-        mcpServerName: tool.serverName,
-        // Scient Agent lists a described service as one catalog row.
-        mcpServerDescription: tool.serverDescription,
-        mcpToolName: remoteName,
+        // Essential Scient core tools stay direct top-level tools; omitting MCP server route
+        // metadata keeps OMP 19.8.6+ MCP auto-namespacing from evicting them into eval.
+        ...(tool.core
+          ? {}
+          : {
+              mcpServerName: tool.serverName,
+              // Scient Agent lists a described service as one catalog row.
+              mcpServerDescription: tool.serverDescription,
+              mcpToolName: remoteName,
+            }),
         description: tool.description,
         parameters: tool.parameters,
         // A strict grammar makes models fill optional fields, and a filled field changes

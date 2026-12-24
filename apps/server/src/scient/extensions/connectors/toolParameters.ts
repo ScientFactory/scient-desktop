@@ -1,4 +1,4 @@
-import type { ConnectorToolSummary } from "@t3tools/contracts";
+import type { ConnectorToolSummary } from "@t3tools/contracts/scient/extensions";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)

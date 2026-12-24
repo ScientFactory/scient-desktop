@@ -6,7 +6,7 @@ import {
   type ComputeSessionRecord,
   type ComputeSaveConsoleNotebookInput,
   type ComputeSaveConsoleNotebookResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 

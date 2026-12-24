@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- standalone script with no Effect runtime: shells out to the test runner and prints its results
 import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -194,8 +194,10 @@ function runCachedTests(requestFile: string) {
         .digest("hex");
     const hits = (summary?.tasks ?? []).filter((task) => task.result.CacheHit);
     const verify = hits
-      .toSorted((a, b) => rank(a.task_name).localeCompare(rank(b.task_name)))
-      .slice(0, verifyHits);
+      .map((task) => ({ task, rank: rank(task.task_name) }))
+      .sort((a, b) => a.rank.localeCompare(b.rank))
+      .slice(0, verifyHits)
+      .map((entry) => entry.task);
     const verification: Array<{ task: string; exitCode: number; durationMs: number }> = [];
     if (result.status === 0) {
       for (const task of verify) {

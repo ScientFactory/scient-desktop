@@ -1,5 +1,6 @@
 // SCIENT-FORK:START — verify the configured sequencers against Vitest's real file discovery.
 import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -33,6 +34,20 @@ try {
         NodeFS.readFileSync(NodePath.join(cwd, "src/testUtils/shardWeights.json"), "utf8"),
       );
       const key = (file) => NodePath.relative(cwd, file.moduleId).replaceAll("\\", "/");
+      // A file that no project includes would otherwise run nowhere without a word.
+      const tracked = NodeChildProcess.execFileSync("git", ["ls-files", "-z"], {
+        cwd,
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+      })
+        .split("\0")
+        .filter((file) => /\.(?:test|spec|story)\.[cm]?[jt]sx?$/u.test(file));
+      const discovered = new Set(files.map(key));
+      NodeAssert.deepEqual(
+        tracked.filter((file) => !discovered.has(file)),
+        [],
+        `${suite}: test files that no project runs`,
+      );
       const seen = new Map();
       const shards = [];
       for (let index = 1; index <= count; index++) {

@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
 import { positionEquationNumbers } from "./mathEquationNumbers";
-import { revealTableCell } from "./useLatexTableSelection";
 import "./scient-latex.css";
 
 interface Scene extends Disposable {
@@ -128,85 +127,4 @@ it("places single numbers as amsmath does without touching the formula", async (
   page.element.style.width = "800px";
   await vi.waitFor(() => expect(below.root.getAttribute("data-equation-fit")).toBeNull());
   expect(below.numbers()[0]!.left).toBeGreaterThan(below.ink()[0]!.right);
-});
-
-it("keeps numbers beside a right-to-left document's formulas on the same side", async () => {
-  using page = scene(360, "rtl");
-  const beside = display(page, [310], ["(1)"]);
-  await vi.waitFor(() => expect(beside.root.getAttribute("data-equation-fit")).toBe("beside"));
-  const [number] = beside.numbers();
-  const [ink] = beside.ink();
-  expect(number!.left).toBeGreaterThanOrEqual(ink!.right + 7);
-  expect(ink!.left).toBeGreaterThanOrEqual(beside.root.getBoundingClientRect().left - 0.5);
-});
-
-it("moves a long row's number under it only where the next row leaves room", async () => {
-  using page = scene(360);
-  const single = display(page, [340, 120, 340], ["(1)", "(2)", "(3)"]);
-  const unnumberedEnd = display(page, [120, 380], ["(1)", ""]);
-  const adjacent = display(page, [340, 345, 100], ["(4)", "(5)", "(6)"]);
-  await vi.waitFor(() => {
-    expect(single.root.hasAttribute("data-equation-last-below")).toBe(true);
-    expect(adjacent.root.hasAttribute("data-equation-clip")).toBe(true);
-  });
-
-  expect(unnumberedEnd.root.hasAttribute("data-equation-last-below")).toBe(false);
-  expect(single.root.getAttribute("data-equation-fit")).toBe("below");
-  expect(single.root.hasAttribute("data-equation-clip")).toBe(false);
-  expect(single.root.hasAttribute("data-equation-last-below")).toBe(true);
-  const ink = single.ink();
-  for (const number of single.numbers())
-    for (const row of ink) expect(overlaps(number, row)).toBe(false);
-  // The short row keeps its number beside it.
-  expect(single.numbers()[1]!.top).toBeLessThan(ink[1]!.bottom);
-  expect(single.numbers()[0]!.top).toBeGreaterThanOrEqual(ink[0]!.bottom - 0.5);
-  expect(single.numbers()[2]!.bottom).toBeLessThanOrEqual(
-    single.root.getBoundingClientRect().bottom + 0.5,
-  );
-
-  // Two long rows in a row: a number under the first would sit on the second.
-  expect(adjacent.root.hasAttribute("data-equation-clip")).toBe(true);
-  const rows = adjacent.ink();
-  for (const [index, number] of adjacent.numbers().entries()) {
-    expect(number.top).toBeLessThan(rows[index]!.bottom);
-    for (const row of rows)
-      expect(
-        overlaps(number, { ...row.toJSON(), right: adjacent.visibleRight(row) } as DOMRect),
-      ).toBe(false);
-  }
-  expect(await writesWhileIdle(page.element)).toEqual([]);
-  // Turning numbering off reuses the wrapper for the unnumbered display.
-  for (const stop of page.stops.splice(0)) stop();
-  for (const { root } of [single, adjacent]) {
-    expect(root.hasAttribute("data-equation-clip")).toBe(false);
-    expect(root.hasAttribute("data-equation-last-below")).toBe(false);
-    expect(root.hasAttribute("data-equation-fit")).toBe(false);
-  }
-});
-
-it("scrolls a focused table cell into its box sideways only", () => {
-  for (const direction of ["ltr", "rtl"] as const) {
-    using page = scene(240, direction);
-    page.element.innerHTML = `<div class="scient-latex-rich-table-scroll" style="max-width:240px"><table><tr>${Array.from(
-      { length: 8 },
-      (_, index) => `<td style="min-width:80px" tabindex="0">${index}</td>`,
-    ).join("")}</tr></table></div>`;
-    const box = page.element.querySelector<HTMLElement>(".scient-latex-rich-table-scroll")!;
-    const cells = [...page.element.querySelectorAll("td")];
-    const inside = () => {
-      const frame = box.getBoundingClientRect();
-      return cells.map((cell) => {
-        const ink = cell.getBoundingClientRect();
-        return ink.left >= frame.left - 0.5 && ink.right <= frame.right + 0.5;
-      });
-    };
-    expect(getComputedStyle(box).overflowY).toBe("hidden");
-    const last = cells.at(-1)!;
-    expect(inside().at(-1)).toBe(false);
-    revealTableCell(last);
-    expect(inside().at(-1)).toBe(true);
-    revealTableCell(cells[0]!);
-    expect(inside()[0]).toBe(true);
-    expect(box.scrollTop).toBe(0);
-  }
 });

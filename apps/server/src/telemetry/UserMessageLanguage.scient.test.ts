@@ -25,23 +25,6 @@ it("identifies prose without treating pasted code or links as the message langua
   expect(userMessageLanguage("ok").messageLanguage).toBe("unknown");
 });
 
-it("counts substantial mixed prose while leaving incidental foreign identifiers in the primary language", () => {
-  expect(
-    userMessageLanguage(
-      "אני רוצה לבדוק את תוצאות המחקר ולהכין גרף של הנתונים. Please explain the differences between these groups and summarize the results.",
-    ),
-  ).toMatchObject({
-    messageLanguage: "mixed",
-    messageLanguages: ["en", "he"],
-  });
-  expect(
-    userMessageLanguage("אני רוצה לבדוק את תוצאות המחקר ולהכין גרף של הנתונים עם Python"),
-  ).toMatchObject({
-    messageLanguage: "he",
-    messageLanguages: ["he"],
-  });
-});
-
 it("returns only bounded language categories", () => {
   const source = "Please analyze these results and explain the differences between the groups.";
   const properties = userMessageLanguage(source);

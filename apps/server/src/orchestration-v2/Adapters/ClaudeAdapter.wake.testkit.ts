@@ -1,5 +1,5 @@
 import type { SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -289,6 +289,7 @@ const makeWakeHarnessWithOptions = (options?: {
                 applyFlagSettings: () => Effect.void,
                 stopTask: () => Effect.die("Unexpected workflow task stop in this fixture."),
                 backgroundTasks: () => Effect.succeed(false),
+                hasListeningServer: Effect.succeed(false),
                 mcpServerStatus: Effect.succeed([]),
                 readMcpResource: () => Effect.die("unexpected MCP resource read"),
                 mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
@@ -340,6 +341,7 @@ const makeWakeHarnessWithOptions = (options?: {
               interrupt: options?.interrupt ?? Effect.void,
               close: options?.close?.(sdkMessages) ?? Effect.void,
               // SCIENT-FORK:START Scient Extensions native inventory
+              hasListeningServer: Effect.succeed(false),
               mcpServerStatus: options?.mcpServerStatus ?? Effect.succeed([]),
               ...(options?.unavailableMcpServers === undefined
                 ? {}

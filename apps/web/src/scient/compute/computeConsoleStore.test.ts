@@ -2,16 +2,12 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   ComputeSessionGeneration,
   ComputeSessionId,
-  EnvironmentId,
   type ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import { scientComputeSurface } from "../rightPanel/surfaces";
-import {
-  computeConsoleIsEmpty,
-  findEmptyComputeConsole,
-  useComputeConsoleStore,
-} from "./computeConsoleStore";
+import { findEmptyComputeConsole, useComputeConsoleStore } from "./computeConsoleStore";
 import { stopComputeContext } from "./computeContextCoordinator";
 import {
   computeConsoleSession,
@@ -45,18 +41,6 @@ describe("Console", () => {
   beforeEach(() => {
     useComputeContextStore.setState({ bindings: {} });
     useComputeConsoleStore.setState({ drafts: {}, languages: {}, runtimes: {} });
-  });
-
-  it("is empty until something ran or something is typed", () => {
-    ensureComputeContext({ contextId: consoleId, environmentId, cwd });
-    expect(computeConsoleIsEmpty(consoleId)).toBe(true);
-    useComputeConsoleStore.getState().setDraft(consoleId, "   ");
-    expect(computeConsoleIsEmpty(consoleId)).toBe(true);
-    useComputeConsoleStore.getState().setDraft(consoleId, "half typed");
-    expect(computeConsoleIsEmpty(consoleId)).toBe(false);
-    useComputeConsoleStore.getState().setDraft(consoleId, "");
-    liveConsole();
-    expect(computeConsoleIsEmpty(consoleId)).toBe(false);
   });
 
   it("reuses a blank Console in the current project and preserves drafts and sessions", () => {

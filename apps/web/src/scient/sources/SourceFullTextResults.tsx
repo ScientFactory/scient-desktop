@@ -2,7 +2,8 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import { foldText } from "@scientfactory/scient-sources/full-text";
-import type { EnvironmentId, ScientSourcesFullTextSearchResult } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesFullTextSearchResult } from "@t3tools/contracts/scientSources";
 import { useEffect, useState } from "react";
 
 import { searchScientSourcesFullText } from "./client";

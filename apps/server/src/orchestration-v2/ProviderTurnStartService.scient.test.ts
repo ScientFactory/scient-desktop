@@ -8,15 +8,14 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -28,7 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { HttpServer } from "effect/http";
+import * as HttpServer from "effect/http/HttpServer";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "../config.ts";
@@ -306,7 +305,12 @@ const makeStartFixture = Effect.fnUntraced(function* () {
   };
 
   const readContext = Ref.get(projection).pipe(
-    Effect.map((current) => ({ ...current, hasConversation: true, routableSubagents: [] })),
+    Effect.map((current) => ({
+      ...current,
+      hasConversation: true,
+      routableSubagents: [],
+      omittedCompletedRuns: false,
+    })),
   );
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(DelegateLaunchesTestkit.layerPassThrough),
@@ -354,9 +358,12 @@ const makeStartFixture = Effect.fnUntraced(function* () {
         ),
         ServerSettings.layerTest(),
         FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
-        Layer.mock(GitWorkflow.GitWorkflowService)({ pruneWorktrees: () => Effect.void }),
+        Layer.mock(GitWorkflow.GitWorkflowService)({
+          repositoryRoot: () => Effect.succeed(null),
+          pruneWorktrees: () => Effect.void,
+        }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () => Effect.succeedSome({ workspaceRoot: cwd } as never),
+          get: () => Effect.succeedSome({ workspaceRoot: cwd, trackedFolders: [] } as never),
         }),
         Layer.mock(ProjectService.ProjectService)({
           getById: () => Effect.succeedSome({ workspaceRoot: cwd } as never),
@@ -374,7 +381,7 @@ const makeStartFixture = Effect.fnUntraced(function* () {
               Effect.map((current) => current.runs.find((candidate) => candidate.id === id)),
             ),
           hasUnpairedRunInterruptRequest: () => Ref.get(stopRequested),
-          getTurnStartHistory: () => Effect.succeed([]),
+          getProviderSwitchHistory: () => Effect.succeed([]),
           getContextHistoryCandidates: () => Effect.succeed([]),
           getForkHistoryItems: () => Effect.succeed([]),
         }),

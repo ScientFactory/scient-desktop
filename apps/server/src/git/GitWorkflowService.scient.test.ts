@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 
-import { VcsExecutableUnavailableError } from "@t3tools/contracts";
+import { VcsExecutableUnavailableError } from "@t3tools/contracts/vcs";
 
 import * as ServerConfig from "../config.ts";
 import * as GitManager from "./GitManager.ts";

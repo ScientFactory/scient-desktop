@@ -2,9 +2,9 @@ import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { isWorkspaceVideoPreviewPath } from "@t3tools/shared/filePreview";
 import { isWorkspaceAudioPreviewPath } from "@t3tools/shared/mediaPreview";

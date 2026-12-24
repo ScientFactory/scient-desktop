@@ -1,6 +1,10 @@
-import { ExtensionsError, type PluginKeyTarget, type VaultSecretRef } from "@t3tools/contracts";
+import { ExtensionsError, type PluginKeyTarget } from "@t3tools/contracts/scient/extensions";
+import type { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { Clock, Effect, Redacted, Stream } from "effect";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Stream from "effect/Stream";
 import type { AccountsServiceShape } from "../accounts/AccountsService.ts";
 
 export type PluginKeyResolveInput = PluginKeyTarget & {

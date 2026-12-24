@@ -1,8 +1,6 @@
-import type {
-  EnvironmentHttpApi,
-  ScientSourcesHttpCommandTag,
-  ScientSourcesLibraryOrganizeAction,
-} from "@t3tools/contracts";
+import type { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import type { ScientSourcesHttpCommandTag } from "@t3tools/contracts/clientRpcPermissions";
+import type { ScientSourcesLibraryOrganizeAction } from "@t3tools/contracts/scientSources";
 import type * as HttpApi from "effect/http-api/HttpApi";
 import type * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import type * as HttpApiGroup from "effect/http-api/HttpApiGroup";

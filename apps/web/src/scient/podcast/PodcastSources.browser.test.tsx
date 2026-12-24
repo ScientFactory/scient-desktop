@@ -1,6 +1,6 @@
 import "../../index.css";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";

@@ -1,13 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Digests of synthetic followed values.
+// oxlint-disable effecttsgo/node-builtin-import -- Digests of synthetic followed values.
 import * as NodeCrypto from "node:crypto";
 import {
   AccountId,
   AccountsError,
-  ProviderInstanceId,
   defaultAccountControls,
   type AccountKeyLink,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import * as Effect from "effect/Effect";

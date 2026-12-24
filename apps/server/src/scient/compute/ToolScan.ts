@@ -116,7 +116,7 @@ function expandVariables(context: DiscoveryContext, pattern: string): string | n
 }
 
 /** Folders and files matching a pattern, where `*` stands for part of one path level. */
-export function expandPlace(context: DiscoveryContext, pattern: string): ReadonlyArray<string> {
+function expandPlace(context: DiscoveryContext, pattern: string): ReadonlyArray<string> {
   const path = pathModule(context.platform);
   const expanded = expandVariables(context, pattern);
   if (expanded === null) return [];

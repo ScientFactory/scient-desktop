@@ -1,9 +1,9 @@
 import type {
   ThreadSection,
-  ThreadSectionId,
   ThreadSectionProjectRef,
   ThreadSections,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import type { ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 
 /** Group id for General: threads without a (known) section. */
 export const GENERAL_SECTION_GROUP_ID = "__general__";

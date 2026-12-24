@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- opens real file descriptors to hand to the bootstrap reader
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- opens real file descriptors to hand to the bootstrap reader
 import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";

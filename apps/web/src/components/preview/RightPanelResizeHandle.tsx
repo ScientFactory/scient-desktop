@@ -31,7 +31,7 @@ export function RightPanelResizeHandle({
         // SCIENT-FORK: include the panel border, then grow inward to leave the chat scrollbar free.
         panelEdge
           ? "-start-px w-[calc(var(--scient-panel-grab)+1px)] [-webkit-app-region:no-drag]"
-          : "start-0 w-1 any-pointer-coarse:w-2",
+          : "start-0 w-2",
         className,
       )}
       {...handlers}

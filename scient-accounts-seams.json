@@ -10,6 +10,7 @@
   ],
   "ownedFiles": [
     "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/web/src/testUtils/shardWeights.json",
     "evals/mcp-tool-use/cases/accounts.ndjson",
     "packages/contracts/src/scient/accounts.ts",
@@ -20,6 +21,9 @@
     "apps/web/src/routes/finish.tsx",
     "apps/server/src/scient/whatsapp/paperHandoff.testkit.ts",
     "packages/contracts/src/clientRpcPermissions.scient.test.ts",
+    "apps/server/src/mcp/toolkits/google/handlers.ts",
+    "apps/server/src/mcp/toolkits/google/operations.ts",
+    "apps/server/src/mcp/toolkits/google/tools.ts",
     "apps/server/src/mcp/toolkits/preview/handlers.scient.test.ts",
     "packages/shared/src/scientAccountSecretRequest.ts",
     "packages/shared/src/scientAccountAuthorization.ts",
@@ -41,7 +45,31 @@
     "apps/server/src/telemetry/AccountCredentialAnalytics.ts",
     "apps/server/src/telemetry/AccountCredentialAnalytics.test.ts",
     "apps/server/src/telemetry/CredentialInventories.ts",
-    "apps/server/src/telemetry/CredentialInventories.test.ts"
+    "apps/server/src/telemetry/CredentialInventories.test.ts",
+    "apps/mobile/src/features/browser/BrowserSignInKey.tsx",
+    "apps/mobile/src/features/settings/SettingsAccountsRouteScreen.tsx",
+    "apps/mobile/src/features/threads/accountRequests.ts",
+    "apps/mobile/src/features/threads/textedCodes.ts",
+    "apps/mobile/src/features/threads/useTextedCode.ts",
+    "apps/server/src/scient/sources/libraryKeys.ts",
+    "apps/server/src/scientServerSettings.ts",
+    "apps/web/src/components/settings/ModelConnectionEditor.tsx",
+    "apps/web/src/lib/finishSignInLink.ts",
+    "apps/web/src/scient/analytics/accountBrowserAnalytics.ts",
+    "apps/web/src/scient/extensions/ExtensionDetailPages.tsx",
+    "apps/web/src/scient/extensions/LocalSetupFields.tsx",
+    "apps/web/src/scient/sources/LibraryKeys.tsx",
+    "apps/web/src/scient/voice/cloudDictation.tsx",
+    "packages/shared/src/scientConnectorKeys.ts",
+    "packages/shared/src/scientCookieWriteBack.ts",
+    "packages/shared/src/scientLibraryKeys.ts",
+    "packages/shared/src/scientLoginIdentity.ts",
+    "packages/shared/src/scientPaperLinks.ts",
+    "packages/shared/src/scientSessionCookies.ts",
+    "packages/shared/src/scientSessionDelivery.ts",
+    "packages/shared/src/scientSessionQualify.ts",
+    "packages/shared/src/scientSetupQr.ts",
+    "packages/shared/src/scientUniversityGroups.ts"
   ],
   "accountsDiffSignals": [
     "scient/accounts",
@@ -278,8 +306,8 @@
       "purpose": "Treat the Accounts change feed as a subscription stream in the shared RPC client."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scient/accounts.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scient/accounts.ts",
       "purpose": "Export the fork-owned Accounts contracts."
     },
     {
@@ -888,6 +916,21 @@
       "path": ".github/scripts/overleaf-windows-ci-gate.mjs",
       "anchor": "\"apps/server/src/scient/accounts/\",",
       "purpose": "Select Overleaf Windows CI qualification when desktop or server Accounts sources change."
+    },
+    {
+      "path": "apps/server/src/telemetry/ToolAnswers.ts",
+      "anchor": "scient_account_add: \"status\"",
+      "purpose": "Record what a person answered on an Accounts card the agent opened, as a closed status, never a value, name or site."
+    },
+    {
+      "path": "packages/scient-analytics/src/conformance.ts",
+      "anchor": "tool: \"scient_account_add\"",
+      "purpose": "Show the wire shape of an Accounts card answer on agent tool events."
+    },
+    {
+      "path": "packages/scient-analytics/fixtures/contract-v12.json",
+      "anchor": "\"tool\": \"scient_account_add\"",
+      "purpose": "Generated wire example of an Accounts card answer on agent tool events."
     }
   ]
 }

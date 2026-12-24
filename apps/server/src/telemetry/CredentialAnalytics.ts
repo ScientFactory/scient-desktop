@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- a synchronous hash of local credential ids.
+// oxlint-disable effecttsgo/node-builtin-import -- a synchronous hash of local credential ids.
 /**
  * One shape for every credential Scient keeps: when it breaks, comes back, is renewed or checked,
  * and a daily count of those still working. A local ledger (`analytics/credentials.json`) keeps the
@@ -67,6 +67,25 @@ export type CredentialBrokenState =
   | "limited"
   | "unknown";
 
+/** The step a failed sign-in attempt could not pass. */
+export type RenewalStop =
+  | "captcha"
+  | "needs_person"
+  | "managed_device"
+  | "network_limited"
+  | "off_site"
+  | "choose_account"
+  | "unconfirmed"
+  | "missing_details"
+  | "password_returned"
+  | "password_sent_once"
+  | "too_many_steps"
+  | "wrong_account"
+  | "cancelled"
+  | "could_not_notify"
+  | "signed_out_here"
+  | "browser_error"
+  | "other";
 export type CredentialRestoredVia = "person" | "agent" | "renewal" | "provider" | "unknown";
 
 /** The fields each recorded event adds to the credential's kind, owner and site. */
@@ -99,6 +118,8 @@ export interface CredentialEvents {
       | "limited"
       | "unreachable"
       | "failed";
+    /** Where an attempt that ended `failed` stopped. */
+    readonly stopReason?: RenewalStop;
     readonly twoFactor?:
       | "totp"
       | "messages"
@@ -514,6 +535,7 @@ export const layer = Layer.effect(
           return undefined;
         });
       }),
+      // oxlint-disable-next-line eslint/require-yield -- reads the in-memory ledger; Effect.fn keeps the same traced shape as the methods around it
       known: Effect.fn("CredentialAnalytics.known")(function* (credential) {
         return available && ledger.known(credential);
       }),

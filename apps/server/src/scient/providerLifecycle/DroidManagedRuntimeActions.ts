@@ -3,7 +3,7 @@ import {
   ManagedDroidRuntime,
   resolveReviewedDroidArtifact,
 } from "@scientfactory/provider-runtime";
-import type { DroidSettings } from "@t3tools/contracts";
+import type { DroidSettings } from "@t3tools/contracts/settings";
 
 import { makeNativeManagedRuntimeResolution } from "./ManagedProviderRuntimeActions.ts";
 

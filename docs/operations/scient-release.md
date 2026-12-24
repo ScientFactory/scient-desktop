@@ -39,7 +39,7 @@ the stable scheduler and production gate.
   pinning scripts and the runner's toolchain, written only by `main`, and the
   packer verifies each receipt and every file before staging it.
 - Jobs wait only for the inputs they use. Each macOS package builds its own native
-  runtimes, so a release holds two macOS runners, not four. Linux and Windows
+  runtimes, so packaging holds two macOS runners, not four. Linux and Windows
   packages set up while their prerequisites build, then wait for their own
   target's. The remote server asset starts once every target's SyncTeX runtime
   and resource monitor exist, and fails if any is missing. The Windows payload
@@ -55,7 +55,11 @@ the stable scheduler and production gate.
   A failed API request during a wait is retried a few times before it fails the
   wait. An upload the endpoint still refuses two minutes after its first refusal,
   or after 30 polls, also fails it; each check is cut at 10 seconds.
-  Assembly still requires every job to succeed.
+  Assembly still requires every build job to succeed.
+- `Compute on Intel Mac` runs Compute's checks on the exact commit, because pull requests
+  mostly skip that computer. It starts with the builds and takes about as long as the
+  Intel package. Publication waits for it; if it failed on a download, rerun the failed
+  jobs.
 - The macOS updater ZIP uses 7-Zip Deflate level 5 rather than electron-builder's
   default 7: about 2.5 times faster for under 1% more bytes. Its blockmap and
   updater manifests are generated from the archive as before.
@@ -290,6 +294,16 @@ tag or release already exists.
    Use a source build with the automatic update preference. With it on, verify the
    installed target on disk and the restored workspace on a separate, manual launch.
    With it off, verify that quitting leaves the source version in place.
+   On each Mac architecture the second upgrade seeds the installed updater’s empty cache
+   with the signed source ZIP and its sealed blockmap. Its loopback URL selects
+   single-range requests. A full download or a reconstructed ZIP with a different
+   SHA-512 fails the run. The other two upgrades start with empty caches and must
+   each fetch the complete ZIP. Their JSON receipts include the target ZIP body
+   bytes, ranges, loopback transfer time and SHA-512 before restart. To exercise a
+   version skip, use an earlier rehearsal as `source_run_id` with the same `target_run_id`.
+   Both rehearsals must build the same product code, including the packaging
+   rules. Measuring a change in layout across shipped releases requires their
+   actual ZIPs and blockmaps.
    The harness checks candidate hashes and source commits, uses a loopback
    managed feed and synthetic project, drives the real restart controls, and
    temporarily freezes autosave to type and confirm an actual unsaved file edit,

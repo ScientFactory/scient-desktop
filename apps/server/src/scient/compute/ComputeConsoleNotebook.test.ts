@@ -3,7 +3,7 @@ import type {
   ComputeExecutionRecord,
   ComputeSessionId,
   ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import * as Effect from "effect/Effect";
 
 import {

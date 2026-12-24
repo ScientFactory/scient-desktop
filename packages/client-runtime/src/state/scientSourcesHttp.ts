@@ -4,6 +4,8 @@ import type {
   ScientCitationStyleSetRequest,
   ScientCitationStylesRequest,
   ScientManagedBibliographySyncRequest,
+} from "@t3tools/contracts/scientBibliography";
+import type {
   ScientSourceAttachmentPreviewRequest,
   ScientSourceDetailRequest,
   ScientSourceJournalIconRequest,
@@ -48,7 +50,7 @@ import type {
   ZoteroConnection,
   ZoteroLibraryRequest,
   ZoteroScopedImportRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

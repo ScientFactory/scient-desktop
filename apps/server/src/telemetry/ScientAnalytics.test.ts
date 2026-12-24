@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This test proves disabled mode creates no local state.
+// oxlint-disable effecttsgo/node-builtin-import -- This test proves disabled mode creates no local state.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { AnalyticsService } from "./AnalyticsService.ts";
+import { withoutFullTier } from "./eventProjection.ts";
 import * as ScientAnalytics from "./ScientAnalytics.ts";
 
 it("restricts the optional analytics QA destination to literal loopback ingestion", () => {
@@ -28,6 +29,22 @@ it("restricts the optional analytics QA destination to literal loopback ingestio
   ]) {
     assert.throws(() => ScientAnalytics.localAnalyticsTestEndpoint(url));
   }
+});
+
+it("drops what T3 reserves for its Full tier and keeps Scient's own fields", () => {
+  assert.deepEqual(
+    withoutFullTier("provider.turn.completed", {
+      provider: "codex",
+      mainModel: "gpt-6-sol",
+      rawModel: "acme/private-deployment",
+      providerAuthKind: "chatgpt",
+      ttftMs: 12,
+      commandExecutionCount: 3,
+      toolNameCounts: { Read: 2 },
+    }),
+    { provider: "codex", mainModel: "gpt-6-sol" },
+  );
+  assert.deepEqual(withoutFullTier("skill.used", { skill: "podcast" }), { skill: "podcast" });
 });
 
 it.layer(NodeServices.layer)("ScientAnalytics", (it) => {
@@ -99,6 +116,15 @@ it.layer(NodeServices.layer)("ScientAnalytics", (it) => {
           expected: "synthetic expected",
           actual: "synthetic actual",
         } as never),
+      );
+      // T3 sends these only at its Full tier, which Scient does not offer; no client can raise it.
+      assert.equal(
+        (yield* analytics.setTier({ tier: "full", raise: true })).effectiveTier,
+        "minimal",
+      );
+      assert.isFalse(yield* analytics.record("perf.signal", { kind: "event_loop_stall" }));
+      assert.isFalse(
+        yield* analytics.recordError({ runtime: "server", source: "defect", errorTag: "Error" }),
       );
     }).pipe(
       Effect.scoped,

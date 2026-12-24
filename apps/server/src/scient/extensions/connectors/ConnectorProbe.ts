@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off -- Promise-based MCP transport owns a bounded handshake deadline and backoff.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Promise-based MCP transport owns a bounded handshake deadline and backoff.
 /**
  * Unauthenticated (or credentialed) MCP `initialize` probe: tells an open server
  * from one that needs OAuth, and reads the `WWW-Authenticate` hints

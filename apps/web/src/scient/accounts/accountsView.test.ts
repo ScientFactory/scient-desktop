@@ -1,28 +1,20 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  BROWSER_PROFILE_NAME_MAX_LENGTH,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
   AccountId,
   accountKeyReference,
-  BrowserProfileId,
   defaultAccountControls,
   defaultBrowserProfileRecord,
   type AccountSummary,
-  type AccountsSnapshot,
-  type ConnectorSummary,
-  ConnectorId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { type ConnectorSummary, ConnectorId } from "@t3tools/contracts/scient/extensions";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  activityItemLine,
-  activityWithChanges,
   captureFollowUp,
   accountStatusLabel,
-  automaticSignInReason,
-  signInInterrupted,
   fillableAccounts,
   isBrowserSignIn,
   signedOutOfGoogle,
@@ -39,11 +31,9 @@ import {
   signedOutAgents,
   steadyProviderRows,
   type ProviderRowsCache,
-  accountIconUrl,
   profileAddressDomain,
   suggestedHujiEmail,
   profileSignInSites,
-  accountManagePage,
   capturedSignInInput,
   automaticSignIn,
   accountCatalogue,
@@ -51,17 +41,16 @@ import {
   fillChoice,
   profilePresentation,
   secretFields,
-  importProfileName,
   matchingAccounts,
   mergeProfiles,
   mergeSourceProfiles,
   matchExistingProfile,
   foldedNotice,
   unlistedProfiles,
-  changedSourceProfile,
   toggleScope,
+  changedSourceProfile,
 } from "./accountsView";
-import { keptAgentOf } from "@t3tools/contracts";
+import { keptAgentOf } from "@t3tools/contracts/scient/accounts";
 import { siteMatchesUrl } from "@t3tools/shared/scientSiteMatch";
 
 function website(profileId?: string): AccountSummary {
@@ -253,17 +242,6 @@ describe("Accounts decisions", () => {
     );
     expect(result[0]?.profiles.map((profile) => profile.name)).toEqual(["Work", "Other"]);
     expect(result[0]?.profiles[0]?.email).toBe("synthetic@example.com");
-  });
-
-  it("names imports after source profiles and resolves collisions within the name limit", () => {
-    const taken = ["Work", "Work 2"];
-    expect(importProfileName("Work", taken)).toBe("Work 3");
-    expect(importProfileName("Personal", taken)).toBe("Personal");
-    const long = "x".repeat(BROWSER_PROFILE_NAME_MAX_LENGTH);
-    const name = importProfileName(long, [long]);
-    expect(name.length).toBeLessThanOrEqual(BROWSER_PROFILE_NAME_MAX_LENGTH);
-    expect(name.endsWith(" 2")).toBe(true);
-    expect(importProfileName(" ", [])).toBe("Profile");
   });
 
   it("updates the saved sign-in with the same site and username, in any profile", () => {
@@ -473,6 +451,14 @@ describe("matchExistingProfile", () => {
 });
 
 describe("changedSourceProfile", () => {
+  const chrome = (profile: { name: string; picture?: string; directory?: string }) => [
+    {
+      id: "chrome" as const,
+      name: "Chrome",
+      profiles: [{ directory: "Profile 4", ...profile }],
+    },
+  ];
+
   const record = {
     ...defaultBrowserProfileRecord("profile-work"),
     picture: "data:image/png;base64,AAAA",
@@ -483,13 +469,6 @@ describe("changedSourceProfile", () => {
       importedAt: "2026-10-28T00:00:00.000Z",
     },
   };
-  const chrome = (profile: { name: string; picture?: string; directory?: string }) => [
-    {
-      id: "chrome" as const,
-      name: "Chrome",
-      profiles: [{ directory: "Profile 4", ...profile }],
-    },
-  ];
 
   it.each([
     ["a new picture", { name: "Work", picture: "data:image/png;base64,BBBB" }, "Work"],
@@ -498,20 +477,6 @@ describe("changedSourceProfile", () => {
   ])("returns %s", (_, profile, expected) => {
     expect(changedSourceProfile(record, chrome(profile))?.name).toBe(expected);
   });
-});
-
-it("finds bundled logos by domain and parent domain, and none for unknown sites", () => {
-  expect(accountIconUrl(["github.com"])).toMatch(/^data:image\//);
-  expect(accountIconUrl(["api.openai.com"])).toMatch(/^data:image\//);
-  expect(accountIconUrl(["https://moodle.huji.ac.il/my"])).toMatch(/^data:image\//);
-  expect(accountIconUrl([], "Postgres database")).toMatch(/^data:image\//);
-  expect(accountIconUrl(["unknown.example"])).toBeUndefined();
-  expect(accountIconUrl([])).toBeUndefined();
-  expect(accountManagePage(["api.openai.com"])).toEqual({
-    domain: "openai.com",
-    url: "https://platform.openai.com/api-keys",
-  });
-  expect(accountManagePage(["huggingface.co.attacker.test"])).toBeUndefined();
 });
 
 describe("toggleScope", () => {
@@ -662,34 +627,6 @@ it("lists provider connections that are signed in or refused, deduplicating apps
   ]);
 });
 
-it("shows a connector once when agents signed in to one account both report it", () => {
-  const claude = (id: string, email?: string): ServerProvider => ({
-    instanceId: ProviderInstanceId.make(id),
-    driver: ProviderDriverKind.make("claudeAgent"),
-    enabled: true,
-    installed: true,
-    status: "ready",
-    auth: email ? { status: "authenticated", email } : { status: "authenticated" },
-    checkedAt: "2026-10-27T00:00:00.000Z",
-    version: null,
-    models: [],
-    slashCommands: [],
-    skills: [],
-    mcpServers: [{ name: "claude.ai Claude Docs", status: "connected", scope: "claudeai" }],
-  });
-  const names = (providers: ReadonlyArray<ServerProvider>) =>
-    providerManagedAccounts(providers, providers, new Map()).rows.map((row) => row.name);
-  expect(names([claude("claude", "a@example.com"), claude("work", "a@example.com")])).toEqual([
-    "Claude Docs",
-  ]);
-  expect(names([claude("claude", "a@example.com"), claude("work", "b@example.com")])).toEqual([
-    "Claude Docs",
-    "Claude Docs",
-  ]);
-  // No account reported: nothing says they are one connection.
-  expect(names([claude("claude"), claude("work")])).toEqual(["Claude Docs", "Claude Docs"]);
-});
-
 it("keeps provider rows only under the connection and permission that read them", () => {
   const claude: ServerProvider = {
     instanceId: ProviderInstanceId.make("synthetic-claude"),
@@ -793,21 +730,8 @@ it("lets an agent's tab fill only sign-ins that agent may use", () => {
 describe("account status", () => {
   const at = "2026-10-30T10:00:00.000Z";
   const relative = () => "2h ago";
-  it("says Interrupted for a Needs you row that nothing waits on, as after a restart", () => {
-    const row = {
-      accountId: AccountId.make("acc_huji0001"),
-      signIn: { state: "needs-you" as const, at },
-    };
-    const handoff = { accountId: row.accountId } as NonNullable<
-      AccountsSnapshot["handoffs"]
-    >[number];
-    const label = (snapshot: Parameters<typeof signInInterrupted>[1]) =>
-      accountStatusLabel(row, relative, mSource, signInInterrupted(row, snapshot));
-    expect(label({ handoffs: [handoff] })).toBe("Needs you");
-    expect(label({ handoffs: [], needsYou: [] })).toBe("Interrupted");
-  });
 
-  it("calls a university Scient can sign in again by itself Ready, its session a detail", () => {
+  it("calls a university Scient can sign in again by itself Ready, never signed out", () => {
     const university = {
       details: {
         kind: "website",
@@ -820,10 +744,13 @@ describe("account status", () => {
     ).toBe("Signed in");
     const ended = { ...university, signIn: { state: "signed-out" as const, at } };
     expect(accountStatusLabel(ended, relative, mSource)).toBe("Sign in needed");
-    expect(accountStatusLabel(ended, relative, mSource, false, true)).toBe("Ready · Signed out");
+    // regression: "Ready · Signed out" read as a connection the person had to mend.
+    expect(accountStatusLabel(ended, relative, mSource, false, true)).toBe(
+      "Ready · Signs in when needed",
+    );
     const unknown = { ...university, signIn: { state: "unknown" as const, at } };
     expect(accountStatusLabel(unknown, relative, mSource, false, true)).toBe(
-      "Ready · Couldn't check",
+      "Ready · Signs in when needed",
     );
     // A failure holds it a while; once Scient can sign in again, the failure is the detail.
     const failed = { ...university, signIn: { state: "failed" as const, at } };
@@ -831,65 +758,6 @@ describe("account status", () => {
     expect(accountStatusLabel(failed, relative, mSource, false, true)).toBe(
       "Ready · Sign-in failed · 2h ago",
     );
-  });
-});
-
-describe("why Scient won't sign a row in by itself", () => {
-  const nowMs = Date.parse("2026-12-08T12:00:00.000Z");
-  const login = (patch: Partial<AccountSummary> = {}) =>
-    ({
-      accountId: AccountId.make("acc_portal01"),
-      name: "Portal",
-      details: { kind: "website", sites: ["https://portal.example.com"], username: "ada" },
-      secrets: { password: { source: { type: "scient" } } },
-      signIn: { state: "signed-out", at: "2026-12-08T11:00:00.000Z" },
-      ...patch,
-    }) as never as AccountSummary;
-  const reason = (account: AccountSummary, renewAutomatically?: boolean) =>
-    automaticSignInReason(account, { accounts: [account], renewAutomatically }, nowMs, mSource);
-
-  it("names the hold beside Sign in, and nothing Scient will sign in itself", () => {
-    expect(reason(login())).toBeUndefined();
-    expect(reason(login(), false)).toBe("Renew sign-ins automatically is off");
-    const one = login({
-      details: {
-        kind: "website",
-        sites: ["https://portal.example.com"],
-        username: "ada",
-        oneSession: true,
-      },
-    });
-    expect(reason(one)).toBe("Scient signs in here only when you ask");
-    // What the site said comes first: the switch can't sign in a refused password.
-    const refused = login({
-      signIn: { state: "password-rejected", at: "2026-12-08T11:00:00.000Z" },
-    });
-    expect(reason(refused, false)).toBe("Scient waits for a password that works");
-    // Signed in, or with no saved password, there is nothing to wait for.
-    expect(
-      reason(login({ signIn: { state: "signed-in", at: "2026-12-08T11:00:00.000Z" } }), false),
-    ).toBeUndefined();
-    expect(reason(login({ secrets: {} }), false)).toBeUndefined();
-  });
-
-  it("names when the login's hour ends", () => {
-    const account = login({ signIn: { state: "failed", at: "2026-12-08T11:20:00.000Z" } });
-    const hour = (block: "site-failed" | "site-busy", until: string) =>
-      automaticSignInReason(
-        account,
-        { accounts: [account], signInHours: [{ accountId: account.accountId, block, until }] },
-        nowMs,
-        mSource,
-        (iso) => `clock(${iso})`,
-      );
-    expect(hour("site-failed", "2026-12-08T12:20:00.000Z")).toBe(
-      "Scient tries again by itself after clock(2026-12-08T12:20:00.000Z)",
-    );
-    expect(hour("site-busy", "2026-12-08T12:10:00.000Z")).toBe(
-      "Scient waits for the sign-in in your tab until clock(2026-12-08T12:10:00.000Z)",
-    );
-    // Over, though the snapshot hasn't changed since.
-    expect(hour("site-failed", "2026-12-08T11:59:00.000Z")).toBeUndefined();
   });
 });
 
@@ -1248,55 +1116,5 @@ describe("what a typed sign-in leads to", () => {
     // A brand-new sign-in is still offered, and the saved password needs nothing.
     expect(captureFollowUp({ result: "new" }, [login("acc_old", "cc\\corcosy")])).toBe("offer");
     expect(captureFollowUp({ result: "same", accountId: "acc_old" }, [])).toBe("none");
-  });
-});
-
-describe("an account's Activity with agents' changes", () => {
-  it("lists what an agent changed among the uses, newest first, with its own words", () => {
-    const target = { type: "account", accountId: AccountId.make("acc_activity1") } as const;
-    const items = activityWithChanges(
-      [
-        {
-          at: "2026-11-26T09:00:00.000Z",
-          target,
-          action: "sign-in",
-          decision: "allowed",
-        } as Parameters<typeof activityWithChanges>[0][number],
-      ],
-      [
-        { at: "2026-11-26T10:00:00.000Z", target, change: "remove", threadId: "thread-a" as never },
-        {
-          at: "2026-11-26T11:00:00.000Z",
-          target: { type: "account", accountId: AccountId.make("acc_other0001") },
-          change: "edit",
-        },
-      ],
-      target,
-    );
-    expect(items.map((item) => item.at)).toEqual([
-      "2026-11-26T10:00:00.000Z",
-      "2026-11-26T09:00:00.000Z",
-    ]);
-    expect(activityItemLine(items[0]!, "Lab chat", mSource)).toBe("Removed by an agent · Lab chat");
-  });
-
-  it("names the page a failed sign-in ended on and what it said", () => {
-    const target = { type: "account", accountId: AccountId.make("acc_activity1") } as const;
-    const failed = {
-      at: "2026-12-08T08:00:14.000Z",
-      target,
-      action: "sign-in",
-      decision: "allowed",
-      outcome: "error",
-      signInOutcome: "password-rejected",
-      detail: "https://idp.example.edu",
-      lastPage: { refused: false, said: "Your session expired." },
-    } as const;
-    expect(activityItemLine(failed, undefined, mSource)).toBe(
-      "Password rejected · idp.example.edu · “Your session expired.”",
-    );
-    expect(activityItemLine({ ...failed, lastPage: { refused: true } }, "Lab chat", mSource)).toBe(
-      "Password rejected · idp.example.edu · Lab chat",
-    );
   });
 });

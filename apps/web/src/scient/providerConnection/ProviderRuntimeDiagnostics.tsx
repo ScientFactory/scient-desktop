@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import type { ProviderRuntimeDiagnostics, ServerProvider } from "@t3tools/contracts";
+import type { ProviderRuntimeDiagnostics } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";

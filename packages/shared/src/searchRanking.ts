@@ -9,6 +9,28 @@ export type RankedSearchResult<T> = {
 // A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
 export const PATH_QUERY_PREFIX_PATTERN = /^(?:[@/]|\.{1,2}(?=\/|$))+/;
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
+/** Accents dropped, lower case, spaces collapsed: for matching names as typed. */
+export function normalizeSearchText(value: string): string {
+  // ASCII is unchanged by NFKD, mark removal, and the final-sigma fold.
+  if (!NON_ASCII.test(value)) {
+    return value.toLowerCase().replace(/\s+/g, " ").trim();
+  }
+  // SCIENT-FORK:START — bidi isolates a translation puts around a variable do not count.
+  return (
+    withoutBidiControls(value)
+      // SCIENT-FORK:END
+      .normalize("NFKD")
+      // Fold accents, presentation selectors and optional Arabic marks, not vowel signs that distinguish words.
+      .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}\p{scx=Arabic}]/gu, "")
+      .toLowerCase()
+      .replace(/ς/g, "σ")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
+}
+
 export function normalizeSearchQuery(
   input: string,
   options?: {
@@ -25,6 +47,19 @@ export function normalizeSearchQuery(
     : trimmed.toLowerCase();
 }
 
+function isSurrogatePairAt(value: string, index: number, unit: number): boolean {
+  return unit >= 0xd800 && unit <= 0xdbff && (value.charCodeAt(index + 1) & 0xfc00) === 0xdc00;
+}
+
+function findLoneSurrogateIndex(value: string, start: number, target: number): number {
+  for (let index = start; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (isSurrogatePairAt(value, index, unit)) index += 1;
+    else if (unit === target) return index;
+  }
+  return -1;
+}
+
 export function scoreSubsequenceMatch(
   value: string,
   query: string,
@@ -33,25 +68,25 @@ export function scoreSubsequenceMatch(
   if (!query) return 0;
 
   let queryIndex = 0;
-  let queryCodePoint = query.codePointAt(0)!;
+  let searchFrom = 0;
   let firstMatchIndex = -1;
   let previousMatchIndex = -1;
   let gapPenalty = 0;
 
   // indexOf could land on half of a surrogate pair, so a lone surrogate keeps the full scan.
-  const isLoneSurrogate = queryCodePoint >= 0xd800 && queryCodePoint <= 0xdfff;
-  const scanStart = isLoneSurrogate ? 0 : value.indexOf(String.fromCodePoint(queryCodePoint));
-  if (scanStart === -1) return null;
-  for (
-    let valueIndex = scanStart, valueStep = 1;
-    valueIndex < value.length;
-    valueIndex += valueStep
-  ) {
-    const valueCodePoint = value.codePointAt(valueIndex)!;
-    valueStep = valueCodePoint > 0xffff ? 2 : 1;
-    if (valueCodePoint !== queryCodePoint) {
-      continue;
-    }
+  while (queryIndex < query.length) {
+    if (value.length - searchFrom < query.length - queryIndex) return null;
+    const unit = query.charCodeAt(queryIndex);
+    const isPair = isSurrogatePairAt(query, queryIndex, unit);
+    const valueStep = isPair ? 2 : 1;
+    const valueIndex =
+      !isPair && unit >= 0xd800 && unit <= 0xdfff
+        ? findLoneSurrogateIndex(value, searchFrom, unit)
+        : value.indexOf(
+            isPair ? query.slice(queryIndex, queryIndex + 2) : query[queryIndex]!,
+            searchFrom,
+          );
+    if (valueIndex === -1) return null;
 
     if (firstMatchIndex === -1) {
       firstMatchIndex = valueIndex;
@@ -61,6 +96,7 @@ export function scoreSubsequenceMatch(
     }
 
     previousMatchIndex = valueIndex + valueStep - 1;
+    searchFrom = previousMatchIndex + 1;
     queryIndex += valueStep;
     if (queryIndex === query.length) {
       const spanPenalty = previousMatchIndex - firstMatchIndex + 1 - query.length;
@@ -70,7 +106,6 @@ export function scoreSubsequenceMatch(
       const lengthPenalty = Math.min(64, value.length - query.length);
       return firstMatchIndex * 2 + gapPenalty * 3 + spanPenalty + lengthPenalty;
     }
-    queryCodePoint = query.codePointAt(queryIndex)!;
   }
 
   return null;
@@ -80,26 +115,28 @@ function lengthPenalty(value: string, query: string): number {
   return Math.min(64, Math.max(0, value.length - query.length));
 }
 
+const DEFAULT_BOUNDARY_MARKERS = [" ", "-", "_", "/"] as const;
+
 function findBoundaryMatchIndex(
   value: string,
   query: string,
   boundaryMarkers: readonly string[],
+  firstMatchIndex: number,
 ): number | null {
-  let bestIndex: number | null = null;
+  if (boundaryMarkers.length === 0) return null;
 
-  for (const marker of boundaryMarkers) {
-    const index = value.indexOf(`${marker}${query}`);
-    if (index === -1) {
-      continue;
-    }
-
-    const matchIndex = index + marker.length;
-    if (bestIndex === null || matchIndex < bestIndex) {
-      bestIndex = matchIndex;
+  for (
+    let matchIndex = firstMatchIndex;
+    matchIndex !== -1;
+    matchIndex = value.indexOf(query, matchIndex + 1)
+  ) {
+    for (const marker of boundaryMarkers) {
+      const start = matchIndex - marker.length;
+      if (start >= 0 && value.startsWith(marker, start)) return matchIndex;
     }
   }
 
-  return bestIndex;
+  return null;
 }
 
 /** value and query must already be trimmed and lowercased. */
@@ -138,7 +175,8 @@ export function scoreQueryMatch(input: {
     const boundaryIndex = findBoundaryMatchIndex(
       value,
       query,
-      input.boundaryMarkers ?? [" ", "-", "_", "/"],
+      input.boundaryMarkers ?? DEFAULT_BOUNDARY_MARKERS,
+      includesIndex,
     );
     if (boundaryIndex !== null) {
       return input.boundaryBase + (ignorePosition ? 0 : boundaryIndex * 2) + penalty;

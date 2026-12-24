@@ -3,18 +3,21 @@ import "~/index.css";
 import { RegistryContext } from "@effect/atom-react";
 import {
   ComputeLanguageId,
-  ComputeResultRevisionId,
   ComputeSessionId,
-  EnvironmentId,
-  ThreadId,
   type ComputeLanguageRuntimeInspection,
-  type NotebookAlternatives,
-  type NotebookCellView,
-  type NotebookFreshRun,
-  type NotebookFreshRunUpdate,
-  type NotebookView,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/scient-compute";
+import { ComputeResultRevisionId } from "@t3tools/contracts/scientComputeResults";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  NotebookAlternatives,
+  NotebookCellView,
+  NotebookFreshRun,
+  NotebookFreshRunUpdate,
+  NotebookView,
+} from "@t3tools/contracts/scientNotebook";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the staged Markdown bytes are hashed and copied as a file.
+// oxlint-disable effecttsgo/node-builtin-import -- the staged Markdown bytes are hashed and copied as a file.
 /** Adapts Scient conversation Markdown v1 (or an ordinary document) to the existing import lease. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -7,12 +7,14 @@ import { parseConversationMarkdown } from "@scientfactory/conversation";
 import {
   CONVERSATION_SNAPSHOT_FORMAT,
   ConversationSnapshotV1,
+  type Sha256Digest,
+} from "@t3tools/contracts/scientConversationExport";
+import {
   SCIENT_CONVERSATION_MARKDOWN_FORMAT,
   SCIENT_MARKDOWN_DOCUMENT_FORMAT,
   type ConversationImportId,
   type ScientConversationImportPreview,
-  type Sha256Digest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationImport";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 

@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 const COMPANY_BY_SOURCE: Readonly<Record<string, string>> = {
   openai: "OpenAI",

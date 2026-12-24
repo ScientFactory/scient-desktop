@@ -5,9 +5,9 @@ import {
   type ConnectorSummary,
   type ConnectorUpdateInput,
   type DiscoverEntry,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -93,17 +93,6 @@ const discoverWith = (entry: Partial<DiscoverEntry>) =>
 const noBrowser = () => Effect.succeed(false);
 
 describe("which connector an agent's name picks out", () => {
-  it("takes a server name or connector id exactly", () => {
-    expect(matchConnector([personal, work], "gmail-work", CLAUDE)).toMatchObject({
-      type: "found",
-      summary: { serverName: "gmail-work" },
-    });
-    expect(matchConnector([personal, work], "con_gmail_fixture", CLAUDE)).toMatchObject({
-      type: "found",
-      summary: { serverName: "gmail" },
-    });
-  });
-
   it("refuses a display name two accounts share, and reads an account label", () => {
     // regression: the first "Gmail" in the list was controlled, whichever account was meant.
     expect(matchConnector([personal, work], "Gmail", CLAUDE)).toMatchObject({

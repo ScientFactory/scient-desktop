@@ -1,4 +1,5 @@
-import { OrchestrationV2DispatchCommandError, type CommandId } from "@t3tools/contracts";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import {
   OrchestratorCommandRejectedError,

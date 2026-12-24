@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  ScopedThreadRef,
-  ThreadSection,
-  ThreadSectionProjectRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadSection, ThreadSectionProjectRef } from "@t3tools/contracts/settings";
 import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 

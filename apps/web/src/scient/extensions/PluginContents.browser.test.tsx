@@ -1,6 +1,7 @@
 import "~/index.css";
 import { page } from "vite-plus/test/browser";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { it, expect, vi } from "vite-plus/test";
 import { render } from "../../../test/render";
 import { PluginContents } from "./PluginContents";

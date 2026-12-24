@@ -1,14 +1,14 @@
 import {
   AccountId,
-  ThreadId,
   type AccountCodeSources,
   type AccountSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
 import type { ConnectedCodeReader } from "../signIn/connectedCodeSources.ts";

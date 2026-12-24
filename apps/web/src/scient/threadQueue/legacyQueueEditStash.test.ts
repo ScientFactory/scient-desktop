@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { createEmptyThreadDraft, useComposerDraftStore } from "../../composerDraftStore";

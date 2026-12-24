@@ -8,16 +8,18 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import {
-  EnvironmentId,
-  ProjectId,
-  type ScopedProjectRef,
-  type ScopedThreadRef,
-  type ThreadSectionProjectRef,
-} from "@t3tools/contracts";
+  activeSortKeys,
+  sortActiveThreadsByOrderKey,
+  sortPinnedThreadsByOrderKey,
+} from "@t3tools/client-runtime/state/thread-sort";
+import { EnvironmentId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadSectionProjectRef } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { msg, plural, part, useMessages } from "gt-react";
 import { type ReactNode, useEffect, useState } from "react";
 
+import type { SidebarSection } from "../../components/Sidebar.logic";
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import type { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useWindowPreference } from "~/scient/multiWindow/windowPreferences";
@@ -39,11 +41,14 @@ import {
 } from "./loadedEnvironments";
 import { useThreadSectionCatalogs } from "./catalog";
 import {
+  arrangeSectionRows,
   environmentGroupOrder,
   groupThreadsBySection,
+  knownSectionIds,
   type SectionGroup,
   type SectionRef,
   sectionGroupId,
+  sectionGroupIdOf,
   sectionGroupIdsInProjectScope,
   sectionRefFromGroupId,
   SidebarViewMode,
@@ -67,6 +72,38 @@ const CollapsedSectionIds = Schema.Array(Schema.String);
 const PLACEMENT_SCOPE = "sections";
 
 type Shell = EnvironmentThreadShell;
+
+const keyOf = (thread: Shell) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+
+/** The section's rows as listed, thread groups together, with where each one lists. */
+const arrangeThreads = (threads: readonly Shell[]) =>
+  arrangeSectionRows(threads, (thread) => ({
+    pinned: thread.pinnedAt != null,
+    threadGroupId: thread.group?.id ?? null,
+  }));
+
+const NO_ORDER_KEYS: ReadonlyMap<string, string> = new Map();
+
+/**
+ * Status gathers thread groups across sections and lists a pinned group's unpinned members under
+ * Pinned. Each section places its own part, so this puts the threads back in key order, by pin.
+ */
+function ungatheredThreads(listedPinned: readonly Shell[], listedActive: readonly Shell[]) {
+  if (!listedPinned.some((thread) => thread.group))
+    return { pinned: listedPinned, active: listedActive, followerKeys: NO_ORDER_KEYS };
+  const pinned = sortPinnedThreadsByOrderKey(
+    listedPinned.filter((thread) => thread.pinnedAt != null),
+  );
+  const followers = listedPinned.filter((thread) => thread.pinnedAt == null);
+  if (followers.length === 0) return { pinned, active: listedActive, followerKeys: NO_ORDER_KEYS };
+  const active = [...followers, ...listedActive];
+  const keys = activeSortKeys(active);
+  return {
+    pinned,
+    active: sortActiveThreadsByOrderKey(active),
+    followerKeys: new Map(followers.map((thread) => [keyOf(thread), keys.get(thread)!])),
+  };
+}
 
 /**
  * A project on the section's environment to start its new thread in: the
@@ -115,7 +152,9 @@ export type SidebarSectionsOwnViewProps = Pick<
   | "onRenameSection"
   | "onStartCreateSection"
   | "canonicalGroupOrders"
-  | "onManualPlacement"
+  | "threadGroupOrders"
+  | "threadGroupMembers"
+  | "onManualPlacements"
   | "onInteractionChange"
 >;
 
@@ -124,6 +163,8 @@ export function useSidebarSections(input: {
   readonly threads: readonly Shell[];
   /** The projects of the sidebar's selected project; null under All projects. */
   readonly scopeProjectRefs: readonly ThreadSectionProjectRef[] | null;
+  /** Starred threads the Favorites scope lists whatever their project; null without Favorites. */
+  readonly scopeThreadKeys?: ReadonlySet<string> | null;
   readonly pinnedThreads: readonly Shell[];
   readonly activeThreads: readonly Shell[];
   readonly routeThreadKey: string | null;
@@ -140,6 +181,9 @@ export function useSidebarSections(input: {
     routeThreadKey,
     scopeProjectRefs,
   } = input;
+  const scopeThreadKeys = input.scopeThreadKeys ?? null;
+  // Starred threads can sit in any project, so menus outside the sidebar list every section.
+  const menuScopeProjectRefs = scopeThreadKeys === null ? scopeProjectRefs : null;
   const m = useMessages();
   const catalogs = useThreadSectionCatalogs();
   const layouts = catalogs.catalogs;
@@ -147,9 +191,9 @@ export function useSidebarSections(input: {
   // Section creation outside the sidebar records the same selected project.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the sidebar section scope in the module-level store until unmount
   useEffect(() => {
-    setSidebarSectionScope(scopeProjectRefs);
+    setSidebarSectionScope(menuScopeProjectRefs);
     return () => setSidebarSectionScope(null);
-  }, [scopeProjectRefs]);
+  }, [menuScopeProjectRefs]);
   const { environments } = useEnvironments();
   const machineById = useEnvironmentMachines();
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
@@ -192,13 +236,15 @@ export function useSidebarSections(input: {
   const listedGroupIds = sectionGroupIdsInProjectScope({
     layouts,
     scopeProjectKeys,
+    scopeThreadKeys,
     loadedEnvironmentIds,
     threads: input.threads,
   });
+  const ungathered = ungatheredThreads(pinnedThreads, activeThreads);
   const canonicalGroups = groupThreadsBySection({
     layouts,
-    pinned: pinnedThreads,
-    active: activeThreads,
+    pinned: ungathered.pinned,
+    active: ungathered.active,
     listedGroupIds,
   });
   // Saved before sections were environment-local, collapsed sections are
@@ -268,7 +314,7 @@ export function useSidebarSections(input: {
     frozenEnvironmentIds,
     knownKeys: knownPlacementKeys,
   });
-  const groups = (() => {
+  const placedGroups = (() => {
     if (!placement.enabled) return canonicalGroups;
     return canonicalGroups.map((group) => {
       const order = placement.orders.get(group.id);
@@ -282,6 +328,26 @@ export function useSidebarSections(input: {
       return { ...group, threads: [...pinned, ...active] };
     });
   })();
+  const arrangedGroups = placedGroups.map((group) => ({
+    group,
+    rows: arrangeThreads(group.threads),
+  }));
+  const groups = arrangedGroups.map(({ group, rows }) => ({
+    ...group,
+    threads: rows.map(({ row }) => row),
+  }));
+  // A drop beside a thread group reads the order that placed the group, not the gathered rows.
+  const ordersOf = (entries: readonly SectionGroup<Shell>[]) =>
+    new Map(entries.map((group) => [group.id, group.threads.map(keyOf)]));
+  const threadGroupOrders = { shown: ordersOf(placedGroups), saved: ordersOf(canonicalGroups) };
+  const sectionIds = knownSectionIds(layouts);
+  const threadGroupMembers = (threadGroupId: string, groupId: string) =>
+    input.threads.filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        thread.group?.id === threadGroupId &&
+        sectionGroupIdOf(thread, sectionIds) === groupId,
+    );
   const canonicalGroupOrders = placement.enabled
     ? new Map(
         canonicalGroups.map((group) => [
@@ -292,23 +358,30 @@ export function useSidebarSections(input: {
         ]),
       )
     : undefined;
-  const onManualPlacement = ((groupId, order, key, orderKeys) => {
-    const ref = parseScopedThreadKey(key);
-    const thread = ref === null ? null : readThreadShell(ref);
-    const movedRow =
-      thread === null
-        ? undefined
-        : {
-            key,
-            orderKey: thread.activeOrderKey ?? null,
-            eligible: placementEligible(
-              thread,
-              useUiStateStore.getState().threadLastVisitedAtById[key],
-              new Date().toISOString(),
-            ),
-          };
-    placement.onManualPlacement(groupId, order, key, orderKeys, movedRow);
-  }) as NonNullable<SidebarSectionsViewProps["onManualPlacement"]>;
+  const onManualPlacements = ((drops, orderKeys) => {
+    placement.onManualPlacements(
+      drops.map((drop) => {
+        const ref = parseScopedThreadKey(drop.key);
+        const thread = ref === null ? null : readThreadShell(ref);
+        return {
+          ...drop,
+          movedRow:
+            thread === null
+              ? undefined
+              : {
+                  key: drop.key,
+                  orderKey: thread.activeOrderKey ?? null,
+                  eligible: placementEligible(
+                    thread,
+                    useUiStateStore.getState().threadLastVisitedAtById[drop.key],
+                    new Date().toISOString(),
+                  ),
+                },
+        };
+      }),
+      orderKeys,
+    );
+  }) as NonNullable<SidebarSectionsViewProps["onManualPlacements"]>;
   /** Rows in display order; a collapsed section still shows the open thread. */
   const visibleGroupThreads = groups.flatMap((group) =>
     collapsedGroupIds.has(group.id)
@@ -318,6 +391,19 @@ export function useSidebarSections(input: {
         )
       : group.threads,
   );
+  /** Each open section's rows for its thread group headings; a collapsed one shows none. */
+  const outlineSections = arrangedGroups.flatMap(({ group, rows }) =>
+    collapsedGroupIds.has(group.id)
+      ? []
+      : (["pinned", "active"] as const).map(
+          (lifecycle) =>
+            [
+              lifecycle,
+              rows.filter((row) => row.lifecycle === lifecycle).map(({ row }) => row),
+              group.id,
+            ] as readonly [SidebarSection, readonly Shell[], string],
+        ),
+  );
 
   const { menuFor, handleMenuAction } = useThreadSectionMenu(newSection.request);
 
@@ -325,6 +411,12 @@ export function useSidebarSections(input: {
     (await setThreadSection(threadRef, section))._tag === "Success";
   useApplyPendingNewThreadSections({ threads: input.threads, apply: applyPendingSection });
   useEmptySectionCleanup({ threads: input.threads });
+
+  /** Files a new draft in the section it was started from, when that is on its machine. */
+  const fileNewThread = (threadId: ThreadId, environmentId: EnvironmentId, groupId: string) => {
+    const section = sectionRefFromGroupId(groupId);
+    if (section?.environmentId === environmentId) rememberSectionForNewThread(threadId, section);
+  };
 
   // General starts an ordinary thread; a section files the new thread, which
   // must therefore start on the section's environment.
@@ -357,12 +449,8 @@ export function useSidebarSections(input: {
     }
     onBeforeNewThread();
     void newThreadContext.handleNewThread(projectRef).then((draft) => {
-      if (draft !== null && group?.section != null && group.environmentId !== null) {
-        rememberSectionForNewThread(draft.threadId, {
-          environmentId: group.environmentId,
-          sectionId: group.section.id,
-        });
-      }
+      if (draft !== null && group !== null)
+        fileNewThread(draft.threadId, projectRef.environmentId, group.id);
     });
   };
 
@@ -541,7 +629,9 @@ export function useSidebarSections(input: {
     groups,
     environmentMachines,
     canonicalGroupOrders,
-    onManualPlacement,
+    threadGroupOrders,
+    threadGroupMembers,
+    onManualPlacements,
     onInteractionChange: placement.onInteractionChange,
     collapsedGroupIds,
     routeThreadKey,
@@ -566,10 +656,16 @@ export function useSidebarSections(input: {
   ) : null;
 
   return {
+    serverConfigs,
     /** True while the sidebar is grouped by section. */
     sectionsView,
     onInteractionChange: placement.onInteractionChange,
+    /** A drag reads every thread's order key. */
+    interacting: placement.interacting,
     visibleGroupThreads,
+    outlineSections,
+    /** Order keys of threads that list with the active rows here and in Pinned in Status. */
+    followerOrderKeys: ungathered.followerKeys,
     viewProps,
     /** The header's grouping toggle; null when sections are unavailable. */
     toggle,
@@ -577,5 +673,6 @@ export function useSidebarSections(input: {
     popover: newSection.popover,
     sectionMenuFor: menuFor,
     handleSectionMenuAction: handleMenuAction,
+    fileNewThread,
   };
 }

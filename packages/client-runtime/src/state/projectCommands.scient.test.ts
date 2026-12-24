@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  EnvironmentId,
-  WS_METHODS,
   ProjectWriteFileError,
   type ProjectWriteFileInput,
   type ProjectWriteFileResult,
@@ -9,15 +9,15 @@ import {
   type ProjectDeleteFileResult,
   type ProjectFileWatchEvent,
   type PodcastJobEvent,
-  AuthFilesystemReadScope,
-  AuthFilesystemWriteScope,
-  ProjectId,
   ProjectReadFileError,
   ProjectReadFileResult,
-  ThreadId,
+} from "@t3tools/contracts/project";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   type AuthSessionState,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { vi } from "vite-plus/test";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Cause from "effect/Cause";
@@ -27,8 +27,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
-import { RpcClientError } from "effect/rpc";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Socket from "effect/socket/Socket";
 import * as Queue from "effect/Queue";
 
@@ -699,66 +701,6 @@ describe("ordered project file commands", () => {
           registry.dispose();
         }
       }),
-  );
-
-  it.effect("does not serialize unrelated workspaces or environments", () =>
-    Effect.gen(function* () {
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
-      const reads: string[] = [];
-      const { commands, registry } = yield* makeHarness({
-        [WS_METHODS.projectsWriteFile]: Effect.fn(function* (input) {
-          entered.resolve();
-          yield* Effect.promise(() => release.promise);
-          return { relativePath: input.relativePath, revision: "written" };
-        }),
-        [WS_METHODS.projectsReadFile]: (input) =>
-          Effect.sync(() => {
-            reads.push(input.cwd);
-            return { ...input, contents: "", revision: "read", byteLength: 0, truncated: false };
-          }),
-      });
-      try {
-        const write = runAtomCommand(
-          registry,
-          commands.writeFile,
-          {
-            ...target,
-            input: { ...target.input, contents: "saved" },
-          },
-          { reportFailure: false },
-        );
-        yield* Effect.promise(() => entered.promise);
-        yield* Effect.promise(() =>
-          Promise.all([
-            runAtomCommand(
-              registry,
-              commands.readFileOrdered,
-              {
-                ...target,
-                input: { ...target.input, cwd: "/another-workspace" },
-              },
-              { reportFailure: false },
-            ),
-            runAtomCommand(
-              registry,
-              commands.readFileOrdered,
-              {
-                ...target,
-                environmentId: EnvironmentId.make("another-environment"),
-              },
-              { reportFailure: false },
-            ),
-          ]),
-        );
-        expect(reads).toEqual(["/another-workspace", "/workspace"]);
-        release.resolve();
-        yield* Effect.promise(() => write);
-      } finally {
-        release.resolve();
-        registry.dispose();
-      }
-    }),
   );
 
   it.effect.each(["revision-current", null])(

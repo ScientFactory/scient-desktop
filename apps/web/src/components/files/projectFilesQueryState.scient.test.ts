@@ -1,7 +1,8 @@
-import type { ProjectReadFileResult } from "@t3tools/contracts";
-import { EnvironmentId, ProjectReadFileError } from "@t3tools/contracts";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProjectReadFileError } from "@t3tools/contracts/project";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 const registryTasks = vi.hoisted(() => new Set<() => void>());
@@ -28,11 +29,10 @@ import {
   getOptimisticProjectFileQueryData,
   getPendingOptimisticProjectFilePaths,
   projectReadFailure,
-  getUnsavedProjectFileQueryData,
+  getUnsavedProjectFile,
   resolveProjectFileQueryData,
   refreshProjectFiles,
   setProjectFileQueryData,
-  subscribeProjectFilesRefresh,
 } from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-project-files-query-test");
@@ -53,33 +53,6 @@ afterEach(() => {
 });
 
 describe("Scient project file queries", () => {
-  it("refreshes only mounted consumers of the changed workspace and unsubscribes cleanly", () => {
-    const changed = vi.fn();
-    const otherProject = vi.fn();
-    const otherEnvironment = vi.fn();
-    const unsubscribe = subscribeProjectFilesRefresh(environmentId, "/refresh-qa", changed);
-    const unsubscribeProject = subscribeProjectFilesRefresh(environmentId, "/other", otherProject);
-    const unsubscribeEnvironment = subscribeProjectFilesRefresh(
-      EnvironmentId.make("other-environment"),
-      "/refresh-qa",
-      otherEnvironment,
-    );
-    try {
-      expect(changed).not.toHaveBeenCalled();
-      refreshProjectFiles(environmentId, "/refresh-qa");
-      expect(changed).toHaveBeenCalledTimes(1);
-      expect(otherProject).not.toHaveBeenCalled();
-      expect(otherEnvironment).not.toHaveBeenCalled();
-      unsubscribe();
-      refreshProjectFiles(environmentId, "/refresh-qa");
-      expect(changed).toHaveBeenCalledTimes(1);
-    } finally {
-      unsubscribe();
-      unsubscribeProject();
-      unsubscribeEnvironment();
-    }
-  });
-
   it("keeps the historical optimistic revision and draft pending after absent-current acceptance", async () => {
     vi.stubGlobal("window", {});
     const attention = {
@@ -105,6 +78,7 @@ describe("Scient project file queries", () => {
       "/repo",
       "convex.json",
       "original pending draft",
+      undefined,
       "historical",
     );
     const coordinator = new WorkspaceFileSaveCoordinator({
@@ -124,20 +98,20 @@ describe("Scient project file queries", () => {
     await coordinator.ready();
     coordinator.change("original pending draft");
     await expect(coordinator.resolveRetainedAttention("absent", null)).resolves.toBe(true);
-    expect(getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json")).toMatchObject({
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.data).toMatchObject({
       contents: "original pending draft",
       revision: "historical",
     });
     refreshProjectFiles(environmentId, "/repo");
     await expect(coordinator.flush()).resolves.toBe(false);
     expect(disk).toBeNull();
-    expect(getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json")?.revision).toBe(
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")?.data.revision).toBe(
       "historical",
     );
     expect(coordinator.recreateMissingCurrent()).toBe(true);
     await expect(coordinator.flush()).resolves.toBe(true);
     expect(disk).toBe("original pending draft");
-    expect(getUnsavedProjectFileQueryData(environmentId, "/repo", "convex.json")).toBeNull();
+    expect(getUnsavedProjectFile(environmentId, "/repo", "convex.json")).toBeNull();
     coordinator.dispose();
   });
 
@@ -154,6 +128,7 @@ describe("Scient project file queries", () => {
       "/repo",
       "convex.json",
       '{"nodeVersion":"local"}',
+      undefined,
       "revision-before",
     );
 
@@ -186,7 +161,7 @@ describe("pending optimistic project files", () => {
 
   it("enumerates exact paths only within the requested environment and workspace", () => {
     for (const [environment, cwd, path] of targets) {
-      setProjectFileQueryData(environment, cwd, path, "pending", "revision-1");
+      setProjectFileQueryData(environment, cwd, path, "pending", undefined, "revision-1");
     }
 
     expect(getPendingOptimisticProjectFilePaths(environmentId, "/pending-repo")).toEqual([
@@ -204,7 +179,14 @@ describe("pending optimistic project files", () => {
 
   it("keeps a newer draft pending when an older write is acknowledged", () => {
     vi.stubGlobal("window", {});
-    setProjectFileQueryData(environmentId, "/pending-repo", "data.txt", "first", "revision-1");
+    setProjectFileQueryData(
+      environmentId,
+      "/pending-repo",
+      "data.txt",
+      "first",
+      undefined,
+      "revision-1",
+    );
     setProjectFileQueryData(environmentId, "/pending-repo", "data.txt", "newer");
 
     expect(

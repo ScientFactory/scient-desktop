@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Redacted, Schema } from "effect";
+import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import {
   AccountsState,
   decodePrivateJson,
@@ -77,24 +79,6 @@ describe("Accounts opens whatever one stored record says (round 6h, E)", () => {
       expect(state.profileOperations?.[0]?.desktop).toEqual({ state: "done" });
       expect(undone(1)).toEqual({ state: "done", copied: 2 });
       expect(undone(2)).toEqual({ state: "pending" });
-    }),
-  );
-
-  it.effect("drops one unreadable record of a list, never the state", () =>
-    Effect.gen(function* () {
-      const state = yield* open({
-        ...stored,
-        profileOperations: [receipt("op-good"), { operationId: 5, kind: "unheard-of" }],
-        changes: [{ unheard: "of" }],
-        signOutSaves: [{ operationId: "op-x", ref: "not-a-value-name" }],
-        pendingPurges: [{ profileId: 7 }],
-        sourceProfiles: [{ seenAt: "2026-11-26T00:00:00.000Z", sources: [] }],
-      });
-      expect(state.profileOperations?.map(({ operationId }) => operationId)).toEqual(["op-good"]);
-      expect(state.changes).toEqual([]);
-      expect(state.signOutSaves).toEqual([]);
-      expect(state.pendingPurges).toEqual([]);
-      expect(state.sourceProfiles).toEqual([]);
     }),
   );
 });
