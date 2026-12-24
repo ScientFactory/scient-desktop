@@ -186,13 +186,13 @@ describe("Scient math node view", () => {
     expect([sourceEditor.selectionStart, sourceEditor.selectionEnd]).toEqual([4, 4]);
     expect(document.activeElement).toBe(sourceEditor);
     // Text put right before a selection stays out of it, so typing does not replace that too.
-    sourceEditor.setSelectionRange(5, 6, "backward");
+    sourceEditor.setSelectionRange(5, 7, "backward");
     nodeView.update?.(
-      { attrs: { tex: "xa+b=2c!" }, type } as unknown as ProseMirrorNode,
+      { attrs: { tex: "xa+b=c2c!" }, type } as unknown as ProseMirrorNode,
       [],
       DecorationSet.empty,
     );
-    expect([sourceEditor.selectionStart, sourceEditor.selectionEnd]).toEqual([6, 7]);
+    expect([sourceEditor.selectionStart, sourceEditor.selectionEnd]).toEqual([7, 9]);
     expect(sourceEditor.selectionDirection).toBe("backward");
 
     nodeView.destroy?.();

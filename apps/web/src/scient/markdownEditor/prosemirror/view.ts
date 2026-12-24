@@ -1263,11 +1263,12 @@ export class ScientMarkdownEditorView {
   ): boolean {
     const view = this.editorView;
     const working = view ? this.nestedCarets.captureFocused(view) : null;
+    const text = this.session.session.draftSource;
     if (!apply()) return false;
     this.keepMenuDismissed();
     this.showSessionState();
     if (view && working && view === this.editorView && modeIsEditable(this.mode))
-      this.nestedCarets.keepWorking(view, working, patches);
+      this.nestedCarets.keepWorking(view, text, working, patches);
     return true;
   }
 

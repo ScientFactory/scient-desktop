@@ -420,6 +420,11 @@ describe("typing on in a field after an outside change to its block", () => {
     expect(editor.state.doc.toString()).toBe("const alQZpha = 1;\nnext();");
     expectNodeSelected(t.view, position);
     expect(t.capture()).toEqual({ anchor: caret + 4, head: caret + 4 });
+    // Text put right before a selection that starts alike stays when typing replaces it.
+    await act(() => editor.dispatch({ selection: { anchor: 19, head: 25 } }));
+    await t.outside("next()", "ne/next()");
+    await userEvent.keyboard("go");
+    expect(t.source()).toBe("Intro\n\n```js\nconst alQZpha = 1;\nne/go;\n```\n");
   });
 
   it.each([

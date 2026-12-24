@@ -1,3 +1,4 @@
+import { sourceStringChange } from "@scientfactory/scient-document";
 import { msg } from "gt-react";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
@@ -18,6 +19,7 @@ import {
 } from "~/scient/math/ScientMath";
 
 import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRoots";
+import { rebaseFieldText, replaceFieldText } from "../prosemirror/nestedFieldCarets";
 import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import {
   nestedFieldContaining,
@@ -25,6 +27,7 @@ import {
   registerNestedField,
   selectTextareaRange,
   textareaSelection,
+  type ScientNestedFieldSelection,
 } from "./nestedField";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import {
@@ -292,14 +295,8 @@ class ScientMathNodeView implements NodeView {
     const currentNode = this.view.state.doc.nodeAt(position);
     if (!currentNode || currentNode.type !== this.node.type) return;
     const current = fieldText(String(currentNode.attrs.tex));
-    let value = this.sourceEditor.value;
-    if (value !== current && this.fieldBase !== null && this.fieldBase !== current) {
-      // The equation changed while an input method held the field: the field's edit goes onto
-      // the new TeX where they do not overlap, and never writes the old TeX back.
-      const merged = mergeFieldEdits(this.fieldBase, value, current) ?? current;
-      this.replaceFieldText(merged, false);
-      value = merged;
-    }
+    if (this.fieldBase !== null) rebaseFieldText(this.sourceEditor, this.fieldBase, current);
+    const { value } = this.sourceEditor;
     if (value === current) {
       this.fieldBase = current;
       return;
@@ -418,10 +415,7 @@ class ScientMathNodeView implements NodeView {
     if (node !== null && field !== null) {
       if (nestedFieldContaining(doc.activeElement, view.dom) === field) return;
       const next = fieldText(String(node.attrs.tex));
-      const selection = {
-        anchor: mapFieldOffset(previous, next, caret.anchor, true),
-        head: mapFieldOffset(previous, next, caret.head, true),
-      };
+      const selection = replayedSelection(previous, next, caret);
       const selectNode = () => {
         const current = view.state.selection;
         if (current instanceof NodeSelection && current.from === position) return;
@@ -450,30 +444,14 @@ class ScientMathNodeView implements NodeView {
       if (!this.composing) this.fieldBase = next;
       return;
     }
-    if (this.composing && this.sourceEditor.ownerDocument.activeElement === this.sourceEditor)
-      return;
-    this.replaceFieldText(next, replaying);
-    this.fieldBase = next;
-  }
-
-  /** Replaces the field's text, mapping a focused field's selection through the change. */
-  private replaceFieldText(next: string, after: boolean): void {
     const field = this.sourceEditor;
+    const focused = field.ownerDocument.activeElement === field;
+    if (this.composing && focused) return;
     const previous = field.value;
-    if (previous === next) return;
-    if (field.ownerDocument.activeElement !== field) {
-      field.value = next;
-      return;
-    }
-    const selection = textareaSelection(field);
-    field.value = next;
-    // Text put right before a selection stays out of it, or typing would replace it.
-    const map = (offset: number, other: number) =>
-      mapFieldOffset(previous, next, offset, after || offset < other);
-    selectTextareaRange(field, {
-      anchor: map(selection.anchor, selection.head),
-      head: map(selection.head, selection.anchor),
-    });
+    const caret = textareaSelection(field);
+    replaceFieldText(field, next);
+    if (replaying && focused) selectTextareaRange(field, replayedSelection(previous, next, caret));
+    this.fieldBase = next;
   }
 
   private render(): void {
@@ -600,51 +578,18 @@ function sameContent(a: ProseMirrorNode, b: ProseMirrorNode): boolean {
   );
 }
 
-/** The one changed range between two texts: `from`…`to` of `previous` became `insert`. */
-function fieldChange(previous: string, next: string) {
-  const shorter = Math.min(previous.length, next.length);
-  let prefix = 0;
-  while (prefix < shorter && previous[prefix] === next[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < shorter - prefix &&
-    previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]
-  )
-    suffix += 1;
-  return {
-    from: prefix,
-    to: previous.length - suffix,
-    insert: next.slice(prefix, next.length - suffix),
+/** A selection after an undo or redo: an offset in the replayed change goes after its new text. */
+function replayedSelection(
+  previous: string,
+  next: string,
+  { anchor, head }: ScientNestedFieldSelection,
+): ScientNestedFieldSelection {
+  const { start, end, afterEnd } = sourceStringChange(previous, next);
+  const map = (offset: number) => {
+    if (offset >= end) return offset + afterEnd - end;
+    return offset > start ? afterEnd : offset;
   };
-}
-
-/**
- * An offset in `previous` in `next`. One inside the change, or at an insertion when `after`
- * (an undo or redo replaying it), goes after the new text; others keep their place.
- */
-function mapFieldOffset(previous: string, next: string, offset: number, after: boolean): number {
-  const change = fieldChange(previous, next);
-  if (offset < change.from) return offset;
-  if (offset === change.from && (change.from < change.to || !after)) return offset;
-  if (offset >= change.to) return offset + change.from + change.insert.length - change.to;
-  return change.from + change.insert.length;
-}
-
-/** `mine` and `theirs`, both edits of `base`, as one text; null where they overlap. */
-function mergeFieldEdits(base: string, mine: string, theirs: string): string | null {
-  const own = fieldChange(base, mine);
-  const other = fieldChange(base, theirs);
-  // From the same place, an insertion goes before what the other replaced.
-  const ownFirst = own.from < other.from || (own.from === other.from && own.to <= other.to);
-  const [first, second] = ownFirst ? [own, other] : [other, own];
-  if (first.to > second.from) return null;
-  return (
-    base.slice(0, first.from) +
-    first.insert +
-    base.slice(first.to, second.from) +
-    second.insert +
-    base.slice(second.to)
-  );
+  return { anchor: map(anchor), head: map(head) };
 }
 
 export function createScientMathNodeView(

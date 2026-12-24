@@ -17,9 +17,13 @@ import {
   captionFieldSpan,
   fieldOffsetForSourceOffset,
   fieldText,
+  mapFieldSelection,
+  mapSourceSelection,
   mathFieldSpan,
   sourceOffsetForFieldOffset,
   type FieldSpan,
+  type SourcePatch,
+  type SourceSelection,
 } from "./nestedFieldSource";
 import { scientMarkdownTransactionOriginKey } from "./plugins";
 
@@ -34,57 +38,6 @@ interface NestedFieldSourceMap {
     anchor: number,
     head: number,
   ): { readonly anchor: number; readonly head: number } | null;
-}
-
-interface SourceSelection {
-  readonly anchor: number;
-  readonly head: number;
-}
-
-/** A replacement of `start`…`end` in the source before a change. */
-interface SourcePatch {
-  readonly start: number;
-  readonly end: number;
-  readonly replacement: string;
-}
-
-/**
- * A source offset after non-overlapping patches; one at an insertion stays before it unless
- * `after`, one inside a replaced range goes to its start.
- */
-function mapSourceOffset(
-  offset: number,
-  patches: ReadonlyArray<SourcePatch>,
-  after: boolean,
-): number {
-  let shift = 0;
-  for (const patch of [...patches].sort((a, b) => a.start - b.start)) {
-    if (offset < patch.start || (offset === patch.start && !(after && patch.end === offset))) break;
-    if (offset < patch.end) return patch.start + shift;
-    shift += patch.replacement.length - (patch.end - patch.start);
-  }
-  return offset + shift;
-}
-
-/** A selection after patches. Text put right before it stays out, or typing would replace it. */
-function mapSourceSelection(
-  { anchor, head }: SourceSelection,
-  patches: ReadonlyArray<SourcePatch>,
-): SourceSelection {
-  return {
-    anchor: mapSourceOffset(anchor, patches, anchor < head),
-    head: mapSourceOffset(head, patches, head < anchor),
-  };
-}
-
-/** A field's selection after its text changed from `before` to `after`, placed as in the source. */
-export function mapFieldSelection(
-  before: string,
-  after: string,
-  selection: ScientNestedFieldSelection,
-): ScientNestedFieldSelection {
-  const { start, end, afterEnd } = sourceStringChange(before, after);
-  return mapSourceSelection(selection, [{ start, end, replacement: after.slice(start, afterEnd) }]);
 }
 
 /** Replaces a field's text, mapping a focused field's selection through the change. */
@@ -102,10 +55,9 @@ export function replaceFieldText(field: TextField, next: string): void {
  */
 function rebaseFieldEdit(base: string, typed: string, current: string) {
   const { start, end, afterEnd } = sourceStringChange(base, typed);
-  const other = sourceStringChange(base, current);
   const insert = typed.slice(start, afterEnd);
   const mapped = mapFieldSelection(base, current, { anchor: start, head: end });
-  const apart = end <= other.start || start >= other.end;
+  const apart = current.slice(mapped.anchor, mapped.head) === base.slice(start, end);
   return {
     value:
       current.slice(0, mapped.anchor) + insert + current.slice(apart ? mapped.head : mapped.anchor),
@@ -240,18 +192,19 @@ export class ScientNestedFieldCarets {
   }
 
   /**
-   * After an outside change: if it rebuilt, closed or deselected the field the writer was typing
+   * After an outside change of `text`: if it rebuilt, closed or deselected the field the writer was typing
    * in, they go on in the field now holding their caret, mapped through the change, or in the
    * editor there. Focus alone does not tell: a field kept in place stays focused when its block's
    * new content dropped the selection, or when the change hid it.
    */
   keepWorking(
     view: EditorView,
+    text: string,
     before: SourceSelection,
     patches: ReadonlyArray<SourcePatch>,
   ): void {
     if (this.captureFocused(view)) return;
-    const source = mapSourceSelection(before, patches);
+    const source = mapSourceSelection(text, before, patches);
     this.handoff = null;
     if (this.place(view, source) && this.focusHandoff(view)) return;
     const mapped = this.map.documentSelectionForSourceSelection(source.anchor, source.head);

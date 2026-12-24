@@ -4,6 +4,60 @@
  * null, and callers keep the node-level position.
  */
 
+import { sourceStringChange } from "@scientfactory/scient-document";
+
+/** Offsets into a text; `anchor` after `head` is a backward selection. */
+export interface SourceSelection {
+  readonly anchor: number;
+  readonly head: number;
+}
+
+/** A replacement of `start`…`end` in the source before a change. */
+export interface SourcePatch {
+  readonly start: number;
+  readonly end: number;
+  readonly replacement: string;
+}
+
+/**
+ * A selection in `text` after non-overlapping patches; text put right beside it stays out. Patches
+ * are found by comparing texts, so `up/` put before "updated" can come as `/up` put inside it:
+ * where the selected text can have stayed whole, it did, or typing would replace the new text.
+ */
+export function mapSourceSelection(
+  text: string,
+  { anchor, head }: SourceSelection,
+  patches: ReadonlyArray<SourcePatch>,
+): SourceSelection {
+  const low = Math.min(anchor, head);
+  const high = Math.max(anchor, head);
+  const map = (offset: number, { start, end, replacement }: SourcePatch): number => {
+    const change = replacement.length - (end - start);
+    if (start > high) return 0;
+    if (end < low) return change;
+    const next = text.slice(0, start) + replacement + text.slice(end);
+    if (next.startsWith(text.slice(0, high))) return 0;
+    if (next.endsWith(text.slice(low))) return change;
+    // An offset inside replaced text goes to its start.
+    return offset >= end ? change : Math.min(0, start - offset);
+  };
+  const moved = (offset: number) =>
+    patches.reduce((position, patch) => position + map(offset, patch), offset);
+  return { anchor: moved(anchor), head: moved(head) };
+}
+
+/** A field's selection after its text changed from `before` to `after`. */
+export function mapFieldSelection(
+  before: string,
+  after: string,
+  selection: SourceSelection,
+): SourceSelection {
+  const { start, end, afterEnd } = sourceStringChange(before, after);
+  return mapSourceSelection(before, selection, [
+    { start, end, replacement: after.slice(start, afterEnd) },
+  ]);
+}
+
 /**
  * Field text found verbatim in the source: `from`…`to` holds its `length` characters, `crlf` of
  * its LFs written there as CRLF. Positions map on request; nothing is kept per character.

@@ -206,13 +206,14 @@ describe("raw Markdown source islands", () => {
     expect(editor.value).toBe("[shared]: ./moved/updated.md#aש");
     editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
     expect(state().doc.firstChild?.attrs.source).toBe("[shared]: ./again/updated.md#aש");
-    // Text put right before the selected "updated" stays when typing replaces the selection.
+    // Text put right before the selected "updated" stays when typing replaces the selection,
+    // also when it starts like the selection.
     editor.setSelectionRange(18, 25, "backward");
-    outsideChange("[shared]: ./again/sub/updated.md#aש");
+    outsideChange("[shared]: ./again/up/updated.md#aש");
     expect(editor.selectionDirection).toBe("backward");
     editor.setRangeText("new");
     editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
-    expect(state().doc.firstChild?.attrs.source).toBe("[shared]: ./again/sub/new.md#aש");
+    expect(state().doc.firstChild?.attrs.source).toBe("[shared]: ./again/up/new.md#aש");
 
     editor.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
     expect(state().selection).not.toBeInstanceOf(NodeSelection);

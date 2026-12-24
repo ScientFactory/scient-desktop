@@ -29,8 +29,7 @@ import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import type { ScientMarkdownExternalPresentationRegistrar } from "./externalPresentation";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import { registerNestedField, selectTextareaRange, textareaSelection } from "./nestedField";
-import { mapFieldSelection } from "../prosemirror/nestedFieldCarets";
-import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
+import { fieldText, mapFieldSelection, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import {
   ScientImageDetails,
   type ScientImageDetailsSession,
