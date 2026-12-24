@@ -3411,7 +3411,10 @@ const make = Effect.gen(function* () {
         // Once ownership is persisted, interruption of the requesting RPC must
         // not strand a reservation before its independent startup fiber exists.
         return yield* Effect.gen(function* () {
-          const releaseCapacity = yield* hostCapacity.acquire(input.requester);
+          const releaseCapacity = yield* hostCapacity.acquire({
+            requester: input.requester,
+            oneRun: input.requester === "agent" && input.runOnce !== undefined,
+          });
           return yield* withComputeWorkspaceReservation(
             input.workingDirectory,
             (releaseWorkspace) => reserveSession(input, binding, releaseCapacity, releaseWorkspace),

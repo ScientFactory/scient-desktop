@@ -39,15 +39,26 @@ export function consoleRunsWorthKeeping(
 export function consoleNotebookDocument(input: {
   readonly languageId: string;
   readonly displayName: string;
+  /** What a reader must know before the first cell and after the last. */
+  readonly header?: ReadonlyArray<string>;
+  readonly footer?: ReadonlyArray<string>;
   readonly cells: ReadonlyArray<{
     readonly code: string;
     readonly outputs: ComputeNotebookOutputsResult;
     /** The session restarted before this command, so what came before no longer applied. */
     readonly afterRestart?: boolean;
+    /** What ran just before this cell and is not in the file. */
+    readonly notes?: ReadonlyArray<string>;
   }>;
 }): string {
+  const markdown = (id: string, lines: ReadonlyArray<string> = []) =>
+    lines.length === 0
+      ? []
+      : [{ cell_type: "markdown", id, metadata: {}, source: lines.join("\n\n") }];
   const document = {
     cells: input.cells.flatMap((cell, index) => [
+      ...(index === 0 ? markdown("console-header", input.header) : []),
+      ...markdown(`console-note-${index + 1}`, cell.notes),
       ...(cell.afterRestart
         ? [
             {
@@ -77,6 +88,7 @@ export function consoleNotebookDocument(input: {
             : cell.outputs.outputs,
         source: cell.code,
       },
+      ...(index === input.cells.length - 1 ? markdown("console-footer", input.footer) : []),
     ]),
     metadata: {
       kernelspec: {
@@ -102,18 +114,27 @@ const CELL_COMMENTS: Readonly<Record<string, string>> = { sql: "--", matlab: "" 
 export function consoleScriptDocument(input: {
   readonly languageId: string;
   readonly header: ReadonlyArray<string>;
-  readonly cells: ReadonlyArray<{ readonly code: string; readonly afterRestart?: boolean }>;
+  readonly footer?: ReadonlyArray<string>;
+  readonly cells: ReadonlyArray<{
+    readonly code: string;
+    readonly afterRestart?: boolean;
+    /** What ran just before this cell and is not in the file. */
+    readonly notes?: ReadonlyArray<string>;
+  }>;
 }): string {
   const comment = CELL_COMMENTS[input.languageId] ?? "#";
   const marker = comment === "" ? "%%" : `${comment} %%`;
   const line = comment === "" ? "%" : comment;
+  const comments = (texts: ReadonlyArray<string> = []) => texts.map((text) => `${line} ${text}`);
   return `${[
-    ...input.header.map((text) => `${line} ${text}`),
+    ...comments(input.header),
     ...input.cells.flatMap((cell) => [
       "",
+      ...comments(cell.notes),
       cell.afterRestart ? `${marker} The session restarted here.` : marker,
       cell.code.replace(/\s+$/u, ""),
     ]),
+    ...comments(input.footer),
   ].join("\n")}\n`;
 }
 
@@ -133,52 +154,93 @@ type ConsoleExportDependencies = {
   >;
 };
 
+/** A run that is not in the saved file, though later work may depend on what it did. */
+export interface SavedSessionOmission {
+  readonly executionId: string;
+  readonly status: string;
+}
+
+const succeeded = (run: ComputeExecutionRecord) => run.result?.status === "succeeded";
+
+/** One line where the omitted runs were, so a reader sees which later code may lean on them. */
+const omissionNote = (runs: ReadonlyArray<ComputeExecutionRecord>) =>
+  runs.length === 0
+    ? []
+    : [
+        runs.length === 1
+          ? "Left out here: a run that did not succeed."
+          : `Left out here: ${runs.length} runs that did not succeed.`,
+      ];
+
 /**
- * The runs worth keeping across sessions, oldest session first. A new session or a restart
- * means what came before no longer applied, so the next cell says so.
+ * The runs `choose` selects across sessions, oldest session first; those that succeeded become
+ * cells and the rest are left out. A new session or a restart means what came before no longer
+ * applied, so the next cell says so.
  */
-const keptCells = (
+const keptCells = Effect.fn("ComputeConsoleNotebook.keptCells")(function* (
   input: ConsoleExportDependencies,
-  cwd: string,
-  sessionIds: ReadonlyArray<ComputeSessionId>,
-  withOutputs: boolean,
-) =>
-  Effect.forEach(sessionIds, (sessionId) =>
+  request: {
+    readonly cwd: string;
+    readonly sessionIds: ReadonlyArray<ComputeSessionId>;
+    readonly withOutputs: boolean;
+    readonly choose: (
+      executions: ReadonlyArray<ComputeExecutionRecord>,
+    ) => ReadonlyArray<ComputeExecutionRecord>;
+  },
+) {
+  const { cwd } = request;
+  const sessions = yield* Effect.forEach(request.sessionIds, (sessionId) =>
     // Every run, not the feed's newest: a later cell can depend on the first one.
     input.gateway
       .listAllExecutions({ cwd, sessionId })
-      .pipe(Effect.map((executions) => ({ sessionId, runs: consoleRunsWorthKeeping(executions) }))),
-  ).pipe(
-    Effect.flatMap((sessions) => {
-      const ordered = sessions.flatMap(({ sessionId, runs: kept }) =>
-        kept.map((run) => ({ sessionId, run })),
-      );
-      const runs = ordered.map(({ sessionId, run }, index) => {
-        const previous = ordered[index - 1];
-        return {
-          sessionId,
-          run,
-          afterRestart:
-            previous !== undefined &&
-            (previous.sessionId !== sessionId ||
-              previous.run.request.generation !== run.request.generation),
-        };
-      });
-      return Effect.forEach(
-        runs,
-        ({ sessionId, run, afterRestart }) => {
-          // A script keeps only code, so it reads no outputs.
-          const outputs: NotebookOutputsEffect = withOutputs
-            ? input.notebookOutputs({ cwd, sessionId, executionId: run.request.executionId })
-            : Effect.succeed(NO_OUTPUTS);
-          return outputs.pipe(
-            Effect.map((kept) => ({ code: run.request.code, outputs: kept, afterRestart })),
-          );
-        },
-        { concurrency: 4 },
-      );
-    }),
+      .pipe(Effect.map((executions) => ({ sessionId, runs: request.choose(executions) }))),
   );
+  const kept: Array<{
+    readonly sessionId: ComputeSessionId;
+    readonly run: ComputeExecutionRecord;
+    readonly afterRestart: boolean;
+    readonly notes: ReadonlyArray<string>;
+  }> = [];
+  const omitted: Array<SavedSessionOmission> = [];
+  let pending: Array<ComputeExecutionRecord> = [];
+  for (const { sessionId, runs } of sessions) {
+    for (const run of runs) {
+      if (!succeeded(run)) {
+        pending.push(run);
+        omitted.push({
+          executionId: run.request.executionId,
+          status: run.result?.status ?? "queued",
+        });
+        continue;
+      }
+      const previous = kept.at(-1);
+      kept.push({
+        sessionId,
+        run,
+        afterRestart:
+          previous !== undefined &&
+          (previous.sessionId !== sessionId ||
+            previous.run.request.generation !== run.request.generation),
+        notes: omissionNote(pending),
+      });
+      pending = [];
+    }
+  }
+  const cells = yield* Effect.forEach(
+    kept,
+    ({ sessionId, run, afterRestart, notes }) => {
+      // A script keeps only code, so it reads no outputs.
+      const outputs: NotebookOutputsEffect = request.withOutputs
+        ? input.notebookOutputs({ cwd, sessionId, executionId: run.request.executionId })
+        : Effect.succeed(NO_OUTPUTS);
+      return outputs.pipe(
+        Effect.map((read) => ({ code: run.request.code, outputs: read, afterRestart, notes })),
+      );
+    },
+    { concurrency: 4 },
+  );
+  return { cells, footer: omissionNote(pending), omitted };
+});
 
 /** Turns what worked in a Console into a notebook in the project. */
 export function makeComputeConsoleNotebook(input: ConsoleExportDependencies) {
@@ -191,7 +253,12 @@ export function makeComputeConsoleNotebook(input: ConsoleExportDependencies) {
     });
     if (session === null)
       return yield* consoleNotebookError("This compute session is no longer available.");
-    const cells = yield* keptCells(input, request.cwd, [request.sessionId], true);
+    const { cells } = yield* keptCells(input, {
+      cwd: request.cwd,
+      sessionIds: [request.sessionId],
+      withOutputs: true,
+      choose: consoleRunsWorthKeeping,
+    });
     if (cells.length === 0)
       return yield* consoleNotebookError("Nothing has run successfully in this Console yet.");
     const bytes = new TextEncoder().encode(
@@ -222,9 +289,14 @@ export function makeComputeConsoleNotebook(input: ConsoleExportDependencies) {
   });
 }
 
+/** What every saved session file says, since rerunning it does more than recompute numbers. */
+export const SAVED_SESSION_REPEATS_WRITES =
+  "Running this file repeats everything these runs did, including writes to files, databases and online services.";
+
 /**
  * Saves what worked in one or more sessions of a language as a new project file: a notebook with
- * outputs for `.ipynb`, otherwise a `%%`-cell script. It never replaces an existing file.
+ * outputs for `.ipynb`, otherwise a `%%`-cell script. Whole files run in the session count, since
+ * later code can use what they defined. It never replaces an existing file.
  */
 export function makeComputeSessionSave(input: ConsoleExportDependencies) {
   return Effect.fn("ComputeConsoleNotebook.saveSessions")(function* (request: {
@@ -237,28 +309,36 @@ export function makeComputeSessionSave(input: ConsoleExportDependencies) {
     const first = request.sessions[0];
     if (first === undefined) return yield* consoleNotebookError("Choose a session to save.");
     const notebook = request.relativePath.toLowerCase().endsWith(".ipynb");
-    const cells = yield* keptCells(
-      input,
-      request.cwd,
-      request.sessions.map(({ sessionId }) => sessionId),
-      notebook,
-    );
+    const { cells, footer, omitted } = yield* keptCells(input, {
+      cwd: request.cwd,
+      sessionIds: request.sessions.map(({ sessionId }) => sessionId),
+      withOutputs: notebook,
+      choose: (executions) =>
+        executions.toSorted((left, right) =>
+          left.request.submittedAt.localeCompare(right.request.submittedAt),
+        ),
+    });
     if (cells.length === 0)
       return yield* consoleNotebookError("Nothing has run successfully in this session yet.");
     const today = DateTime.formatIsoDate(yield* DateTime.now);
+    const header = [
+      `Saved from Scient Compute on ${today}: the code that succeeded, in the order it ran.`,
+      ...(omitted.length === 0
+        ? []
+        : [
+            `Not saved: ${omitted.length} ${omitted.length === 1 ? "run" : "runs"} that did not succeed, noted below. Later code may depend on what they did before they stopped.`,
+          ]),
+      SAVED_SESSION_REPEATS_WRITES,
+    ];
     const document = notebook
       ? consoleNotebookDocument({
           languageId: first.languageId,
           displayName: first.label,
+          header,
+          footer,
           cells,
         })
-      : consoleScriptDocument({
-          languageId: first.languageId,
-          header: [
-            `Saved from Scient Compute on ${today}: the code that succeeded, in the order it ran.`,
-          ],
-          cells,
-        });
+      : consoleScriptDocument({ languageId: first.languageId, header, footer, cells });
     const written = yield* input.workspaceFileSystem
       .createBinaryFile({
         cwd: request.cwd,
@@ -266,7 +346,11 @@ export function makeComputeSessionSave(input: ConsoleExportDependencies) {
         bytes: new TextEncoder().encode(document),
       })
       .pipe(
-        Effect.map((result) => ({ relativePath: result.relativePath, cells: cells.length })),
+        Effect.map((result) => ({
+          relativePath: result.relativePath,
+          cells: cells.length,
+          omitted,
+        })),
         Effect.catchTags({ WorkspaceFileExistsError: () => Effect.succeed(null) }),
         Effect.mapError((cause) =>
           consoleNotebookError("The file could not be saved in the project.", cause),

@@ -49,8 +49,8 @@ Scient skills are separate from provider skills. Reuse the previous list if unch
  */
 const buildScientComputeAwareness = (tools: ScientToolProjection): string => `## Scient Compute
 Run analysis whose numbers, tables or figures the user will rely on in Compute: \`${tools.name("scient_compute_run")}\` for snippets, \`${tools.name("scient_compute_run_file")}\` for saved scripts. It uses the project's environment on any computer and records the code, data and runtime behind each result. Use your shell to edit or inspect files and logs, for git and to orchestrate tools.
-Before Compute results change real data or go into a deliverable, make the code a project script (\`${tools.name("scient_compute_save")}\` saves a session's work) and run it with \`${tools.name("scient_compute_run_file")}\`, which starts clean.
-\`${tools.name("scient_compute_sessions")}\` lists sessions, \`${tools.name("scient_compute_inventory")}\` runtimes; \`${tools.name("scient_notebook_run")}\` runs notebooks.${tools.deferred ? " Load these through `ToolSearch` first if deferred." : ""}`;
+Before Compute results change real data or go into a deliverable, make the code a project script (\`${tools.name("scient_compute_save")}\` saves a session's work) and run it with \`${tools.name("scient_compute_run_file")}\`; it starts clean, and \`publish\` makes its results linkable. Rerunning repeats its writes to outside services.
+\`${tools.name("scient_compute_sessions")}\` lists sessions, \`${tools.name("scient_compute_inventory")}\` runtimes; \`${tools.name("scient_notebook_run")}\` runs notebooks.${tools.deferred ? " Load any of these tools through `ToolSearch` first if deferred." : ""}`;
 
 /** The sign-in sentence needs the browser grant as well as Accounts. */
 const buildScientPapersAwareness = (tools: ScientToolProjection, browser: boolean): string =>

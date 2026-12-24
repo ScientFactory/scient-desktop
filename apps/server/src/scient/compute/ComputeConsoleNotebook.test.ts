@@ -150,11 +150,36 @@ describe("console notebook", () => {
     expect(matlab).toBe("% Saved.\n\n%%\nx = 1;\n");
   });
 
+  it("notes in a notebook what was left out and where", () => {
+    const outputs = { outputs: [], executionCount: null, truncated: false };
+    const document = JSON.parse(
+      consoleNotebookDocument({
+        languageId: "python",
+        displayName: "Python",
+        header: ["Saved."],
+        footer: ["Left out here: a run that did not succeed."],
+        cells: [{ code: "x = 1", outputs }, { code: "x", outputs, notes: ["Left out here."] }],
+      }),
+    );
+    expect(document.cells.map((cell: { source: string }) => cell.source)).toEqual([
+      "Saved.",
+      "x = 1",
+      "Left out here.",
+      "x",
+      "Left out here: a run that did not succeed.",
+    ]);
+  });
+
   it.effect("saves several sessions as one script, never replacing a file", () =>
     Effect.gen(function* () {
       const histories: Record<string, ReadonlyArray<ComputeExecutionRecord>> = {
-        first: [run("a = 1", "console", "succeeded", "1"), run("oops", "console", "failed", "2")],
-        second: [run("b = a", "console", "succeeded", "3")],
+        first: [
+          run("a = 1", "console", "succeeded", "1"),
+          run("oops", "console", "failed", "2"),
+          // A whole file run in the session defines what later code uses.
+          run("def load(): ...", "document", "succeeded", "3"),
+        ],
+        second: [run("b = a", "console", "succeeded", "4"), run("late", "console", "lost", "5")],
       };
       const files = new Map<string, string>();
       const save = makeComputeSessionSave({
@@ -186,12 +211,25 @@ describe("console notebook", () => {
         label: "Python",
       }));
       const saved = yield* save({ cwd: "/project", sessions, relativePath: "explore.py" });
-      expect(saved).toEqual({ relativePath: "explore.py", cells: 2 });
+      expect(saved).toEqual({
+        relativePath: "explore.py",
+        cells: 3,
+        omitted: [
+          { executionId: "oops", status: "failed" },
+          { executionId: "late", status: "lost" },
+        ],
+      });
       const script = files.get("explore.py") ?? "";
       expect(script).toContain("# %%\na = 1\n");
       // The second session started empty, so the script says where its state was lost.
       expect(script).toContain("# %% The session restarted here.\nb = a\n");
       expect(script).not.toContain("oops");
+      expect(script).toContain("Not saved: 2 runs that did not succeed");
+      expect(script).toContain(
+        "# Left out here: a run that did not succeed.\n# %%\ndef load(): ...\n",
+      );
+      expect(script).toMatch(/b = a\n# Left out here: a run that did not succeed\.\n$/u);
+      expect(script).toContain("writes to files, databases and online services");
       const again = yield* save({ cwd: "/project", sessions, relativePath: "explore.py" }).pipe(
         Effect.flip,
       );

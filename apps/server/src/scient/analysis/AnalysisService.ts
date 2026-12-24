@@ -1211,7 +1211,11 @@ const make = Effect.gen(function* () {
         // Batch does not need the Engine helper, but its native process still
         // consumes the same host budget as a live or fresh Compute session.
         yield* Effect.acquireUseRelease(
-          hostCapacity.acquire(analysisRunAgentThread(run) === undefined ? "person" : "agent"),
+          hostCapacity.acquire(
+            analysisRunAgentThread(run) === undefined
+              ? { requester: "person" }
+              : { requester: "agent", oneRun: true },
+          ),
           () => execute,
           (release) => (cleanupFailed ? Effect.void : release),
         ).pipe(

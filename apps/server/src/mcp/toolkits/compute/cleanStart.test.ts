@@ -20,7 +20,11 @@ import { WorkspaceBindingResolver } from "../../../scient/projectScope/Workspace
 import { AgentInvocationContext } from "../../../scient/operations/AgentInvocationContext.ts";
 import { isUnlistedScientTool } from "../../ScientMcpProtocol.ts";
 import { ComputeMcpGateway } from "./ComputeMcpGateway.ts";
-import { runScientComputeFile, saveScientComputeSession } from "./handlers.ts";
+import {
+  readScientComputeOutput,
+  runScientComputeFile,
+  saveScientComputeSession,
+} from "./handlers.ts";
 import { ScientComputeToolkit } from "./tools.ts";
 
 const THREAD = "thread-clean-start";
@@ -43,7 +47,7 @@ const sessionRecord = (
     ...extra,
   }) as unknown as ComputeSessionRecord;
 
-const finished = (sessionId: string, executionId: string) =>
+const finished = (sessionId: string, executionId: string, status = "succeeded") =>
   ({
     request: {
       executionId,
@@ -53,7 +57,7 @@ const finished = (sessionId: string, executionId: string) =>
       actor: { _tag: "agent", threadId: THREAD },
       submittedAt: "2026-12-18T10:00:01.000Z",
     },
-    result: { status: "succeeded", finishedAt: "2026-12-18T10:00:02.000Z", writtenFiles: [] },
+    result: { status, finishedAt: "2026-12-18T10:00:02.000Z", writtenFiles: [] },
   }) as unknown as ComputeExecutionRecord;
 
 const summary = {
@@ -119,13 +123,21 @@ const fakeGateway = (live: ComputeSessionRecord | null = null) => {
           ? [finished(lastStart.sessionId, lastStart.executionId)]
           : [],
       ),
+    getExecution: ({
+      sessionId,
+      executionId,
+    }: {
+      readonly sessionId: string;
+      readonly executionId: string;
+    }) => Effect.succeed(finished(sessionId, executionId)),
     listOutputs: () => Effect.succeed({ outputs: [], corruptLineCount: 0 }),
-    resultPublication: () => Effect.succeed({ _tag: "published", count: 1 }),
-    listResults: () =>
+    // Another run of the same script published last; this one made rev-1.
+    resultPublication: () => Effect.succeed({ _tag: "published", count: 1, revision: "rev-1" }),
+    listResults: ({ revision }: { readonly revision?: string }) =>
       Effect.succeed({
         scripts: [
           {
-            latest: summary,
+            latest: { ...summary, revision: revision ?? "rev-of-another-run" },
             revisions: 1,
             values: [{ output: "values.json", pointer: "/n", value: "42" }],
             figures: ["figure.png"],
@@ -133,11 +145,22 @@ const fakeGateway = (live: ComputeSessionRecord | null = null) => {
           },
         ],
       }),
-    listSessions: () => Effect.succeed(sessions),
+    // The project's list is capped, so older sessions of this chat are only in ownedSessions.
+    listSessions: () => Effect.succeed([]),
+    ownedSessions: ({ owner }: { readonly owner: { readonly threadId: string } }) =>
+      Effect.succeed(
+        sessions.filter(
+          (session) => session.owner?._tag === "agent" && session.owner.threadId === owner.threadId,
+        ),
+      ),
     saveSessionFile: (input: { readonly relativePath: string }) =>
       Effect.sync(() => {
         calls.saved.push(input as unknown as Record<string, unknown>);
-        return { relativePath: input.relativePath, cells: 3 };
+        return {
+          relativePath: input.relativePath,
+          cells: 3,
+          omitted: [{ executionId: "run-failed", status: "failed" }],
+        };
       }),
   };
   return { gateway, calls };
@@ -182,11 +205,25 @@ it.effect("runs a saved script from a clean start, not in the chat's session", (
       owner: { _tag: "agent", threadId: THREAD },
       runOnce: { code: "print(1)\n", source: { path: "analysis.py", origin: "file" } },
     });
-    // Like Run fresh: the whole saved file may publish, and omitted setup is reused.
-    expect(calls.started[0]).not.toHaveProperty("publishResults");
-    expect(calls.started[0]?.runOnce).not.toHaveProperty("parameters");
+    // Publishing is asked for, never a side effect of running a script or a sweep.
+    expect(calls.started[0]).toMatchObject({ publishResults: false, requester: "agent" });
     expect(result._tag === "Success" && result.success).toMatchObject({
       run: { status: "succeeded" },
+    });
+  }),
+);
+
+it.effect("publishes when asked, with the script's defaults, and returns its own revision", () =>
+  Effect.gen(function* () {
+    const { gateway, calls } = fakeGateway();
+    const result = yield* inProject(
+      runScientComputeFile({ path: "analysis.py", publish: true, waitSeconds: 0 }),
+      gateway,
+    );
+    expect(calls.started[0]).not.toHaveProperty("publishResults");
+    // Left out, these would be taken from whatever this script published last.
+    expect(calls.started[0]?.runOnce).toMatchObject({ parameters: {}, inputs: [] });
+    expect(result._tag === "Success" && result.success).toMatchObject({
       published: {
         revision: { revision: "rev-1", script: "analysis.py" },
         values: [{ value: "42", markdown: expect.any(String) }],
@@ -218,19 +255,81 @@ it.effect("passes parameters and declared inputs to the clean run", () =>
 it.effect("reports why a clean run that succeeded published nothing", () =>
   Effect.gen(function* () {
     const { gateway } = fakeGateway();
-    const result = yield* inProject(runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }), {
-      ...gateway,
-      resultPublication: () =>
-        Effect.succeed({
-          _tag: "failed",
-          message: "The script wrote nothing to SCIENT_RESULTS_DIR.",
-        }),
-    });
+    const result = yield* inProject(
+      runScientComputeFile({ path: "analysis.py", publish: true, waitSeconds: 0 }),
+      {
+        ...gateway,
+        resultPublication: () =>
+          Effect.succeed({
+            _tag: "failed",
+            message: "The script wrote nothing to SCIENT_RESULTS_DIR.",
+          }),
+      },
+    );
     const success = result._tag === "Success" ? result.success : undefined;
     expect(success !== undefined && "unpublished" in success ? success.unpublished : "").toContain(
       "SCIENT_RESULTS_DIR",
     );
     expect(success).not.toHaveProperty("published");
+  }),
+);
+
+it.effect("reports what a long run published when its output is read later", () =>
+  Effect.gen(function* () {
+    const { gateway } = fakeGateway();
+    const read = yield* inProject(
+      readScientComputeOutput({ session: "clean-session", run: "clean-run" }),
+      gateway,
+    );
+    expect(read._tag === "Success" && read.success).toMatchObject({
+      published: { revision: { revision: "rev-1" } },
+    });
+  }),
+);
+
+it.effect("refuses to publish a run nobody could repeat", () =>
+  Effect.gen(function* () {
+    const { gateway, calls } = fakeGateway(sessionRecord("mine-new"));
+    for (const extra of [{ session: "mine-new" }, { run: "clean-run" }]) {
+      const refused = yield* inProject(
+        runScientComputeFile({ path: "analysis.py", publish: true, ...extra }),
+        gateway,
+      );
+      expect(refused._tag).toBe("Failure");
+    }
+    expect(calls.submitted).toEqual([]);
+  }),
+);
+
+const noRoom = { _tag: "ComputeOperationError", reason: "capacity-reached", message: "It is full." };
+
+it.live("waits for room instead of failing while another clean run ends", () =>
+  Effect.gen(function* () {
+    const { gateway, calls } = fakeGateway();
+    let refusals = 0;
+    const result = yield* inProject(
+      runScientComputeFile({ path: "analysis.py", waitSeconds: 5 }),
+      {
+        ...gateway,
+        startSession: (input: Parameters<typeof gateway.startSession>[0]) =>
+          refusals++ === 0 ? Effect.fail(noRoom) : gateway.startSession(input),
+      },
+    );
+    expect(result._tag).toBe("Success");
+    expect(calls.started).toHaveLength(1);
+  }),
+);
+
+it.effect("names the chat's own session when a clean run cannot get room", () =>
+  Effect.gen(function* () {
+    const { gateway } = fakeGateway();
+    const result = yield* inProject(
+      runScientComputeFile({ path: "analysis.py", waitSeconds: 0 }),
+      { ...gateway, startSession: () => Effect.fail(noRoom) },
+    );
+    const message = result._tag === "Failure" ? result.failure.message : "";
+    expect(message).toContain("It is full.");
+    expect(message).toContain("pass session 'mine-new'");
   }),
 );
 
@@ -254,7 +353,12 @@ it.effect("saves every one of the chat's own sessions in the file's language, ol
   Effect.gen(function* () {
     const { gateway, calls } = fakeGateway();
     const result = yield* inProject(saveScientComputeSession({ path: "explore.py" }), gateway);
-    expect(result._tag === "Success" && result.success).toEqual({ path: "explore.py", cells: 3 });
+    expect(result._tag === "Success" && result.success).toEqual({
+      path: "explore.py",
+      cells: 3,
+      leftOut: [{ run: "run-failed", status: "failed" }],
+      note: expect.stringMatching(/Later code may depend on.*writes to files, databases/u),
+    });
     const saved = calls.saved[0] as {
       readonly relativePath: string;
       readonly sessions: ReadonlyArray<{ readonly sessionId: string }>;
@@ -284,7 +388,7 @@ it.effect("saves a named session, and refuses a script in another language", () 
   }),
 );
 
-it("keeps the older publishing tool callable but out of the list", () => {
+it("keeps the older publishing tool registered but out of the list", () => {
   expect(Object.keys(ScientComputeToolkit.tools)).toContain("scient_results_run");
   expect(isUnlistedScientTool("scient_results_run")).toBe(true);
   expect(isUnlistedScientTool("scient_compute_run_file")).toBe(false);

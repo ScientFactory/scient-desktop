@@ -583,8 +583,8 @@ Each revision records the runtime and any recognized lockfiles at the project ro
 can also report its installed package versions. **Environment may differ** means a recorded
 lockfile changed or disappeared. Compare the saved evidence to review what differed between runs.
 
-Agents run a saved script from a clean start with parameters and input paths, which publishes
-like **Run fresh**. They use `scient_results_list` with the analysis path to find revision IDs, and
+Agents run a saved script from a clean start with parameters and input paths, and publish it like
+**Run fresh** when asked for linked results. They use `scient_results_list` with the analysis path to find revision IDs, and
 `scient_results_compare` to compare them.
 
 ## Share a result for rerun
@@ -750,17 +750,23 @@ threshold and tell me the recall.” The run starts clean in the project's Compu
 your open session when you want the script to see your current variables; that run keeps the
 session's state and publishes nothing.
 
-A clean run of a saved script publishes what it writes to `SCIENT_RESULTS_DIR` as a linked result
-revision, like **Run fresh** (see [Save and compare linked results](#save-and-compare-linked-results)).
-Give parameter values and name input files when a script needs them. The script reads parameter
-values as JSON from `SCIENT_PARAMETERS`. When the agent names no parameters or inputs, the run
-reuses the last published setup, as **Re-run** does. For a sweep, the agent runs the saved file once
-per setting.
+Ask the agent to publish when a document will use the results. That run saves what the script
+writes to `SCIENT_RESULTS_DIR` as a linked result revision, like **Run fresh** (see
+[Save and compare linked results](#save-and-compare-linked-results)); other agent runs publish
+nothing, and SQLite and batch MATLAB scripts cannot. Give parameter values and name input files
+when a script needs them. The script reads parameter values as JSON from `SCIENT_PARAMETERS`.
+Values the agent does not name keep the script's own defaults, even after a published run used
+others. For a sweep, the agent runs the saved file once per setting.
+
+A clean run never closes your session or the chat's. When the computer has no room for another
+one, it waits for an earlier clean run to end.
 
 Agents explore with Compute snippets in their own session for the chat. Ask the agent to save
 that work: it becomes a new project script with one `# %%` cell per step that succeeded, in the
-order it ran, or a notebook with outputs. Nothing is overwritten. This is the agent's version of
-**Save as notebook** in the Console.
+order it ran, or a notebook with outputs. Nothing is overwritten. Steps that failed are left out,
+and the file notes where they were, because later code may rely on what they did before stopping.
+Running the saved file repeats everything it does, including writes to databases and online
+services, so check it first. This is the agent's version of **Save as notebook** in the Console.
 
 The tool reports project files observed changing during a run. Expand a Compute run in chat to
 see its output. Agents run code with the same authority as your own code.

@@ -21,10 +21,7 @@ import { scientInvocationForMcp } from "./ScientMcpInvocation.ts";
 import { outsideCall, withProjectInput } from "./toolkits/sources/outside.ts";
 import { UNLISTED_COMPUTE_TOOLS } from "./toolkits/compute/tools.ts";
 
-/**
- * Tools still callable by an agent holding an earlier tool list, but no longer offered in lists or
- * search: a newer tool does the same work.
- */
+/** Tools still registered for agents holding an earlier list, but left out of lists and search. */
 export const isUnlistedScientTool = (name: string): boolean => UNLISTED_COMPUTE_TOOLS.has(name);
 
 class ScientToolList extends RpcMiddleware.Service<ScientToolList>()("scient/mcp/ToolList") {}

@@ -1131,6 +1131,7 @@ export function makeResultsReader(layout: ResultsLayout, projectId: string, root
       _tag: "published" as const,
       count: counts.values + counts.tables + counts.figures + counts.files,
       counts,
+      revision: revision.revision,
     };
   };
 

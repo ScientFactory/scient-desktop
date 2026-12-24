@@ -18,6 +18,16 @@ export const DEFAULT_COMPUTE_HOST_CAPACITY = Math.max(
  */
 type ComputeCapacityRequester = ComputeRequester;
 
+export interface ComputeCapacityRequest {
+  readonly requester?: ComputeCapacityRequester | undefined;
+  /**
+   * An agent's one run of a saved script, which ends by itself. It never ends a session to make
+   * room, since that would lose variables; when the host is full it may use one slot of its own,
+   * so a small computer can run a script while the chat's session stays open.
+   */
+  readonly oneRun?: boolean | undefined;
+}
+
 /** Ends idle work to make room for the requester. It answers whether anything ended. */
 export type ComputeCapacityReclaim = (
   requester: ComputeCapacityRequester,
@@ -32,7 +42,7 @@ export class ComputeHostCapacity extends Context.Service<
   ComputeHostCapacity,
   {
     readonly acquire: (
-      requester?: ComputeCapacityRequester,
+      request?: ComputeCapacityRequest,
     ) => Effect.Effect<Effect.Effect<void>, ComputeOperationError>;
     /** Sets what ends idle work when the host is full. */
     readonly setReclaim: (reclaim: ComputeCapacityReclaim) => Effect.Effect<void>;
@@ -56,6 +66,7 @@ export const layer = Layer.effect(
     );
     const leases = new Set<symbol>();
     let reclaim: ComputeCapacityReclaim = () => Effect.succeed(false);
+    let oneRunLease: symbol | null = null;
     const take = Effect.suspend(() => {
       if (leases.size >= limit)
         return Effect.fail(
@@ -73,10 +84,23 @@ export const layer = Layer.effect(
         }),
       );
     });
+    const takeOneRun = (full: ComputeOperationError) =>
+      Effect.suspend(() => {
+        if (oneRunLease !== null) return Effect.fail(full);
+        const lease = Symbol();
+        oneRunLease = lease;
+        return Effect.succeed(
+          Effect.sync(() => {
+            if (oneRunLease === lease) oneRunLease = null;
+          }),
+        );
+      });
     return ComputeHostCapacity.of({
-      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* (
-        requester: ComputeCapacityRequester = "person",
-      ) {
+      acquire: Effect.fn("ComputeHostCapacity.acquire")(function* ({
+        requester = "person",
+        oneRun = false,
+      }: ComputeCapacityRequest = {}) {
+        if (oneRun) return yield* take.pipe(Effect.catch(takeOneRun));
         return yield* take.pipe(
           Effect.catch((full) =>
             Effect.suspend(() => reclaim(requester)).pipe(

@@ -146,32 +146,6 @@ const operation = (id: string): OperationDefinition => ({
   requiredCapabilities: ["compute"],
 });
 
-const ScientComputeRunTool = Tool.make("scient_compute_run", {
-  description:
-    "Run a code snippet in your chat's Compute session, or in a given session. Variables persist between runs. Save the work with scient_compute_save; run saved scripts with scient_compute_run_file. Read a run still going with scient_compute_output.",
-  parameters: Schema.Struct({
-    code: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024 * 1024)),
-    language: Schema.optional(
-      Schema.String.check(Schema.isMaxLength(64)).annotate({
-        description:
-          "python (default), r, julia, sql, matlab, or a language with a kernel listed by scient_compute_inventory. Ignored with `session`.",
-      }),
-    ),
-    session: Schema.optional(SessionId),
-    waitSeconds: Schema.optional(WaitSeconds),
-    includeImages: Schema.optional(IncludeImages),
-  }),
-  success: RunResult,
-  failure: ScientComputeToolError,
-  dependencies,
-})
-  .annotate(Tool.Title, "Run code in Scient Compute")
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, true)
-  .annotate(ScientOperation, operation("compute.run"));
-
 export const ComputeToolResultSummary = Schema.Struct({
   revision: Schema.String,
   script: Schema.String,
@@ -200,6 +174,45 @@ export const ComputeToolResultValue = Schema.Struct({
   markdown: Schema.String,
 });
 
+/** What a clean run of a saved script published, or why one asked to publish did not. */
+const RunPublication = {
+  published: Schema.optional(
+    Schema.Struct({
+      revision: ComputeToolResultSummary,
+      values: Schema.Array(ComputeToolResultValue),
+      figures: Schema.Array(Schema.String),
+      tables: Schema.Array(Schema.String),
+    }),
+  ),
+  unpublished: Schema.optional(Schema.String),
+};
+
+const ScientComputeRunTool = Tool.make("scient_compute_run", {
+  description:
+    "Run a code snippet in your chat's Compute session, or in a given session. Variables persist between runs. Save the work with scient_compute_save; run saved scripts with scient_compute_run_file. Read a run still going with scient_compute_output.",
+  parameters: Schema.Struct({
+    code: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(1024 * 1024)),
+    language: Schema.optional(
+      Schema.String.check(Schema.isMaxLength(64)).annotate({
+        description:
+          "python (default), r, julia, sql, matlab, or a language with a kernel listed by scient_compute_inventory. Ignored with `session`.",
+      }),
+    ),
+    session: Schema.optional(SessionId),
+    waitSeconds: Schema.optional(WaitSeconds),
+    includeImages: Schema.optional(IncludeImages),
+  }),
+  success: RunResult,
+  failure: ScientComputeToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Run code in Scient Compute")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(ScientOperation, operation("compute.run"));
+
 const AgentFileParameters = Schema.Record(ComputeResultParameterValues.key, Schema.Json).check(
   Schema.isMaxProperties(200),
 );
@@ -207,18 +220,24 @@ export type AgentFileParameters = typeof AgentFileParameters.Type;
 
 const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
   description:
-    "Run a saved script from a clean start in the project environment, as Run fresh does, and record it under the file. Values (JSON), CSV tables and figures it writes to SCIENT_RESULTS_DIR are published as a linked result revision. The script reads parameters as JSON from SCIENT_PARAMETERS; sweep with one call per setting. For notebooks use scient_notebook_run.",
+    "Run a saved script (e.g. analysis.py) from a clean start in the project environment and record it under the file. It reads parameters as JSON from SCIENT_PARAMETERS; sweep with one call per setting. Read a run still going with scient_compute_output. For notebooks use scient_notebook_run.",
   parameters: Schema.Struct({
     path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)).annotate({
       description: "The file, relative to the project root.",
     }),
     parameters: Schema.optional(AgentFileParameters).annotate({
       description:
-        'JSON values by name, for example {"threshold":0.7}. Omit to reuse the last published setup; {} clears.',
+        'JSON values by name, for example {"threshold":0.7}. Omit for the script\'s own defaults.',
     }),
     inputs: ComputeResultsRerunInput.fields.inputs.annotate({
-      description: "Project files it reads, declared for the record. Omit to reuse; [] clears.",
+      description: "Project files it reads, declared for the record.",
     }),
+    publish: Schema.optional(
+      Schema.Boolean.annotate({
+        description:
+          "Publish the JSON values, CSV tables and figures the script writes to SCIENT_RESULTS_DIR, set only with this, as a linked result revision for documents. Not for SQLite or MATLAB batch scripts.",
+      }),
+    ),
     session: Schema.optional(
       SessionId.annotate({
         description: "Run it in this live session instead, using and keeping its variables.",
@@ -241,17 +260,7 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
       description:
         "Other project files seen changing during the run; another program may have written them.",
     }),
-    /** The linked result revision a clean run published. */
-    published: Schema.optional(
-      Schema.Struct({
-        revision: ComputeToolResultSummary,
-        values: Schema.Array(ComputeToolResultValue),
-        figures: Schema.Array(Schema.String),
-        tables: Schema.Array(Schema.String),
-      }),
-    ),
-    /** Why a clean run that succeeded published nothing. */
-    unpublished: Schema.optional(Schema.String),
+    ...RunPublication,
   }),
   failure: ScientComputeToolError,
   dependencies,
@@ -265,7 +274,7 @@ const ScientComputeRunFileTool = Tool.make("scient_compute_run_file", {
 
 const ScientComputeSaveTool = Tool.make("scient_compute_save", {
   description:
-    "Save the code that succeeded in your chat's Compute session, in the order it ran, as a new project script with %% cells (.py, .r, .jl, .sql, .m) or a notebook with outputs (.ipynb). Then tidy it and run it with scient_compute_run_file.",
+    "Save the code that succeeded in your chat's Compute session, in the order it ran, as a new project script with %% cells (.py, .r, .jl, .sql, .m) or a notebook with outputs (.ipynb). Tidy it, then run it with scient_compute_run_file. Rerunning repeats its writes to outside services.",
   parameters: Schema.Struct({
     path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)).annotate({
       description: "The new file, relative to the project root. An existing file is refused.",
@@ -278,6 +287,9 @@ const ScientComputeSaveTool = Tool.make("scient_compute_save", {
     path: Schema.String,
     /** Runs kept, one cell each. */
     cells: Schema.Int,
+    /** The latest runs that did not succeed, so are not in the file. */
+    leftOut: Schema.Array(Schema.Struct({ run: Schema.String, status: Schema.String })),
+    note: Schema.String,
   }),
   failure: ScientComputeToolError,
   dependencies,
@@ -349,7 +361,7 @@ const ScientComputeOutputTool = Tool.make("scient_compute_output", {
     waitSeconds: Schema.optional(OutputWaitSeconds),
     includeImages: Schema.optional(IncludeImages),
   }),
-  success: RunResult,
+  success: Schema.Struct({ ...RunResult.fields, ...RunPublication }),
   failure: ScientComputeToolError,
   dependencies,
 })
@@ -712,7 +724,7 @@ const ResultPath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4
 
 const ScientResultsRunTool = Tool.make("scient_results_run", {
   description:
-    "Older form of scient_compute_run_file, kept for callers that still name it: runs a saved script or notebook from scratch and publishes what it writes to SCIENT_RESULTS_DIR.",
+    "Older form of scient_compute_run_file with publish, kept for callers that still name it: runs a saved script or notebook from scratch and publishes what it writes to SCIENT_RESULTS_DIR. Omitted parameters and inputs reuse the last published setup.",
   parameters: Schema.Struct({
     path: ResultPath.annotate({
       description: "The script or notebook, relative to the project root.",
@@ -1000,8 +1012,9 @@ const ScientResultsVerifyTool = Tool.make("scient_results_verify", {
   .annotate(ScientOperation, operation("compute.results.verify"));
 
 /**
- * Still callable, so agents holding an earlier tool list keep working, but no longer listed:
- * `scient_compute_run_file` now does what `scient_results_run` did.
+ * Registered but no longer listed: `scient_compute_run_file` with `publish` does what
+ * `scient_results_run` did. An agent holding an earlier list can still call it where its client
+ * sends calls for tools missing from the current list; some clients refuse them.
  */
 export const UNLISTED_COMPUTE_TOOLS: ReadonlySet<string> = new Set(["scient_results_run"]);
 
