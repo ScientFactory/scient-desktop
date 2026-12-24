@@ -764,6 +764,24 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
   });
 
+  it("goes on saving when another editor takes a draft whose conflict could not be replaced", async () => {
+    installSaveClock();
+    const h = fixture({
+      keepLocalOverConflicts: true,
+      draftSource: "a=2\nb=1\n",
+      initialConflict: { externalSource: "a=9\nb=1\n", externalRevision: "earlier" },
+    });
+    h.setDisk("a=8\nb=1\n");
+    h.coordinator.change("a=2\nb=3\n");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(h.coordinator.getSnapshot().error).not.toBeNull();
+    h.coordinator.yieldRestoredDraft();
+    await vi.advanceTimersByTimeAsync(60_000);
+    // The other editor's "a" stands; only what was typed here is added.
+    expect(h.disk().source).toBe("a=8\nb=3\n");
+    expect(h.coordinator.getSnapshot()).toMatchObject({ pending: false, error: null });
+  });
+
   it("asks, rather than bring back undone text, when an earlier session's save had landed", async () => {
     const landed: DocumentSaveIntent = {
       mutationId: "landed-before-restart",

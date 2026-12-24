@@ -740,7 +740,8 @@ export class DocumentPersistenceCoordinator<
     this.publicationUncertain = false;
     if (this.ambiguousIntent === this.options.initialPublication) this.ambiguousIntent = null;
     if (this.mayHaveLanded === this.options.initialPublication) this.mayHaveLanded = null;
-    this.update({ conflict: null, restoredDraft: false });
+    // An error left from that conflict would stop the read.
+    this.update({ conflict: null, restoredDraft: false, error: null });
     this.drive();
   }
 
