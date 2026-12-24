@@ -78,8 +78,8 @@ function scoreExtension(
 
 /**
  * The items a search finds, best first. `tie` orders equal ones; without it they keep their order.
- * With `names: "exact"`, only the very name searched for leads: for a huge store whose own order
- * says more than names picked to match common searches.
+ * With `names: "exact"`, only the very name searched for counts for more than a description: in a
+ * huge store many names are picked to match common searches, and its own order says more.
  */
 export function rankExtensions<T>(
   items: Iterable<T>,

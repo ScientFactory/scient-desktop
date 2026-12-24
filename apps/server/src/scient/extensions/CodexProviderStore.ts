@@ -662,7 +662,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
           browsePlugins(current.index, current.featured, browsing && input.preview === true),
           terms,
           searchText,
-          // Many plugins are named for a common search; OpenAI's own order tells more.
+          // Many plugins are named for a common search; OpenAI's own order orders equal words.
           { tie: addableFirst, names: "exact" },
         );
         for (const item of listings) {

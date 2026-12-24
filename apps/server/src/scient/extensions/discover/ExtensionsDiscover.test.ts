@@ -363,6 +363,18 @@ describe("MCP Registry discover", () => {
   });
 });
 
+it.effect("keeps paging a search whose word holds other punctuation", () => {
+  const http = harness(() =>
+    Response.json({ servers: [], metadata: { count: 0, nextCursor: "second" } }),
+  );
+  return Effect.gen(function* () {
+    const discover = yield* ExtensionsDiscover;
+    const page = yield* discover.search({ scope: "registry", query: "AT&T" });
+    expect(page.nextCursor).toBe("second");
+    expect(http.requests.map((url) => url.searchParams.get("search"))).toEqual(["AT&T"]);
+  }).pipe(Effect.provide(http.layer()));
+});
+
 it.effect("ranks Registry servers by their own name, not by where they were published", () => {
   const server = (name: string, title?: string, url = `https://${name}/mcp`) => ({
     server: {
@@ -673,6 +685,13 @@ it.effect("finds a subject's picks when no server names it, and the most used fi
     expect(papers).not.toContain("Slack");
     expect(yield* names("chemistry")).toContain("ChEMBL");
     expect((yield* names("github"))[0]).toBe("GitHub");
+    // Known by its id: the name shown is Weights & Biases.
+    expect(yield* names("wandb")).toEqual(["Weights & Biases"]);
+    const subject = yield* discover.search({ scope: "curated", query: "chemistry" });
+    expect(subject.bySubject).toBe(true);
+    expect(
+      (yield* discover.search({ scope: "curated", query: "pubmed" })).bySubject,
+    ).toBeUndefined();
     expect(yield* names("zzzz")).toEqual([]);
     // Letters inside another word name no subject: "hemist" is in "chemistry".
     expect(yield* names("hemist")).toEqual([]);

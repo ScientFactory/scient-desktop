@@ -347,7 +347,8 @@ const REGISTRY_SEARCH_ROWS = 6;
 const pickSearchText = (entry: DiscoverEntry) => ({
   name: entry.title ?? entry.name,
   tagline: entry.tagline,
-  description: entry.description,
+  // The last part of its id, which may be the name people know: "wandb" for Weights & Biases.
+  description: `${entry.name.split("/").at(-1)} ${entry.description ?? ""}`,
 });
 
 const connectorSearchText = (connector: ConnectorSummary) => ({
@@ -370,7 +371,8 @@ function RegistrySearchResults({
     extensionsDiscoverPage({ environmentId, input: { scope: "registry", query } }),
   );
   const entries = page.data?.entries.filter((entry) => !hide(entry)) ?? [];
-  if (page.data && entries.length === 0) return null;
+  const more = page.data?.nextCursor !== undefined || page.data?.message !== undefined;
+  if (page.data && entries.length === 0 && !more) return null;
   return (
     <ExtensionsSection
       note={gt`Anyone can publish here`}
@@ -387,6 +389,11 @@ function RegistrySearchResults({
     >
       {page.error ? <MutedLine>{page.error}</MutedLine> : null}
       {!page.data && !page.error ? <MutedLine>{gt`Searching the MCP Registry…`}</MutedLine> : null}
+      {page.data && entries.length === 0 ? (
+        <MutedLine>
+          <T>Open the registry for more matches.</T>
+        </MutedLine>
+      ) : null}
       <ExtensionGrid label={gt`MCP Registry`}>
         {entries.slice(0, REGISTRY_SEARCH_ROWS).map((entry) => (
           <EntryItem key={entry.name} entry={entry} />

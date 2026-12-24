@@ -398,25 +398,27 @@ const curatedKeys = (server: CuratedServer) => ({
 const curatedText = (server: CuratedServer) => ({
   name: server.displayName,
   tagline: server.tagline,
-  description: server.description,
+  description: `${server.id} ${server.description}`,
 });
 
 const mostUsed = (server: CuratedServer) => (server.categories.includes("most-used") ? 0 : 1);
 
 /**
  * Curated servers for a search. A subject none of them names ("chemistry", "articles") finds the
- * ones in its category instead.
+ * ones in its category instead, marked `bySubject`.
  */
 const searchCurated = (servers: ReadonlyArray<CuratedServer>, terms: ReadonlyArray<string>) => {
   const found = rankExtensions(servers, terms, curatedText, {
     tie: (left, right) => mostUsed(left) - mostUsed(right),
   });
-  if (found.length > 0) return found;
+  if (found.length > 0) return { found, bySubject: false };
   const subject = CATALOG_CATEGORY_ORDER.find((category) => {
     const words = CATEGORY_SEARCH_WORDS[category]?.split(" ") ?? [];
     return terms.every((term) => words.includes(term));
   });
-  return subject === undefined ? [] : serversIn(servers, subject);
+  return subject === undefined
+    ? { found, bySubject: false }
+    : { found: serversIn(servers, subject), bySubject: true };
 };
 
 /** The publisher part of a Registry name: "io.github.someone" in "io.github.someone/server". */
@@ -453,18 +455,24 @@ const rankRegistry = (entries: ReadonlyArray<DiscoverEntry>, terms: ReadonlyArra
 
 /**
  * The registry matches its search text as one phrase, so a query of several words is also tried
- * hyphen-joined and as its longest word; results that lack any word are dropped afterwards.
+ * hyphen-joined and as its longest word; results that lack any word are dropped afterwards. Other
+ * punctuation ("AT&T") stays in its word: merged searches can't be continued.
  */
-const registryQueries = (query: string, terms: ReadonlyArray<string>) =>
-  terms.length < 2
+const registryQueries = (query: string) => {
+  const words = query
+    .toLowerCase()
+    .split(/[\s\-_./:]+/u)
+    .filter(Boolean);
+  return words.length < 2
     ? [query]
     : [
         ...new Set([
           query,
-          terms.join("-"),
-          terms.reduce((longest, term) => (term.length > longest.length ? term : longest), ""),
+          words.join("-"),
+          words.reduce((longest, word) => (word.length > longest.length ? word : longest), ""),
         ]),
       ];
+};
 
 /**
  * A section's servers: its picks in their order, then those whose primary category it is (most used
@@ -746,19 +754,21 @@ export const makeWith = Effect.fn("ExtensionsDiscover.make")(function* (
       const terms = extensionSearchTerms(query);
       if (input.scope === "curated") {
         // Small and complete: filtered in memory, never paged.
-        const curatedMatches =
+        const { found, bySubject } =
           input.category === undefined
-            ? terms.length === 0
-              ? servers
-              : searchCurated(servers, terms)
-            : rankExtensions(
-                serversIn(browsableFor(input.knownCategories), input.category),
-                terms,
-                curatedText,
-              );
+            ? searchCurated(servers, terms)
+            : {
+                found: rankExtensions(
+                  serversIn(browsableFor(input.knownCategories), input.category),
+                  terms,
+                  curatedText,
+                ),
+                bySubject: false,
+              };
         const installed = yield* installedConnectors;
         return {
-          entries: curatedMatches.map((server) => curatedEntry(server, installed)),
+          entries: found.map((server) => curatedEntry(server, installed)),
+          ...(bySubject ? { bySubject } : {}),
           fetchedAt: yield* nowIso,
         } satisfies DiscoverPage;
       }
@@ -776,7 +786,7 @@ export const makeWith = Effect.fn("ExtensionsDiscover.make")(function* (
           ? Math.trunc(input.limit)
           : DEFAULT_LIMIT;
       const limit = Math.min(MAX_LIMIT, Math.max(1, requestedLimit));
-      const queries = registryQueries(query, terms);
+      const queries = registryQueries(query);
       if ((cursor === undefined || cursor === "") && queries.length > 1) {
         // Several searches merged: ranked and deduplicated, with no single cursor to continue.
         const pages = yield* Effect.forEach(

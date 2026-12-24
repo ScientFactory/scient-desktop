@@ -170,6 +170,48 @@ describe("shared marketplace store", () => {
     ),
   );
 
+  it.effect("pages a search in the order it began, though install counts arrive meanwhile", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { home } = yield* fixture;
+        const store = yield* makeSharedPluginStore({
+          kind: "claude",
+          claudeHome: home,
+          installed: () => Effect.succeed({ sequence: 1, plugins: [] }),
+          run: () => Effect.die("read only"),
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    plugins: { "other@claude-plugins-official": { unique_installs: 7 } },
+                  }),
+                ),
+              ),
+            ),
+          ),
+        );
+        const search = { query: "official", limit: 1 };
+        const names = (page: { readonly entries: ReadonlyArray<{ readonly name: string }> }) =>
+          page.entries.map((entry) => entry.name);
+        const before = yield* store.search(search);
+        expect(names(before)).toEqual(["review"]);
+        yield* store.search({});
+        expect(names(yield* store.search({ ...search, cursor: before.nextCursor! }))).toEqual([
+          "other",
+        ]);
+        const after = yield* store.search(search);
+        expect(names(after)).toEqual(["other"]);
+        expect(names(yield* store.search({ ...search, cursor: after.nextCursor! }))).toEqual([
+          "review",
+        ]);
+      }).pipe(Effect.provide(services)),
+    ),
+  );
+
   it.effect("preserves manifest categories and filters before paging", () =>
     Effect.scoped(
       Effect.gen(function* () {

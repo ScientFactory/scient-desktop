@@ -37,6 +37,7 @@ const initial = {
   stale: false,
   catalogError: "",
   search: false,
+  emptyRegistryPage: false,
 };
 let state = { ...initial };
 function storeFixture() {
@@ -90,9 +91,10 @@ vi.mock("../../state/query", async (original) => ({
   ...(await original<typeof import("../../state/query")>()),
   useEnvironmentQuery: (input: { scope?: string } | null) => ({
     data: {
+      ...(state.emptyRegistryPage && input?.scope === "registry" ? { nextCursor: "next" } : {}),
       icons: {},
       entries:
-        state.search && input?.scope
+        state.search && input?.scope && !(state.emptyRegistryPage && input.scope === "registry")
           ? (input.scope === "curated"
               ? ["Subject pick", "Citations", "Demo papers"]
               : ["Citations", ...Array.from({ length: 9 }, (_, index) => `Public ${index}`)]
@@ -310,4 +312,16 @@ it("lists ranked picks, then agents' stores, then a few public servers", async (
   expect(links).toHaveLength(4);
   expect(links.every((href) => href?.includes("q=demo"))).toBe(true);
   expect(links.at(-1)).toContain("/settings/extensions/all");
+});
+
+it("still opens the registry when only its first page has nothing to show", async () => {
+  using _fixture = storeFixture();
+  state.search = true;
+  state.emptyRegistryPage = true;
+  await using screen = await render(<DiscoverPage kind="plugins" />);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "demo");
+  await expect
+    .poll(() => screen.container.textContent)
+    .toContain("Open the registry for more matches.");
+  expect(screen.container.querySelector('a[href*="/settings/extensions/all"]')).toBeTruthy();
 });
