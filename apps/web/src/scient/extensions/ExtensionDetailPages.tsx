@@ -9,6 +9,7 @@ import {
   type DiscoverEntry,
   type ExtensionComponent,
   ExtensionsError,
+  isSameAgentPlugin,
   type ScientPluginSummary,
 } from "@t3tools/contracts/scient/extensions";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -77,7 +78,9 @@ import {
   useExtensionsEnvironment,
 } from "./ExtensionsPage";
 import { ExtensionIcon, type ExtensionTarget } from "./ExtensionRow";
-import { extensionsDiscoverEntry } from "./extensionsState";
+import { extensionsDiscoverEntry, extensionsPluginContents } from "./extensionsState";
+import { agentPluginNoteText } from "./agentPluginNotes";
+import { agentsSupportingHooks } from "./pluginHookReach";
 import { WHATSAPP_BUSINESS_SERVER } from "./accountServices";
 import {
   type ProviderExtensionGroup,
@@ -97,6 +100,7 @@ import {
   isCatalogOnlyEntry,
   MCP_SERVER_STATUS_TEXT,
   providerAvailable,
+  providerLabel,
   TEST_OUTCOME_LABELS,
   urlHost,
   workspaceLabel,
@@ -1581,6 +1585,13 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
   const builtIn = plugin.origin === "built-in";
   const glyph = pluginGlyph(plugin);
   const settingsPath = plugin.settingsPath?.startsWith("/settings/") ? plugin.settingsPath : null;
+  const { providers } = useExtensionsEnvironment();
+  const agentPlugin = plugin.agentPlugin;
+  const hookAgents = agentsSupportingHooks(plugin, providers);
+  // Two handlers of one event can fail alike; the sentence says it once.
+  const packageNotes = [
+    ...new Set((agentPlugin?.notes ?? []).map((note) => agentPluginNoteText(gt, note))),
+  ];
   return (
     <DetailLayout
       back={builtIn ? "discover" : "installed"}
@@ -1631,6 +1642,17 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
         pluginName={plugin.displayName}
         input={{ pluginId: plugin.pluginId }}
       />
+      {packageNotes.length > 0 ? (
+        <DetailSection title={gt`Notes`}>
+          <div className={CARD_CLASS}>
+            <ul className="grid gap-1 px-4 py-3 text-sm text-muted-foreground">
+              {packageNotes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          </div>
+        </DetailSection>
+      ) : null}
       {plugin.components.some((component) => component.type !== "skill") ? (
         <DetailSection title={gt`Includes`}>
           <GroupsCard
@@ -1658,8 +1680,23 @@ function PluginDetail({ plugin }: { readonly plugin: ScientPluginSummary }) {
               </Link>
             ) : null,
           ),
-          [gt`Works with`, <WorksWithValue key="works-with" />],
-          [gt`Source`, builtIn ? gt`Built into Scient` : gt`Plugin bundle`],
+          builtIn ? [gt`Works with`, <WorksWithValue key="works-with" />] : null,
+          agentPlugin?.hookEvents.length && plugin.enabled
+            ? [
+                gt`Hook support`,
+                hookAgents.length
+                  ? hookAgents.map(providerLabel).join(", ")
+                  : gt`No enabled agent reports support for these hooks`,
+              ]
+            : null,
+          [
+            gt`Source`,
+            builtIn
+              ? gt`Built into Scient`
+              : agentPlugin
+                ? gt`Agent Plugins ${{ version: agentPlugin.specVersion }} package`
+                : gt`Plugin bundle`,
+          ],
           fact("SHA-256", plugin.digest ? <Mono>{plugin.digest}</Mono> : null),
         ]}
       />
@@ -1752,9 +1789,21 @@ function ProviderPluginDetail({
   readonly workspace: string | undefined;
 }) {
   const gt = useGT();
-  const { providers } = useExtensionsEnvironment();
+  const { providers, environmentId, inventory } = useExtensionsEnvironment();
   const actions = useProviderPluginActions(group.provider, group.label, plugin, workspace);
   const name = plugin.displayName ?? plugin.name;
+  const contentsInput = {
+    instanceId: group.provider.instanceId,
+    pluginId: plugin.id,
+    ...(workspace ? { cwd: workspace } : {}),
+  };
+  // Only a standard package can be copied from its provider.
+  const agentPlugin = useEnvironmentQuery(
+    extensionsPluginContents({ environmentId, input: contentsInput }),
+  ).data?.agentPlugin;
+  const scientCopy = inventory?.plugins.find((item) =>
+    isSameAgentPlugin(item.agentPlugin, agentPlugin),
+  );
   return (
     <DetailLayout
       back="installed"
@@ -1779,6 +1828,15 @@ function ProviderPluginDetail({
                   />
                   <T>Use plugin</T>
                 </label>
+              ) : null}
+              {agentPlugin !== undefined && !scientCopy ? (
+                <Button
+                  variant="outline"
+                  disabled={actions.locked}
+                  onClick={() => void actions.addToScient()}
+                >
+                  <T>Add to Scient</T>
+                </Button>
               ) : null}
               {plugin.canUninstall === true ? (
                 <Button
@@ -1806,11 +1864,7 @@ function ProviderPluginDetail({
         key={JSON.stringify([group.provider.instanceId, plugin.id, workspace])}
         provider={group.provider}
         pluginName={name}
-        input={{
-          instanceId: group.provider.instanceId,
-          pluginId: plugin.id,
-          ...(workspace ? { cwd: workspace } : {}),
-        }}
+        input={contentsInput}
       />
       <AboutCard
         rows={[
@@ -1825,6 +1879,16 @@ function ProviderPluginDetail({
           fact(gt`Version`, /^[0-9a-f]{7,40}$/.test(plugin.version ?? "") ? null : plugin.version),
           fact(gt`Marketplace`, plugin.marketplace),
           fact(gt`Source`, plugin.sourceLabel),
+          fact(
+            gt`Format`,
+            agentPlugin === undefined
+              ? null
+              : gt`Agent Plugins ${{ version: agentPlugin.specVersion }}`,
+          ),
+          fact(
+            gt`Scient copy`,
+            scientCopy ? (scientCopy.enabled ? gt`Enabled` : gt`Disabled`) : null,
+          ),
           fact(gt`Workspace`, workspace ? workspaceLabel(workspace) : null),
           [
             gt`State`,

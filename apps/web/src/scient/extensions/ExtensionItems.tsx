@@ -252,9 +252,9 @@ function ConnectorMenuItems({
   );
 }
 
-/** Problem text an agent fixing the connector starts from: its folder problem, then its error. */
+/** Problem text an agent fixing the connector starts from: what stops it starting, then its error. */
 export function connectorProblem(connector: ConnectorSummary): string | undefined {
-  return connector.local?.problem ?? connector.lastError;
+  return connector.local?.problem ?? connector.local?.missingProgram ?? connector.lastError;
 }
 
 /** A local connector's agent chats, Undo and Export; shared by its row and its page. */

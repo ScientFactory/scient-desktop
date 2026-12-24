@@ -80,6 +80,7 @@ export function connectorStatusText(
 ) {
   if (!connector.enabled) return resolve(msg({ context: "connector status, turned off" })`Off`);
   if (connector.local?.problem !== undefined) return resolve(msg("Can't read its folder"));
+  if (connector.local?.missingProgram !== undefined) return resolve(msg("Program not installed"));
   if (connector.local?.signIn?.state === "needs-user") return resolve(msg("Needs sign-in"));
   if (connector.local !== undefined && connector.local.missing.length > 0)
     return resolve(msg("Needs setup"));
