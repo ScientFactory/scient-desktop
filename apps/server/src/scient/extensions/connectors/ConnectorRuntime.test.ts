@@ -2816,6 +2816,12 @@ describe("local connectors", () => {
           },
         ]);
         expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([extra]);
+        // The person's own name for a connector says nothing about the package's servers.
+        yield* harness.runtime.update({ connectorId: extra, displayName: "Unrelated" });
+        expect(yield* delivered("scient", "guard:new")).toEqual([]);
+        yield* routing.publish([{ ...active!, connectorByServer: new Map([["new", extra]]) }]);
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
       }).pipe(Effect.provide(Layer.merge(AgentPluginRouting.layer, testLayer))),
   );
 

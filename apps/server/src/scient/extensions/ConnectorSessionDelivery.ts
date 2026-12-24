@@ -25,7 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
-import { settingsServerIdentity } from "./ConnectorIdentity.ts";
+import { connectorServerNameBase, settingsServerIdentity } from "./ConnectorIdentity.ts";
 import { settingsServerReachesDriver } from "@t3tools/shared/settingsServerDelivery";
 import {
   connectorTransportSupport,
@@ -147,10 +147,16 @@ const nativePluginServers = (
           const current = plugin.connectorByServer.get(owned.name);
           if (current !== undefined) return [current];
           // An older native copy can still use the name that a retained connector kept.
-          // A name reused by the current manifest always wins above.
+          // A name reused by the current manifest always wins above. The server name was made from
+          // it at install and stays when the person renames the connector.
+          const base = connectorServerNameBase(owned.name);
           const retained = eligible.find(
             (connector) =>
-              connector.pluginId === plugin.pluginId && connector.displayName === owned.name,
+              connector.pluginId === plugin.pluginId &&
+              // `_2` was added when the name was taken; then the display name must agree too.
+              (connector.serverName === base ||
+                (connector.serverName.replace(/_\d+$/u, "") === base &&
+                  connector.displayName === owned.name)),
           );
           return retained ? [retained.connectorId] : [];
         });

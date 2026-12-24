@@ -67,7 +67,7 @@ import {
   type EligibleConnector,
 } from "../ExtensionsServices.ts";
 import { PluginConnectorEligibility } from "../plugins/PluginConnectorEligibility.ts";
-import { connectorRecordIdentity } from "../ConnectorIdentity.ts";
+import { connectorRecordIdentity, connectorServerNameBase } from "../ConnectorIdentity.ts";
 import { extractToolParameters } from "./toolParameters.ts";
 import {
   connectorHostOf,
@@ -209,7 +209,6 @@ const REFRESH_AHEAD_MS = 24 * 60 * 60 * 1000;
 const MAX_IN_FLIGHT_PER_CONNECTOR = 32;
 /** Days a removed connector can still be brought back with Undo. */
 const REMOVED_HISTORY_DAYS = 30;
-const MAX_SERVER_NAME_BASE = 44;
 /** Source Control is followed at most this often, from listings and session starts. */
 const FOLLOW_SOURCE_CONTROL_MS = 60_000;
 /** JSON-RPC server-error code for a connector the agent can no longer use. */
@@ -460,14 +459,7 @@ const tokenHash = (token: string) =>
 
 /** Unique `[a-z0-9][a-z0-9_-]{0,47}` name; reserved and taken names get `_2`, `_3`, … */
 const uniqueServerName = (displayName: string, taken: ReadonlySet<string>): string => {
-  const base =
-    displayName
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, "-")
-      .replace(/^[-_]+/, "")
-      .slice(0, MAX_SERVER_NAME_BASE)
-      .replace(/[-_]+$/, "") || "connector";
+  const base = connectorServerNameBase(displayName);
   if (!isReservedConnectorServerName(base) && !taken.has(base)) return base;
   for (let suffix = 2; ; suffix += 1) {
     const candidate = `${base}_${suffix}`;
