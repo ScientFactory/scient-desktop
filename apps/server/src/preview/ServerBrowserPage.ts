@@ -28,7 +28,7 @@ import {
 } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
 import * as Schema from "effect/Schema";
-import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
+import type { CDPSession, ConsoleMessage, Frame, Locator, Page, Request } from "playwright-core";
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
@@ -198,15 +198,12 @@ const refsFor = (page: Page) => {
 };
 
 // SCIENT-FORK:START — Requests a page awaits the whole answer to, which may yet bring a target.
-const unanswered = new WeakMap<Page, Set<unknown>>();
+const unanswered = new WeakMap<Page, Set<Request>>();
 /** Called as a tab is attached, so the page's first requests count. `cdp` has its Page domain on. */
 export const watchPage = (page: Page, cdp: CDPSession) => {
-  const requests = new Set<unknown>();
+  const requests = new Set<Request>();
   unanswered.set(page, requests);
-  // An event stream stays open for as long as the page does.
-  page.on("request", (request) => {
-    if (request.resourceType() !== "eventsource") requests.add(request);
-  });
+  page.on("request", (request) => requests.add(request));
   page.on("requestfinished", (request) => requests.delete(request));
   page.on("requestfailed", (request) => requests.delete(request));
   // A new document abandons what the last one awaited, and nothing reports those requests.
@@ -214,6 +211,9 @@ export const watchPage = (page: Page, cdp: CDPSession) => {
     if (!frame.parentId) requests.clear();
   });
 };
+/** An event stream stays open for as long as the page does, so it is not waited for. */
+const isFetching = (page: Page) =>
+  [...(unanswered.get(page) ?? [])].some((request) => request.resourceType() !== "eventsource");
 // SCIENT-FORK:END
 
 // SCIENT-FORK: Chrome uploads use the same strict locator and snapshot references.
@@ -1143,8 +1143,7 @@ const targetRefusal = async (
     answered(page.getByText(WORKING_TEXT).filter({ visible: true }).count()),
     answered(page.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>),
   ]);
-  if (!nearby?.idle || working !== 0 || !dotted || (unanswered.get(page)?.size ?? 0) > 0)
-    return undefined;
+  if (!nearby?.idle || working !== 0 || !dotted || isFetching(page)) return undefined;
   const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
   const asked = words(input.locator ?? input.selector ?? "");
   const pattern = dottedPattern(dotted);
