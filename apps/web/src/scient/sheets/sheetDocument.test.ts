@@ -51,12 +51,13 @@ async function open(resolve: Resolve = "ask") {
   };
   const original = new Uint8Array(disk).buffer;
   const cells: number[] = [];
-  const enter = (text: string) => {
+  const enter = (text: string | undefined) => {
+    if (text === undefined) return { ok: true, sheet: 0, notes: [] };
     if (text === "refused") return { ok: false, refused: [{ cell: "A1", reason: "no" }], count: 1 };
     cells.push(Number(text));
     return { ok: true, sheet: 0, box: { top: 0, left: 0, bottom: 0, right: 0 }, notes: [] };
   };
-  const can = { canUndo: true, canRedo: false };
+  const can = { canUndo: true, canRedo: true };
   const engine = {
     async call(method: string, input: any): Promise<any> {
       if (method === "open") return { editable: true, layout: { info: {} } };
@@ -78,6 +79,29 @@ const type = (document: SheetDocument, text: string) =>
   document.run({ kind: "enter", sheet: 0, at: { row: 0, col: 0 }, text });
 
 describe("saving a workbook", () => {
+  it("has nothing to save once every edit is undone, and something when a saved one is", async () => {
+    send.mockImplementation(store);
+    const document = await open();
+    await type(document, "5");
+    expect(document.snapshot().dirty).toBe(true);
+    await document.run({ kind: "undo" });
+    expect(document.snapshot().dirty).toBe(false);
+    await document.run({ kind: "redo" });
+    expect(document.snapshot().dirty).toBe(true);
+    await document.save();
+    expect(document.snapshot().dirty).toBe(false);
+    await document.run({ kind: "undo" });
+    expect(document.snapshot().dirty).toBe(true);
+    await document.close();
+  });
+
+  it("names an entry that was refused after its sheet was left", async () => {
+    const document = await open();
+    await document.enterLeft({ kind: "enter", sheet: 0, at: { row: 0, col: 0 }, text: "refused" });
+    expect(document.snapshot().message).toMatchObject({ kind: "refused", cell: "A1 refused" });
+    await document.close();
+  });
+
   it("saves what is still being typed", async () => {
     send.mockImplementation(store);
     const document = await open();

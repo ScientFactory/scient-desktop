@@ -11,7 +11,7 @@ import {
   standing,
 } from "@scientfactory/scient-sheets";
 import * as Schema from "effect/Schema";
-import type { SheetLayout, SheetMethods } from "~/components/files/office/sheet-protocol";
+import type { SheetMethods } from "~/components/files/office/sheet-protocol";
 import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 
 import { randomUUID } from "~/lib/utils";
@@ -281,8 +281,13 @@ export class SheetDocument {
     });
   }
 
+  /** Whether the workbook is other than the file. Edits that were all undone again leave it the same. */
   private get unsaved(): boolean {
-    return this.commands.slice(this.draft.saved).some((command) => command.kind !== "size");
+    const inForce = (commands: readonly SheetCommand[]) =>
+      standing(commands).filter((command) => command.kind !== "size");
+    const now = inForce(this.commands);
+    const saved = inForce(this.commands.slice(0, this.draft.saved));
+    return now.length !== saved.length || now.some((command, index) => command !== saved[index]);
   }
 
   /** Enters what is being typed. False when it was refused, and is still in its cell. */
@@ -344,14 +349,23 @@ export class SheetDocument {
       message: this.state.message?.kind === "unkept" ? this.state.message : undefined,
       notes: result.notes.length > 0 ? { sheet: result.sheet, list: result.notes } : undefined,
     });
-    if (layout) this.show(result, layout);
+    const { grid } = this.state;
+    const elsewhere = result.box && result.sheet !== grid?.sheet ? result.box : undefined;
+    // Only an undo or redo goes to the sheet it changed. Typing left behind on another sheet stays there.
+    if (elsewhere && (command.kind === "undo" || command.kind === "redo"))
+      this.navigate?.(result.sheet, elsewhere);
+    else if (layout && layout.info.activeSheet === grid?.sheet) grid.refresh(layout);
     return result;
   }
 
-  private show(result: SheetResult & { ok: true }, layout: SheetLayout) {
-    const { grid } = this.state;
-    if (grid?.sheet === result.sheet || !result.box) grid?.refresh(layout);
-    else this.navigate?.(result.sheet, result.box);
+  /** Enters what was being typed when its sheet was left. Refused, it is named with the reason. */
+  async enterLeft(command: SheetCommand & { readonly kind: "enter" }): Promise<void> {
+    const result = await this.run(command);
+    if (!result || result.ok) return;
+    const [{ cell, reason } = { cell: "", reason: "" }] = result.refused;
+    this.update({
+      message: { kind: "refused", cell: `${cell} ${command.text}`.trim(), reason, more: 0 },
+    });
   }
 
   /** A row or column the grid gave another size. */

@@ -371,7 +371,7 @@ function CellEditor(props: {
     // The sheet or the file gives way while a cell is typed in: what is there is entered, not lost.
     const text = input.current?.value ?? "";
     if (typing && (typing.how === "over" ? text !== "" : text !== typing.was))
-      void editing.run({ kind: "enter", sheet, at: typing.at, text });
+      void editing.enterLeft({ kind: "enter", sheet, at: typing.at, text });
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the grid's own element, before the grid's native listeners, and places the editor each time the grid paints

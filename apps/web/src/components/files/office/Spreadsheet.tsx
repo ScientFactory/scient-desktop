@@ -157,7 +157,8 @@ export default function Spreadsheet(props: {
               },
             },
           };
-        const focusGrid = opened.target !== undefined && root?.ownerDocument.activeElement === root;
+        const focusGrid =
+          opened.target !== undefined && root?.contains(root.ownerDocument.activeElement);
         setPreview({ opened: { ...opened, focusGrid }, error });
         onDetails(
           readMessages()(
@@ -203,7 +204,8 @@ export default function Spreadsheet(props: {
       .then((layout) => {
         if (!controller.signal.aborted) {
           const root = sheetView.current;
-          const focusGrid = target !== undefined && root?.ownerDocument.activeElement === root;
+          const focusGrid =
+            target !== undefined && root?.contains(root.ownerDocument.activeElement);
           setPreview({ opened: { ...opened, layout, target, selection, focusGrid } }); // SCIENT-FORK
         }
       })
