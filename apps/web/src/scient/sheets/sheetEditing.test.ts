@@ -1294,15 +1294,38 @@ describe("keeping edits when the file changed", () => {
       document = await open();
       await run(document, enter("C3", "99"));
       await vi.waitFor(() => expect(document.snapshot().message?.kind).toBe("unkept"));
+      // What was typed here stays on show, and the other is offered once it is saved.
       let next = await again(document);
-      expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
+      expect(next.snapshot()).toMatchObject({ dirty: true, changed: false, unkept: true });
       await next.save();
       await next.close();
-      expect(cell("B14")).toContain("<v>8</v>");
+      expect(cell("C3")).toContain("<v>99</v>");
+      expect(cell("B14")).toContain("<v>6</v>");
       next = await open();
       expect(next.waits).toBe(true);
-      await arrives(await again(next, "keep"));
+      next = await again(next, "keep");
+      await arrives(next);
       expect(cell("B14")).toContain("<v>8</v>");
+    });
+
+    it("remembers a Discard when the store cannot be read at that moment", async () => {
+      for (const lasting of [false, true]) {
+        name++;
+        disk = new Uint8Array(book());
+        const document = await open();
+        await run(document, enter("C3", "99"));
+        await changes(document);
+        const works = lasting ? broken("claim", "take", "remove", "begin") : broken("claim");
+        const next = await again(document, "discard");
+        expect(next.snapshot()).toMatchObject({ dirty: false, changed: false, message: undefined });
+        await next.close();
+        works();
+        const later = await open();
+        expect(later.waits).toBe(false);
+        expect(later.snapshot()).toMatchObject({ dirty: false, message: undefined });
+        await later.close();
+        expect(cell("C3")).toContain("<v>10</v>");
+      }
     });
 
     it("takes along what is typed at that moment, and names what the workbook refuses", async () => {
@@ -1409,7 +1432,7 @@ describe("keeping edits when the file changed", () => {
       works();
     });
 
-    it("lets another window's newer draft go first, and still has its own after", async () => {
+    it("goes on with its own when another window left a draft, and offers that after", async () => {
       disk = new Uint8Array(book());
       const document = await open();
       const works = broken("begin", "append");
@@ -1417,7 +1440,10 @@ describe("keeping edits when the file changed", () => {
       await document.close();
       works();
       const key = document["key"];
-      const { base, state } = { base: document["base"], state: document["draft"] };
+      const { base, state } = {
+        base: document["base"],
+        state: { ...document["draft"], by: "another" },
+      };
       await sheetDrafts.claim(key, "another");
       const commands = [enter("B14", "8")];
       await sheetDrafts.begin(key, "another", { base, state, commands });
@@ -1425,8 +1451,8 @@ describe("keeping edits when the file changed", () => {
       expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
       await next.save();
       await next.close();
-      expect(cell("B14")).toContain("<v>8</v>");
-      expect(cell("C3")).toContain("<v>10</v>");
+      expect(cell("C3")).toContain("<v>99</v>");
+      expect(cell("B14")).toContain("<v>6</v>");
       next = await open();
       expect(next.waits).toBe(true);
       next = await again(next, "keep");
@@ -1613,6 +1639,231 @@ describe("keeping edits when the file changed", () => {
         disk = earlier;
         await quiet("55");
         expect(disk).toBe(earlier);
+      },
+    );
+
+    /** Saves, and lets go of it: the file gets the bytes only once `arrives` is called, or never. */
+    const sending = () => {
+      let sent: Sent | undefined;
+      const save = async (input: Sent) => {
+        sent = input;
+        throw new TypeError("timeout");
+      };
+      return { save, arrives: () => store(sent!) };
+    };
+
+    it.each(["and is noticed", "while it is closed", "and it saves"])(
+      "has a save that arrives late without what it could not store, %s",
+      async (when) => {
+        const { save, arrives } = sending();
+        const { document, works } = await behind(save);
+        await document.save();
+        await document.close();
+        works();
+        const next = await restarted();
+        expect(next.snapshot()).toMatchObject({ dirty: true, changed: false });
+        await run(next, enter("B14", "8"));
+        await next["keeping"];
+        if (when !== "while it is closed") await arrives();
+        if (when === "and is noticed") expect(next.noticed(await officeRevision(disk))).toBe(true);
+        if (when === "and it saves") {
+          await next.save();
+          expect(next.snapshot()).toMatchObject({ dirty: true, changed: true });
+          expect(cell("C3")).toContain("<v>99</v>");
+        }
+        await next.close();
+        if (when === "while it is closed") await arrives();
+        // The edit made since goes there without a question.
+        const later = await restarted();
+        expect(later.waits).toBe(false);
+        expect(later.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
+        await later.save();
+        await later.close();
+        expect(cell("C3")).toContain("<v>99</v>");
+        expect(cell("B14")).toContain("<v>8</v>");
+        await quiet("99");
+      },
+    );
+
+    it("goes on after a late save that has all it stored", async () => {
+      fresh();
+      const { save, arrives } = sending();
+      const document = await open("ask", save);
+      await run(document, enter("C3", "55"), enter("C3", "99"));
+      await document.save();
+      await document.close();
+      const next = await restarted();
+      await run(next, enter("B14", "8"));
+      await next.close();
+      await arrives();
+      const later = await restarted();
+      expect(later.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await later.save();
+      await later.close();
+      expect(cell("B14")).toContain("<v>8</v>");
+      await quiet("99");
+    });
+
+    it.each([
+      [false, ""],
+      [true, ""],
+      [true, ", and it cannot be noted down"],
+    ])(
+      "knows a late answer for edits it opened again from this window, with more since: %s%s",
+      async (more, unnoted) => {
+        let answer = () => {};
+        const waits = new Promise<void>((resolve) => (answer = resolve));
+        let went = () => {};
+        const sent = new Promise<void>((resolve) => (went = resolve));
+        const { document, works } = await behind(async (input) => {
+          went();
+          await waits;
+          return store(input);
+        });
+        const saving = document.save();
+        await sent;
+        await document.close();
+        const second = await open();
+        if (more) await run(second, enter("B14", "8"));
+        await second.close();
+        const { setItem } = localStorage;
+        if (unnoted)
+          localStorage.setItem = () => {
+            throw new DOMException("full", "QuotaExceededError");
+          };
+        answer();
+        await saving;
+        localStorage.setItem = setItem;
+        works();
+        disk = new Uint8Array(book({ C3: 84 }));
+        const third = await open();
+        expect(third.waits).toBe(more);
+        await third.close();
+        if (more) {
+          const kept = await open("keep");
+          expect(kept.snapshot()).toMatchObject({ dirty: true, message: undefined });
+          await kept.save();
+          await kept.close();
+          expect(cell("B14")).toContain("<v>8</v>");
+        }
+        await quiet("84");
+      },
+    );
+
+    it("does not offer what was undone before another edit", async () => {
+      fresh();
+      const document = await open();
+      await run(document, enter("C3", "55"));
+      await document["keeping"];
+      const works = failing(...writes);
+      await run(document, undo);
+      expect(document.snapshot().dirty).toBe(false);
+      await run(document, enter("B14", "8"));
+      await document.close();
+      works();
+      await quiet("10");
+    });
+
+    it.each(["keep", "discard"] as const)(
+      "%s is about the edits on show, and leaves another draft alone",
+      async (resolve) => {
+        fresh();
+        const first = await open();
+        await run(first, enter("C3", "55"));
+        await first.close();
+        vi.spyOn(sheetDrafts, "claim").mockRejectedValueOnce(new Error("busy"));
+        const next = await open();
+        await run(next, enter("C3", "99"));
+        await next["keeping"];
+        disk = new Uint8Array(book({ H20: "a note" }));
+        expect(next.noticed(await officeRevision(disk))).toBe(false);
+        const closing = next.close();
+        const decided = await open(resolve);
+        await closing;
+        if (resolve === "keep") {
+          expect(decided.snapshot()).toMatchObject({ dirty: true, unkept: true });
+          await decided.save();
+          expect(cell("C3")).toContain("<v>99</v>");
+        }
+        await decided.close();
+        const later = await restarted();
+        expect(later.waits).toBe(true);
+        expect(cell("C3", 1, await later.mine())).toContain("<v>55</v>");
+        await later.close();
+      },
+    );
+
+    it.each(["keep", "discard"] as const)(
+      "%s asks again when the edits on show are not what is there any more",
+      async (resolve) => {
+        fresh();
+        const document = await open();
+        await run(document, enter("C3", "99"));
+        disk = new Uint8Array(book({ H20: "a note" }));
+        expect(document.noticed(await officeRevision(disk))).toBe(false);
+        await document["keeping"];
+        const state = { ...document["draft"], by: "another" };
+        const draft = { base: document["base"], state, commands: [enter("C3", "55")] };
+        await document.close();
+        await sheetDrafts.claim(document["key"], "another");
+        await sheetDrafts.begin(document["key"], "another", draft);
+        const asked = await open(resolve);
+        expect(asked.waits).toBe(true);
+        expect(cell("C3", 1, await asked.mine())).toContain("<v>55</v>");
+        await asked.close();
+      },
+    );
+
+    it("says that the edits are only here, also when a save failed for sure", async () => {
+      const { document, works } = await behind(async ({ mutationId }) => {
+        const failure = "operation_failed";
+        const message = "The disk is full.";
+        throw new OfficeSaveError({
+          mutationId,
+          failure,
+          message,
+          publicationOutcome: "unchanged",
+        });
+      });
+      await document.save();
+      const state = document.snapshot();
+      expect(sheetMessage(state.message!, mSource, state).label).toBe(
+        "Not saved. The disk is full. These edits are not kept if Scient closes.",
+      );
+      await document.close();
+      works();
+    });
+
+    it.each([true, false])(
+      "asks when nothing tells whether the edits after a save were saved too, and they were: %s",
+      async (saved) => {
+        const { document, earlier, works } = await twice();
+        const { setItem } = localStorage;
+        localStorage.setItem = () => {
+          throw new DOMException("full", "QuotaExceededError");
+        };
+        // The answer to the first save could be noted, but not what came after it.
+        localStorage.removeItem(`scient:sheet-saved:${document["key"]}`);
+        if (saved) {
+          await document.save();
+          expect(cell("C3")).toContain("<v>99</v>");
+          expect(document.snapshot().message).toEqual({ kind: "leftover" });
+        }
+        await document.close();
+        works();
+        localStorage.setItem = setItem;
+        disk = earlier;
+        const asked = await restarted();
+        expect(asked.waits).toBe(true);
+        expect(cell("C3", 1, await asked.mine())).toContain("<v>99</v>");
+        await asked.save();
+        await asked.close();
+        expect(disk).toBe(earlier);
+        const kept = await restarted("keep");
+        expect(kept.snapshot()).toMatchObject({ dirty: true, message: undefined });
+        await kept.save();
+        await kept.close();
+        await quiet("99");
       },
     );
 

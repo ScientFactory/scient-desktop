@@ -19,7 +19,7 @@ import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 import { randomUUID } from "~/lib/utils";
 import { officeRevision, saveOfficeFile } from "../office/saveOfficeFile";
 import { type DraftState, type OutsideChanges, type SheetDraft, sheetDrafts } from "./sheetDrafts";
-import { savedNotes } from "./savedNotes";
+import { allOfIt, savedNotes } from "./savedNotes";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
 
@@ -110,14 +110,24 @@ const opening: SheetState = {
   version: 0,
 };
 
+/**
+ * The state after a save that is in the file, though its answer did not arrive. Or it did, nothing here could be told
+ * so, and the file was put back to it since. Then nobody can tell whether the file had the later edits too: `unsure`.
+ */
+function arrived(state: DraftState, revision: string, unsure: boolean): DraftState {
+  const sent = state.sends?.find((one) => one.revision === revision);
+  if (!sent) return state;
+  const { count: saved, more: behind } = sent;
+  const rest = { sends: undefined, changed: unsure || undefined, outside: undefined };
+  return { ...state, ...rest, revision, saved, behind };
+}
+
 const isOfficeSaveError = Schema.is(OfficeSaveError);
 const digitsOfYear = new Intl.DateTimeFormat("en-US", { year: "numeric", calendar: "gregory" });
 
 interface Unstored {
   readonly owner: string;
-  /** The session whose draft the store may still have. This one is newer. */
-  readonly over: unknown;
-  /** Drafts it took the place of, by their `by`. The store may have the last that it could take. */
+  /** Lists it took the place of. The store may have the last that it could take. */
   readonly before: readonly string[];
   readonly draft: SheetDraft;
 }
@@ -125,7 +135,17 @@ interface Unstored {
  * What the draft store should hold for a file but could not take, for when the file is opened again in this window.
  * One without unsaved edits stands for a draft that should be gone.
  */
-const unstored = new Map<string, Unstored>();
+const unstored = new Map<string, readonly Unstored[]>();
+/** The names of all lists that are of no use beside this one. */
+const namesOf = ({ by, was = [] }: DraftState, before: readonly string[]) => [
+  by,
+  ...was.map((one) => one.by),
+  ...before,
+];
+/** The session that opened a file last in this window. One before it must not put anything back. */
+const latest = new Map<string, string>();
+/** The edits that a file was last shown with, by name. Keep and Discard are about those. */
+const shown = new Map<string, string>();
 /** What documents of each file still have to do after they were closed. */
 const closing = new Map<string, Promise<void>>();
 
@@ -254,7 +274,7 @@ export class SheetDocument {
       this.update({ mode: "reading" });
       return value;
     }
-    if (this.undecided && this.resolve === "keep") {
+    if (this.undecided && this.brings) {
       const kept = this.undecided;
       const { carried, layout, ...can } = await engine.call("carry", kept, { signal });
       const [refused] = carried.refused;
@@ -310,8 +330,8 @@ export class SheetDocument {
     if (again.ran.length !== this.commands.length) {
       this.commands = [...again.ran];
       // The save that was sent holds other edits than the first of these.
-      this.before = [...this.before, this.draft.by];
-      this.draft = { ...this.draft, by: randomUUID(), sent: undefined };
+      this.before = namesOf(this.draft, this.before);
+      this.draft = { ...this.draft, by: randomUUID(), was: undefined, sends: undefined };
       await this.keepAll();
     }
     const [refused] = again.refused;
@@ -347,21 +367,13 @@ export class SheetDocument {
   }
 
   private async load() {
+    latest.set(this.key, this.owner);
     const revision = await officeRevision(new Uint8Array(this.original));
     const { locale, year } = this.draft;
     const fresh = { by: randomUUID(), revision, saved: 0, locale, year };
-    const stored = await sheetDrafts.claim(this.key, this.owner).catch(() => undefined);
-    // A window that had the file since then left what it did there, and that goes first.
-    const left = unstored.get(this.key);
-    const live = !stored?.draft || stored.last === left?.over ? left?.draft : undefined;
-    const found = live ?? (stored?.draft && savedNotes.applied(this.key, stored.draft));
-    this.over = stored ? this.owner : left?.over;
-    this.before = (live && left?.before) ?? [];
-    this.filled = !stored || stored.draft !== undefined;
-    if (!this.filled) savedNotes.clear(this.key);
-    const { owner, over, before } = this;
-    if (live) unstored.set(this.key, { owner, over, before, draft: live });
-    this.draft = fresh;
+    let stored = await sheetDrafts.claim(this.key, this.owner).catch(() => undefined);
+    let resolve = this.decided ? "ask" : this.resolve;
+    this.decided = true;
     this.base = this.original;
     this.commands = [];
     this.kept = false;
@@ -369,59 +381,110 @@ export class SheetDocument {
     this.attempt = undefined;
     this.undecided = undefined;
     this.update({ changed: false, unkept: false });
-    if (!found) {
-      if (!stored) this.update({ message: { kind: "unread" } });
+    for (;;) {
+      this.draft = fresh;
+      this.filled = !stored || stored.draft !== undefined;
+      const asked = resolve === "ask" ? undefined : shown.get(this.key);
+      const left = this.leftHere(stored?.draft, asked);
+      const known = left ? namesOf(left.draft.state, left.before) : [];
+      // Of a draft that this window has not seen, nothing is changed as long as there is another to go first.
+      const other = stored?.draft !== undefined && !known.includes(stored.draft.state.by);
+      this.owns = stored !== undefined && !(left && other);
+      this.before = left?.before ?? [];
+      const last = left?.draft ?? stored?.draft;
+      if (!last) {
+        if (!stored && resolve === "discard" && asked !== undefined) {
+          // Not to be read now, but what was let go of is known by its name.
+          this.before = [asked];
+          await this.drop();
+        } else if (!stored) this.update({ message: { kind: "unread" } });
+        else savedNotes.clear(this.key);
+        return;
+      }
+      if (left) this.put({ owner: this.owner, before: left.before, draft: last }, left);
+      const found = savedNotes.applied(this.key, last);
+      if (asked !== undefined && found.state.by !== asked) resolve = "ask";
+      if (resolve === "discard" && left && other) {
+        this.forget();
+        resolve = "ask";
+        continue;
+      }
+      const state = arrived(found.state, revision, !left && !found.state.rests);
+      const changed = state.changed === true || state.revision !== revision;
+      const unsaved =
+        changed || state.behind
+          ? unsavedAfter(found.commands, state.saved)
+          : found.commands.length > state.saved;
+      if (!unsaved || resolve === "discard") {
+        this.before = namesOf(state, this.before);
+        await this.drop();
+        if (this.leftover) this.update({ message: { kind: "leftover" } });
+        if (this.filled) return;
+        stored = { draft: undefined };
+        resolve = "ask";
+        continue;
+      }
+      await this.takeUp({ ...found, state }, left !== undefined, changed, resolve);
       return;
     }
-    const { sent } = found.state;
-    // A save that arrived, though its answer did not.
-    const state =
-      sent?.revision === revision
-        ? {
-            ...found.state,
-            revision,
-            saved: sent.count,
-            sent: undefined,
-            changed: undefined,
-            outside: undefined,
-          }
-        : found.state;
-    const changed = state.changed === true || state.revision !== revision;
-    const unsaved = changed
-      ? unsavedAfter(found.commands, state.saved)
-      : found.commands.length > state.saved;
-    if (!unsaved || this.resolve === "discard") {
-      this.before = [...before, found.state.by];
-      await this.drop();
-      if (this.leftover) this.update({ message: { kind: "leftover" } });
-      return;
+  }
+
+  /** Whether what was decided about the edits is done, so that it is not taken for a decision about later ones. */
+  private decided = false;
+  /** The name of the edits that wait for a decision. */
+  private waiting: string | undefined;
+  /** Whether those waiting go into the file without a question: someone chose so, or the file is their own save. */
+  private brings = false;
+
+  /**
+   * What this window still has of the file: the edits the question was about, or else unsaved ones. They were on show
+   * last, so they go before a draft in the store that this window has not seen. That one is offered after them.
+   */
+  private leftHere(stored: SheetDraft | undefined, asked: string | undefined) {
+    const all = unstored.get(this.key) ?? [];
+    if (asked !== undefined) {
+      const one = all.find(({ draft }) => draft.state.by === asked);
+      if (one || stored?.state.by === asked) return one;
     }
-    if (!changed) {
-      this.base = found.base;
-      this.commands = [...found.commands];
+    const unsaved = all.findLast(({ draft }) => {
+      const { commands, state } = savedNotes.applied(this.key, draft);
+      return unsavedAfter(commands, state.saved);
+    });
+    // The rest stand for drafts that should be gone.
+    const gone = ({ draft, before }: Unstored) =>
+      !stored || namesOf(draft.state, before).includes(stored.state.by);
+    return unsaved ?? all.findLast(gone);
+  }
+
+  /** Goes on with a draft, or has it wait if the file is no longer what it was made for. */
+  private async takeUp(found: SheetDraft, live: boolean, changed: boolean, resolve: Resolve) {
+    const { base, state, commands } = found;
+    if (!changed && !state.behind) {
+      this.base = base;
+      this.commands = [...commands];
       this.kept = !live;
-      if (live) {
-        this.draft = state;
-        await this.keepAll();
-      } else if (state === found.state) this.draft = state;
-      else await this.setDraft(state);
+      // A name of its own: what is added now is not what another session may have added.
+      const was = [...(state.was ?? []), { by: state.by, count: commands.length }];
+      this.draft = { ...state, by: this.draft.by, was };
+      await (live ? this.keepAll() : this.setDraft(this.draft));
       return;
     }
-    this.draft = { ...fresh, outside: state.outside };
+    this.brings = resolve === "keep" || !changed;
+    this.waiting = state.by;
+    this.draft = { ...this.draft, outside: state.outside };
     this.undecided = {
-      from: { original: found.base, locale: state.locale, year: state.year },
-      commands: found.commands,
+      from: { original: base, locale: state.locale, year: state.year },
+      commands,
       saved: state.saved,
     };
-    const known = { ...state, changed: true };
+    const known = changed ? { ...state, changed: true } : state;
+    const names = namesOf(state, this.before);
     if (live) {
-      const draft = { ...live, state: known };
-      const kept = await this.begin(draft).catch(() => false);
+      const kept = await this.begin({ ...found, state: known }).catch(() => false);
       if (kept) this.forget();
       else this.update({ message: { kind: "unkept" }, unkept: true });
-    } else if (!state.changed)
-      await sheetDrafts.update(this.key, this.owner, known).catch(() => false);
-    this.before = [...this.before, found.state.by];
+    } else await sheetDrafts.update(this.key, this.owner, known).catch(() => false);
+    this.before = names;
     this.update({ changed: true });
   }
 
@@ -601,6 +664,9 @@ export class SheetDocument {
 
   private keep(command: SheetCommand) {
     const index = this.commands.push(command) - 1;
+    this.taken = false;
+    if ((command.kind === "undo" || command.kind === "redo") && !this.unsaved)
+      this.undone = this.commands.length;
     if (this.kept) this.add(() => sheetDrafts.append(this.key, this.owner, index, command));
     else void this.keepAll();
   }
@@ -622,14 +688,15 @@ export class SheetDocument {
     });
   }
 
-  /** The session whose draft the store has, as far as this one knows. Its own, once it could claim it. */
-  private over: unknown;
+  /** Whether this session claimed the store, and what is there is of its own edits. */
+  private owns = false;
   /** Claims the draft if that did not work on opening. It never takes one that this session has not seen. */
   private async claimed(): Promise<boolean> {
-    if (this.over === this.owner) return true;
-    if (!(await sheetDrafts.take(this.key, this.owner, this.over))) return false;
-    this.over = this.owner;
-    return true;
+    if (this.owns) return true;
+    if (latest.get(this.key) !== this.owner) return false;
+    const names = namesOf(this.draft, this.before);
+    this.owns = await sheetDrafts.take(this.key, this.owner, names);
+    return this.owns;
   }
 
   private async begin(draft: SheetDraft): Promise<boolean> {
@@ -640,35 +707,45 @@ export class SheetDocument {
     return true;
   }
 
-  /** Drafts that these edits took the place of, by their `by`. The store may still have one of them. */
+  /** Lists that these edits took the place of, other than by adding to them. The store may still have one. */
   private before: readonly string[] = [];
   /** Whether the store has a draft of the file, as far as this session knows. */
   private filled = false;
   /** Whether it has one that the file already has too, and nothing tells so. */
   private leftover = false;
 
-  /** Writes down what the file has of the drafts that the store may still have. */
+  /** How many edits there were when they had last all been undone, back to what is saved. */
+  private undone = 0;
+
+  /** Writes down what the file has of the lists that the store may still have. */
   private note() {
-    const { by, revision, sent } = this.draft;
+    const { by, was = [], revision, sends } = this.draft;
     // Edits that were all undone are done with, like those that were saved.
     const done = !this.unsaved && !this.attempt;
-    const saved = done ? this.commands.length : this.draft.saved;
-    const all = Number.MAX_SAFE_INTEGER;
-    const earlier = {
-      revision,
-      saved: done || saved > 0 ? all : 0,
-      sent: sent && { ...sent, count: all },
+    const saved = done ? this.commands.length : Math.max(this.draft.saved, this.undone);
+    /** Of a list these edits go on from, or of one they took the place of as a whole. */
+    const of = (count: number) => {
+      const whole = (some: number) => (some >= count ? allOfIt : some);
+      return {
+        revision,
+        saved: done ? allOfIt : saved > 0 ? whole(saved) : 0,
+        sends: sends?.map((one) => ({ ...one, count: whole(one.count) })),
+      };
     };
-    const notes = Object.fromEntries(this.before.map((one) => [one, earlier]));
-    const noted = savedNotes.add(this.key, { ...notes, [by]: { revision, saved, sent } });
+    const notes = [
+      ...this.before.map((one) => [one, of(0)] as const),
+      ...was.map((one) => [one.by, of(one.count)] as const),
+      [by, { revision, saved, sends }] as const,
+    ];
+    const noted = savedNotes.add(this.key, Object.fromEntries(notes));
     this.leftover = !noted && this.filled;
   }
 
-  /** The store has nothing but what these edits are, so no note is needed. */
+  /** The store is right about these edits. An answer to an earlier session can still come. */
   private right() {
+    savedNotes.clear(this.key, [this.draft.by, ...this.before]);
     this.before = [];
     this.leftover = false;
-    savedNotes.clear(this.key);
   }
 
   /** Adds to what this session stored. If that did not work out, the store holds another draft, to be left alone. */
@@ -684,6 +761,7 @@ export class SheetDocument {
         if (kept) return;
         // The next edit writes everything again.
         this.kept = false;
+        if (this.undone > this.draft.saved) this.note();
         if (!this.closed)
           this.update({ message: { kind: "unkept", also: this.told }, unkept: true });
       });
@@ -692,7 +770,15 @@ export class SheetDocument {
 
   /** Lets go of what this session had to hold because it could not be stored. */
   private forget() {
-    if (unstored.get(this.key)?.owner === this.owner) unstored.delete(this.key);
+    const rest = (unstored.get(this.key) ?? []).filter(({ owner }) => owner !== this.owner);
+    if (rest.length > 0) unstored.set(this.key, rest);
+    else unstored.delete(this.key);
+  }
+  /** Holds it in this window, in place of what this session held so far. */
+  private put(one: Unstored, instead?: Unstored) {
+    this.forget();
+    const rest = (unstored.get(this.key) ?? []).filter((other) => other !== instead);
+    unstored.set(this.key, [...rest, one]);
   }
 
   /** Whether the store still holds the draft that these edits were brought from, because they did not fit. */
@@ -714,6 +800,7 @@ export class SheetDocument {
           if (!gone) return this.outlived();
           this.outdated = false;
           this.filled = false;
+          savedNotes.clear(this.key, namesOf(this.draft, this.before));
           this.right();
           this.forget();
         },
@@ -728,18 +815,22 @@ export class SheetDocument {
     this.hold();
   }
 
+  /** Whether another session went on with what this one had stored. */
+  private taken = false;
   private hold() {
-    const { base, draft: state, owner, over, before } = this;
-    if ((unstored.get(this.key)?.owner ?? owner) !== owner) return;
-    const draft = { base, state, commands: [...this.commands] };
-    unstored.set(this.key, { owner, over, before, draft });
+    if (this.taken || latest.get(this.key) !== this.owner) return;
+    const { base, draft: state, owner, before } = this;
+    this.put({ owner, before, draft: { base, state, commands: [...this.commands] } });
   }
 
   private setDraft(state: DraftState): Promise<void> {
     this.draft = state;
-    return this.kept
-      ? this.add(() => sheetDrafts.update(this.key, this.owner, state))
-      : Promise.resolve();
+    if (!this.kept) return Promise.resolve();
+    return this.add(async () => {
+      const kept = await sheetDrafts.update(this.key, this.owner, state);
+      this.taken = !kept;
+      return kept;
+    });
   }
 
   async save(): Promise<void> {
@@ -776,8 +867,12 @@ export class SheetDocument {
     const { attempt } = this;
     if (!attempt) return false;
     const { bytes, revision, mutationId, count } = attempt;
-    const earlier = this.draft.sent;
-    await this.setDraft({ ...this.draft, sent: { revision, count } });
+    const earlier = this.draft.sends?.filter((one) => one.revision !== revision) ?? [];
+    await this.setDraft({
+      ...this.draft,
+      sends: [...earlier, { revision, count }],
+      rests: undefined,
+    });
     // Edits that could not be stored may fit by now. Then a lost answer does no harm.
     if (!this.kept) await this.keepAll();
     if (!this.kept) this.note();
@@ -800,9 +895,17 @@ export class SheetDocument {
         await this.landed(revision, count);
         return true;
       }
-      if (currentRevision !== undefined && currentRevision === earlier?.revision) {
+      const before = earlier.find((one) => one.revision === currentRevision);
+      if (before?.more) {
+        // The save before this one did arrive, with edits these bytes do not hold. The file has to be opened anew.
+        this.attempt = undefined;
+        await this.setDraft({ ...this.draft, sends: earlier });
+        this.update({ changed: true });
+        return false;
+      }
+      if (before) {
         // The save before this one did arrive. These bytes hold its edits too.
-        await this.landed(earlier.revision, earlier.count);
+        await this.landed(before.revision, before.count);
         this.attempt = { ...attempt, mutationId: randomUUID() };
         return this.send();
       }
@@ -815,8 +918,8 @@ export class SheetDocument {
       }
       this.attempt = undefined;
       const changed = failure === "revision_conflict" || this.draft.changed;
-      const sent = untouched ? earlier : { revision, count };
-      await this.setDraft({ ...this.draft, sent, changed });
+      const sends = untouched ? earlier : [...earlier, { revision, count }];
+      await this.setDraft({ ...this.draft, sends, changed });
       if (failure === "revision_conflict") this.update({ changed: true });
       else {
         const kind = failure === "recovery_required" ? "recovery" : "failed";
@@ -828,11 +931,12 @@ export class SheetDocument {
 
   /** The file in the project holds the first `count` edits, and has this revision. */
   private async landed(revision: string, count: number): Promise<void> {
+    this.undone = 0;
     const storing = this.setDraft({
       ...this.draft,
       revision,
       saved: count,
-      sent: undefined,
+      sends: undefined,
       changed: undefined,
       outside: undefined,
     });
@@ -857,10 +961,13 @@ export class SheetDocument {
     const { draft, state } = this;
     if (draft.revision === "" || state.saving) return false;
     if (revision === draft.revision) return false;
-    if (draft.sent && revision === draft.sent.revision) {
+    const sent = draft.sends?.find((one) => one.revision === revision);
+    // Opened anew, the file also has what this window does not know of. The edits since go there by themselves.
+    if (sent?.more) return true;
+    if (sent) {
       // A save that arrived, though its answer did not, or not yet.
       if (this.attempt?.revision === revision) this.attempt = undefined;
-      void this.landed(revision, draft.sent.count).then(() => this.update({ dirty: this.unsaved }));
+      void this.landed(revision, sent.count).then(() => this.update({ dirty: this.unsaved }));
       return false;
     }
     if (!this.unsaved && !state.changed) return true;
@@ -874,6 +981,7 @@ export class SheetDocument {
    * stay in this window, for when the file is opened again: by Keep, a reload, or coming back to it.
    */
   close(): Promise<void> {
+    if (this.loading) shown.set(this.key, this.waits ? (this.waiting ?? "") : this.draft.by);
     const closed = Promise.all([closing.get(this.key), this.leave()]).then(() => {
       if (closing.get(this.key) === closed) closing.delete(this.key);
     });
@@ -899,10 +1007,11 @@ export class SheetDocument {
   /** Tries once more to store what is left, and holds it in this window if that fails. */
   private async putAway(): Promise<void> {
     // With a save still unanswered, the file may have what was undone since.
-    if (!this.unsaved && !this.attempt && !this.draft.sent) {
+    if (!this.unsaved && !this.attempt && !this.draft.sends?.length) {
       this.kept = false;
       return this.drop();
     }
+    if (this.draft.sends?.length) await this.setDraft({ ...this.draft, rests: true });
     if (this.kept) return;
     if (this.draft.saved > 0) await this.tidy();
     else await this.keepAll();

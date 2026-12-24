@@ -3,16 +3,30 @@ import { msg } from "gt-react";
 
 import { createIndexedDbConnection } from "../storage/indexedDbConnection";
 
+export interface SentSave {
+  readonly revision: string;
+  /** How many of the edits it has. */
+  readonly count: number;
+  /** Whether it has edits besides that are not in the list. */
+  readonly more?: boolean | undefined;
+}
+
 /** Which version of the file the edits go with, and how many of them it already has. */
 export interface DraftState {
-  /** Names the list of edits. It stays the same for as long as edits are only added to it. */
+  /** Names the list of edits. Only one session adds to it, so that a number of its edits always means the same ones. */
   readonly by: string;
+  /** The lists it goes on from, and how many edits it has from each. */
+  readonly was?: readonly { readonly by: string; readonly count: number }[] | undefined;
   readonly revision: string;
   readonly saved: number;
+  /** The file has edits of an earlier session that are not in this list. */
+  readonly behind?: boolean | undefined;
   readonly locale: string;
   readonly year: number;
-  /** A save that was sent. Until its answer is known, the file may be this version already. */
-  readonly sent?: { readonly revision: string; readonly count: number } | undefined;
+  /** Saves that were sent. Until their answer is known, the file may be one of these versions already. */
+  readonly sends?: readonly SentSave[] | undefined;
+  /** The session was closed with this stored, so it sent no save besides these. */
+  readonly rests?: boolean | undefined;
   /** The file was found changed. That holds until someone decides, even if it is back as it was. */
   readonly changed?: boolean | undefined;
   /** What else had changed in the file these edits were brought to. Told until they are saved, or it is dismissed. */
@@ -123,33 +137,23 @@ function write(
  * draft of its file first. From then on, an earlier one can still get answers but no longer changes what is kept.
  */
 export const sheetDrafts = {
-  /** The draft of the file, and the session that had it before. */
-  claim: (
-    key: string,
-    owner: string,
-  ): Promise<{ readonly draft: SheetDraft | undefined; readonly last: unknown }> =>
+  claim: (key: string, owner: string): Promise<{ readonly draft: SheetDraft | undefined }> =>
     transact(async (transaction) => {
       const states = transaction.objectStore("states");
-      const before = states.get(ownerOf(key));
       states.put(owner, ownerOf(key));
-      const [last, base, state, commands] = await Promise.all([
-        answer<unknown>(before),
+      const [base, state, commands] = await Promise.all([
         answer<ArrayBuffer | undefined>(transaction.objectStore("bases").get(key)),
         answer<DraftState | undefined>(states.get(key)),
         answer<SheetCommand[]>(transaction.objectStore("commands").getAll(commandsOf(key))),
       ]);
-      return { draft: base && state ? { base, state, commands } : undefined, last };
+      return { draft: base && state ? { base, state, commands } : undefined };
     }),
-  /** Claims it later on, unless there is a draft from any session but `last`. Tells whether it is claimed. */
-  take: (key: string, owner: string, last: unknown): Promise<boolean> =>
+  /** Claims it later on, unless it is a list of edits other than these. Tells whether it is claimed. */
+  take: (key: string, owner: string, names: readonly string[]): Promise<boolean> =>
     transact(async (transaction) => {
       const states = transaction.objectStore("states");
-      const [now, draft] = await Promise.all([
-        answer<unknown>(states.get(ownerOf(key))),
-        answer<unknown>(states.get(key)),
-      ]);
-      if (now === owner) return true;
-      if (draft && now !== last) return false;
+      const draft = await answer<DraftState | undefined>(states.get(key));
+      if (draft && !names.includes(draft.by)) return false;
       states.put(owner, ownerOf(key));
       return true;
     }),

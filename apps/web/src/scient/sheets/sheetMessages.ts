@@ -16,7 +16,7 @@ export function sheetMessage(
   { unkept = false, changed = false } = {},
 ): { readonly label: string; readonly detail?: string } {
   const lost = m(msg("These edits are not kept if Scient closes."));
-  const withLost = (label: string) => (unkept ? `${label}. ${lost}` : label);
+  const withLost = (label: string) => (unkept ? `${label.replace(/\.$/, "")}. ${lost}` : label);
   switch (message.kind) {
     case "stopped": {
       const { part, what } = message.problem;
@@ -30,7 +30,7 @@ export function sheetMessage(
       };
     }
     case "failed":
-      return { label: m(msg`Not saved. ${{ reason: message.text }}`) };
+      return { label: withLost(m(msg`Not saved. ${{ reason: message.text }}`)) };
     case "recovery":
       return {
         label: unkept
