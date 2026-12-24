@@ -101,7 +101,9 @@ and each retry looks again until the copy is gone or holds nothing. What the fir
 saved meanwhile may be newer, so text that waited saves by itself only if it merges;
 otherwise it takes the copy, LaTeX and bibliography drafts included, and the person chooses.
 Until they do, the other window's saves wait in turn. Text counts as having waited until a
-save of it lands, nothing is left to save or the person chooses (`waited`). A window that
+save of it lands, nothing is left to save or the person chooses (`waited`). Only the text the
+first window took from this one's copy is no conflict: what was typed on from it here saves over
+it, unless a merge has changed it since (`storedTexts`). A window that
 opens another's unsaved text from the copy leaves the copy as it is. Once the other
 window writes there again, that text is the other's to save: this window follows the
 file and keeps only what was typed in it (`yieldToOtherEditor`). If the other window
