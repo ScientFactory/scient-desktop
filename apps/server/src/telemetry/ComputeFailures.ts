@@ -68,7 +68,7 @@ function computeReason(error: unknown): string | undefined {
  * tool calls. Scient-managed Python is Scient's promise. A person's own Python that passed its
  * check and then would not launch or connect may be either's fault, so that stays unknown.
  */
-export function computeStartAttribution(
+function computeStartAttribution(
   reason: string | undefined,
   { step, managed = false, attribution }: ComputeFailureMark = {},
 ): FailureAttribution {
