@@ -17,10 +17,7 @@ import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRo
 import { mountCodeBlockHeader } from "./codeBlockActions";
 import { extractFenceTitle } from "~/components/chat/MarkdownCodeBlock.logic";
 
-import { runScientMarkdownHistory } from "../prosemirror/plugins";
-import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import {
-  createScientNestedCodeEditor,
   type ScientCodeChange,
   type ScientNestedCodeEditor,
   type ScientNestedCodeEditorRegistrar,
@@ -32,6 +29,7 @@ import type {
 } from "./externalPresentation";
 import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
 import { registerNestedField } from "./nestedField";
+import { mountNodeViewCodeEditor } from "./nodeViewCodeEditor";
 import { ScientEditableRichFence } from "./ScientEditableRichFence";
 
 export type ScientMarkdownCodeEditorRegistrar = ScientNestedCodeEditorRegistrar;
@@ -78,7 +76,6 @@ class ScientCodeBlockNodeView implements NodeView {
   private materialized = false;
   private wrapped = getClientSettings().wordWrap;
   private nestedEditor: ScientNestedCodeEditor | null = null;
-  private unregisterCodeEditor: (() => void) | undefined;
   private reactRoot: EditorWidgetRoot | null = null;
   private node: ProseMirrorNode;
   private destroyed = false;
@@ -210,8 +207,6 @@ class ScientCodeBlockNodeView implements NodeView {
     )
       return false;
     this.materialized = false;
-    this.unregisterCodeEditor?.();
-    this.unregisterCodeEditor = undefined;
     this.nestedEditor?.destroy();
     this.nestedEditor = null;
     this.reactRoot?.unmount();
@@ -283,8 +278,6 @@ class ScientCodeBlockNodeView implements NodeView {
     richFenceSourceOpeners.delete(this.dom);
     this.stopObserving?.();
     this.header?.destroy();
-    this.unregisterCodeEditor?.();
-    this.unregisterCodeEditor = undefined;
     this.nestedEditor?.destroy();
     this.nestedEditor = null;
     this.reactRoot?.unmount();
@@ -434,42 +427,19 @@ class ScientCodeBlockNodeView implements NodeView {
   private ensureEditor(): ScientNestedCodeEditor | null {
     if (this.nestedEditor) return this.nestedEditor;
     this.editorHost.replaceChildren();
-    try {
-      const editor = createScientNestedCodeEditor({
-        parent: this.editorHost,
-        code: this.node.textContent,
-        editable: this.view.editable,
-        language: codeLanguage(this.node),
-        wordWrap: this.wrapped,
-        historyCommands: {
-          undo: () => {
-            if (this.view.editable)
-              runScientMarkdownHistory("undo", this.view.state, this.view.dispatch);
-            return true;
-          },
-          redo: () => {
-            if (this.view.editable)
-              runScientMarkdownHistory("redo", this.view.state, this.view.dispatch);
-            return true;
-          },
-        },
-        onEscape: () => leaveAtomEditor(this.view, this.getPos, this.node),
-        onUserCodeChange: (code, changes) => this.replaceCode(code, changes),
-      });
-      let unregister: (() => void) | undefined;
-      try {
-        unregister = this.registerCodeEditor?.(editor);
-      } catch (error) {
-        editor.destroy();
-        throw error;
-      }
-      this.nestedEditor = editor;
-      this.unregisterCodeEditor = unregister;
-      return editor;
-    } catch {
-      this.editorHost.replaceChildren();
-      return null;
-    }
+    this.nestedEditor = mountNodeViewCodeEditor({
+      view: this.view,
+      getPos: this.getPos,
+      node: () => this.node,
+      parent: this.editorHost,
+      code: this.node.textContent,
+      language: codeLanguage(this.node),
+      wordWrap: this.wrapped,
+      register: this.registerCodeEditor,
+      onUserCodeChange: (code, changes) => this.replaceCode(code, changes),
+    });
+    if (!this.nestedEditor) this.editorHost.replaceChildren();
+    return this.nestedEditor;
   }
 
   private activateEditor(focus: boolean): void {

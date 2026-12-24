@@ -9,14 +9,13 @@ import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { mountCodeBlockActions } from "./codeBlockActions";
 
 import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
-import { runScientMarkdownHistory } from "../prosemirror/plugins";
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
-import {
-  createScientNestedCodeEditor,
-  type ScientNestedCodeEditor,
-  type ScientNestedCodeEditorRegistrar,
+import type {
+  ScientNestedCodeEditor,
+  ScientNestedCodeEditorRegistrar,
 } from "./codeMirrorCodeEditor";
 import { ScientNestedTextField } from "./nestedTextField";
+import { mountNodeViewCodeEditor } from "./nodeViewCodeEditor";
 
 export type ScientMarkdownRawSourceEditorRegistrar = (editor: HTMLTextAreaElement) => () => void;
 
@@ -44,7 +43,7 @@ class ScientRawBlockNodeView implements NodeView {
   private sourceText: ScientNestedTextField | null = null;
   private codeEditorHost: HTMLDivElement | null = null;
   private nestedEditor: ScientNestedCodeEditor | null = null;
-  private unregisterEditor: (() => void) | undefined;
+  private unregisterTextarea: (() => void) | undefined;
   private node: ProseMirrorNode;
 
   constructor(
@@ -114,8 +113,8 @@ class ScientRawBlockNodeView implements NodeView {
 
   destroy(): void {
     this.unmountActions?.();
-    this.unregisterEditor?.();
-    this.unregisterEditor = undefined;
+    this.unregisterTextarea?.();
+    this.unregisterTextarea = undefined;
     this.nestedEditor?.destroy();
     this.nestedEditor = null;
     this.codeEditorHost?.removeEventListener("focus", this.handleCodeEditorHostFocus);
@@ -182,45 +181,25 @@ class ScientRawBlockNodeView implements NodeView {
     host.tabIndex = -1;
     host.addEventListener("focus", this.handleCodeEditorHostFocus);
     this.dom.append(host);
-    this.codeEditorHost = host;
-    try {
-      const editor = createScientNestedCodeEditor({
-        ariaLabel: sourceKindLabel(kind, this.messages()),
-        parent: host,
-        code: String(this.node.attrs.source),
-        editable: this.view.editable,
-        language: kind,
-        wordWrap: this.wrapped,
-        historyCommands: {
-          undo: () => {
-            if (this.view.editable)
-              runScientMarkdownHistory("undo", this.view.state, this.view.dispatch);
-            return true;
-          },
-          redo: () => {
-            if (this.view.editable)
-              runScientMarkdownHistory("redo", this.view.state, this.view.dispatch);
-            return true;
-          },
-        },
-        onEscape: () => leaveAtomEditor(this.view, this.getPos, this.node),
-        onUserCodeChange: (source) => this.replaceSource(source),
-      });
-      let unregister: (() => void) | undefined;
-      try {
-        unregister = this.registerCodeEditor?.(editor);
-      } catch (error) {
-        editor.destroy();
-        throw error;
-      }
-      this.nestedEditor = editor;
-      this.unregisterEditor = unregister;
-    } catch {
-      host.removeEventListener("focus", this.handleCodeEditorHostFocus);
-      host.remove();
-      this.codeEditorHost = null;
-      this.mountTextarea();
+    this.nestedEditor = mountNodeViewCodeEditor({
+      view: this.view,
+      getPos: this.getPos,
+      node: () => this.node,
+      parent: host,
+      ariaLabel: sourceKindLabel(kind, this.messages()),
+      code: String(this.node.attrs.source),
+      language: kind,
+      wordWrap: this.wrapped,
+      register: this.registerCodeEditor,
+      onUserCodeChange: (source) => this.replaceSource(source),
+    });
+    if (this.nestedEditor) {
+      this.codeEditorHost = host;
+      return;
     }
+    host.removeEventListener("focus", this.handleCodeEditorHostFocus);
+    host.remove();
+    this.mountTextarea();
   }
 
   private mountTextarea(): void {
@@ -237,7 +216,7 @@ class ScientRawBlockNodeView implements NodeView {
     sourceEditor.addEventListener("keydown", this.handleKeyDown);
     this.dom.append(sourceEditor);
     this.sourceEditor = sourceEditor;
-    this.unregisterEditor = this.registerSourceEditor?.(sourceEditor);
+    this.unregisterTextarea = this.registerSourceEditor?.(sourceEditor);
   }
 
   private readonly handleCodeEditorHostFocus = () => {
