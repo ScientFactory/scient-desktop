@@ -330,6 +330,7 @@ describe("resolvePromptLinkModelSelection", () => {
       readonly name: string;
       readonly aliases?: ReadonlyArray<string>;
       readonly isDefault?: boolean;
+      readonly unavailableReason?: string;
     }> = [
       { slug: "small", name: "Small" },
       { slug: "big", name: "Big", aliases: ["opus"], isDefault: true },
@@ -341,6 +342,28 @@ describe("resolvePromptLinkModelSelection", () => {
     status,
     models,
   });
+
+  // SCIENT-FORK:START — a listed model can be known not to run.
+  it("never stands in with a model that cannot run", () => {
+    const gone = { slug: "gone", name: "Gone", unavailableReason: "Signed out." };
+    const link = { provider: "claude", model: "gone" };
+    const first = provider("work", "claudeAgent", "ready", [
+      gone,
+      { slug: "small", name: "Small" },
+    ]);
+    expect(resolvePromptLinkModelSelection([first], link)).toEqual({
+      selection: { instanceId: "work", model: "small" },
+      exact: false,
+    });
+    const none = provider("work", "claudeAgent", "ready", [gone]);
+    expect(resolvePromptLinkModelSelection([none], link)).toBeNull();
+    const second = provider("home", "claudeAgent");
+    expect(resolvePromptLinkModelSelection([none, second], link)?.selection).toEqual({
+      instanceId: "home",
+      model: "big",
+    });
+  });
+  // SCIENT-FORK:END
 
   it("maps the requested provider and model onto a usable instance", () => {
     const providers = [provider("broken", "claudeAgent", "error"), provider("work", "claudeAgent")];

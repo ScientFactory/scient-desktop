@@ -1,7 +1,8 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions } from "./modelOptions";
+import { buildModelOptions, resolveSelectableModelSelection } from "./modelOptions";
 
 describe("mobile automatic model", () => {
   it("marks the default among the models the person shows, in their account order", () => {
@@ -87,5 +88,73 @@ describe("mobile automatic model", () => {
     expect(defaults([retained, work])).toEqual([ownDefault, workDefault]);
     // Nothing is ready yet, as while the server starts.
     expect(defaults([account("claudeAgent", timedOut)])).toEqual([ownDefault]);
+  });
+});
+
+describe("a model that cannot run", () => {
+  const instanceId = ProviderInstanceId.make("scient");
+  const gone = { instanceId, model: "ollama/llama" };
+  const config = {
+    providers: [
+      {
+        instanceId,
+        driver: "scient",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "unknown", required: false },
+        models: [
+          { slug: "ollama/llama", unavailableReason: "No longer reported." },
+          { slug: "ollama/qwen" },
+        ].map((model) => ({ name: model.slug, isCustom: false, capabilities: null, ...model })),
+      },
+    ],
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      providerModelPreferences: {},
+    },
+  } as unknown as ServerConfig;
+
+  it("is not offered, but stays on a thread that uses it, marked unavailable", () => {
+    const slugs = (options: ReturnType<typeof buildModelOptions>) =>
+      options.map((option) => [option.slug, option.isUnavailable === true]);
+    for (const includeHidden of [false, true]) {
+      expect(slugs(buildModelOptions(config, null, undefined, null, includeHidden))).toEqual([
+        ["ollama/qwen", false],
+      ]);
+    }
+    expect(slugs(buildModelOptions(config, gone, undefined, null))).toEqual([
+      ["ollama/llama", true],
+      ["ollama/qwen", false],
+    ]);
+  });
+
+  it("keeps its limits on the thread that uses it, also when the person hid it", () => {
+    const [provider] = config.providers;
+    const hidden = {
+      ...config,
+      providers: [{ ...provider, supportedRuntimeModes: ["full-access"] }],
+      settings: {
+        ...config.settings,
+        providerModelPreferences: {
+          [instanceId]: { hiddenModels: ["ollama/llama"], modelOrder: [] },
+        },
+      },
+    } as unknown as ServerConfig;
+    const row = buildModelOptions(hidden, gone, undefined, null, true).find(
+      (option) => option.slug === "ollama/llama",
+    );
+    expect(row).toMatchObject({
+      isUnavailable: true,
+      isHidden: true,
+      supportedRuntimeModes: ["full-access"],
+    });
+  });
+
+  it("is not carried into a new task", () => {
+    expect(resolveSelectableModelSelection(config, gone, null)).toBeNull();
+    const usable = { instanceId, model: "ollama/qwen" };
+    expect(resolveSelectableModelSelection(config, usable, null)).toMatchObject(usable);
   });
 });
