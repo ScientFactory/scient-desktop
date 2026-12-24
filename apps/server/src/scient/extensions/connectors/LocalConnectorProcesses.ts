@@ -506,7 +506,8 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     process: DuplexProcessHandle,
     message: JsonMessage,
   ) {
-    const handler = session.signIn?.hostRequest;
+    // What it asks once another run took over is not for the new run's session to answer.
+    const handler = session.handedOver ? undefined : session.signIn?.hostRequest;
     const answer =
       handler === undefined
         ? rpcError(message.id, `Scient has no ${String(message.method)} for this connector.`)
@@ -1065,6 +1066,7 @@ export const makeLocalConnectorHost = Effect.fn("LocalConnectorHost.make")(funct
     }
     if (
       owner.lateList !== undefined &&
+      !owner.handedOver &&
       requests.length === 1 &&
       requests[0]!.method === "tools/list" &&
       (requests[0]!.params as { cursor?: unknown } | undefined)?.cursor === undefined

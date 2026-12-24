@@ -509,6 +509,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] } }));
   else if (message.method === "tools/call")
     send({ jsonrpc: "2.0", id: message.id, result: { content: [{ type: "text", text: "echoed" }] } });
+  else if (message.method === "notifications/ask")
+    send({ jsonrpc: "2.0", id: "ask", method: "scient/read", params: {} });
+  else if (message.id === "ask")
+    send({ jsonrpc: "2.0", method: message.error ? "notifications/refused" : "notifications/told" });
 });
 `;
 
@@ -530,7 +534,8 @@ const gated = Effect.fn("gated")(function* (
     discoveryAnswerMs: options.discoveryAnswerMs ?? 50,
   });
   const identity = { connectorId: "con_gated", displayName: "Gated" };
-  const start = Effect.succeed({
+  let launches = 0;
+  const start = Effect.sync(() => ({
     launch: {
       executable: process.execPath,
       args: [NodePath.join(root, "gated.mjs")],
@@ -543,8 +548,20 @@ const gated = Effect.fn("gated")(function* (
       },
     },
     credentials: credentialSet(options.key === undefined ? [] : [options.key]),
+    launches: ++launches,
+  }));
+  const signInFor = (runsAs: string | undefined): LocalSignInHandler => ({
+    runsAs,
+    expired: () => Effect.succeed({ retry: false, message: "unused" } as const),
+    stillExpired: Effect.succeed("still"),
+    hostRequest: () => Effect.succeed({}),
   });
-  const exchange = (method: "GET" | "POST", sessionId: string | undefined, message?: unknown) =>
+  const exchange = (
+    method: "GET" | "POST",
+    sessionId: string | undefined,
+    message?: unknown,
+    runsAs?: string,
+  ) =>
     host.exchange(
       identity,
       {
@@ -554,6 +571,7 @@ const gated = Effect.fn("gated")(function* (
         signal: openSignal(),
       },
       start,
+      signInFor(runsAs),
     );
   const open = (gate: "init-open" | "list-open-1") =>
     Effect.promise(() => NodeFSP.writeFile(NodePath.join(root, gate), ""));
@@ -586,7 +604,15 @@ const gated = Effect.fn("gated")(function* (
         }),
       ),
     );
-  return { exchange, open, initialize, answers, listen, failed: Deferred.await(failed) };
+  return {
+    exchange,
+    open,
+    initialize,
+    answers,
+    listen,
+    failed: Deferred.await(failed),
+    launched: () => launches,
+  };
 });
 
 const toolNames = (message: Record<string, unknown> | undefined) =>
@@ -635,34 +661,46 @@ describe("agents that list their tools again when told they changed", () => {
   );
 
   it.live("a program slow to list its tools every time still gets them listed", () =>
-    Effect.gen(function* () {
-      const { exchange, open, initialize, answers, listen } = yield* gated("opencode");
-      const opened = yield* initialize;
-      const sessionId = opened.headers.get("mcp-session-id")!;
-      yield* readEvents(opened);
-      // Scient answered the handshake too; the program accepts it once its gate opens.
-      const accepted = yield* listen(sessionId);
-      yield* open("init-open");
-      yield* accepted;
-      const early = yield* exchange("POST", sessionId, {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/list",
-      }).pipe(Effect.flatMap(answers));
-      expect(toolNames(early[0])).toEqual([]);
-      const notice = yield* listen(sessionId);
-      yield* open("list-open-1");
-      expect(yield* notice).toMatchObject({
-        method: "notifications/tools/list_changed",
-      });
-      // The program would answer this list late too (its gate stays shut): the kept one is used.
-      const listed = yield* exchange("POST", sessionId, {
-        jsonrpc: "2.0",
-        id: 3,
-        method: "tools/list",
-      }).pipe(Effect.flatMap(answers));
-      expect(toolNames(listed[0])).toEqual(["echo"]);
-    }).pipe(Effect.provide(layer)),
+    Effect.forEach(
+      [undefined, "a task's run"],
+      Effect.fnUntraced(function* (run) {
+        const { exchange, open, initialize, answers, listen, launched } = yield* gated("opencode");
+        const opened = yield* initialize;
+        const sessionId = opened.headers.get("mcp-session-id")!;
+        yield* readEvents(opened);
+        // Scient answered the handshake too; the program accepts it once its gate opens.
+        const accepted = yield* listen(sessionId);
+        yield* open("init-open");
+        yield* accepted;
+        const early = yield* exchange("POST", sessionId, {
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/list",
+        }).pipe(Effect.flatMap(answers));
+        expect(toolNames(early[0])).toEqual([]);
+        const notice = yield* listen(sessionId);
+        yield* open("list-open-1");
+        expect(yield* notice).toMatchObject({
+          method: "notifications/tools/list_changed",
+        });
+        // regression: what the chat's program asked for after a task's run took over was read with
+        // that run's session, and the run was given the list the chat's program had kept.
+        const told = yield* listen(sessionId);
+        yield* exchange("POST", sessionId, { jsonrpc: "2.0", method: "notifications/ask" }, run);
+        expect(yield* told).toMatchObject({
+          method: run ? "notifications/refused" : "notifications/told",
+        });
+        // The program would answer this list late too (its gate stays shut): the kept one is used.
+        const listed = yield* exchange(
+          "POST",
+          sessionId,
+          { jsonrpc: "2.0", id: 3, method: "tools/list" },
+          run,
+        ).pipe(Effect.flatMap(answers));
+        expect(toolNames(listed[0])).toEqual(["echo"]);
+        expect(launched()).toBe(run ? 2 : 1);
+      }),
+    ).pipe(Effect.provide(layer)),
   );
 
   it.live("a program's late refusal to start is recorded with its key hidden", () =>
