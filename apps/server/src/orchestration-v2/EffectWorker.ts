@@ -1375,7 +1375,10 @@ export const layerWithOptions = (
                   .retry({
                     effectId: effect.id,
                     workerId,
-                    error,
+                    // SCIENT-FORK: only a receipt wait lets the same Stop reach delegated tasks.
+                    error: awaitingNativeReceipt
+                      ? EffectOutbox.WAITING_FOR_PROVIDER_RECEIPT
+                      : error,
                     // SCIENT-FORK:START rollback-prune-backoff — a rollback prune can wait
                     // indefinitely for a native reader to release its files; it only frees disk,
                     // so retry it rarely.

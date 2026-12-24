@@ -43,6 +43,10 @@ import { checkpointCaptureLaneBarrier } from "./scient-fork/CheckpointCaptureLan
 import { PendingStartInterruptRequest } from "./scient-fork/PendingStartInterrupt.ts";
 // SCIENT-FORK:END
 
+// SCIENT-FORK:START — stable retry reason stored in last_error only for a missing receipt.
+export const WAITING_FOR_PROVIDER_RECEIPT = "provider-run.interrupt:receipt_pending";
+// SCIENT-FORK:END
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({ type: Schema.Literal("scient-fork.provision") }),
   /** SCIENT-FORK: after a thread is deleted, release its files that no live conversation names. */
@@ -559,6 +563,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     ? sql`active.effect_type != 'provider-runtime.continue'`
                     : sql`1 = 1`
                 }
+                -- SCIENT-FORK:START pending-child-stop
+                -- Only a retry records the missing receipt, and each claim clears it. This gives
+                -- the parent the first attempt without making children wait for its receipt.
+                AND NOT (
+                  candidate.effect_type = 'delegated-tasks.stop'
+                  AND active.effect_type = 'provider-run.interrupt'
+                  AND active.command_id = candidate.command_id
+                  AND active.last_error IS ${WAITING_FOR_PROVIDER_RECEIPT}
+                )
+                -- SCIENT-FORK:END pending-child-stop
                 -- SCIENT-FORK:START rollback-prune-ordering
                 -- A rollback prune is file cleanup after the rewind committed. Each attempt rechecks
                 -- every owner under the thread lock, and it can defer indefinitely while a native
