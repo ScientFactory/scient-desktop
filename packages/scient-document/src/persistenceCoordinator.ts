@@ -1,6 +1,6 @@
-// @effect-diagnostics globalTimers:off -- Framework-neutral persistence lane with an injected transport and deterministic timer tests.
-// @effect-diagnostics globalDate:off -- Elapsed debounce deadlines share the timer clock, virtualized in deterministic tests.
-// @effect-diagnostics globalConsole:off -- Observer defects must not interrupt publication bookkeeping.
+// oxlint-disable effecttsgo/global-timers -- Framework-neutral persistence lane with an injected transport and deterministic timer tests.
+// oxlint-disable effecttsgo/global-date -- Elapsed debounce deadlines share the timer clock, virtualized in deterministic tests.
+// oxlint-disable effecttsgo/global-console -- Observer defects must not interrupt publication bookkeeping.
 import {
   beginDocumentSave,
   type DocumentExternalConflict,
@@ -8,12 +8,32 @@ import {
   type DocumentSession,
 } from "./session.ts";
 import {
+  DocumentHistory,
+  type DocumentHistoryOptions,
+  type DocumentHistoryPlan,
+} from "./documentHistory.ts";
+import {
+  applyExactSourcePatches,
+  checkExactSourcePatches,
+  composeSourcePatchSequence,
+  diffSourceLines,
+  diffSourceStrings,
+  exactSourcePatches,
+  sourcePatchDelta,
+  type DocumentSelection,
+  type DocumentSourceChange,
+  type DocumentSourceChangeSpan,
+  type ExactSourcePatch,
+} from "./sourceChange.ts";
+import {
   applyDocumentSourcePatches,
   DocumentSourcePatchError,
+  type DocumentChangeOptions,
   type DocumentSourceEdit,
   type DocumentSourceEditOutcome,
   type DocumentSourcePatch,
 } from "./sourcePatch.ts";
+import { SourceText } from "./sourceText.ts";
 
 /** The combined source of a three-way merge, plus any format-specific detail. */
 export interface DocumentReconciliation {
@@ -29,6 +49,16 @@ export interface DocumentPatchReconciliation extends DocumentReconciliation {
   readonly patches: ReadonlyArray<DocumentSourcePatch>;
 }
 
+/** What the session already knows about the local side of a merge. */
+export interface DocumentReconcileContext {
+  /**
+   * Exact changes from `baselineSource` to `draftSource`, read from the
+   * session's change log (computed only when read; a line diff when the log no
+   * longer reaches back to the baseline).
+   */
+  readonly localPatches: readonly ExactSourcePatch[];
+}
+
 /**
  * Format-specific three-way merge of the acknowledged baseline, the local draft,
  * and verified disk bytes. Returns null when the changes cannot be combined
@@ -38,7 +68,35 @@ export type ReconcileDocument<R extends DocumentReconciliation> = (
   baselineSource: string,
   draftSource: string,
   diskSource: string,
+  context?: DocumentReconcileContext,
 ) => R | null;
+
+/** What undo or redo did. Nothing changes when `applied` is false. */
+export type DocumentHistoryOutcome =
+  | {
+      readonly applied: true;
+      readonly change: DocumentSourceChange;
+      /** Where the view that asked should put its selection, in the new source. */
+      readonly selection: DocumentSelection | null;
+    }
+  | {
+      readonly applied: false;
+      /**
+       * `empty`: nothing to undo or redo. `unavailable`: the owner can't take
+       * edits now (disposed, held for a rename, pending input). `conflict`: the
+       * step no longer matches the source and was dropped. `stale`: the document
+       * is no longer at the asked `basedOnVersion`; plan again.
+       */
+      readonly reason: "empty" | "unavailable" | "conflict" | "stale";
+    };
+
+/** How to take an undo or redo step. */
+export interface DocumentHistoryStepOptions {
+  /** Reported as the change's origin (default "history"). */
+  readonly origin?: string;
+  /** The version a plan was made at: the step is taken only if the document is still there. */
+  readonly basedOnVersion?: number;
+}
 
 export type DocumentExternalUpdate<R extends DocumentReconciliation = DocumentReconciliation> =
   R & {
@@ -109,20 +167,13 @@ export interface DocumentPersistenceOptions<
   readonly initialConflict?: DocumentExternalConflict;
   readonly initialAttention?: DocumentPersistenceAttention;
   readonly initialPublication?: DocumentSaveIntent;
-  readonly initialPublicationAttention?: DocumentFilePublicationAttention;
-  readonly initialPublicationOutcome?: DocumentPublicationOutcome;
   readonly initialAttentionMutationId?: string;
   readonly initialCurrentMissing?: boolean;
-  readonly initialAuthorizedCurrentReview?: DocumentAuthorizedCurrentReview;
   readonly write: (intent: DocumentSaveIntent) => Promise<{ readonly revision: string }>;
   /** Must begin after earlier writes for this file have settled, without a query cache. */
   readonly read: () => Promise<DocumentPersistenceReadResult>;
   readonly readForReview?: () => Promise<DocumentPersistenceCurrentReview>;
   readonly classifyFailure: (error: unknown) => DocumentPersistenceFailureKind;
-  readonly describeAttention?: (
-    error: unknown,
-    mutationId?: string,
-  ) => DocumentFilePublicationAttention | null;
   readonly describeOutcome?: (error: unknown) => DocumentPublicationOutcome | null;
   readonly resolve?: (input: {
     readonly recoveryId: string;
@@ -140,6 +191,18 @@ export interface DocumentPersistenceOptions<
   readonly maxWaitMs?: number;
   readonly retryDelaysMs?: readonly number[];
   readonly prepareExternalUpdate?: PrepareDocumentExternalUpdate<R>;
+  /**
+   * Keep the change log, undo history and draft text index (default true).
+   * Formats whose editors own their history turn this off: edits then pay for
+   * no diff, step or log, and the history members report nothing.
+   */
+  readonly trackSourceChanges?: boolean;
+  /** Grouping and bounds of the document's undo history. */
+  readonly history?: DocumentHistoryOptions;
+  /** Bounds of the change log views catch up from (entries, UTF-16 code units). */
+  readonly changeLog?: { readonly maxEntries?: number; readonly maxChars?: number };
+  /** Clock for history grouping; tests pass a virtual one. */
+  readonly now?: () => number;
 }
 
 /** The options a coordinator calls to reach the file. */
@@ -149,7 +212,6 @@ type DocumentPersistenceIo<R extends DocumentReconciliation> = Pick<
   | "read"
   | "readForReview"
   | "classifyFailure"
-  | "describeAttention"
   | "describeOutcome"
   | "resolve"
   | "persistAuthorizedCurrentReview"
@@ -189,6 +251,9 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
   /** This text is a draft from an earlier session, and the file has changed since. */
   readonly restoredDraft: boolean;
   readonly editingBlocked: boolean;
+  /** The document's one history has a step to undo or redo. */
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
 }
 
 type ReadPurpose =
@@ -196,12 +261,6 @@ type ReadPurpose =
   | { readonly type: "verify" }
   | { readonly type: "local"; readonly expectedRevision: string }
   | { readonly type: "disk"; readonly editVersion: number }
-  | { readonly type: "review"; readonly recoveryId: string }
-  | {
-      readonly type: "refusal";
-      readonly currentRevision: string | null;
-      readonly editVersion: number;
-    }
   | {
       readonly type: "retained";
       readonly recoveryId: string;
@@ -212,7 +271,6 @@ type ReadPurpose =
 interface ReadRequest {
   readonly purpose: ReadPurpose;
   readonly resolve?: (accepted: boolean) => void;
-  readonly review?: (disk: DocumentPersistenceCurrentReview | null) => void;
 }
 
 interface ActiveRead {
@@ -281,6 +339,29 @@ export class DocumentPersistenceCoordinator<
   private readFailure: unknown = null;
   private readonly externalUpdateHolds = new Set<object>();
   private externalUpdatesGeneration = 0;
+  private readonly history: DocumentHistory;
+  /** Accepted changes, oldest first, bounded; views catch up from it. */
+  private changeLog: DocumentSourceChange[] = [];
+  private changeLogChars = 0;
+  private readonly changeListeners = new Set<(change: DocumentSourceChange) => void>();
+  /** Changes not yet announced, oldest first; announced before snapshot listeners run. */
+  private readonly announcing: DocumentSourceChange[] = [];
+  /** A change listener is running: a change it causes waits its turn, in version order. */
+  private announcingNow = false;
+  private readonly tracking: boolean;
+  /** The change the next version step records, set by the operation making it. */
+  private nextChange: {
+    readonly patches: readonly ExactSourcePatch[] | null;
+    readonly origin: string;
+    readonly kind: DocumentSourceChange["kind"];
+  } | null = null;
+  private draftText: { readonly version: number; readonly text: SourceText } | null = null;
+  /** The version whose draft is the baseline's text, when the log can say. */
+  private baselineVersion: number | null = null;
+  /** Set by a save receipt just before the baseline moves to that save's text. */
+  private confirmedBaselineVersion: number | null | undefined = undefined;
+  /** Publication intents this owner made from its own versions. */
+  private readonly issuedIntents = new WeakSet<DocumentSaveIntent>();
 
   /**
    * Keep pending input outside the accepted source safe from refreshes. Accepted
@@ -320,6 +401,8 @@ export class DocumentPersistenceCoordinator<
   constructor(options: DocumentPersistenceOptions<R>) {
     this.options = options;
     this.io = options;
+    this.history = new DocumentHistory(options.history);
+    this.tracking = options.trackSourceChanges !== false;
     this.ambiguousIntent = options.initialPublication ?? null;
     this.publicationUncertain = this.ambiguousIntent !== null;
     this.missingCreationHold =
@@ -345,41 +428,30 @@ export class DocumentPersistenceCoordinator<
         draftSource !== options.source ||
         options.initialConflict !== undefined ||
         options.initialAttention !== undefined ||
-        options.initialPublicationAttention !== undefined ||
         options.initialCurrentMissing === true ||
         options.initialPublication !== undefined,
       inFlight: false,
       reading: false,
       retrying: false,
       savePaused: false,
-      error: options.initialPublicationAttention
-        ? new Error(options.initialPublicationAttention.message)
-        : options.initialAttention
-          ? new Error("A previous file mutation requires attention. Review the retained versions.")
-          : null,
-      attention: options.initialPublicationAttention
-        ? "recovery_required"
-        : (options.initialAttention ?? null),
-      publicationAttention: options.initialPublicationAttention ?? null,
-      publicationOutcome: options.initialPublicationAttention
-        ? "retained-attention"
-        : (options.initialPublicationOutcome ?? null),
+      error: options.initialAttention
+        ? new Error("A previous file mutation requires attention. Review the retained versions.")
+        : null,
+      attention: options.initialAttention ?? null,
+      publicationAttention: null,
+      publicationOutcome: null,
       attentionMutationId:
-        options.initialPublicationAttention?.mutationId ??
-        options.initialAttentionMutationId ??
-        options.initialPublication?.mutationId ??
-        null,
-      authorizedCurrentReview:
-        options.initialAuthorizedCurrentReview?.recoveryId ===
-        options.initialPublicationAttention?.recoveryId
-          ? (options.initialAuthorizedCurrentReview ?? null)
-          : null,
+        options.initialAttentionMutationId ?? options.initialPublication?.mutationId ?? null,
+      authorizedCurrentReview: null,
       recoverySource: null,
       recoveryFromElsewhere: false,
       restoredDraft:
         options.keepLocalOverConflicts === true && options.initialConflict !== undefined,
       editingBlocked: false,
+      canUndo: false,
+      canRedo: false,
     };
+    if (draftSource === options.source) this.baselineVersion = this.snapshot.editVersion;
     this.replayingEarlierSave =
       options.keepLocalOverConflicts === true && options.initialPublication !== undefined;
     if (this.snapshot.pending) this.scheduleDraft();
@@ -392,15 +464,86 @@ export class DocumentPersistenceCoordinator<
     return () => this.listeners.delete(listener);
   };
 
-  /** Reject stale full-document projections instead of silently replacing newer edits. */
-  change(source: string, basedOnVersion = this.snapshot.editVersion): boolean {
+  /**
+   * Reject stale full-document projections instead of silently replacing newer
+   * edits. The smallest patch is derived from the strings; prefer `applyEdit`
+   * when the caller already knows its patches.
+   */
+  change(
+    source: string,
+    basedOnVersion = this.snapshot.editVersion,
+    options: DocumentChangeOptions = {},
+  ): boolean {
     if (this.disposed || this.renameHold !== null || basedOnVersion !== this.snapshot.editVersion)
       return false;
     if (source === this.snapshot.draftSource) return true;
+    this.commitLocal(
+      source,
+      this.tracking ? diffSourceStrings(this.snapshot.draftSource, source) : null,
+      options,
+      "edit",
+    );
+    return true;
+  }
+
+  /**
+   * Take one planned edit. It becomes the working source only when it was
+   * planned against the current working source and every patch is safe;
+   * otherwise nothing changes and the reason is returned. The patches are
+   * recorded as they are: no whole-source diff.
+   */
+  applyEdit(edit: DocumentSourceEdit): DocumentSourceEditOutcome {
+    if (this.disposed || this.renameHold !== null)
+      return { accepted: false, reason: "unavailable" };
+    if (edit.basedOnVersion !== this.snapshot.editVersion)
+      return { accepted: false, reason: "version" };
+    let patches: ExactSourcePatch[] | null = null;
+    let source: string;
+    try {
+      if (this.tracking) {
+        patches = exactSourcePatches(this.snapshot.draftSource, edit.patches);
+        source = applyExactSourcePatches(this.snapshot.draftSource, patches);
+      } else source = applyDocumentSourcePatches(this.snapshot.draftSource, edit.patches);
+    } catch (error) {
+      if (error instanceof DocumentSourcePatchError)
+        return { accepted: false, reason: error.problem };
+      throw error;
+    }
+    if (patches?.length === 0 || source === this.snapshot.draftSource)
+      return { accepted: true, version: this.snapshot.editVersion, change: null };
+    const { version, change } = this.commitLocal(source, patches, edit, "edit");
+    return { accepted: true, version, change };
+  }
+
+  /** Every accepted local source change: user edits, undo, redo and restores. */
+  private commitLocal(
+    source: string,
+    patches: readonly ExactSourcePatch[] | null,
+    options: DocumentChangeOptions,
+    kind: "edit" | "undo" | "redo",
+  ): { readonly version: number; readonly change: DocumentSourceChange | null } {
     this.replayingEarlierSave = false;
     this.conflictStopped = false;
     const resume = this.resumeStoppedWrite();
-    this.update({
+    const origin = options.origin ?? (kind === "edit" ? "edit" : "history");
+    if (patches === null) {
+      // Untracked: the format's own editor keeps history; nothing to record.
+    } else if (kind === "edit")
+      this.history.record(patches, {
+        origin,
+        ...(options.history === undefined ? {} : { mode: options.history }),
+        ...(options.selectionBefore === undefined
+          ? {}
+          : { selectionBefore: options.selectionBefore }),
+        ...(options.selectionAfter === undefined ? {} : { selectionAfter: options.selectionAfter }),
+        time: this.options.now?.() ?? Date.now(),
+      });
+    else if (kind === "undo") this.history.commitUndo();
+    else this.history.commitRedo();
+    this.nextChange = { patches, origin, kind };
+    const version = this.snapshot.editVersion + 1;
+    // Recorded before any observer runs, so an edit an observer makes cannot change it.
+    const change = this.update({
       ...(resume ? { error: null } : {}),
       draftSource: source,
       editVersion: this.snapshot.editVersion + 1,
@@ -411,30 +554,148 @@ export class DocumentPersistenceCoordinator<
       restoredDraft: false,
     });
     this.scheduleDraft();
-    return true;
+    return { version, change };
+  }
+
+  /** Undo the document's last step, whichever view made it. */
+  undo(options: DocumentHistoryStepOptions = {}): DocumentHistoryOutcome {
+    return this.step("undo", options);
+  }
+
+  redo(options: DocumentHistoryStepOptions = {}): DocumentHistoryOutcome {
+    return this.step("redo", options);
   }
 
   /**
-   * Take one planned edit. It becomes the working source only when it was
-   * planned against the current working source and every patch is safe;
-   * otherwise nothing changes and the reason is returned.
+   * The step `undo` would take now, at the current version; nothing moves. Null when there is
+   * none or the document can't take one. Taken later with its `basedOnVersion`, it is exactly
+   * this step: the stacks change only with the version.
    */
-  applyEdit(edit: DocumentSourceEdit): DocumentSourceEditOutcome {
-    if (this.disposed || this.renameHold !== null)
-      return { accepted: false, reason: "unavailable" };
-    if (edit.basedOnVersion !== this.snapshot.editVersion)
-      return { accepted: false, reason: "version" };
-    let source: string;
+  planUndo(): DocumentHistoryPlan | null {
+    const next = this.nextStep("undo");
+    return "plan" in next ? next.plan : null;
+  }
+
+  planRedo(): DocumentHistoryPlan | null {
+    const next = this.nextStep("redo");
+    return "plan" in next ? next.plan : null;
+  }
+
+  /** Disposed, held for a rename, or a format whose own editor keeps history. */
+  private get historyUnavailable(): boolean {
+    return this.disposed || this.renameHold !== null || !this.tracking;
+  }
+
+  /** The step to take, checked against the current source. */
+  private nextStep(
+    kind: "undo" | "redo",
+  ):
+    | { readonly plan: DocumentHistoryPlan }
+    | { readonly reason: "empty" | "unavailable" | "conflict" } {
+    if (this.historyUnavailable) return { reason: "unavailable" };
+    const step = kind === "undo" ? this.history.planUndo() : this.history.planRedo();
+    if (step === null) return { reason: "empty" };
     try {
-      source = applyDocumentSourcePatches(this.snapshot.draftSource, edit.patches);
+      checkExactSourcePatches(this.snapshot.draftSource, step.patches);
     } catch (error) {
-      if (error instanceof DocumentSourcePatchError)
-        return { accepted: false, reason: error.problem };
-      throw error;
+      if (!(error instanceof DocumentSourcePatchError)) throw error;
+      // The history no longer describes this source. Never apply a guessed inverse.
+      this.history.clear();
+      this.publish();
+      return { reason: "conflict" };
     }
-    return this.change(source, edit.basedOnVersion)
-      ? { accepted: true }
-      : { accepted: false, reason: "unavailable" };
+    return { plan: { basedOnVersion: this.snapshot.editVersion, ...step } };
+  }
+
+  private step(kind: "undo" | "redo", options: DocumentHistoryStepOptions): DocumentHistoryOutcome {
+    if (this.historyUnavailable) return { applied: false, reason: "unavailable" };
+    if (
+      options.basedOnVersion !== undefined &&
+      options.basedOnVersion !== this.snapshot.editVersion
+    )
+      return { applied: false, reason: "stale" };
+    const next = this.nextStep(kind);
+    if (!("plan" in next)) return { applied: false, reason: next.reason };
+    const { patches, selection } = next.plan;
+    const source = applyExactSourcePatches(this.snapshot.draftSource, patches);
+    const { change } = this.commitLocal(
+      source,
+      patches,
+      { origin: options.origin ?? "history" },
+      kind,
+    );
+    return { applied: true, change: change!, selection };
+  }
+
+  /** A view switch or other boundary: the next edit starts a new undo step. Never an edit. */
+  closeHistoryGroup(): void {
+    this.history.closeGroup();
+  }
+
+  /** Called synchronously for every accepted change, before snapshot subscribers. */
+  subscribeChanges = (listener: (change: DocumentSourceChange) => void): (() => void) => {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  };
+
+  /**
+   * The exact change from `version` to the current version, composed from the
+   * log. Null when the log no longer reaches back to `version` (resync from
+   * `draftSource`).
+   */
+  getChangesSince(version: number): DocumentSourceChangeSpan | null {
+    return this.changesBetween(version, this.snapshot.editVersion);
+  }
+
+  private changesBetween(version: number, current: number): DocumentSourceChangeSpan | null {
+    if (version === current) return { fromVersion: version, toVersion: version, patches: [] };
+    if (version > current) return null;
+    const first = this.changeLog.findIndex((change) => change.fromVersion === version);
+    if (first < 0) return null;
+    const steps: (readonly ExactSourcePatch[])[] = [];
+    let at = version;
+    for (let index = first; index < this.changeLog.length && at !== current; index += 1) {
+      const change = this.changeLog[index]!;
+      if (change.fromVersion !== at) return null;
+      steps.push(change.patches);
+      at = change.toVersion;
+    }
+    if (at !== current) return null;
+    return { fromVersion: version, toVersion: current, patches: composeSourcePatchSequence(steps) };
+  }
+
+  /** The current draft as indexed pieces, kept up to date by applying logged patches. */
+  getDraftText(): SourceText {
+    const { editVersion, draftSource } = this.snapshot;
+    const cached = this.draftText;
+    if (cached?.version === editVersion) return cached.text;
+    const span = cached === null ? null : this.getChangesSince(cached.version);
+    const text =
+      span !== null &&
+      cached !== null &&
+      cached.text.length + sourcePatchDelta(span.patches) === draftSource.length
+        ? cached.text.apply(span.patches, draftSource)
+        : SourceText.from(draftSource);
+    this.draftText = { version: editVersion, text };
+    return text;
+  }
+
+  /** Local changes from the baseline to the draft, from the log when it reaches back. */
+  private localPatches(
+    baselineSource: string,
+    draftSource: string,
+    baselineVersion: number | null,
+    draftVersion: number,
+  ): readonly ExactSourcePatch[] {
+    if (baselineVersion !== null) {
+      const span = this.changesBetween(baselineVersion, draftVersion);
+      if (
+        span !== null &&
+        baselineSource.length + sourcePatchDelta(span.patches) === draftSource.length
+      )
+        return span.patches;
+    }
+    return diffSourceLines(baselineSource, draftSource);
   }
 
   noteFreshnessHint(_reason?: string): void {
@@ -542,8 +803,10 @@ export class DocumentPersistenceCoordinator<
     return this.flushNow();
   }
 
-  /** A held external mutation failed without a confirmed success acknowledgement. */
-  /** A rename's lost answer stays with its id, for replay. Otherwise the file says what stands. */
+  /**
+   * A held external mutation failed without a confirmed success acknowledgement. A rename's lost
+   * answer stays with its id, for replay. Otherwise the file says what stands.
+   */
   noteMutationFailure(_error: unknown, mutationId?: string): void {
     if (this.disposed) return;
     if (mutationId !== undefined) {
@@ -568,44 +831,6 @@ export class DocumentPersistenceCoordinator<
       authorizedCurrentReview: null,
       error: new Error(attention.message),
     });
-  }
-
-  /** A proven unchanged refusal is released only by explicit exact-revision review. */
-  reviewUnchangedRefusal(currentRevision: string | null): Promise<boolean> {
-    if (
-      this.disposed ||
-      this.snapshot.attention === null ||
-      this.snapshot.publicationOutcome !== "unchanged" ||
-      this.externalUpdateHolds.size > 0 ||
-      this.renameHold !== null ||
-      !this.connected
-    )
-      return Promise.resolve(false);
-    return this.requestRead({
-      type: "refusal",
-      currentRevision,
-      editVersion: this.snapshot.editVersion,
-    });
-  }
-
-  /** Display disk bytes without adopting them or releasing retained attention. */
-  reviewRetainedCurrent(recoveryId: string): Promise<DocumentPersistenceCurrentReview | null> {
-    if (
-      this.disposed ||
-      this.snapshot.attention === null ||
-      (this.snapshot.publicationAttention !== null &&
-        this.snapshot.publicationAttention.recoveryId !== recoveryId) ||
-      this.readRequest !== null ||
-      this.readOperation !== null ||
-      this.externalUpdateHolds.size > 0 ||
-      this.renameHold !== null ||
-      !this.connected
-    )
-      return Promise.resolve(null);
-    const { promise, resolve } = Promise.withResolvers<DocumentPersistenceCurrentReview | null>();
-    this.readRequest = { purpose: { type: "review", recoveryId }, review: resolve };
-    this.drive();
-    return promise;
   }
 
   /** Accept reviewed current bytes only after the server durably authorizes the exact revision. */
@@ -658,7 +883,8 @@ export class DocumentPersistenceCoordinator<
     const source = this.snapshot.recoverySource;
     if (source === null) return false;
     const previousDraft = this.snapshot.draftSource;
-    if (!this.change(source)) return false;
+    if (!this.change(source, this.snapshot.editVersion, { origin: "recovery", history: "new" }))
+      return false;
     // Restoring is itself reversible, even after further edits to the disk
     // version. External projection replacement need not retain editor history.
     if (source !== previousDraft) this.update({ recoverySource: previousDraft });
@@ -889,9 +1115,7 @@ export class DocumentPersistenceCoordinator<
     this.renameHold = null;
     this.renameRelease = null;
     this.readOperation?.request.resolve?.(false);
-    this.readOperation?.request.review?.(null);
     this.readRequest?.resolve?.(false);
-    this.readRequest?.review?.(null);
     this.readOperation = null;
     this.readRequest = null;
     this.clearDebounce();
@@ -901,12 +1125,78 @@ export class DocumentPersistenceCoordinator<
     for (const resolve of this.waiters) resolve(false);
     this.waiters.clear();
     this.listeners.clear();
+    this.changeListeners.clear();
+    this.announcing.length = 0;
+    this.history.clear();
+    this.changeLog = [];
+    this.changeLogChars = 0;
+    this.draftText = null;
     return true;
   }
 
-  private update(patch: Partial<DocumentPersistenceSnapshot>): void {
+  /** Returns the change this update recorded, if it moved the version. */
+  private update(patch: Partial<DocumentPersistenceSnapshot>): DocumentSourceChange | null {
+    const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
+    let change: DocumentSourceChange | null = null;
+    if (!this.tracking) this.nextChange = null;
+    else {
+      if (this.snapshot.editVersion !== previous.editVersion) change = this.recordVersion(previous);
+      else this.nextChange = null;
+      if (this.snapshot.baselineSource !== previous.baselineSource) {
+        this.baselineVersion = this.confirmedBaselineVersion ?? null;
+      }
+      this.confirmedBaselineVersion = undefined;
+      if (this.snapshot.baselineSource === this.snapshot.draftSource)
+        this.baselineVersion = this.snapshot.editVersion;
+    }
     this.publish();
+    return change;
+  }
+
+  /**
+   * Log the version step from `previous`. A step this owner did not make as a
+   * local edit (an adopted or merged outside change) moves the undo history
+   * over it instead of becoming a step.
+   */
+  private recordVersion(previous: DocumentPersistenceSnapshot): DocumentSourceChange {
+    const planned = this.nextChange;
+    this.nextChange = null;
+    const before = previous.draftSource;
+    const after = this.snapshot.draftSource;
+    let patches = planned?.patches ?? null;
+    if (patches !== null && planned?.kind === "external") {
+      // A format's merge patches are trusted only when they reproduce its source.
+      try {
+        if (applyExactSourcePatches(before, patches) !== after) patches = null;
+      } catch {
+        patches = null;
+      }
+    }
+    patches ??= before === after ? [] : diffSourceLines(before, after);
+    const kind = planned?.kind ?? "external";
+    if (kind === "external") this.history.rebase(patches);
+    const change: DocumentSourceChange = {
+      fromVersion: previous.editVersion,
+      toVersion: this.snapshot.editVersion,
+      patches,
+      origin: planned?.origin ?? "external",
+      kind,
+    };
+    this.changeLog.push(change);
+    for (const patch of patches)
+      this.changeLogChars += patch.removed.length + patch.replacement.length;
+    const maxEntries = this.options.changeLog?.maxEntries ?? 1_024;
+    const maxChars = this.options.changeLog?.maxChars ?? 4_000_000;
+    while (
+      this.changeLog.length > 1 &&
+      (this.changeLog.length > maxEntries || this.changeLogChars > maxChars)
+    ) {
+      for (const patch of this.changeLog.shift()!.patches)
+        this.changeLogChars -= patch.removed.length + patch.replacement.length;
+    }
+    this.announcing.push(change);
+    return change;
   }
 
   private publish(): void {
@@ -936,6 +1226,8 @@ export class DocumentPersistenceCoordinator<
         this.snapshot.attention === null &&
         (this.retryTimer !== null || (!this.connected && needsPublication && !this.stoppedWrite)),
       transitionVersion: this.snapshot.transitionVersion + 1,
+      canUndo: this.history.canUndo,
+      canRedo: this.history.canRedo,
       error:
         !this.connected &&
         needsPublication &&
@@ -946,6 +1238,7 @@ export class DocumentPersistenceCoordinator<
             ? null
             : this.snapshot.error,
     };
+    this.announceChanges();
     for (const listener of this.listeners) {
       try {
         listener();
@@ -956,6 +1249,31 @@ export class DocumentPersistenceCoordinator<
     if (this.snapshot.conflict === null) this.conflictStopped = false;
     this.keepLocalOverConflict();
     this.settleWaiters();
+  }
+
+  /**
+   * Every change listener hears every change once, in version order. A change
+   * made by a listener is queued and announced after the current one reaches
+   * all listeners, never nested inside it.
+   */
+  private announceChanges(): void {
+    if (this.announcingNow) return;
+    this.announcingNow = true;
+    try {
+      for (let change = this.announcing.shift(); change; change = this.announcing.shift()) {
+        // A listener added during delivery starts from the snapshot, which already holds this change.
+        for (const listener of Array.from(this.changeListeners)) {
+          if (this.disposed || !this.changeListeners.has(listener)) continue;
+          try {
+            listener(change);
+          } catch (error) {
+            console.error("Document change observer failed:", error);
+          }
+        }
+      }
+    } finally {
+      this.announcingNow = false;
+    }
   }
 
   private settleWaiters(): void {
@@ -1022,13 +1340,7 @@ export class DocumentPersistenceCoordinator<
     ) {
       return;
     }
-    if (
-      this.snapshot.attention !== null &&
-      this.readRequest?.purpose.type !== "refusal" &&
-      this.readRequest?.purpose.type !== "retained" &&
-      this.readRequest?.purpose.type !== "review"
-    )
-      return;
+    if (this.snapshot.attention !== null && this.readRequest?.purpose.type !== "retained") return;
     if (this.readRequest !== null) {
       const request = this.readRequest;
       this.readRequest = null;
@@ -1052,7 +1364,9 @@ export class DocumentPersistenceCoordinator<
       this.snapshot.currentMissing ||
       this.snapshot.draftSource !== this.snapshot.baselineSource
     ) {
-      this.startWrite(beginDocumentSave(this.snapshot)!);
+      const intent = beginDocumentSave(this.snapshot)!;
+      this.issuedIntents.add(intent);
+      this.startWrite(intent);
     } else if (this.requestedGeneration > this.reconciledGeneration) {
       this.startRead({ purpose: { type: "freshness" } });
     } else {
@@ -1081,6 +1395,7 @@ export class DocumentPersistenceCoordinator<
       this.replayingEarlierSave = false;
       this.reconciliationCount = 0;
       this.retryCount = 0;
+      this.confirmedBaselineVersion = this.issuedIntents.has(intent) ? intent.editVersion : null;
       this.update({
         baselineSource: intent.source,
         baselineRevision: result.revision,
@@ -1136,77 +1451,7 @@ export class DocumentPersistenceCoordinator<
         await this.performRetainedRead(operation);
         return;
       }
-      const disk = await (operation.request.purpose.type === "refusal" ||
-      operation.request.purpose.type === "review"
-        ? (this.io.readForReview?.() ?? this.io.read())
-        : this.io.read());
-      if (operation.request.purpose.type === "refusal") {
-        const purpose = operation.request.purpose;
-        if (this.readOperation?.id !== operation.id) return;
-        this.readOperation = null;
-        if (disk.publicationAttention) {
-          this.observePublicationAttention(disk.publicationAttention);
-          operation.request.resolve?.(false);
-          return;
-        }
-        const accepted =
-          this.snapshot.publicationOutcome === "unchanged" &&
-          this.externalUpdateHolds.size === 0 &&
-          operation.externalUpdatesGeneration === this.externalUpdatesGeneration &&
-          operation.generation === this.requestedGeneration &&
-          purpose.editVersion === this.snapshot.editVersion &&
-          disk.revision === purpose.currentRevision &&
-          (purpose.currentRevision === null ? disk.missing === true : disk.missing !== true) &&
-          !disk.truncated &&
-          !disk.readOnly;
-        if (accepted) {
-          this.ambiguousIntent = null;
-          this.publicationUncertain = false;
-          this.verificationNeeded = false;
-          this.reconciledGeneration = operation.generation;
-          this.missingCreationHold = disk.missing === true;
-          this.update({
-            ...(disk.missing
-              ? { currentMissing: true, conflict: null }
-              : {
-                  currentMissing: false,
-                  baselineSource: disk.source,
-                  baselineRevision: disk.revision,
-                  conflict:
-                    disk.source === this.snapshot.draftSource
-                      ? null
-                      : { externalSource: disk.source, externalRevision: disk.revision },
-                }),
-            attention: null,
-            publicationOutcome: null,
-            attentionMutationId: null,
-            error: null,
-          });
-        } else this.publish();
-        operation.request.resolve?.(accepted);
-        return;
-      }
-      if (operation.request.purpose.type === "review") {
-        if (this.readOperation?.id !== operation.id) {
-          operation.request.review?.(null);
-          return;
-        }
-        if (disk.publicationAttention && this.snapshot.publicationAttention === null)
-          this.observePublicationAttention(disk.publicationAttention);
-        const valid =
-          this.readOperation?.id === operation.id &&
-          this.externalUpdateHolds.size === 0 &&
-          operation.externalUpdatesGeneration === this.externalUpdatesGeneration &&
-          !disk.truncated &&
-          !disk.readOnly &&
-          (disk.publicationAttention == null ||
-            disk.publicationAttention.recoveryId === operation.request.purpose.recoveryId);
-        this.readOperation = null;
-        operation.request.review?.(valid ? disk : null);
-        this.publish();
-        return;
-      }
-      if (disk.missing) throw new Error("Missing current files require explicit readonly review.");
+      const disk = await this.io.read();
       if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
       if (
@@ -1257,11 +1502,6 @@ export class DocumentPersistenceCoordinator<
     } catch (error) {
       if (this.readOperation?.id !== operation.id) return;
       this.readOperation = null;
-      if (operation.request.purpose.type === "review") {
-        operation.request.review?.(null);
-        this.publish();
-        return;
-      }
       if (
         this.externalUpdateHolds.size > 0 ||
         operation.externalUpdatesGeneration !== this.externalUpdatesGeneration
@@ -1269,10 +1509,7 @@ export class DocumentPersistenceCoordinator<
         this.deferHeldRead(operation);
         return;
       }
-      if (
-        operation.request.purpose.type === "retained" ||
-        operation.request.purpose.type === "refusal"
-      ) {
+      if (operation.request.purpose.type === "retained") {
         operation.request.resolve?.(false);
         this.publish();
         return;
@@ -1558,6 +1795,9 @@ export class DocumentPersistenceCoordinator<
     if (matchesDraft || matchesAttempt || matchesBaseline) {
       this.publicationUncertain = false;
       const adopt = matchesDraft || clean;
+      if (!adopt && matchesAttempt && !matchesBaseline)
+        this.confirmedBaselineVersion =
+          attempted !== null && this.issuedIntents.has(attempted) ? attempted.editVersion : null;
       this.update({
         baselineSource: disk.source,
         baselineRevision: disk.revision,
@@ -1577,6 +1817,10 @@ export class DocumentPersistenceCoordinator<
     }
     if (canReconcile) {
       const merged = this.reconcile(current.baselineSource, current.draftSource, disk.source);
+      const mergedPatches =
+        merged !== null && "patches" in merged && Array.isArray(merged.patches)
+          ? (merged.patches as readonly DocumentSourcePatch[])
+          : null;
       if (this.externalUpdateHolds.size > 0) {
         this.verificationNeeded = true;
         return false;
@@ -1613,6 +1857,16 @@ export class DocumentPersistenceCoordinator<
             }
             this.reconciliationCount = clean ? 0 : this.reconciliationCount + 1;
             this.publicationUncertain = false;
+            let exact: readonly ExactSourcePatch[] | null = null;
+            try {
+              exact =
+                mergedPatches === null || !this.tracking
+                  ? null
+                  : exactSourcePatches(current.draftSource, mergedPatches);
+            } catch {
+              exact = null;
+            }
+            this.nextChange = { patches: exact, origin: "external", kind: "external" };
             this.update({
               baselineSource: disk.source,
               baselineRevision: disk.revision,
@@ -1658,8 +1912,22 @@ export class DocumentPersistenceCoordinator<
 
   /** A strategy defect keeps the explicit conflict choices instead of failing the read. */
   private reconcile(baselineSource: string, draftSource: string, diskSource: string): R | null {
+    // Pinned to the versions merged now, even if the strategy reads it later.
+    const { baselineVersion } = this;
+    const draftVersion = this.snapshot.editVersion;
+    const localPatches = () =>
+      this.localPatches(baselineSource, draftSource, baselineVersion, draftVersion);
+    let local: readonly ExactSourcePatch[] | undefined;
+    const context: DocumentReconcileContext = {
+      get localPatches() {
+        local ??= localPatches();
+        return local;
+      },
+    };
     try {
-      return this.options.reconcile(baselineSource, draftSource, diskSource);
+      return this.tracking
+        ? this.options.reconcile(baselineSource, draftSource, diskSource, context)
+        : this.options.reconcile(baselineSource, draftSource, diskSource);
     } catch (error) {
       console.error("Document reconciliation failed:", error);
       return null;

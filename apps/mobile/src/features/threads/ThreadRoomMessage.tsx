@@ -1,5 +1,6 @@
-import type { ChatAttachment, ScopedThreadRef } from "@t3tools/contracts";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { type ReactNode, useRef, useState } from "react";
 import { View } from "react-native";

@@ -1,13 +1,17 @@
 import * as Schema from "effect/Schema";
-import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useState } from "react";
+import { type PointerEvent as ReactPointerEvent, useLayoutEffect } from "react";
 
-import { getLocalStorageItem, setLocalStorageItem } from "./useLocalStorage";
+import { useLocalStorage, writeLocalStorageValue } from "./useLocalStorage";
 import { useResizeDrag } from "./useResizeDrag";
 import { useStableCallback } from "./useStableCallback";
 
-// SCIENT-FORK: switching tabs remounts the file explorer. Retain this window's width.
+// Null while no width is saved, so an unsaved width survives a responsive default changing.
+const StoredWidthSchema = Schema.NullOr(Schema.Finite);
+
+// SCIENT-FORK:START — switching tabs remounts the file explorer. An additional app window keeps
+// its own width instead of following the widths other windows save.
 const windowWidths = new Map<string, number>();
-const WidthSchema = Schema.Finite;
+// SCIENT-FORK:END
 
 /** The host must size itself from this custom property. */
 export const RESIZABLE_WIDTH_PROPERTY = "--resizable-width";
@@ -42,39 +46,30 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     return Math.max(minWidth, Math.min(maxWidth, value));
   };
 
-  const readWidth = (): number | null => {
-    if (typeof window === "undefined") return null;
-    try {
-      if (window.desktopBridge?.additionalAppWindow === undefined)
-        return getLocalStorageItem(storageKey, WidthSchema);
-      const width = windowWidths.get(storageKey) ?? getLocalStorageItem(storageKey, WidthSchema);
-      if (width !== null) windowWidths.set(storageKey, width);
-      return width;
-    } catch (error) {
-      console.error("Could not read persisted panel width.", error);
-      return null;
-    }
-  };
-  const [widthState, setWidthState] = useState(() => ({ storageKey, width: readWidth() }));
-  if (widthState.storageKey !== storageKey) {
-    setWidthState({ storageKey, width: readWidth() });
-  }
-
-  const clampedWidth = clamp(widthState.width ?? defaultWidth);
+  // Panels that share a key follow each other's drags, in this tab and in others.
+  // SCIENT-FORK:START — an additional app window keeps its own width.
+  const [sharedWidth] = useLocalStorage(storageKey, null, StoredWidthSchema);
+  const additionalWindow =
+    typeof window !== "undefined" && window.desktopBridge?.additionalAppWindow !== undefined;
+  const storedWidth = additionalWindow
+    ? (windowWidths.get(storageKey) ?? sharedWidth)
+    : sharedWidth;
+  if (additionalWindow && storedWidth !== null) windowWidths.set(storageKey, storedWidth);
+  // SCIENT-FORK:END
+  const clampedWidth = clamp(storedWidth ?? defaultWidth);
   const restoreWidth = useStableCallback((host: HTMLElement | null) => {
     host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${clampedWidth}px`);
   });
+  const currentStorageKey = useStableCallback(() => storageKey);
 
   const commitWidth = (nextStorageKey: string, nextWidth: number) => {
-    // Resizing remains usable for this session when browser storage is unavailable.
-    setWidthState({ storageKey: nextStorageKey, width: nextWidth });
-    try {
-      if (window.desktopBridge?.additionalAppWindow !== undefined)
-        windowWidths.set(nextStorageKey, nextWidth);
-      setLocalStorageItem(nextStorageKey, nextWidth, WidthSchema);
-    } catch (error) {
-      console.error("Could not persist panel width.", error);
-    }
+    // SCIENT-FORK:START
+    if (additionalWindow) windowWidths.set(nextStorageKey, nextWidth);
+    // SCIENT-FORK:END
+    // A width storage rejects still applies for this session.
+    return writeLocalStorageValue(nextStorageKey, nextWidth, null, StoredWidthSchema, {
+      keepRejected: true,
+    });
   };
 
   const drag = useResizeDrag<HTMLElement>((event) => {
@@ -95,11 +90,11 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
       },
       finish(finalWidth, moved) {
         if (moved) commitWidth(startStorageKey, finalWidth);
-        else restoreWidth(host);
+        if (!moved || currentStorageKey() !== startStorageKey) restoreWidth(host);
       },
       cleanup(committed) {
         host?.style.removeProperty("transition-property");
-        if (!committed) host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${startWidth}px`);
+        if (!committed) restoreWidth(host);
       },
     };
   });

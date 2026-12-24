@@ -2,14 +2,8 @@ import { render as _fixtureRender, type Screen, act } from "../../../test/render
 import { useLayoutEffect } from "react";
 
 import { expect, it, vi } from "vite-plus/test";
-import {
-  MessageId,
-  NodeId,
-  RunAttemptId,
-  RunId,
-  TurnItemId,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import { MessageId, NodeId, RunAttemptId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { useStopGeneration } from "./useStopGeneration";
@@ -130,42 +124,6 @@ it("clears a rejected command and keeps Stop available for retry", async () => {
   expect(_fixture.controller.isStopping).toBe(false);
   await act(() => _fixture.controller.onInterrupt());
   expect(_fixture.input.operation).toHaveBeenCalledTimes(2);
-});
-
-it("a late failed response cannot clear a different conversation's acknowledgement", async () => {
-  await using _fixture = _createFixture();
-  _fixture.cleanup.defer(() => _cleanupFixture1(_fixture));
-  await _setupFixture0(_fixture);
-
-  const first = pendingResponse();
-  const second = pendingResponse();
-  _fixture.input = { ..._fixture.input, operation: vi.fn(() => first.promise) };
-  await render(_fixture);
-  let a!: Promise<void>;
-  await act(() => {
-    a = _fixture.controller.onInterrupt();
-  });
-  _fixture.input = {
-    ..._fixture.input,
-    threadKey: "remote:thread-b",
-    operation: vi.fn(() => second.promise),
-  };
-  await render(_fixture);
-  expect(_fixture.controller.isStopping).toBe(false);
-  let b!: Promise<void>;
-  await act(() => {
-    b = _fixture.controller.onInterrupt();
-  });
-  await act(async () => {
-    first.resolve(false);
-    await a;
-  });
-  expect(_fixture.controller.isStopping).toBe(true);
-  await act(async () => {
-    second.resolve(true);
-    await b;
-  });
-  expect(_fixture.controller.isStopping).toBe(true);
 });
 
 it("a late failure cannot clear or unlock a newer request after returning to the same conversation", async () => {

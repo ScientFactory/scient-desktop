@@ -12,22 +12,21 @@ import {
   type SpeechSynthesisRequest,
   type SpeechSynthesisCatalog,
   type SpeechSynthesisWord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/readAloud";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
+import { SettingsSecretValue, isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import {
   CloudSpeechApiKey,
   CloudSpeechError,
   CloudSpeechModel,
   CloudSpeechModelId,
-  SettingsSecretValue,
-  isSecretReference,
-  type SecretReference,
-  type ServerSettingsError,
+  EnvironmentSpeechTranscriptionResult,
   type CloudSpeechKeys,
   type CloudSpeechProvider,
-  EnvironmentSpeechTranscriptionResult,
   type SpeechAudioEncoding,
   type SpeechTranscriptionOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { splitReadAloudSpans } from "@t3tools/shared/read-aloud";
 import {
@@ -43,7 +42,10 @@ import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { isEncodableFormat, MAX_SYNTHESIS_BYTES, streamingMp3Encoder } from "./synthesisAudio.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -148,6 +150,8 @@ const endpoints = {
   elevenlabs: { url: "https://api.elevenlabs.io/v1/speech-to-text", model: "scribe_v3" },
 };
 const ELEVENLABS_API = "https://api.elevenlabs.io";
+// Library voices list every verified language, up to about 28 KB each, so 100 can pass 1 MiB.
+const MAX_ELEVENLABS_CATALOG_BYTES = 4 * 1024 * 1024;
 const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
 // George, a premade voice every account has, as in ElevenLabs' own examples.
 const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
@@ -223,22 +227,28 @@ const CLOUD_SYNTHESIS_TEXT_LIMIT = 1000;
 const XAI_SPEECH_RATE = 24_000;
 const SYNTHESIS_STALL_TIMEOUT = "30 seconds";
 
-function elevenLabsAudioBody(audio: ArrayBuffer, language: string, hints: readonly string[]) {
+// Terms a provider rejects are left out before its slots fill, so they take none of them.
+const acceptsRecognitionTerm: Partial<Record<CloudSpeechProvider, (term: string) => boolean>> = {
+  // Scribe accepts key terms of up to 50 characters and five words.
+  elevenlabs: (term) => term.length <= 50 && term.split(/\s+/).length <= 5,
+  openai: (term) => !/[<>\r\n]/.test(term),
+};
+
+function elevenLabsAudioBody(audio: File, language: string, hints: readonly string[]) {
   const form = new FormData();
   form.set("model_id", endpoints.elevenlabs.model);
   if (language !== "auto") form.set("language_code", language);
-  // Scribe accepts key terms of up to 50 characters and five words.
   for (const term of hints) {
-    if (term.length <= 50 && term.split(/\s+/).length <= 5) form.append("keyterms", term);
+    form.append("keyterms", term);
   }
   form.set("tag_audio_events", "false");
-  form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
+  form.set("file", audio);
   return HttpClientRequest.bodyFormData(form);
 }
 
 function audioBody(
   provider: "openai" | "xai",
-  audio: ArrayBuffer,
+  audio: File,
   language: string,
   options: SpeechTranscriptionOptions,
   hints: readonly string[],
@@ -247,7 +257,6 @@ function audioBody(
   form.set("model", endpoints[provider].model);
   if (language !== "auto") form.set(provider === "openai" ? "languages[]" : "language", language);
   for (const term of hints) {
-    if (provider === "openai" && /[<>\r\n]/.test(term)) continue;
     form.append(provider === "openai" ? "keywords[]" : "keyterm", term);
   }
   if (provider === "xai") {
@@ -259,19 +268,23 @@ function audioBody(
     if (!options.speechSilenceFiltering) form.set("vad_threshold", "0");
   }
   // xAI ignores options that follow the file part.
-  form.set("file", new Blob([audio], { type: "audio/wav" }), "dictation.wav");
+  form.set("file", audio);
   return HttpClientRequest.bodyFormData(form);
 }
 
 function openRouterBody(
   model: string,
-  audio: ArrayBuffer,
+  audio: Uint8Array,
   language: string,
+  format: "wav" | "m4a",
   hints: readonly string[],
 ) {
   return HttpClientRequest.bodyJsonUnsafe({
     model,
-    input_audio: { data: Buffer.from(audio).toString("base64"), format: "wav" },
+    input_audio: {
+      data: Buffer.from(audio.buffer, audio.byteOffset, audio.byteLength).toString("base64"),
+      format,
+    },
     ...(language !== "auto" ? { language } : {}),
     provider: {
       zdr: true,
@@ -305,7 +318,7 @@ export class CloudSpeech extends Context.Service<
       pcm: Uint8Array,
       options: SpeechTranscriptionOptions,
       model?: string | undefined,
-      encoding?: SpeechAudioEncoding,
+      encoding?: SpeechAudioEncoding | "m4a",
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
   }
 >()("t3/speech/CloudSpeech") {}
@@ -456,7 +469,7 @@ export const layer = Layer.effect(
                 reason: synthesisErrorReason(response.status),
               });
             return new TextDecoder().decode(
-              yield* readSynthesisBody(response, provider, 1024 * 1024),
+              yield* readSynthesisBody(response, provider, MAX_ELEVENLABS_CATALOG_BYTES),
             );
           });
           if (provider === "elevenlabs") {
@@ -856,28 +869,31 @@ export const layer = Layer.effect(
         pcm: Uint8Array,
         options: SpeechTranscriptionOptions,
         model?: string,
-        encoding: SpeechAudioEncoding = "float32",
+        encoding: SpeechAudioEncoding | "m4a" = "float32",
       ) {
         const source = yield* sourceFor(provider);
         if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
         if (provider === "openrouter" && (!model || !isModelId(model)))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
         // PCM16 goes straight into the WAV container without a Float32 widening round-trip.
-        const wavInput = yield* Effect.try({
-          try: (): Float32Array | { readonly s16le: Uint8Array } => {
-            if (encoding === "pcm16") {
-              if (pcm.byteLength === 0 || pcm.byteLength % Int16Array.BYTES_PER_ELEMENT !== 0)
-                throw new Error("Invalid PCM16 audio.");
-              return { s16le: pcm };
-            }
-            return decodeSpeechPcm(pcm);
-          },
-          catch: () =>
-            new SpeechInvalidAudioError({
-              byteLength: pcm.byteLength,
-              message: "Invalid PCM audio.",
-            }),
-        });
+        const audio =
+          encoding === "m4a"
+            ? pcm
+            : yield* Effect.try({
+                try: () => {
+                  if (encoding === "pcm16") {
+                    if (pcm.byteLength === 0 || pcm.byteLength % Int16Array.BYTES_PER_ELEMENT !== 0)
+                      throw new Error("Invalid PCM16 audio.");
+                    return encodeSpeechWav({ s16le: pcm });
+                  }
+                  return encodeSpeechWav(decodeSpeechPcm(pcm));
+                },
+                catch: () =>
+                  new SpeechInvalidAudioError({
+                    byteLength: pcm.byteLength,
+                    message: "Invalid PCM audio.",
+                  }),
+              });
         const language = effectiveSpeechLanguage(cloudSpeechLanguages, options.speechLanguage);
         // A vault that locked since the last recording must not authorize a new upload.
         if (isSecretReference(source)) yield* resolver.invalidate([source]);
@@ -892,19 +908,30 @@ export const layer = Layer.effect(
         if (!isApiKey(key)) return yield* unreadable();
         if (provider === "openrouter" && !(yield* models).some((entry) => entry.id === model))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
-        const audio = encodeSpeechWav(wavInput).buffer;
         const { hints, spell } = legacyUploadVocabulary(
           options,
           (yield* settings.getSettings).transcriptionWords,
           language,
+          acceptsRecognitionTerm[provider],
         );
+        const format = encoding === "m4a" ? "m4a" : "wav";
+        const file = () =>
+          new File(
+            [
+              audio.buffer instanceof ArrayBuffer
+                ? new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength)
+                : Uint8Array.from(audio),
+            ],
+            `dictation.${format}`,
+            { type: format === "m4a" ? "audio/mp4" : "audio/wav" },
+          );
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           authorize(provider, key),
           provider === "openrouter"
-            ? openRouterBody(model!, audio, language, hints)
+            ? openRouterBody(model!, audio, language, format, hints)
             : provider === "elevenlabs"
-              ? elevenLabsAudioBody(audio, language, hints)
-              : audioBody(provider, audio, language, options, hints),
+              ? elevenLabsAudioBody(file(), language, hints)
+              : audioBody(provider, file(), language, options, hints),
         );
         const unavailable = (cause: unknown) =>
           new CloudSpeechError({ provider, reason: "unavailable", cause });

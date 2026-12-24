@@ -1,37 +1,41 @@
+import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
-  WORKTREE_SETUP_STAGE_ORDER,
-  type ChatAttachment,
   type MessageId,
-  type ModelSelection,
   type PlanId,
-  type OrchestrationV2Actor,
-  type OrchestrationV2CreationSource,
-  type OrchestrationV2DelegatedFrom,
-  type OrchestrationV2WorkflowOrigin,
-  type OrchestrationV2LinkOrigin,
-  type OrchestrationV2LinkedSender,
-  type OrchestrationV2ProviderThreadNativeMetadata,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadLaunchInput,
-  type ProviderDriverKind,
-  type ProviderInteractionMode,
-  type ThreadGroup,
-  type ThreadToolOverrides,
   ProjectId,
   type RunId,
-  type RuntimeMode,
   type ScheduledTaskId,
-  type GitCommandError,
-  type GitManagerServiceError,
-  TaskFolderError,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
+  TaskFolderError,
+} from "@t3tools/contracts/workspaceFolders";
+import { WORKTREE_SETUP_STAGE_ORDER } from "@t3tools/contracts/worktreeSetup";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  OrchestrationV2DelegatedFrom,
+  OrchestrationV2WorkflowOrigin,
+  OrchestrationV2LinkOrigin,
+  OrchestrationV2LinkedSender,
+  OrchestrationV2ThreadReference,
+  OrchestrationV2ProviderThreadNativeMetadata,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadLaunchInput,
+  ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ThreadToolOverrides } from "@t3tools/contracts/agentTools";
+import type { GitCommandError } from "@t3tools/contracts/git";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -50,6 +54,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
+  branchNameFromTitle,
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
@@ -80,6 +85,7 @@ import { makeCannotHoldWorktree } from "./scient-fork/EmptyRepositoryWorkspace.t
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
@@ -111,7 +117,9 @@ export interface ThreadLaunchInitialMessage {
   // SCIENT-FORK:END
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+  readonly context?:
+    | import("@t3tools/contracts/composerContext").OrchestrationMessageContext
+    | undefined;
   /** Ask the first run for a result as data matching this JSON Schema. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>> | undefined;
 }
@@ -123,6 +131,7 @@ export interface ThreadLaunchInput {
   readonly projectCheckStartedAt?: string;
   readonly projectId: ProjectId;
   readonly title: string;
+  readonly reviewPullRequest?: ResolvedTarget;
   readonly generateTitle?: boolean;
   /** The caller chose `title`, so a first message keeps it. */
   readonly titleRenamed?: boolean;
@@ -148,6 +157,8 @@ export interface ThreadLaunchInput {
   readonly linkOrigin?: OrchestrationV2LinkOrigin;
   /** The parent there, when that environment's agent delegated this as a task. */
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
+  /** The thread whose agent asked for this launch. */
+  readonly launchedFrom?: OrchestrationV2ThreadReference;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
@@ -191,6 +202,7 @@ export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
       "run-setup-script",
       "create-thread",
       "update-thread",
+      "verify-thread",
       "dispatch-message",
       "release-run",
       "fail-run",
@@ -731,6 +743,7 @@ const make = Effect.gen(function* () {
     let createdWorktreePath: string | null = null;
     let createdBranch: string | null = null;
     let createdTaskFolder: string | null = null;
+    let launchRepositories: ReadonlySet<string> | undefined;
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     let workspaceReleased = false;
@@ -764,6 +777,26 @@ const make = Effect.gen(function* () {
             yield* serverSettings.getSettings,
             input.projectId,
           ).settings;
+          // The agent waits for this name, so a title that somebody chose for the work gives it
+          // without a model. One that only repeats the start of the prompt was not chosen.
+          if (settings.branchNamingMode === "static") {
+            const { thread } = yield* threads.getThreadRecords(threadId, []);
+            const name =
+              (thread.titleRenamed === true ||
+                thread.lineage.relationshipToParent === "subagent") &&
+              !message.text.trimStart().startsWith(thread.title.replace(/\.{3}$/, ""))
+                ? branchNameFromTitle(thread.title)
+                : null;
+            if (name !== null) {
+              return {
+                branch: formatGeneratedBranchName(name, {
+                  mode: "static",
+                  prefix: settings.branchNamePrefix,
+                  instructions: "",
+                }),
+              };
+            }
+          }
           const modelSelection =
             settings.sourceControlWriterModelSelection === null
               ? settings.textGenerationModelSelection
@@ -772,27 +805,20 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration
-            .generateBranchName({
-              naming: {
-                mode: settings.branchNamingMode,
-                prefix: settings.branchNamePrefix,
-                instructions: settings.branchNameInstructions,
-              },
-              cwd,
-              message: message.text,
-              attachments: message.attachments,
-              ...(message.context ? { context: message.context } : {}),
-              modelSelection,
-              projectId: input.projectId,
-              responseTimeout: BRANCH_NAME_TIMEOUT,
-            })
-            .pipe(
-              Effect.map((result) => ({
-                branch: result.branch,
-                exactName: settings.branchNamingMode === "custom",
-              })),
-            );
+          return yield* textGeneration.generateBranchName({
+            naming: {
+              mode: settings.branchNamingMode,
+              prefix: settings.branchNamePrefix,
+              instructions: settings.branchNameInstructions,
+            },
+            cwd,
+            message: message.text,
+            attachments: message.attachments,
+            ...(message.context ? { context: message.context } : {}),
+            modelSelection,
+            projectId: input.projectId,
+            responseTimeout: BRANCH_NAME_TIMEOUT,
+          });
         },
       );
 
@@ -1034,9 +1060,17 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(
                   Effect.map((created) => {
+                    // A repository added later can check out a branch the user already had.
+                    launchRepositories = new Set([
+                      created.taskFolder.projectRoot,
+                      ...created.taskFolder.repositories.map((entry) => entry.repositoryPath),
+                    ]);
                     leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                       created.skippedRepositories,
                     );
+                    if (created.existingBranchIn?.size) {
+                      launchRepositories = launchRepositories.difference(created.existingBranchIn);
+                    }
                     return {
                       path: created.taskFolder.projectPath,
                       refName: created.branch,
@@ -1107,37 +1141,39 @@ const make = Effect.gen(function* () {
             ? generateBranchNameFor(worktreeCwd, initialMessage)
             : Fiber.join(branchName);
         branchRename = yield* generatedName.pipe(
-          Effect.flatMap(({ branch: newBranch, exactName }) =>
-            Effect.suspend(
-              (): Effect.Effect<
-                { readonly branch: string },
-                GitManagerServiceError | TaskFolderError
-              > =>
-                createdTaskFolder === null
-                  ? git.renameBranch({
-                      cwd: worktreeCwd,
-                      oldBranch,
-                      newBranch,
-                      ...(exactName ? { exactName: true } : {}),
-                    })
-                  : taskFolders.renameBranch({
-                      root: createdTaskFolder,
-                      oldBranch,
-                      newBranch,
-                      ...(exactName ? { exactName: true } : {}),
-                    }),
-            ).pipe(
-              // A cancel must see the renamed branch, or its cleanup deletes the old name.
-              Effect.tap((renamed) =>
-                Effect.sync(() => {
-                  createdBranch = renamed.branch;
-                }),
-              ),
-              Effect.uninterruptible,
-            ),
-          ),
-          Effect.flatMap((renamed) =>
+          Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {
+              // Finish the rename and all shared thread updates before cleanup or retry.
+              // A reused task folder renames as a whole only when the thread owns all of it.
+              const existingFolder =
+                createdTaskFolder === null && input.workspaceStrategy.type === "existing_worktree"
+                  ? yield* taskFolders
+                      .find(worktreeCwd)
+                      .pipe(
+                        Effect.map((taskFolder) =>
+                          taskFolder !== null &&
+                          path.resolve(taskFolder.projectPath) === path.resolve(worktreeCwd)
+                            ? taskFolder
+                            : null,
+                        ),
+                      )
+                  : null;
+              const taskFolderRoot = createdTaskFolder ?? existingFolder?.root ?? null;
+              const renamed =
+                taskFolderRoot === null
+                  ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
+                  : yield* taskFolders.renameBranch({
+                      root: taskFolderRoot,
+                      oldBranch,
+                      newBranch,
+                    });
+              const sharedPaths = [
+                worktreeCwd,
+                ...(existingFolder?.repositories ?? [])
+                  .map((repository) => repository.worktreePath)
+                  .filter((checkout) => checkout !== worktreeCwd),
+              ];
+              createdBranch = renamed.branch;
               yield* threads
                 .dispatch({
                   type: "thread.metadata.update",
@@ -1159,10 +1195,12 @@ const make = Effect.gen(function* () {
               // Update parents first so children inherit names; reread each pass for newly updated descendants.
               const visited = new Set([threadId]);
               while (true) {
-                const snapshot = yield* threads.getShellSnapshot({ worktreePath: worktreeCwd });
-                const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
-                  (thread) => !visited.has(thread.id) && thread.branch === oldBranch,
+                const snapshots = yield* Effect.forEach(sharedPaths, (worktreePath) =>
+                  threads.getShellSnapshot({ worktreePath }),
                 );
+                const sharing = snapshots
+                  .flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads])
+                  .filter((thread) => !visited.has(thread.id) && thread.branch === oldBranch);
                 if (sharing.length === 0) break;
                 for (const thread of sharing) {
                   visited.add(thread.id);
@@ -1173,7 +1211,7 @@ const make = Effect.gen(function* () {
                       threadId: thread.id,
                       branch: renamed.branch,
                       expectedBranch: oldBranch,
-                      expectedWorktreePath: worktreeCwd,
+                      expectedWorktreePath: thread.worktreePath,
                     })
                     .pipe(
                       Effect.catchCause((cause) =>
@@ -1185,7 +1223,7 @@ const make = Effect.gen(function* () {
                     );
                 }
               }
-            }),
+            }).pipe(Effect.uninterruptible),
           ),
           Effect.catchCause((cause) =>
             Effect.logWarning("Thread worktree branch rename failed", {
@@ -1265,6 +1303,8 @@ const make = Effect.gen(function* () {
               yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
               return;
             }
+            // A composer may have scanned the worktree before the script linked its skills.
+            yield* providerRegistry.rescanWorkspace(setup.cwd);
             yield* setupTracker.stageStatus(
               threadId,
               "setup-script",
@@ -1326,8 +1366,9 @@ const make = Effect.gen(function* () {
       Effect.onError((cause) =>
         Effect.gen(function* () {
           const cancelled = Cause.hasInterruptsOnly(cause);
-          // Not yet handed to a rename, so nothing will use the name.
-          if (branchRename === null) yield* stopBranchName;
+          // Stop any in-flight branch name generation or rename before settling or retrying.
+          yield* stopBranchName;
+          if (branchRename !== null) yield* Fiber.interrupt(branchRename);
           yield* setupTracker.finish(
             threadId,
             cancelled ? "cancelled" : "failed",
@@ -1337,14 +1378,11 @@ const make = Effect.gen(function* () {
             yield* terminals
               .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
               .pipe(Effect.ignore);
-          // A released run owns its checkout; failed removal retains the durable binding.
           if (
             tracked &&
             createdWorktreePath &&
             ((cancelled && !workspaceReleased) || !workspaceRecorded)
           ) {
-            if (branchRename !== null) yield* Fiber.interrupt(branchRename);
-            yield* stopBranchName;
             const removedPath = createdWorktreePath;
             const removedBranch = createdBranch;
             const removedTaskFolder = createdTaskFolder;
@@ -1377,6 +1415,7 @@ const make = Effect.gen(function* () {
                         forget: true,
                         projectCommands: projectCommandsNow,
                         deleteBranch: removedBranch ?? undefined,
+                        deleteBranchIn: launchRepositories,
                       })
                       .pipe(
                         Effect.flatMap(({ kept }) =>
@@ -1407,6 +1446,11 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(Effect.ignore);
             }).pipe(
+              // An in-flight repository add must record its checkout before removal reads the folder.
+              (cleanup) =>
+                removedTaskFolder === null
+                  ? cleanup
+                  : withWorkspaceLease(path.resolve(removedPath), cleanup),
               // SCIENT-FORK:START — the setup status says why the abandoned checkout stayed.
               Effect.tapCause((removeCause) =>
                 setupTracker.finish(
@@ -1493,6 +1537,7 @@ const make = Effect.gen(function* () {
                   ),
                 ),
             ),
+            // oxlint-disable-next-line t3code/no-unbounded-retry -- nothing else moves the run out of preparing; ends when storage recovers, the run settles another way, or the fiber is interrupted
             Effect.retry(
               Schedule.exponential("1 second").pipe(
                 Schedule.modifyDelay(({ duration }) =>
@@ -1742,6 +1787,9 @@ const make = Effect.gen(function* () {
               interactionMode: input.interactionMode,
               branch: initialBranch,
               worktreePath: initialWorktreePath,
+              ...(input.reviewPullRequest === undefined
+                ? {}
+                : { reviewPullRequest: input.reviewPullRequest }),
               ...(input.toolOverrides === undefined ? {} : { toolOverrides: input.toolOverrides }),
               ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.importedNativeThread === undefined
@@ -1749,6 +1797,7 @@ const make = Effect.gen(function* () {
                 : { importedNativeThread: input.importedNativeThread }),
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+              ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
@@ -1768,11 +1817,20 @@ const make = Effect.gen(function* () {
       const threadId =
         claimed.storedEvents.find((stored) => stored.event.type.startsWith("thread."))?.event
           .threadId ?? candidateThreadId;
+      const claimIncludesMessage = claimed.storedEvents.some(
+        (stored) => stored.event.type === "run.created",
+      );
+      // Only a fresh claim carrying the message owns this attempt's attachment copies.
+      const verificationError = mapError(
+        input,
+        claimIncludesMessage && !claimed.replayed ? "verify-thread" : "resolve-project",
+        threadId,
+      );
       const committedThread = yield* threads
         .getThreadShell(threadId)
-        .pipe(Effect.mapError(mapError(input, "resolve-project", threadId)));
+        .pipe(Effect.mapError(verificationError));
       if (committedThread?.projectId !== input.projectId) {
-        return yield* mapError(input, "resolve-project", threadId)("Project identity changed.");
+        return yield* verificationError("Project identity changed.");
       }
       let runId: RunId | null = null;
       let messageSequence: number | undefined;
@@ -1781,7 +1839,7 @@ const make = Effect.gen(function* () {
         // A new thread's claim carries its first message. A reused thread, or a replayed
         // claim that carried none, takes it in a command of its own.
         let accepted = claimed;
-        if (!claimed.storedEvents.some((stored) => stored.event.type === "run.created")) {
+        if (!claimIncludesMessage) {
           const messageCommandId = initialMessageCommandId(input.commandId);
           const messageReceipt = yield* readReceipt(input, messageCommandId);
           messageWasAlreadyAccepted = Option.isSome(messageReceipt);

@@ -1,6 +1,8 @@
 name: Promote managed provider runtime updates
 
 on:
+  repository_dispatch:
+    types: [scient-agent-release-published]
   schedule:
     - cron: "17 */2 * * *"
   workflow_dispatch:
@@ -29,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: ${{ fromJSON(inputs.provider && inputs.provider != 'all' && format('["{0}"]', inputs.provider) || '["codex","claudeAgent","antigravity","cursor","droid","pi","omp","scient","muse"]') }}
+        provider: ${{ fromJSON(github.event_name == 'repository_dispatch' && '["scient"]' || inputs.provider && inputs.provider != 'all' && format('["{0}"]', inputs.provider) || '["codex","claudeAgent","antigravity","cursor","droid","pi","omp","scient","muse"]') }}
     uses: ./.github/workflows/managed-provider-runtime-update-provider.yml
     with:
       provider: ${{ matrix.provider }}

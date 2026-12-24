@@ -4,11 +4,11 @@
  * verify again.
  */
 
+import type { AntigravitySettings } from "@t3tools/contracts/settings";
 import type {
-  AntigravitySettings,
   ProviderAuthorizationUrlKind,
   ProviderConnectionMethod,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerLifecycle";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as NodeOS from "node:os";
 import * as Clock from "effect/Clock";

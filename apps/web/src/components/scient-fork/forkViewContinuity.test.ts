@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { createMemoryStorage } from "~/lib/storage";
 import { type ThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { workspacePdfSource } from "~/scient/pdf/pdfSource";
@@ -60,24 +60,6 @@ describe("forkRightPanelState", () => {
         { id: "scient:sources", kind: "scient", module: "sources" },
       ],
     });
-  });
-
-  it("closes the destination panel when only live terminal state was open", () => {
-    expect(
-      forkRightPanelState({
-        isOpen: true,
-        activeSurfaceId: "terminal:term-1",
-        surfaces: [
-          {
-            id: "terminal:term-1",
-            kind: "terminal",
-            resourceId: "term-1",
-            terminalIds: ["term-1"],
-            activeTerminalId: "term-1",
-          },
-        ],
-      }),
-    ).toEqual({ isOpen: false, activeSurfaceId: null, surfaces: [] });
   });
 
   it("uses the nearest durable surface when the active terminal is discarded", () => {

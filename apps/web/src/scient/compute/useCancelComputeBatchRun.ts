@@ -1,4 +1,5 @@
-import type { AnalysisRunSnapshot, EnvironmentId } from "@t3tools/contracts";
+import type { AnalysisRunSnapshot } from "@t3tools/contracts/scientAnalysis";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-react";
 import {
   isAtomCommandInterrupted,

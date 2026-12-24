@@ -53,6 +53,18 @@ export interface DesktopCapturedSignIn {
   readonly usernameFrom: "form" | "earlier-step";
 }
 
+/**
+ * An ID the person typed beside an email on HUJI's texted-code tab, sent once HUJI matched the two
+ * and asked for the code it texted.
+ */
+export interface DesktopHujiIdTyped {
+  readonly tabId: string;
+  readonly profileId: string;
+  readonly url: string;
+  readonly hujiId: string;
+  readonly email: string;
+}
+
 export interface DesktopSignInPage {
   /** "done": past every username, password and code box, the page fully loaded. */
   readonly state: "loading" | "login" | "code" | "done";
@@ -108,6 +120,11 @@ export interface DesktopLoginForm {
   readonly code?: true;
   /** That code box says it takes a one-time code (`autocomplete="one-time-code"`). */
   readonly oneTimeCode?: true;
+  /**
+   * HUJI's sign-in on its "With temporary code" tab (an ID and an email) or its "With OTP" tab (an
+   * ID, then the PIN and code). Its first box takes the ID; absent on older desktops.
+   */
+  readonly hujiStep?: "sms" | "otp";
 }
 
 /**
@@ -168,6 +185,16 @@ export interface DesktopSignInFill {
    * in its current box. Sent only to a desktop whose form reports carry `newPassword`.
    */
   readonly newPassword?: string;
+  /**
+   * The HUJI code tab this fill is for (`DesktopLoginForm.hujiStep`), filled only while it shows
+   * untouched: ID, email or PIN-and-code. A code on the texted-code tab chooses "With OTP" once.
+   * `hujiCodeExpected`: a fresher code goes only over that earlier one, still as Scient typed it.
+   */
+  readonly hujiStep?: "sms" | "otp";
+  readonly hujiId?: string;
+  readonly hujiEmail?: string;
+  readonly hujiCode?: string;
+  readonly hujiCodeExpected?: string;
 }
 
 /** Scient Accounts members of the desktop bridge (`ScientDesktopBridge.accounts`). */
@@ -488,6 +515,8 @@ export interface DesktopAccountsBridge {
   readonly seekPasswordPage?: (tabId: string, origin: string) => Promise<boolean>;
   readonly onLoginFormDetected?: (listener: (form: DesktopLoginForm) => void) => () => void;
   readonly onSignInCaptured: (listener: (capture: DesktopCapturedSignIn) => void) => () => void;
+  /** Optional for older desktops. */
+  readonly onHujiIdTyped?: (listener: (typed: DesktopHujiIdTyped) => void) => () => void;
   /** The one writer of Scient's copies into Main; null when refused. Optional for older desktops. */
   readonly fillMain?: (input: DesktopFillMainInput) => Promise<DesktopFillMainResult | null>;
   /** Accounts' Sign out on Main, under the same lock as every copy into it. */

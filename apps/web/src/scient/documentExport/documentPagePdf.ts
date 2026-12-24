@@ -1,8 +1,8 @@
 import {
   ScientDocumentPageRenderRequest,
-  type DesktopBridge,
   type ScientDocumentPageRenderOutcome,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Schema from "effect/Schema";
 

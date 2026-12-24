@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Deterministic tests of the private filesystem boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Deterministic tests of the private filesystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { makeRuntimeFilesystem } from "./runtimeFilesystem.ts";

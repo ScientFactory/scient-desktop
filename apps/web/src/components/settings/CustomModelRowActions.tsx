@@ -1,4 +1,4 @@
-import type { ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CircleAlertIcon } from "lucide-react";
 import { Button } from "../ui/button";

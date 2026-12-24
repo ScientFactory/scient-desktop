@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ZIP packaging streams attachment files into the export file.
+// oxlint-disable effecttsgo/node-builtin-import -- ZIP packaging streams attachment files into the export file.
 /**
  * Signed export URLs expire with their temporary directories. Clear exports on startup as well as
  * retention expiry so no export survives a server restart.
@@ -7,7 +7,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeStream from "node:stream";
 
-import type { Sha256Digest } from "@t3tools/contracts";
+import type { Sha256Digest } from "@t3tools/contracts/scientConversationExport";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

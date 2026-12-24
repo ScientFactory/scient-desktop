@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Connector folders are plain folders on this computer.
+// oxlint-disable effecttsgo/node-builtin-import -- Connector folders are plain folders on this computer.
 /**
  * Agents make and fix local connectors: a copy of a connector (or the template) in the chat's
  * folder, Scient's check of a folder (start it, list its tools, call some), and saving it as the
@@ -14,9 +14,9 @@ import {
   type ConnectorId,
   type ConnectorSummary,
   ExtensionsError,
-  type ProviderInstanceId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -692,7 +692,7 @@ export const makeLocalConnectorAuthoring = (deps: AuthoringDeps) => {
       catch: (cause) =>
         cause instanceof Error ? cause.message.replace(/^MCP error -?\d+: /u, "") : String(cause),
     }).pipe(Effect.result);
-    yield* host.stop(checkId, "The check is done.");
+    yield* host.close(checkId, "The check is done.");
     const log = shown(yield* logs.tail(checkId), MAX_LOG_CHARS).trim();
     yield* logs.remove(checkId);
     if (base === undefined && Option.isSome(deps.sessions))

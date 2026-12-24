@@ -1,10 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderRuntimeOperation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderRuntimeOperation } from "@t3tools/contracts/providerLifecycle";
+import type { ServerProvider } from "@t3tools/contracts/server";
 
 import { createProviderLifecycleAnalyticsMapper } from "./ProviderLifecycleAnalytics.ts";
 
@@ -59,6 +56,7 @@ describe("Provider lifecycle analytics", () => {
       expect(mapper.observe([provider(operation("failed"))])).toEqual([]);
     }
   });
+
   it("records observed starts and one terminal outcome, never progress ticks or raw data", () => {
     const mapper = createProviderLifecycleAnalyticsMapper();
     mapper.observe([provider()]);

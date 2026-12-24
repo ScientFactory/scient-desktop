@@ -11,7 +11,7 @@ import type {
   ScientLatexResolveRequest,
   ScientLatexStatusRequest,
   ScientLatexToolchainRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 
 import type { PreparedConnection } from "../connection/model.ts";
 

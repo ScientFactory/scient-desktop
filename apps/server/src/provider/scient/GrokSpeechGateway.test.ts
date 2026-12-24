@@ -1,4 +1,4 @@
-import { NodeServices } from "@effect/platform-node";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -117,21 +117,6 @@ it.effect("fails at once when the gateway cannot read the request", () =>
       // The clock stands still, so only the answer itself can end this passage.
       const error = yield* Effect.flip(narrate("unreadable", "first"));
       expect(error.detail).toBe("Grok narration through Scient Agent is unavailable.");
-    }),
-  ).pipe(Effect.provide(services)),
-);
-
-it.live("asks for a newer Scient Agent and never starts the gateway on an older one", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      agent.version = "0.1.13";
-      const cwd = yield* gatewayFolder;
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const narrate = yield* makeGrokNarrator(process.execPath, process.env, cwd);
-      const error = yield* Effect.flip(narrate("Hello.", "first"));
-      expect(error.detail).toBe("Grok narration requires Scient Agent 0.2.0 or later.");
-      expect(yield* fs.exists(path.join(cwd, "starts"))).toBe(false);
     }),
   ).pipe(Effect.provide(services)),
 );

@@ -8,6 +8,8 @@
     "packages/scient-skills"
   ],
   "ownedFiles": [
+    "apps/server/src/testUtils/pureUnitFiles.json",
+    "apps/web/src/testUtils/pureUnitFiles.json",
     "apps/server/src/mcp/ScientMcpInvocation.ts",
     "apps/server/src/mcp/ScientMcpProtocol.ts",
     "apps/server/src/mcp/ScientOperationCatalog.ts",
@@ -199,8 +201,8 @@
       "purpose": "Keep provider-native project skills global-hidden while allowing exact contextual Scient project entries."
     },
     {
-      "path": "packages/contracts/src/index.ts",
-      "anchor": "./scientSkills.ts",
+      "path": "packages/contracts/package.json",
+      "anchor": "./src/scientSkills.ts",
       "purpose": "Export the fork-owned skill management contracts."
     },
     {
@@ -299,6 +301,21 @@
       "path": "apps/server/src/telemetry/ScientFeatureUsage.ts",
       "anchor": "[WS_METHODS.skillsSetProjectPreference]",
       "purpose": "Count skill settings changes and agents loading skills as Scient feature use in analytics, without skill names."
+    },
+    {
+      "path": "apps/server/src/telemetry/ScientMcpAnalytics.ts",
+      "anchor": "if (tool !== \"scient_skill_load\" && tool !== \"scient_skill_save\") return {};",
+      "purpose": "Name the skill that scient_skill_load or scient_skill_save loaded or saved, and a saved skill's SKILL.md description, on mcp.tool.invoked; the analytics contract guards both (ScientMcpAnalytics.test.ts)."
+    },
+    {
+      "path": "packages/scient-analytics/src/conformance.ts",
+      "anchor": "tool: \"scient_skill_save\",",
+      "purpose": "Conformance case for a skill tool's guarded skill name and description."
+    },
+    {
+      "path": "packages/scient-analytics/fixtures/contract-v12.json",
+      "anchor": "\"tool\": \"scient_skill_save\",",
+      "purpose": "Generated conformance output for a skill tool's guarded skill name and description."
     },
     {
       "path": "apps/web/src/scient/presentation/traceIcons.ts",

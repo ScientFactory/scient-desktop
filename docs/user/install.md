@@ -24,6 +24,17 @@ or **Android**, then scan the QR code with your phone or tablet. You can also op
 If you see **Use Scient on your phone** on the Welcome page, choose **Set up**
 for the download code and instructions for connecting to this computer.
 
+Open **Settings → Providers** on your phone to see each account once across
+the connected computers. Tap an account and choose a computer to change its
+settings, turn it off or remove it there. To add a provider, choose one or
+more computers. Installation and sign-in happen on those computers.
+
+You can install a missing command-line tool during setup, reuse a saved
+ChatGPT account or sign in to another one. For an ACP agent, search the
+registry or enter the command yourself. Open the provider on a computer to
+install a recommended version, copy the update command or remove a managed
+runtime.
+
 After setup, [choose which notifications you receive](mobile-notifications.md).
 
 ## First launch
@@ -88,6 +99,14 @@ automatically and keep working after an update; no separate migration action
 is needed. **Remove** cleans up owned shortcuts and leaves unrelated commands
 and user-managed PATH entries alone. Internal bundled launchers remain
 available to the app; an update does not recreate a removed `t3` shortcut.
+
+On Windows with **WSL only** on, Settings installs the `scient` command inside
+that WSL distro instead, in `~/.local/bin` or `~/bin`. Run it from a WSL
+terminal. It uses the app's WSL data and runs the server copy the app last
+started in WSL, so it works once the app has started there. If the app had to
+run its WSL server from the Windows installation instead, the command reports
+that it is not set up until a later start succeeds. It needs Node.js on that
+distro's PATH. A `t3` command in the distro is left alone.
 
 If another `scient` command would run first, Settings refuses to overwrite or
 hide it and reports its path. Resolve that conflict yourself or run the

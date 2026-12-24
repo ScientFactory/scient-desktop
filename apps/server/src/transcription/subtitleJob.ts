@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Shares the transcription ledger's Promise boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Shares the transcription ledger's Promise boundary.
 import * as NodePath from "node:path";
 import * as NodeFSP from "node:fs/promises";
 import { atomicWrite, fingerprint, openLedger, timestamp, type Segment } from "./ledger.ts";
@@ -155,7 +155,8 @@ export async function prepareImportedTranscript(
 ) {
   const track = await readSubtitles(null, selection, ffmpeg, signal);
   const { cues, correction, ...timing } = alignSubtitles([], track.cues);
-  if (!cues.length) throw new Error("The transcript contains no usable cues.");
+  if (!cues.length)
+    throw new SubtitleInputError({ detail: "The transcript contains no usable cues." });
   return {
     cues,
     plans: [],

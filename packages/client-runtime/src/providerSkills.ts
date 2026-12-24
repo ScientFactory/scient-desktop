@@ -1,19 +1,18 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectReadFileResult } from "@t3tools/contracts/project";
 import {
-  type EnvironmentId,
-  type ProjectReadFileResult,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ScientSkillInventory,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScientSkillInventory } from "@t3tools/contracts/scientSkills";
 // SCIENT-FORK: turned-off skills leave the composer's menus.
 import { isSkillDisabled } from "@t3tools/shared/agentTools";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -26,6 +25,11 @@ export function providerSkillInstructions(
 ): string | null {
   if (file.exists === false || file.truncated) return null;
   return maskMarkdownFrontmatter(file.contents).trim() || null;
+}
+
+/** A provider names a skill it keeps in memory with a URI (`acp://`, OpenCode's `skill://`). */
+export function providerSkillHasFile(skill: Pick<ServerProviderSkill, "path">): boolean {
+  return !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path);
 }
 
 export type ProviderSkillSourceKind = "app" | "repo" | "project" | "personal" | "system" | "other";
@@ -502,7 +506,7 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
         get(statusAtom);
         // `once`: unrelated provider updates must not trigger a check.
         const provider = findProvider(get.once(input.providers(environmentId)));
-        // @effect-diagnostics-next-line globalDate:off
+        // oxlint-disable-next-line effecttsgo/global-date -- atom read functions are synchronous, so the refresh plan reads the wall clock directly
         const now = Date.now();
         const previous = get.self<ProviderWorkspaceSnapshotRefreshState>();
         const plan = planProviderWorkspaceSnapshotRefresh(
@@ -523,7 +527,7 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
           const node = registry.getNodes().get(refreshAtom);
           if (node === undefined || node.canBeRemoved) return;
           registry.set(refreshAtom, (state) =>
-            // @effect-diagnostics-next-line globalDate:off
+            // oxlint-disable-next-line effecttsgo/global-date -- the retry callback runs outside Effect and stamps when the failure happened
             failProviderWorkspaceSnapshotRefresh(state, now, Date.now(), cooldownMs),
           );
         };
@@ -539,7 +543,7 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
           const snapshot =
             refreshedProvider && resolveProviderWorkspaceSnapshot(refreshedProvider, cwd);
           // A new server timestamp proves progress even when the client clock is ahead.
-          // @effect-diagnostics-next-line globalDate:off
+          // oxlint-disable-next-line effecttsgo/global-date
           const completedAt = Date.now();
           const refreshed =
             hasCompleteProviderWorkspaceSnapshot(refreshedProvider, cwd) &&

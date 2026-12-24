@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The test plays the controller over a real socket or named pipe.
+// oxlint-disable effecttsgo/node-builtin-import -- The test plays the controller over a real socket or named pipe.
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

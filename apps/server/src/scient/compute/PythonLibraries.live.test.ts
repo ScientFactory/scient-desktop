@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- real uv and Python in a temporary project.
+// oxlint-disable effecttsgo/node-builtin-import -- real uv and Python in a temporary project.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

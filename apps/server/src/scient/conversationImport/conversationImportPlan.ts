@@ -4,35 +4,42 @@
  * timestamps uniformly. Turnless prompts join their next named turn, or a new turn; mark every
  * imported turn inherited for revert.
  */
+import { ProviderCitationPresentation } from "@t3tools/contracts/providerCitationPresentation";
 import {
-  ProviderCitationPresentation,
   ApprovalRequestId,
-  CONVERSATION_IMPORT_MAX_NOTICES,
-  SCIC_FORMAT,
   CommandId,
-  DocumentWarningCode,
   EventId,
   MessageId,
   ThreadId,
   TurnId,
-  ChatAttachment,
   IsoDateTime,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  CONVERSATION_IMPORT_MAX_NOTICES,
+  OrchestrationConversationImport,
+  type OrchestrationConversationImportNotice,
+  type OrchestrationConversationImportOmission,
+} from "@t3tools/contracts/scientConversationOrigin";
+import {
+  SCIC_FORMAT,
+  type ConversationImportDestination,
+} from "@t3tools/contracts/scientConversationImport";
+import {
+  DocumentWarningCode,
+  type ConversationAttachment,
+  type ConversationQuestionAnswer,
+  type ConversationWorkLogEntry,
+} from "@t3tools/contracts/scientConversationExport";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
   OrchestrationMessageRole,
   OrchestrationProposedPlan,
   OrchestrationThreadActivity,
-  OrchestrationConversationImport,
-  ModelSelection,
-  ProjectId,
-  ProviderInteractionMode,
-  RuntimeMode,
-  TrimmedNonEmptyString,
-  type ConversationAttachment,
-  type ConversationImportDestination,
-  type ConversationQuestionAnswer,
-  type ConversationWorkLogEntry,
-  type OrchestrationConversationImportNotice,
-  type OrchestrationConversationImportOmission,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientConversationView";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   importedMessageMarkdown,
   importedWorkLogOmissions,

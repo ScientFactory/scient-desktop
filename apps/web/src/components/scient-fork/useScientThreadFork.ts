@@ -9,11 +9,11 @@ import {
   CommandId,
   type EnvironmentId,
   type MessageId,
-  type ScopedThreadRef,
   type ThreadId,
-  type ForkOptions,
   type RunId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ForkOptions } from "@t3tools/contracts/scientConversationFork";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 

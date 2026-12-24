@@ -10,14 +10,14 @@ import {
   getEnvironmentLatexStatus,
   getEnvironmentLatexToolchain,
 } from "@t3tools/client-runtime/state/scient-latex";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   ScientCurrentDocumentRequest,
   ScientLatexForwardSyncRequest,
   ScientLatexInverseSyncRequest,
   ScientLatexPageAnchorsRequest,
   ScientLatexResolveRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 
 import { runtime } from "../../lib/runtime";
 import { readPreparedConnection } from "../../state/session";

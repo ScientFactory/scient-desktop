@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- bounded catalog IO and private recipe cache boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- bounded catalog IO and private recipe cache boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";

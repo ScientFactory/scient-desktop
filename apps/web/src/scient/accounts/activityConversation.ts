@@ -1,4 +1,5 @@
-import { ACCOUNT_CONNECTION_THREAD, ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { ACCOUNT_CONNECTION_THREAD } from "@t3tools/contracts/scient/accounts";
+import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

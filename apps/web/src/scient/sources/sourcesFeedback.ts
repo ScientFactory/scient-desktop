@@ -1,4 +1,4 @@
-import type { ScientSourceImportOperation } from "@t3tools/contracts";
+import type { ScientSourceImportOperation } from "@t3tools/contracts/scientSources";
 import { msg } from "gt-react";
 import type { ReactNode } from "react";
 

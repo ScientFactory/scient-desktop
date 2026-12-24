@@ -2,7 +2,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
   threadSectionCatalogsEqual,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 
 /**
  * Check section preconditions inside the settings write lock to avoid lost concurrent catalog

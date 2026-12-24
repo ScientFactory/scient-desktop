@@ -13,17 +13,16 @@ import {
   createEnvironmentRpcCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { type ContextMenuItem, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectDirectoryEntry } from "@t3tools/contracts/project";
 import {
-  type ContextMenuItem,
-  type EnvironmentId,
-  PRIMARY_LOCAL_ENVIRONMENT_ID,
-  type ProjectDirectoryEntry,
   type WorkspaceEntryChange,
   type WorkspaceEntryChangeOutcome,
   type WorkspaceEntryCollision,
   WorkspaceEntryChangeError,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/workspaceEntryChanges";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, select, part, plural } from "gt-react";
@@ -61,7 +60,7 @@ import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelSto
 import { windowEditors } from "~/scient/editorFlush/EditorFlushHosts";
 import { flushFolderEditors } from "~/scient/editorFlush/flushFolderEditors";
 import { applyScientFileRename } from "~/scient/fileSurfaces/scientDocumentSession";
-import { renameInTabHistory } from "~/scient/rightPanel/tabHistory";
+import { renameFileTab } from "~/scient/rightPanel/tabHistory";
 import { readPrimaryEnvironmentId } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { readPreparedConnection } from "~/state/session";
@@ -379,10 +378,7 @@ export function useScientFileActions(input: {
         relativePath: surface.relativePath,
         usesDocumentSession: true,
         destinationRelativePath: destination,
-        onFileRenamed: (from, to) =>
-          renameInTabHistory(threadRef, from, to, () =>
-            useRightPanelStore.getState().renameFileSurface(threadRef, from, to),
-          ),
+        onFileRenamed: (from, to) => renameFileTab(threadRef, from, to),
       });
     }
   };

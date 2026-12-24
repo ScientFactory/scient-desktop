@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { type Dispatch, type SetStateAction, useEffect, useRef } from "react";
 
 import type { AssetUrlState } from "~/assets/assetUrls";

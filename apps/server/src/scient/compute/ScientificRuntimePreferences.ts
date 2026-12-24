@@ -1,13 +1,13 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the machine key is a hash of host identity.
+// oxlint-disable effecttsgo/node-builtin-import -- the machine key is a hash of host identity.
 import * as NodeCrypto from "node:crypto";
 
+import { ComputeLanguageId } from "@t3tools/contracts/scient-compute";
 import {
-  ComputeLanguageId,
   DEFAULT_SCIENTIFIC_COMPUTING_LANGUAGE_SETTINGS,
   resolveScientificComputingExecutable,
   scientificComputingSelectionKey,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

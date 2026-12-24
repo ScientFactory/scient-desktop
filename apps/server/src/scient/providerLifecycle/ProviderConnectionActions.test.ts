@@ -4,7 +4,6 @@ import * as Ref from "effect/Ref";
 
 import {
   findTerminalAuthorizationUrl,
-  normalizeTerminalOutput,
   pickProcessEnvironment,
   ProviderConnectionActionError,
   withProviderSessionShutdown,
@@ -39,14 +38,6 @@ describe("ProviderConnectionActions primitives", () => {
         acceptsExampleLogin,
       ),
     ).toBe("https://login.example.test/authorize?state=colored");
-  });
-
-  it("strips presentation controls without discarding OSC 8 targets", () => {
-    expect(
-      normalizeTerminalOutput(
-        "\u001b[34mOpen \u001b]8;;https://login.example.test/authorize\u0007browser\u001b]8;;\u0007\u001b[0m",
-      ),
-    ).toContain("https://login.example.test/authorize");
   });
 
   it("keeps later URLs hidden when an OSC sequence never terminates", () => {

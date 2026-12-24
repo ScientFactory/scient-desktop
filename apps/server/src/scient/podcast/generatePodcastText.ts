@@ -1,4 +1,5 @@
-import { TextGenerationError, type ProjectPodcastTextInput } from "@t3tools/contracts";
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ProjectPodcastTextInput } from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import type { TextGeneration } from "../../textGeneration/TextGeneration.ts";

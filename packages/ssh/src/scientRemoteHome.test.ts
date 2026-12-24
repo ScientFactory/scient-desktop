@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the generated remote Node
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the generated remote Node
 // script against synthetic SQLite homes, the way the migration step runs it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

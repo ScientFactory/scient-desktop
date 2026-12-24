@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Journal covers are fetched and cached by the host.
-// @effect-diagnostics globalDate:off -- Cache freshness uses persisted wall-clock resolution times.
-// @effect-diagnostics globalTimers:off -- This Promise-based HTTPS boundary aborts native requests at its deadline.
+// oxlint-disable effecttsgo/node-builtin-import -- Journal covers are fetched and cached by the host.
+// oxlint-disable effecttsgo/global-date -- Cache freshness uses persisted wall-clock resolution times.
+// oxlint-disable effecttsgo/global-timers -- This Promise-based HTTPS boundary aborts native requests at its deadline.
 import * as NodeCrypto from "node:crypto";
 import * as NodeDnsPromises from "node:dns/promises";
 import * as NodeFSP from "node:fs/promises";
@@ -168,7 +168,7 @@ const atyponCodes: Readonly<Record<string, readonly [host: string, code: string]
 };
 
 /** Where each publisher serves the journal's current cover, most specific first. */
-export function journalCoverCandidates(record: ScientSourceRecord): readonly URL[] {
+function journalCoverCandidates(record: ScientSourceRecord): readonly URL[] {
   if (!journalCoverEligible(record)) return [];
   const doi = journalCoverDoiParts(journalRecordDoi(record));
   const prefix = doi?.prefix ?? "";

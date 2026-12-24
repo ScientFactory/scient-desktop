@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- reason not recorded before the move to Oxlint
 // Runs only the test suites affected by this branch's changes (including uncommitted and
 // untracked files), reusing the same ownership map and fail-closed gates as CI.
 //

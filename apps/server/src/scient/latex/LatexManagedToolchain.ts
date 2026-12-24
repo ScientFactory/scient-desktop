@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetchInEffect:off -- The reviewed download boundary for the pinned distribution, matching `@scientfactory/provider-runtime`: a streamed body with progress and a host allowlist over compile-time-constant URLs, hashed by the host.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The reviewed download boundary for the pinned distribution, matching `@scientfactory/provider-runtime`: a streamed body with progress and a host allowlist over compile-time-constant URLs, hashed by the host.
 /**
  * Supervise single-flight install because it outlives the initiating request. Verify the pinned
  * bundle before activation inside managed state; preserve fully capable system TeX precedence and
@@ -6,11 +6,11 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import type { ScientLatexManagedInstallState } from "@t3tools/contracts";
+import type { ScientLatexManagedInstallState } from "@t3tools/contracts/scientLatex";
 import {
   ScientLatexManagedInstallFailureReason,
   ScientLatexManagedInstallFailureStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientLatex";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

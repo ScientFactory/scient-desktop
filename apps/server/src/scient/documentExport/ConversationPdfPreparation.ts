@@ -1,7 +1,5 @@
-import {
-  ScientDocumentPdfExportError,
-  type ScientConversationExportRequest,
-} from "@t3tools/contracts";
+import { ScientDocumentPdfExportError } from "@t3tools/contracts/scientDocumentExport";
+import type { ScientConversationExportRequest } from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 
 import { ConversationExportService } from "../conversationExport/ConversationExportService.ts";

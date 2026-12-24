@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Native settings launch and a bounded check while the guide is open.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Native settings launch and a bounded check while the guide is open.
 import * as NodeChildProcess from "node:child_process";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";

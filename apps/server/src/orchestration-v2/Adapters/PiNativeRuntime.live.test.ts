@@ -1,6 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";

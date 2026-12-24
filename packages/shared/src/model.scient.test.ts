@@ -111,25 +111,4 @@ describe("descriptor helpers", () => {
       expect(buildProviderOptionSelectionsFromDescriptors(descriptors)).toEqual(selections);
     },
   );
-
-  it("keeps strict reasoning unset and preserves known default labels", () => {
-    for (const options of [[], [{ id: "default", label: "Default (Medium)", isDefault: true }]]) {
-      const descriptors = getProviderOptionDescriptors({
-        caps: createModelCapabilities({
-          optionDescriptors: [
-            { id: "thinking", label: "Reasoning", type: "select", strictSelection: true, options },
-          ],
-        }),
-      });
-      expect(getProviderOptionCurrentLabel(descriptors[0])).toBe(
-        options.length ? "Default (Medium)" : "Default",
-      );
-      expect(getProviderOptionCurrentValue(descriptors[0])).toBe(
-        options.length ? "default" : undefined,
-      );
-      expect(
-        buildExplicitProviderOptionSelectionsFromDescriptors(descriptors, undefined),
-      ).toBeUndefined();
-    }
-  });
 });

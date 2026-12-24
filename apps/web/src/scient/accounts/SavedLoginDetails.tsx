@@ -1,13 +1,10 @@
 import { T, useGT, useMessages } from "gt-react";
-import {
-  BrowserProfileId,
-  DEFAULT_BROWSER_PROFILE_ID,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { BrowserProfileId, DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { CopyIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/ui/button";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useAccounts } from "./useAccounts";
 import { AccessChip, useChangeAccess } from "./AccountControls";
 import { useLoginActions } from "./loginActions";
@@ -99,7 +96,7 @@ export function SavedLoginDetails({
             <dd>
               {state.refused
                 ? gt`Refused`
-                : gt`Worked ${{ time: formatRelativeTimeLabel(state.workedAt!, undefined, messages) }}`}
+                : gt`Worked ${{ time: formatRelativeTimeLabel(state.workedAt!, messages) }}`}
             </dd>
           </>
         ) : null}

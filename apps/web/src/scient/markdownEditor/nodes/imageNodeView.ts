@@ -2,11 +2,9 @@ import { closeHistory } from "prosemirror-history";
 import type { Node as ProseMirrorNode } from "prosemirror-model";
 import { NodeSelection } from "prosemirror-state";
 import type { EditorView, NodeView } from "prosemirror-view";
-import { createElement } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createElement, Fragment } from "react";
 import { getMessages, msg, onLocaleChange } from "gt-react";
 
-import { I18nProvider } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { observeResize } from "~/lib/observeResize";
@@ -16,6 +14,8 @@ import {
   ScientImageControls,
   type ScientImageAction,
   type ScientImageContextMenuHandler,
+  type ScientImageContextMenuOpener,
+  type ScientImageContextMenuRequest,
 } from "~/scient/images/ScientImageControls";
 
 import { retainedReferenceLabel } from "../prosemirror/referenceLinks";
@@ -24,8 +24,13 @@ import {
   isolateImage,
   standaloneImagePosition,
 } from "../prosemirror/imageFigures";
+import { createEditorWidgetRoot, type EditorWidgetRoot } from "../editorWidgetRoots";
 import { leaveAtomEditor } from "../prosemirror/safeSelection";
 import type { ScientMarkdownExternalPresentationRegistrar } from "./externalPresentation";
+import { lazyViewportOf, type LazyViewport } from "./lazyViewport";
+import { registerNestedField, selectTextareaRange, textareaSelection } from "./nestedField";
+import { mapFieldSelection } from "../prosemirror/nestedFieldCarets";
+import { fieldText, withLineEndsOf } from "../prosemirror/nestedFieldSource";
 import {
   ScientImageDetails,
   type ScientImageDetailsSession,
@@ -95,7 +100,17 @@ class ScientImageNodeView implements NodeView {
   private readonly placeholder = document.createElement("span");
   private readonly chrome = document.createElement("span");
   private readonly fileInput = document.createElement("input");
-  private readonly root: Root;
+  /**
+   * The controls overlay (absolutely positioned, so building it never moves layout). A long
+   * document builds it near the visible part, or when the writer selects or acts on the image.
+   */
+  private root: EditorWidgetRoot | null = null;
+  /** Opens the controls' menu; registered by the mounted controls (`registerContextMenu`). */
+  private menuOpener: ScientImageContextMenuOpener | null = null;
+  /** A menu asked for before the controls mounted; the next registration opens it. */
+  private pendingMenu: { readonly at: ScientImageContextMenuRequest } | null = null;
+  private viewport: LazyViewport | null = null;
+  private stopObserving: (() => void) | undefined;
   private readonly stopCaptionResize: () => void;
   private captionWidth = -1;
   private node: ProseMirrorNode;
@@ -119,6 +134,7 @@ class ScientImageNodeView implements NodeView {
   private destroyed = false;
   private readonly unregisterExternalPresentation: (() => void) | undefined;
   private readonly unregisterImage: (() => void) | undefined;
+  private readonly unregisterField: () => void;
   private readonly stopLabels: () => void;
 
   constructor(
@@ -172,8 +188,22 @@ class ScientImageNodeView implements NodeView {
     this.fileInput.addEventListener("cancel", this.handleReplacementCancel);
     this.dom.append(this.image, this.placeholder, this.caption, this.chrome, this.fileInput);
     this.dom.addEventListener("mousedown", this.handleMouseDown);
+    this.dom.addEventListener("contextmenu", this.handleContextMenu, true);
     this.dom.addEventListener("scient-edit-image-caption", this.editCaption);
-    this.root = createRoot(this.chrome);
+    this.unregisterField = registerNestedField(this.dom, {
+      element: this.caption,
+      position: this.getPos,
+      text: () => (this.captionEditable() ? this.caption.value : null),
+      selection: () => (this.captionEditable() ? textareaSelection(this.caption) : null),
+      place: (selection, selectNode) => {
+        if (!this.captionEditable()) return false;
+        selectNode();
+        if (!this.captionEditable()) return false;
+        selectTextareaRange(this.caption, selection);
+        return true;
+      },
+      focus: () => this.caption.focus({ preventScroll: true }),
+    });
     this.stopCaptionResize = observeResize(this.dom, (entries) => {
       const width = entries[0]?.contentRect.width;
       if (width === undefined || width === this.captionWidth) return;
@@ -194,6 +224,46 @@ class ScientImageNodeView implements NodeView {
       showContextMenu: this.showContextMenu,
     });
     this.render();
+    this.viewport = lazyViewportOf(view);
+    if (this.viewport) {
+      this.stopObserving = this.viewport.observe(
+        this.dom,
+        { materialize: this.buildChrome, release: this.releaseChrome },
+        { eager: true },
+      );
+    } else {
+      this.buildChrome();
+    }
+  }
+
+  private readonly buildChrome = () => {
+    if (this.destroyed || this.root) return;
+    this.root = createEditorWidgetRoot(this.view, this.chrome);
+    this.renderChrome();
+  };
+
+  /** Drops a distant image's controls, unless the writer is working with the image. */
+  private readonly releaseChrome = (): boolean => {
+    if (this.destroyed || !this.root) return true;
+    if (
+      this.selected ||
+      this.details ||
+      this.captionActive ||
+      this.replacing ||
+      this.pendingReplacement ||
+      this.pendingMenu !== null ||
+      this.dom.contains(this.dom.ownerDocument.activeElement)
+    )
+      return false;
+    this.root.unmount();
+    this.root = null;
+    return true;
+  };
+
+  /** Builds the controls now, for an action that shows them. */
+  private ensureChrome(): void {
+    if (this.viewport) this.viewport.materializeNow(this.dom);
+    else this.buildChrome();
   }
 
   private applyLabels(m: MessageResolver = this.messages()): void {
@@ -205,11 +275,19 @@ class ScientImageNodeView implements NodeView {
   update(node: ProseMirrorNode): boolean {
     if (node.type !== this.node.type) return false;
     if (node === this.node) return true;
+    const typing =
+      !this.applying &&
+      this.caption.ownerDocument.activeElement === this.caption &&
+      this.captionEditable()
+        ? { text: this.caption.value, selection: textareaSelection(this.caption) }
+        : null;
     // An upload owns the image version it started from, including its alt/title.
     this.replacementOperation += 1;
     this.replacing = false;
     if (node !== this.node && !this.applying) {
       this.generation += 1;
+      // A menu asked for the image as it was; the changed image's controls do not open it.
+      this.pendingMenu = null;
       this.details = null;
       this.captionActive = false;
       this.captionTarget = null;
@@ -218,18 +296,31 @@ class ScientImageNodeView implements NodeView {
     this.node = node;
     if (this.applying && this.captionActive) this.captionTarget = node;
     this.render();
+    // The caption now shows the changed image's title. A writer still in it goes on with that
+    // title: no focus event will come to start the edit.
+    if (typing && this.captionEditable()) {
+      this.captionActive = true;
+      this.captionTarget = node;
+      if (this.caption.value !== typing.text)
+        selectTextareaRange(
+          this.caption,
+          mapFieldSelection(typing.text, this.caption.value, typing.selection),
+        );
+    }
     return true;
   }
 
   selectNode(): void {
     this.selected = true;
     this.dom.classList.add("is-selected");
+    this.ensureChrome();
     this.renderChrome();
   }
   deselectNode(): void {
     this.selected = false;
     this.dom.classList.remove("is-selected");
     this.renderChrome();
+    this.viewport?.unpinned(this.dom);
   }
   stopEvent(event: Event): boolean {
     if (!(event.target instanceof globalThis.Node)) return false;
@@ -246,6 +337,7 @@ class ScientImageNodeView implements NodeView {
   }
 
   destroy(): void {
+    this.unregisterField();
     this.stopLabels();
     this.destroyed = true;
     this.generation += 1;
@@ -253,8 +345,13 @@ class ScientImageNodeView implements NodeView {
     this.unregisterExternalPresentation?.();
     this.unregisterImage?.();
     this.stopCaptionResize();
-    this.root.unmount();
+    this.stopObserving?.();
+    this.pendingMenu = null;
+    this.menuOpener = null;
+    this.root?.unmount();
+    this.root = null;
     this.dom.removeEventListener("mousedown", this.handleMouseDown);
+    this.dom.removeEventListener("contextmenu", this.handleContextMenu, true);
     this.dom.removeEventListener("scient-edit-image-caption", this.editCaption);
     this.image.removeEventListener("load", this.handleLoad);
     this.image.removeEventListener("error", this.handleLoadError);
@@ -297,19 +394,42 @@ class ScientImageNodeView implements NodeView {
     if (this.standalone !== isStandaloneMarkdownImage(this.view, position, this.node))
       this.render();
   };
+  /**
+   * A right-click on the image goes through `showContextMenu`, which builds the controls if they
+   * are not built yet (far from where the writer was). Native fields (the caption, a details
+   * input) keep the browser's own menu.
+   */
+  private readonly handleContextMenu = (event: MouseEvent) => {
+    if (event.defaultPrevented || !this.options.showImageContextMenu) return;
+    if (event.target instanceof Element && event.target.closest("input, textarea, select")) return;
+    this.showContextMenu(event);
+  };
+  /** Opens the controls' menu at the pointer, or below the image for a keyboard request. */
   private readonly showContextMenu = (event: MouseEvent): boolean => {
-    if (this.destroyed) return false;
+    if (this.destroyed || !this.options.showImageContextMenu) return false;
     event.preventDefault();
     event.stopPropagation();
-    this.dom.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: false,
-        cancelable: true,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      }),
-    );
+    const request: ScientImageContextMenuRequest =
+      event.clientX !== 0 || event.clientY !== 0 ? { x: event.clientX, y: event.clientY } : null;
+    if (this.menuOpener) {
+      this.menuOpener(request);
+      return true;
+    }
+    // The controls are not mounted yet: they open the latest request when they register.
+    this.pendingMenu = { at: request };
+    this.ensureChrome();
     return true;
+  };
+  /** The mounted controls hand over how to open their menu; the returned function takes it back. */
+  private readonly registerContextMenu = (opener: ScientImageContextMenuOpener) => {
+    if (this.destroyed) return () => {};
+    this.menuOpener = opener;
+    const pending = this.pendingMenu;
+    this.pendingMenu = null;
+    if (pending !== null) opener(pending.at);
+    return () => {
+      if (this.menuOpener === opener) this.menuOpener = null;
+    };
   };
   private currentTarget(): ImageTarget {
     return { node: this.node, generation: this.generation };
@@ -389,6 +509,7 @@ class ScientImageNodeView implements NodeView {
   private openDetails(intent: ScientImageDetailsSession["intent"]): void {
     const target = this.currentTarget();
     if (this.targetPosition(target) === null) return;
+    this.ensureChrome();
     this.nextDetails += 1;
     this.details = {
       id: this.nextDetails,
@@ -469,7 +590,7 @@ class ScientImageNodeView implements NodeView {
     this.captionActive = true;
     this.captionTarget = this.node;
     this.renderCaption();
-    if (document.activeElement !== this.caption) {
+    if (this.caption.ownerDocument.activeElement !== this.caption) {
       this.caption.focus({ preventScroll: true });
       this.caption.setSelectionRange(this.caption.value.length, this.caption.value.length);
     }
@@ -505,12 +626,16 @@ class ScientImageNodeView implements NodeView {
   private readonly handleCompositionEnd = () => {
     this.composing = false;
     this.publishCaption();
-    if (document.activeElement !== this.caption) this.handleCaptionBlur();
+    if (this.caption.ownerDocument.activeElement !== this.caption) this.handleCaptionBlur();
   };
   private publishCaption(): void {
     if (!this.captionActive || this.captionTarget !== this.node || this.referenceLabel() !== null)
       return;
-    this.patch(this.currentTarget(), { title: this.caption.value || null });
+    // A CRLF caption keeps its line ends, so it reads back as entered.
+    const title = this.caption.value
+      ? withLineEndsOf(this.caption.value, String(this.node.attrs.title ?? ""))
+      : null;
+    this.patch(this.currentTarget(), { title });
     this.fitCaption();
   }
   private readonly handleCaptionKeyDown = (event: KeyboardEvent) => {
@@ -662,13 +787,26 @@ class ScientImageNodeView implements NodeView {
     this.caption.style.height = "auto";
     if (this.caption.scrollHeight > 0) this.caption.style.height = `${this.caption.scrollHeight}px`;
   }
+  /** The caption field is shown and edits this image's own title. */
+  private captionEditable(): boolean {
+    return (
+      !this.caption.hidden &&
+      !this.caption.readOnly &&
+      this.editable &&
+      this.view.editable &&
+      this.referenceLabel() === null
+    );
+  }
   private renderCaption(): void {
     const title = String(this.node.attrs.title ?? "");
     this.caption.hidden = !this.standalone || (title.length === 0 && !this.captionActive);
     this.caption.readOnly = !this.editable || this.referenceLabel() !== null;
     this.caption.tabIndex = this.editable && this.standalone && !this.caption.hidden ? 0 : -1;
-    if ((!this.captionActive || this.captionTarget !== this.node) && this.caption.value !== title)
-      this.caption.value = title;
+    if (
+      (!this.captionActive || this.captionTarget !== this.node) &&
+      this.caption.value !== fieldText(title)
+    )
+      this.caption.value = fieldText(title);
     this.fitCaption();
   }
   private renderLoadState(): void {
@@ -684,7 +822,7 @@ class ScientImageNodeView implements NodeView {
     this.placeholder.title = String(this.node.attrs.src);
   }
   private renderChrome(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || !this.root) return;
     const target = this.currentTarget();
     const source = String(this.node.attrs.src);
     const details = this.details;
@@ -734,7 +872,7 @@ class ScientImageNodeView implements NodeView {
     }
     this.root.render(
       createElement(
-        I18nProvider,
+        Fragment,
         null,
         createElement(ScientImageControls, {
           imageURL: this.resolvedSource,
@@ -754,7 +892,10 @@ class ScientImageNodeView implements NodeView {
           actions,
           onRetry: this.retry,
           ...(this.options.showImageContextMenu
-            ? { showContextMenu: this.options.showImageContextMenu }
+            ? {
+                showContextMenu: this.options.showImageContextMenu,
+                registerContextMenu: this.registerContextMenu,
+              }
             : {}),
           onBackgroundChange: this.changeBackground,
           revisionKey: String(this.resolveVersion),

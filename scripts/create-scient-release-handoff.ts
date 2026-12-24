@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - Standalone release attestation tool runs before an Effect application runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Standalone release attestation tool runs before an Effect application runtime exists.
 
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

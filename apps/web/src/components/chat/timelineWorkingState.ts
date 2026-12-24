@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run } from "@t3tools/contracts";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
 
 import type { ChatMessage, SessionPhase } from "../../types";
 import { promptRunStarting } from "./responseFollow";

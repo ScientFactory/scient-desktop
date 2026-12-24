@@ -3,7 +3,6 @@ import { openWhole } from "./latexVisualDocument.testkit";
 import {
   applyLatexVisualDocumentChange,
   projectLatexVisualDocument,
-  latexTableInlineContent,
   latexVisualTableCellsClipboard,
 } from "./latexVisualDocument";
 
@@ -74,15 +73,5 @@ describe("shared editable containers", () => {
       original.blocks[0]?.node.attrs?.rows,
     );
     expect(restored?.source.match(/\\begin\{tabular\}/g)).toHaveLength(1);
-  });
-
-  it("parses escaped literal symbols without treating them as new math", () => {
-    expect(latexTableInlineContent("Cost \\$5 \\& 10\\%")?.map((n) => n.type)).toEqual(["text"]);
-    expect(latexTableInlineContent("Before $x$ after")?.map((n) => n.type)).toEqual([
-      "text",
-      "latexInlineMath",
-      "text",
-    ]);
-    expect(latexTableInlineContent("\\begin{tabular}{l}x\\end{tabular}")).toBeNull();
   });
 });

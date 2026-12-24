@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { getMessages, msg, T } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 
@@ -9,6 +9,7 @@ import {
   installDesktopUpdate,
 } from "~/components/desktopUpdate.logic";
 import { openDesktopUpdateReleaseNotes } from "~/components/desktopUpdate.toast";
+import { SidebarUpdateReleaseNotes } from "~/components/sidebar/SidebarUpdateReleaseNotes";
 import { anchoredToastManager, stackedThreadToast, toastManager } from "~/components/ui/toast";
 import type { MessageResolver } from "~/i18n/messages";
 import { isWindowsPlatform } from "~/lib/utils";
@@ -169,12 +170,27 @@ export function showScientUpdateReadyNotice({
   const version = getDesktopUpdateDownloadedVersion(state);
   const releaseUrl = getDesktopUpdateReleaseUrl(version);
   const windowsNote = isWindowsHost() ? m(WINDOWS_INSTALL_NOTE) : null;
+  const showNotes =
+    persistent &&
+    (state.channel === "beta" || state.channel === "nightly") &&
+    state.releaseNotes.length > 0;
   const description =
-    windowsNote || releaseUrl ? (
+    windowsNote || releaseUrl || showNotes ? (
       <>
         {windowsNote}
-        {windowsNote && releaseUrl ? " " : null}
-        {releaseUrl ? <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} /> : null}
+        {showNotes ? (
+          <section
+            aria-label={m(msg("Update release notes"))}
+            className="max-h-[min(20rem,45vh)] overflow-y-auto"
+          >
+            <SidebarUpdateReleaseNotes embedded shell={shell} state={state} tooltip="" />
+          </section>
+        ) : releaseUrl ? (
+          <>
+            {windowsNote ? " " : null}
+            <ReleaseNotesLink releaseUrl={releaseUrl} shell={shell} />
+          </>
+        ) : null}
       </>
     ) : undefined;
 

@@ -1,5 +1,4 @@
 import * as AllocatorCrypto from "@effect/platform-node/NodeCrypto";
-// @effect-diagnostics nodeBuiltinImport:off
 import { assert } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -9,11 +8,11 @@ import {
   MessageId,
   EnvironmentId,
   ProviderSessionId,
-  ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -22,7 +21,8 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { CheckpointStore } from "../../checkpointing/CheckpointStore.ts";
 import * as McpRegistry from "../../mcp/McpSessionRegistry.ts";
@@ -38,6 +38,7 @@ import * as ProjectStore from "../ProjectStore.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as WorkspaceFolders from "../../workspace/WorkspaceFolders.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as AgentSourceControlEnvironment from "../../sourceControl/AgentSourceControlEnvironment.ts";
 import * as ProviderInstances from "../../provider/ProviderInstanceRegistry.ts";
 import { OrchestratorProviderWorkDeferredError, OrchestratorV2 } from "../Orchestrator.ts";
 import type {
@@ -245,6 +246,7 @@ export default function(pi) {
           }),
         ),
         Layer.provide(ServerSettings.layerTest().pipe(Layer.orDie)),
+        Layer.provide(AgentSourceControlEnvironment.layerNone),
         Layer.provide(
           Layer.mergeAll(
             projectsLayer,

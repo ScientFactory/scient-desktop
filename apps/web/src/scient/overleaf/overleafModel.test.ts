@@ -2,7 +2,7 @@ import type {
   ScientOverleafReview,
   ScientOverleafStatus,
   ScientOverleafSyncResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 

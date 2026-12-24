@@ -1,6 +1,6 @@
-import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { withoutBidiControls } from "@t3tools/shared/textDirection";
+import { normalizeSearchText } from "@t3tools/shared/searchRanking";
 import { type CxOptions, cx } from "class-variance-authority";
 import * as Hex from "effect/encoding/Hex";
 import { mSource, msg } from "gt-react";
@@ -21,12 +21,13 @@ export function cn(...inputs: CxOptions) {
   return twMerge(cx(inputs));
 }
 
-export { isMacPlatform };
+export { isMacPlatform, normalizeSearchText };
 
 export function isWindowsPlatform(platform: string): boolean {
   return /^win(dows)?/i.test(platform);
 }
 
+// SCIENT-FORK:START — resize cursors that Windows draws for split handles.
 export function resizeCursorForPlatform(
   axis: "horizontal" | "vertical",
   platform: string,
@@ -36,23 +37,7 @@ export function resizeCursorForPlatform(
   }
   return axis === "horizontal" ? "col-resize" : "row-resize";
 }
-
-const NON_ASCII = /[^\x00-\x7f]/;
-
-/** Folded for matching; bidi isolates a translation puts around a variable do not count. */
-export function normalizeSearchText(value: string): string {
-  // ASCII is unchanged by NFKD, mark removal, and the final-sigma fold.
-  if (!NON_ASCII.test(value)) {
-    return value.toLowerCase().replace(/\s+/g, " ").trim();
-  }
-  return withoutBidiControls(value)
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/ς/g, "σ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+// SCIENT-FORK:END
 
 export function getLocalFileManagerName(
   platform: string,
@@ -67,9 +52,11 @@ export function getLocalFileManagerName(
   return resolve(msg({ context: "the Linux file manager app" })`Files`);
 }
 
+// SCIENT-FORK:START — temporary worktree branch tokens.
 export function randomHex(byteLength: number): string {
   return Hex.encode(globalThis.crypto.getRandomValues(new Uint8Array(byteLength)));
 }
+// SCIENT-FORK:END
 
 export function randomUUID(): string {
   const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));

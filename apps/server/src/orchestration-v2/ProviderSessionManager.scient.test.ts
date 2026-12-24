@@ -1,11 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import {
-  ConnectorId,
-  ContextHandoffId,
-  McpServerName,
-  ProviderDriverKind,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ConnectorId } from "@t3tools/contracts/scient/extensions";
+import { ContextHandoffId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { McpServerName } from "@t3tools/contracts/agentTools";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -37,7 +34,7 @@ import {
   runBrowserAccessScenario,
 } from "../../testkit/ProviderSessionManagerTestHarness.ts";
 import * as Queue from "effect/Queue";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { reserveSessionForStartup } from "./scient-provider/StartupSessionHold.ts";
@@ -52,7 +49,7 @@ import { CodexCapabilities } from "../../testkit/ProviderSessionManagerTestHarne
 // Scient's ProviderSessionManagerV2 cases: workspace and credential authority, Extensions
 // connectors and Scient MCP scope. Upstream's own cases live in ProviderSessionManager.test.ts.
 import { skillReleaseKey } from "@scientfactory/scient-skills";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { scientInvocationForMcp } from "../mcp/ScientMcpInvocation.ts";
 import { ComputeMcpGateway } from "../mcp/toolkits/compute/ComputeMcpGateway.ts";
 import { WorkspaceBindingResolutionError } from "../scient/projectScope/WorkspaceBinding.ts";

@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
-import { AccountId } from "@t3tools/contracts";
+import { AccountId } from "@t3tools/contracts/scient/accounts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { expect, it } from "vite-plus/test";

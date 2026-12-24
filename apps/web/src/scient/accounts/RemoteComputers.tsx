@@ -2,12 +2,11 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ACCOUNTS_PROTOCOL_1,
-  BrowserProfileId,
   defaultBrowserProfileRecord,
-  resolveBrowserProfiles,
   type AccountsSnapshot,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { BrowserProfileId, resolveBrowserProfiles } from "@t3tools/contracts/browserProfile";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { SENDER_KEEP_DAYS } from "@t3tools/shared/scientSessionCookies";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";

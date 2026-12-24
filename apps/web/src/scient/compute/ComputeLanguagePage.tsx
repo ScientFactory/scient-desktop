@@ -2,15 +2,14 @@ import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronLeftIcon, ExternalLinkIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { COMPUTE_ADDED_LOCATION } from "@t3tools/contracts/scient/computeLanguages";
+import { COMPUTE_RUN_TABLE, computeRunnableTools } from "@t3tools/contracts/scient/computeRunTable";
 import {
-  COMPUTE_ADDED_LOCATION,
-  COMPUTE_RUN_TABLE,
   ComputeLanguageId,
-  computeRunnableTools,
   type ComputeLanguageRuntimeInventory,
-  type EnvironmentId,
-  type ScientificComputingLanguageSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientificComputingLanguageSettings } from "@t3tools/contracts/settings";
 
 import {
   SettingsPageContainer,

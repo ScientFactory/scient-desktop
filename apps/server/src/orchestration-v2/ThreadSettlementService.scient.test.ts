@@ -1,15 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EventId,
-  ProjectId,
-  RunId,
-  ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
   type ServerSettings as ContractServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import { EventId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2DomainEvent,
+} from "@t3tools/contracts/orchestrationV2";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -20,7 +19,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as GitManager from "../git/GitManager.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -120,7 +119,7 @@ const makeHarness = Effect.fn("makeScientSettlementHarness")(function* (
 
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
-      streamDomainEvents: Stream.never,
+      streamReactorEvents: () => Stream.never,
       dispatch: (command) =>
         command.type === "thread.auto-settle"
           ? Ref.update(commands, (recorded) => [...recorded, command]).pipe(
@@ -162,6 +161,7 @@ const makeHarness = Effect.fn("makeScientSettlementHarness")(function* (
     Layer.mock(PullRequestService.PullRequestService)({
       subscribeMerges: PubSub.subscribe(merges).pipe(Effect.map(Stream.fromSubscription)),
       subscribeRefreshes: Stream.never,
+      pollsChecks: () => false,
     }),
     Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
       resolve: () => Effect.succeed(null),
@@ -258,7 +258,7 @@ const makeRefusingHarness = Effect.fn("makeRefusingSettlementHarness")(function*
   const dependencies = Layer.mergeAll(
     harness.dependencies,
     Layer.mock(Orchestrator.OrchestratorV2)({
-      streamDomainEvents: Stream.fromPubSub(events),
+      streamReactorEvents: () => Stream.fromPubSub(events),
       dispatch: (command) =>
         command.type === "thread.auto-settle"
           ? Ref.update(attempts, (count) => count + 1).pipe(

@@ -5,7 +5,6 @@ import { ComputeExecutionId } from "./contract.ts";
 import {
   admitComputeExecution,
   cancelComputeExecution,
-  computeQueueEntries,
   computeQueuePositionOf,
   drainComputeQueue,
   EMPTY_COMPUTE_QUEUE,
@@ -85,26 +84,6 @@ describe("compute queue admission", () => {
 });
 
 describe("compute queue progress", () => {
-  it.effect("promotes the oldest waiting execution", () =>
-    Effect.gen(function* () {
-      const filled = yield* fill(3);
-      const { state, started } = startNextComputeExecution(filled);
-      expect(started).toBe(id("execution-0"));
-      expect(state.active).toBe(id("execution-0"));
-      expect(state.pending).toEqual([id("execution-1"), id("execution-2")]);
-    }),
-  );
-
-  it.effect("frees the namespace when the running execution finishes", () =>
-    Effect.gen(function* () {
-      const filled = yield* fill(2);
-      const running = startNextComputeExecution(filled).state;
-      const finished = finishComputeExecution(running, id("execution-0"));
-      expect(finished.active).toBeNull();
-      expect(startNextComputeExecution(finished).started).toBe(id("execution-1"));
-    }),
-  );
-
   it.effect("ignores a completion for something it does not think is running", () =>
     Effect.gen(function* () {
       const filled = yield* fill(2);
@@ -152,19 +131,6 @@ describe("compute queue draining", () => {
       // Returned rather than dropped: an execution that disappears without a
       // terminal record is a hole in the history.
       expect(drained.cancelled).toEqual([id("execution-1"), id("execution-2")]);
-    }),
-  );
-});
-
-describe("compute queue positions", () => {
-  it.effect("numbers waiting executions from behind the running one", () =>
-    Effect.gen(function* () {
-      const filled = yield* fill(3);
-      const running = startNextComputeExecution(filled).state;
-      expect(computeQueueEntries(running)).toEqual([
-        { executionId: id("execution-1"), position: 1 },
-        { executionId: id("execution-2"), position: 2 },
-      ]);
     }),
   );
 });

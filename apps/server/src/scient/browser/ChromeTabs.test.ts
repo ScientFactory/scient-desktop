@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local relay registry and Playwright event fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Local relay registry and Playwright event fixtures.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -6,20 +6,19 @@ import * as NodeEvents from "node:events";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { chromeRegistries, connectChrome, type ChromeProfile } from "./ChromeRelay.ts";
 import { expect, it } from "@effect/vitest";
-import { Effect, Fiber } from "effect";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { makeHarness } from "../accounts/Accounts.testkit.ts";
 import { vi } from "vite-plus/test";
-import {
-  BrowserProfileId,
-  EnvironmentId,
-  ThreadId,
-  ProviderInstanceId,
-  type PreviewAutomationStatus,
-} from "@t3tools/contracts";
+import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PreviewAutomationStatus } from "@t3tools/contracts/previewAutomation";
 import { chromium, type Page, type CDPSession } from "playwright-core";
 import type { PreviewAutomationInvokeInput } from "../../mcp/PreviewAutomationBroker.ts";
 import { SessionControl } from "../../preview/SessionControl.ts";
 import { BrowserActivity } from "./BrowserActivity.ts";
+import { typeAndObserve } from "./BrowserActivity.testkit.ts";
 import { HumanControl } from "./HumanControl.ts";
 import { ChromeTabs, newChromeLifetime, targetsChrome } from "./ChromeTabs.ts";
 
@@ -52,8 +51,16 @@ function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortContro
   );
   const page = Object.assign(new NodeEvents.EventEmitter(), {
     url: () => base.url,
+    frames: () => [{}],
     evaluate: async () => false,
     locator: () => ({ count: async () => 0 }),
+    // A page with nothing to scroll under the wheel.
+    evaluateHandle: async () => ({
+      evaluate: async (read: (scrollers: unknown) => unknown) =>
+        read({ at: { x: 0, y: 0 }, elements: [] }),
+      [Symbol.asyncDispose]: async () => {},
+    }),
+    mouse: { move: async () => {}, wheel: async () => {} },
   });
   const commands: string[] = [];
   const cdp = Object.assign(new NodeEvents.EventEmitter(), {
@@ -67,6 +74,7 @@ function fixture(chromeLifetime?: AbortController, cancelOnConnect?: AbortContro
   const loans: AbortController[] = [];
   const tabs = new ChromeTabs(
     async () => profiles,
+    "linux",
     async (port, profile, target, grant, foreground, lifetime) => {
       loans.push(lifetime);
       cancelOnConnect?.abort();
@@ -316,7 +324,7 @@ it("shows a background tab only when the owner requests it and bounds locator sc
   page.evaluate = async () => false;
   Object.assign(page, {
     locator: () => ({
-      evaluate: async (_fn: unknown, _delta: unknown, options: { timeout: number }) => {
+      scrollIntoViewIfNeeded: async (options: { timeout: number }) => {
         budget = options.timeout;
         throw new Error("Locator timed out");
       },
@@ -487,6 +495,7 @@ async function localChromeLoan() {
           profile: { name: "Lab", id: chromeId, grant: "grant", canCreate: true, tabs: [] },
         },
       ],
+      "linux",
       async (_port, _profile, _target, _grant, _foreground, lease, _download, _stop, watch) => {
         await watch!(page, cdp, activity);
         return {
@@ -542,53 +551,44 @@ async function localChromeLoan() {
   }
 }
 
-it("drops queued Chrome writes and masks a human's edit until a fresh owner snapshot", async () => {
+it("a Chrome write waits while the person types, masks their edit, and goes on once they pause", async () => {
   await using loan = await localChromeLoan();
   const { page, invoke, list, call, tabId, released } = loan;
-  const checked = Promise.withResolvers<void>();
-  const resume = Promise.withResolvers<void>();
-  const press = vi.spyOn(page.keyboard, "press");
-  const hidden = vi.spyOn(page, "evaluate").mockImplementationOnce(async () => {
-    checked.resolve();
-    await resume.promise;
-    return false;
-  });
-  const running = invoke("press", { key: "Enter" });
-  await checked.promise;
-  const queued = invoke("press", { key: "Enter" });
+  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
   await page.locator("#name").click();
-  await page.keyboard.type("a");
-  resume.resolve();
-  await Promise.all([
-    expect(running).rejects.toThrow("person"),
-    expect(queued).rejects.toThrow("control"),
-  ]);
-  hidden.mockRestore();
-  expect(press).not.toHaveBeenCalled();
+  await typeAndObserve(loan.cdp, () => page.keyboard.type("a"));
+  // While they type, the tab is theirs, and its page is not shown to agents.
   const status = await invoke("status");
   expect(status.control).toMatchObject({ owner: "human", ownedByCaller: false });
   expect(status.url).toBeNull();
   expect((await list()).tabs).toMatchObject([{ tabId, owner: "human", url: null }]);
-  await expect(invoke("open")).rejects.toThrow("person");
-  await expect(invoke("dialog", { accept: true })).rejects.toThrow("person");
-  await invoke("snapshot", { pixelsRequired: false });
+  const press = vi.spyOn(page.keyboard, "press");
+  let pressed = false;
+  const running = invoke("press", { key: "Enter" }).then((result) => {
+    pressed = true;
+    return result;
+  });
+  // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- a short window that shows the step still waits for the person; nothing marks waiting
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(pressed).toBe(false);
+  expect(press).not.toHaveBeenCalled();
+  clock.mockReturnValue(3_000);
+  await running;
+  expect(press).toHaveBeenCalledTimes(1);
+  // After a long use the agent looks before it acts.
+  for (let typed = 4_000; typed <= 16_000; typed += 900) {
+    clock.mockReturnValue(typed);
+    await typeAndObserve(loan.cdp, () => page.keyboard.type("b"));
+  }
+  clock.mockReturnValue(20_000);
   const act = () => invoke("evaluate", { expression: "1 + 1" });
-  await expect(act()).rejects.toThrow("person");
-  using clock = vi.spyOn(performance, "now").mockReturnValue(0);
-  await page.goto("https://example.test/next");
   await expect(act()).rejects.toThrow("person");
   await expect(
     call({ operation: "snapshot", tabId, input: {} }, { ...scope, providerSessionId: "other" }),
   ).rejects.toThrow("unavailable");
-  expect((await invoke("status")).control?.owner).toBe("human");
-  clock.mockReturnValue(4_999);
-  await invoke("snapshot", { pixelsRequired: false });
-  await expect(act()).rejects.toThrow("person");
-  clock.mockReturnValue(5_000);
   await invoke("snapshot", { pixelsRequired: false });
   expect((await invoke("status")).control?.owner).toBe("agent");
   await expect(act()).resolves.toBe(2);
-  await page.locator("#name").click();
   await invoke("close");
   expect(released).toEqual([false]);
 });
@@ -598,15 +598,18 @@ it("waits outside Chrome's queue and returns a fresh snapshot with the person's 
   const { page, invoke, released } = loan;
   using clock = vi.spyOn(performance, "now").mockReturnValue(0);
   await page.locator("#name").click();
-  await page.keyboard.type("draft");
+  for (const [index, letter] of [..."draft"].entries()) {
+    clock.mockReturnValue(index * 2_500);
+    await typeAndObserve(loan.cdp, () => page.keyboard.type(letter));
+  }
   const waiting = invoke("status", { waitForQuiet: true });
   await page.mouse.move(150, 120);
-  clock.mockReturnValue(14_999);
+  clock.mockReturnValue(12_999);
   expect((await invoke("status")).control?.intervention).toBe("waiting");
   await expect(
     invoke("snapshot", { pixelsRequired: false, resumeAfterGesture: true }),
   ).rejects.toThrow("control");
-  clock.mockReturnValue(15_000);
+  clock.mockReturnValue(13_000);
   expect((await waiting).control?.intervention).toBe("ready");
   const fresh = await invoke("snapshot", { pixelsRequired: false, resumeAfterGesture: true });
   expect(fresh).toMatchObject({ accessibilityTree: expect.stringContaining("draft") });
@@ -714,7 +717,7 @@ function relayFixture() {
   return { server, commands, url, behavior, listening, close };
 }
 
-it("stamps each injected Chrome press and interrupts later writes on the first independent gesture", async () => {
+it("stamps each injected Chrome press and holds later writes while a person types", async () => {
   const { server, commands, listening, close } = relayFixture();
   const lifetime = new AbortController();
   try {
@@ -760,11 +763,16 @@ it("stamps each injected Chrome press and interrupts later writes on the first i
     send(stamp * 1000 + 1);
     await lease.cdp.send("Page.getFrameTree");
     expect(human.paused).toBe(true);
-    await expect(lease.cdp.send("Input.dispatchKeyEvent", key)).rejects.toThrow("person");
+    const keys = () =>
+      commands[0]!.filter((entry) => entry.params.method === "Input.dispatchKeyEvent").length;
+    // The agent's next key waits for the person to pause, then goes.
+    const held = lease.cdp.send("Input.dispatchKeyEvent", key);
+    // oxlint-disable-next-line t3code/no-real-time-wait-in-tests, effecttsgo/global-timers -- a short window that shows the step still waits for the person; nothing marks waiting
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(keys()).toBe(1);
+    await held;
     await lease.cdp.send("Input.dispatchKeyEvent", { ...key, type: "keyUp" });
-    expect(
-      commands[0]!.filter((entry) => entry.params.method === "Input.dispatchKeyEvent"),
-    ).toHaveLength(2);
+    expect(keys()).toBe(3);
     await lease.release(false);
     expect(lifetime.signal.aborted).toBe(true);
   } finally {
@@ -935,3 +943,48 @@ it.effect("queues the close before Accounts ends an interrupted Chrome open", ()
     ]);
   }),
 );
+
+it("keeps a loan with the thread's agent across a reissued credential and provider", async () => {
+  const { invoke, profiles, preflight, releases } = fixture();
+  Object.assign(profiles[1]!.profile, { id: chromeId, tabs: [], canCreate: true });
+  const agent = { ...scope, browserOwner: "thread-agent" };
+  await invoke("status", undefined, { browser: "chrome" }, agent);
+  const { tabId } = await invoke(
+    "open",
+    undefined,
+    { ...(await preflight(agent)), open: false },
+    agent,
+  );
+  profiles[1]!.profile.tabs.push({
+    ...profiles[0]!.profile.tabs[0]!,
+    targetId: "PAGEtest.created",
+  });
+  const reissued = {
+    ...agent,
+    providerSessionId: "reissued",
+    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+  };
+  await invoke("close", tabId!, {}, reissued);
+  expect(releases).toEqual(["close:PAGEtest.created"]);
+});
+
+it("rejects a stale Docs selection in shared Chrome after the person clicks elsewhere", async () => {
+  await using loan = await localChromeLoan();
+  const { page, invoke } = loan;
+  using clock = vi.spyOn(performance, "now").mockReturnValue(100);
+  const scientSelectionSince = 100;
+  clock.mockReturnValue(120);
+  await page.locator("#name").click();
+  expect((await invoke("status")).control?.owner).toBe("human");
+  clock.mockReturnValue(4000);
+  const press = vi.spyOn(page.keyboard, "press");
+  await expect(invoke("press", { key: "Enter", scientSelectionSince })).rejects.toThrow(
+    "selection",
+  );
+  await expect(invoke("evaluate", { expression: "1 + 1", scientSelectionSince })).rejects.toThrow(
+    "selection",
+  );
+  expect(press).not.toHaveBeenCalled();
+  await invoke("press", { key: "ArrowRight", scientSelectionSince: 4000 });
+  expect(press).toHaveBeenCalledOnce();
+});

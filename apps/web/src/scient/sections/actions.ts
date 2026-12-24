@@ -3,10 +3,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { EnvironmentId, type ScopedThreadRef, ThreadId, ThreadSectionId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../../components/ui/toast";

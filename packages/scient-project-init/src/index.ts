@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This package is the filesystem boundary for project setup.
-// @effect-diagnostics globalDate:off -- Project manifests record interoperable ISO timestamps.
+// oxlint-disable effecttsgo/node-builtin-import -- This package is the filesystem boundary for project setup.
+// oxlint-disable effecttsgo/global-date -- Project manifests record interoperable ISO timestamps.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

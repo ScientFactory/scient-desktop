@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- a fixture writer run by hand with node.
 import * as NodeFS from "node:fs";
 import {
   makePackage,

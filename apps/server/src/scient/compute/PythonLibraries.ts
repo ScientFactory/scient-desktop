@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Scient's own library folder, or a project's own environment through uv.
+// oxlint-disable effecttsgo/node-builtin-import -- Scient's own library folder, or a project's own environment through uv.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

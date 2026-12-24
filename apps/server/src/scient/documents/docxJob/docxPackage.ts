@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- yauzl and yazl expose Node streams and buffers.
+// oxlint-disable effecttsgo/node-builtin-import -- yauzl and yazl expose Node streams and buffers.
 import type * as NodeStream from "node:stream";
 
 import * as Effect from "effect/Effect";

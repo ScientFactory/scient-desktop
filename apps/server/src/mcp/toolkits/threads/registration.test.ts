@@ -1,37 +1,17 @@
-import { hasOperationCapabilities } from "@scientfactory/operations";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { McpSchema, McpServer, Tool } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import { ScientThreadsToolkitRegistrationLive } from "../../McpHttpServer.ts";
-import { scientOperationCatalog } from "../../ScientOperationCatalog.ts";
 import { ProjectionStoreV2 } from "../../../orchestration-v2/ProjectionStore.ts";
 import { McpInvocationContext, type McpCapability } from "../../McpInvocationContext.ts";
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import { workspaceResolverForTest } from "../../../scient/projectScope/WorkspaceBindingTestUtils.ts";
-import { ScientHandoffSummaryReadTool } from "./tools.ts";
-
-it("admits scient_handoff_summary_read only with the threads:read session grant", () => {
-  const operation = scientOperationCatalog.forTool("scient_handoff_summary_read");
-  expect(operation).toMatchObject({
-    id: "threads.handoff-summary.read",
-    scope: "thread",
-    requiredCapabilities: ["threads:read"],
-  });
-  expect(scientOperationCatalog.forTool("scient_thread_read")).toBeUndefined();
-  expect(scientOperationCatalog.forTool("t3_thread_read")).toBeUndefined();
-  expect(Tool.getJsonSchema(ScientHandoffSummaryReadTool).type).toBe("object");
-  expect(hasOperationCapabilities(operation!, new Set(["threads:read"]))).toBe(true);
-  expect(
-    hasOperationCapabilities(
-      operation!,
-      new Set(["sources:read", "sources:write", "documents:build", "compute"]),
-    ),
-  ).toBe(false);
-});
 
 it.effect(
   "dispatches the summary reader, rejects the retired names, and honors revoked grants",

@@ -1,4 +1,4 @@
-import { mcpServerTransportSummary, type McpServerConfig } from "@t3tools/contracts";
+import { mcpServerTransportSummary, type McpServerConfig } from "@t3tools/contracts/agentTools";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 

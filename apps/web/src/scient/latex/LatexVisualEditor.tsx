@@ -54,7 +54,7 @@ import {
   type LatexSourceOwner,
 } from "./latexVisualSelection";
 import type { CitationItem } from "@scientfactory/scient-sources";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { MarkdownCiteHandler } from "../markdownEditor/markdownCitation";
 import { latexVisualNodeSignature } from "./latexVisualDocument";
 import { randomUUID } from "~/lib/utils";
@@ -166,7 +166,8 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { refreshProjectEntriesQuery } from "~/components/files/projectFilesQueryState";
 import type { MarkdownPersistenceLease } from "~/scient/markdownEditor/persistence/markdownPersistenceRegistry";
 import { applyDocumentSourcePatches } from "@scientfactory/scient-document";

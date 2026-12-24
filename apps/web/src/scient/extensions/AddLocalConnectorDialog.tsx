@@ -3,19 +3,20 @@ import type {
   ConnectorSummary,
   ConnectorTestResult,
   DiscoverEntry,
-  EnvironmentId,
   LocalBundleField,
   LocalBundleInspection,
   LocalEnvironmentInput,
   LocalImportableServer,
+} from "@t3tools/contracts/scient/extensions";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
   ImportableSkill,
   PersonalSkillCandidate,
   PersonalSkillInspection,
   PersonalSkillSource,
-  ProjectId,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
-import { VaultSecretRef } from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSkills";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { VaultSecretRef } from "@t3tools/contracts/scient/secrets";
 import { BotIcon, ChevronDownIcon, PlusIcon, XIcon } from "lucide-react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { useEffect, useId, useRef, useState } from "react";

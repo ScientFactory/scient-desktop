@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScientSkillCatalogItem,
-  ServerProvider,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSkillCatalogItem } from "@t3tools/contracts/scientSkills";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { scientSkillDocument } from "./scientSkillsState";
 import { SkillCard } from "./SkillCard";

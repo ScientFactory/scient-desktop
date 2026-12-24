@@ -1,14 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AccountId,
-  ProjectId,
-  SecretRef,
-  ThreadId,
   defaultAccountControls,
   type AccountSummary,
-  type OrchestratorMcpRequestSecretInput,
-  type OrchestratorMcpRequestSecretResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
+import { ProjectId, SecretRef, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestratorMcpRequestSecretInput,
+  OrchestratorMcpRequestSecretResult,
+} from "@t3tools/contracts/orchestratorMcp";
 import { it } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";

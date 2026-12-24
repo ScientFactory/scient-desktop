@@ -1,17 +1,13 @@
-import {
-  Array as arraySchema,
-  Literals as literalsSchema,
-  Record as recordSchema,
-  String as stringSchema,
-} from "effect/Schema";
+import * as Schema from "effect/Schema";
+
 import {
   DEFAULT_PHONON_PODCAST_VOICES,
-  PHONON_VOICE_CATALOGUE,
   type DesktopPodcastNarrator,
-  type EnvironmentId,
   type PodcastLanguage,
   type PhononPodcastVoice,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/chatGptDictation";
+import { PHONON_VOICE_CATALOGUE } from "@t3tools/contracts/scient/phononVoiceCatalogue";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   DEFAULT_DESKTOP_PODCAST_VOICES,
@@ -34,7 +30,7 @@ export const PHONON_VOICES = Object.fromEntries(
   PHONON_VOICE_CATALOGUE.map(([id, name]) => [id, name]),
 ) as Record<PhononPodcastVoice, string>;
 const phononVoiceIds = PHONON_VOICE_CATALOGUE.map(([id]) => id);
-const voiceDescriptionSchema = recordSchema(stringSchema, stringSchema);
+const voiceDescriptionSchema = Schema.Record(Schema.String, Schema.String);
 
 export function usePhononProvider(environmentId: EnvironmentId | null | undefined) {
   const providers = useEnvironmentProviders();
@@ -65,13 +61,15 @@ export function usePhononCatalogue(environmentId: EnvironmentId | null | undefin
   return [...new Set([...nativeVoices, ...downloaded])];
 }
 
+const voiceListSchema = <T extends string>(ids: readonly T[]) => Schema.Array(Schema.Literals(ids));
+
 function useEnabledVoices<T extends string>(
   key: string,
   ids: readonly T[],
   defaults: readonly T[],
   available: readonly T[] = ids,
 ) {
-  const [saved, setSaved] = useLocalStorage(key, defaults, arraySchema(literalsSchema(ids)));
+  const [saved, setSaved] = useLocalStorage(key, defaults, voiceListSchema(ids));
   const savedAvailable = [...new Set(saved)].filter((voice) => available.includes(voice));
   const voices =
     savedAvailable.length >= 2 ? savedAvailable : [...new Set([...savedAvailable, ...defaults])];
@@ -97,7 +95,7 @@ export function usePhononVoices(available: readonly PhononPodcastVoice[]) {
 
 const desktopVoicesKey = (model: DesktopPodcastNarrator) =>
   `scient.podcasts.${model}.enabled-voices`;
-const desktopVoicesSchema = arraySchema(stringSchema);
+const desktopVoicesSchema = Schema.Array(Schema.String);
 
 function enabledDesktopPodcastVoices(model: DesktopPodcastNarrator, saved: readonly string[]) {
   const names = DESKTOP_PODCAST_VOICES[model];

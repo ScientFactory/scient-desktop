@@ -1,4 +1,4 @@
-import type { FileCitation } from "@t3tools/contracts";
+import type { FileCitation } from "@t3tools/contracts/fileCitations";
 import { msg, useMessages } from "gt-react";
 import { useEffect, useSyncExternalStore } from "react";
 import { SelectionCitationToolbar } from "~/components/chat/AssistantSelectionToolbar";
@@ -12,6 +12,7 @@ import {
 } from "./markdownCitation";
 import { revealMarkdownCitation } from "./markdownCitationReveal";
 import type { ScientMarkdownEditorView } from "./prosemirror/view";
+import { useSelectionOverlayHost } from "./ui/selectionOverlayHost";
 
 function isNestedCodeSelectionTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(".cm-editor") !== null;
@@ -38,21 +39,24 @@ export function MarkdownCitationActions({
   // A language switch does not reveal the citation again.
   const readMessages = useStableCallback(() => m);
   const viewport = useSyncExternalStore(controller.subscribe, readViewport, () => null);
+  const host = useSelectionOverlayHost(onCite !== undefined);
   const { environmentId, threadId, cwd, path } = source;
   const capture = () =>
     captureMarkdownCitation(
       controller,
       { environmentId, threadId, cwd, path },
-      window.getSelection(),
+      // The document's own window: a popped-out thread is drawn into another one.
+      (controller.view?.dom.ownerDocument ?? document).getSelection(),
     );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the citation in the editor viewport through the imperative controller until dismissed
   useEffect(() => {
     if (!viewport || !reveal || revealId === undefined) return;
     return revealMarkdownCitation(controller, reveal, readMessages());
   }, [controller, viewport, reveal, revealId, readMessages]);
-  if (!onCite) return null;
+  if (!onCite || !host) return null;
   return (
     <SelectionCitationToolbar
+      container={host}
       viewport={viewport}
       capture={capture}
       allowPreventedSelectionStart={isNestedCodeSelectionTarget}

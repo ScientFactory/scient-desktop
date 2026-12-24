@@ -1,8 +1,14 @@
-// @effect-diagnostics globalJsonInEffect:off -- Preserve settings fields owned by other releases.
-import { Effect, Console, FileSystem, Layer, Option, Schema } from "effect";
-import { Command, GlobalFlag } from "effect/cli";
+// oxlint-disable effecttsgo/global-json-in-effect -- Preserve settings fields owned by other releases.
+import * as Effect from "effect/Effect";
+import * as Console from "effect/Console";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Command from "effect/cli/Command";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { AccountsError } from "@t3tools/contracts";
+import { AccountsError } from "@t3tools/contracts/scient/accounts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as AccountVault from "../scient/accounts/AccountVault.ts";

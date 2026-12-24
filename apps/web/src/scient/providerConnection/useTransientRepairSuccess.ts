@@ -1,5 +1,5 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
-import type { ProviderManagedRuntimeAction } from "@t3tools/contracts";
+import type { ProviderManagedRuntimeAction } from "@t3tools/contracts/providerLifecycle";
 import { useEffect, useRef, useState } from "react";
 
 const REPAIR_SUCCESS_NOTICE_MS = 4_000;

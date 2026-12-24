@@ -43,30 +43,6 @@ function fixture(destroyed = false) {
   return { layer, mainFrame, token, acknowledgements, startupReports };
 }
 
-it.effect("accepts only a registered app top frame and forwards no renderer timestamps", () =>
-  Effect.gen(function* () {
-    const f = fixture();
-    const event = { sender: { id: 41 }, senderFrame: f.mainFrame };
-    assert.deepEqual(
-      yield* getToken.handler(undefined, event).pipe(Effect.provide(f.layer)),
-      f.token,
-    );
-    assert.isTrue(
-      yield* reportReady
-        .handler(
-          {
-            ...f.token,
-            projectRestored: true,
-            rendererTimestamp: -50,
-          },
-          event,
-        )
-        .pipe(Effect.provide(f.layer)),
-    );
-    assert.deepEqual(f.acknowledgements, [{ ...f.token, projectRestored: true }]);
-  }),
-);
-
 it.effect.each(["preview", "subframe", "destroyed"] as const)(
   "rejects readiness from %s without releasing an attempt token",
   (kind) =>

@@ -1,12 +1,12 @@
 // SCIENT-OWNED: Sync with Overleaf, as the chip, the command palette and the
 // review tab run it: sync, then report. The server saves the folder's open
 // editors in every window first, this one included (EditorFlushHosts answers).
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientOverleafConflictChoice,
   ScientOverleafSyncResult,
   ScientOverleafUndoResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 import { getMessages, msg } from "gt-react";
 
 import { refreshProjectFiles } from "~/components/files/projectFilesQueryState";

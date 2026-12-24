@@ -32,6 +32,7 @@ import {
   Sequence,
   ShortText,
   StreamText,
+  ThreadReference,
 } from "./primitives.ts";
 
 /**
@@ -91,12 +92,12 @@ export type ComputeExecutionSource = typeof ComputeExecutionSource.Type;
 /** What a session belongs to: a file tab, or an agent's own session in a thread. */
 export const ComputeSessionOwner = Schema.Union([
   Schema.TaggedStruct("file", { path: ShortText }),
-  Schema.TaggedStruct("agent", { threadId: EntityId }),
+  Schema.TaggedStruct("agent", { threadId: ThreadReference }),
 ]);
 export type ComputeSessionOwner = typeof ComputeSessionOwner.Type;
 
 /** Who submitted an execution. Absent means the user. */
-export const ComputeExecutionActor = Schema.TaggedStruct("agent", { threadId: EntityId });
+export const ComputeExecutionActor = Schema.TaggedStruct("agent", { threadId: ThreadReference });
 export type ComputeExecutionActor = typeof ComputeExecutionActor.Type;
 
 export const ComputeSessionStorage = Schema.Struct({

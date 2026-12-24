@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real loopback HTTP servers, synthetic plugin manifest and keys only.
+// oxlint-disable effecttsgo/node-builtin-import -- Real loopback HTTP servers, synthetic plugin manifest and keys only.
 import * as NodeHttp from "node:http";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -13,16 +13,15 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { Context, Effect, Layer } from "effect";
-import { HttpRouter, HttpServer, HttpMiddleware } from "effect/http";
-import {
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ThreadId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
 import { ProjectStoreV2 } from "../../orchestration-v2/ProjectStore.ts";

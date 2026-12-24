@@ -1,9 +1,7 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  ScientConversationExportRequest,
-  ScientDocumentPdfPublished,
-  ScopedThreadRef,
-} from "@t3tools/contracts";
+import type { ScientConversationExportRequest } from "@t3tools/contracts/scientConversationExport";
+import type { ScientDocumentPdfPublished } from "@t3tools/contracts/scientDocumentExport";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { scientDocumentPdfEnvironment } from "~/state/scientDocumentPdf";

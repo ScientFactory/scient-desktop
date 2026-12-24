@@ -1,11 +1,6 @@
 import { render as _fixtureRender, type Screen, act } from "../../../test/render";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  ThreadId,
-  ThreadSectionId,
-  type ThreadSection,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, type ThreadSection } from "@t3tools/contracts/settings";
+import { EnvironmentId, ThreadId, ThreadSectionId } from "@t3tools/contracts/baseSchemas";
 import { useLayoutEffect, useState } from "react";
 
 import { describe, expect, it, vi } from "vite-plus/test";

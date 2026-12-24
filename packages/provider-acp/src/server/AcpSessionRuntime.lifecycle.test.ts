@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs a synthetic ACP peer through Node directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs a synthetic ACP peer through Node directly.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

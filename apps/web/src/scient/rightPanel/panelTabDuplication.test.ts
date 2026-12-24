@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, type PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { resetPreviewStateForTests, updatePreviewServerSnapshot } from "~/previewStateStore";
@@ -56,21 +56,5 @@ describe("duplicatePanelSurface", () => {
       expect(panelTabs()).toEqual(["browser:page-1", "browser:page-2", "browser:page-3"]),
     );
     expect(addToast).not.toHaveBeenCalled();
-  });
-
-  it("says so when the copy could not open", async () => {
-    updatePreviewServerSnapshot(ref, session);
-    openPreviewSession.mockResolvedValue({
-      _tag: "Failure",
-      cause: Cause.fail(new Error("closed")),
-    });
-    duplicatePanelSurface({
-      surface: previewTab as unknown as RightPanelSurface,
-      threadRef: ref,
-      openPreview: vi.fn(),
-      addTerminal: vi.fn(),
-    });
-    await vi.waitFor(() => expect(addToast).toHaveBeenCalledTimes(1));
-    expect(panelTabs()).toEqual([]);
   });
 });

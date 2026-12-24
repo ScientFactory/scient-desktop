@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads project documents beside the Promise-based Sources store.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads project documents beside the Promise-based Sources store.
 import {
   nestedLocation,
   nestedStorage,

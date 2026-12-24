@@ -10,7 +10,7 @@ vi.mock("~/scient/presentation/ScientTooltip", () => ({
 vi.mock("~/assets/assetUrls", () => import("./latexAssetUrls.testkit"));
 
 import { setLatexParagraphDirection } from "./latexParagraphDirection";
-import { mountVisual, caretAfter, article as doc } from "./latexVisualBrowser.testkit";
+import { mountVisual, caretAfter, typeQuickly, article as doc } from "./latexVisualBrowser.testkit";
 import "./scient-latex.css";
 
 const mount = (source: string, width = 1200) =>
@@ -514,7 +514,8 @@ it.each([
   await using visual = await mount(original);
   const { editor } = visual;
   caretAfter(editor, "It is ");
-  await userEvent.keyboard("don't ");
+  // At any runner speed the word is one Undo step, as for a quick typist.
+  await typeQuickly("don't ");
   const typed = original.replace("It is ", "It is don't ");
   await vi.waitFor(() => expect(visual.source).toBe(typed));
   expect(editor.state.doc.textContent).toContain("don’t");

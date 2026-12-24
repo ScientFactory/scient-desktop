@@ -1,5 +1,5 @@
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { EnvironmentFilePath } from "@t3tools/contracts";
+import { EnvironmentFilePath } from "@t3tools/contracts/fileOpening";
 import { useGT } from "gt-react";
 import { useState } from "react";
 import { fail } from "../../lib/compilerSafe";

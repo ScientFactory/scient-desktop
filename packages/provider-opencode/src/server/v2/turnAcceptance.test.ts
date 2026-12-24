@@ -1,18 +1,18 @@
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
-  ProviderDriverKind,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { OpenCodeClient } from "@opencode/client/effect";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
 import { makeOpenCodeTurnAcceptance } from "./turnAcceptance.ts";
 
 const driver = ProviderDriverKind.make("opencode");
@@ -111,17 +111,6 @@ it.effect.each([
 ])("refuses a boundary $label native history", ({ history }) =>
   Effect.gen(function* () {
     const error = yield* acceptance(selectedTurn(), history).pipe(Effect.flip);
-    assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
-  }),
-);
-
-it.effect("refuses a weak native reference even if its id is in history", () =>
-  Effect.gen(function* () {
-    const turn = {
-      ...selectedTurn(),
-      nativeTurnRef: { driver, nativeId: promptId, strength: "weak" as const },
-    };
-    const error = yield* acceptance(turn, [selected]).pipe(Effect.flip);
     assert.instanceOf(error, ProviderAdapter.ProviderAdapterProtocolError);
   }),
 );

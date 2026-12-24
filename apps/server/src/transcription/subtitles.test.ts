@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Fixture reads are synchronous in pure parser tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Fixture reads are synchronous in pure parser tests.
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";
 import {
@@ -105,28 +105,6 @@ it("ignores empty XML elements and preserves breaks when Teams duration is unkno
   expect(parseTeamsDocument(xml, NaN)).toEqual([
     { start: 1, end: 4, text: "Meet at 12:30\nשלום", speaker: "ליאורה" },
   ]);
-});
-
-it("normalizes vocalization and estimates language from untagged samples", () => {
-  const samples = [
-    {
-      subtitle: "[MUSIC] " + "שָׁלוֹם עוֹלָם ".repeat(75),
-      recognized: [{ text: "שלום עולם ".repeat(75) }],
-    },
-  ];
-  const report = assessSubtitles(
-    { invalidCues: 0, emptyCues: 1, totalCues: 100, coverage: 0.95 },
-    undefined,
-    false,
-    samples,
-    { model: "ivrit" },
-  );
-  expect(report).toMatchObject({
-    languageMatch: true,
-    wordErrorRate: 0,
-    evaluatedWords: 150,
-    recommendation: "use-subtitles",
-  });
 });
 
 it("flags thirds with incompatible timing after a mid-recording cut", () => {

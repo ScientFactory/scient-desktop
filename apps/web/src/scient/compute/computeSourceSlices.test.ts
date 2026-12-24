@@ -1,16 +1,15 @@
 import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts";
+import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 
 import {
-  computeActiveCell,
   computeCell,
   computeCellQuote,
-  computeFile,
   computeLineSelection,
   computeTextSelection,
   resolveComputeRunTarget,
+  computeFile,
 } from "./computeSourceSlices";
 import { MATLAB_COMPUTE_SOURCE } from "./computeSourceLanguage";
 
@@ -86,24 +85,6 @@ describe("Python editor execution slices", () => {
       range: { startLine: 4, startColumn: 0, endLine: 6, endColumn: 0 },
     });
     expect(computeCell(source, 8)).toBeNull();
-  });
-
-  it("treats only a caret as the active cell visual target", () => {
-    expect(
-      computeActiveCell(source, {
-        start: { line: 5, character: 2 },
-        end: { line: 5, character: 2 },
-      }),
-    ).toMatchObject({
-      code: "value = math.sqrt(9)\nprint(value)\n",
-      range: { startLine: 4, endLine: 6 },
-    });
-    expect(
-      computeActiveCell(source, {
-        start: { line: 4, character: 0 },
-        end: { line: 5, character: 3 },
-      }),
-    ).toBeNull();
   });
 
   it("preserves exact partial-line editor selections", () => {

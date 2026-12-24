@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Real folders, Git and native publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Real folders, Git and native publication.
 /**
  * What a sync promises on this computer's disk, each once over real Git: a conflict's
  * other side kept and put back, an undo, a step finished after a restart, and bytes

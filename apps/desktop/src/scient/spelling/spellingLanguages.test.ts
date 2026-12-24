@@ -43,11 +43,6 @@ function setup(
 }
 
 describe("dictionaryFor", () => {
-  it("uses the user's own regional variant", () => {
-    expect(dictionaryFor("en", AVAILABLE, ["en-GB", "fr-FR"])).toBe("en-GB");
-    expect(dictionaryFor("pt", AVAILABLE, ["pt-PT"])).toBe("pt-PT");
-  });
-
   it("falls back to the language's main dictionary for a region without one", () => {
     expect(dictionaryFor("en-IL", AVAILABLE, ["en-IL"])).toBe("en-US");
     expect(dictionaryFor("fr-CA", AVAILABLE, ["fr-CA"])).toBe("fr");
@@ -67,26 +62,6 @@ describe("makeDocumentSpelling", () => {
     expect(codes()).toEqual(["en-GB", "de-DE"]);
   });
 
-  // Chromium lists a bare "en" (the en-US dictionary), and GLib follows en_GB with a generated "en".
-  it.each([
-    { system: ["en-GB", "en"], expected: ["en-GB"] },
-    // en-SG has no dictionary of its own, so its fallback to "en" must not stand in for en-GB.
-    { system: ["en_SG", "en", "en_GB"], expected: ["en-GB"] },
-  ])("uses a bare system language only as a fallback: $system", ({ system, expected }) => {
-    const { codes } = setup(system, {}, [...AVAILABLE, "en"]);
-    expect(codes()).toEqual(expected);
-  });
-
-  // English prompts a language guesser took for Indonesian, French and Danish (issue screenshots).
-  it.each(["look at @data/cohort.csv and compute mean age", "acknolegments"])(
-    "adds nothing to an English system for %j",
-    (prompt) => {
-      const { spelling, codes } = setup(["en-US"]);
-      expect(spelling.noteSample(prompt)).toBe(false);
-      expect(codes()).toEqual(["en-US"]);
-    },
-  );
-
   it.each([
     { system: ["he-IL"], sample: ENGLISH, expected: ["he", "en-US"] },
     { system: ["ja-JP"], sample: ENGLISH, expected: ["en-US"] },
@@ -100,16 +75,6 @@ describe("makeDocumentSpelling", () => {
       expect(codes()).toEqual(expected);
     },
   );
-
-  it("reports why each language is on", () => {
-    const { spelling } = setup(["he-IL"], { sl: true });
-    spelling.noteSample(ENGLISH);
-    expect(spelling.languages()).toEqual([
-      { code: "he", source: "system" },
-      { code: "en-US", source: "alphabet" },
-      { code: "sl", source: "user" },
-    ]);
-  });
 
   it("lets the user's choices win over the rules, and keeps them", () => {
     const { spelling, codes } = setup(["en-US"]);

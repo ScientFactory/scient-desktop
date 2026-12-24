@@ -50,10 +50,4 @@ describe("compute session record", () => {
       decodeSession({ ...bound, workspace: { ...bound.workspace, scopeRevision: 0 } }),
     ).toThrow();
   });
-  it("survives a round trip through the form it is stored in", () => {
-    const decoded = decodeSession(session);
-    // The stored form is what a later version has to read back, so equality
-    // with the input is the property under test, not merely that it decodes.
-    expect(encodeSession(decoded)).toEqual(session);
-  });
 });

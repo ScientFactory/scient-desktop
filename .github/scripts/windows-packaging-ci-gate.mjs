@@ -101,23 +101,35 @@ const WINDOWS_BUILDER_INPUTS = new Set([
   "packages/shared/src/schemaJson.ts",
   "packages/shared/src/schemaYaml.ts",
   "packages/shared/src/scientDesktopIdentity.ts",
+  "packages/shared/src/scientRelease.ts",
   "packages/shared/src/semver.ts",
   "packages/shared/src/shell.ts",
 ]);
 
-// Only ordinary packaged source qualifies for the shorter proof. Build inputs, copied trees
-// and unfamiliar paths keep the full installer fixtures when they accompany a runtime edit.
-export function windowsPackagingTier(paths) {
+// Only ordinary packaged source qualifies for the shorter proof, which still builds, verifies,
+// installs and launches the app. Build inputs, copied trees and unfamiliar paths keep the full
+// installer fixtures when they accompany a runtime edit. A path that needs no Windows packaging
+// of its own (mobile, marketing, lint rules, other workflows) does not lengthen it for the rest.
+export function windowsPackagingTier(paths, context = null) {
   for (const path of paths) {
-    if (path.startsWith(".github/") || WINDOWS_BUILDER_INPUTS.has(path)) return "full";
+    if (WINDOWS_BUILDER_INPUTS.has(path)) return "full";
+    if (!needsWindowsPackaging([path], context)) continue;
+    if (path.startsWith(".github/")) return "full";
     if (cannotAffectPackaging(path)) continue;
+    // Test stories; nothing packaged imports them.
+    if (path.startsWith("apps/server/stories/")) continue;
     if (
-      !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css)$/.test(
+      // JSON and Markdown here are bundled data: translations, manifests, snapshots, skills.
+      !/^(?:apps\/(?:web|server|desktop)|packages\/[^/]+)\/src\/.+\.(?:[cm]?[jt]sx?|css|json|md)$/.test(
         path,
       ) ||
-      /(?:install|updat|permission|security|acl|junction|reparse|file.?exchange|publication|native|helper|build|stag(?:e|ing)|packag(?:ing|ed)|release|resource.?monitor|win32|windows|wsl)/i.test(
+      // Source that the installer fixtures exercise. The desktop builder's own imports are
+      // WINDOWS_BUILDER_INPUTS, so names such as LatexBuildService or releaseNotes are not.
+      /(?:install|updat|permission|security|junction|reparse|file.?exchange|publication|native|helper|packag(?:ing|ed)|resource.?monitor|win32|windows|wsl)/i.test(
         path,
       ) ||
+      // Whole words only: "acl" is also inside "wacli".
+      /(?:^|[^A-Za-z])acl|Acl|ACL/.test(path) ||
       /^apps\/desktop\/src\/(?:app\/|settings\/|linuxSecretStorage\.)/.test(path)
     )
       return "full";
@@ -275,6 +287,9 @@ const REMOTE_SERVER_INPUTS = new Set([
   "tsconfig.base.json",
   "pnpm-workspace.yaml",
   "vite.config.ts",
+  // vite.config.ts imports the lint allowlists.
+  "oxlint-plugin-t3code/legacy-mock-soup-allowlist.json",
+  "oxlint-plugin-t3code/scient-legacy-mock-soup-allowlist.json",
   "infra/task-cache/src/remoteCache.ts",
   ".github/scripts/ci-comparison-base.cjs",
   "apps/desktop/package.json",
@@ -443,7 +458,7 @@ function detectChanges() {
     const context = { base, head };
     return {
       changed: needsWindowsPackaging(paths, context),
-      tier: event.pull_request || event.merge_group ? windowsPackagingTier(paths) : "full",
+      tier: event.pull_request || event.merge_group ? windowsPackagingTier(paths, context) : "full",
       remote_server_changed: needsRemoteServerPackaging(paths, context),
       linux_changed: needsLinuxPackaging(paths, context),
     };

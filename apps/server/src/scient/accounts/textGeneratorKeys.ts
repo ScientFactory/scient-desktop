@@ -1,9 +1,6 @@
-import {
-  referencedAccountId,
-  type AccountId,
-  type ProviderInstanceId,
-  type TextGeneratorConfig,
-} from "@t3tools/contracts";
+import { referencedAccountId, type AccountId } from "@t3tools/contracts/scient/accounts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { TextGeneratorConfig } from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

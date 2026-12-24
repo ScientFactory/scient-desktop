@@ -1,4 +1,5 @@
-import type { EnvironmentId, ScientSourcesLibraryOrganizeAction } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScientSourcesLibraryOrganizeAction } from "@t3tools/contracts/scientSources";
 
 import type { MessageResolver } from "~/i18n/messages";
 

@@ -1,15 +1,12 @@
 import * as NodeUtil from "node:util";
 
+import { EventId, MessageId, TurnItemId, PlanId } from "@t3tools/contracts/baseSchemas";
 import {
-  EventId,
-  MessageId,
-  TurnItemId,
   OrchestrationV2ConversationMessageJson,
   OrchestrationV2TurnItemJson,
   OrchestrationV2PlanArtifact,
-  PlanId,
   type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

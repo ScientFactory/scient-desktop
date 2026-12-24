@@ -2,7 +2,7 @@ import {
   WhatsAppError,
   type WhatsAppTalkCommand,
   type WhatsAppTalkStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/whatsapp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,6 +22,7 @@ import { makeFollowUp, makeOutbox } from "./talkDelivery.ts";
 import * as Clock from "effect/Clock";
 import { makeMaintenance } from "./talkMaintenance.ts";
 import { makeTalkMemory } from "./talkMemory.ts";
+import { makeTalkChatNotes } from "./talkChatNotes.ts";
 import { makeTalkThreads } from "./talkThreads.ts";
 
 export class WhatsAppTalk extends Context.Service<
@@ -132,6 +133,7 @@ const make = Effect.gen(function* () {
     transport,
     home: yield* makeTalkHome,
     memory: yield* makeTalkMemory,
+    chatNotes: yield* makeTalkChatNotes,
     maintenance: yield* makeMaintenance,
     ...(yield* makeTalkUpdates),
     outbox: yield* makeOutbox,

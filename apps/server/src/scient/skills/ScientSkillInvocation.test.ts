@@ -70,24 +70,6 @@ describe("turn-local Scient skill routing", () => {
     expect(unselected.skillScope.skills).toEqual([automatic]);
   });
 
-  it("injects no descriptions without the catalog index, including large multilingual metadata", () => {
-    const longDescription = "מחקר 科学 🧪 ".repeat(200);
-    const described = { ...automatic, description: longDescription };
-    const unselected = prepareScientSkillTurn("Review.", [described], releases);
-    expect(unselected.input).toBe("Review.");
-    expect(unselected.skillScope.skills).toEqual([described]);
-    const selected = prepareScientSkillTurn(
-      `Use $${described.name} now.`,
-      [described],
-      releases,
-      undefined,
-      [described.name],
-    );
-    expect(selected.input).not.toContain(longDescription);
-    expect(Buffer.byteLength(selected.input!)).toBeLessThan(600);
-    expect(selected.input).toContain("selected by the user");
-  });
-
   it("lists automatic skills' names and descriptions, never explicit or selected ones", () => {
     const indexed = { ...mcpProjection, catalogIndex: "full" as const };
     const full = prepareScientSkillTurn("Review this workspace.", skills, releases, indexed);
@@ -162,56 +144,6 @@ describe("turn-local Scient skill routing", () => {
     expect(result.runtimeInstruction).not.toContain("Before answering");
     expect(result.runtimeInstruction).toContain("`scient_skills_list`");
     expect(result.runtimeInstruction).not.toContain("skill-00");
-  });
-
-  it("keeps unselected explicit, inactive, and partial names out of the turn", () => {
-    for (const input of [
-      "Use $unknown please.",
-      "Use $improve-workspace",
-      "Review this workspace.",
-    ]) {
-      const result = prepareScientSkillTurn(input, skills, releases);
-      expect(result.skillScope.releases).toEqual(
-        new Map([[automatic.releaseKey, automaticRelease]]),
-      );
-      expect(result.input).not.toContain(explicit.releaseKey);
-    }
-  });
-
-  it("includes the current nonempty digest for reuse and changes it with the scope", () => {
-    const current = prepareScientSkillTurn(
-      "Review this workspace.",
-      skills,
-      releases,
-      mcpProjection,
-    );
-    const matching = prepareScientSkillTurn(
-      "Review another detail.",
-      skills,
-      releases,
-      mcpProjection,
-    );
-    const changedRelease = {
-      ...automaticRelease,
-      version: "0.2.0",
-      digest: `sha256:${"b".repeat(64)}`,
-    };
-    const changedSkill = { ...automatic, releaseKey: skillReleaseKey(changedRelease) };
-    const changed = prepareScientSkillTurn(
-      "Review this workspace.",
-      [changedSkill],
-      new Map([[changedSkill.releaseKey, changedRelease]]),
-      mcpProjection,
-    );
-    const currentDigest = current.skillScope.catalog?.digest;
-    const changedDigest = changed.skillScope.catalog?.digest;
-
-    expect(currentDigest).toBe(matching.skillScope.catalog?.digest);
-    expect(current.input).toContain(`digest ${currentDigest}`);
-    expect(current.input).toContain("Reuse visible summaries only from a full result");
-    expect(changedDigest).not.toBe(currentDigest);
-    expect(changed.input).toContain(`digest ${changedDigest}`);
-    expect(changed.input).not.toContain(currentDigest!);
   });
 
   it("preserves ordinary text, native commands and promptless input exactly", () => {

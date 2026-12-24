@@ -1,13 +1,11 @@
+import { ConnectorId, type ConnectorTestResult } from "@t3tools/contracts/scient/extensions";
 import {
-  ConnectorId,
-  type ConnectorTestResult,
   isActionableThreadMcpStatus,
   isProminentThreadMcpIssue,
-  type EnvironmentId,
-  type ThreadId,
   type ThreadMcpServerObservation,
   type ThreadMcpServerStatusKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadMcpStatus";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";

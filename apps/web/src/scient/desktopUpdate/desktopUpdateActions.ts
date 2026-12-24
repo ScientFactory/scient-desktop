@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { getMessages, type M, type Msg, msg } from "gt-react";
 
 import { getDesktopUpdateActionError } from "~/components/desktopUpdate.logic";

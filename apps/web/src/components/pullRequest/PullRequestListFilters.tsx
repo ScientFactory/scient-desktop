@@ -1,21 +1,20 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Spinner } from "~/components/ui/spinner";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
-  ProjectId,
   PullRequestActor,
   PullRequestFilterOptionsInput,
   PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
   PullRequestListState,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   PULL_REQUEST_FILTER_MAX_LABEL_GROUPS,
   PULL_REQUEST_FILTER_OPTION_MAX_QUERY_LENGTH,
   setPullRequestFilterLabel,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import {
   CircleCheckIcon,
   CircleDashedIcon,
@@ -32,6 +31,7 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ElementType, useState } from "react";
 
+import { textDirection } from "~/textDirection";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
@@ -538,7 +538,12 @@ function PullRequestLabelChoices({
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate">{option.name}</span>
+                <span
+                  className="min-w-0 flex-1 truncate text-start"
+                  dir={textDirection(option.name)}
+                >
+                  {option.name}
+                </span>
                 {option.count > 0 ? (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                     {option.count}

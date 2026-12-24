@@ -1,17 +1,19 @@
-// @effect-diagnostics nodeBuiltinImport:off -- cell and execution ids are random UUIDs.
+// oxlint-disable effecttsgo/node-builtin-import -- cell and execution ids are random UUIDs.
 import * as NodeCrypto from "node:crypto";
 
 import {
   ComputeExecutionId,
   TERMINAL_COMPUTE_EXECUTION_STATUSES,
   type ComputeExecutionRecord,
-  type ComputeResultsRerunInput,
   type ComputeSessionId,
-  type NotebookFold,
-  type NotebookCellView,
-  type NotebookEdit,
-  type NotebookView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
+import type { ComputeResultsRerunInput } from "@t3tools/contracts/scientComputeResults";
+import type {
+  NotebookFold,
+  NotebookCellView,
+  NotebookEdit,
+  NotebookView,
+} from "@t3tools/contracts/scientNotebook";
 import {
   notebookCellRun,
   notebookCodeHash,

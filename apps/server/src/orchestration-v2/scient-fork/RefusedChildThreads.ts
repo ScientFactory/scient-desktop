@@ -1,6 +1,6 @@
 /** Refused child threads cannot route, reserve positions, flush held text or add work
  * that root finalization could later write outside the provider ingestion path. */
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderAdapterEvent } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 

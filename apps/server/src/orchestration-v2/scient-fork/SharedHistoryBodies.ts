@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- SQLite has no hash function; bodies are addressed by SHA-256.
+// oxlint-disable effecttsgo/node-builtin-import -- SQLite has no hash function; bodies are addressed by SHA-256.
 /** SCIENT-OWNED. Archived handoff history keeps each exact body once.
  * Hashes are computed over the stored bytes (read as BLOBs), and bodies are copied
  * inside SQLite, so no body is decoded and re-encoded on the way. Equality is checked
@@ -6,7 +6,7 @@
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import { summaryChunkSql } from "./SummaryFrames.ts";
 import * as NodeCrypto from "node:crypto";
-import { ContextHandoffId } from "@t3tools/contracts";
+import { ContextHandoffId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -334,11 +334,14 @@ export const shareHandoffItemSummary = Effect.fn("SharedHistory.shareItemSummary
   return changed.length === 1 ? ("converted" as const) : ("skipped" as const);
 });
 
-/** Candidates are handoff items with a large inline summary. */
-export const listLargeHandoffItemSummaries = (sql: SqlClient.SqlClient, afterItemId: string) =>
-  sql<{ readonly turn_item_id: string }>`
-    SELECT turn_item_id FROM orchestration_v2_projection_turn_items
-    WHERE type = 'handoff' AND turn_item_id > ${afterItemId}
-      AND json_type(payload_json, ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`}) IS NULL
+/** Page the input, including nonmatches. A LIMIT on matches can scan the entire
+ * history before yielding, including on a database without reader workers. */
+export const scanHandoffItemSummaries = (sql: SqlClient.SqlClient, afterItemId: string) =>
+  sql<{ readonly turn_item_id: string; readonly candidate: number | null }>`
+    SELECT turn_item_id, CASE WHEN type = 'handoff' THEN
+      json_type(payload_json, ${`$.${HANDOFF_ITEM_SUMMARY_BODY_FIELD}`}) IS NULL
       AND octet_length(json_extract(payload_json, '$.summary')) > ${HANDOFF_ITEM_SUMMARY_MIN_BYTES}
-    ORDER BY turn_item_id LIMIT 16`;
+    ELSE 0 END AS candidate
+    FROM orchestration_v2_projection_turn_items
+    WHERE turn_item_id > ${afterItemId}
+    ORDER BY turn_item_id LIMIT 128`.pipe(readOnly);

@@ -3,13 +3,13 @@
  * A run signed out, out of reach of its site, or whose check failed waits on its pin (`waitingFor`)
  * for `taskResume.ts`, which replays it once per sign-in seen working after the wait began.
  */
-import {
-  type AccountNeedsYou,
-  type AccountSignInState,
-  type AccountSummary,
-  type ProjectId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+import type {
+  AccountNeedsYou,
+  AccountSignInState,
+  AccountSummary,
+} from "@t3tools/contracts/scient/accounts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import { loginUserKey } from "@t3tools/shared/scientLoginIdentity";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";

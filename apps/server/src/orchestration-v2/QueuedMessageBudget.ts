@@ -1,10 +1,12 @@
 import {
   OrchestrationV2ConversationMessageJson,
-  SCIENT_THREAD_QUEUE_MAX_BYTES_PER_THREAD,
-  SCIENT_THREAD_QUEUE_MAX_ITEMS_PER_THREAD,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  SCIENT_THREAD_QUEUE_MAX_BYTES_PER_THREAD,
+  SCIENT_THREAD_QUEUE_MAX_ITEMS_PER_THREAD,
+} from "@t3tools/contracts/scientThreadQueue";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";

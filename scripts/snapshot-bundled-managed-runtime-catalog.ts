@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off -- Release preparation owns these explicit git, clock and filesystem boundaries.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Release preparation owns these explicit git, clock and filesystem boundaries.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -63,11 +63,12 @@ const bundled = readManagedRuntimeCatalog(
 const { catalog, changes } = snapshotBundledManagedRuntimeCatalog({
   bundled,
   history,
+  report,
   now: Date.now(),
   soakMs: soakDays * 24 * 60 * 60 * 1000,
 });
 if (changes.length === 0) {
-  process.stdout.write("The bundled catalog already has every soaked qualified release.\n");
+  process.stdout.write("No bundled provider updates are eligible.\n");
 } else {
   await NodeFSP.writeFile(bundledPath, `${JSON.stringify(catalog, null, 2)}\n`);
   for (const change of changes) {

@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react"; // SCIENT-FORK
@@ -23,10 +24,9 @@ import {
   coverMerges,
   contains,
   extendSelection,
+  hiddenSpan,
   lastCell,
   selectCell,
-  settleMerges,
-  skipHidden,
   columnName,
 } from "./sheet-cells";
 import {
@@ -51,6 +51,7 @@ import { CellQuoteActions, type CellQuotable } from "~/scient/office/cellQuote";
 import { tableText } from "~/scient/dataTable/dataGridModel";
 // SCIENT-FORK:END
 import { bufferedViewport, cachedViewport, retainCachedViewport } from "./sheet-viewport";
+import { isPressMove } from "~/lib/pressPointer";
 
 const isSupersededError = Schema.is(SupersededError);
 
@@ -376,6 +377,7 @@ function SpreadsheetGrid(props: {
       | {
           axis: "row" | "column";
           pointerId: number;
+          pointerType: string;
           index: number;
           start: number;
           edge: number;
@@ -661,6 +663,7 @@ function SpreadsheetGrid(props: {
           return {
             axis,
             pointerId: event.pointerId,
+            pointerType: event.pointerType,
             index: indices?.[i - 1] ?? start + i - 1,
             start: axis === "column" ? event.clientX : event.clientY,
             delta: 0,
@@ -715,7 +718,7 @@ function SpreadsheetGrid(props: {
     };
     const pointerMove = (event: PointerEvent) => {
       if (resizing) {
-        if (event.pointerId !== resizing.pointerId) return;
+        if (!isPressMove(resizing, event)) return;
         const point = resizing.axis === "column" ? event.clientX : event.clientY;
         resizing.delta = Math.round(point - resizing.start);
         schedule();
@@ -915,26 +918,35 @@ function SpreadsheetGrid(props: {
         event.preventDefault();
         return;
       }
-      if (command && !event.shiftKey && event.key.toLowerCase() === "c") {
+      if (command && !event.shiftKey && resolveEventKeys(event).has("c")) {
         event.preventDefault();
         copy();
         return;
       }
-      const action = selectionKeyReducer(selection, event, {
+      const limits = {
         rows: Math.max((layout.used?.bottom ?? 0) + 1, selection.focus.row + 1),
         cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
         rowsPerPage: Math.max(1, Math.floor((root.clientHeight - headerHeight) / 20)),
-      });
+      };
+      const { merges, hidden } = layout;
+      const action = selectionKeyReducer(
+        selection,
+        event,
+        limits,
+        undefined,
+        // Given any, the reducer keeps a range at the sheet's edge instead of collapsing it.
+        hidden.rows.length || hidden.columns.length
+          ? {
+              isRowHidden: (row) => hiddenSpan(row, hidden.rows) !== undefined,
+              isColHidden: (col) => hiddenSpan(col, hidden.columns) !== undefined,
+            }
+          : undefined,
+        { mergeAt: (row, col) => merges.find((merge) => contains(merge, { row, col })) ?? null },
+      );
       if (action.type !== "move") return;
       event.preventDefault();
-      select(
-        skipHidden(
-          selection.focus,
-          settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
-          layout.hidden,
-          layout.merges,
-        ),
-      );
+      const { anchor, focus } = action.selection;
+      select(anchor.row === focus.row && anchor.col === focus.col ? at(focus) : action.selection);
       reveal();
       offer(null); // SCIENT-FORK: a keyboard selection offers Ask in chat.
     };

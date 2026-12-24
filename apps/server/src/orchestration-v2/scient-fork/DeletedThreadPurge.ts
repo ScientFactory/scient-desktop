@@ -142,3 +142,18 @@ export const scientBatchGraph = (sql: SqlClient.SqlClient, threadId: string) => 
     )
   )
 `;
+
+/** Every thread, live or deleted, whose steps a Scient fork or a saved handoff reads by reference. */
+export const scientReferencedThreads = (sql: SqlClient.SqlClient) => sql`
+  SELECT source_thread_id FROM scient_fork_history WHERE source_thread_id IS NOT NULL
+  UNION
+  SELECT source_thread_id FROM scient_fork_block_sources
+  UNION
+  SELECT source_thread_id FROM scient_handoff_history
+  WHERE body_id IS NULL AND source_thread_id IS NOT NULL
+  UNION
+  SELECT view_thread_id FROM scient_handoff_history
+  WHERE body_id IS NULL AND view_thread_id IS NOT NULL
+  UNION
+  SELECT view_thread_id FROM scient_handoff_history_ranges WHERE view_thread_id IS NOT NULL
+`;

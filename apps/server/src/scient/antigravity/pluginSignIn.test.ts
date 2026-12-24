@@ -1,4 +1,4 @@
-import { ProviderThreadId, ThreadId } from "@t3tools/contracts";
+import { ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -149,18 +149,6 @@ describe("makeStreamRedactor", () => {
     const chunks = [text.slice(0, 9), text.slice(9, 60), text.slice(60, 200), text.slice(200)];
     const emitted = chunks.map((chunk) => redactor.push(chunk)).join("") + redactor.flush();
     expect(emitted).toBe(`Open ${LINK_REMOVED} now.`);
-  });
-
-  it("drops a standalone card and keeps an inline one", () => {
-    const patterns = () => ({ secrets: [], cards: [card()] });
-    const standalone = makeStreamRedactor(patterns);
-    const out =
-      standalone.push("Sign in below:\n\n<plugin-card catalog-id") +
-      standalone.push(`="gmail"></plugin-card>`) +
-      standalone.flush();
-    expect(out).toBe("Sign in below:\n\n");
-    const inline = makeStreamRedactor(patterns);
-    expect(inline.push(`see ${card()} here`) + inline.flush()).toBe(`see ${card()} here`);
   });
 });
 

@@ -363,7 +363,11 @@ The generic source order is:
 5. missing or unknown.
 
 Codex keeps a bespoke capability-health resolver because its complete package and app-server
-companion requirements differ from a simple version probe. Claude, Antigravity, Droid,
+companion requirements differ from a simple version probe. The check asks whether Codex starts and
+has the account API, not whether it can reach OpenAI: signed in, Codex asks OpenAI before it answers,
+so an account request that fails, or stays unanswered for eight seconds, still passes. A private copy
+that stays unanswered loses to a PATH Codex that does answer.
+Claude, Antigravity, Droid,
 Cursor and Muse use the shared resolver while retaining provider-specific package and environment policy.
 
 ACP Registry agents use their recorded installation rather than this generic source order.
@@ -548,6 +552,35 @@ activation.
 Managed runtime mutation is local-desktop-only. Remote and read-only clients may inspect truthful
 server state but cannot mutate the host runtime. Unsupported targets fail closed without a guessed
 binary or command.
+
+### When macOS stops answering name lookups
+
+macOS's own name lookups (`getaddrinfo`) can hang or fail while the network and the DNS servers work.
+Every agent, sign-in and download then stops, though browsers may keep working. First seen on macOS
+27.2.1 on 2026-12-22: the Wi-Fi network's **Limit IP Address Tracking** was on, so macOS sent its
+lookups through Apple's relay (`mask.icloud.com`), which that network blocked. Turning the setting
+off for the network fixed it; restarting the Mac or `mDNSResponder` did not. The setting is per
+network, so a Mac can work at home and fail elsewhere.
+
+[`NameLookupFallback`](../../apps/server/src/scient/nameLookup/NameLookupFallback.ts) checks for any
+such failure at launch and every minute on macOS. It starts when the system gives no answer within
+three seconds, then none for two names in a separate process, while the computer's own DNS servers
+do answer. An answer that arrives late still counts as working. While it is on:
+
+- the server's connections ask the system first and those servers after a second, or at once when
+  the system fails, so hosts-file, `.local` and VPN names keep working where the system answers;
+- `HTTPS_PROXY` points agents at a loopback proxy that connects the same way. It is added after an
+  instance's own variables, so a proxy the user set, in any spelling, wins;
+- providers are rebuilt with it one at a time, each once nothing runs on it.
+
+It ends once the system answers both names within three seconds at one of the minute checks. Agents
+already started keep the proxy, which then connects as the server does. Both moments are
+[reported](./scient-product-analytics.md#app-health).
+
+These lookups go to the network's DNS servers unencrypted, as they do with the setting off, and only
+for hosts Scient or an agent connects to. An offline computer, a single refused name, or a network
+whose DNS servers do not answer either changes nothing. Not covered: programs that ignore
+`HTTPS_PROXY`, terminals not opened for a provider, and server code that calls `dns.promises.lookup`.
 
 ### Managed target coverage
 

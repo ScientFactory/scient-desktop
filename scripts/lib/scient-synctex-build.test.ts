@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native stat verifies POSIX permission bits at the packaging boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- Native stat verifies POSIX permission bits at the packaging boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";

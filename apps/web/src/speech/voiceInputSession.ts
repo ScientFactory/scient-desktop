@@ -14,14 +14,14 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
-  ClientSettings,
-  EnvironmentId,
   EnvironmentSpeechStatus,
-  ProjectId,
   SpeechPostProcessingOptions,
   SpeechStreamText,
-} from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentInternalError } from "@t3tools/contracts";
+} from "@t3tools/contracts/speech";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentInternalError } from "@t3tools/contracts/environmentHttp";
 import { dictationSpelling } from "@t3tools/shared/speech";
 import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";

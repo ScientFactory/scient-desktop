@@ -1,5 +1,5 @@
+import type { ComputeExecutionRecord } from "@t3tools/contracts/scient-compute";
 import type {
-  ComputeExecutionRecord,
   NotebookCellType,
   NotebookCellView,
   NotebookEdit,
@@ -10,7 +10,7 @@ import type {
   NotebookRecordRunInput,
   NotebookRecordRunResult,
   NotebookView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientNotebook";
 import { msg } from "gt-react";
 import { createStore } from "zustand/vanilla";
 import { shallow } from "zustand/vanilla/shallow";

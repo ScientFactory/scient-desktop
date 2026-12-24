@@ -5,11 +5,11 @@ import {
   scientSourceTagKey,
   type ScientSourceType,
 } from "@scientfactory/scient-sources";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientSourcesOverviewResult,
   ScientSourcesScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientSources";
 import {
   BookmarkCheckIcon,
   Columns3Icon,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- runs a real Python on fake package metadata.
+// oxlint-disable effecttsgo/node-builtin-import -- runs a real Python on fake package metadata.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

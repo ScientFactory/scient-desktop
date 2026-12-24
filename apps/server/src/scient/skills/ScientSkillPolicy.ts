@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This service owns its app-private policy file.
+// oxlint-disable effecttsgo/node-builtin-import -- This service owns its app-private policy file.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

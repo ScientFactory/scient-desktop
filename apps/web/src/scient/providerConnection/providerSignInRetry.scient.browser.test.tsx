@@ -1,8 +1,6 @@
-import {
-  EnvironmentId,
-  ProviderInstanceId,
-  type ProviderConnectionOperation,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderConnectionOperation } from "@t3tools/contracts/providerLifecycle";
 import { it, expect, vi } from "vite-plus/test";
 import { page } from "vitest/browser";
 import { render } from "../../../test/render";

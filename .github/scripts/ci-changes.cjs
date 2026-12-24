@@ -75,6 +75,24 @@ const BUILD_ONLY_DEPS = { t3: ["@t3tools/web"] };
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^scripts\/package\.json$|^package\.json$|^pnpm-workspace\.yaml$|^pnpm-lock\.yaml$|^\.pnpmfile\.cjs$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//s;
 
+// Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
+const VITE_TASK_TEST_PACKAGES = new Set([
+  "@t3tools/client-runtime",
+  "@t3tools/contracts",
+  "@t3tools/desktop",
+  "@t3tools/evals",
+  "@t3tools/mobile",
+  "@t3tools/oxlint-plugin-t3code",
+  "@t3tools/provider-core",
+  "@t3tools/provider-cursor",
+  "@t3tools/provider-opencode",
+  "@t3tools/shared",
+  "@t3tools/source-control-github",
+  "@t3tools/source-control-gitlab",
+  "@t3tools/web",
+  "t3code-relay",
+]);
+
 function readWorkspace() {
   const patterns = [];
   let inPackages = false;
@@ -105,7 +123,7 @@ function readWorkspace() {
     packages.push({
       name: manifest.name,
       dir,
-      hasTest: Boolean(manifest.scripts?.test),
+      hasTest: Boolean(manifest.scripts?.test) || VITE_TASK_TEST_PACKAGES.has(manifest.name),
       deps: Object.keys(deps).filter(
         (dep) =>
           String(deps[dep]).startsWith("workspace:") &&

@@ -3,7 +3,7 @@ import type {
   ComputeOutput,
   ComputeRuntimeInspection,
   ComputeSessionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient-compute";
 import { PYTHON_IMPORT_DISTRIBUTIONS } from "@t3tools/shared/pythonPackages";
 
 /** A conservative hint, not a diagnosis or proof that switching will fix a run. */

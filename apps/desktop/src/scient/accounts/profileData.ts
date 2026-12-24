@@ -1,7 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- A small state file and sign-out saves, read at start.
+// oxlint-disable effecttsgo/node-builtin-import -- A small state file and sign-out saves, read at start.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import type { SessionCookie } from "@t3tools/contracts";
+import type { SessionCookie } from "@t3tools/contracts/scient/accounts";
 import { siteOf } from "@t3tools/shared/scientSiteMatch";
 import {
   deleteCookies,

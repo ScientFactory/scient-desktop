@@ -1,4 +1,4 @@
-import type { VoiceShortcutMode } from "@t3tools/contracts";
+import type { VoiceShortcutMode } from "@t3tools/contracts/settings";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -23,6 +23,7 @@ import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { DeviceEditorLock } from "./VoiceSettingsPanel";
 
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
   auto: {
@@ -97,7 +98,9 @@ export function DictationInputSettings() {
         }
       >
         <div className="mt-3 pb-2">
-          <MicrophoneOrderList order={order} devices={microphones} />
+          <DeviceEditorLock>
+            <MicrophoneOrderList order={order} devices={microphones} />
+          </DeviceEditorLock>
         </div>
       </SettingsRow>
       <MicrophoneTest
@@ -108,6 +111,7 @@ export function DictationInputSettings() {
       <SettingsRow
         {...setting("dictation-shortcut-mode")}
         title={gt`Dictation shortcut`}
+        devicePreference
         description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
         control={
           <Select

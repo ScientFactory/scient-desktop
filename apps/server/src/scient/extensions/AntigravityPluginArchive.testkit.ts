@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- test archives are built in memory.
 import * as NodeStreamConsumers from "node:stream/consumers";
 import * as Effect from "effect/Effect";
 import * as yazl from "yazl";

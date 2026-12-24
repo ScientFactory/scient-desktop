@@ -2,7 +2,7 @@ import type {
   ProviderConnectionActions,
   ProviderConnectionActionFailure,
 } from "../../provider/ScientProviderInstanceSeams.ts";
-import { ProviderConnectionFailureReason } from "@t3tools/contracts";
+import { ProviderConnectionFailureReason } from "@t3tools/contracts/providerLifecycle";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

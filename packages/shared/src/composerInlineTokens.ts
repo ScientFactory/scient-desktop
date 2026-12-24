@@ -43,6 +43,8 @@ export interface CollectComposerInlineTokensOptions {
   readonly preserveTrailingFrom?: ReadonlyArray<ComposerInlineToken>;
   /** Formulas keep their literal tokens; without it, nothing is read as math. */
   readonly findMath?: FindMathRanges;
+  /** The text's own `collectComposerContextReferences` result, when the caller already has it. */
+  readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
@@ -224,10 +226,14 @@ export function composerMathRanges(
   text: string,
   findMath: FindMathRanges,
   mentions: ReadonlyArray<ComposerInlineToken> = collectMentionTokens(text),
+  contextReferences: ReadonlyArray<{
+    start: number;
+    end: number;
+  }> = collectComposerContextReferences(text),
 ) {
   const links = [
     ...mentions.filter((mention) => mention.type === "mention" && mention.source.startsWith("[")),
-    ...collectComposerContextReferences(text),
+    ...contextReferences,
   ];
   let masked = "";
   let maskedThrough = 0;
@@ -350,20 +356,17 @@ export function collectComposerInlineTokens(
 
   // Context chip labels are captured/display data, not composer Skill or file
   // selections. Preserve token offsets for the editor without parsing the labels.
-  const references = collectComposerContextReferences(text);
+  const references = options.contextReferences ?? collectComposerContextReferences(text);
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
   // Confirmed trailing file links are masked too, so a kept chip is not read as TeX.
   const math =
     matches.length > 0 && options.findMath
-      ? composerMathRanges(text, options.findMath, matches)
+      ? composerMathRanges(text, options.findMath, matches, references)
       : [];
-  const excludedRanges = [...references, ...math];
-  const sorted = matches
-    .filter(
-      (token) => !excludedRanges.some((ref) => token.start < ref.end && token.end > ref.start),
-    )
-    .sort((left, right) => left.start - right.start || right.end - left.end);
+  const sorted = excludeOverlappingRanges(matches, [...references, ...math]).sort(
+    (left, right) => left.start - right.start || right.end - left.end,
+  );
   const resolved: ComposerInlineToken[] = [];
   let cursor = 0;
   for (const token of sorted) {
@@ -374,6 +377,37 @@ export function collectComposerInlineTokens(
     cursor = token.end;
   }
   return resolved;
+}
+
+/** Items that overlap none of the `excluded` ranges, in their original order. */
+export function excludeOverlappingRanges<
+  T extends { readonly start: number; readonly end: number },
+>(
+  items: ReadonlyArray<T>,
+  excluded: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): T[] {
+  if (items.length === 0 || excluded.length === 0) return [...items];
+  const sorted = [...excluded].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const range of sorted) {
+    const last = merged.at(-1);
+    if (last && range.start < last.end) {
+      if (range.end > last.end) last.end = range.end;
+    } else {
+      merged.push({ start: range.start, end: range.end });
+    }
+  }
+  return items.filter((item) => {
+    let low = 0;
+    let high = merged.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (merged[mid]!.end > item.start) high = mid;
+      else low = mid + 1;
+    }
+    const range = merged[low];
+    return range === undefined || range.start >= item.end;
+  });
 }
 
 /**

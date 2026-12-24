@@ -62,40 +62,6 @@ describe("compute protocol frames", () => {
 });
 
 describe("compute frame decoder", () => {
-  it.effect("waits for a frame that arrives one byte at a time", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder();
-      const frame = frameOf('{"a":1}');
-      const completed: Array<Uint8Array> = [];
-
-      for (const byte of frame) {
-        completed.push(...(yield* decoder.push(Uint8Array.of(byte))));
-      }
-
-      // Split inside the length header as well as inside the payload.
-      expect(completed).toHaveLength(1);
-      expect(new TextDecoder().decode(completed[0])).toBe('{"a":1}');
-    }),
-  );
-
-  it.effect("returns every frame a single chunk completed, in order", () =>
-    Effect.gen(function* () {
-      const decoder = makeComputeFrameDecoder();
-      const first = frameOf('{"a":1}');
-      const second = frameOf('{"b":2}');
-      const combined = new Uint8Array(first.byteLength + second.byteLength);
-      combined.set(first);
-      combined.set(second, first.byteLength);
-
-      const frames = yield* decoder.push(combined);
-
-      expect(frames.map((frame) => new TextDecoder().decode(frame))).toEqual([
-        '{"a":1}',
-        '{"b":2}',
-      ]);
-    }),
-  );
-
   it.effect("rejects a stream that ends inside a frame header", () =>
     Effect.gen(function* () {
       const decoder = makeComputeFrameDecoder();

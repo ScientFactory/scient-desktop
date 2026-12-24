@@ -32,19 +32,19 @@ import type {
   ExtensionsChangedEvent,
   ExtensionsDiagnostic,
   ExtensionsError,
-  ProjectId,
-  ProviderInstanceId,
   ProviderPluginActionInput,
   ProviderPluginActionResult,
   ScientPluginInstallInput,
   ScientPluginRemoveInput,
   ScientPluginSetEnabledInput,
   ScientPluginSummary,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/extensions";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import type { McpInvocationScope } from "../../mcp/McpInvocationContext.ts";
@@ -254,7 +254,10 @@ export interface ConnectorRuntimeShape {
     readonly providerInstanceId?: ProviderInstanceId | undefined;
   }) => Effect.Effect<boolean>;
   /** Forward one MCP HTTP exchange with the vendor credential applied. Never fails: errors become JSON-RPC responses. */
-  readonly forward: (request: ConnectorForwardRequest) => Effect.Effect<ConnectorForwardResponse>;
+  /** The HTTP request scope follows the response body through completion or cancellation. */
+  readonly forward: (
+    request: ConnectorForwardRequest,
+  ) => Effect.Effect<ConnectorForwardResponse, never, Scope.Scope>;
   /** Agents: a connector (or the template) copied into the chat's folder to change. */
   readonly copyForAgent: (input: {
     readonly workingFolder: string;
@@ -361,13 +364,19 @@ export interface ScientPluginRegistryShape {
   readonly contents?:
     | ((
         pluginId: string,
-      ) => Effect.Effect<import("@t3tools/contracts").ExtensionPluginContents, ExtensionsError>)
+      ) => Effect.Effect<
+        import("@t3tools/contracts/scient/extensions").ExtensionPluginContents,
+        ExtensionsError
+      >)
     | undefined;
   readonly skillDocument?:
     | ((
         pluginId: string,
         skillId: string,
-      ) => Effect.Effect<import("@t3tools/contracts").ExtensionSkillDocument, ExtensionsError>)
+      ) => Effect.Effect<
+        import("@t3tools/contracts/scient/extensions").ExtensionSkillDocument,
+        ExtensionsError
+      >)
     | undefined;
   readonly list: () => Effect.Effect<{
     readonly plugins: ReadonlyArray<ScientPluginSummary>;

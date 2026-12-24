@@ -131,7 +131,14 @@ selection holds it still. An upward scroll away from the end without reader inpu
 technology) also ends a fresh-open end restore. Footer status never moves the reader: upstream's
 footer-growth follow (`onFooterGrow`) is not composed (marked in `useTimelineFollow.ts`); the
 reader's queued messages are kept reachable by the follow and `chat/queuedRunsInView.ts`, which
-also shows Scroll to end while they are hidden below.
+also shows Scroll to end while they are hidden below. The same control appears when the
+composer covers the latest answer's actions, without changing the text reading position.
+A completed reply offers Copy, Fork and Reply while its run finishes if the provider
+marked it final or, for an unmarked reply, its own provider turn succeeded. If the
+shell has no active run and the detail still shows one, also an earlier one,
+`scient/chat/useMissedRunCompletion.ts` resumes the subscription from its cursor, then loads
+one snapshot in case the cursor already passed the ending. A fork from a reply its run went on
+past ends at that reply, also once the run has settled.
 The end-of-timeline "Syncing messages..." status waits 2s instead of upstream's 400ms while the
 cached messages already show; "Loading messages..." for an empty thread keeps upstream's delay
 (marked in `ChatView.tsx`).
@@ -270,7 +277,37 @@ update source on every channel. Keep electron-updater's own install-on-quit off.
 Scient owns automatic installs in `apps/desktop/src/scient/automaticUpdates`. The per-machine
 preference defaults on. After the quit guard or a 30-minute idle period and cancellable
 notice, require a fresh backend preflight and use the same version-bound save barriers.
-Quit must stay closed. Only idle and requested restarts ask the installer to reopen. Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
+Quit must stay closed. Only idle, launch and requested restarts ask the installer to reopen.
+At launch, before the backend starts (a `DesktopApp.ts` seam calling
+`DesktopUpdates.installReadyUpdateAtLaunch`), an update an earlier run finished downloading
+(`runtime/desktop-update-ready.json`) installs when the preference is on, without either save
+barrier: no window has loaded the app and nothing runs. It never retries a version whose install
+did not apply, and starts at most once per version: once the install holds the updater, the
+record keeps `launchAttempted` for that version (within 5 seconds), or the install does not
+begin. A launch install never waits behind another check; it leaves the update for later. It
+also leaves it (`pending-open`) when this run was opened with a file or link that waits in
+memory for the app (`scient/automaticUpdates/launchActivation.ts`, noted by the opened-file
+queue, `DesktopWebLinks.receive` and the provider sign-in handoff), checked before it starts and
+at each save barrier, the last just before the handoff. Its skip facts are forked, so startup
+never waits on the facts journal.
+Its check, the cached archive's verification and macOS native preparation wait at most 10, 15
+and 45 seconds; past any of them the app starts as usual. The check is forked into the
+updater's scope, so one that outlasts the wait keeps its reservation and records its own
+outcome. The lifecycle owns shutdown, unchanged: the launch install has no Quit or signal
+handler of its own. `DesktopApp` (through `scient/automaticUpdates/installAtLaunch.ts`) passes it
+the `DesktopShutdown` request, and that request (from a Quit, a signal or a relaunch) is the only
+thing that stops it. The request ends the waits and native preparation. One that arrives later
+makes the installer leave Scient closed, decided with nothing left to await before the installer
+starts. Once shutdown is requested, `quitting` is the lifecycle's: no postponed, failed or
+interrupted install clears it, and startup returns right after the launch install
+(`DesktopShutdown.isRequested`), so no backend or window starts during that shutdown. Scient is
+therefore left closed only while the lifecycle's ordinary shutdown is under way, which macOS
+relies on when it leaves the exit to the lifecycle. Separately, `NodeRuntime.runMain` interrupts
+the main fiber on SIGINT and SIGTERM: a launch install that has not called the installer yet is
+interrupted with startup, gives the updater back, and the app exits without installing (a
+Squirrel.Mac update already armed still installs at that exit). The ready record is written after the downloaded state is
+published, one write at a time, through a temporary file renamed over it (retried twice on
+failure; a leftover temporary file is removed). Electron 44.10.1 pins Squirrel.Mac `fffea30e4a339a7f7d69a3391314b72548d209bd`,
 whose `downloadAndPrepareUpdate` arms installation after ordinary termination. Electron's
 public API has no prepare-without-arming or cancellation operation; changing
 `electron-updater.autoInstallOnAppQuit` cannot change that native guarantee.
@@ -777,6 +814,63 @@ renderers. SQLite durability, immutable migration history, analytics consent and
 allowlists, and cloud/mobile/publication holds remain. Release remains separate.
 
 The current committed alignment through
+`07972e481983581b43f4036485981a8e95c46e80` is recorded in
+[the 2026-12-24 07972e48198 receipt](docs/internals/t3-upstream-sync-20261224-07972e48198.md), Scient PR #1634.
+Literal merge `7733362bcaf620a977ec7fdf4c2ac1a68e325eae` retains the 285 official commits after
+`56f3548f94f` from owned base `0a7e7ae2694727b9a79caf54e5cfbe267eb1ddf6`.
+T3's migrations 180 and 181 are 190 and 191 here. The MCP gateway stays off under Decision A.
+
+The previous committed alignment through
+`56f3548f94f4a778788d3d99eefe83f340db9295` is recorded in
+[the 2026-12-23 56f3548f94f receipt](docs/internals/t3-upstream-sync-20261223-56f3548f94f.md), Scient PR #1594.
+Literal merge `9ae13e96f6eb18d0bbb533ad74e730c4f4e9cc3e` retains the 213 official commits after
+`22589b5c392` from owned base `789826286cb3f2a65bd354a4cec3e60e5ea6ff51`.
+T3's migration 179 is 189 here. T3's setting that deletes old tool calls is not offered.
+
+The previous committed alignment through
+`22589b5c3920f0b10d138189f71d10343361aee2` is recorded in
+[the 2026-12-22 22589b5c392 receipt](docs/internals/t3-upstream-sync-20261222-22589b5c392.md), Scient PR #1591.
+Literal merge `24db5314f7cdb8e46573ddf83290df4d2922fc40` retains the 175 official commits after
+`cdaa4e3e17b` from owned base `bb8e73436f8a0bb2c7439ec8a44dd093bce92d50`.
+T3's migrations 174–178 are 184–188 here. T3's telemetry tiers are not offered.
+
+The previous committed alignment through
+`cdaa4e3e17b140302b4ce2b8220ddcecb27c945e` is recorded in
+[the 2026-12-22 cdaa4e3e17b receipt](docs/internals/t3-upstream-sync-20261222-cdaa4e3e17b.md), Scient PR #1577.
+Literal merge `c4054d5e8bd78394c90df31a24dcc5cefa562c91` retains the 154 official commits after
+`e5bd73d9ffe` from owned base `11c8c32dc650804bfe94b2f8e72f5ea3b0158953`.
+No server migration arrived in this range.
+
+The previous committed alignment through
+`e5bd73d9ffe68ee834280090a7934c1bffb92609` is recorded in
+[the 2026-12-21 e5bd73d9ffe receipt](docs/internals/t3-upstream-sync-20261221-e5bd73d9ffe.md), Scient PR #1574.
+Literal merge `49b2607522329782ac47907b620f6fde0a49686e` retains the 284 official commits after
+`aa893fc2cc3` from owned base `37e752ead3c052a985578e543abac3a207566376`.
+No server migration arrived in this range.
+
+The previous committed alignment through
+`aa893fc2cc3603255e26c1dc2948b5fcc978c47b` is recorded in
+[the 2026-12-21 aa893fc2cc3 receipt](docs/internals/t3-upstream-sync-20261221-aa893fc2cc3.md), Scient PR #1566.
+Literal merge `49c4791c8e23b165716a2f2eb6b7159140e00c0e` retains the 473 official commits after
+`d713ef6f180` from owned base `3a715ea6809dbafbf5e9a3a3d9aff6df9cb5bd9d`.
+T3's migrations 170–173 are 180–183 here. The service update deadline check uses migration 145.
+
+The previous committed alignment through
+`d713ef6f1804eb46abe4249b7992449b4c3bd8a8` is recorded in
+[the 2026-12-20 d713ef6f180 receipt](docs/internals/t3-upstream-sync-20261220-d713ef6f180.md), Scient PR #1549.
+Literal merge `aee47b244054d76576245198c24c7c721ce48a4d` retains the 378 official commits after
+`f887baaea9d` from owned base `1e15fd88ae070f1f6d0bc92428d6f6f805e6894b`.
+T3's migrations 165–169 are 175–179 here. Agent feedback stays off.
+
+The previous committed alignment through
+`f887baaea9d1d1b05dafc788e8058f692e05e3b6` is recorded in
+[the 2026-12-19 f887baaea9d receipt](docs/internals/t3-upstream-sync-20261219-f887baaea9d.md), Scient PR #1541.
+Literal merge `b461a8ad3836dcc8ed2ab095243dcc90d1124811` retains the 339 official commits after
+`379b2c99e45` from owned base `54e6ed7f43212693189c6808289c0f0df2725ba4`.
+T3's migrations 162–164 are 172–174 here. T3's WSL-only CLI command was held off until #1540 made
+it install `scient`, and its per-version update retry limit is recorded but not enforced (#1539).
+
+The previous committed alignment through
 `379b2c99e457084c4ebec8c16f6019bd4f523009` is recorded in
 [the 2026-12-18 379b2c99e45 receipt](docs/internals/t3-upstream-sync-20261218-379b2c99e45.md), Scient PR #1483.
 Literal merge `088d75f195a0fd8515e3bd50df26087693a11a5a` retains the 492 official commits after
@@ -2166,7 +2260,8 @@ against its own environment's catalog, so no client needs a primary environment 
 show sections. Catalog writes carry the catalog they were based on, and
 `updateSettings` applies them only while it still matches, so concurrent clients
 never overwrite each other. Environment-local resolution lives entirely in
-`apps/web/src/scient/sections` and added no upstream seams. Scient code lives under
+`apps/web/src/scient/sections` and added no upstream seams. The Sections view draws T3's thread groups through T3's own heading,
+and a thread an agent starts begins in its launcher's section. Scient code lives under
 `apps/web/src/scient/sections`, `apps/web/src/scient/sidebar` and
 `apps/server/src/scient/threadSections`; upstream files carry `SCIENT-FORK`-marked
 mounts. A few bindings change in place in `Sidebar.tsx`, along with the search field's class
@@ -2518,8 +2613,8 @@ The rich Markdown editor is isolated under `packages/scient-markdown`,
 `apps/web/src/scient/markdownEditor`, `apps/web/src/scient/presentation`, and
 `apps/server/src/scient/markdown`, with `packages/contracts/src/scientMarkdown.ts`
 and `packages/client-runtime/src/state/scientMarkdownHttp.ts` as the owned files
-outside those roots. The inherited-host seams are limited to one lazy editor
-mount and eye switch in `FilePreviewPanel.tsx`, the Files bar's New menu and a
+outside those roots. The inherited-host seams are limited to the paired view mount, eye switch
+and Source editor bindings in `FilePreviewPanel.tsx`, the Files bar's New menu and a
 folder's New document in `FileBrowserPanel.tsx` (see "Side panel and Files bar"),
 a generic current-file control slot in
 `FileBreadcrumbNavigator.tsx`, the pending-departure calls in `ChatView.tsx`,
@@ -2535,6 +2630,43 @@ heading sizes and the collapsed-table truncation (#393). Each is inside a
 `SCIENT-FORK` region. Source projection, the save queue, command policy, nested-node
 behavior, and Markdown transport must remain outside inherited T3 components. See
 [Scient rich Markdown editor](docs/internals/scient-rich-markdown-editor.md).
+
+The browser test project in `apps/web/vite.config.ts` forwards the strict
+Markdown benchmark flag to Chromium. Without it, the CI command silently uses
+the local timing limits. The alias in the same file gives the page and Markdown worker
+the same DOM-free `decode-named-character-reference` implementation.
+The browser export touches `document` at module initialization. Keep the
+worker test for named entities and verify the production worker when
+updating Vite or the Markdown parser.
+
+The existing micromark patches also keep large inline and table edits scalable.
+Merge adjacent data tokens in a single pass. Index table edits by position
+so adding a cell does not rescan the earlier edits. Track the current row and
+index its literal ranges so math inside code or a link destination stays literal.
+Check `ledgerParse.test.ts` against the installed dependencies on updates.
+
+The `@pierre/diffs` patch adds an opt-in `externalHistory` editor option.
+Paired Markdown Source uses the document's undo history. Preserve exact-text,
+version and composition checks when applying outside edits. Other editors
+still use Pierre's native history.
+
+Pierre retains the logical caret when a virtualized row is offscreen.
+The browser selection may point elsewhere until that row is mounted. T3
+#39681 protects a drag whose anchor disappears while the window shifts.
+A quick click can finish before the browser reports the new selection.
+In that case the previous caret must never suppress the new click.
+Keep each press separate, let browser navigation take over from a pending
+focus request and ignore a delayed notification of the editor's own caret
+write if the keyboard has already moved the selection. A native selection can
+change before its notification arrives. After a plain or Shift click or a
+browser navigation key, read it before handling an editor command, starting
+a composition, typing, cutting or pasting. For a late touch or pen click,
+accept the browser selection only inside the tapped editor row. A cancelled
+touch or a pen lifted without selecting must leave the offscreen caret protected.
+Run `pierre-editor-offscreen-caret.browser.test.tsx` and the window-shift
+drag tests in `FilePreviewPanel.browser.test.tsx` together on upgrades.
+On a dependency update run `pierre-editor-external-history.browser.test.ts`
+against the installed package, including keyed session reuse in both modes.
 
 LaTeX Source saving shares the Scient-owned document session and
 `apps/web/src/scient/markdownEditor/persistence/markdownPersistenceRegistry.ts`.
@@ -2701,6 +2833,11 @@ this is accepted to keep one shared rule. A keyboard selection keeps T3's left e
 LaTeX, Markdown and Compute surfaces share this through `SelectionCitationToolbar`, and
 the PDF reader through `PdfQuoteLayer`.
 
+Rendered Markdown gives each selection bar a persistent container under the window's
+popup root. Keep the optional `container` on `SelectionCitationToolbar` when syncing T3.
+Removing a bar directly from the body on the first keystroke forced Chromium to
+recalculate styles across long documents. Other callers keep their usual portal.
+
 ## Finding words across PDF lines
 
 Scient keeps PDF.js Find for native and OCR text. The legacy viewer patch calls
@@ -2783,13 +2920,11 @@ every other paste and all typing alone. Drop the seam if upstream fixes this in 
 
 ## Browser downloads and composer focus
 
-Browser download attribution is upstream's, unchanged: `DesktopBrowserHost.humanStartedDownload`
-treats a download as the person's unless agent CDP input reached the tab in the last 5 seconds,
-and only then does `Manager.ts` copy it to ~/Downloads. Do not attribute downloads from the guest
-preload's input reports. Chrome's PDF viewer is an out-of-process frame the preload never runs in,
-so its Download button would never count as the person's, and the file would be lost when the tab
-closes (this happened between the 2026-10-09 alignment and 2026-10-30). Keep the preload's input
-reports asynchronous; a synchronous IPC per key or click makes page typing wait on the main process.
+Scient attributes a download to the last person or agent to act in that tab. An agent's
+navigation or press can start a slow export. Reading a page does not claim its downloads.
+Only the person's downloads go to ~/Downloads. Keep the guest's input reports asynchronous
+and test the native PDF viewer separately, since the guest preload does not run inside its
+out-of-process frame.
 
 Two marked focus seams keep the caret where the person is typing:
 
@@ -2921,7 +3056,10 @@ When aligning, check:
 
 T3's `apps/web/src/components/files/officeArchive.ts` bounds a Word file before its engine opens it.
 Its limits are the ones Scient measured against the `@betteroffice/docx` engine, which runs in its
-own worker; they reached T3 as pingdotgg/t3code#32040 and the file is T3's, unchanged. Scient's
+own worker. They reached T3 as pingdotgg/t3code#32040. Scient resolves RTL body paragraph
+alignment in the bounded preview copy before BetterOffice opens it. Recheck `wordAlignment.test.ts`
+against the renderer when upgrading BetterOffice and remove the conversion once the engine
+handles Word's direction-relative alignment itself. Scient's
 `WordDocument.tsx` adds one thing: once layout passes 1,000 pages it shows the first 1,000 with the
 "Preview limited" notice instead of replacing them with an error.
 
@@ -3225,14 +3363,31 @@ starts by itself out of the wrong session.
 ## Connector system and the MCP gateway (Decision A)
 
 The owner decided on 2026-12-07 that Scient's connector system is the product feature, always on
-and not in Labs, and `ConnectorRuntime` stays Scient's one relay and OAuth broker. T3's Labs MCP
-gateway (#47943) stays forced off, with no Labs switch: `ScientMcpGatewayGate.ts` forces routing off
-at the server command/RPC boundary and in session routing even if a saved setting reads `true`, with
-a regression test. The Labs toggle, settings navigation and settings search entries for
-`/settings/tools` stay hidden while the gateway is off. T3's own Settings → Tools servers (#47948)
-stay supported. T3's gateway includes a destination guard, instance binding, and settings
-re-checks, but lacks Scient's address egress policy, per-agent grants, delivery receipts,
-empty-server fallback, local stdio transport, and support for Muse, Pi, and Scient Agent. Pure
+and not in Labs, and `ConnectorRuntime` stays Scient's one relay and OAuth broker. On 2026-12-24 he
+confirmed it after T3's gateway left Labs (#64068), and asked for T3's to be fully off, never partly on.
+
+**T3's MCP gateway (#47943, #64068) is not mounted.** `server.ts` and `server.testkit.ts` leave out
+`McpGateway`, `McpClientOAuth`, `CommandRelay` and the `/mcp/up` route (`McpGatewayHttp`). Provider
+sessions, the Claude adapter and `McpSignIn` look these services up with `Effect.serviceOption`, so
+without them no session is routed, no sign-in is started, refreshed or sent, and no command server is
+started by T3. Nothing depends on a setting or a managed policy. When aligning:
+
+- Take T3's changes to the gateway's own files and tests as they come; they build and run, unmounted.
+- Never restore those layers in `server.ts` or its testkit. `server.mcpGateway.scient.test.ts` fails
+  if the route returns, and its type check fails if `server.ts` provides one of the services. Run the
+  server type check to see that one. `McpSignIn.scient.test.ts` covers sign-out without the gateway.
+- Check that a new T3 consumer also takes the services as optional and does nothing without them.
+- `ScientMcpGatewayGate.ts` tells the code that runs either way that the gateway is off: the session
+  manager, and the live settings service that `McpSignIn` asks. See `serverSettings.scient.test.ts`.
+- Keep Tools out of settings navigation and search on web and both mobile apps.
+- Keep `canSetMcpStartup` (`client-runtime/toolsSettings.ts`) `false`. Without the gateway every
+  command server starts with every session, so there is no choice to offer. Extensions also opens
+  that form.
+
+T3's own Settings → Tools servers (#47948) stay supported, and agents reach them directly. T3's
+gateway includes a destination guard, instance binding, and settings re-checks, and starts command
+servers on first use. It lacks Scient's address egress policy, per-agent grants, delivery receipts,
+empty-server fallback, and support for Muse, Pi, and Scient Agent. Pure
 upstream trust helpers may be reused; never instantiate a second token store or OAuth broker. RFC
 9207 `iss` callback validation is a separate follow-up for `ConnectorOAuth` (upstream does not
 check `iss` in callback either).

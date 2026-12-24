@@ -2,7 +2,7 @@ import {
   ACCOUNTS_PROTOCOL_5,
   type AccountHandoff,
   type AccountsSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scient/accounts";
 import { codeForPage } from "@t3tools/shared/scientSignInCode";
 import * as Redacted from "effect/Redacted";
 

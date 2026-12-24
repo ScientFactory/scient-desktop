@@ -2,13 +2,9 @@
  * Each Scratch thread gets its own folder; Scient projects use the standard project initializer.
  * @module ManagedProjectFolders
  */
-import {
-  CommandId,
-  GitCommandError,
-  ProjectId,
-  type ProjectScript,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, ProjectId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { GitCommandError } from "@t3tools/contracts/git";
+import type { ProjectScript } from "@t3tools/contracts/project";
 import { foldLatinDiacritics, newProjectFolderName } from "@t3tools/shared/path";
 // SCIENT-FORK:START — product admission policy.
 import { stageScratch, publishProject, verifyProjectFiles } from "./ProjectTransfer.ts";

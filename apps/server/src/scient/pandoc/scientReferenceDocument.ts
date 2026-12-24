@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The reference document is packed in memory with yazl's stream API.
 /**
  * Supply only Scient styles/page setup and let Pandoc fill standard package parts. Copy the
  * reference into each scratch directory under a fixed name so sandboxed command-line reads stay
@@ -537,5 +536,3 @@ export const scientReferenceDocumentFor = (
     });
     return packed;
   });
-
-export const scientReferenceDocument = scientReferenceDocumentFor(DEFAULT_WORD_BASE_FONT);

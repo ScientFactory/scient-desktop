@@ -1,40 +1,54 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
   codexMcpToolApprovalKey,
-  DEFAULT_MODEL_BY_PROVIDER,
-  LEGACY_WORDS_TRANSITION_ENABLED,
-  DEFAULT_TEXT_GENERATION_MODEL,
-  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  defaultInstanceIdForDriver,
   globalIdleCompaction,
   type IdleCompactionMode,
-  isProviderAvailable,
-  isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
-  isProviderTextGenerationCapable,
-  type McpServerName,
-  type McpServerProjectOverride,
-  type ModelSelection,
-  type ProjectId,
   type ProjectScopedServerSettingKey,
   ProjectSettingsOverrides,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
   withIdleCompaction,
-  type SpeechCustomWords,
+} from "@t3tools/contracts/settings";
+import {
+  DEFAULT_MODEL_BY_PROVIDER,
+  DEFAULT_TEXT_GENERATION_MODEL,
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+} from "@t3tools/contracts/model";
+import {
+  LEGACY_WORDS_TRANSITION_ENABLED,
   type TranscriptionWord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/transcriptionWords";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import {
+  isProviderAvailable,
+  isProviderCheckoutInvestigationCapable,
+  isProviderTextGenerationCapable,
+  type ServerProvider,
+} from "@t3tools/contracts/server";
+import type { McpServerName, McpServerProjectOverride } from "@t3tools/contracts/agentTools";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SpeechCustomWords } from "@t3tools/contracts/speech";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
+// SCIENT-FORK:START
+import {
+  hasCuratedModelDefaults,
+  migrateLegacyModelPreferences,
+  preferenceInstanceDriver,
+} from "./scientModelVisibility.ts";
+// SCIENT-FORK:END
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -488,7 +502,10 @@ function applyTranscriptionWordEdit(
   );
 }
 
-/** `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept. */
+/**
+ * `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept.
+ * A server saved without a startup choice keeps its stored one, which a policy lock hides from callers.
+ */
 export function setProjectMcpServer(
   settings: ServerSettings,
   projectId: ProjectId,
@@ -497,22 +514,33 @@ export function setProjectMcpServer(
 ): ServerSettings {
   const entry = settings.projectSettingsOverrides[projectId];
   if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
-  const { [name]: _replaced, ...others } = entry?.mcpServers ?? {};
+  const { [name]: replaced, ...others } = entry?.mcpServers ?? {};
+  const kept =
+    server?.transport && server.eager === undefined && replaced?.eager !== undefined
+      ? { ...server, eager: replaced.eager }
+      : server;
   return {
     ...settings,
     projectSettingsOverrides: {
       ...settings.projectSettingsOverrides,
       [projectId]: {
         ...entry,
-        mcpServers: server === null ? others : { ...others, [name]: server },
+        mcpServers: kept === null ? others : { ...others, [name]: kept },
       },
     },
   };
 }
 
+function setMembership(names: readonly string[], name: string, include: boolean) {
+  if (names.includes(name) === include) return names;
+  return include ? [...names, name] : names.filter((entry) => entry !== name);
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
+  // SCIENT-FORK: the providers once the whole write lands, when a provider change follows the patch.
+  providerInstancesAfterWrite?: ServerSettings["providerInstances"],
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
@@ -540,9 +568,11 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
+    setProjectMcpServer: projectMcpServer,
     rememberCodexMcpToolApproval,
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
+    setMcpServerEager,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -616,34 +646,50 @@ export function applyServerSettingsPatch(
       },
       [...(initialFavorites ?? [])],
     ) ?? initialFavorites;
-  const initialModelPreferences =
-    providerModelPreferences ??
-    current.providerModelPreferences ??
-    migrateModelPreferences?.providerModelPreferences ??
-    null;
+  // SCIENT-FORK:START — records of drivers with curated defaults store only the person's
+  // changes; convert an older complete list (saved, or an older client's import) first. A
+  // record's driver is the one the write leaves, so a provider it adds or changes counts.
+  const providerInstancesAfterPatch =
+    providerInstancesAfterWrite ?? patch.providerInstances ?? current.providerInstances;
+  const initialModelPreferences = migrateLegacyModelPreferences({
+    providerModelPreferences:
+      providerModelPreferences ??
+      current.providerModelPreferences ??
+      migrateModelPreferences?.providerModelPreferences ??
+      null,
+    favorites: initialFavorites,
+    providerInstances: providerInstancesAfterPatch,
+  }).providerModelPreferences;
+  const emptyModelPreference = (provider: ProviderInstanceId) =>
+    hasCuratedModelDefaults(preferenceInstanceDriver(providerInstancesAfterPatch, provider))
+      ? { hiddenModels: [], modelOrder: [], shownModels: [] }
+      : { hiddenModels: [], modelOrder: [] };
+  // SCIENT-FORK:END
   let nextModelPreferences = initialModelPreferences;
   if (setModelsHidden?.length) {
     const updated = { ...initialModelPreferences };
     for (const change of setModelsHidden) {
-      const preferences = (Object.hasOwn(updated, change.provider)
-        ? updated[change.provider]
-        : undefined) ??
-        change.initialPreferences ?? {
-          hiddenModels: [],
-          modelOrder: [],
-        };
+      const preferences =
+        (Object.hasOwn(updated, change.provider) ? updated[change.provider] : undefined) ??
+        emptyModelPreference(change.provider); // SCIENT-FORK
       const hiddenModels = preferences.hiddenModels.filter((model) => model !== change.model);
       if (change.hidden) hiddenModels.push(change.model);
-      updated[change.provider] = { ...preferences, hiddenModels };
+      // SCIENT-FORK:START — turning a model on overrides its curated default.
+      const shownModels = preferences.shownModels?.filter((model) => model !== change.model);
+      if (shownModels !== undefined && !change.hidden) shownModels.push(change.model);
+      updated[change.provider] = {
+        ...preferences,
+        hiddenModels,
+        ...(shownModels === undefined ? {} : { shownModels }),
+      };
+      // SCIENT-FORK:END
     }
     nextModelPreferences = updated;
   }
   if (setProviderModelOrder) {
-    const preferences = nextModelPreferences?.[setProviderModelOrder.provider] ??
-      setProviderModelOrder.initialPreferences ?? {
-        hiddenModels: [],
-        modelOrder: [],
-      };
+    const preferences =
+      nextModelPreferences?.[setProviderModelOrder.provider] ??
+      emptyModelPreference(setProviderModelOrder.provider); // SCIENT-FORK
     nextModelPreferences = {
       ...nextModelPreferences,
       [setProviderModelOrder.provider]: {
@@ -680,7 +726,6 @@ export function applyServerSettingsPatch(
     if (JSON.stringify(previous) === JSON.stringify(incoming)) continue;
     projectWordWrites[id] = [...(projectWordWrites[id] ?? [previous ?? []]), incoming];
   }
-  const disabled = next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
     legacyProjectSpeechWordWrites: projectWordWrites,
@@ -701,13 +746,16 @@ export function applyServerSettingsPatch(
           ],
         }
       : {}),
-    disabledAgentMcpServers:
-      !setAgentMcpServerOff ||
-      disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off
-        ? disabled
-        : setAgentMcpServerOff.off
-          ? [...disabled, setAgentMcpServerOff.name]
-          : disabled.filter((name) => name !== setAgentMcpServerOff.name),
+    disabledAgentMcpServers: setAgentMcpServerOff
+      ? setMembership(
+          next.disabledAgentMcpServers,
+          setAgentMcpServerOff.name,
+          setAgentMcpServerOff.off,
+        )
+      : next.disabledAgentMcpServers,
+    eagerMcpServers: setMcpServerEager
+      ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
+      : next.eagerMcpServers,
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined
@@ -901,12 +949,14 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
-  const nextWithReplacements = removeProjectMcpServer
+  const projectServer =
+    projectMcpServer ?? (removeProjectMcpServer && { ...removeProjectMcpServer, server: null });
+  const nextWithReplacements = projectServer
     ? setProjectMcpServer(
         updated,
-        removeProjectMcpServer.projectId,
-        removeProjectMcpServer.name,
-        null,
+        projectServer.projectId,
+        projectServer.name,
+        projectServer.server,
       )
     : updated;
   if (!selectionPatch) {

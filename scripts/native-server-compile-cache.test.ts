@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reason not recorded before the move to Oxlint
 import { createPackage } from "@electron/asar";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -27,9 +27,9 @@ function makeStagedApp() {
   NodeFS.mkdirSync(desktop, { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(dist, "binCli-fixture.mjs"),
-    "export const answer = 42; export const loadServer = () => import('./server-fixture.mjs');",
+    "export const answer = 42; export const loadServer = () => import('./server.mjs');",
   );
-  NodeFS.writeFileSync(NodePath.join(dist, "server-fixture.mjs"), "export const answer = 43;");
+  NodeFS.writeFileSync(NodePath.join(dist, "server.mjs"), "export const answer = 43;");
   NodeFS.writeFileSync(
     NodePath.join(dist, "bin.mjs"),
     "throw new Error('The entry must not run');",
@@ -88,7 +88,7 @@ it("generates bytecode on the target host that a cross-built app installs and it
   expect(receipt.runtime).toContain(`-linux-${receipt.arch}-`);
   expect(Object.keys(receipt.modules).sort()).toEqual([
     "server.asar/apps/server/dist/binCli-fixture.mjs",
-    "server.asar/apps/server/dist/server-fixture.mjs",
+    "server.asar/apps/server/dist/server.mjs",
   ]);
 
   // The packager's copy of the app holds the same server bytes in a real archive.
@@ -117,17 +117,14 @@ it("generates bytecode on the target host that a cross-built app installs and it
   expect(otherEngine.stderr).toContain("is not Electron 0.0.1");
   const changed = NodePath.join(staged.root, "changed", "resources");
   NodeFS.mkdirSync(changed, { recursive: true });
-  NodeFS.writeFileSync(
-    NodePath.join(staged.dist, "server-fixture.mjs"),
-    "export const answer = 44;",
-  );
+  NodeFS.writeFileSync(NodePath.join(staged.dist, "server.mjs"), "export const answer = 44;");
   await createPackage(
     NodePath.join(staged.resources, "server.asar"),
     NodePath.join(changed, "server.asar"),
   );
   const otherBytes = install(NodePath.dirname(changed));
   expect(otherBytes.status).not.toBe(0);
-  expect(otherBytes.stderr).toContain("different server.asar/apps/server/dist/server-fixture.mjs");
+  expect(otherBytes.stderr).toContain("different server.asar/apps/server/dist/server.mjs");
   expect(NodeFS.existsSync(NodePath.join(changed, "server-compile-cache"))).toBe(false);
 });
 
@@ -147,14 +144,11 @@ it("loads modules whose prepared bytecode no longer matches from source, and the
   expect(accepted.stdout).toContain("accepted prepared bytecode for all 2 modules");
 
   // Same engine, different source: the engine rejects the stale entry and compiles the module.
-  NodeFS.writeFileSync(
-    NodePath.join(staged.dist, "server-fixture.mjs"),
-    "export const answer = 44;",
-  );
+  NodeFS.writeFileSync(NodePath.join(staged.dist, "server.mjs"), "export const answer = 44;");
   const stale = check();
   expect(stale.status).not.toBe(0);
   expect(stale.stderr).toContain(
-    "did not accept prepared bytecode for server.asar/apps/server/dist/server-fixture.mjs",
+    "did not accept prepared bytecode for server.asar/apps/server/dist/server.mjs",
   );
   expect(stale.stderr).not.toContain("Server bytecode check failed");
 });

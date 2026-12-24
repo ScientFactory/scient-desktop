@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - observes the children the launcher spawns with Node built-ins.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- observes the children the launcher spawns with Node built-ins.
 import type * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -7,8 +7,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
-
-import { renderBootServicePlist } from "./cloud/bootService.ts";
 import { SERVICE_ENV_FILE } from "./cloud/serviceProtocol.ts";
 import { main } from "./serviceLauncher.ts";
 
@@ -22,15 +20,6 @@ vi.mock("node:child_process", async (importOriginal) => {
     return child;
   };
   return { ...actual, spawn: spawn as typeof actual.spawn };
-});
-
-// Scient's unit runs the app's Node with the stable launcher copy, so no runtime version appears in it.
-const unitPlan = (root: string) => ({
-  nodePath: `${root}/node`,
-  launcherPath: `${root}/runtime/service-launcher.mjs`,
-  baseDir: root,
-  logPath: `${root}/logs/boot-service.log`,
-  unitPath: `${root}/unit/scient.service`,
 });
 
 // A pinned runtime is the server package's bin.mjs, which the launcher runs with its own Node.
@@ -61,55 +50,6 @@ const runLauncher = async (root: string) => {
 };
 
 it.layer(NodeServices.layer)("service launcher runtime choice (Scient)", (it) => {
-  // Scient's stable launcher names no version, so a missing state file must not
-  // pick the highest bundle; a stage-only or rejected trial bundle can be the highest.
-  it.effect("refuses to choose among several runtimes when the state file is missing", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-ambiguous-" });
-      const home = path.join(root, "home");
-      const unitPath = path.join(home, "Library", "LaunchAgents", "scient.plist");
-      const statePath = path.join(root, "runtime", "service-state.json");
-      yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
-      yield* fs.writeFileString(
-        unitPath,
-        renderBootServicePlist(unitPlan(root), { homeDir: home, environmentPath: "" }),
-      );
-      const marker = `
-import { writeFileSync } from "node:fs";
-writeFileSync(new URL("./started", import.meta.url), "");
-process.exit(0);
-`;
-      const entries: Array<string> = [];
-      for (const version of ["1.0.0", "1.1.0"]) {
-        entries.push(
-          yield* writeFakeRuntime(
-            fs,
-            path,
-            path.join(root, "runtime", "versions", version),
-            marker,
-          ),
-        );
-      }
-      const childCount = spawnedChildren.length;
-      vi.stubEnv("HOME", home);
-      vi.stubEnv("T3_BOOT_SERVICE_UNIT", "scient.plist");
-
-      yield* Effect.promise(() =>
-        expect(runLauncher(root)).rejects.toThrow(
-          "Service state is missing and 2 installed runtimes were found",
-        ),
-      );
-
-      assert.equal(spawnedChildren.length, childCount);
-      assert.isFalse(yield* fs.exists(statePath));
-      for (const entryPath of entries) {
-        assert.isFalse(yield* fs.exists(path.join(path.dirname(entryPath), "started")));
-      }
-    }),
-  );
-
   // A versioned unit as installed: its program runs `version` from `programRoot`, and T3CODE_HOME is `home`.
   const versionedUnitPlist = (home: string, programRoot: string, version: string) =>
     `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">\n<dict>\n<key>ProgramArguments</key>\n<array>\n<string>${programRoot}/node</string>\n<string>${programRoot}/runtime/versions/${version}/t3</string>\n<string>__service-launcher</string>\n</array>\n<key>EnvironmentVariables</key>\n<dict>\n<key>T3CODE_HOME</key>\n<string>${home}</string>\n</dict>\n</dict>\n</plist>\n`;

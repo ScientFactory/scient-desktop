@@ -9,12 +9,7 @@ import {
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Subagent,
-  OrchestrationV2RpcSchemas,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
@@ -23,7 +18,13 @@ import {
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Subagent,
+  OrchestrationV2RpcSchemas,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -39,7 +40,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as EventStore from "./EventStore.ts";
 import * as TestClock from "effect/testing/TestClock";
-import { McpSchema, McpServer } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as McpServer from "effect/ai/McpServer";
 
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -74,6 +76,13 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { SubagentParentLockHeld } from "./scient-fork/SubagentParentLockHeld.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+// SCIENT-FORK:START — deliver the parent receipt after Stop.
+import * as EventSink from "./EventSink.ts";
+import {
+  makeScriptedProviderAdapter,
+  type ScriptedStartedTurn,
+} from "../../testkit/McpToolkitSupport.ts";
+// SCIENT-FORK:END
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -2627,6 +2636,86 @@ it.effect("Stop reaches the provider while a steer on the same turn is still run
     }).pipe(Effect.provide(layerLive));
   }),
 );
+
+// SCIENT-FORK:START — the private delegation fixture exercises the real Stop walk and worker.
+it.effect.each(["thread.stop", "run.interrupt"] as const)(
+  "%s stops the delegated child without waiting for the parent receipt",
+  (type) =>
+    Effect.gen(function* () {
+      const turns: ScriptedStartedTurn[] = [];
+      const interrupts = yield* Queue.unbounded<ProviderTurnId>();
+      const provider = makeScriptedProviderAdapter({
+        instanceId,
+        driver: adapter.driver,
+        model: modelSelection.model,
+        cwd: yield* checkpointWorkspace("pending-receipt-child-stop"),
+        capabilities: CodexProviderCapabilities,
+        turns,
+        onInterrupt: ({ providerTurnId }) =>
+          Queue.offer(interrupts, providerTurnId).pipe(Effect.asVoid),
+      });
+      const layer = ProviderReplayHarness.layerWithRegistry(
+        { name: "pending-receipt-child-stop" },
+        ProviderAdapterRegistry.layerSingle({
+          ...provider,
+          // Deliver the scripted receipt below, after the child has stopped.
+          openSession: (input) =>
+            provider
+              .openSession(input)
+              .pipe(Effect.map((session) => ({ ...session, events: Stream.never }))),
+        }),
+        { runEffectWorker: false },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("thread:stop-before-receipt");
+        yield* createWatchingThread(threadId, 1);
+        yield* send(threadId, "parent", "start_immediately");
+        yield* worker.drain();
+        assert.lengthOf(turns, 1);
+        const receipt = yield* Queue.take(turns[0]!.events);
+        assert.ok(receipt.type === "provider_turn.updated");
+        const child = yield* delegate(threadId, "child");
+        yield* send(child, "child follow-up", "queue_after_active");
+        yield* send(threadId, "parent follow-up", "queue_after_active");
+        const commandId = CommandId.make("stop-before-receipt");
+        yield* orchestrator.dispatch(
+          type === "thread.stop"
+            ? { type, threadId, commandId }
+            : { type, threadId, commandId, runId: turns[0]!.turn.runId, holdQueue: true },
+        );
+        const control = worker.runOnce({ lane: "control" });
+        assert.isTrue(yield* control);
+        assert.deepEqual((yield* threadState(child)).runs, ["starting", "queued"]);
+        assert.isTrue(yield* control, "the child Stop was blocked by the missing receipt");
+        assert.deepEqual((yield* threadState(child)).runs, ["interrupted", "queued:held"]);
+        assert.deepEqual((yield* threadState(threadId)).runs, ["running", "queued:held"]);
+        assert.isTrue(Option.isNone(yield* Queue.poll(interrupts)));
+
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("late-parent-receipt"),
+              type: "provider-turn.updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: receipt.providerTurn,
+            },
+          ],
+        });
+        yield* TestClock.adjust("1 second");
+        const retry = yield* Effect.forkChild(control);
+        assert.equal(yield* Queue.take(interrupts), receipt.providerTurn.id);
+        yield* TestClock.adjust("2 seconds");
+        assert.isTrue(yield* Fiber.join(retry));
+        assert.deepEqual((yield* threadState(threadId)).runs, ["interrupted", "queued:held"]);
+        assert.lengthOf(turns, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+// SCIENT-FORK:END
 
 // SCIENT-FORK:START — Scient regressions: Stop always cleans up children; starting a finished
 // child settles its task first; forks take locks in an order that cannot deadlock.

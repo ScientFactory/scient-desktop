@@ -2,11 +2,11 @@
 // what the send changed and what Undo puts back, runs it (the server saves the
 // folder's editors, puts the earlier versions back, then syncs), and shows what
 // it did: what it put back, what it left and why, and the sync.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   ScientOverleafUndoableSends,
   ScientOverleafUndoResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientOverleaf";
 import { getMessages, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 

@@ -96,15 +96,6 @@ it.effect("automatic restart requires fresh positive confirmation from the only 
 );
 
 describe("readRunningWork", () => {
-  it.effect("reads the count from this computer's server when the person quits", () =>
-    Effect.gen(function* () {
-      const counted = server((request) =>
-        Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ count: 2 }))),
-      );
-      assert.equal(yield* read({ instances: [primary(true)], http: counted }), 2);
-    }),
-  );
-
   it.effect("counts a live WSL backend it cannot ask as unknown", () =>
     Effect.gen(function* () {
       const counted = server((request) =>

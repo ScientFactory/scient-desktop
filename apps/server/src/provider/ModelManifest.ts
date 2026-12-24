@@ -1,11 +1,9 @@
 /** Scient's reviewed manifest updates catalogs without a release; failed fetches never fail provider checks.
  * Prefer remote, then disk, then bundle. Authoritative discovery uses only classification;
  * static providers decode their allowlisted adapter payload separately. */
-import {
-  ModelCapabilities,
-  TrimmedNonEmptyString,
-  type ProviderDriverKind,
-} from "@t3tools/contracts";
+import { ModelCapabilities } from "@t3tools/contracts/model";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -15,9 +13,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import type { FeaturedModels, ManifestDefaultModels } from "@t3tools/shared/model"; // SCIENT-FORK
 import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
@@ -73,6 +73,12 @@ const ManifestProviderCatalog = Schema.Struct({
   models: Schema.Array(ManifestProviderModel),
 });
 
+// SCIENT-FORK
+const FeaturedModelLists = Schema.Record(
+  TrimmedNonEmptyString,
+  Schema.Array(Schema.Union([TrimmedNonEmptyString, Schema.Array(TrimmedNonEmptyString)])),
+);
+
 const ModelManifestEnvelopeSchema = Schema.Struct({
   version: Schema.Literal(1),
   /** Older disk caches must not override bundled manifests; absent dates rank below any dated bundle. */
@@ -80,6 +86,11 @@ const ModelManifestEnvelopeSchema = Schema.Struct({
   compatibility: Schema.optional(Schema.Array(ProviderCompatibilityPolicy)),
   currentModels: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   providers: Schema.optional(Schema.Record(Schema.String, ManifestProviderCatalog)),
+  // SCIENT-FORK:START — the models each Scient Agent account, and each standalone driver, shows
+  // by default. A nested list names alternatives: the first one offered is shown.
+  agentFeaturedModels: Schema.optional(FeaturedModelLists),
+  driverFeaturedModels: Schema.optional(FeaturedModelLists),
+  // SCIENT-FORK:END
 });
 
 const hasValidProviderCatalogReferences = (
@@ -128,6 +139,23 @@ export const providerCompatibility = (
     driver,
     version,
   });
+
+// SCIENT-FORK:START
+/** A fetched or cached manifest from before featured lists keeps the bundled ones. */
+export const featuredModels = (manifest: ModelManifestData): FeaturedModels => ({
+  accounts: manifest.agentFeaturedModels ?? BUNDLED_MODEL_MANIFEST.agentFeaturedModels ?? {},
+  drivers: manifest.driverFeaturedModels ?? BUNDLED_MODEL_MANIFEST.driverFeaturedModels ?? {},
+});
+// SCIENT-FORK:END
+
+// SCIENT-FORK:START
+/** The default each provider starts new chats on, and Scient Agent's matching subscription too. */
+export const manifestDefaults = (manifest: ModelManifestData): ManifestDefaultModels => {
+  const openai = manifest.providers?.codex?.defaults?.chat;
+  const anthropic = manifest.providers?.claudeAgent?.defaults?.chat;
+  return { codex: openai, "openai-codex": openai, claudeAgent: anthropic, anthropic };
+};
+// SCIENT-FORK:END
 
 function manifestUpdatedAtMs(manifest: ModelManifestData): number {
   if (manifest.updatedAt === undefined) return 0;

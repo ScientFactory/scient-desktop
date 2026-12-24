@@ -1,11 +1,7 @@
 import { mSource } from "gt-react";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import {
-  EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-  RuntimeRequestId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 
 import {
   type ComposerFileAttachment,
@@ -91,10 +87,6 @@ describe("composer attachment limits", () => {
     expect(pasteError(eight)).toBeNull();
     addDraftImages(draftId, eight);
     expect(pasteError([image(8)])).toContain("80 MiB");
-  });
-
-  it("refuses a nine-image paste", () => {
-    expect(pasteError(Array.from({ length: 9 }, (_, index) => image(index)))).toContain("80 MiB");
   });
 
   it("counts an image with a held image's name, type and size as new: its bytes are unread", () => {

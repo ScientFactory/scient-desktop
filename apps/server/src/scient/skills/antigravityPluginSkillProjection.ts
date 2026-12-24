@@ -2,11 +2,11 @@
  * Projects only the skill component of the user's Antigravity plugins into the
  * managed ACP runtime's private profile.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Incremental plugin projection fingerprints are synchronous at the native filesystem boundary.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Incremental plugin projection fingerprints are synchronous at the native filesystem boundary.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's symlink has no type argument, and Windows needs a junction to link without elevation.
 import * as NodeFSP from "node:fs/promises";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Plugin projection uses native path semantics while preparing the runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Plugin projection uses native path semantics while preparing the runtime.
 import * as NodePath from "node:path";
 
 import * as Effect from "effect/Effect";

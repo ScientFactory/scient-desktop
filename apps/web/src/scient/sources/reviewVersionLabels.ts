@@ -1,5 +1,5 @@
 import type { ScientReviewDecision } from "@scientfactory/scient-sources";
-import type { ScientSystematicReviewConflictsResult } from "@t3tools/contracts";
+import type { ScientSystematicReviewConflictsResult } from "@t3tools/contracts/scientSources";
 import { msg, part, plural, type Msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";

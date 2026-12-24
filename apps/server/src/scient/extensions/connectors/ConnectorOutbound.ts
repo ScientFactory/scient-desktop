@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Connector egress controls DNS resolution and sockets.
 /**
  * Public https, plus the exact typed origin within the class pinned when it was added; every socket
  * lookup rechecks it (no rebinding) and special-use ranges are never reached. A typed loopback host
@@ -206,7 +205,7 @@ const classifyIpv4 = (address: string): ConnectorAddressKind => {
   return isPublicIpv4(address) ? "public" : "special";
 };
 
-export const classifyAddress = (address: string): ConnectorAddressKind => {
+const classifyAddress = (address: string): ConnectorAddressKind => {
   const family = NodeNet.isIP(address);
   if (family === 4) return classifyIpv4(address);
   if (family !== 6) return "special";
@@ -628,6 +627,51 @@ const isCertificateFailure = (error: unknown): boolean => {
   for (let current = error, depth = 0; current instanceof Error && depth < 4; depth += 1) {
     const code = (current as { readonly code?: unknown }).code;
     if (typeof code === "string" && CERTIFICATE_CODES.has(code)) return true;
+    current = current.cause;
+  }
+  return false;
+};
+
+/** Socket, DNS and HTTP-client codes that say the request could not reach the service. */
+const NETWORK_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EAI_FAIL",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "EHOSTDOWN",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "EPIPE",
+  "EPROTO",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+  "UND_ERR_CLOSED",
+]);
+
+/**
+ * Whether a send failed on the way to the service: a network, DNS, TLS or timeout failure, found
+ * by its code or kind. Scient's own address policy, a request it could not build (a header
+ * `Headers` refuses) and any other error say nothing about the service, so they are not.
+ */
+export const isConnectorUnreachable = (error: unknown): boolean => {
+  for (let current = error, depth = 0; current instanceof Error && depth < 4; depth += 1) {
+    if (isConnectorEgressRejected(current)) return false;
+    if (isConnectorExchangeTimeout(current) || current.name === "TimeoutError") return true;
+    const code = (current as { readonly code?: unknown }).code;
+    if (
+      typeof code === "string" &&
+      (NETWORK_CODES.has(code) ||
+        CERTIFICATE_CODES.has(code) ||
+        code.startsWith("ERR_TLS_") ||
+        code.startsWith("ERR_SSL_"))
+    )
+      return true;
     current = current.cause;
   }
   return false;

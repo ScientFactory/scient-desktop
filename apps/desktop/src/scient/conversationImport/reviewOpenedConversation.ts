@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- explicit local-file review before the application runtime exists.
-// @effect-diagnostics globalTimers:off -- a native-window-owned deadline before the Effect application runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- explicit local-file review before the application runtime exists.
+// oxlint-disable effecttsgo/global-timers -- a native-window-owned deadline before the Effect application runtime exists.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as Electron from "electron";

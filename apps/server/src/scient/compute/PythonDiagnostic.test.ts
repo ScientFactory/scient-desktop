@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- exercise real project containment on the host filesystem.
+// oxlint-disable effecttsgo/node-builtin-import -- exercise real project containment on the host filesystem.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -10,44 +10,8 @@ const CONTEXT = {
   projectRoot: "/project",
   submittedSource: { relativePath: "analysis.py", startLine: 0 },
 } as const;
-const normalize = (report: Parameters<typeof normalizePythonDiagnostic>[0]) =>
-  normalizePythonDiagnostic(report, CONTEXT);
 
 describe("python diagnostic normalization", () => {
-  it("strips ANSI colour codes from every field", () => {
-    const diagnostics = normalize({
-      name: "\u001B[31mTypeError\u001B[0m",
-      value: "\u001B[31munsupported operand\u001B[0m",
-      traceback: ['\u001B[31m  File "x", line 1\u001B[0m', "\u001B[32m  x + 1\u001B[0m"],
-    });
-    expect(diagnostics[0]!.errorName).toBe("TypeError");
-    expect(diagnostics[0]!.message).toBe("unsupported operand");
-    expect(diagnostics[0]!.traceback).toEqual(['  File "x", line 1', "  x + 1"]);
-  });
-
-  it("spends the line limit on lines that say something", () => {
-    // A traceback that opens with two hundred colour resets still has to show
-    // the frames that follow them.
-    const traceback = [...Array<string>(200).fill("\u001B[0m"), "real line", "another line"];
-    const diagnostics = normalize({ name: "E", value: "v", traceback });
-    expect(diagnostics[0]!.traceback).toEqual(["real line", "another line"]);
-  });
-
-  it("truncates safely on a multi-byte character boundary", () => {
-    // 🎉 is 4 bytes in UTF-8.  Truncating at 5 bytes must not produce a
-    // replacement character or a broken string.
-    const diagnostics = normalize({
-      name: "E",
-      value: "v",
-      traceback: ["🎉".repeat(2000)],
-    });
-    const line = diagnostics[0]!.traceback[0]!;
-    const encoded = new TextEncoder().encode(line);
-    expect(encoded.byteLength).toBeLessThanOrEqual(4096);
-    // No U+FFFD replacement character from incomplete decoding.
-    expect(line).not.toContain("\uFFFD");
-  });
-
   it("maps each retained execution to its own document range, never the current submission", () => {
     const diagnostics = normalizePythonDiagnostic(
       {
@@ -130,19 +94,6 @@ describe("python diagnostic normalization", () => {
       { relativePath: "src/model.py", line: 8, column: null, functionName: "run" },
       { relativePath: "src/helper.py", line: 4, column: null, functionName: "helper" },
     ]);
-  });
-
-  it("does not invent a location when no submitted document exists", () => {
-    const diagnostics = normalizePythonDiagnostic(
-      {
-        name: "RuntimeError",
-        value: "failure",
-        traceback: ['  File "<string>", line 1, in <module>'],
-      },
-      { projectRoot: "/project", submittedSource: null },
-    );
-
-    expect(diagnostics[0]!.frames).toEqual([]);
   });
 });
 

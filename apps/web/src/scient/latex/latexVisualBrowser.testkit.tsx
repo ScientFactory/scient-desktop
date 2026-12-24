@@ -1,13 +1,19 @@
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { createRef, useImperativeHandle, useState } from "react";
 import { expect, vi } from "vite-plus/test";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "../../../test/render";
 import { LatexVisualEditor } from "./LatexVisualEditor";
 import { readMountedLatexVisualTestEditor, useLatexVisualTestOwner } from "./latexVisualTestOwner";
 import { clearVisualDraft } from "./visualDrafts";
 import { clearTypingDraft } from "./visualTyping";
+
+/**
+ * For waits whose condition usually holds within a frame of the act: Visual's focus, saves and
+ * loading. The default 50 ms between checks was most of the time of a file with many mounts.
+ */
+export const SOON = { interval: 5 } as const;
 
 type VisualOptions = {
   width?: number;
@@ -71,7 +77,9 @@ export async function mountVisual(draftKey: string, initial: string, options: Vi
     stack.defer(() => clearTypingDraft(draftKey));
   } else {
     clearVisualDraft(draftKey);
-    await page.viewport(...(options.viewport ?? [1400, 900]));
+    const [width, height] = options.viewport ?? [1400, 900];
+    if (window.innerWidth !== width || window.innerHeight !== height)
+      await page.viewport(width, height);
     container.style.width = `${options.width ?? 1200}px`;
     container.style.height = `${options.height ?? 900}px`;
   }
@@ -110,7 +118,7 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
       .poll(() => {
         mounted = readMountedLatexVisualTestEditor(container);
         return !!mounted && mounted.view.dom.dataset.latexLoading === undefined;
-      })
+      }, SOON)
       .toBe(true);
     return mounted!;
   }
@@ -123,14 +131,18 @@ async function waitForEditor(container: HTMLElement, readiness: VisualOptions["r
       const found = read();
       expect(found).toBeTruthy();
       return found!;
-    });
+    }, SOON);
   } else {
-    await expect.poll(read).toBeTruthy();
+    await expect.poll(read, SOON).toBeTruthy();
     editor = read()!;
   }
+  // Tiptap creates the editor one timer after it mounts, and Visual then places the first caret.
   await expect
-    .poll(() => editor.view.dom.hasAttribute("data-latex-loading"), { timeout: 15000 })
-    .toBe(false);
+    .poll(() => editor.isInitialized && !editor.view.dom.hasAttribute("data-latex-loading"), {
+      ...SOON,
+      timeout: 15000,
+    })
+    .toBe(true);
   return editor;
 }
 
@@ -157,6 +169,25 @@ export const key = (name: string, code: string, keyCode: number, text?: string) 
   },
   { type: "keyUp" as const, key: name, code, windowsVirtualKeyCode: keyCode },
 ];
+
+/**
+ * Types `keys` as a quick typist would. Undo history starts a new step after a 500 ms pause, and a
+ * loaded runner can deliver one word's keys further apart than that. Every transaction made while
+ * typing carries the first key's time, so the steps follow the editor's own boundaries; the view's
+ * input handling still reads the real clock.
+ */
+export async function typeQuickly(keys: string) {
+  const create = Object.getOwnPropertyDescriptor(EditorState.prototype, "tr")!.get!;
+  let time: number | undefined;
+  using _time = vi.spyOn(EditorState.prototype, "tr", "get").mockImplementation(function (
+    this: EditorState,
+  ) {
+    const transaction: Transaction = create.call(this);
+    time ??= transaction.time;
+    return transaction.setTime(time);
+  });
+  await userEvent.keyboard(keys);
+}
 
 export function caretAfter(editor: Editor, text: string) {
   const target = position(editor, text);

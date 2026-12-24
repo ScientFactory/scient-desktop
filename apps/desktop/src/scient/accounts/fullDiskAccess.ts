@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Check whether macOS lets this app open the database, without reading its contents.
+// oxlint-disable effecttsgo/node-builtin-import -- Check whether macOS lets this app open the database, without reading its contents.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

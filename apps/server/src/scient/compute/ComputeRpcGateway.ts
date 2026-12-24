@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- environment inspection needs a stable host cwd.
 import * as NodeOS from "node:os";
 
 import { inspectScientProject, readScientProjectIdentity } from "@scientfactory/project-init";
@@ -30,20 +29,23 @@ import {
   type ComputeStartProjectSessionInput,
   type ComputeSubmitProjectCellsInput,
   type ComputeSubmitProjectExecutionInput,
-  type ComputeTableInput,
   type ComputeRuntimeInventoryInput,
   type ComputeRunHistoryInput,
   type ComputeRunHistoryResult,
-  type AnalysisRunSummary,
   type ComputeVerifyRuntimeInput,
+} from "@t3tools/contracts/scient-compute";
+import type { ComputeTableInput } from "@t3tools/contracts/scientData";
+import type { AnalysisRunSummary } from "@t3tools/contracts/scientAnalysis";
+import {
   resolveScientificComputingLanguageSettings,
   type ServerSettings as ServerSettingsValue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
 import type * as WorkspaceFileSystem from "../../workspace/WorkspaceFileSystem.ts";
-import { COMPUTE_LANGUAGE_CATALOG, type ServerSettingsError } from "@t3tools/contracts";
+import { COMPUTE_LANGUAGE_CATALOG } from "@t3tools/contracts/scient/computeLanguages";
+import type { ServerSettingsError } from "@t3tools/contracts/settings";
 import { analysisRunHistoryCursor } from "../analysis/AnalysisRunIndex.ts";
 import type { AnalysisService } from "../analysis/AnalysisService.ts";
 import type { LocalAnalysisStoreError } from "../analysis/LocalAnalysisStore.ts";

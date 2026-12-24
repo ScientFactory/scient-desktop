@@ -2,21 +2,19 @@
  * Host runtime resolution must not move host lifecycle policy into the generic Cursor SDK driver.
  * @module provider/Drivers/CursorDriver
  */
-import {
-  ProviderDriverKind,
-  ProviderSetupError,
-  type ServerProvider,
-  type ServerProviderModel,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -57,6 +55,8 @@ import {
   makeProviderSnapshotSettingsSource,
   type ProviderSnapshotSettings,
 } from "@t3tools/provider-core/server/snapshotSettings";
+import { DEFAULT_CURSOR_API_ENDPOINT } from "./apiKey.ts";
+import { readCursorEnabledPlugins } from "./enabledPlugins.ts";
 import { makeCursorMachineSkillCatalog, probeCursorSkills } from "./skills.ts";
 import { makeCursorCommandCatalog } from "./commandCatalog.ts";
 import { cursorRuntimeModeLimits } from "./windowsSandbox.ts"; // SCIENT-FORK
@@ -245,7 +245,8 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
         store: credentials.store,
         credentialBinding: credentials.binding,
         onChanged: (signedIn): Effect.Effect<void, ProviderSetupError> =>
-          snapshot.refresh.pipe(
+          invalidatePlugins.pipe(
+            Effect.andThen(snapshot.refresh),
             Effect.flatMap((provider) =>
               !signedIn || provider.auth.status === "authenticated"
                 ? Effect.void
@@ -260,6 +261,25 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
             ),
           ),
       });
+      const endpoint =
+        effectiveConfig.apiEndpoint?.trim() || effectiveEnvironment.CURSOR_API_ENDPOINT?.trim();
+      const [enabledPlugins, invalidatePlugins] = yield* Effect.cachedInvalidateWithTTL(
+        endpoint && endpoint.replace(/\/$/, "") !== DEFAULT_CURSOR_API_ENDPOINT
+          ? Effect.succeed([])
+          : auth.requireApiKey.pipe(
+              Effect.flatMap(readCursorEnabledPlugins),
+              Effect.tapError((error) =>
+                Effect.logDebug("Cursor plugin lookup unavailable", {
+                  instanceId: input.instanceId,
+                  reason: error._tag,
+                }),
+              ),
+              Effect.provideService(HttpClient.HttpClient, httpClient),
+            ),
+        (exit) => (Exit.isSuccess(exit) ? "30 seconds" : "3 seconds"),
+      );
+      const readEnabledPlugins = enabledPlugins.pipe(Effect.orElseSucceed(() => []));
+
       const stampSnapshot = (draft: ServerProviderDraft): ServerProvider => {
         const identified = stampIdentity({
           ...draft,
@@ -290,6 +310,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
           makeCursorAdapter({
             instanceId: input.instanceId,
             environment: effectiveEnvironment,
+            readEnabledPlugins,
             ...(runtime.turnStartError ? { turnStartError: runtime.turnStartError } : {}),
             ...(runtime.orchestrationPromptForFirstRun === undefined
               ? {}
@@ -487,7 +508,7 @@ export function makeCursorDriver<Requirements = never, Extension extends object 
             ? commandCatalog.snapshot.getSnapshot
             : Effect.all([
                 commandCatalog.snapshot.getSnapshot,
-                probeCursorSkills(cwd, effectiveEnvironment).pipe(
+                probeCursorSkills(cwd, effectiveEnvironment, readEnabledPlugins).pipe(
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
                   Effect.provideService(Path.Path, path),
                   Effect.mapError(

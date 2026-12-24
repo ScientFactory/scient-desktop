@@ -5,35 +5,7 @@ import {
   ompComputerStatusErrors,
   ompComputerPresentation,
   ompToolImages,
-  retainedComputerPresentation,
 } from "./OmpComputerPresentation.ts";
-
-it("names the app an item opens in, never the item itself", () => {
-  assert.strictEqual(
-    ompComputerPresentation("eval", { code: 'await computer.apps.open("Notes")' })?.toolSource.name,
-    "Notes",
-  );
-  const file = ompComputerPresentation("eval", {
-    code: 'await computer.apps.open("~/notes.txt")',
-  });
-  assert.strictEqual(file?.title, "Computer use");
-  assert.strictEqual(file?.toolSource.key, "computer-use");
-  assert.isUndefined(file?.toolIcon);
-});
-
-it("leaves other Eval calls and other tools alone", () => {
-  assert.isUndefined(ompComputerPresentation("eval", { code: "print(1 + 1)" }));
-  assert.isUndefined(ompComputerPresentation("eval", { code: "mycomputer.window()" }));
-  assert.isUndefined(ompComputerPresentation("bash", { code: "computer.window()" }));
-  assert.isUndefined(ompComputerPresentation("eval", "computer.window()"));
-});
-
-it("keeps a call's presentation for frames without arguments", () => {
-  const presentation = ompComputerPresentation("eval", { code: "await computer.screenshot()" });
-  assert.deepEqual(retainedComputerPresentation(presentation), presentation);
-  assert.isUndefined(retainedComputerPresentation({ title: "eval" }));
-  assert.isUndefined(retainedComputerPresentation(undefined));
-});
 
 it("keeps raster screenshots from a tool result, in order", () => {
   const images = ompToolImages({

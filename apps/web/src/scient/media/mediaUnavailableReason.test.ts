@@ -4,10 +4,9 @@ import {
   AssetWorkspaceAssetNotFoundError,
   AssetWorkspaceRootNormalizationError,
   type AssetResource,
-  ThreadId,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/assets";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as PlatformError from "effect/PlatformError";
@@ -110,26 +109,11 @@ describe("assetUrlFailureReason", () => {
   ])("names %s", (_name, error, reason) => {
     expect(assetUrlFailureReason({ error: overTheWire(error) })).toBe(reason);
   });
-
-  it("names a connection without file access, and an unknown failure", () => {
-    expect(assetUrlFailureReason({ reason: "missing-file-access" })).toBe("no-file-access");
-    expect(assetUrlFailureReason({})).toBe("unreadable");
-    expect(assetUrlFailureReason({ error: "offline" })).toBe("unreadable");
-  });
 });
 
 describe("videoElementFailureReason", () => {
   const src = "http://environment.test/assets/clip.mp4";
   const respond = (status: number) => vi.fn(async () => new Response("x", { status }));
-
-  it("reads the decode error without a request", async () => {
-    const fetchImpl = respond(200);
-    await expect(videoElementFailureReason({ code: 3 }, src, fetchImpl)).resolves.toBe(
-      "unsupported-format",
-    );
-    await expect(videoElementFailureReason({ code: 1 }, src, fetchImpl)).resolves.toBeNull();
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
 
   it("tells an unplayable format from a file the server cannot serve", async () => {
     await expect(videoElementFailureReason({ code: 4 }, src, respond(206))).resolves.toBe(

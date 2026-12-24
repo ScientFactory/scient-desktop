@@ -1,10 +1,10 @@
 import {
   ScientDocumentPageRenderOutcome,
-  type DocumentWarning,
   type ScientDocumentExportInput,
   type ScientDocumentExportResult,
   type ScientDocumentPdfExportError,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scientDocumentExport";
+import type { DocumentWarning } from "@t3tools/contracts/scientConversationExport";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";

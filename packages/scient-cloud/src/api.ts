@@ -1,14 +1,13 @@
+import { ConversationSnapshotV1, Sha256Digest } from "@t3tools/contracts/scientConversationExport";
 import {
-  ConversationSnapshotV1,
   EnvironmentId,
   IsoDateTime,
   MessageId,
   NonNegativeInt,
   PositiveInt,
-  Sha256Digest,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";

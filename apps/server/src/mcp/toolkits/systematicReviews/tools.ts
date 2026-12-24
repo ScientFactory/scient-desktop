@@ -10,14 +10,15 @@ import {
   ScientSystematicReviewChangeResult,
   ScientSystematicReviewSummary,
 } from "@scientfactory/scient-sources";
-import { ScientSourceLibraryMatch } from "@t3tools/contracts";
+import { ScientSourceLibraryMatch } from "@t3tools/contracts/scientSources";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import { WorkspaceBindingResolver } from "../../../scient/projectScope/WorkspaceBindingResolver.ts";
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import { ScientOperation } from "../../ScientOperationTool.ts";
-import { ScientSourcesToolError } from "../sources/tools.ts";
+import { changedProject, ScientSourcesToolError } from "../sources/tools.ts";
 
 const dependencies = [AgentInvocationContext.AgentInvocationContext, WorkspaceBindingResolver];
 const Id = Schema.String.check(Schema.isNonEmpty());
@@ -137,6 +138,7 @@ export const ScientSystematicReviewLibraryAction = Schema.Union([
 export type ScientSystematicReviewLibraryAction = typeof ScientSystematicReviewLibraryAction.Type;
 
 const ScientSystematicReviewLibraryChangeResult = Schema.Struct({
+  ...changedProject,
   ...ScientSystematicReviewChangeResult.fields,
   outcome: Schema.Literals([
     ...ScientSystematicReviewChangeResult.fields.outcome.literals,

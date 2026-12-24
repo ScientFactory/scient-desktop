@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off globalTimers:off -- Electron cookie events run outside Effect.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- Electron cookie events run outside Effect.
 import type { Cookie, CookiesSetDetails, Session } from "electron";
 
 import { KEPT_SESSION_SECONDS } from "@t3tools/shared/scientSessionCookies";

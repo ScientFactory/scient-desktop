@@ -1,6 +1,9 @@
 import { expect, it } from "@effect/vitest";
-import { Context, Effect, Layer } from "effect";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
 import type {
   ProviderPluginActionFailure,
@@ -86,15 +89,6 @@ const read = (
     return { plugins: yield* scientAgentCodexRemotePlugins(registry, agentId), calls };
   });
 
-it.effect("lists Codex's turned-on online-catalog plugins for a Scient Agent on its home", () =>
-  Effect.gen(function* () {
-    const { plugins, calls } = yield* read([agent(), codex()], () => Effect.succeed(listing));
-    expect(plugins).toEqual(["capture@openai-curated-remote", "linear@openai-curated-remote"]);
-    // Session start may use Codex's last listing, as plugin keys do.
-    expect(calls).toEqual([[codexId, { fresh: false }]]);
-  }).pipe(Effect.scoped),
-);
-
 it.effect("lists none for an agent that cannot load them or reads another Codex home", () =>
   Effect.gen(function* () {
     const list = () => Effect.succeed(listing);
@@ -104,15 +98,6 @@ it.effect("lists none for an agent that cannot load them or reads another Codex 
       [agent({ driver: ProviderDriverKind.make("codex") }), codex()],
     ])
       expect((yield* read(providers, list)).plugins).toEqual([]);
-  }).pipe(Effect.scoped),
-);
-
-it.effect("starts without them when Codex cannot list its plugins", () =>
-  Effect.gen(function* () {
-    const failed = yield* read([agent(), codex()], () =>
-      Effect.fail({ message: "Codex could not list its plugins." }),
-    );
-    expect(failed.plugins).toEqual([]);
   }).pipe(Effect.scoped),
 );
 

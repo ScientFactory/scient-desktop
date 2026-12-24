@@ -539,8 +539,11 @@ run concurrently within the host's resource limit.
 Sessions, fresh runs, connection tests, and MATLAB batch share one host budget. The default allows
 one slot per 4 GiB of total host memory, with a minimum of one and maximum of sixteen. This limits
 simultaneous runtimes, not open tabs, and does not reserve or enforce memory for individual programs.
-When the host is full, a new run closes the session that has been idle longest, and that file says so
-where its variables were; its results stay. Running work is never stopped. If everything is busy, the
+When the host is full, a new run closes the script or agent session that has been idle longest, and
+that file says so where its variables were; its results stay. Consoles and notebooks are never closed
+to make room, and an agent's idle session never blocks your own run. Running work is never stopped.
+An agent's session also closes after an hour without use, to free its memory; the agent is told on
+its next call and runs its setup again. If everything is busy, the
 capacity menu offers **Stop this session and run fresh…**, with confirmation that its variables will
 be lost, and Cancel keeps the session.
 

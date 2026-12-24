@@ -1,12 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Owns Playwright resources and their idle timer outside the Effect runtime.
-import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts";
-import { constVoid } from "effect/Function";
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Owns Playwright resources and their idle timer outside the Effect runtime.
+import { INCOGNITO_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
+
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, BrowserType, CDPSession } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, CDPSession, Page } from "playwright-core";
 
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 // SCIENT-FORK:START — Scient Accounts: cookie copies hold a profile's context.
@@ -19,6 +19,7 @@ import {
   type PersistentBrowserBinding,
   persistentBindingRefused,
 } from "../scient/browser/PersistentBrowserBinding.ts";
+import * as Function from "effect/Function";
 // SCIENT-FORK:END
 
 // SCIENT-FORK:START — Scient Browser: a task's signed-in browsing stays in one persistent store.
@@ -38,20 +39,22 @@ interface CdpSession {
   createChildSession(...args: ReadonlyArray<unknown>): CdpSession;
 }
 
+/** Playwright's in-process object behind a client one. A Playwright update may move what it holds. */
+const implOf = <Impl>(client: Browser | BrowserContext | Page) => {
+  const { _connection: connection } = client as unknown as {
+    readonly _connection?: { readonly toImpl?: (client: unknown) => Impl | undefined };
+  };
+  return connection?.toImpl?.(client);
+};
+
 // The headless shell binds no BadgeService for service workers and kills the renderer of a
 // worker that calls navigator.setAppBadge. Playwright resumes each worker itself, so the stub
 // can only go in ahead of that resume through its in-process session; without it nothing is stubbed.
 const stubWorkerBadges = (client: Browser | BrowserContext) => {
-  const { _connection: connection } = client as unknown as {
-    readonly _connection?: {
-      readonly toImpl?: (
-        client: unknown,
-      ) =>
-        | { readonly _session?: CdpSession; readonly _browser?: { readonly _session?: CdpSession } }
-        | undefined;
-    };
-  };
-  const impl = connection?.toImpl?.(client);
+  const impl = implOf<{
+    readonly _session?: CdpSession;
+    readonly _browser?: { readonly _session?: CdpSession };
+  }>(client);
   const root = impl?._browser?._session ?? impl?._session;
   if (!root) return;
   const createChildSession = root.createChildSession.bind(root);
@@ -60,7 +63,7 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
     const send = session.send.bind(session);
     session.send = (method, params) => {
       if (method === "Runtime.runIfWaitingForDebugger") {
-        void send("Runtime.evaluate", { expression: BADGE_STUB }).catch(constVoid);
+        void send("Runtime.evaluate", { expression: BADGE_STUB }).catch(Function.constVoid);
       }
       return send(method, params);
     };
@@ -153,6 +156,98 @@ export const presentAsChrome = async (
   if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
 };
 
+const previewPermissions = new WeakMap<BrowserContext, Promise<void>>();
+
+/**
+ * Chromium drops a context's overrides when the session that set them detaches, and a later grant
+ * replaces the whole set, so one context-long session grants both at once. Loopback only, as on
+ * desktop: Playwright's `local-network-access` would also grant LAN, which the desktop denies.
+ */
+export const grantPreviewPermissions = (context: BrowserContext, page: Page) => {
+  let granted = previewPermissions.get(context);
+  if (!granted) {
+    granted = setPreviewPermissions(context, page);
+    previewPermissions.set(context, granted);
+    void granted.catch(() => previewPermissions.delete(context));
+  }
+  return granted;
+};
+
+const pageBrowserContextId = async (context: BrowserContext, page: Page) => {
+  const pageSession = await context.newCDPSession(page);
+  try {
+    const { targetInfo } = await pageSession.send("Target.getTargetInfo");
+    return targetInfo.browserContextId;
+  } finally {
+    await pageSession.detach().catch(Function.constVoid);
+  }
+};
+
+const setPreviewPermissions = async (context: BrowserContext, page: Page) => {
+  const browser = context.browser();
+  if (!browser) throw new Error("The preview context has no browser.");
+  const browserContextId = await pageBrowserContextId(context, page);
+  // Registered before the session exists, so a close during its creation still detaches it.
+  let session: CDPSession | undefined;
+  let closed = false;
+  context.once("close", () => {
+    closed = true;
+    void session?.detach().catch(Function.constVoid);
+  });
+  const created = await browser.newBrowserCDPSession();
+  session = created;
+  try {
+    if (closed) throw new Error("The preview context closed.");
+    await created.send("Browser.grantPermissions", {
+      ...(browserContextId ? { browserContextId } : {}),
+      permissions: ["clipboardSanitizedWrite", "loopbackNetwork"],
+    });
+  } catch (cause) {
+    await created.detach().catch(Function.constVoid);
+    throw cause;
+  }
+};
+
+/**
+ * Stops and starts the frames of a headless page by hiding it like a background tab, so its timers
+ * and sockets go on. Chromium counts the focus emulation Playwright turns on for each page as
+ * someone watching it, and only the session that turned it on can turn it off. Without that session
+ * the page paints on.
+ */
+export const pagePainting = async (page: Page) => {
+  const session = implOf<{
+    readonly delegate?: { readonly _mainFrameSession?: { readonly _client?: CdpSession } };
+  }>(page)?.delegate?._mainFrameSession?._client;
+  const target = (await session?.send("Browser.getWindowForTarget").catch(Function.constVoid)) as
+    | { readonly windowId: number }
+    | undefined;
+  if (!session || !target) return undefined;
+  const { windowId } = target;
+  const emulateFocus = (enabled: boolean) =>
+    session.send("Emulation.setFocusEmulationEnabled", { enabled }).catch(Function.constVoid);
+  const setWindow = (windowState: "normal" | "minimized") =>
+    session
+      .send("Browser.setWindowBounds", { windowId, bounds: { windowState } })
+      .catch(Function.constVoid);
+  let fullscreen = false;
+  // The commands leave at once, so whatever the caller sends next finds the page as it asked.
+  return (painting: boolean) => {
+    if (painting) {
+      if (!fullscreen) void setWindow("normal");
+      void emulateFocus(true);
+      return;
+    }
+    fullscreen = false;
+    void emulateFocus(false);
+    void setWindow("minimized");
+    // Chromium does not minimize a page in fullscreen, and "normal" would take it out of that.
+    void session.send("Browser.getWindowBounds", { windowId }).then((window) => {
+      const { bounds } = window as { readonly bounds: { readonly windowState?: string } };
+      fullscreen = bounds.windowState === "fullscreen";
+    }, Function.constVoid);
+  };
+};
+
 export class ServerBrowserContexts {
   private readonly options: Options;
   private readonly contexts = new Map<string, Promise<BrowserContext>>();
@@ -183,8 +278,36 @@ export class ServerBrowserContexts {
     return this.options.fs ?? NodeFSP;
   }
 
-  private async launchOptions() {
+  // SCIENT-FORK:START — Scient Browser: an update never changes the browser under a running task.
+  /** Chrome processes Scient started that are still open, and the executable they run. */
+  private running = 0;
+  private runningExecutable: string | undefined;
+
+  private async currentExecutable() {
+    if (this.running > 0 && this.runningExecutable !== undefined) return this.runningExecutable;
     const executable = await this.options.executable();
+    // Launches that resolved concurrently while nothing ran keep the first answer.
+    if (this.running > 0 && this.runningExecutable !== undefined) return this.runningExecutable;
+    return executable;
+  }
+
+  /** Counts a launched Chrome until `ends` reports it closed. */
+  private track(executable: string, ends: (end: () => void) => void) {
+    this.running++;
+    this.runningExecutable = executable;
+    let ended = false;
+    ends(() => {
+      if (ended) return;
+      ended = true;
+      this.running--;
+      if (this.running === 0) this.runningExecutable = undefined;
+    });
+  }
+  // SCIENT-FORK:END
+
+  private async launchOptions() {
+    // SCIENT-FORK: Scient Browser: the executable already running while any Chrome is open.
+    const executable = await this.currentExecutable();
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent(this.options.chrome);
@@ -213,7 +336,7 @@ export class ServerBrowserContexts {
     } catch (cause) {
       throw (await this.options.diagnose?.(executable, cause)) ?? cause;
     } finally {
-      await release?.().catch(constVoid);
+      await release?.().catch(Function.constVoid);
     }
   }
 
@@ -234,6 +357,8 @@ export class ServerBrowserContexts {
         ],
       }),
     );
+    // SCIENT-FORK: Scient Browser: an update never changes the browser under a running task.
+    this.track(executable, (end) => browser.on("disconnected", end));
     try {
       const context = await browser.newContext({
         acceptDownloads: false,
@@ -241,10 +366,10 @@ export class ServerBrowserContexts {
         viewport: { width: 1280, height: 800 },
         deviceScaleFactor: 2,
       });
-      context.once("close", () => void browser.close().catch(constVoid));
+      context.once("close", () => void browser.close().catch(Function.constVoid));
       return context;
     } catch (error) {
-      await browser.close().catch(constVoid);
+      await browser.close().catch(Function.constVoid);
       throw error;
     }
   }
@@ -258,6 +383,8 @@ export class ServerBrowserContexts {
           chromium.launch({ ...options, executablePath }),
         );
         stubWorkerBadges(browser);
+        // SCIENT-FORK: Scient Browser: an update never changes the browser under a running task.
+        this.track(executable, (end) => browser.on("disconnected", end));
         browser.on("disconnected", () => {
           if (this.browser === launched) this.browser = undefined;
         });
@@ -299,7 +426,7 @@ export class ServerBrowserContexts {
     if (browser.contexts().length > 0) return;
     // Cleared first, so a request during the close launches a fresh browser.
     this.browser = undefined;
-    await browser.close().catch(constVoid);
+    await browser.close().catch(Function.constVoid);
   }
 
   contextFor(profileId: string, isolationKey?: string): Promise<BrowserContext> {
@@ -315,7 +442,7 @@ export class ServerBrowserContexts {
     // SCIENT-FORK:END
     const cached = this.contexts.get(key);
     if (cached) return cached;
-    const cleared = this.clearing.get(key)?.catch(constVoid) ?? Promise.resolve();
+    const cleared = this.clearing.get(key)?.catch(Function.constVoid) ?? Promise.resolve();
     const pending = cleared
       .then(() => {
         if (this.closing) throw new Error("The preview browser is closed.");
@@ -326,9 +453,9 @@ export class ServerBrowserContexts {
           if (this.contexts.get(key) === pending) this.contexts.delete(key);
           this.options.onContextClose?.(context);
         });
-        for (const page of context.pages()) await page.close().catch(constVoid);
+        for (const page of context.pages()) await page.close().catch(Function.constVoid);
         if (this.closing) {
-          await context.close().catch(constVoid);
+          await context.close().catch(Function.constVoid);
           throw new Error("The preview browser is closed.");
         }
         return context;
@@ -366,6 +493,8 @@ export class ServerBrowserContexts {
     // SCIENT-FORK:START — Scient Accounts: the profile a page in this context belongs to (6o).
     this.profileContexts.set(context, profileId);
     // SCIENT-FORK:END
+    // SCIENT-FORK: Scient Browser: an update never changes the browser under a running task.
+    this.track(executable, (end) => context.on("close", end));
     stubWorkerBadges(context);
     // SCIENT-FORK:START — Scient Accounts: a profile's sign-ins survive a server restart.
     // Nothing is kept while a copy holds the profile, or once it is quarantined (round 6m).
@@ -462,7 +591,7 @@ export class ServerBrowserContexts {
     this.refuseUnbindable(profileId);
     const generation = this.generations.get(profileId) ?? 0;
     // A clear in progress would delete the stamp with the folder.
-    await this.clearing.get(JSON.stringify([profileId, null]))?.catch(constVoid);
+    await this.clearing.get(JSON.stringify([profileId, null]))?.catch(Function.constVoid);
     const directory = this.profileDirectory(profileId, generation);
     await NodeFSP.mkdir(directory, { recursive: true });
     await NodeFSP.chmod(directory, 0o700);
@@ -563,10 +692,10 @@ export class ServerBrowserContexts {
     const context = await this.sharedContext();
     try {
       const page = await context.newPage();
-      page.once("close", () => void context.close().catch(constVoid));
+      page.once("close", () => void context.close().catch(Function.constVoid));
       return page;
     } catch (cause) {
-      await context.close().catch(constVoid);
+      await context.close().catch(Function.constVoid);
       throw cause;
     }
   }
@@ -577,7 +706,7 @@ export class ServerBrowserContexts {
     const browser = await chromium.connectOverCDP(endpoint, { isLocal: true, timeout: 15_000 });
     const page = browser.contexts().flatMap((context) => context.pages())[0];
     if (!page) {
-      await browser.close().catch(constVoid);
+      await browser.close().catch(Function.constVoid);
       throw new Error("The desktop tab has no page.");
     }
     return { browser, page };
@@ -624,7 +753,7 @@ export class ServerBrowserContexts {
       ...[...this.contexts.values()].map(async (pending) => (await pending).close()),
     ]);
     const browser = await this.browser?.catch(() => undefined);
-    await browser?.close().catch(constVoid);
+    await browser?.close().catch(Function.constVoid);
     this.contexts.clear();
   }
 }

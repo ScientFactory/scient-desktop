@@ -1,16 +1,18 @@
 import {
   NonNegativeInt,
-  ThreadMcpStatusSnapshot,
   type IsoDateTime,
-  type ProviderInstanceId,
   type ProviderSessionId,
   type ProviderThreadId,
   type ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  ThreadMcpStatusSnapshot,
   type ThreadMcpServerActionKind,
   type ThreadMcpServerObservation,
   type ThreadMcpServerSource,
   type ThreadMcpServerStatusKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/threadMcpStatus";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

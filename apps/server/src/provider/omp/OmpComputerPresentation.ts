@@ -1,4 +1,5 @@
-import type { ToolActivityIcon, ToolActivitySource, ToolHostPermission } from "@t3tools/contracts";
+import type { ToolActivityIcon, ToolActivitySource } from "@t3tools/contracts/providerRuntime";
+import type { ToolHostPermission } from "@t3tools/contracts/orchestrationV2";
 import { COMPUTER_USE_TOOL_SOURCE } from "@t3tools/shared/toolActivity";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
