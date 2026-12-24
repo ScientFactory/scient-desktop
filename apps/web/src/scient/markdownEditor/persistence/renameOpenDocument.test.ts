@@ -79,7 +79,8 @@ function fixture(extension = "md") {
       disk.set(target.relativePath, { source: intent.source, revision });
       return { revision };
     },
-    classifyFailure: () => "terminal",
+    classifyFailure: (error) =>
+      error instanceof Error && error.message === "revision conflict" ? "conflict" : "terminal",
     project: () => {},
     subscribe: ({ connected }) => {
       connections.add(connected);
@@ -363,44 +364,85 @@ describe("durable open-document rename", () => {
     expect(h.records.size).toBe(0);
   });
 
-  it.each([
-    "the document closed while its intent was stored, and others opened",
-    "the document closed while the server moved the file",
-    "its reply was lost and the person typed on",
-    "its receipt could not be stored",
-  ])("finishes a rename, and saves again, after %s", async (interruption) => {
+  interface Interruption {
+    readonly interruption: string;
+    readonly interrupt: (
+      controls: ReturnType<typeof fixture>["controls"],
+      lease: MarkdownPersistenceLease,
+    ) => void;
+    readonly closes: boolean;
+    readonly cleanLimit?: number;
+    readonly outcome: "attention" | "failed";
+  }
+  it.each<Interruption>([
+    {
+      interruption: "the document closed while its intent was stored, and others opened",
+      interrupt: (controls, lease) => (controls.beforeReplace = async () => lease.release()),
+      closes: true,
+      cleanLimit: 0,
+      outcome: "failed",
+    },
+    {
+      interruption: "the document closed while the server moved the file",
+      interrupt: (controls, lease) => (controls.beforeDispatch = () => lease.release()),
+      closes: true,
+      outcome: "attention",
+    },
+    {
+      interruption: "its reply was lost and the person typed on",
+      interrupt: (controls) => (controls.lostReply = true),
+      closes: false,
+      outcome: "attention",
+    },
+    {
+      interruption: "its receipt could not be stored",
+      interrupt: (controls) => (controls.beforeDispatch = () => (controls.failure = "quota")),
+      closes: false,
+      outcome: "attention",
+    },
+  ])(
+    "finishes a rename, and saves again, after $interruption",
+    async ({ interrupt, closes, cleanLimit, outcome }) => {
+      const h = fixture();
+      const registry = h.registry(cleanLimit === undefined ? {} : { cleanLimit });
+      let lease = await registry.open(h.from, {});
+      interrupt(h.controls, lease);
+      expect((await h.run(lease)).kind).toBe(outcome);
+      Object.assign(h.controls, {
+        beforeReplace: null,
+        beforeDispatch: null,
+        failure: null,
+        lostReply: false,
+      });
+      if (closes) {
+        h.disk.set("other.md", { source: "other", revision: "other-revision" });
+        (await registry.open({ ...h.from, relativePath: "other.md" }, {})).release();
+        await vi.advanceTimersByTimeAsync(90_000);
+        lease = await registry.open(h.from, {});
+      } else {
+        expect(lease.change("typed on", lease.getSnapshot().editVersion)).toBe(true);
+      }
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await h.run(lease)).kind).toBe("moved");
+      expect(lease.change("typed after", lease.getSnapshot().editVersion)).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(h.disk.get("b.md")?.source).toBe("typed after");
+      lease.release();
+    },
+  );
+
+  it("saves text typed on after a lost reply over a changed destination, and offers that back", async () => {
     const h = fixture();
-    const registry = h.registry(interruption.includes("others") ? { cleanLimit: 0 } : {});
-    let lease = await registry.open(h.from, {});
-    const closes = interruption.includes("closed");
-    if (interruption.includes("stored, and"))
-      h.controls.beforeReplace = async () => lease.release();
-    else if (closes) h.controls.beforeDispatch = () => lease.release();
-    else if (interruption.includes("receipt"))
-      h.controls.beforeDispatch = () => (h.controls.failure = "quota");
-    else h.controls.lostReply = true;
-    expect((await h.run(lease)).kind).toBe(
-      closes && h.receipts.size === 0 ? "failed" : "attention",
-    );
-    Object.assign(h.controls, {
-      beforeReplace: null,
-      beforeDispatch: null,
-      failure: null,
-      lostReply: false,
-    });
-    if (closes) {
-      h.disk.set("other.md", { source: "other", revision: "other-revision" });
-      (await registry.open({ ...h.from, relativePath: "other.md" }, {})).release();
-      await vi.advanceTimersByTimeAsync(90_000);
-      lease = await registry.open(h.from, {});
-    } else {
-      expect(lease.change("typed on", lease.getSnapshot().editVersion)).toBe(true);
-    }
-    await vi.advanceTimersByTimeAsync(5_000);
+    const lease = await h.registry().open(h.from, {});
+    h.controls.lostReply = true;
+    expect((await h.run(lease)).kind).toBe("attention");
+    h.controls.lostReply = false;
+    expect(lease.change("typed on", lease.getSnapshot().editVersion)).toBe(true);
+    h.disk.set("b.md", { source: "changed there", revision: "changed-revision" });
     expect((await h.run(lease)).kind).toBe("moved");
-    expect(lease.change("typed after", lease.getSnapshot().editVersion)).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(h.disk.get("b.md")?.source).toBe("typed after");
+    expect(h.disk.get("b.md")?.source).toBe("typed on");
+    expect(lease.getSnapshot()).toMatchObject({ pending: false, recoverySource: "changed there" });
     lease.release();
   });
 
