@@ -8882,6 +8882,7 @@
   "891e6a0042a5823d": ["Kunde inte återta utrymme på ", ["environment"]],
   "8bcc9cc94e7de1a0": ["Startar om Scient där. Det är offline i ungefär ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["Senaste försöket misslyckades: ", ["reason"]],
+  "acd59726164e3d02": ["Krymper av sig själv med tiden. Om du återtar utrymmet nu startas Scient om där. Det är offline i cirka ", ["minutes"], " min."],
   "2b083cdcf213ce2f": "Återta",
   "418e849ec7331fe3": ["Det gick inte att ändra historikoptimeringen på ", ["environment"], "."],
   "ed793e98a3efab19": "Optimerar historiken",

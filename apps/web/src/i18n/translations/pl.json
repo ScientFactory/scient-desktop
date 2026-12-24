@@ -9867,6 +9867,7 @@
   "891e6a0042a5823d": ["Nie udało się odzyskać przestrzeni w ", ["environment"]],
   "8bcc9cc94e7de1a0": ["Uruchamia ponownie Scient tam. Będzie offline przez około ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["Ostatnia próba nie powiodła się: ", ["reason"]],
+  "acd59726164e3d02": ["Z czasem zmniejsza się sama. Odzyskanie przestrzeni teraz uruchamia Scient tam ponownie. Będzie offline przez około ", ["minutes"], " min."],
   "2b083cdcf213ce2f": "Odzyskaj",
   "418e849ec7331fe3": ["Nie udało się zmienić ustawień optymalizacji historii w środowisku ", ["environment"], "."],
   "ed793e98a3efab19": "Optymalizowanie historii",

@@ -9132,6 +9132,7 @@
   "891e6a0042a5823d": ["Não foi possível recuperar espaço em ", ["environment"]],
   "8bcc9cc94e7de1a0": ["Reinicia o Scient de lá. Ele ficará offline por cerca de ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["A última tentativa falhou: ", ["reason"]],
+  "acd59726164e3d02": ["Diminui sozinho com o tempo. Recuperar o espaço agora reinicia o Scient nessa máquina. Ele ficará offline por cerca de ", ["minutes"], " min."],
   "2b083cdcf213ce2f": "Recuperar",
   "418e849ec7331fe3": ["Não foi possível alterar a otimização do histórico em ", ["environment"], "."],
   "ed793e98a3efab19": "Otimizando o histórico",
