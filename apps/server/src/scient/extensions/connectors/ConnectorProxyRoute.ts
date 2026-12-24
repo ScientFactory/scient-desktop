@@ -58,7 +58,7 @@ const readBoundedBody = Effect.fn("ConnectorProxyRoute.readBoundedBody")(functio
 });
 
 const SOMEONE_ELSE =
-  "This connected service is, or may be, signed in to another account than the one this scheduled task runs as.";
+  "This connected service is, or may be, signed in to another account than the one this scheduled task runs as. If it is the same account, say so under Services in Accounts & secrets.";
 
 /** The person said this connector is another account than the one the task runs as. */
 const actsAsSomeoneElse = Effect.fn("ConnectorProxyRoute.actsAsSomeoneElse")(

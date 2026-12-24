@@ -24,6 +24,7 @@ import { anySiteMatches } from "@t3tools/shared/scientSiteMatch";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../operations/AgentInvocationContext.ts";
 import { isGoogleSessionRow, signedOutOnPurpose } from "./AccountDecisions.ts";
+import { checkAddress, openAthensRow } from "./checkAddress.ts";
 import { AccountsService, fail, type AccountSessionScope } from "./AccountsService.ts";
 import { browserFailure, previewInvoker } from "./agent/broker.ts";
 import {
@@ -34,12 +35,10 @@ import {
 } from "@t3tools/shared/scientAccountSignIn";
 import { isIdentityPage, isLoginPlace } from "@t3tools/shared/scientSignInPage";
 import {
-  OPEN_ATHENS_CHECK_PAGE,
   openAthensCheckScript,
   signInReturn,
-  universityDetails,
-  universitySignInLink,
   openAthensUniversity,
+  universityDetails,
 } from "@t3tools/shared/scientPaperLinks";
 import { AccountCookies, pinnedSessionDigests } from "./agent/cookies.ts";
 import { personRunSession } from "./agent/browserOperations.ts";
@@ -86,39 +85,6 @@ export const userRunInvocation = (threadId: ThreadId, environmentId: Environment
   capabilities: new Set(["preview", "accounts"] as const),
   issuedAt: 0,
 });
-
-const siteUrl = (site: string) => (site.startsWith("https://") ? site : `https://${site}`);
-
-const openAthensRow = (account: Pick<AccountSummary, "details">) => {
-  const university = universityDetails(account.details);
-  return university !== undefined && openAthensUniversity(university);
-};
-
-/** Microsoft's sign-in hosts, for work or school accounts and for personal ones. */
-const MICROSOFT_WORK =
-  /^(?:https:\/\/)?(?:login\.microsoftonline\.com|login\.windows\.net|(?:[\w-]+\.)?office\.com|(?:[\w-]+\.)?microsoft365\.com|myaccount\.microsoft\.com)(?:\/|$)/iu;
-const MICROSOFT_PERSONAL =
-  /^(?:https:\/\/)?(?:login\.live\.com|account\.live\.com|account\.microsoft\.com)(?:\/|$)/iu;
-
-/**
- * Where the account's session shows. Many sign-in pages stay up for a signed-in user. OpenAthens
- * says itself whether the person is signed in, so its universities are asked there, and no
- * journal is involved. A Microsoft account's sign-in page always lists it, so its own account page
- * is asked: it opens signed in, or sends the visitor to sign in, and the visit keeps it alive.
- */
-export const checkAddress = (account: AccountSummary) => {
-  const { details } = account;
-  if (openAthensRow(account)) return OPEN_ATHENS_CHECK_PAGE;
-  const university = universityDetails(details);
-  if (university) return universitySignInLink(university);
-  if (details.kind !== "website") return undefined;
-  if (details.sites.some((site) => MICROSOFT_WORK.test(site)))
-    return "https://myaccount.microsoft.com/";
-  if (details.sites.some((site) => MICROSOFT_PERSONAL.test(site)))
-    return "https://account.microsoft.com/";
-  const site = details.sites[0];
-  return site === undefined ? details.loginUrl : siteUrl(site);
-};
 
 /** Sign-ins with a known history. Imported password lists are checked one at a time, on request. */
 export const worthChecking = (account: AccountSummary) =>

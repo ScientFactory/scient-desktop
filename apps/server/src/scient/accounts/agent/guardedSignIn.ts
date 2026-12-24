@@ -75,7 +75,8 @@ import {
   type AccountUseScope,
 } from "../AccountsService.ts";
 import { AccountCookies, pinnedSessionDigests } from "./cookies.ts";
-import { checkAddress, checkAccountNow } from "../checkAccounts.ts";
+import { checkAccountNow } from "../checkAccounts.ts";
+import { checkAddress } from "../checkAddress.ts";
 import { otherWays, pinBinds } from "../taskPinRules.ts";
 import {
   MANAGED_DEVICE_MESSAGE,

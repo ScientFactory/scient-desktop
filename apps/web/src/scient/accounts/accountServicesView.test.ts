@@ -249,6 +249,19 @@ describe("sorting", () => {
     const detached = withSorting(both, ownAccount(at(both), wayOfDrive)!.change);
     const undone = withSorting(detached, second.undo);
     expect(confirmedWays(at(undone))(refOf(main))).toEqual([refOf(main)]);
+    // Whichever of the two is set apart, the connector is known not to be at the other's service.
+    const mcp = connector("lab", "https://mcp.example.net");
+    const lab = { ...rows, accounts: [main], connectors: [mcp] };
+    const wayOfMcp = { type: "connector" as const, connectorId: mcp.connectorId };
+    const { sets: paired } = sameAccount(lab, wayOfMcp, refOf(main))!.change;
+    for (const way of [refOf(main), wayOfMcp]) {
+      const apart = withSorting(paired, ownAccount({ ...lab, sets: paired }, way)!.change);
+      const left = apart.find(({ ways }) => ways.some((each) => each.way.type === "connector"));
+      expect(left).toEqual({
+        ways: [{ way: wayOfMcp, as: "1" }],
+        services: ["github.com"],
+      });
+    }
     // Not set apart, the copy comes along with what is said of either.
     for (const way of [main, copy]) {
       const { sets } = sameAccount(rows, wayOfDrive, refOf(way))!.change;

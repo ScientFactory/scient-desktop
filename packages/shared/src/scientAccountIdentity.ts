@@ -76,15 +76,12 @@ export function rowMark({ details }: Pick<IdentityRow, "details">): string {
     : details.kind;
 }
 
-/** The service a website row was at when it was marked so. A key's mark names none. */
-export function markService(mark: string): string | undefined {
-  try {
-    const [, address] = JSON.parse(mark) as ReadonlyArray<string>;
-    return address && URL.canParse(address) ? serviceOf(new URL(address).origin) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+/** Every service `rows` open, each once. */
+export const servicesOf = (rows: ReadonlyArray<Pick<IdentityRow, "details">>): string[] => [
+  ...new Set(
+    rows.flatMap(({ details }) => ("sites" in details ? details.sites.map(serviceOf) : [])),
+  ),
+];
 
 /** What a task's choice of a row means: who it is, in which profile, and what it opens. */
 export const choiceMark = (row: Pick<IdentityRow, "details">): string =>
@@ -195,13 +192,8 @@ export function withSorting(said: ReadonlyArray<AccountSet>, sorted: SortedWays)
   const keys = sortedKeys(sorted);
   const kept = said.flatMap((set) => {
     const left = set.ways.filter(({ way }) => !keys.has(wayKey(way)));
-    // A row left alone stays apart from its copies: whether it was, only the person knows. A
-    // connector left alone was only ever something beside it.
-    return left.length === set.ways.length
-      ? [set]
-      : left.length > 1 || left[0]?.way.type === "account"
-        ? [{ ways: left }]
-        : [];
+    // One left alone stays so: a row apart from its copies, a connector from who it was put with.
+    return left.length === set.ways.length ? [set] : left.length ? [{ ...set, ways: left }] : [];
   });
   return [...kept, ...sorted.sets];
 }

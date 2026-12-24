@@ -333,7 +333,9 @@ that username at the same site, such as one for each organization, only the sign
 **Only** one sign-in keeps the task to that one. A sign-in or profile set to **Ask me** isn't used,
 because nobody is there to answer: allow it for the task's project, or everywhere. No run ever uses
 someone else's session: when the profile you chose is signed in as another person, the task stops
-and tells you. **Services** lists the tasks under the account they run as.
+and tells you. The run also can't use a connector you said is another account there, or one you sorted
+and then signed in again: choose **Same account as…** for it once more. **Services** lists the tasks under
+the account they run as.
 
 For Google sessions it uses Google's report for that address. On other sites it
 checks which user the site shows. If the site doesn't show a username, Scient can recognize

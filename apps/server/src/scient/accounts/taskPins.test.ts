@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { AccountSummary, ProjectId } from "@t3tools/contracts";
-import { type IdentityConnector, rowMark } from "@t3tools/shared/scientAccountIdentity";
+import { type IdentityConnector, rowMark, servicesOf } from "@t3tools/shared/scientAccountIdentity";
 
 import type { TaskPin } from "./AccountPersistence.ts";
 import { connectorIsSomeoneElse } from "./taskPinRules.ts";
@@ -149,6 +149,7 @@ describe("connectorIsSomeoneElse", () => {
         accounts: [...chosen, noa, elsewhere, tenant],
         accountSets: account && [
           {
+            services: servicesOf([account]),
             ways: [
               { way: { type: "account", accountId: account.accountId }, as: rowMark(account) },
               { way: { type: "connector", connectorId: drive.connectorId }, as: "3" },
@@ -166,8 +167,8 @@ describe("connectorIsSomeoneElse", () => {
     expect(refused(tenant)).toBe(true);
     // Another service's account says nothing of this one.
     expect(refused(elsewhere)).toBe(false);
-    // Signed in again, or its own sign-in removed or renamed, it is still not said to be this one.
-    expect([refused(noa, 4), refused(row(), 4)]).toEqual([true, false]);
+    // Signed in again, it may be anyone, so not even who it was. Its sign-in gone frees it neither.
+    expect([refused(noa, 4), refused(row(), 4)]).toEqual([true, true]);
     const gone = { accountId: "acc_gone00001" };
     expect(refused(row(gone, { username: "noa@example.test" }))).toBe(true);
     expect(refused(row(gone, { username: "noa@other.test", sites: ["other.test"] }))).toBe(false);
@@ -187,6 +188,8 @@ describe("connectorIsSomeoneElse", () => {
       const both = row({}, { sites });
       const its = pinFor("task:hours", both, "env-here", PROJECT)!;
       expect([refused(noa, 3, its, [both]), refused(both, 3, its, [both])]).toEqual([true, false]);
+      const hers = row({ accountId: "acc_gone00001" }, { sites, username: "noa@campus.test" });
+      expect(refused(hers)).toBe(true);
     }
     // Whose the task is can't be read: only one nobody said anything of is let through.
     expect(refused(row(), 3, "unreadable")).toBe(true);

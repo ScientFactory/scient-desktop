@@ -504,6 +504,20 @@ describe("a task's other ways into its account", () => {
       expect(waysOf([north, copy])).toBe(1);
       expect(waysOf([north, copy, south])).toBe(0);
       expect(waysOf([north, copy, { ...at[0]!, accountId: south.accountId }])).toBe(0);
+      // So could one whose site holds the other's, or lies under it.
+      for (const [mine, its] of [
+        ["example.com", "https://portal.example.com"],
+        ["https://portal.example.com", "example.com"],
+        // Two Microsoft addresses, both checked on the one account page.
+        ["https://login.microsoftonline.com", "https://www.office.com"],
+      ]) {
+        const rows = [chosen, other].map((item) => site(item, { sites: [mine] }));
+        const saved = { ...site(chosen, { sites: [its] }), accountId: south.accountId };
+        const ways = (accounts: Array<typeof chosen>) =>
+          otherWays(pinFor(TASK, rows[0]!, "env-here", projectId)!, { accounts }).length;
+        const far = site(saved, { sites: ["https://example.org"] });
+        expect([ways(rows), ways([...rows, saved]), ways([...rows, far])]).toEqual([1, 0, 1]);
+      }
       // So does the other one's own name for it.
       const alias = site(copy, { username: "dana" });
       const other2 = site(south, { username: "dana" });

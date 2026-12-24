@@ -24,12 +24,12 @@ import type { ProfileDetection } from "./agent/profileDetection.ts";
 import { OPEN_ATHENS_CHECK_PAGE } from "@t3tools/shared/scientPaperLinks";
 import {
   checkAccounts,
-  checkAddress,
   lookBeforeRun,
   lookBeforeFetch,
   sessionState,
   worthChecking,
 } from "./checkAccounts.ts";
+import { checkAddress } from "./checkAddress.ts";
 
 const account: AccountSummary = {
   accountId: AccountId.make("acc_fixture1"),

@@ -935,6 +935,7 @@ export type AccountWayRef = typeof AccountWayRef.Type;
 /**
  * Ways the person said are one account, or one they said is none of the others'. `as`: what the
  * way was then (`wayMark`); once it no longer is, it stays shown there but confirms nothing.
+ * `services`: where the account's sign-ins were then, for a connector left without them.
  */
 export const AccountSet = Schema.Struct({
   ways: Schema.Array(
@@ -943,6 +944,7 @@ export const AccountSet = Schema.Struct({
       as: Schema.String.check(Schema.isMaxLength(4096)),
     }),
   ).check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+  services: Schema.optional(Schema.Array(Schema.String.check(Schema.isMaxLength(253)))),
 });
 export type AccountSet = typeof AccountSet.Type;
 

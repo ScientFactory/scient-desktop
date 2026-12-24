@@ -9,6 +9,7 @@ import {
   confirmedWays,
   connectorMark,
   rowMark,
+  servicesOf,
   setsTouched,
   wayKey,
   withSorting,
@@ -39,6 +40,18 @@ function named({ accounts, connectors }: Sortable, way: AccountWayRef) {
 
 /** Who `way` is now, to tell whether it still is when the person has chosen. */
 export const wayMark = (input: Sortable, way: AccountWayRef) => named(input, way)?.as;
+
+/** Where the account made of `ways` is, with what `said` of it knew of rows gone since. */
+function servicesAt(
+  { accounts }: Sortable,
+  ways: ReadonlyArray<{ readonly way: AccountWayRef }>,
+  said: AccountSet | undefined,
+): Pick<AccountSet, "services"> {
+  const keys = new Set(ways.map(({ way }) => wayKey(way)));
+  const now = servicesOf(accounts.filter(({ accountId }) => keys.has(`account:${accountId}`)));
+  const services = [...new Set([...(said?.services ?? []), ...now])];
+  return services.length ? { services } : {};
+}
 
 function sorting({ sets }: Sortable, set: AccountSet): Sorting {
   const ways = set.ways.map(({ way }) => way);
@@ -76,21 +89,26 @@ export function sameAccount(
     of.type === "connector" || sorted.has(wayKey(of))
       ? []
       : waysOf(of).flatMap((each) => (each.type === "account" ? (named(input, each) ?? []) : []));
-  const said =
-    input.sets.find(({ ways }) =>
-      ways.some((each) => wayKey(each.way) === wayKey(target) && each.as === other.as),
-    )?.ways ?? [];
+  const said = input.sets.find(({ ways }) =>
+    ways.some((each) => wayKey(each.way) === wayKey(target) && each.as === other.as),
+  );
   const together = new Map(
-    [...said, ...copies(target), ...copies(way), other, one].map((each) => [
+    [...(said?.ways ?? []), ...copies(target), ...copies(way), other, one].map((each) => [
       wayKey(each.way),
       each,
     ]),
   );
-  return sorting(input, { ways: [...together.values()] });
+  const ways = [...together.values()];
+  return sorting(input, { ways, ...servicesAt(input, ways, said) });
 }
 
 /** "Not the same account": `way` is an account of its own. */
 export function ownAccount(input: Sortable, way: AccountWayRef): Sorting | undefined {
   const one = named(input, way);
-  return one && sorting(input, { ways: [one] });
+  if (!one) return undefined;
+  if (way.type === "account") return sorting(input, { ways: [one] });
+  // A connector names no account's sites itself: what it is set apart from says where it is not.
+  const from = input.sets.find(({ ways }) => ways.some((each) => wayKey(each.way) === wayKey(way)));
+  const beside = confirmedWays(input)(way).map((each) => ({ way: each }));
+  return sorting(input, { ways: [one], ...servicesAt(input, beside, from) });
 }
