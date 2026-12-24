@@ -1162,3 +1162,60 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
     }),
   ),
 );
+
+// SCIENT-FORK:START — a listed model can be known not to run.
+it.effect("a client's launch skips a default known not to run, and refuses to be given one", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("scient");
+      const gone = { instanceId, model: "ollama/llama" };
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        overrideModel: gone,
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("scient"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "unknown", required: false },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: [
+              {
+                slug: "ollama/llama",
+                name: "Llama",
+                isCustom: false,
+                capabilities: null,
+                unavailableReason: "Signed out.",
+              },
+              { slug: "ollama/qwen", name: "Qwen", isCustom: false, capabilities: null },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+
+      yield* call("scient_thread_launch", { projectId, title: "Fix" });
+      expect(launched.map((launch) => launch.modelSelection)).toEqual([
+        { instanceId, model: "ollama/qwen" },
+      ]);
+
+      const refused = yield* call("scient_thread_launch", {
+        projectId,
+        title: "Fix",
+        modelSelection: gone,
+      });
+      expect(refused.at(-1)?.result).toMatchObject({
+        code: "model_unavailable",
+        message: expect.stringContaining("Signed out."),
+      });
+      expect(launched).toHaveLength(1);
+    }),
+  ),
+);
+// SCIENT-FORK:END
