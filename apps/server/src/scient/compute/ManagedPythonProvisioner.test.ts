@@ -587,10 +587,10 @@ describe("ManagedPythonProvisioner", () => {
     expect(environment).toMatchObject({
       PATH: "/usr/bin",
       HTTPS_PROXY: "https://proxy.example",
-      UV_CACHE_DIR: "/private/generation/.cache",
+      UV_CACHE_DIR: NodePath.join("/private/generation", ".cache"),
       UV_PROJECT: "/private/generation/project",
-      UV_PROJECT_ENVIRONMENT: "/private/generation/environment",
-      UV_PYTHON_INSTALL_DIR: "/private/generation/python",
+      UV_PROJECT_ENVIRONMENT: NodePath.join("/private/generation", "environment"),
+      UV_PYTHON_INSTALL_DIR: NodePath.join("/private/generation", "python"),
     });
     for (const key of [
       "UV_INDEX_URL",
