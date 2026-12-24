@@ -256,7 +256,8 @@ export function HostedBrowserWebview(props: {
     // A guest that dies before the desktop registers it gets no state event.
     const guestDestroyed = () => {
       if (registeredWebviewRef.current === webview) return;
-      lostUrlRef.current ??= nativeSurface ? recoverySrc : (webview as ElectronWebview).src;
+      lostUrlRef.current =
+        lostUrlRef.current ?? (nativeSurface ? recoverySrc : (webview as ElectronWebview).src);
       recoverGuest();
     };
     // The desktop clears a destroyed guest's id; nothing reattaches this element, so remount it.

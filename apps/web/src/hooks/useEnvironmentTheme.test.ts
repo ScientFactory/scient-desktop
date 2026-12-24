@@ -71,7 +71,7 @@ describe("environment themes", () => {
     });
     expect(lightVariant?.variants?.light).toEqual({
       ...getStandardThemeColors("light"),
-      messageSurface: "#ebebed",
+      messageSurface: "#efeff0", // SCIENT-FORK: match Scient’s light message bubble.
       canvas: toCanonicalThemeColor("#eff1f5"),
     });
   });
