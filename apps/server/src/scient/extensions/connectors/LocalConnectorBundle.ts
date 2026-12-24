@@ -430,6 +430,8 @@ const SECRET_MARKER = (key: string) => `\${secret:${key}}`;
  * a sensitive answer on the command line is refused, since other programs can read it there.
  */
 export const bundleLaunch = Effect.fn("LocalConnectorBundle.launch")(function* (input: {
+  /** A plugin program was expanded once by its own package reader. */
+  readonly literal?: boolean;
   readonly manifest: BundleManifest;
   readonly bundleDir: string;
   readonly platform: NodeJS.Platform;
@@ -457,6 +459,9 @@ export const bundleLaunch = Effect.fn("LocalConnectorBundle.launch")(function* (
         : [entry]);
   const env = { ...base?.env, ...override?.env };
 
+  if (input.literal) {
+    return { launch: { command, runtime: "system" as const, args, environment: env }, secrets: {} };
+  }
   const text = (value: string | number | boolean | ReadonlyArray<string>) =>
     Array.isArray(value) ? value.join(",") : String(value);
   const fill = Effect.fn("LocalConnectorBundle.fill")(function* (

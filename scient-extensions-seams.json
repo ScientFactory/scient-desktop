@@ -46,6 +46,7 @@
     "scripts/generate-extension-brand-icons.mjs",
     "scripts/generate-claude-connectors.mjs",
     "scripts/scient-extension-brands.json",
+    "packages/contracts/src/scient/agentPlugin.ts",
     "packages/contracts/src/scient/pluginContents.ts",
     "packages/contracts/src/scient/pluginKeys.ts",
     "apps/server/src/scient/extensions/brandIcons/NOTICE",
@@ -85,6 +86,11 @@
     }
   ],
   "upstreamMounts": [
+    {
+      "path": "apps/web/src/components/ChatView.tsx",
+      "anchor": "useHookSwitchBannerItem",
+      "purpose": "Tell the person, above the composer, when switching to an agent that won't run the hooks of their plugins."
+    },
     {
       "path": "apps/web/src/components/chat/TimelineWorkEntryRow.tsx",
       "anchor": "connectorRecoveryTarget",

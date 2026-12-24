@@ -42,6 +42,8 @@ import { latestHistory } from "../../storage/FolderHistory.ts";
 import { agentProcessEnvironment } from "../../../provider/agentProcessEnvironment.ts";
 import { downloadBundle } from "./LocalBundleDownload.ts";
 import type { ConnectorFetch } from "./ConnectorOutbound.ts";
+import type { PluginProgram } from "../ExtensionsServices.ts";
+import { AGENT_PLUGIN_MANIFEST_FILE, agentPluginIdentity } from "../plugins/AgentPluginPackage.ts";
 import type { ProjectStoreV2 } from "../../../orchestration-v2/ProjectStore.ts";
 import {
   parseScientPluginManifest,
@@ -150,6 +152,30 @@ type LocalTarget = Extract<
       | "registry-bundle";
   }
 >;
+/** A stdio server an installed plugin declares, run from the plugin's own folder. */
+interface PluginProgramTarget {
+  readonly type: "plugin-program";
+  readonly name: string;
+  readonly description: string | undefined;
+  readonly program: PluginProgram;
+}
+type PrepareTarget = LocalTarget | PluginProgramTarget;
+
+/**
+ * The plugin's author wrote these values; they are part of the package, not keys someone typed,
+ * so they stay as written rather than becoming questions.
+ */
+const pluginProgramManifest = (target: PluginProgramTarget, displayName: string) =>
+  generatedManifest({
+    name: slug(target.name),
+    displayName,
+    description: target.description,
+    command: target.program.command,
+    args: target.program.args,
+    fixed: target.program.env,
+    variables: [],
+    workingDirectory: target.program.cwd,
+  });
 
 const invalid = (message: string) => new ExtensionsError({ reason: "invalid-input", message });
 const unsupported = (message: string) => new ExtensionsError({ reason: "unsupported", message });
@@ -343,7 +369,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
   });
 
   const summarize = Effect.fn("LocalConnectors.summarize")(function* (
-    record: Pick<ConnectorRecord, "connectorId">,
+    record: Pick<ConnectorRecord, "connectorId" | "source">,
     local: LocalLaunchRecord,
     names: ReadonlyMap<VaultSecretRef, string>,
   ): Effect.fn.Return<Omit<LocalConnectorSummary, "running">> {
@@ -385,12 +411,20 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     );
     if (signIn?.state === "missing") missing.push(`Sign-in to ${hostOf(signIn.site)}`);
     const author = manifest.author?.name?.trim();
+    const program = programOf(
+      manifest,
+      local.directory,
+      yield* directories,
+      yield* HostProcess.Platform,
+    );
+    // Only a plugin's connector is added before its program is known to be here.
+    const missingProgram =
+      record.source.type === "plugin" ? yield* withFiles(programUnavailable(program)) : undefined;
     return {
       ...base,
       startWithEveryChat: local.startWithEveryChat ?? manifestStartsWithChat(manifest),
-      commandLine: commandLineOf(
-        programOf(manifest, local.directory, yield* directories, yield* HostProcess.Platform),
-      ),
+      commandLine: commandLineOf(program),
+      ...(missingProgram === undefined ? {} : { missingProgram }),
       version: manifest.version.trim(),
       ...(author ? { author } : {}),
       setup,
@@ -547,6 +581,20 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
     );
+    // An Agent Plugins package: a root plugin.json that names an agent-plugins.org $schema.
+    const agentPlugin = isFolder
+      ? yield* fileSystem.readFile(path.join(input.path, AGENT_PLUGIN_MANIFEST_FILE)).pipe(
+          Effect.map(agentPluginIdentity),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : undefined;
+    if (agentPlugin !== undefined) {
+      return {
+        kind: "plugin",
+        displayName: agentPlugin.displayName ?? agentPlugin.name ?? path.basename(input.path),
+      } satisfies LocalInspection;
+    }
+    // A bundle in the earlier Scient format: offered, so installing explains how to convert it.
     if (
       isFolder &&
       (yield* fileSystem
@@ -667,7 +715,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
    */
   const prepare = Effect.fn("LocalConnectors.prepare")(function* (
     connectorId: ConnectorId,
-    target: LocalTarget,
+    target: PrepareTarget,
     requestedName: string | undefined,
   ) {
     const platform = yield* HostProcess.Platform;
@@ -744,7 +792,8 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         }
         case "local-command":
         case "local-package":
-        case "local-import": {
+        case "local-import":
+        case "plugin-program": {
           let manifest: BundleManifest;
           if (target.type === "local-import") {
             const server = yield* importedServer(target);
@@ -795,6 +844,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
             keys = variables.keys;
             kind = "import";
             imported = { source: target.source, name: target.name };
+          } else if (target.type === "plugin-program") {
+            manifest = pluginProgramManifest(target, requestedName ?? target.name);
+            kind = "command";
           } else if (target.type === "local-command") {
             const flag = keyArgument(target.args);
             if (flag !== undefined) {
@@ -871,7 +923,11 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       const manifest = yield* readFolderManifest(directory);
       const found = yield* directories;
       const program = programOf(manifest, directory, found, platform);
-      const unavailable = yield* withFiles(programUnavailable(program));
+      // A plugin's server is kept without its program (uvx, say): its page says what to install.
+      const unavailable =
+        target.type === "plugin-program"
+          ? undefined
+          : yield* withFiles(programUnavailable(program));
       if (unavailable !== undefined) return yield* unsupported(unavailable);
       const fields = bundleFields(manifest, found);
       // Refused now rather than at first use: a key on the command line is never passed.
@@ -904,6 +960,27 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
       };
     }).pipe(Effect.tapError(() => cleanup));
     return { ...prepared, cleanup };
+  });
+
+  /** Point a plugin's connector at its package's current folders; false when it already is. */
+  const movePluginProgram = Effect.fn("LocalConnectors.movePluginProgram")(function* (
+    local: LocalLaunchRecord,
+    target: PluginProgramTarget,
+  ) {
+    const current = yield* manifestOf(local.directory);
+    const env = current.server.mcp_config?.env ?? {};
+    if (
+      env.PLUGIN_ROOT === target.program.env.PLUGIN_ROOT &&
+      env.PLUGIN_DATA === target.program.env.PLUGIN_DATA
+    )
+      return false;
+    const moved = pluginProgramManifest(target, current.display_name ?? target.name);
+    yield* writeFolderManifest(
+      local.directory,
+      { ...moved, name: current.name },
+      { replace: true },
+    );
+    return true;
   });
 
   /** New settings and keys for an existing connector; answers it leaves out are kept. */
@@ -1149,7 +1226,9 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
         } satisfies CheckedStart;
       }
       if (signInProblem !== undefined) missing.push(signInProblem);
+      const plugin = record.source.type === "plugin";
       const built = yield* bundleLaunch({
+        literal: plugin,
         manifest,
         bundleDir: local.directory,
         platform,
@@ -1167,12 +1246,43 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
           location.worktreePath ??
           (Option.isSome(project) ? project.value.workspaceRoot : local.directory);
       } else if (where !== undefined && path.isAbsolute(where)) cwd = where;
+      if (plugin) {
+        // Persistent data can acquire symlinks after installation. Resolve on every launch.
+        const { PLUGIN_ROOT, PLUGIN_DATA } = built.launch.environment;
+        // The package may count on it at every start, also after someone cleared it.
+        if (PLUGIN_DATA !== undefined)
+          yield* fileSystem.makeDirectory(PLUGIN_DATA, { recursive: true, mode: 0o700 }).pipe(
+            Effect.mapError(
+              () =>
+                new LocalLaunchError({
+                  message: "Scient could not create the plugin's data folder.",
+                }),
+            ),
+          );
+        const within = (base: string, child: string) => {
+          const relative = path.relative(base, child);
+          return (
+            relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative)
+          );
+        };
+        const root = [PLUGIN_ROOT, PLUGIN_DATA].find((base) => base && within(base, cwd));
+        const invalidDirectory = new LocalLaunchError({
+          message: "The plugin working directory is missing or outside its package or data folder.",
+        });
+        if (!root) return yield* invalidDirectory;
+        const [parent, actual] = yield* Effect.all([
+          fileSystem.realPath(path.dirname(root)),
+          fileSystem.realPath(cwd),
+        ]).pipe(Effect.mapError(() => invalidDirectory));
+        if (!within(path.join(parent, path.basename(root)), actual)) return yield* invalidDirectory;
+        cwd = actual;
+      }
       const launch = yield* resolveLocalLaunch(
         {
           ...built.launch,
           environment: { ...built.launch.environment, ...session.environment },
         },
-        built.secrets,
+        plugin ? undefined : built.secrets,
         cwd,
       );
       const executable =
@@ -1489,6 +1599,7 @@ export const makeLocalConnectors = Effect.fn("LocalConnectors.make")(function* (
     importables,
     importedRemote,
     prepare,
+    movePluginProgram,
     setup,
     relink,
     adopt,

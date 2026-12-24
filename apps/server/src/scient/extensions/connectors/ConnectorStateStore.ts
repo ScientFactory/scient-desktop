@@ -116,6 +116,11 @@ export const ConnectorRecord = Schema.Struct({
    * older records: strict, except loopback syntax, which keeps its exact-origin exception.
    */
   addressClass: Schema.optional(Schema.Literals(["public", "private", "loopback"])),
+  /**
+   * Headers an installed plugin's package sends with every request to `url`. They are plain text
+   * in that package, not a secret of the user's.
+   */
+  fixedHeaders: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   auth: ConnectorAuthRecord,
   /** Extra request headers. Their values are one connector-owned vault entry. */
   headers: Schema.optional(

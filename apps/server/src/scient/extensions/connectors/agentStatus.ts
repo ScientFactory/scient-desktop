@@ -13,7 +13,7 @@ export type AgentConnectorStatus = (typeof AGENT_CONNECTOR_STATUSES)[number];
 /** Sign-in and setup come before a stored error: they are what to do next. */
 export const agentStatusOf = (summary: ConnectorSummary): AgentConnectorStatus => {
   if (!summary.enabled) return "off";
-  if (summary.local?.problem !== undefined) return "error";
+  if ((summary.local?.problem ?? summary.local?.missingProgram) !== undefined) return "error";
   if (summary.status === "needs-auth" || summary.local?.signIn?.state === "needs-user")
     return "needs-sign-in";
   if (summary.status === "needs-credential" || (summary.local?.missing.length ?? 0) > 0)

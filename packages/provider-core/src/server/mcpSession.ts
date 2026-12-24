@@ -135,6 +135,13 @@ export interface McpProviderSessionConfig {
    * reads, so the adapter hands them to the agent process it starts.
    */
   readonly codexRemotePlugins?: ReadonlyArray<string>;
+  /** The host supplies hooks only. Check the launch snapshot before reusing an idle process. */
+  readonly agentPluginHooks?:
+    | {
+        readonly dataDirs: Readonly<Record<string, string>>;
+        readonly changed: Effect.Effect<boolean>;
+      }
+    | undefined;
   // SCIENT-FORK:END
   /**
    * Set when the session may drive devices. Adapters spread this into the

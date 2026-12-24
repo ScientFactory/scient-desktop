@@ -17,6 +17,7 @@ import {
   resolveConnectorReference,
   type ConnectorAddInput,
 } from "@t3tools/contracts/scient/extensions";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
@@ -48,6 +49,8 @@ import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { changeReport, controlConnector, testConnector } from "../ConnectorAgentControl.ts";
 import { ConnectorRuntime } from "../ExtensionsServices.ts";
+import * as ConnectorSessionDelivery from "../ConnectorSessionDelivery.ts";
+import * as AgentPluginRouting from "../plugins/AgentPluginRouting.ts";
 import * as PluginConnectorEligibility from "../plugins/PluginConnectorEligibility.ts";
 import * as ConnectorCallbackRoute from "./ConnectorCallbackRoute.ts";
 import * as ConnectorCredentialStore from "./ConnectorCredentialStore.ts";
@@ -3333,7 +3336,402 @@ const fakeKeyAccounts = (stalled: () => boolean = () => false) => {
   return { keys, layer, changeKey, launches: () => launches };
 };
 
+describe("a plugin's hosted servers", () => {
+  /** An MCP server on this computer that records the headers of each request. */
+  const recordingServer = Effect.gen(function* () {
+    const seen: Array<NodeHttp.IncomingHttpHeaders> = [];
+    const http = NodeHttp.createServer((request, response) => {
+      seen.push(request.headers);
+      void handleMcp(request, response, undefined);
+    });
+    yield* Effect.acquireRelease(
+      Effect.promise(() => new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve))),
+      () => Effect.promise(() => new Promise<void>((resolve) => http.close(() => resolve()))),
+    );
+    const { port } = http.address() as { port: number };
+    return { seen, url: `http://127.0.0.1:${port}/mcp` };
+  });
+  const eligible = (connectorId: ConnectorId) =>
+    Effect.flatMap(PluginConnectorEligibility.PluginConnectorEligibility, (service) =>
+      service.publish(new Set([connectorId])),
+    );
+
+  it.live("uses a server on this computer at once, with every header its package sends", () =>
+    Effect.gen(function* () {
+      const { seen, url } = yield* recordingServer;
+      const harness = yield* makeHarness();
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url,
+        headers: { "X-Workspace": "lab", "X-Mode": "read", Host: "elsewhere.test" },
+      });
+      yield* eligible(connectorId);
+      harness.delivered.add(connectorId);
+      const find = harness.runtime
+        .list()
+        .pipe(
+          Effect.map(({ connectors }) =>
+            connectors.find((item) => item.connectorId === connectorId),
+          ),
+        );
+      expect(yield* find).toMatchObject({ status: "connected", auth: { type: "none" } });
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      expect(opened.status).toBe(200);
+      expect(seen.at(-1)).toMatchObject({ "x-workspace": "lab", "x-mode": "read" });
+      // The connection's own headers are never the package's to set.
+      expect(seen.at(-1)?.host).toBe(new URL(url).host);
+
+      // An update may change them; the connector stays.
+      yield* harness.runtime.followPlugin({ connectorId, headers: { "X-Mode": "write" } });
+      yield* harness.proxy(connectorId, initialize(2));
+      expect(seen.at(-1)?.["x-mode"]).toBe("write");
+      expect(seen.at(-1)?.["x-workspace"]).toBeUndefined();
+      expect(yield* find).toMatchObject({ status: "connected" });
+      // Other headers can name another tenant, so its open session is not continued with them.
+      const session = opened.headers.get("mcp-session-id")!;
+      expect((yield* harness.proxy(connectorId, initialize(3), { session })).status).toBe(404);
+
+      // What the person sets on its page wins, and stays through the next update.
+      yield* harness.runtime.update({
+        connectorId,
+        headers: [{ name: "X-Mode", value: "mine", secret: false }],
+      });
+      yield* harness.runtime.followPlugin({
+        connectorId,
+        headers: { "X-Mode": "a", "X-Lab": "b" },
+      });
+      yield* harness.proxy(connectorId, initialize(4));
+      expect(seen.at(-1)).toMatchObject({ "x-mode": "mine", "x-lab": "b" });
+
+      // A public server is used at once too: many need no sign-in.
+      const hosted = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "hosted",
+        description: undefined,
+        url: "https://8.8.8.8/mcp",
+        headers: {},
+      });
+      const { connectors } = yield* harness.runtime.list();
+      expect(connectors.find((item) => item.connectorId === hosted)).toMatchObject({
+        status: "connected",
+        auth: { type: "none" },
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("gives a replacing plugin its own connector for an address the replaced one had", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const server = {
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/open/mcp`,
+        headers: {},
+      };
+      const old = yield* harness.runtime.addFromPlugin(server);
+      const own = yield* harness.runtime.addFromPlugin({ ...server, replacing: new Set([old]) });
+      expect(own).not.toBe(old);
+      yield* harness.runtime.removeByPlugin("guard", new Set([own]));
+      expect((yield* harness.runtime.list()).connectors).toMatchObject([
+        { connectorId: own, serverName: "guard" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live("asks for a sign-in as soon as a package's server says it needs one", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const asked = yield* harness.runtime.changes.pipe(
+        Stream.mapEffect(() => harness.runtime.list()),
+        Stream.map(({ connectors }) => connectors.find((item) => item.status === "needs-auth")),
+        Stream.filter((item) => item !== undefined),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        url: `${vendor.base}/secure/mcp`,
+        headers: {},
+      });
+      expect(Option.getOrThrow(yield* Fiber.join(asked))).toMatchObject({
+        connectorId,
+        enabled: true,
+        auth: { type: "oauth" },
+      });
+      // Nothing failed on the way, and signing in works from here.
+      yield* eligible(connectorId);
+      const started = yield* harness.runtime.startSignIn({
+        connectorId,
+        callbackOrigin: CALLBACK_ORIGIN,
+      });
+      expect(started.authorizationUrl).toContain("/as/authorize");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
+
 describe("local connectors", () => {
+  const pluginProgram = Effect.fnUntraced(function* (escape: boolean) {
+    const harness = yield* makeHarness();
+    const root = NodePath.join(harness.config.stateDir, "package");
+    const data = NodePath.join(harness.config.stateDir, "data");
+    const cwd = NodePath.join(data, "work");
+    const file = NodePath.join(root, "server.mjs");
+    yield* Effect.promise(async () => {
+      await NodeFSP.mkdir(root, { recursive: true });
+      await NodeFSP.mkdir(cwd, { recursive: true });
+      await NodeFSP.writeFile(file, LOCAL_SERVER);
+    });
+    const literal = "${HOME}/${__dirname}/${user_config.token}/${secret:token}";
+    const connectorId = yield* harness.runtime.addFromPlugin({
+      pluginId: "guard",
+      displayName: "guard",
+      description: undefined,
+      program: {
+        command: "node",
+        args: [file, literal],
+        env: { PLUGIN_ROOT: root, PLUGIN_DATA: data, TOKEN: literal },
+        cwd,
+      },
+    });
+    yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+      new Set([connectorId]),
+    );
+    harness.delivered.add(connectorId);
+    if (escape)
+      yield* Effect.promise(async () => {
+        await NodeFSP.rmdir(cwd);
+        await NodeFSP.symlink(harness.config.stateDir, cwd, "junction");
+      });
+    return { harness, connectorId, literal };
+  });
+  it.live(
+    "delivers a plugin server once, however each agent names its own copy of the same package",
+    () =>
+      Effect.gen(function* () {
+        const { harness, connectorId } = yield* pluginProgram(false);
+        const extra = yield* harness.runtime.addFromPlugin({
+          pluginId: "guard",
+          // Its connector name differs from the server name, so only the package can match it.
+          displayName: "Extra Tools",
+          description: undefined,
+          program: { command: "node", args: [], env: {}, cwd: harness.config.stateDir },
+        });
+        yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+          new Set([connectorId, extra]),
+        );
+        const identity = { name: "guard", specVersion: "1.1.0", author: "Acme" };
+        const routing = yield* AgentPluginRouting.AgentPluginRouting;
+        yield* routing.publish([
+          {
+            pluginId: "guard",
+            identity,
+            root: "/packages/guard",
+            data: "/data/guard",
+            digest: "first",
+            connectorByServer: new Map([["Extra Tools", extra]]),
+            hookEvents: [],
+          },
+        ]);
+        const delivery = yield* ConnectorSessionDelivery.make.pipe(
+          Effect.provideService(ConnectorRuntime, harness.runtime),
+        );
+        const own = {
+          id: "user:guard@market",
+          name: "guard@market",
+          source: "local",
+          enabled: true,
+          agentPlugin: { ...identity, hookEvents: [] },
+        };
+        const delivered = Effect.fnUntraced(function* (
+          driver: string,
+          name: string,
+          row: Record<string, unknown> = own,
+          disabledHere = false,
+        ) {
+          const snapshot = {
+            driver,
+            plugins: [row],
+            mcpServers: [{ name, status: "connected", pluginId: own.name }],
+            workspaceSnapshots: disabledHere
+              ? [{ cwd: "/project", plugins: [{ ...row, enabled: false }] }]
+              : [],
+          } as unknown as ServerProvider;
+          const result = yield* delivery.plan({
+            driver: snapshot.driver,
+            providerInstanceId: ProviderInstanceId.make("agent"),
+            provider: Effect.succeed(snapshot),
+            projectId: Effect.succeed(PROJECT),
+            mcpInjection: true,
+            cwd: "/project",
+          });
+          return result.delivered.map((entry) => entry.connectorId).sort();
+        });
+        const both = [connectorId, extra].sort();
+        for (const [driver, name] of [
+          ["claudeAgent", "plugin:guard:Extra Tools"],
+          ["scient", "guard:Extra Tools"],
+          ["scient", "guard@market:Extra Tools"],
+          ["codex", "Extra Tools"],
+        ] as const) {
+          expect(yield* delivered(driver, name), `${driver} ${name}`).toEqual([connectorId]);
+          // Another plugin that only shares the name keeps nothing from the agent.
+          const other = { ...own, agentPlugin: { ...own.agentPlugin, author: "Someone else" } };
+          expect(yield* delivered(driver, name, other), `${driver} other author`).toEqual(both);
+          // Nor does one that is not an Agent Plugins package, or one turned off in this project.
+          const { agentPlugin: _agentPlugin, ...unknown } = own;
+          expect(yield* delivered(driver, name, unknown), `${driver} unknown`).toEqual(both);
+          expect(yield* delivered(driver, name, own, true), `${driver} disabled`).toEqual(both);
+        }
+        yield* harness.runtime.update({ connectorId, enabled: false });
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        // The manifest renamed a retained server. Its original label stays on the connector.
+        const [active] = yield* routing.active;
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", extra],
+            ]),
+          },
+        ]);
+        expect(yield* delivered("scient", "guard:new")).toEqual([]);
+        // An older agent copy may still be using the retained connector's original name.
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
+        // A different name can normalize to the same connector slug.
+        expect(yield* delivered("scient", "guard:extra-tools")).toEqual([extra]);
+        // If that name is reused, it belongs to the new server even when that one is disabled.
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", connectorId],
+            ]),
+          },
+        ]);
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([extra]);
+        // The person's own name for a connector says nothing about the package's servers.
+        yield* harness.runtime.update({ connectorId: extra, displayName: "Unrelated" });
+        expect(yield* delivered("scient", "guard:new")).toEqual([]);
+        yield* routing.publish([
+          {
+            ...active!,
+            connectorByServer: new Map([
+              ["new", extra],
+              ["Extra Tools", extra],
+            ]),
+          },
+        ]);
+        expect(yield* delivered("scient", "guard:Extra Tools")).toEqual([]);
+        expect(yield* delivered("scient", "guard:Unrelated")).toEqual([extra]);
+      }).pipe(Effect.provide(Layer.merge(AgentPluginRouting.layer, testLayer))),
+  );
+
+  it.live("keeps a plugin server whose program is missing, says so, and moves it on update", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const { stateDir } = harness.config;
+      const rootOf = (version: string) => NodePath.join(stateDir, `lab-tools@${version}`);
+      const data = NodePath.join(stateDir, "scient-plugin-data", "lab-tools");
+      const programAt = (root: string) => ({
+        command: "scient-missing-plugin-program",
+        args: ["--from", root],
+        env: { PLUGIN_ROOT: root, PLUGIN_DATA: data },
+        cwd: root,
+      });
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "lab-tools",
+        displayName: "lab",
+        description: undefined,
+        program: programAt(rootOf("1")),
+      });
+      yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+        new Set([connectorId]),
+      );
+      const find = harness.runtime
+        .list()
+        .pipe(
+          Effect.map(({ connectors }) =>
+            connectors.find((item) => item.connectorId === connectorId),
+          ),
+        );
+      const added = yield* find;
+      expect(added?.local?.missingProgram).toContain("scient-missing-plugin-program");
+      const tested = yield* harness.runtime.test({ connectorId });
+      expect(tested).toMatchObject({ outcome: "error", message: added?.local?.missingProgram });
+
+      const readManifest = Effect.promise(() =>
+        NodeFSP.readFile(NodePath.join(added!.local!.directory!, "manifest.json"), "utf8").then(
+          JSON.parse,
+        ),
+      );
+      const before = yield* readManifest;
+      yield* harness.runtime.followPlugin({ connectorId, program: programAt(rootOf("2")) });
+      const after = yield* readManifest;
+      expect(after.name).toBe(before.name);
+      expect(after.server.mcp_config).toMatchObject({
+        args: ["--from", rootOf("2")],
+        env: { PLUGIN_ROOT: rootOf("2"), PLUGIN_DATA: data },
+      });
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("recreates a plugin's cleared data folder before its server starts", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const root = NodePath.join(harness.config.stateDir, "package");
+      const data = NodePath.join(harness.config.stateDir, "data");
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(root, { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(root, "server.mjs"), LOCAL_SERVER);
+      });
+      const connectorId = yield* harness.runtime.addFromPlugin({
+        pluginId: "guard",
+        displayName: "guard",
+        description: undefined,
+        program: {
+          command: "node",
+          args: [NodePath.join(root, "server.mjs")],
+          env: { PLUGIN_ROOT: root, PLUGIN_DATA: data },
+          cwd: root,
+        },
+      });
+      yield* (yield* PluginConnectorEligibility.PluginConnectorEligibility).publish(
+        new Set([connectorId]),
+      );
+      expect(yield* harness.runtime.test({ connectorId })).toMatchObject({ outcome: "ok" });
+      expect((yield* Effect.promise(() => NodeFSP.stat(data))).isDirectory()).toBe(true);
+    }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.live("passes literal plugin program arguments and environment through the proxy", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId, literal } = yield* pluginProgram(false);
+      const opened = yield* harness.proxy(connectorId, initialize(1));
+      const session = opened.headers.get("mcp-session-id")!;
+      yield* readEvents(opened);
+      const called = yield* readEvents(yield* harness.proxy(connectorId, toolCall(2), { session }));
+      const [first, second] = (called[0] as { result: { content: Array<{ text: string }> } }).result
+        .content;
+      expect([JSON.parse(first!.text).greeting, second!.text]).toEqual([literal, literal]);
+    }).pipe(Effect.provide(testLayer)),
+  );
+  it.live("rejects a plugin program cwd redirected outside its data folder after install", () =>
+    Effect.gen(function* () {
+      const { harness, connectorId } = yield* pluginProgram(true);
+      const result = yield* harness.runtime.test({ connectorId });
+      expect(result.outcome).not.toBe("ok");
+      expect(JSON.stringify(result)).toContain("working directory");
+    }).pipe(Effect.provide(testLayer)),
+  );
+
   const rawLocal = Effect.fn("rawLocal")(function* () {
     const accounts = fakeKeyAccounts();
     const harness = yield* makeHarness().pipe(Effect.provide(accounts.layer));

@@ -1216,6 +1216,64 @@ it.effect.each(
   }),
 );
 
+it.effect(
+  "refreshes changed plugin hooks on reuse only after servers and background work finish",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const listening = yield* Ref.make(true);
+      const backgroundWork = yield* Ref.make(false);
+      const hooksChanged = yield* Ref.make(false);
+      const replacementRequested = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-changed-hooks");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* sink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const runtime = yield* open;
+        yield* Ref.set(hooksChanged, true);
+        yield* TestClock.adjust("1 minute");
+        assert.strictEqual(yield* open, runtime);
+        yield* Ref.set(listening, false);
+        yield* Ref.set(backgroundWork, true);
+        assert.strictEqual(yield* open, runtime);
+        yield* Ref.set(backgroundWork, false);
+        const refreshed = yield* open;
+        assert.notStrictEqual(refreshed, runtime);
+        assert.equal((yield* Ref.get(state)).openCount, 2);
+
+        // Replaced keys still take priority over a listening server.
+        yield* Ref.set(listening, true);
+        yield* reserveSessionForStartup(manager, providerSessionId);
+        yield* Deferred.succeed(replacementRequested, undefined);
+        assert.notStrictEqual(yield* open, refreshed);
+      }).pipe(
+        Effect.provide(
+          makeTestLayer({
+            state,
+            idleTimeoutMs: 60_000,
+            replacementRequested,
+            pluginHooksChanged: Ref.get(hooksChanged),
+            hasPendingBackgroundWork: Ref.get(backgroundWork),
+            portDiscoveryLayer: Layer.mock(PortScanner.PortDiscovery)({
+              trackAgent: () => () => undefined,
+              hasAgentServerForThreads: () => Ref.get(listening),
+            }),
+          }),
+        ),
+      );
+    }),
+);
+
 it.effect("keeps silent background work alive past the idle pin cap beside a dev server", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

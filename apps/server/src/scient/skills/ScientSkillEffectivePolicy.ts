@@ -15,15 +15,27 @@ export interface EffectiveUserSkillPolicy {
   readonly defaultActive: boolean;
 }
 
+/** The plugin of an Agent Plugins package skill (id `plugin.<plugin>.<folder>`), if it is one. */
+const pluginPackageOf = (release: SkillReleaseRef): string | undefined => {
+  const match = /^addon:([^@]+)@/u.exec(release.origin);
+  return match?.[1] !== undefined && release.id.startsWith(`plugin.${match[1]}.`)
+    ? match[1]
+    : undefined;
+};
+
 /**
- * A trusted Scient app update keeps the user's choice for a stable skill id, and so does an edit
- * to a personal skill (the user's own folder, changed by them or an agent for them). Add-ons bind
- * the choice to the exact reviewed release: changed bytes or versions need a fresh activation.
+ * A choice survives a Scient app update, an edit to a personal skill and an Agent Plugins package
+ * update (a skill turned off stays off). Earlier add-on bundles bind it to the exact release:
+ * changed bytes or versions need a fresh activation.
  */
-const preferenceKey = (release: SkillReleaseRef): string =>
-  release.origin === "scient" || release.origin === "personal"
-    ? `${release.origin}:${release.id}`
+export const preferenceKey = (release: SkillReleaseRef): string => {
+  if (release.origin === "scient" || release.origin === "personal")
+    return `${release.origin}:${release.id}`;
+  const plugin = pluginPackageOf(release);
+  return plugin !== undefined
+    ? `plugin:${plugin}:${release.id}`
     : `${release.origin}:${skillReleaseKey(release)}`;
+};
 
 /**
  * Resolves the single effective personal policy used by management and delivery.
