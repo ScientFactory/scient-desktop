@@ -181,11 +181,14 @@ interface Attempt {
   readonly revision: string;
   readonly mutationId: string;
   readonly count: number;
-  /** Whether the server already answered this once without knowing. */
+  /** Whether the server already answered once, and it is still not known whether this arrived. */
   readonly again?: boolean;
   /** The saves without an answer before this one. One of them can have the same bytes. */
   readonly before?: DraftState["sends"];
 }
+/** Whether a save is not accounted for that nobody has decided about. */
+const unresolved = (sends: DraftState["sends"], saved: number) =>
+  sends?.some((one) => !one.decided && one.count > saved) ?? false;
 /** Sent again, it is also one of those before: if that fails for sure, this one can still arrive. */
 function unanswered(attempt: Attempt): Attempt {
   const { revision, count, before = [] } = attempt;
@@ -469,8 +472,8 @@ export class SheetDocument {
       const ended = from !== undefined && (rests === from || here.has(from));
       const state = arrived(found.state, revision, !left && !ended);
       // A save without an answer may have reached the file, and that be put back since. One under way will still tell.
-      const unanswered = found.state.sends?.some((one) => !one.decided && one.count > state.saved);
-      const doubt = state.changed ?? (unanswered && !this.underWay ? "unsure" : undefined);
+      const open = unresolved(found.state.sends, state.saved) && !this.underWay;
+      const doubt = state.changed ?? (open ? "unsure" : undefined);
       // With all of it undone there is nothing to decide. That, or Keep, goes on with the edits as they were made, for
       // this is the version they were made for: a save may still arrive, and an undo has to count against it.
       const keeps = doubt === "unsure" && resolve === "keep";
@@ -970,6 +973,11 @@ export class SheetDocument {
       }
       if (this.attempt && !(await this.send())) return;
       if (!this.unsaved) return;
+      if (unresolved(this.draft.sends, this.draft.saved)) {
+        // It may have reached the file, and that be put back since. A new request would replace that for good.
+        this.update({ changed: true, unsure: true });
+        return;
+      }
       while (this.running.size > 0) await Promise.all(this.running);
       const count = this.commands.length;
       const outcome = await this.engine.call("save", {});
@@ -1015,8 +1023,7 @@ export class SheetDocument {
   private async hears(revision: string, failed: Failed | undefined, message?: SheetMessage) {
     await this.loading?.catch(() => undefined);
     if (!failed) {
-      // One of its own that waits finds out from the server.
-      this.noticed(revision);
+      this.noticed(revision, true);
       return;
     }
     const { draft } = this;
@@ -1025,12 +1032,9 @@ export class SheetDocument {
     if (!sent || (sent.decided && failed.how !== "unchanged")) return;
     if (failed.how === "unknown") {
       const { attempt } = failed;
+      // Without the request, or with edits in it that are not known here, the next save asks.
       if (attempt && !sent.more) this.attempt = { ...attempt, count: sent.count };
-      else if (!draft.changed && this.unsaved) {
-        await this.setDraft({ ...draft, changed: "unsure" });
-        this.update({ changed: true, unsure: true });
-      }
-      if (this.attempt && !this.state.message) this.update({ message });
+      if (!this.state.message) this.update({ message });
       return;
     }
     // One with the same bytes, sent before that, can still arrive.
@@ -1100,27 +1104,30 @@ export class SheetDocument {
         this.attempt = { ...attempt, mutationId: randomUUID(), before: undefined };
         return this.send();
       }
-      const untouched = failure === "revision_conflict" || cause.publicationOutcome === "unchanged";
-      // The server cannot say either. Asked twice, new bytes may go; `sent` still tells whether these arrived.
-      if (!untouched && failure === "operation_failed" && !attempt.again) {
+      const conflict = failure === "revision_conflict";
+      // Whether a file is read-only is asked before anything else, so the server does not say more.
+      const untouched =
+        conflict || cause.publicationOutcome === "unchanged" || failure === "read_only_in_files";
+      const lost = attempt.before?.some((one) => one.revision === revision && !one.decided);
+      const kind =
+        failure === "recovery_required" ? "recovery" : untouched ? "failed" : "unconfirmed";
+      // The same request finds out what became of an earlier one. Not for ever: these bytes may be what is wrong.
+      if (!conflict && (!untouched || lost) && !attempt.again) {
         this.attempt = { ...unanswered(attempt), again: true };
-        this.update({ message: { kind: "unconfirmed", text: cause.message } });
+        this.update({ message: { kind, text: cause.message } });
         this.tell(revision, { how: "unknown", attempt: this.attempt });
         return false;
       }
       this.attempt = undefined;
-      const changed = failure === "revision_conflict" ? true : this.draft.changed;
+      const changed = conflict ? true : this.draft.changed;
       const sends = untouched ? attempt.before : [...earlier, { revision, count }];
       await this.setDraft({ ...this.draft, sends, changed });
       if (untouched) this.renote();
-      if (failure === "revision_conflict") this.update({ changed: true });
-      else {
-        const kind = failure === "recovery_required" ? "recovery" : "failed";
-        this.update({ message: { kind, text: cause.message } });
-      }
+      if (conflict) this.update({ changed: true });
+      else this.update({ message: { kind, text: cause.message } });
       if (!untouched) this.tell(revision, { how: "unknown", attempt: undefined });
       else {
-        const how = failure === "revision_conflict" ? "changed" : "unchanged";
+        const how = conflict ? "changed" : "unchanged";
         this.tell(revision, { how, before: attempt.before });
       }
       return false;
@@ -1159,10 +1166,13 @@ export class SheetDocument {
     });
   }
 
-  /** The file in the project has this revision now. Tells whether it should be opened again. */
-  noticed(revision: string): boolean {
+  /**
+   * The file in the project has this revision now. Tells whether it should be opened again. A save of this document
+   * has its own answer, unless it only waits for the one that this is `told` of.
+   */
+  noticed(revision: string, told = false): boolean {
     const { draft, state } = this;
-    if (draft.revision === "" || state.saving) return false;
+    if (draft.revision === "" || (state.saving && !told)) return false;
     if (revision === draft.revision) return false;
     const sent = draft.sends?.find((one) => one.revision === revision);
     // Opened anew, the file also has what this window does not know of. The edits since go there by themselves.

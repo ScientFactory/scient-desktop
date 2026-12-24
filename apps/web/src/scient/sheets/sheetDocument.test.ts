@@ -168,6 +168,13 @@ describe("saving a workbook", () => {
     expect(document.snapshot().message?.kind).toBe("unconfirmed");
     await document.save();
     await type(document, "6");
+    // Not a new request yet: the file could have been put back since.
+    await document.save();
+    expect(document.snapshot()).toMatchObject({ changed: true, unsure: true });
+    expect([...disk]).toEqual([1, 5]);
+    // The file turns out to have it.
+    expect(document.noticed(await officeRevision(disk))).toBe(false);
+    await vi.waitFor(() => expect(document.snapshot().changed).toBe(false));
     await document.save();
     expect(document.snapshot()).toMatchObject({ dirty: false, changed: false });
     expect([...disk]).toEqual([1, 5, 6]);

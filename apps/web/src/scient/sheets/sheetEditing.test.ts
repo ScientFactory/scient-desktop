@@ -2764,17 +2764,20 @@ describe("keeping edits when the file changed", () => {
         async (which) => {
           const versions: Uint8Array<ArrayBuffer>[] = [];
           let saves = 0;
-          const { document, earlier } = await confirmed(async (input) => {
+          const save = async (input: Sent) => {
             if (++saves === 1) return store(input);
             versions.push(new Uint8Array(input.bytes));
             const { mutationId } = input;
             throw new OfficeSaveError({ message: "?", mutationId, failure: "recovery_required" });
-          });
+          };
+          const { document, earlier } = await confirmed(save);
           await document.save();
-          await run(document, enter("C3", "77"));
-          await document.save();
-          expect(document["draft"].sends).toHaveLength(2);
-          quits(document);
+          await document.close();
+          const chosen = await open("keep", save);
+          await run(chosen, enter("C3", "77"));
+          await chosen.save();
+          expect(chosen["draft"].sends).toHaveLength(2);
+          quits(chosen);
           disk = which === "neither" ? earlier : versions[which === "the first" ? 0 : 1]!;
           if (which === "the second") return quiet("77");
           await asks("77");
@@ -2841,6 +2844,151 @@ describe("keeping edits when the file changed", () => {
         await document.save();
         quits(document);
         await goesOn("99");
+      });
+    });
+
+    describe("before a new request, while a save is not accounted for", () => {
+      type Answer = "is lost" | "says nothing" | "fails" | "needs recovery" | "is read-only";
+      /**
+       * A server with receipts. From the second save on, `answers` are what comes back, whatever happened. That second
+       * save is written, unless it is refused at once, and then put back.
+       */
+      const server = (...answers: Answer[]) => {
+        const receipts = new Map<string, string>();
+        const requests: string[] = [];
+        const save = async (input: Sent) => {
+          const { mutationId } = input;
+          const refuse = (more: object = {}) =>
+            new OfficeSaveError({
+              message: "no",
+              mutationId,
+              failure: "operation_failed",
+              ...more,
+            });
+          requests.push(mutationId);
+          const answer = requests.length > 1 ? answers.shift() : undefined;
+          const known = receipts.get(mutationId);
+          const refused = answer === "fails" || answer === "is read-only";
+          if (!answer || (requests.length === 2 && !refused)) {
+            const currentRevision = await officeRevision(disk);
+            if (known && known !== currentRevision)
+              throw refuse({ failure: "revision_conflict", currentRevision });
+            const earlier = disk;
+            const { revision } = known ? { revision: known } : await store(input);
+            receipts.set(mutationId, revision);
+            if (!answer) return { mutationId, revision };
+            disk = earlier;
+          }
+          if (answer === "is lost") throw new TypeError("offline");
+          if (answer === "fails") throw refuse({ publicationOutcome: "unchanged" });
+          if (answer === "is read-only") throw refuse({ failure: "read_only_in_files" });
+          throw refuse(answer === "needs recovery" ? { failure: "recovery_required" } : {});
+        };
+        return { save, requests };
+      };
+      const unresolved: Answer[][] = [
+        ["is lost"],
+        ["is lost", "says nothing"],
+        ["is lost", "says nothing", "says nothing"],
+        ["is lost", "says nothing", "is lost", "says nothing"],
+        ["is lost", "fails"],
+        ["is lost", "fails", "fails"],
+        ["is lost", "is read-only", "is read-only"],
+        ["is lost", "needs recovery"],
+        ["is lost", "needs recovery", "needs recovery"],
+        ["says nothing", "says nothing"],
+        ["needs recovery"],
+        ["needs recovery", "needs recovery"],
+      ];
+
+      it.each(unresolved.map((answers) => [answers.join(", "), answers] as const))(
+        "leaves alone what was put back, however often it is saved: %s",
+        async (_, answers) => {
+          const { save, requests } = server(...answers);
+          const { document, earlier } = await confirmed(save);
+          for (let i = 0; i < 8; i++) await document.save();
+          expect(disk).toBe(earlier);
+          expect(new Set(requests).size).toBe(2);
+          expect(document.snapshot()).toMatchObject({ dirty: true, changed: true });
+          // Edits, and undoing them, go on.
+          await run(document, enter("B14", "7"), undo, enter("B14", "8"));
+          await document.close();
+          const later = await open("ask", save);
+          expect(later.waits).toBe(true);
+          await later.save();
+          await later.close();
+          expect(disk).toBe(earlier);
+          const kept = await open("keep", save);
+          expect(kept.snapshot()).toMatchObject({ dirty: true, changed: false });
+          await kept.save();
+          expect(kept.snapshot()).toMatchObject({ dirty: false, changed: false });
+          expect(cell("B14")).toContain("<v>8</v>");
+          await run(kept, enter("C3", "101"));
+          await kept.save();
+          expect(kept.snapshot()).toMatchObject({ dirty: false, message: undefined });
+          await kept.close();
+          await quiet("101");
+        },
+      );
+
+      it("asks when the server never tells, instead of sending the same for ever", async () => {
+        const { save, requests } = server(
+          ...Array.from({ length: 9 }, () => "says nothing" as const),
+        );
+        const { document, earlier } = await confirmed(save);
+        const kinds: unknown[] = [];
+        for (let i = 0; i < 4; i++) {
+          await document.save();
+          const { message, changed, unsure } = document.snapshot();
+          kinds.push(changed ? { unsure } : message?.kind);
+        }
+        expect(kinds).toEqual(["unconfirmed", "unconfirmed", { unsure: true }, { unsure: true }]);
+        expect(requests).toHaveLength(3);
+        expect(requests[2]).toBe(requests[1]);
+        await document.close();
+        const kept = await open("keep", store);
+        expect(disk).toBe(earlier);
+        await kept.save();
+        await kept.close();
+        await quiet("99");
+      });
+
+      it.each(["discard", "undo"] as const)("goes on after %s", async (how) => {
+        const { save } = server("is lost", "says nothing", "says nothing");
+        const { document, earlier } = await confirmed(save);
+        for (let i = 0; i < 4; i++) await document.save();
+        await document.close();
+        const next = await open(how === "undo" ? "keep" : how, save);
+        if (how === "undo") await run(next, undo);
+        expect(next.snapshot()).toMatchObject({ dirty: false, changed: false });
+        expect(disk).toBe(earlier);
+        await run(next, enter("B14", "8"));
+        await next.save();
+        expect(next.snapshot()).toMatchObject({ dirty: false, changed: false });
+        await next.close();
+        expect(cell("B14")).toContain("<v>8</v>");
+        await quiet("55");
+      });
+
+      it.each([
+        ["fails", ["fails", "fails", "fails"]],
+        ["is read-only", ["is read-only", "is read-only"]],
+      ] as const)("does not ask when each save surely failed: %s", async (_, answers) => {
+        const { save, requests } = server(...answers);
+        const { document } = await confirmed(save);
+        for (const _answer of answers) {
+          await document.save();
+          expect(document.snapshot()).toMatchObject({ dirty: true, changed: false });
+          expect(document.snapshot().message?.kind).toBe("failed");
+        }
+        await document.close();
+        const next = await open("ask", save);
+        expect(next.waits).toBe(false);
+        await next.save();
+        expect(next.snapshot()).toMatchObject({ dirty: false, message: undefined });
+        expect(requests).toHaveLength(answers.length + 2);
+        await next.close();
+        await quiet("99");
       });
     });
 
@@ -3125,12 +3273,15 @@ describe("keeping edits when the file changed", () => {
         await quiet("55");
       });
 
-      it("asks when the same save cannot be sent again, and once only", async () => {
-        const { document, earlier, save, ends } = await slow("is unclear");
+      it("sends the same request again after one that needs recovery, and asks once only", async () => {
+        const { document, earlier, save, ends, requests } = await slow("is unclear");
         await document.close();
         const next = await open("ask", save);
         await ends();
-        expect(next.snapshot()).toMatchObject({ changed: true, unsure: true });
+        expect(next.snapshot()).toMatchObject({ changed: false, message: { kind: "recovery" } });
+        await next.save();
+        expect(requests[2]).toBe(requests[1]);
+        expect(next.snapshot().changed).toBe(true);
         await next.save();
         expect(disk).toBe(earlier);
         await next.close();
@@ -3202,13 +3353,18 @@ describe("keeping edits when the file changed", () => {
       it.each([true, false])(
         "goes by the second request when the first is found to have arrived: seen on opening %s",
         async (seen) => {
+          // Keep went on without knowing of 99, which arrives after all. Then 77 is saved.
           const resume = Promise.withResolvers<void>();
           let saves = 0;
-          let first!: Uint8Array<ArrayBuffer>;
+          let late!: Sent;
           const answers = new Map<string, string>();
           const save = async (input: Sent) => {
             const { mutationId } = input;
-            const known = answers.get(mutationId);
+            saves += 1;
+            if (saves === 2) {
+              late = input;
+              throw new TypeError("offline");
+            }
             const conflict = async () =>
               new OfficeSaveError({
                 message: "no",
@@ -3216,26 +3372,27 @@ describe("keeping edits when the file changed", () => {
                 failure: "revision_conflict",
                 currentRevision: await officeRevision(disk),
               });
+            const known = answers.get(mutationId);
             if (known && known !== (await officeRevision(disk))) throw await conflict();
-            saves += 1;
             if (saves === 3) await resume.promise;
-            if (saves === 2 || saves === 4) {
-              const { revision } = await store(input);
-              answers.set(mutationId, revision);
-              first ??= disk;
-              // The second is put back to what the first left.
-              if (saves === 4) disk = first;
-              if (saves === 4) throw new TypeError("offline");
-              throw new OfficeSaveError({ message: "?", mutationId, failure: "recovery_required" });
-            }
-            return store(input);
+            const before = disk;
+            const { revision } = await store(input);
+            answers.set(mutationId, revision);
+            if (saves < 4) return { mutationId, revision };
+            // The second is put back to what the first left.
+            disk = before;
+            throw new TypeError("offline");
           };
           const { document, earlier } = await confirmed(save);
           await document.save();
-          await run(document, enter("C3", "77"));
-          const saving = document.save();
-          await vi.waitFor(() => expect(saves).toBe(3));
           await document.close();
+          const chosen = await open("keep", save);
+          await run(chosen, enter("C3", "77"));
+          const saving = chosen.save();
+          await vi.waitFor(() => expect(saves).toBe(3));
+          await store(late);
+          const first = disk;
+          await chosen.close();
           if (!seen) disk = earlier;
           const next = await open("ask", save);
           disk = first;
