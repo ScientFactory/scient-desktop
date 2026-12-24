@@ -120,7 +120,7 @@ describe("an agent's compute session", () => {
         // A package install starts the session but has nowhere to say it.
         yield* ownedSession(scope, "python", owner);
         expect((yield* ownedSession(scope, "python", owner)).notice).toContain(
-          "The server restarted",
+          "ended at 2026-12-18T09:00:00.000Z: The server restarted while this session was running.",
         );
       }),
     );
