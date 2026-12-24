@@ -769,6 +769,11 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
         let nextWarningOrdinal = 0;
         // SCIENT-FORK: each plan the agent proposes is its own card.
         let proposedPlans = 0;
+        // SCIENT-FORK: the agent's "No API key … Use /login" reads as Scient's words wherever it shows.
+        const agentFailureText = (text: string | undefined) =>
+          (target.driverKind === "scient" && text !== undefined
+            ? scientAgentMissingSignIn(text)
+            : undefined) ?? text;
         let retrySequence = 0;
         let retryId: string | undefined;
         let retryProgress:
@@ -1079,11 +1084,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                     type: "error",
                     failure: makeProviderFailure({
                       message: client.redaction.text(
-                        (target.driverKind === "scient" && event.finalError !== undefined
-                          ? scientAgentMissingSignIn(event.finalError)
-                          : undefined) ??
-                          event.errorMessage ??
-                          event.finalError ??
+                        agentFailureText(event.errorMessage ?? event.finalError) ??
                           (event.success
                             ? `${target.name} model request recovered.`
                             : `${target.name} model request failed.`),
@@ -1097,7 +1098,7 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
               }
               if (event.type === "retry_fallback_applied")
                 return notice(
-                  `${target.name} switched from ${event.from ?? "the requested model"} to ${event.to ?? "a fallback model"}${event.reason ? `: ${event.reason}` : "."}`,
+                  `${target.name} switched from ${event.from ?? "the requested model"} to ${event.to ?? "a fallback model"}${event.reason ? `: ${agentFailureText(event.reason)}` : "."}`,
                 );
               // SCIENT-FORK: the agent's "Run /login" advice becomes Scient's, and the accounts refresh.
               const signedOut =

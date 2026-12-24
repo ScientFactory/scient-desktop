@@ -17,9 +17,12 @@ export function scientAgentSignedOutNotice(event: {
   return `${message.replace(TERMINAL_ADVICE, "")} Sign in again with Reconnect in the composer, or in Settings › Providers.`;
 }
 
-/** The agent's two texts for a model it has no usable credential for: a run, and a refused prompt. */
+/**
+ * The agent's two texts for a model it has no usable credential for: a run, and a refused prompt.
+ * The reason for switching to a fallback model puts "Request failed: " before the first.
+ */
 const MISSING_CREDENTIAL =
-  /^No API key (?:for provider: \S+$|found for \S+\.\s+Use \/login, set an API key environment variable\b)/u;
+  /^(?:Request failed: )?No API key (?:for provider: \S+$|found for \S+\.\s+Use \/login, set an API key environment variable\b)/u;
 
 /**
  * Scient's wording when the agent found no usable credential for the model, or undefined for any
@@ -29,5 +32,5 @@ const MISSING_CREDENTIAL =
  */
 export function scientAgentMissingSignIn(detail: string): string | undefined {
   if (!MISSING_CREDENTIAL.test(detail.trim())) return undefined;
-  return "Scient Agent couldn't use this model's sign-in. It may have expired. Try again, or sign in again in Settings › Providers.";
+  return "Scient Agent couldn't use this model's account. Its sign-in may have expired. Try again, or check the account in Settings › Providers.";
 }

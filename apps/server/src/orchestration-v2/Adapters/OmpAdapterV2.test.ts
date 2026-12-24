@@ -1494,7 +1494,7 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
   );
 
   const missingSignInWording =
-    "Scient Agent couldn't use this model's sign-in. It may have expired. Try again, or sign in again in Settings › Providers.";
+    "Scient Agent couldn't use this model's account. Its sign-in may have expired. Try again, or check the account in Settings › Providers.";
   const refusedPrompt =
     "No API key found for test.\n\nUse /login, set an API key environment variable, or create /tmp/agent.db";
   const failedRun = (errorMessage: string, error: Record<string, unknown>) => (id: unknown) => {
@@ -1566,6 +1566,54 @@ it.layer(TestLayer)("OmpAdapterV2", (it) => {
           assert.equal(yield* Ref.get(reads), expected.reads);
         }),
       ),
+  );
+
+  it.effect("explains a missing sign-in in the retry and fallback it causes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const peer = scriptedOmpRpc({ models: [], initial: { provider: "test", id: "selected" } });
+        const h = yield* harness(false, {
+          makeProcess: peer.makeProcess,
+          target: scientAgentTarget,
+        });
+        yield* h.runtime.startTurn(h.input);
+        yield* peer.promptDelivered();
+        const missing = "No API key for provider: test";
+        yield* peer.emit([
+          { type: "agent_start" },
+          {
+            type: "retry_fallback_applied",
+            from: "test/first",
+            to: "test/second",
+            reason: `Request failed: ${missing}`,
+          },
+          { type: "auto_retry_start", attempt: 1, maxAttempts: 2, errorMessage: missing },
+          { type: "auto_retry_end", success: false, attempt: 1, finalError: missing },
+        ]);
+        yield* h.takeUntil(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.status === "failed",
+        );
+        const shown = h.recorded.flatMap((event) =>
+          event.type !== "turn_item.updated"
+            ? []
+            : event.turnItem.type === "error"
+              ? [event.turnItem.failure.message]
+              : event.turnItem.type === "system_notice"
+                ? [event.turnItem.message]
+                : [],
+        );
+        assert.deepEqual(
+          [...new Set(shown)],
+          [
+            `Scient Agent switched from test/first to test/second: ${missingSignInWording}`,
+            missingSignInWording,
+          ],
+        );
+      }),
+    ),
   );
 
   it.effect("reports a model account's sign-in as working after a turn on it succeeds", () =>
