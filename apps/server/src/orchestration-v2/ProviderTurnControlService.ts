@@ -34,6 +34,7 @@ import { ScientSkillSessionPlanner } from "../scient/skills/ScientSkillSession.t
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ServerConfig } from "../config.ts";
 import {
+  ImmediateStartInterrupts,
   makeInterruptPendingStart,
   type InterruptPendingStart,
 } from "./scient-fork/PendingStartInterrupt.ts";
@@ -386,7 +387,13 @@ export const layer: Layer.Layer<
       }),
       interrupt,
       // SCIENT-FORK:START — interrupt a run whose native start receipt is pending.
-      interruptPendingStart: makeInterruptPendingStart({ projections, interrupt }),
+      interruptPendingStart: makeInterruptPendingStart({
+        projections,
+        interrupt,
+        immediate: yield* ImmediateStartInterrupts,
+        awaitConfirmation: (threadId, target) =>
+          awaitSettled(threadId, target).pipe(Effect.timeoutOption(INTERRUPT_CONFIRMATION_TIMEOUT)),
+      }),
       // SCIENT-FORK:END
       interruptAndAwaitTerminal: Effect.fn("ProviderTurnControlService.interruptAndAwaitTerminal")(
         function* (input) {
@@ -617,4 +624,4 @@ export const layer: Layer.Layer<
       ),
     });
   }),
-);
+).pipe(Layer.provide(ImmediateStartInterrupts.layer)); // SCIENT-FORK

@@ -100,7 +100,8 @@ import { makeRunningForkTextSnapshots } from "./scient-fork/runningForkSource.ts
 // SCIENT-FORK:START — refused child threads cannot route or reserve positions.
 import { makeRefusedChildThreads } from "./scient-fork/RefusedChildThreads.ts";
 // SCIENT-FORK:END
-// SCIENT-FORK:START — a Stop before native acceptance settles the declined start.
+// SCIENT-FORK:START — Stop before a receipt handles both accepted and declined starts.
+import { ImmediateStartInterrupts } from "./scient-fork/PendingStartInterrupt.ts";
 import {
   cancelDeclinedPendingStart,
   settleCancelledStart,
@@ -903,6 +904,7 @@ export const layer: Layer.Layer<
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const immediateInterrupts = yield* ImmediateStartInterrupts; // SCIENT-FORK
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1656,6 +1658,11 @@ export const layer: Layer.Layer<
         // continuation. Unlike the root's, these must hold the stream past owner loss.
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
+        // SCIENT-FORK:START — retire the live interrupt on failure or subscription close.
+        const clearImmediateInterrupt = Effect.sync(() => {
+          immediateInterrupts.delete(input.attempt.id);
+        });
+        // SCIENT-FORK:END
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -2595,6 +2602,9 @@ export const layer: Layer.Layer<
           const shouldStartProviderTurn = input.shouldStartProviderTurn;
           if (deliveredEvent && startedRootTurn !== undefined && shouldStartProviderTurn) {
             rootTurnOwnershipChecked = true;
+            // SCIENT-FORK:START — register before the receipt is visible to the durable Stop.
+            immediateInterrupts.set(input.attempt.id, startedRootTurn.id);
+            // SCIENT-FORK:END
             // Stop plans under this lock from stored turns. Storing the first turn and rechecking
             // the attempt under it means Stop either saw the turn or already settled the run.
             const [stored, owned] = yield* threadCommands.withLock(
@@ -2605,6 +2615,7 @@ export const layer: Layer.Layer<
               ]),
             );
             storedEventCount = stored;
+            if (owned) yield* clearImmediateInterrupt; // SCIENT-FORK
             if (!owned) {
               // Steering also supersedes an attempt. Only a recorded Stop should end its children.
               const closeSession =
@@ -2618,6 +2629,7 @@ export const layer: Layer.Layer<
                     ...(closeSession ? { requestRuntimeRestart: true } : {}),
                   }),
                 ),
+                Effect.onError(() => clearImmediateInterrupt), // SCIENT-FORK
                 Effect.catchCauseIf(
                   (cause) => !Cause.hasInterruptsOnly(cause),
                   (cause) =>
@@ -3009,6 +3021,7 @@ export const layer: Layer.Layer<
                 }),
             ),
             Effect.ensuring(endPreviewActivity),
+            Effect.ensuring(clearImmediateInterrupt), // SCIENT-FORK
             Effect.ensuring(subscriptionLifetime.close),
           );
 
@@ -3271,4 +3284,4 @@ export const layer: Layer.Layer<
       }),
     } satisfies RunExecutionServiceV2Shape);
   }),
-);
+).pipe(Layer.provide(ImmediateStartInterrupts.layer)); // SCIENT-FORK

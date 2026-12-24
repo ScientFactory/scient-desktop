@@ -75,3 +75,55 @@ describe("Spec: scheduled steer-or-start sends under Scient's run modes", () => 
     );
   });
 });
+
+describe("Spec: Stop between native acceptance and the first turn receipt", () => {
+  const story = Story.make({ name: "stop-after-acceptance" });
+  const thread = Thread.ref("stop-after-acceptance");
+  const lateReceipt = [
+    Story.when(Thread.create(thread)),
+    Story.when(Thread.send(thread, "first")),
+    Story.call(Provider.startTurn, { threadId: thread, text: "first" }),
+    Story.succeed(Provider.startTurn),
+    Story.when(Thread.stop(thread)),
+    Story.runs(thread, ["running"]),
+    Story.emit(Provider.turnRunning(thread)),
+    Story.call(Provider.interruptTurn, { threadId: thread }),
+  ];
+
+  it.effect("sends one interrupt even when the outbox retries before the provider answers", () =>
+    story(
+      ...lateReceipt,
+      Story.advance("1 second"),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.runs(thread, ["interrupted"]),
+      Story.when(Thread.send(thread, "next")),
+      Story.turnStarts(thread, "next"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["interrupted", "completed"]),
+    ),
+  );
+
+  it.effect("retries when the immediate interrupt is accepted without a terminal event", () =>
+    story(
+      ...lateReceipt,
+      Story.succeed(Provider.interruptTurn),
+      Story.advance("1 second"),
+      Story.advance("2 seconds"),
+      Story.call(Provider.interruptTurn, { threadId: thread, requestRuntimeRestart: true }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(thread)),
+      Story.runs(thread, ["interrupted"]),
+    ),
+  );
+
+  it.effect("retries a failed immediate interrupt through the durable Stop", () =>
+    story(
+      ...lateReceipt,
+      Story.fail(Provider.interruptTurn, Provider.interruptError("temporary failure")),
+      Story.advance("1 second"),
+      Story.turnInterrupts(thread),
+      Story.runs(thread, ["interrupted"]),
+    ),
+  );
+});

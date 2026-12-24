@@ -10,9 +10,12 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type * as EventSink from "../EventSink.ts";
 import type * as ProjectionStore from "../ProjectionStore.ts";
 import type { ProviderTurnControlServiceV2Shape } from "../ProviderTurnControlService.ts";
 import type { PendingOrchestrationEffectV2 } from "../EffectOutbox.ts";
@@ -60,14 +63,33 @@ export type InterruptPendingStart = (
   input: PendingStartInterruptOwner & { readonly threadId: ThreadId },
 ) => Effect.Effect<Option.Option<ProviderTurnId>, ProviderRunInterruptError>;
 
+/** In-memory only. Recovery and receipts ingested without a live run have no immediate interrupt. */
+export class ImmediateStartInterrupts extends Context.Service<
+  ImmediateStartInterrupts,
+  Map<RunAttemptId, ProviderTurnId>
+>()("t3/orchestration-v2/scient-fork/PendingStartInterrupt/ImmediateStartInterrupts") {
+  static readonly layer = Layer.sync(
+    ImmediateStartInterrupts,
+    () => new Map<RunAttemptId, ProviderTurnId>(),
+  );
+}
+
 export const makeInterruptPendingStart =
   (deps: {
     readonly projections: ProjectionStore.ProjectionStoreV2Shape;
     readonly interrupt: ProviderTurnControlServiceV2Shape["interrupt"];
+    readonly immediate: ReadonlyMap<RunAttemptId, ProviderTurnId>;
+    readonly awaitConfirmation: (
+      threadId: ThreadId,
+      target: ProjectionStore.ProjectionProviderControlTarget,
+    ) => Effect.Effect<
+      Option.Option<void>,
+      EventSink.EventSinkV2Error | ProjectionStore.ProjectionStoreV2Error
+    >;
   }): InterruptPendingStart =>
   (input) => {
     const { projections, interrupt } = deps;
-    return Effect.gen(function* () {
+    const runningTurnId = Effect.gen(function* () {
       const projection = yield* projections.getThreadRecords(input.threadId, [
         "runs",
         "attempts",
@@ -75,8 +97,7 @@ export const makeInterruptPendingStart =
         "providerThreads",
         "providerTurns",
       ]);
-      if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null)
-        return Option.none();
+      if (projection.thread.deletedAt !== null || projection.thread.archivedAt !== null) return;
       const run = projection.runs.find((candidate) => candidate.id === input.runId);
       if (
         run === undefined ||
@@ -85,7 +106,7 @@ export const makeInterruptPendingStart =
         run.providerThreadId !== input.providerThreadId ||
         projection.thread.activeProviderThreadId !== input.providerThreadId
       )
-        return Option.none();
+        return;
       const attempt = projection.attempts.find(
         (candidate) => candidate.id === input.expectedAttemptId,
       );
@@ -111,7 +132,7 @@ export const makeInterruptPendingStart =
         thread.providerInstanceId !== run.providerInstanceId ||
         thread.providerSessionId !== input.providerSessionId
       )
-        return Option.none();
+        return;
       const turn = projection.providerTurns.findLast(
         (candidate) =>
           candidate.runAttemptId === attempt.id &&
@@ -125,12 +146,28 @@ export const makeInterruptPendingStart =
           runId: input.runId,
           reason: "receipt_pending",
         });
-      if (turn.status !== "running") return Option.none();
+      return turn.status === "running" ? turn.id : undefined;
+    });
+    return Effect.gen(function* () {
+      // Both the first receipt and terminal cleanup can race the projection read.
+      const immediate = deps.immediate.get(input.expectedAttemptId);
+      const turnId = yield* runningTurnId;
+      if (turnId === undefined) return Option.none();
+      if (immediate === turnId || deps.immediate.get(input.expectedAttemptId) === turnId) {
+        // The first receipt already prompted an interrupt. Give its terminal event time
+        // to commit, then recheck the entire Stop owner before retrying a stalled turn.
+        yield* deps.awaitConfirmation(input.threadId, {
+          providerThreadId: input.providerThreadId,
+          providerTurnId: turnId,
+          attemptId: input.expectedAttemptId,
+        });
+        if ((yield* runningTurnId) !== turnId) return Option.none();
+      }
       yield* interrupt({
         threadId: input.threadId,
         providerSessionId: input.providerSessionId,
-        providerThreadId: thread.id,
-        providerTurnId: turn.id,
+        providerThreadId: input.providerThreadId,
+        providerTurnId: turnId,
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -142,7 +179,7 @@ export const makeInterruptPendingStart =
             }),
         ),
       );
-      return Option.some(turn.id);
+      return Option.some(turnId);
     }).pipe(
       Effect.mapError((cause) =>
         isProviderRunInterruptError(cause)
