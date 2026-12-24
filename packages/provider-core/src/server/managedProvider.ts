@@ -38,6 +38,8 @@ interface ProviderSnapshotState {
   readonly checked: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
+  // SCIENT-FORK: the last account list a check read; a failed check has none.
+  readonly accounts: NonNullable<ServerProvider["connection"]>["accounts"];
 }
 
 function withUsageLimits(
@@ -158,6 +160,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     usageAuthLabel: undefined,
     checked: false,
     published: true,
+    accounts: initialSnapshot.connection?.accounts,
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const recheckPendingRef = yield* Ref.make(false);
@@ -383,7 +386,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : state.snapshot.auth.workspaceId;
           const retainedSnapshot = settingsDiffer
             ? probedSnapshot
-            : retainUnavailableAgentModels(state.snapshot, probedSnapshot);
+            : retainUnavailableAgentModels(state.snapshot, probedSnapshot, state.accounts);
           const usageAuthLabel =
             !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
@@ -412,6 +415,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               usageAuthLabel,
               checked: true,
               published: !deferPublish,
+              accounts:
+                probedSnapshot.connection?.accounts ??
+                (settingsDiffer ? undefined : state.accounts),
             },
           ] as const;
         });
