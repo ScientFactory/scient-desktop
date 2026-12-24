@@ -298,7 +298,8 @@ export class DocumentPersistenceCoordinator<
   private conflictStops = 0;
   /**
    * A flush that stops on a conflict ended on one, or on this failure. Nothing is written until
-   * a local edit, an ordinary save or `retry`: reads, timers and reconnects don't count.
+   * a local edit or an ordinary save, which `retry` is after a failure: reads, timers and
+   * reconnects don't count.
    */
   private stopped: { readonly error: unknown } | null = null;
   private writeOperation: { readonly id: number; readonly intent: DocumentSaveIntent } | null =
@@ -786,9 +787,6 @@ export class DocumentPersistenceCoordinator<
           ? (saved) => {
               resolve(saved);
               this.conflictStops -= 1;
-              // An ordinary save may already be keeping the local text; it isn't this flush's to stop.
-              if (this.snapshot.conflict !== null && !this.keepingLocal)
-                this.stopped ??= { error: null };
             }
           : resolve,
       );
@@ -1279,6 +1277,9 @@ export class DocumentPersistenceCoordinator<
       this.saveFailures = 0;
       if (this.saveDue || this.stopped !== null) this.snapshot = { ...this.snapshot, error: null };
     }
+    // An ordinary save may already be keeping the local text; it isn't a stopping flush's to end.
+    if (this.conflictStops > 0 && this.snapshot.conflict !== null && !this.keepingLocal)
+      this.stopped ??= { error: null };
     // Attention holds every save by itself, until the person's review sends the text on.
     if (!needsPublication || this.snapshot.attention !== null) this.stopped = null;
     if (

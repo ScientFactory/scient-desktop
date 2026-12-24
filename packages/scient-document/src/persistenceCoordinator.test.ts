@@ -267,7 +267,13 @@ describe("DocumentPersistenceCoordinator flushes that stop on a conflict", () =>
     const h = fixture({ keepLocalOverConflicts: true });
     h.coordinator.change("a=mine\nb=1\n");
     h.setDisk("a=theirs\nb=1\n");
+    const paused: boolean[] = [];
+    h.coordinator.subscribe(() => {
+      const { conflict, savePaused } = h.coordinator.getSnapshot();
+      if (conflict !== null) paused.push(savePaused);
+    });
     expect(await h.coordinator.flushNow({ stopOnConflict: true })).toBe(false);
+    expect(paused[0]).toBe(true);
     expect(h.disk().source).toBe("a=theirs\nb=1\n");
     expect(h.write).toHaveBeenCalledTimes(1);
     // The review's step (M3): nothing is written once the flush has ended.

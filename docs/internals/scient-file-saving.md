@@ -80,7 +80,8 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
   until a later save lands. A failure reported as `"unchanged"` leaves no such doubt.
   `flushNow({ stopOnConflict: true })` is the exception for a caller that must not
   overwrite, such as LaTeX build preparation. Once it ends on a conflict or a failed
-  write, nothing is written until an edit, an ordinary save or `retry`. A timer, a
+  write, nothing is written until an edit or an ordinary save. `retry` also goes on after a
+  failed write, but does nothing while a conflict is open. A timer, a
   reconnect or a read of the file, whatever it finds, cannot resume it. A failed write
   retains its intent and stays shown, with **Retry** in the shared notice (`savePaused`).
 - A draft restored from an earlier session that conflicts with the file writes
