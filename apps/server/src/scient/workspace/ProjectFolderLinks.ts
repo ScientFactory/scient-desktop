@@ -24,6 +24,8 @@ export class ProjectFolderLinkError extends Schema.TaggedError<ProjectFolderLink
 
 const DEVELOPER_MODE =
   "turn on Developer Mode (Windows Settings → System → For developers) and try again";
+/** Junctions and hard links need no privilege, so refusing them too points at the folder itself. */
+const WRITABLE_LOCATION = `check that you can write to the worktree location in Settings → Worktrees, or ${DEVELOPER_MODE}`;
 
 /** The system's error code (`EPERM`, `EXDEV`) behind a platform error, when it kept one. */
 const errorCode = ({ reason }: PlatformError.PlatformError): unknown => {
@@ -78,7 +80,7 @@ export const linkProjectEntry = (input: {
             yield* Effect.tryPromise({
               try: () => NodeFSP.symlink(source, link, "junction"),
               catch: (cause) =>
-                refused(source, "a junction could not be made either", DEVELOPER_MODE, cause),
+                refused(source, "a junction could not be made either", WRITABLE_LOCATION, cause),
             });
             // A mapped network drive passes the check above; a junction to it does not resolve.
             const reached = yield* fileSystem.stat(link).pipe(Effect.option);
@@ -111,7 +113,12 @@ export const linkProjectEntry = (input: {
                       `${DEVELOPER_MODE}, or choose a worktree location on the project's drive in Settings → Worktrees`,
                       cause,
                     )
-                  : refused(source, "a hard link could not be made either", DEVELOPER_MODE, cause),
+                  : refused(
+                      source,
+                      "a hard link could not be made either",
+                      WRITABLE_LOCATION,
+                      cause,
+                    ),
               ),
             );
         }),
