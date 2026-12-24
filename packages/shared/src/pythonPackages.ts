@@ -134,15 +134,11 @@ export const PYTHON_IMPORT_DISTRIBUTIONS: ReadonlyMap<string, string> = new Map(
   ["OpenSSL", "pyopenssl"],
   ["serial", "pyserial"],
   ["magic", "python-magic"],
-  ["win32api", "pywin32"],
-  ["win32com", "pywin32"],
-  ["pythoncom", "pywin32"],
   ["pdfminer", "pdfminer.six"],
   ["dns", "dnspython"],
   ["git", "gitpython"],
   ["zmq", "pyzmq"],
   ["tabula", "tabula-py"],
-  ["osgeo", "gdal"],
 ]);
 
 /**

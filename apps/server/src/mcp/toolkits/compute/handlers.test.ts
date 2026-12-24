@@ -118,7 +118,6 @@ describe("adding a Python package for an agent", () => {
     pythonVersion: "3.13.1",
     into: "scient" as const,
     installed: ["pymupdf==1.26.0"],
-    changed: [],
     recorded: null,
     note: "",
   };
@@ -131,7 +130,7 @@ describe("adding a Python package for an agent", () => {
       let reads = 0;
       const adds: Array<unknown> = [];
       const gateway = {
-        listSessions: () => Effect.succeed([]),
+        ownedSessions: () => Effect.succeed([]),
         startSession: () => Effect.succeed(record({ status: "starting", runtime: null })),
         getSession: () =>
           Effect.sync(() => {

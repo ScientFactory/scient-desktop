@@ -291,6 +291,7 @@ export function makeNotebookRuns(deps: {
         languageId: ComputeLanguageId.make(receipt.language),
         executable: null,
         owner: { _tag: "file", path: request.scriptPath },
+        requester: request.threadId === undefined ? "person" : "agent",
         notebookRun: { executionId, parameters: parameterEnvironment },
       });
       const cellIds = new Map(cells.map(({ executionId, cellId }) => [executionId, cellId]));

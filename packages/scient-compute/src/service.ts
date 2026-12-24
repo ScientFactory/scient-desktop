@@ -12,6 +12,7 @@ import {
   ComputeExecutionActor,
   ComputeExecutionSource,
   ComputeProjectId,
+  ComputeRequester,
   ComputeSessionOwner,
 } from "./record.ts";
 
@@ -85,6 +86,7 @@ export const ComputeStartSessionInput = Schema.Struct({
   languageId: ComputeLanguageId,
   label: Label,
   owner: Schema.optional(ComputeSessionOwner),
+  requester: Schema.optional(ComputeRequester),
   workingDirectory: ShortText,
   configuredExecutable: Schema.NullOr(ShortText),
   /** An explicit per-session choice, distinct from the environment's default preference. */

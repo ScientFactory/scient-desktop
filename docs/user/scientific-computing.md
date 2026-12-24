@@ -204,11 +204,14 @@ Scient does not guess. Ask the agent instead: it can read your code and add any 
 submodules get no action.
 
 When the agent adds a package and the session runs your project's own virtual environment (such as
-`.venv` in the project folder), the package goes into that environment instead, installed with uv,
-so the code also runs outside Scient. In a uv project (`pyproject.toml` and `uv.lock`) it is added
-with `uv add`, which records it in both files; otherwise a `requirements.txt` at the project root
-gets a line such as `pyyaml>=6.0.3`. Any other Python (the installation itself, a conda
-environment, or a virtual environment kept outside the project) is never changed: the package goes
+`.venv` directly in the project folder), the package goes into that environment instead, installed
+with uv, so the code also runs outside Scient. In a uv project (`pyproject.toml` and `uv.lock`) it
+is added with `uv add`, which records it in both files; otherwise a `requirements.txt` at the
+project root gets a line such as `pyyaml>=6.0.3`. A package the file already lists is installed as
+listed, and a file that is generated, pinned by hash or not UTF-8 text is left alone. Scient never
+replaces a version you already have: if the package needs that, nothing changes and the agent is
+told which packages conflict. Any other Python (the installation itself, a conda environment, or a
+virtual environment kept anywhere else) is never changed: the package goes
 in Scient's folder beside it, and the agent is told that nothing in the project records it. Tell
 the agent to leave your project environment alone and it adds the package to Scient's folder there
 too.

@@ -5,6 +5,8 @@ import {
   AnalysisRunSnapshot,
   AnalysisRuntimeId,
   AnalysisSourceRevision,
+  analysisAgentThread,
+  analysisRunAgentThread,
   summarizeAnalysisRun,
 } from "./index.ts";
 
@@ -86,7 +88,15 @@ describe("analysis run record", () => {
     const agentThreadId =
       "thread:delegated-task:command%3Amcp%3Acfa2a2a9-0676-4514-8bcc-e48299b33d35%3Adelegate-task%3A166310fb-5d83-4e12-b995-b8ae95ab4d13";
     expect(agentThreadId.length).toBeGreaterThan(128);
-    const encoded = encodeRun({ ...run, agentThreadId });
-    expect(decodeRun(encoded).agentThreadId).toBe(agentThreadId);
+    const encoded = encodeRun({ ...run, ...analysisAgentThread(agentThreadId) });
+    expect(analysisRunAgentThread(decodeRun(encoded))).toBe(agentThreadId);
+    // Versions before `longAgentThreadId` refuse a longer `agentThreadId` and lose the history.
+    expect(encoded.agentThreadId).toBeUndefined();
+  });
+
+  it("keeps an ordinary agent thread where older versions read it", () => {
+    const encoded = encodeRun({ ...run, ...analysisAgentThread("thread-1") });
+    expect(encoded.agentThreadId).toBe("thread-1");
+    expect(analysisRunAgentThread(decodeRun(encoded))).toBe("thread-1");
   });
 });

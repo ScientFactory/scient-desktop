@@ -8,8 +8,11 @@ import {
   type ComputeSessionOwner,
   type ComputeSessionRecord,
 } from "@t3tools/contracts/scient-compute";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as AgentInvocationContext from "../../../scient/operations/AgentInvocationContext.ts";
 import { consumeAgentWorkspace } from "../../../scient/operations/AgentWorkspaceScope.ts";
@@ -26,8 +29,10 @@ const LANGUAGE_ALIASES: Readonly<Record<string, string>> = { py: "python", jl: "
 type ToolErrorCode = ConstructorParameters<typeof ScientComputeToolError>[0]["code"];
 export const toolError = (code: ToolErrorCode, message: string) =>
   new ScientComputeToolError({ code, message });
-export const computeFailed = (error: { readonly message: string }) =>
-  toolError("compute-failed", error.message);
+const isToolError = Schema.is(ScientComputeToolError);
+/** Any failure as this toolkit's own; one that already is keeps its code. */
+export const computeFailed = (error: { readonly message: string }): ScientComputeToolError =>
+  isToolError(error) ? error : toolError("compute-failed", error.message);
 
 /** The thread's project and identity; every compute tool acts in the caller's own project. */
 export const agentScope = Effect.fn("ScientComputeToolkit.scope")(function* () {
@@ -76,6 +81,8 @@ export interface OwnedSession {
   readonly session: ComputeSessionRecord;
   /** Set when the namespace this owner last used is gone: replaced, or restarted. */
   readonly notice: string | null;
+  /** Run once a result carrying the notice is on its way. Until then a later call repeats it. */
+  readonly delivered: Effect.Effect<void>;
 }
 
 /**
@@ -106,80 +113,68 @@ const ownerKey = (scope: AgentScope, languageId: ComputeLanguageId, owner: Compu
     "\u0000",
   );
 
-/**
- * The live session this owner holds for the language, started on first use, and whether the
- * namespace the owner last ran code in is gone. `deliver` hands the notice over once; a caller
- * that cannot show it leaves it for the next one that can.
- */
-const findOrStartOwned = (
-  scope: AgentScope,
-  requestedLanguage: string | undefined,
-  owner: ComputeSessionOwner,
-  deliver: boolean,
-) => {
-  const languageId = agentComputeLanguageId(requestedLanguage);
-  const key = ownerKey(scope, languageId, owner);
-  return oneAtATime(
-    key,
-    findOrStart(scope, languageId, owner).pipe(
-      Effect.map(({ session, sessions, started }): OwnedSession => {
-        const seen = handed.get(key);
-        const previous = started ? endedPredecessor(sessions, session, owner) : null;
-        const restarted =
-          !started &&
-          seen !== undefined &&
-          seen.sessionId === session.sessionId &&
-          session.generation > seen.generation;
-        const notice =
-          previous !== null
-            ? replacedSessionNotice(previous, session)
-            : restarted
-              ? restartedSessionNotice(session)
-              : seen?.sessionId === session.sessionId
-                ? seen.notice
-                : null;
-        remember(key, {
-          sessionId: session.sessionId,
-          generation: session.generation,
-          notice: deliver ? null : notice,
-        });
-        return { session, notice };
-      }),
-    ),
-  );
+const handOver = (
+  key: string,
+  session: ComputeSessionRecord,
+  previous: ComputeSessionRecord | null,
+): OwnedSession => {
+  const seen = handed.get(key);
+  const same = seen?.sessionId === session.sessionId;
+  const notice =
+    previous !== null
+      ? replacedSessionNotice(previous, session)
+      : same && session.generation > seen.generation
+        ? restartedSessionNotice(session)
+        : same
+          ? seen.notice
+          : null;
+  remember(key, { sessionId: session.sessionId, generation: session.generation, notice });
+  const delivered = Effect.sync(() => {
+    const entry = handed.get(key);
+    if (entry?.notice === notice) handed.set(key, { ...entry, notice: null });
+  });
+  return { session, notice, delivered };
 };
 
-export const ownedSessionWithNotice = Effect.fn("ScientComputeToolkit.ownedSessionWithNotice")(
-  function* (scope: AgentScope, requestedLanguage: string | undefined, owner: ComputeSessionOwner) {
-    return yield* findOrStartOwned(scope, requestedLanguage, owner, true);
-  },
-  Effect.mapError(computeFailed),
-);
+/** Closing a runtime takes seconds; past this its room is no longer worth waiting for. */
+const CLOSING_WAIT = Duration.seconds(20);
 
-/** The live session this owner holds for the language, started on first use. */
-export const ownedSession = Effect.fn("ScientComputeToolkit.ownedSession")(function* (
-  scope: AgentScope,
-  requestedLanguage: string | undefined,
-  owner: ComputeSessionOwner,
-) {
-  return (yield* findOrStartOwned(scope, requestedLanguage, owner, false)).session;
-}, Effect.mapError(computeFailed));
+/** Waits until a session that is closing has ended and given back its place on the host. */
+const awaitClosed = (scope: AgentScope, session: ComputeSessionRecord) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const events = yield* scope.gateway.subscribeSessions({ cwd: scope.cwd });
+      yield* events.pipe(
+        Stream.filter(
+          (event) =>
+            (event._tag === "session-snapshot" || event._tag === "session-updated") &&
+            event.session.sessionId === session.sessionId &&
+            !isLive(event.session),
+        ),
+        Stream.runHead,
+      );
+      // Answers for an ended session only once its runtime is cleaned up.
+      yield* scope.gateway.getSession({ cwd: scope.cwd, sessionId: session.sessionId });
+    }),
+  ).pipe(Effect.timeoutOption(CLOSING_WAIT), Effect.ignore);
 
 const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(function* (
   scope: AgentScope,
   languageId: ComputeLanguageId,
   owner: ComputeSessionOwner,
 ) {
-  const sessions = yield* scope.gateway.listSessions({ cwd: scope.cwd });
-  const existing = sessions.find(
+  const find = scope.gateway.ownedSessions({ cwd: scope.cwd, owner });
+  let sessions = yield* find;
+  const open = sessions.filter(
     (session) =>
-      isLive(session) &&
-      session.lifetime !== "fresh" &&
-      session.languageId === languageId &&
-      session.owner !== undefined &&
-      JSON.stringify(session.owner) === JSON.stringify(owner),
+      isLive(session) && session.lifetime !== "fresh" && session.languageId === languageId,
   );
-  if (existing !== undefined) return { session: existing, sessions, started: false };
+  const existing = open.find((session) => session.status !== "stopping");
+  if (existing !== undefined) return { session: existing, previous: null };
+  if (open.length > 0) {
+    yield* Effect.forEach(open, (session) => awaitClosed(scope, session), { discard: true });
+    sessions = yield* find;
+  }
   // The same order as a person's Run: the project's environment comes first.
   const session = yield* scope.gateway.startSession({
     cwd: scope.cwd,
@@ -187,6 +182,59 @@ const findOrStart = Effect.fn("ScientComputeToolkit.findOrStartSession")(functio
     languageId,
     executable: null,
     owner,
+    requester: "agent",
   });
-  return { session, sessions, started: true };
+  return { session, previous: endedPredecessor(sessions, session, owner) };
 });
+
+/**
+ * The live session this owner holds for the language, started on first use, and whether the
+ * namespace the owner last ran code in is gone.
+ */
+export const ownedSession = Effect.fn("ScientComputeToolkit.ownedSession")(function* (
+  scope: AgentScope,
+  requestedLanguage: string | undefined,
+  owner: ComputeSessionOwner,
+) {
+  const languageId = agentComputeLanguageId(requestedLanguage);
+  const key = ownerKey(scope, languageId, owner);
+  return yield* oneAtATime(
+    key,
+    findOrStart(scope, languageId, owner).pipe(
+      Effect.map(({ session, previous }) => handOver(key, session, previous)),
+    ),
+  );
+}, Effect.mapError(computeFailed));
+
+/** A live session the agent named. Its own one says so when it was restarted since the last call. */
+export const namedSession = (scope: AgentScope, session: ComputeSessionRecord): OwnedSession =>
+  session.owner?._tag === "agent" &&
+  session.owner.threadId === scope.threadId &&
+  session.lifetime !== "fresh"
+    ? handOver(ownerKey(scope, session.languageId, session.owner), session, null)
+    : { session, notice: null, delivered: Effect.void };
+
+const CLOSED_REASONS: ReadonlySet<unknown> = new Set(["session-not-running", "session-terminal"]);
+/** The session ended or was closing when the request reached it, so nothing was admitted. */
+export const sessionClosed = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "reason" in error &&
+  CLOSED_REASONS.has(error.reason);
+
+/**
+ * Uses the owner's session. An idle one can close between the lookup and the request; then the
+ * session is looked up once more, which starts a new one, and the request is made again.
+ */
+export const useOwnedSession = <A, E extends { readonly message: string }, R>(
+  scope: AgentScope,
+  requestedLanguage: string | undefined,
+  owner: ComputeSessionOwner,
+  use: (held: OwnedSession) => Effect.Effect<A, E, R>,
+) => {
+  const attempt = ownedSession(scope, requestedLanguage, owner).pipe(Effect.flatMap(use));
+  return attempt.pipe(
+    Effect.catchIf(sessionClosed, () => attempt),
+    Effect.mapError(computeFailed),
+  );
+};

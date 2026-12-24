@@ -61,7 +61,6 @@ import {
   ComputeSubmitProjectExecutionInput,
   ComputeVerifyRuntimeInput,
   ComputeAddPythonLibraryInput,
-  ComputePythonPackageAddition,
 } from "../scientCompute.ts";
 import {
   ComputeResultsError,
@@ -336,7 +335,6 @@ const WsComputeAddPythonLibraryRpc = Rpc.make(
   SCIENT_SCIENTIFIC_WS_METHODS.computeAddPythonLibrary,
   {
     payload: ComputeAddPythonLibraryInput,
-    success: ComputePythonPackageAddition,
     error: ComputeRpcError,
   },
 );

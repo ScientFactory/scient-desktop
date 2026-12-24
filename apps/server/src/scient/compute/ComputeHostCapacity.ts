@@ -1,5 +1,5 @@
 import * as NodeOS from "node:os";
-import { ComputeOperationError } from "@scientfactory/compute";
+import { ComputeOperationError, type ComputeRequester } from "@scientfactory/compute";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,7 +16,7 @@ export const DEFAULT_COMPUTE_HOST_CAPACITY = Math.max(
  * Who is asking for room. A person's explicit action outranks an agent's idle session; an agent
  * never takes the session another agent is still working in. Unknown callers count as a person.
  */
-export type ComputeCapacityRequester = "person" | "agent";
+type ComputeCapacityRequester = ComputeRequester;
 
 /** Ends idle work to make room for the requester. It answers whether anything ended. */
 export type ComputeCapacityReclaim = (

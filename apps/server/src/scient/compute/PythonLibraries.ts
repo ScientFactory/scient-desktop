@@ -11,11 +11,19 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import type { ExecutionProcessPort } from "@scientfactory/execution";
+import { runtimeFilesystem } from "@scientfactory/provider-runtime";
 import { privateKernelDirectory } from "./KernelSpecs.ts";
 import {
   managedPythonProvisioningEnvironment,
   runOwnedProcess,
 } from "./ManagedPythonProvisioner.ts";
+import {
+  decodeRequirements,
+  normalizedName,
+  parseRequirements,
+  readProjectRequirements,
+  requirementAddition,
+} from "./pythonRequirements.ts";
 
 /** A package name as an index lists it: no versions, extras, URLs or options. */
 const DISTRIBUTION_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/u;
@@ -67,8 +75,9 @@ export const INSTALLED_SCRIPT = [
   "    out.write(''.join(key + '\\t' + version + '\\n' for key, (version, _) in seen.items()))",
 ].join("\n");
 
-const normalizedName = (name: string) => name.replace(/[-_.]+/gu, "-").toLowerCase();
 const PIN = /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$/u;
+/** A package the project takes from a URL or a folder, which has no version to compare. */
+const DIRECT = /^([A-Za-z0-9][A-Za-z0-9._-]*) @ \S+$/u;
 
 /** `name<TAB>version` lines, as the installed script writes them, keyed by normalized name. */
 const presentVersions = (present: string): ReadonlyMap<string, string> =>
@@ -89,6 +98,8 @@ export const planInstall = (present: string, resolved: string) => {
   const missing: Array<string> = [];
   const conflicts: Array<string> = [];
   for (const line of resolved.split(/\r?\n/u)) {
+    const direct = DIRECT.exec(line.trim());
+    if (direct !== null && !have.has(normalizedName(direct[1]!))) missing.push(line.trim());
     const match = PIN.exec(line.trim());
     if (match === null) continue;
     const [pin, name, version] = match as unknown as [string, string, string];
@@ -100,17 +111,39 @@ export const planInstall = (present: string, resolved: string) => {
   return { missing, conflicts };
 };
 
-/** What an install changed in an environment: new packages, and versions a live kernel may hold. */
-export const environmentChanges = (before: string, after: string) => {
-  const previous = presentVersions(before);
-  const added: Array<string> = [];
-  const changed: Array<string> = [];
-  for (const [name, version] of presentVersions(after)) {
-    const old = previous.get(name);
-    if (old === undefined) added.push(`${name}==${version}`);
-    else if (old !== version) changed.push(`${name} ${old} -> ${version}`);
+const UvSyncPlan = Schema.Struct({
+  sync: Schema.Struct({
+    changes: Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        version: Schema.optional(Schema.NullOr(Schema.String)),
+        action: Schema.String,
+      }),
+    ),
+  }),
+});
+const decodeUvSyncPlan = Schema.decodeEffect(Schema.fromJsonString(UvSyncPlan));
+
+/**
+ * What `uv sync --dry-run` would do: packages it adds, and those it would replace or remove. A
+ * package reinstalled at its own version (the project itself, after its manifest changed) is
+ * neither.
+ */
+export const planSync = (changes: typeof UvSyncPlan.Type.sync.changes) => {
+  const next = new Map(
+    changes
+      .filter((change) => change.action !== "uninstalled")
+      .map((change) => [normalizedName(change.name), change.version ?? "another build"] as const),
+  );
+  const replaced: Array<string> = [];
+  for (const { name, version, action } of changes) {
+    if (action !== "uninstalled") continue;
+    const to = next.get(normalizedName(name));
+    next.delete(normalizedName(name));
+    if (to === undefined) replaced.push(`${name} ${version ?? ""} would be removed`);
+    else if (to !== version) replaced.push(`${name} ${version ?? ""} would become ${to}`);
   }
-  return { added, changed };
+  return { missing: [...next].map(([name, version]) => `${name}==${version}`), replaced };
 };
 
 /** Where an added package goes; `auto` lets Scient choose from the Python's environment. */
@@ -121,6 +154,8 @@ export interface PythonEnvironmentFacts {
   readonly prefix: string;
   readonly basePrefix: string;
   readonly conda: boolean;
+  /** Under Scient's own compute folder: managed Python and what is built for it. */
+  readonly scientOwned: boolean;
 }
 
 export interface PythonProjectFacts {
@@ -142,10 +177,11 @@ export type PythonPackagePlan =
   | { readonly refused: string };
 
 /**
- * Chooses where a package goes. Only a virtual environment inside the project is the project's to
- * change, through uv like a person would, and recorded in its manifest. Anything else (the Python
- * installation itself, conda, a venv the person keeps elsewhere) is theirs: Scient never writes
- * into it, and adds the package in its own folder for that Python instead.
+ * Chooses where a package goes. Only a virtual environment directly in the project folder is the
+ * project's to change, through uv like a person would, and recorded in its manifest. Anything else
+ * is left alone and the package goes in Scient's own folder for that Python: the Python installation
+ * itself, conda, managed Python, and a venv further down or elsewhere, which other projects may use
+ * (a project can be a whole home folder).
  */
 export function planPackageDestination(
   python: PythonEnvironmentFacts,
@@ -158,22 +194,25 @@ export function planPackageDestination(
   const relative = path.relative(key(project.root), key(python.prefix));
   const inProject =
     !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`);
+  const inProjectFolder = inProject && relative !== "" && !relative.includes(path.sep);
   const venv = key(python.prefix) !== key(python.basePrefix);
-  const owned = !python.conda && venv && inProject;
-  const kind = python.conda
-    ? inProject
-      ? "a conda or pixi environment, which its own manager keeps"
-      : "a conda environment"
-    : !venv
-      ? "the Python installation itself"
-      : "a virtual environment outside this project";
+  const owned = !python.scientOwned && !python.conda && venv && inProjectFolder;
+  const kind = python.scientOwned
+    ? "Scient's own managed Python"
+    : python.conda
+      ? inProject
+        ? "a conda or pixi environment, which its own manager keeps"
+        : "a conda environment"
+      : !venv
+        ? "the Python installation itself"
+        : "a virtual environment that is not directly in this project's folder";
   if (requested === "scient")
     return { into: "scient", because: "you asked Scient to leave it as it is" };
   if (!owned) {
     return requested === "auto"
       ? { into: "scient", because: `it is ${kind}` }
       : {
-          refused: `Scient installs only into a virtual environment inside the project, and this Python is ${kind}. Omit \`into\` to add the package in Scient's own folder for it.`,
+          refused: `Scient installs only into a virtual environment directly in the project folder, and this Python is ${kind}. Omit \`into\` to add the package in Scient's own folder for it.`,
         };
   }
   const uvProject =
@@ -189,26 +228,12 @@ export function planPackageDestination(
       };
 }
 
-/**
- * Adds `name>=version` to requirements text unless it already names the package, keeping the
- * file's line endings. Returns null when nothing needs to change.
- */
-export function withRequirement(text: string, distribution: string, version: string | null) {
-  const wanted = normalizedName(distribution);
-  const listed = text
-    .split(/\r?\n/u)
-    .some(
-      (line) =>
-        normalizedName(/^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/u.exec(line)?.[1] ?? "") === wanted,
-    );
-  if (listed) return null;
-  const newline = text.includes("\r\n") ? "\r\n" : "\n";
-  const separator = text.length === 0 || text.endsWith("\n") ? "" : newline;
-  return `${text}${separator}${distribution}${version === null ? "" : `>=${version.split("+")[0]}`}${newline}`;
-}
-
 /** Puts what an agent can act on before uv's own words, which can be long. */
-export function explainInstallFailure(distribution: string, message: string): string {
+export function explainInstallFailure(
+  distribution: string,
+  message: string,
+  into: "environment" | "scient" = "scient",
+): string {
   const hint = /not found in the package registry/u.test(message)
     ? `The package index has no package named ${distribution}. Pass the name pip installs, which can differ from the import name (pymupdf for fitz, pyyaml for yaml).`
     : /network was disabled|Failed to fetch|error sending request|dns error|tcp connect error/iu.test(
@@ -218,10 +243,15 @@ export function explainInstallFailure(distribution: string, message: string): st
       : /Access is denied|os error 5\b|being used by another process/u.test(message)
         ? "Windows keeps the files of packages a running session imported in use. Stop the session, add the package, then run again."
         : /No solution found/u.test(message)
-          ? `${distribution} needs versions that conflict with packages this Python already has, which Scient keeps as they are. A project environment, or Scient-managed Python, can hold it.`
+          ? conflictHint(distribution, into)
           : null;
   return hint === null ? message : `${hint}\n${message}`;
 }
+
+const conflictHint = (distribution: string, into: "environment" | "scient") =>
+  into === "environment"
+    ? `${distribution} needs versions that conflict with what this project pins or already has installed, which Scient keeps as they are. If they may change, change them in the project first, restart the session, then add it.`
+    : `${distribution} needs versions that conflict with packages this Python already has, which Scient keeps as they are. A project environment, or Scient-managed Python, can hold it.`;
 
 /** Each finished addition, in the order kernels append them. */
 const additionFolders = async (directory: string) =>
@@ -248,6 +278,11 @@ const exists = (path: string) =>
 /** Resolves links and short names, so two spellings of one folder compare equal. */
 const resolved = (path: string) => NodeFSP.realpath(path).catch(() => NodePath.resolve(path));
 
+const isWithin = (root: string, path: string) => {
+  const relative = NodePath.relative(root, path);
+  return !NodePath.isAbsolute(relative) && relative.split(NodePath.sep)[0] !== "..";
+};
+
 /** What an add did, in terms an agent can report and act on. */
 export interface PythonPackageAddition {
   readonly package: string;
@@ -257,8 +292,6 @@ export interface PythonPackageAddition {
   readonly into: "environment" | "scient";
   /** `name==version` for each package newly importable. */
   readonly installed: ReadonlyArray<string>;
-  /** Versions an install replaced; a running kernel keeps the old ones until it restarts. */
-  readonly changed: ReadonlyArray<string>;
   /** The project files that now declare the package, or null when nothing does. */
   readonly recorded: string | null;
   readonly note: string;
@@ -275,7 +308,9 @@ export function makePythonLibraries(input: {
   readonly processes: ExecutionProcessPort;
   readonly environment: Readonly<Record<string, string>>;
   readonly uv: (signal: AbortSignal) => Promise<string>;
+  readonly filesystem?: Pick<typeof runtimeFilesystem, "rename">;
 }) {
+  const filesystem = input.filesystem ?? runtimeFilesystem;
   /** Keyed by `sys.prefix`, so two virtual environments on one Python keep their own. */
   const folderFor = (prefix: string, version: string) =>
     privateKernelDirectory(input.computeDir, "python-libraries", prefix, version);
@@ -324,6 +359,7 @@ export function makePythonLibraries(input: {
     args: ReadonlyArray<string>,
     cwd: string,
     environment: Readonly<Record<string, string>>,
+    stdoutOnly = false,
   ) =>
     runOwnedProcess(input.processes, {
       runId: `scient-python-${runId}-${NodeCrypto.randomUUID()}`,
@@ -331,6 +367,7 @@ export function makePythonLibraries(input: {
       args,
       cwd,
       environment,
+      stdoutOnly,
     });
 
   const ensureUv = Effect.tryPromise({
@@ -399,77 +436,268 @@ export function makePythonLibraries(input: {
     };
   };
 
-  /** Installs into the project's own virtual environment with uv and records it. */
-  const addToEnvironment = Effect.fn("PythonLibraries.addToEnvironment")(function* (target: {
+  interface EnvironmentTarget {
     readonly executable: string;
     readonly root: string;
     readonly prefix: string;
     readonly distribution: string;
-    readonly manager: "uv-add" | "uv-pip";
-    readonly records: "pyproject.toml and uv.lock" | "requirements.txt" | null;
-  }) {
-    const { executable, root, distribution } = target;
-    const failed = (cause: { readonly message: string }) =>
+  }
+  const environmentFailure =
+    ({ distribution }: EnvironmentTarget) =>
+    (cause: { readonly message: string }) =>
       librariesError(
-        `${distribution} could not be added: ${explainInstallFailure(distribution, cause.message)}`,
+        `${distribution} could not be added: ${explainInstallFailure(distribution, cause.message, "environment")}`,
         cause,
       );
+  const projectOptions = (executable: string) => [
+    "--python",
+    executable,
+    "--color",
+    "never",
+    "--system-certs",
+  ];
+
+  /**
+   * Installs into the project's own virtual environment with uv, and only what it lacks: the
+   * resolution is constrained by what is installed and by the versions the project names, so
+   * nothing the researcher has is replaced, under a live kernel or not.
+   */
+  const installInEnvironment = Effect.fn("PythonLibraries.installInEnvironment")(function* (
+    target: EnvironmentTarget & { readonly requirements: boolean },
+  ) {
+    const { executable, root, distribution } = target;
+    const failed = environmentFailure(target);
+    const file = NodePath.join(root, "requirements.txt");
     return yield* scratch((work) =>
       Effect.gen(function* () {
-        const before = yield* listInstalled(executable, work, [], failed);
+        const project = target.requirements
+          ? yield* Effect.tryPromise({
+              try: () => readProjectRequirements(root, file),
+              catch: (cause) => librariesError("requirements.txt could not be read.", cause),
+            })
+          : { texts: [], keep: null };
+        const { listed, constraints, options } = parseRequirements(project.texts, distribution);
+        const files = {
+          request: NodePath.join(work, "request.in"),
+          pins: NodePath.join(work, "pins.txt"),
+          resolved: NodePath.join(work, "resolved.txt"),
+          install: NodePath.join(work, "install.txt"),
+        };
+        const write = (path: string, lines: ReadonlyArray<string>) =>
+          Effect.tryPromise({
+            try: () => NodeFSP.writeFile(path, `${lines.join("\n")}\n`),
+            catch: (cause) => librariesError("Scient could not prepare the install.", cause),
+          });
+        yield* write(files.request, [...options, ...(listed.length > 0 ? listed : [distribution])]);
+        yield* write(files.pins, constraints);
+        const installed = yield* listInstalled(executable, work, [], failed);
         const uv = yield* ensureUv;
-        const options = ["--python", executable, "--color", "never", "--system-certs"];
         yield* run(
-          target.manager === "uv-add" ? "project-add" : "project-install",
+          "project-resolve",
           uv,
-          target.manager === "uv-add"
-            ? ["add", ...options, distribution]
-            : ["pip", "install", ...options, distribution],
+          [
+            "pip",
+            "compile",
+            files.request,
+            "--constraint",
+            installed.constraints,
+            "--constraint",
+            files.pins,
+            "--output-file",
+            files.resolved,
+            "--no-header",
+            "--no-annotate",
+            "--quiet",
+            ...projectOptions(executable),
+          ],
           root,
           projectEnvironment(),
         ).pipe(Effect.mapError(failed));
-        const after = yield* listInstalled(executable, work, [], failed);
-        const { added, changed } = environmentChanges(before.present, after.present);
-        const version = presentVersions(after.present).get(normalizedName(distribution)) ?? null;
-        let recorded: string | null = target.records;
-        if (target.records === "requirements.txt") {
-          const file = NodePath.join(root, "requirements.txt");
-          recorded = yield* Effect.tryPromise({
-            try: async () => {
-              const next = withRequirement(
-                await NodeFSP.readFile(file, "utf8"),
-                distribution,
-                version,
-              );
-              if (next !== null) await NodeFSP.writeFile(file, next);
-              return "requirements.txt";
-            },
-            catch: (cause) => librariesError("Scient could not update requirements.txt.", cause),
-            // The package is installed either way; the note then says nothing records it.
-          }).pipe(Effect.orElseSucceed(() => null));
+        const resolvedText = yield* Effect.tryPromise({
+          try: () => NodeFSP.readFile(files.resolved, "utf8"),
+          catch: (cause) => librariesError("Scient could not read the resolved packages.", cause),
+        });
+        const { missing, conflicts } = planInstall(installed.present, resolvedText);
+        if (conflicts.length > 0)
+          return yield* librariesError(
+            `${distribution} was not added, and nothing was changed: it needs ${conflicts.join("; ")}. ${conflictHint(distribution, "environment")}`,
+          );
+        if (missing.length > 0) {
+          yield* write(files.install, [...options, ...missing]);
+          yield* run(
+            "project-install",
+            uv,
+            ["pip", "install", "--no-deps", "-r", files.install, ...projectOptions(executable)],
+            root,
+            projectEnvironment(),
+          ).pipe(Effect.mapError(failed));
         }
-        const where = NodePath.relative(root, target.prefix) || ".";
-        const name = version === null ? distribution : `${distribution} ${version}`;
-        const notes = [
-          added.length === 0 && changed.length === 0
-            ? `${distribution} was already installed in the project environment ${where}.`
-            : `Installed ${name} into the project environment ${where} with uv.`,
-          recorded === null
-            ? "No requirements.txt or uv project records it: add it to the project's dependencies so the code runs elsewhere."
-            : `It is recorded in ${recorded}.`,
-          changed.length === 0
-            ? "The session's next run finds it."
-            : `This also changed ${changed.join(", ")}: restart the session if it already imported them.`,
-        ];
+        const version =
+          missing
+            .find((pin) => normalizedName(pin.split("==")[0]!) === normalizedName(distribution))
+            ?.split("==")[1] ??
+          presentVersions(installed.present).get(normalizedName(distribution)) ??
+          null;
+        const record = Effect.tryPromise({
+          try: async () => {
+            const bytes = await NodeFSP.readFile(file);
+            const { text, keep } = decodeRequirements(bytes);
+            if (keep !== null) return keep;
+            // Appends, so every byte the person wrote stays.
+            await NodeFSP.appendFile(file, requirementAddition(text, distribution, version));
+            return null;
+          },
+          catch: (cause) => librariesError("requirements.txt could not be updated.", cause),
+          // The package is installed either way; the note then says nothing records it.
+        }).pipe(Effect.orElseSucceed(() => "it could not be written"));
+        const kept = !target.requirements || listed.length > 0 ? null : yield* record;
         return {
-          into: "environment" as const,
-          installed: added,
-          changed,
-          recorded,
-          note: notes.join(" "),
+          missing,
+          version,
+          recorded: target.requirements && kept === null ? "requirements.txt" : null,
+          recordNote: !target.requirements
+            ? "No requirements.txt or uv project records it: add it to the project's dependencies so the code runs elsewhere."
+            : listed.length > 0
+              ? "requirements.txt already lists it."
+              : kept === null
+                ? "It is recorded in requirements.txt."
+                : `Scient left requirements.txt alone because ${kept}: record ${distribution} where the project keeps its dependencies.`,
         };
       }),
     );
+  });
+
+  const readOrNull = (path: string) => NodeFSP.readFile(path).catch(() => null);
+
+  /**
+   * Adds the package to a uv project. uv syncs `.venv` to the lock, which can replace packages the
+   * researcher installed another way, so each step is dry-run first: a lock that already differs is
+   * refused before any file changes, and one the new package would change is put back.
+   */
+  const addToUvProject = Effect.fn("PythonLibraries.addToUvProject")(function* (
+    target: EnvironmentTarget,
+  ) {
+    const { executable, root, distribution } = target;
+    const failed = environmentFailure(target);
+    const uv = yield* ensureUv;
+    const options = projectOptions(executable);
+    const wouldChange = run(
+      "project-check",
+      uv,
+      [
+        "sync",
+        "--inexact",
+        "--frozen",
+        "--dry-run",
+        "--quiet",
+        "--output-format",
+        "json",
+        ...options,
+      ],
+      root,
+      projectEnvironment(),
+      true,
+    ).pipe(
+      Effect.mapError(failed),
+      Effect.flatMap((json) =>
+        decodeUvSyncPlan(json).pipe(
+          Effect.mapError((cause) =>
+            librariesError("uv gave an unexpected answer, so nothing was changed.", cause),
+          ),
+        ),
+      ),
+      Effect.map((plan) => planSync(plan.sync.changes)),
+    );
+    const before = yield* wouldChange;
+    if (before.replaced.length > 0)
+      return yield* librariesError(
+        `${distribution} was not added, and nothing was changed: this environment differs from the project's uv.lock, and uv would sync it (${before.replaced.join("; ")}). Run uv sync, or record those versions with uv add, then add it again.`,
+      );
+    const manifests = [NodePath.join(root, "pyproject.toml"), NodePath.join(root, "uv.lock")];
+    const readManifests = Effect.promise(() => Promise.all(manifests.map(readOrNull)));
+    const original = yield* readManifests;
+    let written = original;
+    // Only what uv wrote is put back, never an edit the person made meanwhile.
+    const restore = Effect.gen(function* () {
+      const current = yield* readManifests;
+      yield* Effect.forEach(manifests, (path, index) => {
+        const bytes = original[index];
+        const ours = written[index];
+        return bytes && ours && current[index]?.equals(ours) && !bytes.equals(ours)
+          ? Effect.promise(() => NodeFSP.writeFile(path, bytes).catch(() => undefined))
+          : Effect.void;
+      });
+    });
+    return yield* Effect.gen(function* () {
+      yield* run(
+        "project-add",
+        uv,
+        ["add", "--no-sync", ...options, distribution],
+        root,
+        projectEnvironment(),
+      ).pipe(
+        Effect.mapError(failed),
+        Effect.ensuring(
+          readManifests.pipe(
+            Effect.map((now) => {
+              written = now;
+            }),
+          ),
+        ),
+      );
+      const plan = yield* wouldChange;
+      if (plan.replaced.length > 0)
+        return yield* librariesError(
+          `${distribution} was not added, and nothing was changed: ${plan.replaced.join("; ")}. ${conflictHint(distribution, "environment")}`,
+        );
+      yield* run(
+        "project-sync",
+        uv,
+        ["sync", "--inexact", "--frozen", ...options],
+        root,
+        projectEnvironment(),
+      ).pipe(Effect.mapError(failed));
+      const pin = plan.missing.find(
+        (entry) => normalizedName(entry.split("==")[0]!) === normalizedName(distribution),
+      );
+      return {
+        missing: plan.missing,
+        version: pin?.split("==")[1] ?? null,
+        recorded: "pyproject.toml and uv.lock",
+        recordNote: "It is recorded in pyproject.toml and uv.lock.",
+      };
+    }).pipe(Effect.onError(() => restore));
+  });
+
+  /** Adds the package to the project's own environment and says what records it. */
+  const addToEnvironment = Effect.fn("PythonLibraries.addToEnvironment")(function* (
+    target: EnvironmentTarget & {
+      readonly manager: "uv-add" | "uv-pip";
+      readonly records: "pyproject.toml and uv.lock" | "requirements.txt" | null;
+    },
+  ) {
+    const { distribution } = target;
+    const { missing, version, recorded, recordNote } =
+      target.manager === "uv-add"
+        ? yield* addToUvProject(target)
+        : yield* installInEnvironment({
+            ...target,
+            requirements: target.records === "requirements.txt",
+          });
+    const where = NodePath.relative(target.root, target.prefix);
+    const name = version === null ? distribution : `${distribution} ${version}`;
+    return {
+      into: "environment" as const,
+      installed: missing,
+      recorded,
+      note: [
+        missing.length === 0
+          ? `${distribution} was already installed in the project environment ${where}.`
+          : `Installed ${name} into the project environment ${where} with uv.`,
+        recordNote,
+        "The session's next run finds it.",
+      ].join(" "),
+    };
   });
 
   /**
@@ -573,7 +801,9 @@ export function makePythonLibraries(input: {
       // One rename publishes the whole addition; a kernel appends it before its next cell.
       const name = `${yield* Clock.currentTimeMillis}-${NodeCrypto.randomUUID().slice(0, 8)}`;
       yield* Effect.tryPromise({
-        try: () => NodeFSP.rename(files.staged, NodePath.join(directory, name)),
+        // Antivirus may still be reading files uv just wrote, so Windows locks are waited out.
+        try: (signal) =>
+          filesystem.rename(files.staged, NodePath.join(directory, name), { signal }),
         catch: fileError,
       });
       return missing;
@@ -593,7 +823,6 @@ export function makePythonLibraries(input: {
     return {
       into: "scient" as const,
       installed: missing,
-      changed: [],
       recorded: null,
       note:
         missing.length === 0
@@ -624,7 +853,8 @@ export function makePythonLibraries(input: {
       );
     const facts = yield* Effect.promise(async () => {
       const root = await resolved(target.projectRoot);
-      const [prefix, basePrefix, pyproject, uvLock, requirements] = await Promise.all([
+      const [compute, prefix, basePrefix, pyproject, uvLock, requirements] = await Promise.all([
+        resolved(input.computeDir),
         resolved(python.prefix),
         resolved(python.basePrefix),
         exists(NodePath.join(root, "pyproject.toml")),
@@ -632,7 +862,12 @@ export function makePythonLibraries(input: {
         exists(NodePath.join(root, "requirements.txt")),
       ]);
       return {
-        python: { prefix, basePrefix, conda: python.conda },
+        python: {
+          prefix,
+          basePrefix,
+          conda: python.conda,
+          scientOwned: isWithin(compute, prefix),
+        },
         project: { root, pyproject, uvLock, requirements },
       };
     });

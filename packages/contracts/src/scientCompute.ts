@@ -255,7 +255,7 @@ export const ComputeAddPythonLibraryInput = Schema.Struct({
 });
 export type ComputeAddPythonLibraryInput = typeof ComputeAddPythonLibraryInput.Type;
 
-/** What an add did: where the package went, what changed, and what records it. */
+/** What an add did: where the package went, and what records it. It replaces no installed package. */
 export const ComputePythonPackageAddition = Schema.Struct({
   package: Schema.String,
   /** The interpreter the package was added for, and its version. */
@@ -264,8 +264,6 @@ export const ComputePythonPackageAddition = Schema.Struct({
   into: Schema.Literals(["environment", "scient"]),
   /** `name==version` for each package newly importable. */
   installed: Schema.Array(Schema.String),
-  /** Versions an install replaced; a kernel that imported them keeps the old ones until restart. */
-  changed: Schema.Array(Schema.String),
   /** The project files that now declare the package, or null when nothing in the project does. */
   recorded: Schema.NullOr(Schema.String),
   note: Schema.String,

@@ -28,9 +28,9 @@ export function missingPackage(input: {
     module: input.module,
     package: known,
     python: input.python,
-    fix:
-      known === null
-        ? `If ${input.module} is not a module of this project, call ${call}. The package name can differ from the import name.`
-        : `Call ${call}, then run the code again.`,
+    // A project's own module can share a known package's name (its `plotly.py`, say).
+    fix: `If ${input.module} is not a module of this project, call ${call}, then run the code again.${
+      known === null ? " The package name can differ from the import name." : ""
+    }`,
   };
 }
