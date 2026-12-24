@@ -10,6 +10,7 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "../providerInstance.ts";
 import { ServerProviders } from "../server.ts";
 import { AccountId } from "./accounts.ts";
+import { AgentPluginIdentity, AgentPluginNote } from "./agentPlugin.ts";
 import { ExtensionIconDataUri } from "./extensionIcon.ts";
 import { ProviderStoreApp } from "./providerStore.ts";
 import { ExtensionAgentStores } from "./extensionAudience.ts";
@@ -20,6 +21,7 @@ export {
   supportsScientClaudePlugins,
 } from "./extensionAudience.ts";
 
+export * from "./agentPlugin.ts";
 export * from "./providerStore.ts";
 export { storeCategories } from "./storeCategories.ts";
 export * from "./pluginContents.ts";
@@ -60,7 +62,8 @@ export const isReservedConnectorServerName = (name: string): boolean =>
   RESERVED_CONNECTOR_SERVER_NAMES[name] === true;
 
 export const ScientPluginId = TrimmedNonEmptyString.check(
-  Schema.isPattern(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/),
+  // The Agent Plugins name rule, which a `scient.plugin.json` id also meets.
+  Schema.isPattern(/^(?!.*(?:--|\.\.))[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/),
 );
 export type ScientPluginId = typeof ScientPluginId.Type;
 
@@ -151,6 +154,8 @@ export const LocalConnectorSummary = Schema.Struct({
   missing: Schema.Array(TrimmedNonEmptyString),
   /** Set when the manifest can no longer be read. */
   problem: Schema.optional(TrimmedNonEmptyString),
+  /** Set while the program it starts is not on that computer: what to install. */
+  missingProgram: Schema.optional(TrimmedNonEmptyString),
   /** Copies running now, one per agent session that uses it. */
   running: NonNegativeInt,
   /** Scient keeps the folder (removed with the connector); false for a bundle used in place. */
@@ -353,6 +358,20 @@ export const ScientPluginSummary = Schema.Struct({
   /** In-app settings route that controls this plugin's behavior. */
   settingsPath: Schema.optional(TrimmedNonEmptyString),
   connectorIds: Schema.Array(ConnectorId),
+  /**
+   * An Agent Plugins (agent-plugins.org) package: what it is, what it carries, and its portable
+   * hook events, which run in a Scient Agent that supports them.
+   */
+  agentPlugin: Schema.optional(
+    Schema.Struct({
+      ...AgentPluginIdentity.fields,
+      hasSkills: Schema.Boolean,
+      hasServers: Schema.Boolean,
+      hookEvents: Schema.Array(TrimmedNonEmptyString),
+      /** Parts Scient leaves out, and why. */
+      notes: Schema.Array(AgentPluginNote),
+    }),
+  ),
 });
 export type ScientPluginSummary = typeof ScientPluginSummary.Type;
 
@@ -964,6 +983,8 @@ export const ExtensionDeliverySkipReason = Schema.Literals([
   "native-servers-unknown",
   /** The agent was given the connector but could not register or connect it. */
   "registration-failed",
+  /** The agent already reports this server from its own plugin installation. */
+  "plugin-in-agent",
 ]);
 export type ExtensionDeliverySkipReason = typeof ExtensionDeliverySkipReason.Type;
 

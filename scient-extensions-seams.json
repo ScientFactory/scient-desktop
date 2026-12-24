@@ -46,6 +46,7 @@
     "scripts/generate-extension-brand-icons.mjs",
     "scripts/generate-claude-connectors.mjs",
     "scripts/scient-extension-brands.json",
+    "packages/contracts/src/scient/agentPlugin.ts",
     "packages/contracts/src/scient/pluginContents.ts",
     "packages/contracts/src/scient/pluginKeys.ts",
     "apps/server/src/scient/extensions/brandIcons/NOTICE",

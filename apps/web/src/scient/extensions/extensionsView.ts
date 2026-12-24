@@ -61,6 +61,7 @@ export const SKIP_REASON_LABELS: Readonly<Record<ExtensionDeliverySkipReason, st
   "same-service": msg("Same service already provided by another server"),
   "native-servers-unknown": msg("Agent's own servers couldn't be checked"),
   "registration-failed": msg("The agent couldn't connect it"),
+  "plugin-in-agent": msg("The agent already has this plugin server"),
 };
 
 /** `msg()` strings: resolve them where they are shown. */
