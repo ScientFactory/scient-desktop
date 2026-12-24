@@ -645,9 +645,10 @@ are read-only and Configure MCP server is hidden, as is a row whose server a man
 policy locks in whole or in part (a lock on all of `mcpServers` also hides this
 action). Edit opens the one-line form when only the address or command can
 change; a server with headers, sign-in settings or environment values opens the
-full form, which keeps saved secrets unless retyped. Moving an HTTP server signs
-T3's gateway grant out first, as on Settings → Tools; sign-out works with the
-gateway forced off, so the move saves.
+full form, which keeps saved secrets unless retyped. T3's forms sign its gateway
+out before they move or remove an HTTP server. Scient doesn't mount that gateway
+(`UPSTREAM.md`, Decision A), so the sign-out only refuses a stale edit and
+otherwise succeeds.
 
 Reserved server names: `scient`, `t3-code`, `t3_code`, `t3code`. Connector names
 are `[a-z0-9_-]{1,48}`, unique, and suffixed `_2`, `_3` on collision. Planning
