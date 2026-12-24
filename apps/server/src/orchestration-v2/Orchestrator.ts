@@ -17770,12 +17770,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (attempt) => attempt.id === stopped.providerTurn?.runAttemptId,
       )?.runId;
       const stoppedRun = projection.runs.find((run) => run.id === stoppedRunId);
-      if (
-        stoppedRun === undefined ||
-        (["preparing", "starting", "running"].includes(stoppedRun.status) &&
-          stoppedRun.activeAttemptId !== stopped.providerTurn?.runAttemptId)
-      )
-        return;
+      if (stoppedRun === undefined) return;
+      // SCIENT-FORK:START — a restart can move the run to another provider, leaving earlier work.
+      const superseded =
+        ["preparing", "starting", "running"].includes(stoppedRun.status) &&
+        stoppedRun.activeAttemptId !== stopped.providerTurn?.runAttemptId;
+      if (superseded && command.subagent !== undefined) return;
+      // SCIENT-FORK:END
       const now = yield* DateTime.now;
       if (command.subagent !== undefined) {
         const target = command.subagent;
@@ -18207,7 +18208,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       let cancellation;
-      if (stopped.providerTurn !== undefined && stoppedRun.status === "running") {
+      if (stopped.providerTurn !== undefined && stoppedRun.status === "running" && !superseded) {
         const output = yield* projectionStore
           .getThreadRecords(command.threadId, ["messages"], {
             messageRunIds: [stoppedRun.id],
@@ -18225,6 +18226,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       // A new turn may have started since Stop; its work is not this Stop's.
       if (
+        superseded ||
         projection.runs.some(
           (run) =>
             run.id !== stoppedRun.id &&
@@ -18240,10 +18242,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (pendingOwner === undefined) return;
         // SCIENT-FORK:END
       }
+      // SCIENT-FORK:START — the run goes on elsewhere, so end only what this provider owns. Delegated
+      // tasks have their own Stop.
+      const ownsItem = (item: (typeof projection.turnItems)[number]) =>
+        !(item.type === "subagent" && item.origin === "app_owned") &&
+        (projection.providerTurns.find((turn) => turn.id === item.providerTurnId)
+          ?.providerThreadId ?? item.providerThreadId) === command.providerThreadId;
+      // SCIENT-FORK:END
       yield* settleBackgroundWork({
         command,
         events,
-        projection,
+        projection: superseded
+          ? { ...projection, turnItems: projection.turnItems.filter(ownsItem) }
+          : projection,
         stoppedProviderThreadId: command.providerThreadId,
         throughRunOrdinal: stoppedRun.ordinal,
         now,

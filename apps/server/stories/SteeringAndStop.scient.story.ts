@@ -4,6 +4,7 @@ import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy"
 import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
+import type { BuiltProviderEvents } from "../testkit/story/ProviderEvents.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
 
@@ -328,6 +329,11 @@ describe("Spec: Stop while a provider is still launching", () => {
     },
   });
   const { claude, codex } = story.providers;
+  const plain = Story.make({
+    name: "stop-restarted-run",
+    defaultModel: codexModel,
+    providers: { claude: { driver: "claudeAgent" }, codex: { driver: "codex" } },
+  });
 
   // regression: every Stop effect waited for the launch to return.
   it.effect("stops a delegated task before the launch returns", () => {
@@ -421,6 +427,100 @@ describe("Spec: Stop while a provider is still launching", () => {
       Story.runs(thread, ["completed", "interrupted"]),
       Story.succeed(claude.interruptTurn),
       earlierCommand(thread, "interrupted"),
+    );
+  });
+
+  // regression: a restart keeps the run, so its earlier attempt's answer was ignored.
+  it.effect.each([{ confirmed: true }, { confirmed: false }])(
+    "ends the work a restarted run left on another provider (new turn confirmed: $confirmed)",
+    ({ confirmed }) => {
+      const thread = Thread.ref("restarted-run");
+      const { codex: from, claude: to } = plain.providers;
+      const stopEarlier = [
+        Story.call(from.interruptTurn, { threadId: thread }),
+        Story.succeed(from.interruptTurn),
+        earlierCommand(thread, "interrupted"),
+      ];
+      const stopRunning = Story.turnInterrupts(thread, { provider: to });
+      return plain(
+        ...startCommand(thread, codexModel, from),
+        Story.when(Thread.restart(thread, "second", { modelSelection: claudeModel })),
+        Story.turnInterrupts(thread, { provider: from }),
+        Story.call(from.unloadThread, { threadId: thread }),
+        Story.succeed(from.unloadThread),
+        Story.call(to.startTurn, { threadId: thread, text: /second/ }),
+        Story.succeed(to.startTurn),
+        ...(confirmed ? [Story.emit(Provider.turnRunning(thread))] : []),
+        earlierCommand(thread, "running"),
+        Story.when(Thread.stop(thread)),
+        ...(confirmed
+          ? [stopRunning, ...stopEarlier]
+          : [
+              ...stopEarlier,
+              Story.runs(thread, ["running"]),
+              Story.emit(Provider.turnRunning(thread)),
+              stopRunning,
+            ]),
+        Story.runs(thread, ["interrupted"]),
+      );
+    },
+  );
+
+  // regression: the earlier provider's answer ended everything the run had going.
+  it.effect("an earlier provider's answer ends only its own work in a restarted run", () => {
+    const thread = Thread.ref("restarted-owner");
+    const child = Thread.ref("restarted-child");
+    const { codex: from, claude: to } = plain.providers;
+    const stopParent = Story.tag("parent", from.interruptTurn);
+    const stopChild = Story.tag("child", from.interruptTurn);
+    const command = Provider.commandItem(thread, { id: "cmd:new", command: "vp dev" });
+    const statuses = (expected: Record<"earlier" | "current" | "delegated", string>) =>
+      Story.projection(thread, (p) => {
+        const status = (id: string) => p.turnItems.find((item) => item.id === id)?.status;
+        NodeAssert.deepStrictEqual(
+          {
+            earlier: status("cmd:earlier"),
+            current: status("cmd:new"),
+            delegated: p.turnItems.find((item) => item.type === "subagent")?.status,
+          },
+          expected,
+        );
+      });
+    return plain(
+      ...startCommand(thread, codexModel, from),
+      Story.when(Thread.delegate(thread, "long job", { as: child })),
+      Story.turnStarts(child, /long job/),
+      Story.when(Thread.restart(thread, "second", { modelSelection: claudeModel })),
+      Story.turnInterrupts(thread, { provider: from }),
+      Story.call(from.unloadThread, { threadId: thread }),
+      Story.succeed(from.unloadThread),
+      Story.call(to.startTurn, { threadId: thread, text: /second/ }),
+      Story.succeed(to.startTurn),
+      Story.when(Thread.stop(thread)),
+      Story.call(stopParent, { threadId: thread }),
+      Story.call(stopChild, { threadId: child }),
+      Story.emit(Provider.turnRunning(thread)),
+      // An item can name only its turn.
+      Story.emit({
+        ...command,
+        build: (turn, ctx) =>
+          Effect.map(command.build(turn, ctx), (built): BuiltProviderEvents => ({
+            ...built,
+            events: built.events.map((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+                ? { ...event, turnItem: { ...event.turnItem, providerThreadId: null } }
+                : event,
+            ),
+          })),
+      }),
+      Story.succeed(stopParent),
+      statuses({ earlier: "interrupted", current: "running", delegated: "running" }),
+      Story.succeed(stopChild),
+      Story.emit(Provider.turnInterrupted(child)),
+      Story.turnInterrupts(thread, { provider: to }),
+      Story.advance("1 second"),
+      Story.runs(thread, ["interrupted"]),
+      statuses({ earlier: "interrupted", current: "interrupted", delegated: "interrupted" }),
     );
   });
 
