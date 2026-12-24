@@ -543,7 +543,7 @@ describe("Rendered undo and redo through the document's history", () => {
     expect(fixture.errors).toEqual([]);
   });
 
-  it.each(["typed", "disposed"] as const)(
+  it.each(["typed", "composing", "disposed"] as const)(
     "lets a held outside change go on when a waiting step is given up (%s)",
     async (ending) => {
       await using fixture = createFixture();
@@ -560,9 +560,16 @@ describe("Rendered undo and redo through the document's history", () => {
       const outside = t.outsideChange();
       expect(outside).not.toHaveBeenCalled();
       if (ending === "typed") await userEvent.keyboard("Z");
-      else t.history.dispose();
-      expect(parser.aborted).toBe(1);
+      else if (ending === "disposed") t.history.dispose();
+      else {
+        const composing = vi.spyOn(t.controller, "isComposing").mockReturnValue(true);
+        parser.release();
+        await act(() => Promise.resolve());
+        composing.mockRestore();
+      }
+      expect(parser.aborted).toBe(ending === "composing" ? 0 : 1);
       await expect.poll(() => outside.mock.calls.length).toBe(1);
+      expect(t.lease.getSnapshot().canRedo).toBe(false);
       expect(fixture.errors).toEqual([]);
     },
   );

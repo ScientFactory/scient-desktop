@@ -62,11 +62,14 @@ function setup() {
     ledgerParser: gate.parser,
   });
   let composing = false;
+  let active = true;
   const settledListeners = new Set<() => void>();
   const controller = {
     session,
     isComposing: () => composing,
-    isActive: true,
+    get isActive() {
+      return active;
+    },
     onCompositionSettled: (listener: () => void) => {
       settledListeners.add(listener);
       return () => settledListeners.delete(listener);
@@ -85,7 +88,6 @@ function setup() {
   let shownVersion = 0;
   const behind: boolean[] = [];
   const handedOff: unknown[] = [];
-  let active = true;
   const view = controller as unknown as ScientMarkdownEditorView;
   const updates = createRenderedUpdates(view);
   const catchUp = createRichCatchUp({
@@ -152,6 +154,31 @@ describe("a shown paired Rendered view catching up with its document", () => {
     h.setComposing(false);
     expect(h.gate.calls).toHaveLength(1);
     expect(h.behind).toEqual([true]);
+  });
+
+  it("shows nothing under a composition begun during its parse, then the same parse", async () => {
+    using h = setup();
+    h.document(BOTH_ENDS);
+    h.catchUp.synchronize();
+    h.setComposing(true);
+    h.gate.finish();
+    await settle();
+    expect(h.session.session.draftSource).toBe(LONG);
+    h.setComposing(false);
+    await vi.waitFor(() => expect(h.session.session.draftSource).toBe(BOTH_ENDS));
+    expect(h.gate.calls).toHaveLength(1);
+    expect(h.behind).toEqual([true, false]);
+  });
+
+  it("prepares a view without input whatever its input method left unfinished", async () => {
+    using h = setup();
+    h.deactivate();
+    h.setComposing(true);
+    h.document(BOTH_ENDS);
+    const prepared = h.catchUp.prepare(new AbortController().signal);
+    expect(h.gate.calls).toHaveLength(1);
+    h.gate.finish();
+    await expect(prepared).resolves.toBe(true);
   });
 
   it("hands a text the parser refuses to Source", async () => {
