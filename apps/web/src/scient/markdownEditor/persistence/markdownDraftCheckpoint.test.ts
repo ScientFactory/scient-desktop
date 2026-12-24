@@ -688,30 +688,27 @@ describe("background copy retries", () => {
     logged.mockRestore();
   });
 
-  it("waits for another editor's copy, then keeps its newest text", async () => {
+  it("waits for another editor's copy, but never retries once it retires or an admission fails", async () => {
     const logged = quiet();
+    // Ownership: the newest text goes in once the other editor's copy is gone.
     const { store, value } = memoryStore({
       token: "theirs",
       baselineSource: "A",
       baselineRevision: "rA",
       draftSource: "theirs",
     });
-    const writer = new MarkdownDraftCheckpointWriter("file", store);
-    writer.update(snapshot("B"));
+    const waiting = new MarkdownDraftCheckpointWriter("file", store);
+    waiting.update(snapshot("B"));
     await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
-    writer.update(snapshot("C"));
+    waiting.update(snapshot("C"));
     await vi.advanceTimersByTimeAsync(5 * CHECKPOINT_RETRY_MAX_MS);
     expect(value()?.draftSource).toBe("theirs");
-    expect(writer.getStatus()).toBe("owned");
+    expect(waiting.getStatus()).toBe("owned");
     await store.replace("file", "theirs", undefined);
     await vi.advanceTimersByTimeAsync(CHECKPOINT_RETRY_MAX_MS);
     expect(value()?.draftSource).toBe("C");
-    expect(writer.getStatus()).toBeNull();
-    logged.mockRestore();
-  });
+    expect(waiting.getStatus()).toBeNull();
 
-  it("never retries after the writer retires, or a strict admission fails", async () => {
-    const logged = quiet();
     // Retirement during the wait drops the queued copy.
     const retiring = flakyStore();
     const retired = new MarkdownDraftCheckpointWriter("file", retiring.store);
