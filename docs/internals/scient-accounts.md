@@ -2128,6 +2128,9 @@ run's tabs, existing ones included, are in it. Papers the run asks for carry the
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
 signs in, and a saved sign-in a connector uses is held to the pin on each request, a warm copy's too. A
+copy running for another run, a chat's included, holds that run's session: a request whose task and pin
+(`runsAs`) aren't the ones it was started for gets a new process first, in the same agent session, or the
+reason it may not have one; a copy still busy with the other run's calls stops instead. A
 connector has one session, so a run whose row names no profile is refused while new tabs open in another
 profile than Main, where the pin's check looked. A connector the person put with another account at the pin's service is refused
 (`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was

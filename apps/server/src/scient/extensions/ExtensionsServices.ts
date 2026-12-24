@@ -108,6 +108,8 @@ export interface ConnectorForwardRequest {
     readonly worktreePath: string | null;
     /** The scheduled task the calling run serves: its pin binds the connector's sign-in. */
     readonly scheduledTaskId?: string | undefined;
+    /** Who that task is set to run as, when it is: a running copy started for another starts again. */
+    readonly runsAs?: string | undefined;
   };
   /** Why this run may not use the connector, asked of the very record the request goes out with. */
   readonly refuses?: ((connector: ConnectorSummary) => string | undefined) | undefined;

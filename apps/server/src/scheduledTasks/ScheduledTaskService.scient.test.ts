@@ -1595,6 +1595,20 @@ it.effect("a save of a task's account that stops half way leaves the task waitin
         yield* service.runNow({ id: hourly.id });
         expect(yield* Ref.get(sent)).toBe(0);
       }
+      // regression: taking its account off saved the new task over the account it had.
+      const environmentId = EnvironmentId.make("env-here");
+      yield* accounts.updateTaskPin(hourly.id, () => undefined, { dropUnreadable: true });
+      const as = choiceMark(account);
+      yield* saveTaskAs({ task: hourly, account, environmentId, only: false, was: null, as }).pipe(
+        Effect.provideService(AccountsService, accounts),
+      );
+      const was = (yield* accounts.snapshot).taskPins![0]!.mark!;
+      const task = { ...hourly, prompt: "Anyone may" };
+      yield* saveTaskAs({ task, account: undefined, environmentId, only: false, was }).pipe(
+        Effect.provideService(AccountsService, stopped),
+        Effect.flip,
+      );
+      expect(yield* accounts.taskPinOf(hourly.id)).toBe("unreadable");
     }).pipe(Effect.provide(scheduler(realGate(accounts), sent)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

@@ -117,26 +117,28 @@ export const saveTaskAs = Effect.fn("AccountsTasks.saveTaskAs")(function* (input
         reason: SCHEDULED_TASK_CHANGED_ELSEWHERE,
       });
       if ((yield* markNow(id)) !== input.was) return yield* changed;
-      if (input.account === undefined)
-        return yield* save.pipe(
-          Effect.provideService(LettingGo, id),
-          Effect.tap(() => set(undefined)),
-        );
       const before = yield* accounts.taskPinOf(id);
+      const saveThen = Effect.fnUntraced(function* (next: TaskPin | undefined) {
+        yield* set("held");
+        const saved = yield* save.pipe(
+          Effect.onError(() =>
+            before === "unreadable" ? Effect.void : set(before).pipe(Effect.ignore),
+          ),
+        );
+        yield* set(next);
+        return saved;
+      });
+      if (input.account === undefined)
+        return yield* before === undefined
+          ? save
+          : saveThen(undefined).pipe(Effect.provideService(LettingGo, id));
       if (input.as === undefined && !alreadyAs(before, input.account))
         // Nobody said this is who it should be by now: its runs stop, and say why.
         return before === undefined ? yield* changed : yield* save;
       if (input.as !== undefined && input.as !== choiceMark(input.account)) return yield* changed;
       const next = yield* pinOf(task, input.account, input.environmentId, input.only, before);
       if (before !== "unreadable" && before && samePin(before, next)) return yield* save;
-      yield* set("held");
-      const saved = yield* save.pipe(
-        Effect.onError(() =>
-          before === "unreadable" ? Effect.void : set(before).pipe(Effect.ignore),
-        ),
-      );
-      yield* set(next);
-      return saved;
+      return yield* saveThen(next);
     }).pipe(Effect.uninterruptible),
   );
 });

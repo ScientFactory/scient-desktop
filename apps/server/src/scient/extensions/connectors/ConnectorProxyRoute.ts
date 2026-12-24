@@ -20,7 +20,12 @@ import { CONNECTOR_MAX_REQUEST_BYTES } from "./ConnectorOutbound.ts";
 import { connectorUnavailableResponse } from "./ConnectorRuntime.ts";
 import { deriveAccountSessionScope } from "../../accounts/agent/scope.ts";
 import { AccountsService } from "../../accounts/AccountsService.ts";
-import { connectorIsSomeoneElse, pinBinds, UNKNOWN_RUN } from "../../accounts/taskPinRules.ts";
+import {
+  connectorIsSomeoneElse,
+  pinBinds,
+  pinMark,
+  UNKNOWN_RUN,
+} from "../../accounts/taskPinRules.ts";
 
 const CONNECTOR_PROXY_ROUTE_PREFIX = "/mcp/connectors";
 
@@ -67,7 +72,8 @@ const UNKNOWN_ACCOUNT =
 
 /**
  * What a scheduled run refuses a connector for: one the person said is another account than the
- * task's. When that can't be read, every one, as the task's own sign-in is refused then.
+ * task's. When that can't be read, every one, as the task's own sign-in is refused then. With it,
+ * who the run is (`runsAs`): none for a task with no account.
  */
 const refusesFor = Effect.fn("ConnectorProxyRoute.refusesFor")(
   function* (scheduledTaskId: string, projectId: ProjectId) {
@@ -81,12 +87,17 @@ const refusesFor = Effect.fn("ConnectorProxyRoute.refusesFor")(
             scheduledTaskId,
             accounts.value.taskPinOf(scheduledTaskId),
           );
-    if (pin === undefined || (pin !== "unreadable" && !pinBinds(pin, projectId))) return undefined;
+    if (pin === undefined) return undefined;
+    const runsAs = `${scheduledTaskId} ${pin === "unreadable" ? pin : pinMark(pin)}`;
+    if (pin !== "unreadable" && !pinBinds(pin, projectId)) return { runsAs };
     const snapshot = yield* accounts.value.snapshot;
-    return (connector: ConnectorSummary) =>
-      connectorIsSomeoneElse(pin, snapshot, connector) ? SOMEONE_ELSE : undefined;
+    return {
+      runsAs,
+      refuses: (connector: ConnectorSummary) =>
+        connectorIsSomeoneElse(pin, snapshot, connector) ? SOMEONE_ELSE : undefined,
+    };
   },
-  Effect.orElseSucceed(() => () => UNKNOWN_ACCOUNT),
+  Effect.orElseSucceed(() => ({ runsAs: UNKNOWN_RUN, refuses: () => UNKNOWN_ACCOUNT })),
 );
 
 const handler = Effect.gen(function* () {
@@ -185,7 +196,7 @@ const handler = Effect.gen(function* () {
         records.value.messages,
       ).scheduledTaskId
     : UNKNOWN_RUN;
-  const refuses =
+  const bound =
     scheduledTaskId === undefined
       ? undefined
       : yield* refusesFor(scheduledTaskId, thread.projectId);
@@ -196,11 +207,11 @@ const handler = Effect.gen(function* () {
     headers,
     body,
     scope,
-    refuses,
+    refuses: bound?.refuses,
     location: {
       projectId: thread.projectId,
       worktreePath: thread.worktreePath,
-      ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+      ...(scheduledTaskId === undefined ? {} : { scheduledTaskId, runsAs: bound?.runsAs }),
     },
   });
   return toServerResponse(response);

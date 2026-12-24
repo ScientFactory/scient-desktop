@@ -1332,6 +1332,7 @@ export const makeConnectorRuntime = Effect.fn("ConnectorRuntime.make")(function*
     record: ConnectorRecord,
     location: ConnectorForwardRequest["location"],
   ): LocalSignInHandler => ({
+    runsAs: location?.runsAs,
     expired: (generation) =>
       observed("connectors.session.refresh")(
         Effect.gen(function* () {

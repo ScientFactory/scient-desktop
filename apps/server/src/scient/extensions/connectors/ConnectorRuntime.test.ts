@@ -50,6 +50,7 @@ import {
   website,
 } from "../../accounts/Accounts.testkit.ts";
 import * as AccountsConnectorCredentials from "../../accounts/AccountsConnectorCredentials.ts";
+import type { TaskPin } from "../../accounts/AccountPersistence.ts";
 import { AccountVault, makeAccountVault } from "../../accounts/AccountVault.ts";
 import * as LocalDuplexProcess from "../../execution/LocalDuplexProcess.ts";
 import { changeReport, controlConnector, testConnector } from "../ConnectorAgentControl.ts";
@@ -3418,15 +3419,78 @@ describe("connectors agents make and fix", () => {
     }).pipe(Effect.provide(testLayer)),
   );
 
-  it.live("a call whose run can't be read asks for its session as an unknown run", () =>
+  it.live("a call asks for its session as the run it serves, whoever started the copy", () =>
     Effect.gen(function* () {
-      const portal = yield* signedInPortal(["s6k9xq"], ["s6k9xq"], ECHO_SESSION_SERVER, {
-        unreadableRecords: true,
+      const pin: TaskPin = {
+        scheduledTaskId: "task-pinned",
+        accountId: AccountId.make("acc_portal0001"),
+        environmentId: EnvironmentId.make("env-test"),
+        profileId: "default",
+        projectId: PROJECT,
+        username: "ada",
+      };
+      let runsAs: TaskPin | undefined = pin;
+      const accounts = Layer.mock(AccountsService)({
+        snapshot: Effect.succeed({
+          accounts: [
+            {
+              accountId: pin.accountId,
+              name: "Portal",
+              details: {
+                kind: "website",
+                sites: ["https://portal.example.edu"],
+                username: "ada",
+              },
+              controls: { access: "allowed" },
+            },
+          ],
+        } as unknown as AccountsSnapshot),
+        taskPinOf: (taskId) => Effect.sync(() => (taskId === "task-pinned" ? runsAs : undefined)),
+        withTaskEdit: (_taskId, edit) => edit,
+        apiKeys: Effect.succeed([]),
+        bindingRevision: Effect.succeed(1),
       });
-      yield* portal.call(2);
-      // regression: it asked as no scheduled task at all, so a pinned run's pin bound nothing.
-      expect(portal.state.tasks.length).toBeGreaterThan(0);
-      expect(new Set(portal.state.tasks)).toEqual(new Set([UNKNOWN_RUN]));
+      const portal = yield* signedInPortal(["s6k9xq"]).pipe(Effect.provide(accounts));
+      const { state } = portal;
+      /** The calls' answers, and the runs a session was asked for meanwhile. */
+      const callsIn = Effect.fnUntraced(function* (run: string | undefined, ...ids: number[]) {
+        state.run = run;
+        state.tasks.length = 0;
+        const answers = yield* Effect.forEach(ids, (id) =>
+          portal.harness
+            .proxy(portal.connectorId, toolCall(id), { session: portal.session })
+            .pipe(Effect.flatMap(readText)),
+        );
+        return { answers: answers.join("\n"), tasks: [...state.tasks] };
+      });
+      // A chat's copy serves the chat, and a task with no account, as it is.
+      expect((yield* callsIn(undefined, 2)).tasks).toEqual([]);
+      expect((yield* callsIn("task-plain", 3)).tasks).toEqual([]);
+      // regression: a pinned run was served by the chat's copy, holding whatever session the chat
+      // had, and that copy signed in again as the chat.
+      state.cookies = ["old-session-value-1"];
+      const pinned = yield* callsIn("task-pinned", 4, 5);
+      expect(pinned.tasks).toEqual(["task-pinned", "again task-pinned", "task-pinned"]);
+      expect(pinned.answers).not.toContain("SCIENT_SIGN_IN_EXPIRED");
+      // How the task runs set anew, then the chat again: neither uses that run's copy.
+      runsAs = { ...pin, anyWay: true };
+      expect((yield* callsIn("task-pinned", 6)).tasks).toEqual(["task-pinned"]);
+      expect((yield* callsIn(undefined, 7, 8)).tasks).toEqual([undefined]);
+      // A session the pinned run may not have: it hears why, and gets nothing of the chat's.
+      state.refuses = "Choose a browser profile for Portal.";
+      const refused = yield* callsIn("task-pinned", 9);
+      expect(refused.answers).toContain("Choose a browser profile");
+      expect(refused.answers).not.toContain("session [redacted");
+      state.refuses = undefined;
+
+      // regression: a run whose records can't be read asked as no scheduled task at all, so a
+      // pinned run's pin bound nothing.
+      const unnamed = yield* signedInPortal(["s6k9xq"], ["s6k9xq"], ECHO_SESSION_SERVER, {
+        run: "unreadable",
+      });
+      yield* unnamed.call(2);
+      expect(unnamed.state.tasks.length).toBeGreaterThan(0);
+      expect(new Set(unnamed.state.tasks)).toEqual(new Set([UNKNOWN_RUN]));
     }).pipe(Effect.provide(testLayer)),
   );
 
@@ -3569,8 +3633,8 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
   site: {
     readonly signIn?: Readonly<Record<string, unknown>>;
     readonly read?: ConnectorSessionsShape["readWithWebsiteSession"];
-    /** The calling thread's records can't be read. */
-    readonly unreadableRecords?: boolean;
+    /** The scheduled task the calling thread runs, or that its records can't be read. */
+    readonly run?: string;
   } = {},
 ) {
   const SITE = "https://portal.example.edu";
@@ -3588,6 +3652,9 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
     signOuts: 0,
     /** Each use's scheduled task, as the connector asked for its session. */
     tasks: [] as Array<string | undefined>,
+    run: site.run,
+    /** Why a scheduled run may not have the session. */
+    refuses: undefined as string | undefined,
   };
   const outOfScope = (projectId: string | undefined) =>
     state.project !== undefined && projectId !== undefined && projectId !== state.project;
@@ -3620,6 +3687,7 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
       state.tasks.push(target.scheduledTaskId);
       if (state.signingIn)
         return Effect.fail({ reason: "signing-in", message: "Sign-in is in progress." });
+      if (state.refuses) return Effect.fail({ reason: "needs-user", message: state.refuses });
       return state.revoked
         ? Effect.fail({ reason: "needs-user", message: "Portal is turned off." })
         : outOfScope(target.projectId)
@@ -3629,9 +3697,10 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
             })
           : write;
     },
-    signInAgain: () =>
+    signInAgain: (target) =>
       Effect.suspend(() => {
         state.signIns += 1;
+        state.tasks.push(`again ${target.scheduledTaskId}`);
         state.cookies = [...renewed];
         return write;
       }),
@@ -3657,7 +3726,15 @@ const signedInPortal = Effect.fn("signedInPortal")(function* (
   };
   const harness = yield* makeHarness({
     signInSessions,
-    ...(site.unreadableRecords ? { threadRecords: () => Effect.fail("unreadable") } : {}),
+    threadRecords: () =>
+      Effect.suspend(() =>
+        state.run === "unreadable"
+          ? Effect.fail("unreadable")
+          : Effect.succeed({
+              runs: [{ id: "run-1", ordinal: 1, status: "running", userMessageId: "message-1" }],
+              messages: [{ id: "message-1", scheduledTaskId: state.run }],
+            }),
+      ),
   });
   const folder = NodePath.join(harness.config.stateDir, "..", "portal-bundle");
   yield* writeConnectorFolder(folder, {
