@@ -39,6 +39,16 @@ export const isSameAgentPlugin = (
 /** A name from a package file (field, server, hook event or skill), shown as written. */
 const NoteSubject = Schema.String.check(Schema.isMaxLength(200));
 
+/** Links in a package's folder that its copy leaves out, for one reason. */
+export const AgentPluginLinkNote = Schema.Struct({
+  kind: Schema.Literal("link-left-out"),
+  reason: Schema.Literals(["outside", "broken", "loop"]),
+  path: NoteSubject,
+  /** How many more links were left out for this reason. */
+  more: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type AgentPluginLinkNote = typeof AgentPluginLinkNote.Type;
+
 /** Something in a package that Scient leaves out, and why. Clients write the sentence. */
 export const AgentPluginNote = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("field-ignored"), field: NoteSubject }),
@@ -76,6 +86,7 @@ export const AgentPluginNote = Schema.Union([
     skill: NoteSubject,
     reason: Schema.Literals(["duplicate", "invalid"]),
   }),
+  AgentPluginLinkNote,
   /** Valid in the package, but Scient's connectors do not carry it. */
   Schema.Struct({
     kind: Schema.Literal("server-not-carried"),

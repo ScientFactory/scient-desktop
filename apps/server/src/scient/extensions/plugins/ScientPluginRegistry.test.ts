@@ -733,37 +733,50 @@ describe("Scient plugin registry", () => {
     }),
   );
 
-  it.effect("rejects symbolic links and nothing is installed", () =>
+  it.effect("copies links that stay inside a package and leaves out the rest with a note", () =>
     Effect.gen(function* () {
       const baseDir = yield* makeTemporaryDirectory("scient-plugins-state-");
       const runtime = makeConnectorRuntime();
-      const withLink = yield* writeBundle(bundleFiles());
       const outside = yield* makeTemporaryDirectory("scient-plugin-outside-");
-      yield* Effect.promise(async () => {
-        await NodeFSP.writeFile(NodePath.join(outside, "secret.txt"), "secret");
-        await NodeFSP.symlink(
-          NodePath.join(outside, "secret.txt"),
-          NodePath.join(withLink, "skills/lab-notes/references/secret.txt"),
-        );
-      });
-      const linkedRootParent = yield* makeTemporaryDirectory("scient-plugin-link-");
-      const linkedRoot = NodePath.join(linkedRootParent, "bundle");
-      const real = yield* writeBundle(bundleFiles());
-      yield* Effect.promise(() => NodeFSP.symlink(real, linkedRoot));
+      // Junctions, which Windows makes without a privilege; elsewhere they are symbolic links.
+      const link = (target: string, path: string) =>
+        Effect.promise(() => NodeFSP.symlink(target, path, "junction"));
+      const source = yield* writeBundle({ ...bundleFiles(), ".venv/lib/site.py": "inside" });
+      yield* Effect.promise(() => NodeFSP.writeFile(NodePath.join(outside, "secret.txt"), "no"));
+      yield* link(NodePath.join(source, ".venv", "lib"), NodePath.join(source, ".venv", "lib64"));
+      yield* link(outside, NodePath.join(source, ".venv", "python"));
+      yield* link(outside, NodePath.join(source, "skills", "lab-notes", "shared"));
+      const unreadable = yield* writeBundle(bundleFiles());
+      yield* Effect.promise(() => NodeFSP.rm(NodePath.join(unreadable, "plugin.json")));
+      yield* link(outside, NodePath.join(unreadable, "plugin.json"));
+      const linkedRoot = NodePath.join(outside, "bundle");
+      yield* link(source, linkedRoot);
 
+      const notes = [{ kind: "link-left-out", reason: "outside", path: ".venv/python", more: 1 }];
       yield* Effect.gen(function* () {
         const registry = yield* ScientPluginRegistry;
-        const stateDir = yield* stateDirectory;
-        const linkedFile = yield* expectRejected(registry.install({ path: withLink }));
-        expect(linkedFile.reason).toBe("invalid-input");
-        expect(linkedFile.message).toContain("symbolic link");
-        const linkedDirectory = yield* expectRejected(registry.install({ path: linkedRoot }));
-        expect(linkedDirectory.message).toContain("real directory");
-        const relative = yield* expectRejected(registry.install({ path: "relative/bundle" }));
-        expect(relative.message).toContain("absolute");
-        expect(bundlePlugin((yield* registry.list()).plugins)).toBeUndefined();
-        expect(yield* installedDirectories(stateDir)).toEqual([]);
+        for (const [path, message] of [
+          [unreadable, "plugin.json is a link"],
+          [linkedRoot, "real directory"],
+          ["relative/bundle", "absolute"],
+        ] as const)
+          expect((yield* expectRejected(registry.install({ path }))).message).toContain(message);
         expect(runtime.connectors()).toEqual([]);
+
+        yield* registry.install({ path: source });
+        const plugin = bundlePlugin((yield* registry.list()).plugins)!;
+        expect(plugin.components.map((component) => component.name)).toEqual(["lab-notes", "Acme"]);
+        expect(plugin.agentPlugin?.notes).toEqual(notes);
+        const root = NodePath.join(yield* stateDirectory, "scient-plugins", versionFolder(plugin));
+        expect(yield* exists(NodePath.join(root, ".venv/lib64/site.py"))).toBe(true);
+        expect(yield* exists(NodePath.join(root, ".venv/python"))).toBe(false);
+        expect(yield* exists(NodePath.join(root, "skills/lab-notes/shared"))).toBe(false);
+      }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
+      yield* Effect.gen(function* () {
+        const registry = yield* ScientPluginRegistry;
+        const { plugins, diagnostics } = yield* registry.list();
+        expect(diagnostics).toEqual([]);
+        expect(bundlePlugin(plugins)?.agentPlugin?.notes).toEqual(notes);
       }).pipe(Effect.provide(serverLayer(baseDir, runtime.shape)));
     }),
   );

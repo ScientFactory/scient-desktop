@@ -23,6 +23,7 @@ import {
   isSameAgentPlugin,
   ScientPluginId,
   AgentPluginIdentity,
+  AgentPluginLinkNote,
   type AgentPluginNote,
   type ExtensionComponent,
   type ExtensionsDiagnostic,
@@ -68,7 +69,7 @@ import {
   compareStrings,
   isNodeError,
   snapshotBundle,
-  type BundleLimits,
+  type LeftOutLink,
   type BundleSnapshot,
 } from "./BundleSnapshot.ts";
 import { PluginConnectorEligibility } from "./PluginConnectorEligibility.ts";
@@ -122,6 +123,8 @@ const InstalledPluginRecord = Schema.Struct({
   manifestDigest: Schema.optional(Sha256Digest),
   /** The files of its skills, so one written beside them later is not read as part of a skill. */
   skillFiles: Schema.optional(Schema.Array(Schema.String)),
+  /** Links its folder had that the installed copy, which has none, leaves out. */
+  leftOutLinks: Schema.optional(Schema.Array(AgentPluginLinkNote)),
   /**
    * Beneath `<stateDir>/scient-plugins`: `<name>@<digest12>` for Agent Plugins,
    * `<id>@<version>-<digest12>` for old bundles, then `-<8 hex>` when that folder was taken.
@@ -186,6 +189,7 @@ interface LoadedBundle {
   readonly servers: ReadonlyArray<PluginServerEntry>;
   /** The package files `releases` were read from. */
   readonly skillFiles?: ReadonlyArray<string>;
+  readonly leftOutLinks?: ReadonlyArray<AgentPluginLinkNote>;
   readonly agentPlugin?: {
     readonly identity: AgentPluginIdentity;
     readonly hasSkills: boolean;
@@ -215,17 +219,20 @@ interface RegistryState {
 
 const invalidInput = (message: string) => new ExtensionsError({ reason: "invalid-input", message });
 
+const PACKAGE_SNAPSHOT = { limits: AGENT_PLUGIN_BUNDLE_LIMITS, links: "inside" } as const;
+
 /** Read-only and cancellable: interruption aborts the scan before any side effect. */
 const snapshot = (
   root: string,
-  limits?: BundleLimits,
+  /** An Agent Plugins package: its limits, and links that stay inside it. */
+  isPackage: boolean,
   include?: (relativePath: string) => boolean,
 ) =>
   Effect.tryPromise({
     try: (signal) =>
       snapshotBundle(root, {
         signal,
-        ...(limits === undefined ? {} : { limits }),
+        ...(isPackage ? PACKAGE_SNAPSHOT : {}),
         ...(include === undefined ? {} : { include }),
       }),
     catch: (cause) =>
@@ -404,20 +411,35 @@ const pluginServerEntries = (pkg: AgentPluginPackage) => {
   return { entries, notes };
 };
 
+const linkNotes = (links: ReadonlyArray<LeftOutLink>): ReadonlyArray<AgentPluginLinkNote> =>
+  (["outside", "broken", "loop"] as const).flatMap((reason) => {
+    const [first, ...more] = links.filter((link) => link.reason === reason);
+    return first === undefined
+      ? []
+      : [{ kind: "link-left-out", reason, path: first.path.slice(0, 200), more: more.length }];
+  });
+
 /**
  * What an Agent Plugins package contributes. Skills that are not valid Agent Skills are left
  * out with a note rather than refusing the whole package, as the specification asks.
  */
 const loadAgentPluginBundle = (
   bundle: BundleSnapshot,
+  /** For an installed copy: the links left out when it was made. */
+  recordedLinks: ReadonlyArray<AgentPluginLinkNote> = [],
 ): Effect.Effect<LoadedBundle, ExtensionsError> => {
+  if (bundle.leftOutLinks.some((link) => link.path === AGENT_PLUGIN_MANIFEST_FILE))
+    return Effect.fail(
+      invalidInput("plugin.json is a link that does not lead to a file inside the plugin."),
+    );
   const pkg = readAgentPluginPackage(bundle.files);
   if (isExtensionsError(pkg)) return Effect.fail(pkg);
   const { manifest } = pkg;
   const skillAddonVersion =
     manifest.version !== undefined && isStrictSemver(manifest.version) ? manifest.version : "0.0.0";
   const displayName = manifest.displayName ?? manifest.name;
-  const notes: AgentPluginNote[] = [...pkg.problems];
+  const leftOutLinks = [...recordedLinks, ...linkNotes(bundle.leftOutLinks)];
+  const notes: AgentPluginNote[] = [...leftOutLinks, ...pkg.problems];
   const releases: SkillRelease[] = [];
   const skillFiles: string[] = [];
   for (const directory of pkg.skillDirectories) {
@@ -457,6 +479,7 @@ const loadAgentPluginBundle = (
     releases,
     servers: servers.entries,
     skillFiles,
+    leftOutLinks,
     agentPlugin: {
       identity: packageIdentityOf(manifest),
       hasSkills: pkg.skillDirectories.length > 0,
@@ -566,7 +589,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
   const verifyInstalled = (record: InstalledPluginRecord) =>
     snapshot(
       NodePath.join(bundlesRoot, record.directory),
-      record.format === "agent-plugins" ? AGENT_PLUGIN_BUNDLE_LIMITS : undefined,
+      record.format === "agent-plugins",
       record.manifestDigest === undefined
         ? undefined
         : installedComponents(record.skillFiles ?? []),
@@ -583,7 +606,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
               ),
             )
           : record.format === "agent-plugins"
-            ? loadAgentPluginBundle({ ...bundle, digest: record.digest })
+            ? loadAgentPluginBundle({ ...bundle, digest: record.digest }, record.leftOutLinks)
             : loadLegacyBundle(bundle),
       ),
       Effect.filterOrFail(
@@ -1134,9 +1157,9 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
       }
       yield* requireWritable;
       // Reading and validating are side-effect free and stay interruptible.
-      const offered = yield* snapshot(input.path, AGENT_PLUGIN_BUNDLE_LIMITS);
+      const offered = yield* snapshot(input.path, true);
       const legacy = isLegacyBundle(offered);
-      const bundle = legacy ? yield* snapshot(input.path) : offered;
+      const bundle = legacy ? yield* snapshot(input.path, false) : offered;
       const read = Effect.gen(function* () {
         if (legacy) return yield* loadLegacyBundle(bundle);
         return yield* loadAgentPluginBundle(bundle);
@@ -1218,6 +1241,7 @@ const make = Effect.fn("ScientPluginRegistry.make")(function* () {
                         identity: offeredAs,
                         manifestDigest,
                         skillFiles: loaded.skillFiles ?? [],
+                        leftOutLinks: loaded.leftOutLinks ?? [],
                       }),
                   directory,
                   displayName: loaded.displayName,
