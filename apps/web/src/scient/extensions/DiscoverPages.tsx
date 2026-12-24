@@ -1,5 +1,6 @@
 import { useListState, useRememberListPage } from "./extensionHistory";
 import {
+  type ConnectorSummary,
   type DiscoverCatalogSection,
   type DiscoverEntry,
   type DiscoverSearchInput,
@@ -8,8 +9,9 @@ import {
   type ProviderStoreEntry,
 } from "@t3tools/contracts/scient/extensions";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import { AccountServiceItem, accountServicesFor } from "./AccountServicePages";
-import { isAccountServiceStoreEntry, storeEntryAudience } from "./accountServices";
+import { accountServiceSearchText, isAccountServiceStoreEntry } from "./accountServices";
 import { extensionCategoryDescription, extensionCategoryTitle } from "./extensionCategoryCopy";
 import { Link, Navigate } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
@@ -32,8 +34,8 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { AddYourOwn } from "./AddYourOwn";
 import { StoreCompatibility, storeTitle } from "./StoreHeading";
-import { ProviderStoreShelves } from "./ProviderStorePages";
-import { StoreInstall, storeProviders } from "./StoreInstall";
+import { ProviderStoreShelves, StoreEntryRow } from "./ProviderStorePages";
+import { storeProviders } from "./StoreInstall";
 import { ConnectorItem, EntryItem, PluginItem } from "./ExtensionItems";
 import {
   BackLink,
@@ -45,7 +47,7 @@ import {
   SectionTitleChevron,
   useExtensionsEnvironment,
 } from "./ExtensionsPage";
-import { ExtensionGrid, ExtensionRow } from "./ExtensionRow";
+import { ExtensionGrid } from "./ExtensionRow";
 import { extensionsDiscoverPage, extensionsProviderStorePage } from "./extensionsState";
 import {
   catalogEntries,
@@ -53,7 +55,6 @@ import {
   providerAvailable,
   type ExtensionKind,
   isExtensionCategory,
-  matchesQuery,
   showsKind,
   areStoreTwins,
   storeMatches,
@@ -100,22 +101,18 @@ const NO_NAMES: ReadonlySet<string> = new Set();
 
 /**
  * One Discover page, then the pages after it. Each page skips names an earlier
- * page (or `seen`) already listed, so an entry appears once.
+ * page already listed, so an entry appears once.
  */
 function DiscoverResultsPage({
   input,
   cursors,
   seen,
-  hide,
-  pendingLabel,
   onMore,
 }: {
   readonly input: Omit<DiscoverSearchInput, "cursor">;
   /** This page's cursor first (undefined for the first page), then the later pages'. */
   readonly cursors: readonly [string | undefined, ...ReadonlyArray<string>];
   readonly seen: ReadonlySet<string>;
-  readonly hide: ((entry: DiscoverEntry) => boolean) | undefined;
-  readonly pendingLabel: string;
   readonly onMore: (cursor: string) => void;
 }) {
   const gt = useGT();
@@ -134,7 +131,9 @@ function DiscoverResultsPage({
   if (page.data === null) {
     return (
       <li className="col-span-full px-2" data-discover-pending={input.scope}>
-        <MutedLine>{pendingLabel}</MutedLine>
+        <MutedLine>
+          <T>Loading…</T>
+        </MutedLine>
       </li>
     );
   }
@@ -143,7 +142,7 @@ function DiscoverResultsPage({
   for (const entry of page.data.entries) {
     if (listed.has(entry.name)) continue;
     listed.add(entry.name);
-    if (hide?.(entry) !== true) shown.push(entry);
+    shown.push(entry);
   }
   const nextCursor = page.data.nextCursor;
   const [nextPage, ...afterNext] = later;
@@ -154,7 +153,7 @@ function DiscoverResultsPage({
           <MutedLine>{page.data.message}</MutedLine>
         </li>
       ) : null}
-      {!hide && !shown.length && !nextCursor && !page.data.message ? (
+      {!shown.length && !nextCursor && !page.data.message ? (
         <li className="col-span-full px-2">
           <MutedLine>
             <T>No more matches.</T>
@@ -170,8 +169,6 @@ function DiscoverResultsPage({
           input={input}
           cursors={[nextPage, ...afterNext]}
           seen={listed}
-          hide={hide}
-          pendingLabel={pendingLabel}
           onMore={onMore}
         />
       ) : nextCursor ? (
@@ -192,21 +189,9 @@ function DiscoverResultsPage({
 
 /**
  * Discover pages, one query per cursor, appended in order. Renders list items
- * so callers can put them in the same grid as their own rows. Names in `seen`
- * are listed elsewhere and skipped.
+ * so callers can put them in the same grid as their own rows.
  */
-function DiscoverPager({
-  input,
-  seen = NO_NAMES,
-  hide,
-  pendingLabel,
-}: {
-  readonly input: Omit<DiscoverSearchInput, "cursor">;
-  readonly seen?: ReadonlySet<string>;
-  readonly hide?: (entry: DiscoverEntry) => boolean;
-  readonly pendingLabel?: string;
-}) {
-  const gt = useGT();
+function DiscoverPager({ input }: { readonly input: Omit<DiscoverSearchInput, "cursor"> }) {
   const inputKey = JSON.stringify(input);
   const [pages, setPages] = useListState<{
     readonly inputKey: string;
@@ -222,9 +207,7 @@ function DiscoverPager({
       key={inputKey}
       input={input}
       cursors={[undefined, ...cursors]}
-      seen={seen}
-      hide={hide}
-      pendingLabel={pendingLabel ?? gt`Loading…`}
+      seen={NO_NAMES}
       onMore={(next) =>
         setPages((current) =>
           current.inputKey === inputKey && !current.cursors.includes(next)
@@ -358,74 +341,165 @@ function DiscoverHome({ kind }: { readonly kind: ExtensionKind | undefined }) {
   );
 }
 
-/**
- * Installed, built-in and catalog matches at once; the registry's, which can
- * be slow or unreachable, follow when they arrive and never move the others.
- * The registry also lists catalog servers (in catalog shape, same name); the
- * catalog's rows win.
- */
-function DiscoverSearchResults({
+/** How many of the public registry's servers a search shows; its own page has the rest. */
+const REGISTRY_SEARCH_ROWS = 6;
+
+const pickSearchText = (entry: DiscoverEntry) => ({
+  name: entry.title ?? entry.name,
+  tagline: entry.tagline,
+  // The last part of its id, which may be the name people know: "wandb" for Weights & Biases.
+  description: `${entry.name.split("/").at(-1)} ${entry.description ?? ""}`,
+});
+
+const connectorSearchText = (connector: ConnectorSummary) => ({
+  name: connector.displayName,
+  tagline: connector.accountLabel,
+  description: `${connector.serverName} ${connector.description ?? ""} ${connector.url}`,
+});
+
+/** Anyone can publish to the registry, so its matches come last, a few of them. */
+function RegistrySearchResults({
   query,
-  kind,
+  hide,
 }: {
   readonly query: string;
-  readonly kind: ExtensionKind | undefined;
+  readonly hide: (entry: DiscoverEntry) => boolean;
 }) {
   const gt = useGT();
+  const { environmentId } = useExtensionsEnvironment();
+  const page = useEnvironmentQuery(
+    extensionsDiscoverPage({ environmentId, input: { scope: "registry", query } }),
+  );
+  const entries = page.data?.entries.filter((entry) => !hide(entry)) ?? [];
+  const more = page.data?.nextCursor !== undefined || page.data?.message !== undefined;
+  if (page.data && entries.length === 0 && !more) return null;
+  return (
+    <ExtensionsSection
+      note={gt`Anyone can publish here`}
+      title={
+        <Link
+          to="/settings/extensions/all"
+          search={{ q: query }}
+          className={SECTION_TITLE_LINK_CLASS}
+        >
+          {gt`MCP Registry`}
+          <SectionTitleChevron />
+        </Link>
+      }
+    >
+      {page.error ? <MutedLine>{page.error}</MutedLine> : null}
+      {!page.data && !page.error ? <MutedLine>{gt`Searching the MCP Registry…`}</MutedLine> : null}
+      {page.data && entries.length === 0 ? (
+        <MutedLine>
+          <T>Open the registry for more matches.</T>
+        </MutedLine>
+      ) : null}
+      <ExtensionGrid label={gt`MCP Registry`}>
+        {entries.slice(0, REGISTRY_SEARCH_ROWS).map((entry) => (
+          <EntryItem key={entry.name} entry={entry} />
+        ))}
+      </ExtensionGrid>
+    </ExtensionsSection>
+  );
+}
+
+/**
+ * What a search finds, from most to least vetted: Scient's own services and picks with what the
+ * user already added, then each agent's store, then the public MCP Registry.
+ */
+function DiscoverSearchResults({ query }: { readonly query: string }) {
+  const gt = useGT();
   const messages = useMessages();
+  const slow = useAfterDelay(LOADING_NOTE_DELAY_MS);
   const { environmentId, catalog, inventory } = useExtensionsEnvironment();
   const curated = useEnvironmentQuery(
     extensionsDiscoverPage({ environmentId, input: { scope: "curated", query } }),
   );
-  const connectors = (showsKind(kind, "plugins") ? (inventory?.connectors ?? []) : []).filter(
-    (connector) =>
-      matchesQuery(query, [
-        connector.displayName,
-        connector.accountLabel,
-        connector.serverName,
-        connector.description,
-        connector.url,
-      ]),
-  );
-  const plugins = (showsKind(kind, "plugins") ? (inventory?.plugins ?? []) : []).filter((plugin) =>
-    matchesQuery(query, [plugin.displayName, plugin.description, plugin.publisher]),
-  );
+  // Rows join one ranked list, so it waits for the picks rather than moving when they arrive.
+  const pending = curated.data === null && !curated.error;
+  const terms = extensionSearchTerms(query);
+  const catalogList = catalogEntries(catalog);
+  const connectors = rankExtensions(inventory?.connectors ?? [], terms, connectorSearchText);
   const shownConnectorIds = new Set(connectors.map((connector) => connector.connectorId));
   const installedHere = (entry: DiscoverEntry) =>
     entry.installedConnectorId !== undefined && shownConnectorIds.has(entry.installedConnectorId);
-  // Until the catalog answers, which registry rows repeat it is unknown.
-  const curatedPending = curated.data === null && !curated.error;
-  const curatedNames = new Set(curated.data?.entries.map((entry) => entry.name));
-  const catalogList = catalogEntries(catalog);
-  return (
-    <ExtensionGrid label={gt`Search results`}>
-      {(showsKind(kind, "plugins") ? accountServicesFor(undefined, query, messages) : []).map(
-        (service) => (
-          <AccountServiceItem key={`account:${service.id}`} service={service} />
-        ),
-      )}
-      {connectors.map((connector) => (
+  const picks = (curated.data?.entries ?? []).filter((entry) => !installedHere(entry));
+  const pickNames = new Set(curated.data?.entries.map((entry) => entry.name));
+  const pickRows = picks.map((entry) => ({
+    text: pickSearchText(entry),
+    leads: entry.categories.includes("most-used"),
+    row: <EntryItem key={entry.name} entry={entry} />,
+  }));
+  const candidates = [
+    ...connectors.map((connector) => ({
+      text: connectorSearchText(connector),
+      leads: true,
+      row: (
         <ConnectorItem
           key={connector.connectorId}
           connector={connector}
           entry={catalogList.find((entry) => entry.installedConnectorId === connector.connectorId)}
         />
-      ))}
-      {plugins.map((plugin) => (
-        <PluginItem key={plugin.pluginId} plugin={plugin} />
-      ))}
-      {showsKind(kind, "plugins") ? (
-        <>
-          <DiscoverPager input={{ scope: "curated", query }} hide={installedHere} />
-          <DiscoverPager
-            input={{ scope: "registry", query }}
-            seen={curatedNames}
-            hide={curatedPending ? () => true : installedHere}
-            pendingLabel={gt`Searching the MCP Registry…`}
-          />
-        </>
-      ) : null}
-    </ExtensionGrid>
+      ),
+    })),
+    ...accountServicesFor(undefined, query, messages).map((service) => ({
+      text: accountServiceSearchText(service, messages),
+      leads: service.categories.includes("most-used"),
+      row: <AccountServiceItem key={`account:${service.id}`} service={service} />,
+    })),
+    ...(inventory?.plugins ?? []).map((plugin) => ({
+      text: {
+        name: plugin.displayName,
+        tagline: plugin.description,
+        description: plugin.publisher,
+      },
+      leads: false,
+      row: <PluginItem key={plugin.pluginId} plugin={plugin} />,
+    })),
+    ...pickRows,
+  ];
+  // Of equal matches, what the user added and what nearly everyone uses come first.
+  const matches = rankExtensions(candidates, terms, ({ text }) => text, {
+    tie: (left, right) => Number(right.leads) - Number(left.leads),
+  });
+  // A subject no pick names ("chemistry") answers with its category's picks: they follow.
+  const rows = [...new Set([...matches, ...pickRows])].map(({ row }) => row);
+  return (
+    <div className="group/results grid min-w-0 gap-10">
+      <div className="hidden gap-3 has-[li]:grid">
+        <ExtensionGrid label={gt`Search results`}>
+          {pending ? (
+            <li className="col-span-full px-2" data-discover-pending="curated">
+              {slow ? (
+                <MutedLine>
+                  <T>Loading…</T>
+                </MutedLine>
+              ) : null}
+            </li>
+          ) : (
+            rows
+          )}
+          {curated.error ? (
+            <li className="col-span-full px-2" data-discover-error="curated">
+              <MutedLine>{curated.error}</MutedLine>
+            </li>
+          ) : null}
+        </ExtensionGrid>
+      </div>
+      <ProviderStoreShelves query={query} />
+      {pending ? null : (
+        <RegistrySearchResults
+          query={query}
+          hide={(entry) => pickNames.has(entry.name) || installedHere(entry)}
+        />
+      )}
+      {/* Pending and failed sections count as content; empty ones render nothing. */}
+      <div className="group-has-[li]/results:hidden group-has-[section]/results:hidden">
+        <MutedLine>
+          <T>No matching plugins.</T>
+        </MutedLine>
+      </div>
+    </div>
   );
 }
 
@@ -473,18 +547,7 @@ function Discover({ kind }: { readonly kind: ExtensionKind | undefined }) {
       </SettingsSearchTarget>
       {query ? (
         <>
-          {showsKind(kind, "plugins") ? (
-            <div className="grid min-w-0 gap-10 [&>ul:empty]:hidden">
-              <DiscoverSearchResults query={query} kind={kind} />
-              <ProviderStoreShelves query={query} />
-              {/* The grid includes pending and failed reads. An empty store renders nothing. */}
-              <div className="hidden [ul:empty:first-child+&]:block">
-                <MutedLine>
-                  <T>No matching plugins.</T>
-                </MutedLine>
-              </div>
-            </div>
-          ) : null}
+          {showsKind(kind, "plugins") ? <DiscoverSearchResults key={query} query={query} /> : null}
           {showsKind(kind, "skills") ? <SkillSections query={query} /> : null}
           <AddYourOwn variant="link" kind={kind} />
         </>
@@ -550,13 +613,11 @@ function StoreSection({
   readonly rows: ReadonlyArray<{
     provider: ServerProvider;
     entry: ProviderStoreEntry;
-    refresh: () => void;
   }>;
   readonly more: Readonly<Record<string, readonly string[]>>;
   readonly onMore: (cursors: ReadonlyArray<readonly [string, string]>) => void;
 }) {
   const gt = useGT();
-  const { providers } = useExtensionsEnvironment();
   // Each store's latest page says whether it has more; one button asks every store in the group.
   const next = group.providers.flatMap((provider): Array<readonly [string, string]> => {
     const latest = pages.filter((page) => page.provider === provider).at(-1);
@@ -591,22 +652,8 @@ function StoreSection({
       ))}
       <ExtensionGrid label={group.title}>
         {ready
-          ? rows.map(({ provider, entry, refresh }) => (
-              <ExtensionRow
-                key={`${entry.kind}:${entry.id}`}
-                target={{
-                  kind: "provider-store",
-                  instanceId: provider.instanceId,
-                  entryId: entry.id,
-                }}
-                name={entry.displayName}
-                iconUrl={entry.iconUrl}
-                tagline={entry.description}
-                audience={storeEntryAudience(provider, entry, providers)}
-                trailing={
-                  <StoreInstall provider={provider} entry={entry} refresh={refresh} compact />
-                }
-              />
+          ? rows.map(({ provider, entry }) => (
+              <StoreEntryRow key={`${entry.kind}:${entry.id}`} provider={provider} entry={entry} />
             ))
           : null}
       </ExtensionGrid>
@@ -705,7 +752,6 @@ function CategoryContents({
   const gt = useGT();
   const messages = useMessages();
   const { environmentId, providers, catalog } = useExtensionsEnvironment();
-  const registry = useContext(RegistryContext);
   const slow = useAfterDelay(LOADING_NOTE_DELAY_MS);
   const picks = useEnvironmentQuery(
     extensionsDiscoverPage({ environmentId, input: { scope: "curated", category } }),
@@ -731,16 +777,15 @@ function CategoryContents({
   const stores: Array<{
     provider: ServerProvider;
     entry: ProviderStoreEntry;
-    refresh: () => void;
   }> = [];
   const seen = new Set<string>();
-  for (const { provider, atom, result } of pages) {
+  for (const { provider, result } of pages) {
     const data = Option.getOrNull(AsyncResult.value(result));
     for (const entry of data?.entries ?? []) {
       const key = `${entry.kind}:${entry.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      stores.push({ provider, entry, refresh: () => registry.refresh(atom) });
+      stores.push({ provider, entry });
     }
   }
   // Until the full list arrives, the picks the Discover page already showed stand in for it.
@@ -748,9 +793,7 @@ function CategoryContents({
     picks.data?.entries ??
     catalog?.sections.find((section) => section.category === category)?.entries ??
     [];
-  const visiblePicks = curated.filter((entry) =>
-    matchesQuery(query, [entry.title, entry.description, entry.name]),
-  );
+  const visiblePicks = rankExtensions(curated, extensionSearchTerms(query), pickSearchText);
   const services = accountServicesFor(category, query, messages);
   const ready = picks.data !== null || picks.error !== null;
   // A service several stores list shows once, in the first store's section; its page then lists
@@ -762,7 +805,6 @@ function CategoryContents({
         !group.providers.includes(provider) ||
         curated.some((pick) => storeMatches(entry, pick)) ||
         isAccountServiceStoreEntry(entry) ||
-        !matchesQuery(query, [entry.name, entry.displayName, entry.description]) ||
         listed.some((kept) => areStoreTwins(kept, entry))
       )
         return false;
@@ -888,10 +930,10 @@ export function CategoryPage({ category }: { readonly category: string }) {
   );
 }
 
-function AllServers() {
+function AllServers({ initialQuery }: { readonly initialQuery: string }) {
   const gt = useGT();
   useRememberListPage(gt`All MCP servers`);
-  const [search, setSearch] = useListState("search", "");
+  const [search, setSearch] = useListState("search", initialQuery);
   const query = useDebouncedValue(search.trim(), 300);
   return (
     <>
@@ -901,7 +943,10 @@ function AllServers() {
         action={<SearchField label={gt`Search MCP servers`} value={search} onChange={setSearch} />}
       >
         <MutedLine>
-          <T>Remote servers from the MCP Registry.</T>
+          <T>
+            Servers from the public MCP Registry, where anyone can publish. Scient hasn’t checked
+            them.
+          </T>
         </MutedLine>
         <ExtensionGrid label={gt`All MCP servers`}>
           <DiscoverPager input={query ? { scope: "registry", query } : { scope: "registry" }} />
@@ -911,10 +956,10 @@ function AllServers() {
   );
 }
 
-export function AllServersPage() {
+export function AllServersPage({ query = "" }: { readonly query?: string | undefined }) {
   return (
     <ExtensionsPage>
-      <AllServers />
+      <AllServers initialQuery={query} />
     </ExtensionsPage>
   );
 }

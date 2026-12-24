@@ -791,6 +791,11 @@ export function extensionKindSearch(raw: Record<string, unknown>): { kind?: "ski
   return raw.kind === "skills" ? { kind: "skills" } : {};
 }
 
+/** `?q=papers` opens a store or the registry already searched. */
+export function extensionQuerySearch(raw: Record<string, unknown>): { q?: string } {
+  return typeof raw.q === "string" && raw.q !== "" ? { q: raw.q } : {};
+}
+
 /** Whether a section of `kind` shows on the list `selected` names. */
 export function showsKind(selected: ExtensionKind | undefined, kind: ExtensionKind): boolean {
   return (selected ?? "plugins") === kind;

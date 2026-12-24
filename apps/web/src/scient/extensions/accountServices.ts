@@ -37,6 +37,8 @@ export interface AccountService {
   /** A `msg()` string: resolve it where it is shown. */
   readonly description: string | Msg;
   readonly categories: ReadonlyArray<ExtensionCategory>;
+  /** Words people search it by that its name and tagline leave out. */
+  readonly searchWords?: string | undefined;
   /**
    * Categories whose home section leaves this service to the category page, so a catalog pick
    * takes its place there (Slack instead of Telegram in Email, calendar & chat).
@@ -51,6 +53,8 @@ export interface AccountService {
    * Absent, Claude has no route to it and none is offered.
    */
   readonly claude?: { readonly name: string; readonly page: string } | undefined;
+  /** What stores call the same app when that is not `name`, so their shelves leave it out too. */
+  readonly storeName?: string | undefined;
   /**
    * Store plugins for agents without an account app for it, by store entry id: Claude Code's
    * `<plugin>@<marketplace>` (Claude, and Scient Agent through Claude's plugins), Codex's plugin
@@ -135,6 +139,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Each agent reaches Gmail through its own sign-in. Scient never holds your Google sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "mail inbox google",
     websiteUrl: "https://mail.google.com",
     chatgptAppId: "connector_2128aebfecb84f64a069897515042a44",
     claude: claudeConnectorFor("Gmail"),
@@ -148,6 +153,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Each agent reaches Google Calendar through its own sign-in. Scient never holds your Google sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "meetings schedule",
     websiteUrl: "https://calendar.google.com",
     chatgptAppId: "connector_947e0d954944416db111db556030eea6",
     claude: claudeConnectorFor("Google Calendar"),
@@ -161,6 +167,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Each agent reaches Google Drive through its own sign-in. Scient never holds your Google sign-in.",
     ),
     categories: ["most-used", "files"],
+    searchWords: "spreadsheets documents slides presentations storage",
     websiteUrl: "https://drive.google.com",
     chatgptAppId: "connector_5f3c8c41a1e54ad7a76272c89e2554fa",
     claude: claudeConnectorFor("Google Drive"),
@@ -174,6 +181,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach Outlook Email through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "mail inbox microsoft office",
     websiteUrl: "https://outlook.office.com/mail",
     chatgptAppId: "connector_4aaab2856305417b993eca9a216aaf6e",
     claude: claudeConnectorFor("Outlook Email"),
@@ -186,6 +194,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach Outlook Calendar through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "microsoft office meetings",
     websiteUrl: "https://outlook.office.com/calendar",
     chatgptAppId: "connector_e6a7394682e24467ac68c60696f275a4",
     claude: claudeConnectorFor("Outlook Calendar"),
@@ -193,6 +202,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
   {
     id: "microsoft-teams",
     name: "Microsoft Teams",
+    storeName: "Teams",
     tagline: msg("Read chats and channels, and send messages"),
     description: msg(
       "Codex and Scient Agent reach Microsoft Teams through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
@@ -210,6 +220,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach SharePoint through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
     categories: ["files"],
+    searchWords: "microsoft office excel word documents onedrive",
     websiteUrl: "https://www.microsoft.com/microsoft-365/sharepoint",
     chatgptAppId: "connector_1e4f6a44acf14e3ca1d96672f8c945bc",
     claude: claudeConnectorFor("SharePoint"),
@@ -222,6 +233,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Claude and Scient Agent reach iMessage through Anthropic’s iMessage plugin for Claude Code, and Codex through OpenAI’s Messages plugin. Both run on this Mac and read Messages there, so macOS asks for access the first time.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "chat texts sms",
     websiteUrl: "https://support.apple.com/messages",
     stores: { claude: "imessage@claude-plugins-official", codex: "messages@openai-bundled" },
   },
@@ -296,6 +308,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach Zotero through OpenAI’s Zotero plugin for Codex, which works with the Zotero desktop app on this computer.",
     ),
     categories: ["most-used", "papers"],
+    searchWords: "reference manager bibliography references",
     websiteUrl: "https://www.zotero.org",
     stores: { codex: "zotero@openai-curated" },
   },
@@ -415,6 +428,13 @@ export function accountServiceAlternatives(
 export function accountServiceTagline(service: AccountService, resolve: MessageResolver) {
   return ACCOUNT_SERVICES.includes(service) ? resolve(service.tagline) : service.tagline;
 }
+
+/** What a search reads, in the interface's language and in English. */
+export const accountServiceSearchText = (service: AccountService, resolve: MessageResolver) => ({
+  name: service.name,
+  tagline: `${accountServiceTagline(service, resolve)} ${accountServiceTagline(service, mSource)} ${service.searchWords ?? ""}`,
+  description: `${resolve(service.description)} ${mSource(service.description)}`,
+});
 
 /**
  * ChatGPT's page for the service's app, where the browser's ChatGPT account connects it. Built
@@ -613,6 +633,7 @@ export function isAccountServiceStoreEntry(
       ) ||
       (coversStore(service, entry.kind) &&
         (names.includes(service.name.toLowerCase()) ||
+          (service.storeName !== undefined && names.includes(service.storeName.toLowerCase())) ||
           names.includes(service.id) ||
           (service.chatgptAppId !== undefined &&
             entry.apps.some((app) => app.id === service.chatgptAppId)))),
@@ -631,6 +652,10 @@ interface RouteAgent {
 export interface AccountAppRoute extends RouteAgent {
   /** ChatGPT apps reach Codex and Scient Agent; claude.ai connectors reach Claude. */
   readonly family: "chatgpt" | "claude";
+  /** The email of the account it uses, which tells two agents of one kind apart. */
+  readonly account?: string | undefined;
+  /** The agent has it but could not reach it, so it is `connect` again. */
+  readonly failed?: true;
   /**
    * `off`: the agent has it but the person turned it off there. `checking`: the agent's
    * inventory is not read yet, so nothing is claimed.
@@ -846,6 +871,7 @@ function accountServiceRoutesFromInventory(
     const chatgptRoute = (id: string) => ({
       ...base,
       family: "chatgpt" as const,
+      account: chatGptEmail(provider),
       page: chatGptServicePage(service, id),
     });
     /** Connected, or one step from it: connecting the app in ChatGPT. */
@@ -943,7 +969,9 @@ function accountServiceRoutesFromInventory(
     if (provider.driver !== "claudeAgent") return [];
     // claude.ai's connector when it has one, with Anthropic's own page for it.
     if (!service.claude) return fromStore("claude-store", service.stores?.claude);
-    const claude = { ...base, family: "claude" as const, page: service.claude.page };
+    // Each Claude instance signs in to its own claude.ai account.
+    const account = provider.auth.email;
+    const claude = { ...base, family: "claude" as const, account, page: service.claude.page };
     if (provider.accountAppsAvailable !== true)
       return [
         {
@@ -957,14 +985,13 @@ function accountServiceRoutesFromInventory(
     );
     if (listed.some((server) => server.status === "connected"))
       return [{ ...claude, state: "connected" }];
-    // Which claude.ai account to use: each Claude instance signs in to its own.
-    const account = provider.auth.email;
     // Signed in on claude.ai, but Claude Code could not reach it: reconnecting there fixes it.
     if (listed.length > 0 && listed.every((server) => server.status === "failed"))
       return [
         {
           ...claude,
           state: "connect",
+          failed: true,
           reason: resolve(
             msg`${{ service: service.claude.name }} is on claude.ai but failed to connect; reconnect it there`,
           ),
@@ -991,23 +1018,6 @@ function accountServiceRoutesFromInventory(
       },
     ];
   });
-}
-
-/**
- * The route to connect next for an agent still without the service: ChatGPT first, since one
- * ChatGPT connection serves both Codex and Scient Agent, then a Claude store plugin, which one
- * install gives Claude and Scient Agent, then the rest.
- */
-export function nextAccountServiceStep(
-  routes: ReadonlyArray<AccountServiceRoute>,
-): AccountServiceRoute | undefined {
-  const pending = routes.filter((route) => route.state === "connect" || route.state === "add");
-  return (
-    pending.find((route) => route.family === "chatgpt") ??
-    pending.find((route) => route.family === "claude-store") ??
-    pending.find((route) => route.family === "codex-store" && route.driver === "codex") ??
-    pending[0]
-  );
 }
 
 /** Who has the service (an account app connected, a store plugin added) and who is a step away. */

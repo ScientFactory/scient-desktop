@@ -151,6 +151,11 @@
       "purpose": "Carry the MCP server names a Claude query registered, so connectors named like a native server are withheld (ClaudeAdapter.scient.test.ts)."
     },
     {
+      "path": "apps/server/src/provider/CodexProvider.ts",
+      "anchor": "omitPluginKeywords(child.stdout)",
+      "purpose": "Drop unused plugin keywords from Codex's directory so it fits the client's message limit (CodexCatalogStream.test.ts)."
+    },
+    {
       "path": "packages/effect-codex-app-server/src/_generated/schema.gen.ts",
       "anchor": "EXPERIMENTAL - list available apps/connectors.",
       "purpose": "Generated Codex app-server protocol, regenerated from upstream; Scient's Codex plugin and connector inventory reads its app and connector methods."

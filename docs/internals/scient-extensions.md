@@ -69,12 +69,14 @@ Store routes are `add`, `added` or `off`, never `connected`: a plugin's own
 sign-in, if any, happens in chat and is not visible here. A route without an
 inventory yet is `checking`. "Works with" lists the agents that have the service
 (connected or added), with the step each other agent still needs.
-`nextAccountServiceStep` picks the next route for the Discover row's **+**:
-ChatGPT's page first, since one ChatGPT connection serves Codex and Scient
-Agent, then a Claude store plugin, which one install gives Claude and Scient
-Agent, then the rest. An `add` installs in place through `useStoreInstall`, the
-store pages' own install, so a Claude plugin for Scient Agent goes into a Claude
-instance.
+The Discover row's **Connect**, the same whether or not an agent has the service, opens
+these routes in a card (`ConnectService.tsx`), the same list as the service's page,
+so the person picks the agent before anything opens or installs. The row, not the
+card, holds the state, so a sign-in finished after the card closed is still noticed.
+A store plugin's row opens the same card. Its installs name the agent whose store listed it
+(`routeListing`), since another home's marketplace can share the name and hold another plugin.
+An `add` installs in place through `useStoreInstall`, the store pages' own install,
+so a Claude plugin for Scient Agent goes into a Claude instance.
 
 Links are never guessed. ChatGPT pages are built exactly as Codex builds its
 install links (`chatgpt.com/apps/<name with each other character as ->/<app id>`).
@@ -167,7 +169,7 @@ access.
     Projects (all projects or selected projects). A connector's
     optional `agents` list is stored on its record; delivery skips other agents
     with `agent-deselected`, and the proxy re-checks the session's agent on
-    every request. Discover's **+** asks for the agents first when more than one
+    every request. Discover's **Connect** asks for the agents first when more than one
     takes connectors.
   - **Tools** (connectors) — listed only on request ("See tools" runs Test);
     the result belongs to the connector's current sign-in generation and is
@@ -1067,7 +1069,9 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   requests. The first machine listing can publish before app details arrive.
   Up to four plugin detail reads run concurrently per listing.
   The store keeps one browsing client per provider. Codex returns the whole directory
-  in one `plugin/list` response. Scient indexes compact summaries, reads full details
+  in one `plugin/list` response, over 24,000 plugins and 200 MB in December 2026.
+  `CodexCatalogStream.ts` drops each plugin's unused search keywords as they arrive, so the
+  rest fits the client's 128 MiB message limit. Scient indexes compact summaries, reads full details
   on demand and projects only the requested page. When remote listings share a native
   ID, store links distinguish them by remote ID. An installed copy keeps its native ID.
   Catalogs expire after an hour. Installed membership refreshes after 30 seconds or
@@ -1080,9 +1084,9 @@ ServerProviderMcpServer { name; status: "connected" | "failed" | "needs-auth" | 
   Local logos and skill documents stay inside the real plugin source directory
   and are capped at 256 KB. Skill reads fail visibly after 15 seconds.
   Antigravity preserves Google's official and partner feed order in the full store.
-  Discover alone promotes Scient's picks. When browsing the full Claude Code
-  store, the server orders official plugins by Anthropic's public unique install
-  counts. Other sources keep their positions. Only the fixed public statistics
+  Its Discover shelf alone leads with Scient's picks (`StorePicks.ts`). On the shelf and in the
+  full Claude Code store, the server orders official plugins by Anthropic's public unique install
+  counts. A page's `order` says what leads it, for the shelf's label. Other sources keep their positions. Only the fixed public statistics
   file is requested, with no account data, query or plugin names. A missing
   count leaves that plugin after counted entries in manifest order. If the
   file fails to load within three seconds, use the last counts or manifest order.
@@ -1279,9 +1283,7 @@ contents to provider snapshots. Store and detail routes are
 
 Each Codex instance owns one server-side `plugin/list` cache, refreshed after
 one hour of use or on Refresh. Only filtered pages cross the client boundary.
-The home preview starts with available, uninstalled picks from the OpenAI
-directory and fills remaining places with Codex's available, uninstalled
-featured listings. Picks match both the native and remote IDs. The full store
+The home preview lists Codex's available, uninstalled featured listings. The full store
 leads with eligible featured listings in the order Codex supplies, then keeps
 the rest in directory order. Ambiguous featured IDs stay in the directory
 without promotion. Text searches skip curation. An API
@@ -1398,10 +1400,11 @@ rejected with a named reason.
 
 - **Built-in plugins** describe existing Scient features (Sources, Documents,
   Compute, Browser and devices, Pull requests). They appear in the library with
-  their contributed tools and settings links. Their on/off controls are the
+  settings links. `BuiltInPluginContents.ts` lists each one's tools from the toolkits agents
+  are given and names its Scient skills, so a new tool shows on its page by itself; toolkits
+  registered only where a runtime is set up follow the same check. Their on/off controls are the
   existing settings (for example agent browser/device access); no parallel
-  toggle is introduced. Skills are not listed: they keep their own Settings →
-  Skills page. The `scient.` id namespace is reserved for built-ins.
+  toggle is introduced. Skills also keep their own Settings → Skills page. The `scient.` id namespace is reserved for built-ins.
 - **Declarative bundles** contain only data: Agent Skills directories and
   connector definitions. They are installed from an absolute directory path on
   the server host and read once into memory. The requested root is `lstat`ed

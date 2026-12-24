@@ -4,7 +4,7 @@ import { mSource } from "gt-react";
 import { describe, expect, it } from "vitest";
 
 import { ACCOUNT_SERVICES, accountServiceRoutes as routesWith } from "./accountServices";
-import { servedRouteIds, storeInstallKey } from "./serviceAgentActions";
+import { routeListing, servedRouteIds, storeInstallKey } from "./serviceAgentActions";
 
 const accountServiceRoutes = (
   service: Parameters<typeof routesWith>[0],
@@ -55,30 +55,61 @@ const served = (providers: ReadonlyArray<ServerProvider>, primary?: ServerProvid
   ].toSorted();
 
 describe("servedRouteIds", () => {
-  it("leaves one Add for Claude and the Scient Agent reading its home", () => {
-    expect(served([claude("claude", "/h/claude"), scientAgent("/h/claude")])).toEqual(["scient"]);
+  const shared = [claude("claude", "/h/claude"), scientAgent("/h/claude")];
+
+  it("gives each agent its own Connect when the page has none", () => {
+    expect(served(shared)).toEqual([]);
   });
 
-  it("keeps each Add when the Scient Agent reads another home", () => {
-    expect(served([claude("claude", "/h/claude"), scientAgent("/h/other")])).toEqual([]);
+  it("serves every row of the page's own copy", () => {
+    expect(served(shared, shared[0])).toEqual(["claude", "scient"]);
   });
 
-  it("keeps the Scient Agent's Add when its home is unknown", () => {
-    expect(served([claude("claude", "/h/claude"), scientAgent(undefined)])).toEqual([]);
-  });
-
-  it("keeps each Add for different packages", () => {
-    const providers = [claude("claude", "/h/claude"), scientAgent("/h/claude")];
-    const routes = accountServiceRoutes(telegram, providers).map((route) =>
-      route.driver === "scient" && !("page" in route)
-        ? { ...route, entry: { kind: "shared" as const, id: "telegram@other-marketplace" } }
-        : route,
-    );
-    expect([...servedRouteIds(routes, providers)]).toEqual([]);
+  it("keeps the Scient Agent's Connect when its home is another or unknown", () => {
+    for (const home of ["/h/other", undefined]) {
+      const providers = [claude("claude", "/h/claude"), scientAgent(home)];
+      expect(served(providers, providers[0])).toEqual(["claude"]);
+    }
   });
 
   it("keeps a row whose Add goes into another instance than the page's", () => {
     const providers = [claude("work", "/h/work"), claude("personal", "/h/personal")];
     expect(served(providers, providers[0])).toEqual(["work"]);
+  });
+});
+
+describe("routeListing", () => {
+  const codex = (id: string) =>
+    provider("codex", id, { auth: { status: "authenticated", type: "chatgpt" } });
+  const entry = (marketplace: string, disabledReason?: string) => ({
+    id: `kit@${marketplace}`,
+    name: "kit",
+    marketplace,
+    displayName: "Kit",
+    description: "",
+    kind: "codex" as const,
+    installed: false,
+    includes: [],
+    apps: [],
+    ...(disabledReason ? { disabledReason } : {}),
+  });
+  const agents = [codex("home"), codex("work")];
+  const inWork = (marketplace: string, own?: ReturnType<typeof entry>) => {
+    const listed = entry(marketplace);
+    const service = { ...telegram, stores: { codex: listed.id } };
+    return routeListing(accountServiceRoutes(service, agents)[1]!, agents, {
+      sources: { codex: { instanceId: "home", entry: listed } },
+      byAgent: new Map(own ? [["work", own]] : []),
+    });
+  };
+
+  it("never offers one Codex home's own marketplace to another", () => {
+    expect(inWork("lab")).toBe("other-store");
+    expect(inWork("openai-curated-remote")).toMatchObject({ sourceInstanceId: "home" });
+  });
+
+  it("keeps what the agent's own store says about the listing", () => {
+    const own = entry("openai-curated-remote", "Requires pro");
+    expect(inWork("openai-curated-remote", own)).toMatchObject({ entry: own });
   });
 });

@@ -1001,6 +1001,10 @@ class MatlabEngineBridge:
             raise SourceConflict(
                 f"The source file '{source_context.get('filePath')}' exceeds the bridge code limit."
             )
+        # The server reads the file as UTF-8 text, which drops a byte order mark, so the code and
+        # its hash never carry one. MATLAB ignores it too; Windows editors often write it.
+        if source_bytes.startswith(b"\xef\xbb\xbf"):
+            source_bytes = source_bytes[3:]
         expected = source_context.get("sourceBytesHash")
         digest = hashlib.sha256(source_bytes).hexdigest()
         if expected not in {digest, f"sha256:{digest}"}:

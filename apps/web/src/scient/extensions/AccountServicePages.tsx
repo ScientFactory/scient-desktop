@@ -1,7 +1,8 @@
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../components/ui/collapsible";
@@ -11,6 +12,7 @@ import {
   type AccountService,
   type AccountServiceAlternativeLink,
   accountServiceAlternatives,
+  accountServiceSearchText,
   accountServicesFrom,
   accountServiceTagline,
   isAccountRoute,
@@ -24,9 +26,10 @@ import {
   RelatedExtension,
 } from "./ExtensionDetailPages";
 import { codexPluginCompatibility, listLabels } from "./extensionsView";
+import { ConnectService } from "./ConnectService";
 import { ExtensionRow } from "./ExtensionRow";
 import { ExtensionsPage, MutedLine, useExtensionsEnvironment } from "./ExtensionsPage";
-import { AddServicePlugin, ServiceAgents, useAccountService } from "./ServiceAgents";
+import { ServiceAgents, useAccountService } from "./ServiceAgents";
 import { WhatsAppDetail, WhatsAppServiceItem } from "./WhatsAppSetup";
 
 export function AccountServiceItem({ service }: { readonly service: AccountService }) {
@@ -38,56 +41,31 @@ export function AccountServiceItem({ service }: { readonly service: AccountServi
 }
 
 function AgentAccountServiceItem({ service }: { readonly service: AccountService }) {
-  const gt = useGT();
   const messages = useMessages();
-  const { audience, connect, step, providers, reread } = useAccountService(service);
-  const stepProvider =
-    step && !isAccountRoute(step)
-      ? providers.find((provider) => provider.instanceId === step.instanceId)
-      : undefined;
+  const access = useAccountService(service);
   return (
     <ExtensionRow
       target={{ kind: "account", serviceId: service.id }}
       name={service.name}
-      audience={audience}
+      audience={access.audience}
       tagline={accountServiceTagline(service, messages) || undefined}
-      trailing={
-        step && !isAccountRoute(step) && stepProvider ? (
-          <AddServicePlugin
-            service={service}
-            route={step}
-            provider={stepProvider}
-            refresh={reread}
-          />
-        ) : connect ? (
-          <Button
-            size="icon-sm"
-            variant="ghost-muted"
-            aria-label={gt`Connect ${{ name: service.name }}`}
-            onClick={connect}
-          >
-            <PlusIcon aria-hidden />
-          </Button>
-        ) : null
-      }
+      trailing={<ConnectService service={service} access={access} />}
     />
   );
 }
 
-/** The services in `category` whose name or description matches `query`. */
+/** The services in `category` that match `query`, best first. */
 export function accountServicesFor(
   category: string | undefined,
   query: string,
   resolve: MessageResolver,
 ): AccountService[] {
-  const needle = query.trim().toLowerCase();
-  return ACCOUNT_SERVICES.filter(
-    (service) =>
-      (category === undefined || service.categories.some((entry) => entry === category)) &&
-      (needle === "" ||
-        [service.name, accountServiceTagline(service, resolve), resolve(service.description)].some(
-          (text) => text.toLowerCase().includes(needle),
-        )),
+  return rankExtensions(
+    ACCOUNT_SERVICES.filter(
+      (service) => category === undefined || service.categories.some((entry) => entry === category),
+    ),
+    extensionSearchTerms(query),
+    (service) => accountServiceSearchText(service, resolve),
   );
 }
 
