@@ -33,6 +33,25 @@ const wordMatch = (words: string, term: string): "word" | "start" | "inside" | u
 const TITLE_SCORE = { word: 8, start: 6, inside: 2 } as const;
 const TEXT_SCORE = { word: 4, start: 3, inside: 1 } as const;
 
+interface PreparedText {
+  readonly name: string;
+  readonly tagline: string;
+  readonly description: string;
+}
+// A caller that keeps an item's text between searches also keeps this work.
+const prepared = new WeakMap<ExtensionSearchText, PreparedText>();
+const prepare = (text: ExtensionSearchText): PreparedText => {
+  const known = prepared.get(text);
+  if (known) return known;
+  const ready = {
+    name: searchWords(text.name),
+    tagline: searchWords(text.tagline ?? ""),
+    description: searchWords(`${text.name} ${text.description ?? ""}`),
+  };
+  prepared.set(text, ready);
+  return ready;
+};
+
 /** How well an extension answers a search, higher first; undefined when a term is nowhere in it. */
 function scoreExtension(
   terms: ReadonlyArray<string>,
@@ -40,10 +59,8 @@ function scoreExtension(
   names: "first" | "exact",
 ): number | undefined {
   const phrase = terms.join(" ");
-  const fullName = searchWords(text.name);
+  const { name: fullName, tagline, description } = prepare(text);
   const name = names === "first" || fullName === phrase ? fullName : "";
-  const tagline = searchWords(text.tagline ?? "");
-  const description = searchWords(`${text.name} ${text.description ?? ""}`);
   let score = 0;
   for (const term of terms) {
     const titled = [wordMatch(name, term), wordMatch(tagline, term)].map((match) =>

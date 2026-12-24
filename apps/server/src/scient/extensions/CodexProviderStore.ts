@@ -18,7 +18,11 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
+import {
+  type ExtensionSearchText,
+  extensionSearchTerms,
+  rankExtensions,
+} from "@t3tools/shared/scientExtensionSearch";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
@@ -151,6 +155,20 @@ function* browsePlugins(index: Index, featured: readonly Summary[], preview: boo
     for (const item of index.values()) if (!promoted.has(item)) yield item;
   }
 }
+
+// Kept with each plugin: preparing the whole store's text again for every search takes longest.
+const searchTexts = new WeakMap<Summary["plugin"], ExtensionSearchText>();
+const searchText = ({ plugin }: { readonly plugin: Summary["plugin"] }) => {
+  let text = searchTexts.get(plugin);
+  if (!text) {
+    text = {
+      name: plugin.interface?.displayName?.trim() || sharedPluginDisplayName(plugin.name),
+      description: `${plugin.name} ${plugin.interface?.shortDescription ?? ""}`,
+    };
+    searchTexts.set(plugin, text);
+  }
+  return text;
+};
 
 /** Of two equal matches, the one this account can add comes first. */
 const addableFirst = (left: CachedPlugin, right: CachedPlugin) =>
@@ -643,10 +661,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const listings = rankExtensions(
           browsePlugins(current.index, current.featured, browsing && input.preview === true),
           terms,
-          ({ plugin }) => ({
-            name: plugin.interface?.displayName?.trim() || sharedPluginDisplayName(plugin.name),
-            description: `${plugin.name} ${plugin.interface?.shortDescription ?? ""}`,
-          }),
+          searchText,
           // Many plugins are named for a common search; OpenAI's own order tells more.
           { tie: addableFirst, names: "exact" },
         );
