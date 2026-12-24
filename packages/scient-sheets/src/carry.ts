@@ -1,6 +1,7 @@
 import { general, type NumberFormat, sameFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
-import { Headings, sameName } from "./headings.ts";
+import { Headings } from "./headings.ts";
+import { MergedNames, sameName } from "./merged.ts";
 import { type CellPoint, cellName } from "./refs.ts";
 import { replay, standing } from "./replay.ts";
 import { pointKey } from "./results.ts";
@@ -279,7 +280,8 @@ class Comparison {
     const old = this.contents({ book: this.before, sheet: from });
     const next = this.contents({ book: this.now, sheet: to });
     const [was, is] = [old, next].map(({ columns }) => [...(columns.get(col)?.keys() ?? [])][0]);
-    return was === is && (was === undefined || sameName(old, next, { row: was, col }));
+    if (was !== is || (was !== undefined && !sameName(old, next, { row: was, col }))) return false;
+    return !new MergedNames(old, next).over({ row: was ?? Infinity, col });
   }
 
   /**
@@ -301,7 +303,8 @@ class Comparison {
       at,
       number: [was, is].some(({ value }) => value.kind === "number" || value.kind === "formula"),
     }));
-    const headings = new Headings(old, next, placed, (cells) => {
+    const names = new MergedNames(old, next);
+    const headings = new Headings(old, next, placed, names, (cells) => {
       const looks = this.before.states(from, cells);
       return new Map(
         cells.map((at) => {
@@ -313,7 +316,7 @@ class Comparison {
     const mine = new Map<number, Set<number>>();
     for (const { at } of edits) mine.set(at.row, (mine.get(at.row) ?? new Set()).add(at.col));
     const rows = new Map(
-      [...mine].map(([row, own]) => [row, comparedRow(old, next, headings, row, own)]),
+      [...mine].map(([row, own]) => [row, comparedRow(old, next, headings, names, row, own)]),
     );
     const states = place.book.states(
       place.sheet,
@@ -386,6 +389,7 @@ function comparedRow(
   old: SheetContents,
   next: SheetContents,
   headings: Headings,
+  names: MergedNames,
   row: number,
   own: ReadonlySet<number>,
 ): { readonly changed: CellPoint | undefined; readonly named: boolean } {
@@ -405,7 +409,9 @@ function comparedRow(
         old.rows.get(row)?.get(col) === undefined &&
         !(named && !wandered(old, next, col).has(content)),
     );
-  const changed = other ? { row, col: other[0] } : changedGroup(old, next, headings, row, own);
+  const changed = other
+    ? { row, col: other[0] }
+    : (names.beside(row, !named) ?? changedGroup(old, next, headings, row, own));
   return { changed, named };
 }
 

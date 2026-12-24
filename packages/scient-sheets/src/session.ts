@@ -258,6 +258,7 @@ export interface SheetContents {
   readonly results: ReadonlyMap<string, string>;
   readonly rows: ReadonlyMap<number, ReadonlyMap<number, string>>;
   readonly columns: ReadonlyMap<number, ReadonlyMap<number, string>>;
+  readonly merges: readonly CellBox[];
 }
 
 const blockCells = 50_000;
@@ -438,7 +439,7 @@ export class SheetSession {
       put(columns, at.col, at.row, key);
       if (cell.formula !== null) results.set(pointKey(at), contentKey(resultOf(cell)));
     }
-    return { rows, columns, results };
+    return { rows, columns, results, merges: this.locksOf(sheet)?.merges ?? [] };
   }
 
   /** The cells that hold something, by row and column. A sheet can be used in far more places than it is filled. */

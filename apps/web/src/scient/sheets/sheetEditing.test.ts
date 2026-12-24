@@ -654,8 +654,30 @@ describe("keeping edits when the file changed", () => {
     expect(cell("B1", 2)).toContain("<v>40</v>");
   });
 
-  /** Two tables under each other, each with a unit under the name of what was measured. */
   type Changes = { readonly [place: string]: string | number | undefined };
+  const bookOf = (
+    given: ReadonlyMap<string, string | number>,
+    change: Changes,
+    merges: readonly string[] = [],
+  ) => {
+    const cells = new Map(given);
+    for (const [place, value] of Object.entries(change))
+      if (value === undefined) cells.delete(place);
+      else cells.set(place, value);
+    const rows: string[][] = [];
+    for (const [place, value] of [...cells].toSorted(([a], [b]) => a.localeCompare(b)))
+      (rows[at(place).row] ??= []).push(
+        typeof value === "number" ? numberCell(place, value) : textCell(place, value),
+      );
+    const merged = merges.map((ref) => `<mergeCell ref="${ref}"/>`).join("");
+    return makeWorkbook({
+      Data: sheetOf(
+        Array.from(rows, (row) => row ?? []),
+        merged && `<mergeCells count="${merges.length}">${merged}</mergeCells>`,
+      ),
+    });
+  };
+  /** Two tables under each other, each with a unit under the name of what was measured. */
   const tables = (change: Changes = {}, { from = 1, gap = 1, year = false } = {}) => {
     const cells = new Map<string, string | number>();
     const table = (top: number, name: string) => {
@@ -675,15 +697,7 @@ describe("keeping edits when the file changed", () => {
     };
     table(from, "Mass");
     table(from + 5 + gap, "Dose");
-    for (const [place, value] of Object.entries(change))
-      if (value === undefined) cells.delete(place);
-      else cells.set(place, value);
-    const rows: string[][] = [];
-    for (const [place, value] of [...cells].toSorted(([a], [b]) => a.localeCompare(b)))
-      (rows[at(place).row] ??= []).push(
-        typeof value === "number" ? numberCell(place, value) : textCell(place, value),
-      );
-    return makeWorkbook({ Data: sheetOf(Array.from(rows, (row) => row ?? [])) });
+    return bookOf(cells, change);
   };
 
   it.each([
@@ -741,6 +755,255 @@ describe("keeping edits when the file changed", () => {
       for (const [other, value] of Object.entries(change))
         expect(cell(other)).toContain(`${value}`);
     }
+  });
+
+  /** A table under a merged heading, and another one below it that has its own. */
+  const spans = (
+    change: Changes = {},
+    merges: readonly string[] = ["A1:C1"],
+    { gap = false, tall = false } = {},
+  ) => {
+    const cells = new Map<string, string | number>();
+    const table = (top: number, over: string) => {
+      const [left = "", first = ""] = tall ? ["ID", over] : [over];
+      cells.set(`A${top}`, left);
+      if (first) cells.set(`B${top}`, first);
+      const next = top + (gap ? 2 : 1);
+      if (!tall) cells.set(`A${next}`, "Sample ID");
+      cells.set(`B${next}`, "Before").set(`C${next}`, "After").set(`D${next}`, "Age");
+      for (const [index, id] of ["S1", "S2", "S3"].entries()) {
+        const row = next + 1 + index;
+        cells.set(`A${row}`, id).set(`B${row}`, 5 + index);
+        cells.set(`C${row}`, 10 + index).set(`D${row}`, 40 + index);
+      }
+    };
+    table(1, "Mass (mg)");
+    table(11, "Dose (ml)");
+    return bookOf(cells, change, merges);
+  };
+  const across = ["A1:C1"];
+  const deep = ["A1:A2", "B1:C1", "A11:A12", "B11:C11"];
+
+  it.each<[string, string, string, Changes, readonly string[], (readonly string[])?, object?]>([
+    ["at its left edge", "A3", "A1", { A1: "Mass (g)" }, across],
+    ["inside it", "B3", "A1", { A1: "Mass (g)" }, across],
+    ["at its right edge", "C3", "A1", { A1: "Mass (g)" }, across],
+    ["further down", "C5", "A1", { A1: "Mass (g)" }, across],
+    ["when it is gone", "C3", "A1", { A1: undefined }, across],
+    ["when it reaches less far", "C3", "A1", {}, across, ["A1:B1"]],
+    ["when it reaches further", "D3", "A1", {}, across, ["A1:D1"]],
+    ["when it was taken apart", "B3", "A1", {}, across, []],
+    ["when it was merged", "C3", "A1", {}, [], across],
+    ["when it was taken apart and changed", "C3", "A1", { A1: "Mass (g)" }, across, []],
+    ["over an empty row", "C4", "A1", { A1: "Mass (g)" }, across, across, { gap: true }],
+    ["over an empty row, reaching less far", "C4", "A1", {}, across, ["A1:B1"], { gap: true }],
+    ["beside a tall one", "C3", "B1", { B1: "Mass (g)" }, deep, deep, { tall: true }],
+    ["that is tall", "A4", "A1", { A1: "Subject" }, deep, deep, { tall: true }],
+    ["in several rows", "C4", "A1", { A1: "Mass (g)" }, ["A1:C2"], ["A1:C2"], { gap: true }],
+  ])(
+    "does not put an entry under another merged heading, %s",
+    async (_, place, head, change, was, is = was, form = {}) => {
+      disk = new Uint8Array(spans({}, was, form));
+      await leave([enter(place, "99"), enter("F20", "mine")], spans(change, is, form));
+      await unplaced(
+        [`Data!${place}`],
+        [
+          [place, "99"],
+          ["F20", ">mine<"],
+        ],
+        [`Data!${head}`],
+      );
+    },
+  );
+
+  it.each<[string, string, Changes, readonly string[], (readonly string[])?, object?]>([
+    ["nothing in its table changed", "C3", { H20: "a note" }, across],
+    ["it is beside the heading that changed", "D3", { A1: "Mass (g)" }, across],
+    ["it is beside a shorter one that changed", "C3", { A1: "Mass (g)" }, ["A1:B1"]],
+    ["the heading still reaches over it", "B3", {}, across, ["A1:B1"]],
+    ["the heading begins in its column", "A3", {}, across, []],
+    ["numbers under the heading changed", "C3", { C4: 77 }, across],
+    ["the next table's heading changed", "C3", { A11: "Dose (l)" }, ["A1:C1", "A11:C11"]],
+    ["the last table's heading changed", "C13", { A1: "Mass (g)" }, ["A1:C1", "A11:C11"]],
+    ["the last table's heading reaches less far", "C13", {}, across, ["A1:B1"]],
+    ["the last tall table's changed", "C13", { B1: "Mass (g)" }, deep, deep, { tall: true }],
+    ["the tall heading beside it changed", "C3", { A1: "Subject" }, deep, deep, { tall: true }],
+  ])(
+    "puts an entry in its place under merged headings when %s",
+    async (_, place, change, was, is = was, form = {}) => {
+      disk = new Uint8Array(spans({}, was, form));
+      await leave([enter(place, "99")], spans(change, is, form));
+      const state = await keep();
+      expect(state.message).toBeUndefined();
+      expect(cell(place)).toContain("99");
+      for (const [other, value] of Object.entries(change))
+        expect(cell(other)).toContain(`${value}`);
+    },
+  );
+
+  it("knows merged headings over each other, and leaves the merged values of a form alone", async () => {
+    const levels = (mass: string, title = "Study 5") =>
+      bookOf(
+        new Map<string, string | number>([
+          ["A1", title],
+          ["A2", mass],
+          ["D2", "Notes"],
+          ["A3", "Sample ID"],
+          ["B3", "Before"],
+          ["C3", "After"],
+          ["D3", "State"],
+          ...[4, 5, 6].flatMap((row): [string, string | number][] => [
+            [`A${row}`, `S${row}`],
+            [`B${row}`, row],
+            [`C${row}`, 2 * row],
+            [`D${row}`, "ok"],
+          ]),
+        ]),
+        {},
+        ["A1:D1", "A2:C2"],
+      );
+    for (const place of ["A5", "B5", "C5"]) {
+      name++;
+      disk = new Uint8Array(levels("Mass (mg)"));
+      await leave([enter(place, "S99")], levels("Mass (g)"));
+      await unplaced([`Data!${place}`], [[place, ">S99<"]], ["Data!A2"]);
+    }
+    name++;
+    disk = new Uint8Array(levels("Mass (mg)"));
+    await leave([enter("D5", "lost")], levels("Mass (g)"));
+    await keep();
+    expect(cell("D5")).toContain(">lost<");
+    name++;
+    disk = new Uint8Array(levels("Mass (mg)"));
+    await leave([enter("D5", "lost")], levels("Mass (mg)", "Study 6"));
+    await unplaced(["Data!D5"], [["D5", ">lost<"]], ["Data!A1"]);
+
+    const form = (site: string) =>
+      bookOf(
+        new Map([
+          ["A1", "Visit"],
+          ["A2", "Name"],
+          ["B2", "Dana"],
+          ["A3", "Site"],
+          ["B3", site],
+          ["A4", "Doctor"],
+          ["B4", "Levi"],
+        ]),
+        {},
+        ["B2:D2", "B3:D3", "B4:D4"],
+      );
+    name++;
+    disk = new Uint8Array(form("North"));
+    await leave([enter("B4", "Cohen")], form("South"));
+    await keep();
+    expect(cell("B4")).toContain(">Cohen<");
+    expect(cell("B3")).toContain(">South<");
+  });
+
+  it("tells tables apart that have merged headings only", async () => {
+    const book = (first: string, merges = ["B1:C1", "B6:C6"]) =>
+      bookOf(
+        new Map<string, string | number>(
+          [1, 6].flatMap((top): [string, string | number][] => [
+            [`A${top}`, "ID"],
+            [`B${top}`, top === 1 ? first : "Dose"],
+            [`A${top + 1}`, "S1"],
+            [`B${top + 1}`, 1],
+            [`C${top + 1}`, 2],
+          ]),
+        ),
+        {},
+        merges,
+      );
+    disk = new Uint8Array(book("Mass"));
+    await leave([enter("C7", "99")], book("Volume"));
+    await keep();
+    expect(cell("C7")).toContain("<v>99</v>");
+    name++;
+    disk = new Uint8Array(book("Mass"));
+    await leave([enter("C2", "99")], book("Volume"));
+    await unplaced(["Data!C2"], [["C2", "<v>99</v>"]], ["Data!B1"]);
+  });
+
+  it("knows the headings of a table with merged titles over later parts", async () => {
+    const parts = (tier: string) =>
+      bookOf(
+        new Map<string, string | number>([
+          ["A1", "ID"],
+          ["B1", "Site"],
+          ["C1", tier],
+          ["A2", "S1"],
+          ["B2", "North"],
+          ["C2", 1],
+          ["A4", "Added later"],
+          ["A5", "S2"],
+          ["B5", "South"],
+          ["C5", 2],
+          ["A7", "Added last"],
+          ["A8", "S3"],
+          ["B8", "West"],
+          ["C8", 3],
+        ]),
+        {},
+        ["A4:C4", "A7:C7"],
+      );
+    for (const place of ["C5", "C8"]) {
+      name++;
+      disk = new Uint8Array(parts("Tier"));
+      await leave([enter(place, "99")], parts("Dose"));
+      await unplaced([`Data!${place}`], [[place, "<v>99</v>"]], ["Data!C1"]);
+    }
+  });
+
+  it("holds a name merged over several rows against each of them", async () => {
+    const book = (group: string, merges: readonly string[], more: Changes = {}) =>
+      bookOf(
+        new Map<string, string | number>([
+          ["A1", "ID"],
+          ["B1", "Group"],
+          ["C1", "Mass"],
+          ...[2, 3, 4, 5].flatMap((row): [string, string | number][] => [
+            [`A${row}`, `S${row}`],
+            [`C${row}`, row],
+          ]),
+          ["B2", group],
+          ["B4", "Treated"],
+        ]),
+        more,
+        merges,
+      );
+    const groups = ["B2:B3", "B4:B5"];
+    for (const [outside, change] of [
+      [book("Sham", groups), "B2"],
+      [book("Control", ["B4:B5"]), "B2"],
+    ] as const) {
+      name++;
+      disk = new Uint8Array(book("Control", groups));
+      await leave([enter("C3", "99")], outside);
+      await unplaced(["Data!C3"], [["C3", "<v>99</v>"]], [`Data!${change}`]);
+    }
+    for (const outside of [
+      book("Control", ["B2:B3"]),
+      book("Control", [...groups, "D2:D4"], { D2: "checked" }),
+    ]) {
+      name++;
+      disk = new Uint8Array(book("Control", groups));
+      await leave([enter("C3", "99")], outside);
+      await keep();
+      expect(cell("C3")).toContain("<v>99</v>");
+    }
+  });
+
+  it("does not take a column's text mark under another merged heading", async () => {
+    const mark: SheetCommand = { kind: "markText", sheet: 0, col: 2 };
+    disk = new Uint8Array(spans());
+    await leave([mark], spans({ A1: "Mass (g)" }));
+    await unplaced(["Data!C1"], []);
+    name++;
+    disk = new Uint8Array(spans());
+    await leave([mark], spans({ D4: 50 }));
+    await keep();
+    expect(format("C400")).toBe("49");
   });
 
   it("knows years in a second row of headings, words over several columns, and a heading by its style", async () => {
