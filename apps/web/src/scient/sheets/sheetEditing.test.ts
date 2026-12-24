@@ -237,7 +237,10 @@ describe("a draft kept from an earlier window", () => {
     const book = (b: number) =>
       new Uint8Array(
         makeWorkbook({
-          Data: sheetOf([[numberCell("A1", 1), numberCell("B1", b), textCell("C1", "S1")]]),
+          Data: sheetOf([
+            [numberCell("A1", 1), textCell("C1", "S1")],
+            [numberCell("B2", b), textCell("C2", "S2")],
+          ]),
         }),
       );
     disk = book(2);
@@ -248,14 +251,17 @@ describe("a draft kept from an earlier window", () => {
     await asked.close();
     await keep();
     expect(cell("A1")).toContain("<v>5</v>");
-    expect(cell("B1")).toContain("<v>3</v>");
+    expect(cell("B2")).toContain("<v>3</v>");
   });
 
   it("knows an undo of something already saved, also after the file changed", async () => {
     const book = (a: number, b: number) =>
       new Uint8Array(
         makeWorkbook({
-          Data: sheetOf([[numberCell("A1", a), numberCell("B1", b), textCell("C1", "S1")]]),
+          Data: sheetOf([
+            [numberCell("A1", a), textCell("C1", "S1")],
+            [numberCell("B2", b), textCell("C2", "S2")],
+          ]),
         }),
       );
     disk = book(1, 2);
@@ -271,7 +277,7 @@ describe("a draft kept from an earlier window", () => {
     await asked.close();
     await keep();
     expect(cell("A1")).toContain("<v>1</v>");
-    expect(cell("B1")).toContain("<v>3</v>");
+    expect(cell("B2")).toContain("<v>3</v>");
   });
 });
 
@@ -393,21 +399,23 @@ describe("a save whose answer was lost", () => {
   });
 
   it("is not counted as an edit again when the file changes after it was recognised", async () => {
-    disk = book(1);
+    const table = (mass: number) =>
+      new Uint8Array(makeWorkbook({ Data: subjects(["S1", "yes", mass], two) }));
+    disk = table(10);
     const document = await open("ask", async (input) => {
       await store(input);
       throw new TypeError("connection lost");
     });
-    await run(document, enter("A1", "5"));
+    await run(document, enter("C2", "11"));
     await document.save();
-    await run(document, enter("B2", "6"));
+    await run(document, enter("C3", "21"));
     await document.close();
     // Opened again, the file turns out to have the first edit. Then someone else changes that cell.
     await (await open()).close();
-    disk = book(7);
+    disk = table(77);
     await keep();
-    expect(cell("A1")).toContain("<v>7</v>");
-    expect(cell("B2")).toContain("<v>6</v>");
+    expect(cell("C2")).toContain("<v>77</v>");
+    expect(cell("C3")).toContain("<v>21</v>");
   });
 
   it("is known when it arrives after the file was opened again", async () => {
@@ -445,14 +453,14 @@ describe("keeping edits when the file changed", () => {
     disk = new Uint8Array(makeWorkbook({ Data: start }));
     await leave(
       [enter("B3", "no"), enter("A5", "S4"), enter("C2", "11")],
-      makeWorkbook({ Data: subjects(["S1", "yes", 12], ["S2", "yes", 21], ["S3", "no", 31]) }),
+      makeWorkbook({ Data: subjects(["S1", "yes", 12], two, ["S3", "no", 31]) }),
     );
     const state = await keep();
     expect(state).toMatchObject({ dirty: true, message: { kind: "clashes", cells: ["Data!C2"] } });
     expect(cell("B3")).toContain(">no<");
     expect(cell("A5")).toContain(">S4<");
     expect(cell("C2")).toContain("<v>11</v>");
-    expect(cell("C3")).toContain("<v>21</v>");
+    expect(cell("C3")).toContain("<v>20</v>");
     expect(cell("B4")).toContain(">no<");
     expect(cell("C4")).toContain("<v>31</v>");
   });
@@ -547,6 +555,113 @@ describe("keeping edits when the file changed", () => {
     await unplaced(["Data!A2"], [["A2", ">S9<"]]);
   });
 
+  /** A row each: where it stands, whom it is about, what was measured. */
+  const samples = (...rows: readonly (readonly [number, string, number | undefined, string?])[]) =>
+    makeWorkbook({
+      Data: sheetOf([
+        ["Position", "Sample ID", "Result", "Note"].map((name, at) =>
+          textCell(`${"ABCD"[at]}1`, name),
+        ),
+        ...rows.map(([position, id, result, note], index) => [
+          numberCell(`A${index + 2}`, position),
+          textCell(`B${index + 2}`, id),
+          ...(result === undefined ? [] : [numberCell(`C${index + 2}`, result)]),
+          ...(note === undefined ? [] : [textCell(`D${index + 2}`, note)]),
+        ]),
+      ]),
+    });
+  const measured = samples([1, "S1", 10], [2, "S2", 10]);
+
+  it.each([
+    ["some columns were sorted", samples([1, "S2", 10], [2, "S1", 10])],
+    ["some columns were sorted and measured again", samples([1, "S2", 15], [2, "S1", 16])],
+    ["another sample took the place", samples([1, "S3", 10], [2, "S2", 10])],
+    ["the sample got another place", samples([3, "S1", 10], [2, "S2", 10])],
+    ["whole rows were sorted", samples([2, "S2", 10], [1, "S1", 10])],
+  ])("does not put a result in a row that may be another's: %s", async (_, outside) => {
+    disk = new Uint8Array(measured);
+    await leave([enter("C2", "99")], outside);
+    await unplaced(["Data!C2"], [["C2", "<v>99</v>"]]);
+  });
+
+  it("does not take a result that was sorted away for one that was measured again", async () => {
+    disk = new Uint8Array(samples([1, "S1", 10], [2, "S1", 12]));
+    await leave([enter("C2", "99")], samples([1, "S1", 12], [2, "S1", 10]));
+    await unplaced(["Data!C2"], [["C2", "<v>99</v>"]]);
+  });
+
+  it("does not trust any row of a sheet in which some columns were sorted", async () => {
+    disk = new Uint8Array(samples([1, "S1", 10], [2, "S2", 20], [3, "S3", 30]));
+    await leave([enter("C2", "99")], samples([1, "S1", 10], [2, "S3", 20], [3, "S2", 30]));
+    await unplaced(["Data!C2"], [["C2", "<v>99</v>"]]);
+  });
+
+  it.each([
+    ["another row changed", samples([1, "S1", 10], [2, "S9", 12]), "C3", "<v>12</v>"],
+    ["a row was added", samples([1, "S1", 10], [2, "S2", 10], [3, "S3", 7]), "B4", ">S3<"],
+    ["a note was added next to it", samples([1, "S1", 10, "ok"], [2, "S2", 10]), "D2", ">ok<"],
+  ])("puts a result in its row when %s", async (_, outside, place, xml) => {
+    disk = new Uint8Array(measured);
+    await leave([enter("C2", "99")], outside);
+    const state = await keep();
+    expect(state.message).toBeUndefined();
+    expect(cell("C2")).toContain("<v>99</v>");
+    expect(cell("B2")).toContain(">S1<");
+    expect(cell(place)).toContain(xml);
+  });
+
+  it("does not trust a name that stands once above its rows, or is looked up, when it changed", async () => {
+    const group = (name: string) =>
+      makeWorkbook({
+        Data: sheetOf([
+          [textCell("A1", "ID"), textCell("B1", "When"), textCell("C1", "Mass")],
+          [textCell("A2", name), textCell("B2", "before"), numberCell("C2", 10)],
+          [textCell("B3", "after"), numberCell("C3", 12)],
+        ]),
+      });
+    disk = new Uint8Array(group("S1"));
+    await leave([enter("C3", "99")], group("S3"));
+    await unplaced(["Data!C3"], [["C3", "<v>99</v>"]]);
+
+    name++;
+    const looked = (id: string, total: number) =>
+      makeWorkbook({
+        Data: sheetOf([
+          [
+            `<c r="A1" t="str"><f>IDs!A1</f><v>${id}</v></c>`,
+            numberCell("B1", 10),
+            `<c r="C1"><f>10/SUM(IDs!B1:B1)</f><v>${10 / total}</v></c>`,
+          ],
+        ]),
+        IDs: sheetOf([[textCell("A1", id), numberCell("B1", total)]]),
+      });
+    disk = new Uint8Array(looked("S1", 20));
+    await leave([enter("B1", "99")], looked("S2", 20));
+    await unplaced(["Data!B1"], [["B1", "<v>99</v>"]]);
+
+    // A share of a total changes with every other row, and names nothing.
+    name++;
+    disk = new Uint8Array(looked("S1", 20));
+    await leave([enter("B1", "99")], looked("S1", 40));
+    await keep();
+    expect(cell("B1")).toContain("<v>99</v>");
+    expect(cell("B1", 2)).toContain("<v>40</v>");
+  });
+
+  it("does not trust a column whose second heading changed", async () => {
+    const units = (unit: string) =>
+      makeWorkbook({
+        Data: sheetOf([
+          [textCell("A1", "ID"), textCell("B1", "Mass")],
+          [textCell("A2", "code"), textCell("B2", unit)],
+          [textCell("A3", "S1"), numberCell("B3", 10)],
+        ]),
+      });
+    disk = new Uint8Array(units("kg"));
+    await leave([enter("B3", "99")], units("g"));
+    await unplaced(["Data!B3"], [["B3", "<v>99</v>"]]);
+  });
+
   it("does not put them in another column after columns moved", async () => {
     const wide = (a: string, b: string) =>
       makeWorkbook({
@@ -612,7 +727,10 @@ describe("keeping edits when the file changed", () => {
       await leave([{ kind: "paste", sheet: 0, at: at("B1"), rows }, enter("A1", "7")], book(888));
       const state = await keep();
       expect(cell("A1")).toContain("<v>888</v>");
-      expect(state.message).toMatchObject({ kind: "unplaced", cells: ["Data!A1"] });
+      expect(state.message).toMatchObject({
+        kind: "unplaced",
+        cells: expect.arrayContaining(["Data!A1"]),
+      });
     }
   });
 

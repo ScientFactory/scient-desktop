@@ -40,6 +40,7 @@ import { engineResults, type EngineCopy, openEngineCopy, type OpenWorkbook } fro
 import { workbookNames } from "./names.ts";
 import { child, children, rootElement } from "./xml.ts";
 import { equalResult, pointKey, richCells } from "./results.ts";
+import { placedRows } from "./sheetCells.ts";
 import { checkSaved, type SaveProblem } from "./saveCheck.ts";
 import { type SheetChanges, writeCells } from "./writeCells.ts";
 import { formulaProblem, spelledFormulas } from "./syntax.ts";
@@ -253,6 +254,8 @@ export interface CellState {
 
 /** What each cell of a sheet that is not empty holds, by row and by column. For comparing only. */
 export interface SheetContents {
+  /** By place, what each formula came to. */
+  readonly results: ReadonlyMap<string, string>;
   readonly rows: ReadonlyMap<number, ReadonlyMap<number, string>>;
   readonly columns: ReadonlyMap<number, ReadonlyMap<number, string>>;
 }
@@ -427,14 +430,44 @@ export class SheetSession {
   contents(sheet: number): SheetContents {
     const rows = new Map<number, Map<number, string>>();
     const columns = new Map<number, Map<number, string>>();
-    const used = this.usedBox(sheet);
-    for (const { at, cell } of used ? this.points(sheet, used) : []) {
+    const results = new Map<string, string>();
+    for (const { at, cell } of this.filledPoints(sheet)) {
       const key = contentKey(valueOf(cell));
-      if (key === "") continue;
+      if (key === "" || rows.get(at.row)?.has(at.col)) continue;
       put(rows, at.row, at.col, key);
       put(columns, at.col, at.row, key);
+      if (cell.formula !== null) results.set(pointKey(at), contentKey(resultOf(cell)));
     }
-    return { rows, columns };
+    return { rows, columns, results };
+  }
+
+  /** The cells that hold something, by row and column. A sheet can be used in far more places than it is filled. */
+  private filledPoints(sheet: number): { at: CellPoint; cell: XlsxCellRead }[] {
+    const used = this.usedBox(sheet);
+    const part = this.source.sheets[sheet]?.part;
+    if (!used || part === undefined) return [];
+    const own = this.touched.get(sheet) ?? [];
+    // What a formula entered here spills into is nowhere in the file.
+    if (own.some((at) => this.written.get(`${sheet}!${cellName(at)}`)?.value.kind === "formula"))
+      return this.points(sheet, used);
+    const boxes = columnRuns(own);
+    let last: { box: CellBox; filled: number } | undefined;
+    for (const { cells } of placedRows(this.source.text(part)).rows) {
+      const filled = cells.filter(({ element }) => element.contentEnd > element.contentStart);
+      if (filled.length === 0) continue;
+      const box = around(filled.map(({ at }) => at));
+      const both = last && around([...cornersOf(last.box), ...cornersOf(box)]);
+      const count = (last?.filled ?? 0) + filled.length;
+      if (last && both && boxCells(both) <= 2 * count + 1_000) last = { box: both, filled: count };
+      else {
+        if (last) boxes.push(last.box);
+        last = { box, filled: filled.length };
+      }
+    }
+    if (last) boxes.push(last.box);
+    return boxes
+      .flatMap((box) => this.points(sheet, box))
+      .toSorted((a, b) => a.at.row - b.at.row || a.at.col - b.at.col);
   }
 
   /** What a name or table stands for on a sheet. */
@@ -1383,6 +1416,11 @@ export class SheetSession {
 function boxOf({ row, col }: CellPoint): CellBox {
   return { top: row, left: col, bottom: row, right: col };
 }
+
+const cornersOf = (box: CellBox): readonly CellPoint[] => [
+  { row: box.top, col: box.left },
+  { row: box.bottom, col: box.right },
+];
 
 function rangeOf(box: CellBox) {
   return { start: { row: box.top, col: box.left }, end: { row: box.bottom, col: box.right } };

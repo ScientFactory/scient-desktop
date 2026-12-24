@@ -2,6 +2,7 @@ import { general, type NumberFormat, sameFormat } from "./formats.ts";
 import { formulaUses } from "./formulas.ts";
 import { type CellPoint, cellName } from "./refs.ts";
 import { replay, standing } from "./replay.ts";
+import { pointKey } from "./results.ts";
 import {
   type Captured,
   type CellState,
@@ -249,23 +250,22 @@ class Comparison {
     if (known !== undefined) return known;
     const old = this.contents({ book: this.before, sheet: from });
     const next = this.contents({ book: this.now, sheet: to });
-    const moved = shifted(old.rows, next.rows) || shifted(old.columns, next.columns);
+    const moved = shifted(old, next, "rows") || shifted(old, next, "columns");
     this.shifts.set(key, moved);
     return moved;
   }
 
-  /** The first cell of a column that is not empty is what its values are about. */
-  sameHeading(from: number, to: number, col: number): boolean {
-    const [old, next] = [
-      this.contents({ book: this.before, sheet: from }),
-      this.contents({ book: this.now, sheet: to }),
-    ].map(({ columns }) => first(columns.get(col)));
-    return old?.[0] === next?.[0] && old?.[1] === next?.[1];
+  /** What stands over a column is what its values are about. */
+  sameHeading(from: number, to: number, col: number, above = Infinity): boolean {
+    const old = this.contents({ book: this.before, sheet: from });
+    const next = this.contents({ book: this.now, sheet: to });
+    return sameHeading(old, next, col, above);
   }
 
   /**
-   * Holds every edited cell against a sheet that may be the same one. A cell is in its place when what heads its column
-   * is as it was, and so is the rest of its row, or at least a cell in it that no other row has, such as an ID. `changed` are those in their place that hold something new.
+   * Holds every edited cell against a sheet that may be the same one. A cell is in its place when what stands over its
+   * column is as it was, and so is the rest of its row. Nothing tells which cell of a row names it, so one that changed
+   * is never outvoted by those that did not. `changed` are the cells in their place that hold something new.
    */
   places(
     place: Place,
@@ -276,23 +276,7 @@ class Comparison {
     const next = this.contents(place);
     const mine = new Map<number, Set<number>>();
     for (const { at } of edits) mine.set(at.row, (mine.get(at.row) ?? new Set()).add(at.col));
-    const rows = new Map(
-      [...mine].map(([row, own]) => {
-        const [was, is] = [old.rows.get(row), next.rows.get(row)];
-        const others = [...(was ?? [])].filter(([col]) => !own.has(col));
-        // Someone may have changed another cell of the row, as long as one that is like no other names it.
-        const known = () =>
-          others.some(
-            ([col, content]) =>
-              is?.get(col) === content &&
-              !content.startsWith("=") &&
-              onlyOne(old.columns.get(col), content) &&
-              onlyOne(next.columns.get(col), content),
-          );
-        const same = sameLine(was, is, own) || known();
-        return [row, { same, anchored: others.length > 0 }] as const;
-      }),
-    );
+    const rows = new Map([...mine].map(([row, own]) => [row, sameRow(old, next, row, own)]));
     const states = place.book.states(
       place.sheet,
       edits.map((edit) => edit.at),
@@ -301,11 +285,15 @@ class Comparison {
     const changed: CellPoint[] = [];
     for (const { at, was, look } of edits) {
       const row = rows.get(at.row);
-      const [head, heads] = [old, next].map(({ columns }) => first(columns.get(at.col), at.row));
-      const headed = head?.[0] === heads?.[0] && head?.[1] === heads?.[1];
       const has = states.get(cellName(at));
       const same = has && sameContent(has.value, was.value) && sameLook(has.look, was.look, look);
-      if (!row?.same || !headed || (!same && !row.anchored)) misplaced.push(at);
+      const went = [old, next].some(({ columns }) => {
+        const content = columns.get(at.col)?.get(at.row);
+        return content !== undefined && wandered(old, next, at.col).has(content);
+      });
+      if (!row?.same || !sameHeading(old, next, at.col, at.row)) misplaced.push(at);
+      // Another value may be this row's new one, or another row's.
+      else if (!same && (!row.named || went)) misplaced.push(at);
       else if (!same) changed.push(at);
     }
     return { misplaced, changed };
@@ -349,6 +337,104 @@ function sameLine(a: Line | undefined, b: Line | undefined, but?: ReadonlySet<nu
   return true;
 }
 
+/**
+ * Whether a row still is about the same thing, leaving out the cells edited here. All it held has to be there. A cell
+ * that was empty may be filled in, as long as another one, like no other in its column, still names the row.
+ */
+function sameRow(
+  old: SheetContents,
+  next: SheetContents,
+  row: number,
+  own: ReadonlySet<number>,
+): { readonly same: boolean; readonly named: boolean } {
+  const [was, is] = [old, next].map(({ rows }) =>
+    [...(rows.get(row) ?? [])].filter(([col]) => !own.has(col)),
+  ) as [[number, string][], [number, string][]];
+  const named = was.some(
+    ([col, content]) =>
+      !content.startsWith("=") &&
+      onlyOne(old.columns.get(col), content) &&
+      onlyOne(next.columns.get(col), content),
+  );
+  const kept = was.every(
+    ([col, content]) =>
+      next.rows.get(row)?.get(col) === content && sameName(old, next, { row, col }, content),
+  );
+  const added = is.filter(([col]) => old.rows.get(row)?.get(col) === undefined);
+  const filled = added.every(([col, content]) => named && !wandered(old, next, col).has(content));
+  return { same: kept && filled && sameGroup(old, next, row, own), named };
+}
+
+/** A formula can name a row too, by looking the name up elsewhere. One that calculates may come to something new. */
+function sameName(old: SheetContents, next: SheetContents, at: CellPoint, content: string) {
+  if (!content.startsWith("=")) return true;
+  const [was = "", is = ""] = [old, next].map(({ results }) => results.get(pointKey(at)));
+  const looks =
+    /^=\s*(?:(?:'(?:[^']|'')+'|[\p{L}\p{N}_.]+)!)?\$?[A-Z]{1,3}\$?\d+\s*$/iu.test(content) ||
+    /\b(?:[VHX]?LOOKUP|INDEX|OFFSET|INDIRECT|CHOOSE)\s*\(/i.test(content);
+  return was === is || !(looks || was.startsWith("text ") || is.startsWith("text "));
+}
+
+/** A name can stand once above the rows it is for. Where a row is empty to the left of an edit, that one counts. */
+function sameGroup(
+  old: SheetContents,
+  next: SheetContents,
+  row: number,
+  own: ReadonlySet<number>,
+): boolean {
+  const right = Math.max(...own);
+  for (const [col, line] of old.columns) {
+    if (col >= right || own.has(col) || line.has(row)) continue;
+    const [was, is] = [line, next.columns.get(col)].map((one) => lastAbove(one, row));
+    if (was?.[0] !== is?.[0] || was?.[1] !== is?.[1]) return false;
+    if (was && !sameName(old, next, { row: was[0], col }, was[1])) return false;
+  }
+  return true;
+}
+
+const placesOf = new WeakMap<Line, readonly number[]>();
+
+function lastAbove(line: Line | undefined, row: number): readonly [number, string] | undefined {
+  if (!line) return undefined;
+  let places = placesOf.get(line);
+  if (!places) placesOf.set(line, (places = [...line.keys()]));
+  let [low, high] = [0, places.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((places[middle] ?? Infinity) < row) low = middle + 1;
+    else high = middle;
+  }
+  const place = places[low - 1];
+  return place === undefined ? undefined : [place, line.get(place) ?? ""];
+}
+
+/** Rows of headings go on until the first number. Further down than this, they are data. */
+const mostHeadings = 5;
+
+function sameHeading(old: SheetContents, next: SheetContents, col: number, above: number) {
+  const numbered = [...old.rows].find(([, line]) =>
+    [...line.values()].some((content) => content.startsWith("number ")),
+  );
+  const depth = numbered && numbered[0] <= mostHeadings ? numbered[0] : 0;
+  const [was, is] = [old, next].map(({ columns }) => {
+    const over: (readonly [number, string])[] = [];
+    for (const one of columns.get(col) ?? []) {
+      if (one[0] >= above || (over.length > 0 && one[0] >= depth)) break;
+      over.push(one);
+    }
+    return over;
+  }) as [(readonly [number, string])[], (readonly [number, string])[]];
+  return (
+    was.length === is.length &&
+    was.every(
+      ([row, content], index) =>
+        is[index]?.[0] === row &&
+        is[index]?.[1] === content &&
+        old.results.get(pointKey({ row, col })) === next.results.get(pointKey({ row, col })),
+    )
+  );
+}
+
 const counts = new WeakMap<Line, ReadonlyMap<string, number>>();
 
 /** Whether this content is in the row or column once. */
@@ -363,12 +449,39 @@ function onlyOne(line: Line | undefined, content: string): boolean {
   return known.get(content) === 1;
 }
 
-function first(line: Line | undefined, before = Infinity): readonly [number, string] | undefined {
-  for (const one of line ?? []) return one[0] < before ? one : undefined;
-  return undefined;
+const wanderers = new WeakMap<SheetContents, Map<number, ReadonlySet<string>>>();
+
+/** What is gone from one place in a column and new in another: a sign that its cells were sorted. */
+function wandered(old: SheetContents, next: SheetContents, col: number): ReadonlySet<string> {
+  const known = wanderers.get(next) ?? new Map<number, ReadonlySet<string>>();
+  wanderers.set(next, known);
+  let found = known.get(col);
+  if (!found) {
+    const [was, is] = [old.columns.get(col), next.columns.get(col)];
+    const gone = (a: Line | undefined, b: Line | undefined) =>
+      new Set(
+        [...(a ?? [])].flatMap(([place, content]) =>
+          content.startsWith("=") || b?.get(place) === content ? [] : [content],
+        ),
+      );
+    const left = gone(was, is);
+    known.set(col, (found = new Set([...gone(is, was)].filter((content) => left.has(content)))));
+  }
+  return found;
 }
 
-function shifted(old: ReadonlyMap<number, Line>, next: ReadonlyMap<number, Line>): boolean {
+/** Whether whole lines went to other places, or cells within the lines across them, as when some columns are sorted. */
+function shifted(old: SheetContents, next: SheetContents, along: "rows" | "columns"): boolean {
+  return (
+    linesMoved(old[along], next[along]) ||
+    cellsMoved(
+      old[along === "rows" ? "columns" : "rows"],
+      next[along === "rows" ? "columns" : "rows"],
+    )
+  );
+}
+
+function linesMoved(old: ReadonlyMap<number, Line>, next: ReadonlyMap<number, Line>): boolean {
   const left = new Set<string>();
   for (const [place, line] of old) {
     const key = lineKey(line);
@@ -378,6 +491,25 @@ function shifted(old: ReadonlyMap<number, Line>, next: ReadonlyMap<number, Line>
   for (const [place, line] of next) {
     const key = lineKey(line);
     if (key !== undefined && left.has(key) && key !== lineKey(old.get(place))) return true;
+  }
+  return false;
+}
+
+/** The same number can turn up elsewhere by chance, but hardly where another one moved away. */
+function cellsMoved(old: ReadonlyMap<number, Line>, next: ReadonlyMap<number, Line>): boolean {
+  for (const [place, was] of old) {
+    const is = next.get(place);
+    if (!is) continue;
+    const from = new Map<string, number>();
+    for (const [at, content] of was)
+      if (is.get(at) !== content && !content.startsWith("=") && onlyOne(was, content))
+        from.set(content, at);
+    if (from.size === 0) continue;
+    for (const [at, content] of is) {
+      if (was.get(at) === content || !from.has(content) || !onlyOne(is, content)) continue;
+      if (content.startsWith("text ") || from.has(is.get(from.get(content) ?? -1) ?? ""))
+        return true;
+    }
   }
   return false;
 }
