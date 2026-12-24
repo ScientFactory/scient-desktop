@@ -1,8 +1,9 @@
 import type { CellValue } from "./choices.ts";
+import { type FormulaUses, formulaUses } from "./formulas.ts";
 import { openPackage, type WorkbookPackage } from "./package.ts";
-import { columnName } from "./refs.ts";
+import { type CellPoint, columnName, inBox, parseBox, parseCell } from "./refs.ts";
 import type { Written } from "./session.ts";
-import { children, rootElement, textOf, type XmlElement } from "./xml.ts";
+import { canonical, children, rootElement, textOf, type XmlElement } from "./xml.ts";
 
 /** Something the saved file lost or changed although nobody edited it. */
 export interface SaveProblem {
@@ -39,8 +40,8 @@ export function checkSaved(
   for (const [name, bytes] of before.parts) {
     const now = after.parts.get(name);
     if (!now) {
-      // Excel's list of formulas to work out, which it makes again by itself.
-      if (!name.endsWith("/calcChain.xml")) report(name, "The part is missing");
+      // Excel makes its list of formulas again by itself, and strings may move into the cells, which are all compared.
+      if (!/\/(calcChain|sharedStrings)\.xml$/.test(name)) report(name, "The part is missing");
       continue;
     }
     if (sameBytes(bytes, now)) continue;
@@ -52,7 +53,8 @@ export function checkSaved(
         compareEntries(before.text(name), after.text(name), name, report);
       else if (name === before.workbookPart)
         compareOutside(before.text(name), after.text(name), name, new Set(["calcPr"]), report);
-      else report(name, "The part changed");
+      else if (!/\.(xml|vml)$/.test(name) || !sameMeaning(before.text(name), after.text(name)))
+        report(name, "The part changed");
     } catch (error) {
       report(name, String(error));
     }
@@ -67,6 +69,7 @@ export function checkSaved(
     return problems;
   }
   const strings = [before, after].map(sharedStrings);
+  const results: ChangedResult[] = [];
   for (const [part, index] of sheetParts) {
     const cells = written.get(index);
     const old = before.parts.get(part);
@@ -76,12 +79,79 @@ export function checkSaved(
     try {
       const sources = [before.text(part), after.text(part)] as const;
       compareOutside(...sources, name, new Set(["dimension", "sheetData"]), report);
-      compareCells(sources, [strings[0] ?? [], strings[1] ?? []], cells ?? new Map(), name, report);
+      results.push(
+        ...compareCells(
+          sources,
+          [strings[0] ?? [], strings[1] ?? []],
+          cells ?? new Map(),
+          name,
+          report,
+        ),
+      );
     } catch (error) {
       report(name, String(error));
     }
   }
+  const sheets = new Map(
+    [...written].map(([index, cells]) => [before.sheets[index]?.name ?? "", [...cells.keys()]]),
+  );
+  for (const { sheet, at } of unexplained(results, sheets))
+    report(sheet, `${at} has another result, though nothing it uses was edited`);
   return problems;
+}
+
+/** A formula nobody edited whose saved result is not the one it had. */
+interface ChangedResult {
+  readonly sheet: string;
+  readonly at: string;
+  readonly uses: FormulaUses;
+}
+
+/** Leaves the results that no edit accounts for, following formulas that use other formulas. */
+function unexplained(
+  results: readonly ChangedResult[],
+  written: ReadonlyMap<string, readonly string[]>,
+): readonly ChangedResult[] {
+  if (results.length === 0) return [];
+  // The rows changed so far in each column of each sheet, from the first to the last.
+  const changed = new Map<string, Map<number, { top: number; bottom: number }>>();
+  const add = (sheet: string, { row, col }: CellPoint) => {
+    const key = sheet.toLowerCase();
+    const columns = changed.get(key) ?? new Map<number, { top: number; bottom: number }>();
+    const rows = columns.get(col);
+    columns.set(col, {
+      top: Math.min(rows?.top ?? row, row),
+      bottom: Math.max(rows?.bottom ?? row, row),
+    });
+    changed.set(key, columns);
+  };
+  for (const [sheet, cells] of written)
+    for (const cell of cells) {
+      const at = parseCell(cell);
+      if (at) add(sheet, at);
+    }
+  const touched = ({ sheet, uses }: ChangedResult) =>
+    uses.more ||
+    uses.cells.some((use) =>
+      [...(changed.get((use.sheet ?? sheet).toLowerCase()) ?? [])].some(
+        ([col, rows]) =>
+          col >= use.box.left &&
+          col <= use.box.right &&
+          rows.top <= use.box.bottom &&
+          rows.bottom >= use.box.top,
+      ),
+    );
+  let left = results;
+  while (true) {
+    const next = left.filter((result) => {
+      if (!touched(result)) return true;
+      const at = parseCell(result.at);
+      if (at) add(result.sheet, at);
+      return false;
+    });
+    if (next.length === left.length || next.length === 0) return next;
+    left = next;
+  }
 }
 
 type Report = (part: string, what: string) => void;
@@ -92,7 +162,8 @@ function compareCells(
   written: ReadonlyMap<string, Written>,
   name: string,
   report: Report,
-): void {
+): ChangedResult[] {
+  const results: ChangedResult[] = [];
   const [old, now] = [readSheet(sources[0], strings[0]), readSheet(sources[1], strings[1])];
   for (const [row, attributes] of old.rows)
     if ((now.rows.get(row) ?? "") !== attributes) report(name, `Row ${row} lost its settings`);
@@ -107,15 +178,13 @@ function compareCells(
     if (same.style !== cell.style) report(name, `${at} has another format`);
     if (same.formula !== cell.formula) report(name, `${at} has another formula`);
     if (same.rest !== cell.rest) report(name, `${at} lost its settings`);
-    if (cell.formula === undefined) {
+    const array = cell.formula === undefined && old.arrays.find((one) => one.holds(at));
+    if (cell.formula === undefined && !array) {
       if (!sameContent(cell, same)) report(name, `${at} has another value`);
-    } else if (
-      cell.value !== undefined &&
-      cell.type !== "e" &&
-      (same.value === undefined || same.type === "e")
-    )
-      // Working a formula out again may change its result, but not lose it.
+    } else if (cell.value === undefined || sameContent(cell, same)) continue;
+    else if (cell.type !== "e" && (same.value === undefined || same.type === "e"))
       report(name, `${at} lost its result`);
+    else results.push({ sheet: name, at, uses: array ? array.uses : old.uses(at, cell) });
   }
   for (const [at, cell] of now.cells)
     if (!old.cells.has(at) && !written.has(at) && (cell.value ?? cell.formula) !== undefined)
@@ -125,6 +194,7 @@ function compareCells(
     if (!holds(cell, value)) report(name, `${at} does not hold what was entered`);
     else if (cell && Number(cell.style) !== (style ?? 0)) report(name, `${at} has another format`);
   }
+  return results;
 }
 
 interface SheetCell {
@@ -132,6 +202,10 @@ interface SheetCell {
   readonly style: string;
   readonly value: string | undefined;
   readonly formula: string | undefined;
+  /** The formula's own text and, for one shared by several cells, which of them it is. */
+  readonly source: string;
+  readonly shared: string | undefined;
+  readonly array: string | undefined;
   /** Attributes such as cm and vm, which tie a cell to arrays and pictures. */
   readonly rest: string;
 }
@@ -155,18 +229,46 @@ function readSheet(source: string, strings: readonly string[]) {
       }
     }
   }
-  return { cells, rows };
+  const firsts = new Map<string, { readonly at: string; readonly source: string }>();
+  const arrays: { readonly holds: (at: string) => boolean; readonly uses: FormulaUses }[] = [];
+  for (const [at, cell] of cells) {
+    if (cell.shared !== undefined && cell.source !== "") firsts.set(cell.shared, { at, ...cell });
+    const box = cell.array === undefined ? undefined : parseBox(cell.array);
+    if (box)
+      arrays.push({
+        holds: (other) => {
+          const point = parseCell(other);
+          return point !== undefined && inBox(point, box);
+        },
+        uses: formulaUses(cell.source),
+      });
+  }
+  const uses = (at: string, cell: SheetCell): FormulaUses => {
+    const first = cell.shared === undefined ? undefined : firsts.get(cell.shared);
+    if (!first || cell.source !== "") return formulaUses(cell.source);
+    const [from, to] = [parseCell(first.at), parseCell(at)];
+    return formulaUses(first.source, {
+      rows: (to?.row ?? 0) - (from?.row ?? 0),
+      columns: (to?.col ?? 0) - (from?.col ?? 0),
+    });
+  };
+  return { cells, rows, arrays, uses };
 }
 
 function readCell(source: string, element: XmlElement, strings: readonly string[]): SheetCell {
   let type = element.attributes.get("t") ?? "n";
   let value: string | undefined;
   let formula: string | undefined;
+  let written = "";
+  let kind: ReadonlyMap<string, string> = new Map();
   for (const part of children(source, element.contentStart, element.contentEnd))
     if (part.name === "v") value = textOf(source, part);
     else if (part.name === "is") value = stringContent(source, part);
-    else if (part.name === "f")
-      formula = `${attributesBut(part, new Set(["ca"]))}|${textOf(source, part).replace(/^=/, "")}`;
+    else if (part.name === "f") {
+      written = textOf(source, part).replace(/^=/, "");
+      kind = part.attributes;
+      formula = `${attributesBut(part, new Set(["ca"]))}|${written}`;
+    }
   if (type === "s" && value !== undefined)
     value = strings[Number(value)] ?? `missing string ${value}`;
   if (type === "s" || type === "inlineStr" || type === "str") type = "text";
@@ -176,6 +278,9 @@ function readCell(source: string, element: XmlElement, strings: readonly string[
     style: element.attributes.get("s") ?? "0",
     value,
     formula,
+    source: written,
+    shared: kind.get("t") === "shared" ? kind.get("si") : undefined,
+    array: kind.get("t") === "array" ? kind.get("ref") : undefined,
     rest: attributesBut(element, new Set(["r", "s", "t"])),
   };
 }
@@ -213,7 +318,10 @@ function sameStrings(before: WorkbookPackage, after: WorkbookPackage): boolean {
 function sameContent(a: SheetCell, b: SheetCell): boolean {
   if (a.value === undefined || b.value === undefined) return a.value === b.value;
   if (a.type !== b.type) return false;
-  return a.value === b.value || (a.type === "n" && Number(a.value) === Number(b.value));
+  if (a.value === b.value) return true;
+  // A result worked out again may differ in the last of its digits, which no cell shows.
+  const [x, y] = [Number(a.value), Number(b.value)];
+  return a.type === "n" && Math.abs(x - y) <= (a.formula === undefined ? 0 : 1e-12 * Math.abs(x));
 }
 
 function holds(cell: SheetCell | undefined, value: CellValue): boolean {
@@ -273,7 +381,8 @@ function compareEntries(old: string, now: string, name: string, report: Report):
   };
   const saved = new Set(read(now));
   for (const entry of read(old))
-    if (!saved.has(entry) && !/calcChain/.test(entry)) report(name, `${entry} is missing`);
+    if (!saved.has(entry) && !/calcChain|sharedStrings/.test(entry))
+      report(name, `${entry} is missing`);
 }
 
 /** Everything directly inside the outermost element, but for the parts named, must be there as it was written. */
@@ -288,19 +397,33 @@ function compareOutside(
     const root = rootElement(source);
     return [...children(source, root.contentStart, root.contentEnd)]
       .filter((element) => !but.has(element.name))
-      .map((element) => ({
-        name: element.name,
-        source: source.slice(element.start, element.end),
-      }));
+      .map((element) => ({ name: element.name, source, element }));
   };
   const saved = read(now);
   const kept = read(old);
   for (const [index, element] of kept.entries())
-    if (saved[index]?.source !== element.source) {
+    if (!sameElement(element, saved[index])) {
       report(name, `${element.name} changed`);
       return;
     }
   if (saved.length > kept.length) report(name, `${saved[kept.length]?.name} is new`);
+}
+
+interface Place {
+  readonly source: string;
+  readonly element: XmlElement;
+}
+
+function sameElement(a: Place, b: Place | undefined): boolean {
+  if (!b) return false;
+  const raw = ({ source, element }: Place) => source.slice(element.start, element.end);
+  return raw(a) === raw(b) || canonical(a.source, a.element) === canonical(b.source, b.element);
+}
+
+/** Charts keep a copy of the numbers they draw, which follows the cells. Everything else must stay. */
+function sameMeaning(old: string, now: string): boolean {
+  const copies = new Set(["numCache", "strCache", "multiLvlStrCache"]);
+  return canonical(old, rootElement(old), copies) === canonical(now, rootElement(now), copies);
 }
 
 function attributesBut(element: XmlElement, but: ReadonlySet<string>): string {

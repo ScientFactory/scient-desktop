@@ -68,6 +68,31 @@ export function textOf(source: string, element: XmlElement): string {
   );
 }
 
+/**
+ * An element's meaning in one agreed spelling: attributes in order, and no spaces, quotes or closing tags that only
+ * differ in how the file was written. Elements named in `but` are left out.
+ */
+export function canonical(
+  source: string,
+  element: XmlElement,
+  but: ReadonlySet<string> = new Set(),
+): string {
+  const attributes = [...element.attributes]
+    // Not counting from 1904 is what a workbook that says nothing does too.
+    .filter(([name, value]) => name !== "date1904" || value === "1" || value === "true")
+    .map(([name, value]) => `${name}=${JSON.stringify(value)}`)
+    .toSorted()
+    .join(" ");
+  const inside: string[] = [];
+  let empty = true;
+  for (const one of children(source, element.contentStart, element.contentEnd)) {
+    empty = false;
+    if (!but.has(one.name)) inside.push(canonical(source, one, but));
+  }
+  const content = empty ? JSON.stringify(textOf(source, element)) : inside.join("");
+  return `<${element.name} ${attributes}>${content}</>`;
+}
+
 export function decodeXml(value: string): string {
   if (!value.includes("&")) return value;
   return value.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, entity: string) => {
