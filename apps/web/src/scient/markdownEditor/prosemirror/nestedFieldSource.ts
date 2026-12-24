@@ -4,7 +4,12 @@
  * null, and callers keep the node-level position.
  */
 
-import { diffSourceLines } from "@scientfactory/scient-document";
+import {
+  applyDocumentSourcePatches,
+  diffSourceLines,
+  diffSourceStrings,
+  validateDocumentSourcePatches,
+} from "@scientfactory/scient-document";
 
 /** Offsets into a text; `anchor` after `head` is a backward selection. */
 export interface SourceSelection {
@@ -32,14 +37,8 @@ export function mapSourceSelection(
 ): SourceSelection {
   const low = Math.min(anchor, head);
   const high = Math.max(anchor, head);
-  const ordered = patches.toSorted((a, b) => a.start - b.start || a.end - b.end);
-  let next = "";
-  let end = 0;
-  for (const patch of ordered) {
-    next += text.slice(end, patch.start) + patch.replacement;
-    end = patch.end;
-  }
-  next += text.slice(end);
+  const ordered = validateDocumentSourcePatches(text, patches);
+  const next = applyDocumentSourcePatches(text, ordered);
   const select = (from: number, to: number) =>
     anchor > head ? { anchor: to, head: from } : { anchor: from, head: to };
   // Each stretch of text between two patches is there after them, `moved` along.
@@ -70,13 +69,16 @@ export function mapSourceSelection(
   return longest.to > longest.from ? select(longest.from, longest.to) : select(caret, caret);
 }
 
-/** A field's selection after its text changed from `before` to `after`, line by line. */
+/** A field's selection after its text changed from `before` to `after`: line by line, or at once. */
 export function mapFieldSelection(
   before: string,
   after: string,
   selection: SourceSelection,
 ): SourceSelection {
-  return mapSourceSelection(before, selection, diffSourceLines(before, after));
+  const lines = mapSourceSelection(before, selection, diffSourceLines(before, after));
+  const once = mapSourceSelection(before, selection, diffSourceStrings(before, after));
+  const length = ({ anchor, head }: SourceSelection) => Math.abs(head - anchor);
+  return length(once) > length(lines) ? once : lines;
 }
 
 /**
