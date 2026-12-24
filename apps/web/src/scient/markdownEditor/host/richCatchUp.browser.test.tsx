@@ -528,3 +528,44 @@ describe("a shown paired Rendered view the writer undoes in", () => {
     expect(screen.mainThreadParses).toEqual([]);
   });
 });
+
+describe("a Rendered view the document switches to", () => {
+  it("fails the switch when showing its update throws, and a retry shows the document", async () => {
+    const parses = heldParses();
+    const source = longDocument("Kept");
+    await using screen = await renderRendered("throwing", source, parses);
+    const { lease, controller, viewSwitch } = screen;
+    viewSwitch().request("source");
+    await expect
+      .poll(() => viewSwitch().getState())
+      .toMatchObject({ active: "source", status: { kind: "idle" } });
+    const replaced = longDocument("Replaced", "Section");
+    expect(
+      lease.applyEdit({
+        basedOnVersion: lease.getSnapshot().editVersion,
+        patches: [{ start: 0, end: source.length, replacement: replaced }],
+        origin: "source",
+        history: "new",
+      }).accepted,
+    ).toBe(true);
+    const thrown = new Error("Thrown by the test.");
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    vi.spyOn(controller, "applyPreparedSourceUpdate").mockImplementationOnce(() => {
+      throw thrown;
+    });
+    viewSwitch().request("rendered");
+    expect(viewSwitch().getState().status).toMatchObject({ kind: "preparing" });
+    await expect
+      .poll(() => viewSwitch().getState())
+      .toMatchObject({
+        active: "source",
+        status: { kind: "failed", target: "rendered", error: thrown },
+      });
+    viewSwitch().retry();
+    await expect
+      .poll(() => viewSwitch().getState())
+      .toMatchObject({ active: "rendered", status: { kind: "idle" } });
+    expect(heading(controller)).toBe("Replaced");
+    expect(screen.mainThreadParses).toEqual([]);
+  });
+});

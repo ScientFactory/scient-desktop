@@ -30,7 +30,7 @@ export interface RenderedUpdateWork {
    * `"again"`: it no longer fits, or left the view behind.
    */
   show(ready: ScientReadySourceUpdate, change: MarkdownExternalUpdate): "done" | "next" | "again";
-  /** Over, unless stopped: with an error when the text is refused or rounds stay outdated. */
+  /** Over, unless stopped: with an error when it threw, or the text is refused or stays outdated. */
   ended(error: Error | null): void;
   /** Given up, not kept waiting, when its turn comes while the writer is composing. */
   readonly endsWhileComposing?: true;
@@ -92,9 +92,23 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
   const end = (entry: Entry, error: Error | null) => {
     entries.delete(entry.kind);
     if (running?.entry === entry) cancelRound();
-    entry.work.ended(error);
-    // Unless it started new work that already waits.
-    if (timer === null) go();
+    try {
+      entry.work.ended(error);
+    } finally {
+      // Unless it started new work that already waits.
+      if (timer === null) go();
+    }
+  };
+
+  /** Runs a part of the entry's round; a throw ends its work, so nothing waits for it for ever. */
+  const attempt = (entry: Entry, part: () => void) => {
+    try {
+      part();
+    } catch (error) {
+      console.error("Scient Markdown could not update the Rendered view:", error);
+      if (entries.get(entry.kind) !== entry) return;
+      end(entry, error instanceof Error ? error : new Error(String(error)));
+    }
   };
 
   const settle = (
@@ -132,7 +146,7 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
     void prepared.ready.then((outcome) => {
       if (running !== round) return;
       running = null;
-      settle(entry, change, outcome);
+      attempt(entry, () => settle(entry, change, outcome));
     });
     entry.work.pending?.();
   };
@@ -142,7 +156,7 @@ export function createRenderedUpdates(controller: ScientMarkdownEditorView): Ren
     clearTimer();
     const entry = first();
     if (entry === undefined || running?.entry === entry) return;
-    if (!composing()) return startRound(entry);
+    if (!composing()) return attempt(entry, () => startRound(entry));
     if (entry.work.endsWhileComposing) return end(entry, null);
     // A composition can end without its notice (its field was removed), so this looks again.
     later(RETRY_MS);

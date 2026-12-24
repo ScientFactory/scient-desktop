@@ -177,6 +177,28 @@ describe("a shown paired Rendered view catching up with its document", () => {
     expect(h.behind).toEqual([true, false]);
   });
 
+  it.each(["applyPreparedSourceUpdate", "synchronizePersistence"] as const)(
+    "tells the view switch when %s throws, and prepares the view when asked again",
+    async (member) => {
+      using h = setup();
+      using _log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const thrown = new Error("Thrown by the test.");
+      h.deactivate();
+      h.document(BOTH_ENDS);
+      h.controller[member].mockImplementationOnce(() => {
+        throw thrown;
+      });
+      const { signal } = new AbortController();
+      const failed = h.catchUp.prepare(signal);
+      h.gate.finish();
+      await expect(failed).rejects.toBe(thrown);
+      const again = h.catchUp.prepare(signal);
+      await expect(Promise.resolve(again)).resolves.toBe(true);
+      expect(h.session.session.draftSource).toBe(BOTH_ENDS);
+      expect(h.gate.calls).toHaveLength(1);
+    },
+  );
+
   it("prepares a view without input for the text the writer settles on, once they pause", async () => {
     using _clock = fakeTimers();
     using h = setup();

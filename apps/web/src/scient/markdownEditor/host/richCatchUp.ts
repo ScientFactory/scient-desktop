@@ -70,8 +70,12 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
   const work: RenderedUpdateWork = {
     round: () => {
       const { draftSource: source, editVersion } = accepted();
+      if (isShown()) {
+        caughtUp();
+        return null;
+      }
       // A refused rich edit is held until it is corrected or undone; the document waits for it.
-      if (isShown() || controller.session.pendingWriteback !== null) return null;
+      if (controller.session.pendingWriteback !== null) return null;
       const moved = seen !== null && seen !== editVersion;
       seen = editVersion;
       if (moved) return "wait";
@@ -92,7 +96,10 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
       // Passing the patches keeps a writer in a nested field there, with the caret moved past them.
       if (!controller.applyPreparedSourceUpdate(ready, { patches: change.patches })) return "again";
       bindings.onShown(change.editVersion);
-      if (isShown()) return "done";
+      if (isShown()) {
+        caughtUp();
+        return "done";
+      }
       // The document moved during the parse; not counted, unless showing it is what moved it.
       return accepted().editVersion === before ? "next" : "again";
     },
@@ -101,7 +108,6 @@ export function createRichCatchUp(bindings: RichCatchUpBindings): RichCatchUp {
       if (error instanceof MarkdownLedgerRefusedError && seen !== accepted().editVersion)
         return updates.run("document", work);
       seen = null;
-      if (error === null && isShown()) caughtUp();
       if (preparing !== null) preparing(error ?? isShown());
       else if (error !== null && bindings.isActive()) bindings.handOff(error);
     },
