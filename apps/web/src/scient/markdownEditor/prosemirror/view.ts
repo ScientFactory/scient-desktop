@@ -929,13 +929,19 @@ export class ScientMarkdownEditorView {
   /**
    * Viewport anchor for the floating selection toolbar: the horizontal center
    * of the first selected line plus the selection's outer top and bottom, or
-   * null when the selection is not inline text (empty, node, or cell).
+   * null when the selection is not inline text (empty, node, or cell), or is only
+   * the match the open find bar shows: the toolbar would cover that bar.
    */
   selectionToolbarAnchor(): { left: number; top: number; bottom: number } | null {
     const view = this.editorView;
     if (!view) return null;
     const { selection } = view.state;
     if (selection.empty || !(selection instanceof TextSelection)) return null;
+    if (this.findOpen) {
+      const search = scientMarkdownSearchState(view.state);
+      const match = search.matches[search.activeIndex];
+      if (match?.from === selection.from && match.to === selection.to) return null;
+    }
     const fromCoords = view.coordsAtPos(selection.from);
     const toCoords = view.coordsAtPos(selection.to);
     const sameLine = Math.abs(fromCoords.top - toCoords.top) < 4;

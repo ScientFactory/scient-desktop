@@ -1000,7 +1000,7 @@ describe("selection toolbar host", () => {
   // keystroke that hid the toolbar. It shows and hides inside one host kept while it is mounted.
   it("shows and hides the toolbar inside one host, leaving the body's children alone", async () => {
     await using resources = new AsyncDisposableStack();
-    const { view } = await mountDocumentPane(
+    const { controller, view } = await mountDocumentPane(
       resources,
       { width: 600, height: 400 },
       "Some words to select\n",
@@ -1032,6 +1032,16 @@ describe("selection toolbar host", () => {
     expect((await select(1, 5)).parentElement).toBe(host);
     expect([...records, ...bodyChanges.takeRecords()]).toEqual([]);
     bodyChanges.disconnect();
+
+    // A match the open find bar selects shows no toolbar: it would cover the bar.
+    await act(() => controller.requestFind());
+    await act(() => {
+      controller.configureFind({ query: "e", caseSensitive: false, wholeWord: false });
+      controller.navigateFind(1);
+    });
+    expect(view.state.selection.empty).toBe(false);
+    expect(toolbar()).toBeNull();
+    await select(1, 5);
 
     // Unmounts the controls; disposing again at the end of the test does nothing.
     await resources.disposeAsync();
