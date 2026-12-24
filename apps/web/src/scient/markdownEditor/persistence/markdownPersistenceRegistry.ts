@@ -439,6 +439,7 @@ export class MarkdownPersistenceRegistry {
       snapshot.authorizedCurrentReview !== null ||
       snapshot.attention !== null ||
       snapshot.currentMissing ||
+      snapshot.restoredDraft ||
       this.options.keepsCheckpoint?.(entry.target) !== false
     )
       return snapshot;
@@ -672,17 +673,19 @@ export class MarkdownPersistenceRegistry {
             checkpoint.draftSource !== initial.contents
           ) {
             const combined =
-              checkpoint.baselineSource === initial.contents ||
-              checkpoint.publicationSource === initial.contents
-                ? checkpoint.draftSource
-                : checkpoint.baselineSource === checkpoint.draftSource
-                  ? undefined
-                  : // The same strategy that will own the file once it is open.
-                    this.strategyFor(target)(
-                      checkpoint.baselineSource,
-                      checkpoint.draftSource,
-                      initial.contents,
-                    )?.source;
+              checkpoint.conflict === true
+                ? undefined // A choice still open stays open, whatever the file holds by now.
+                : checkpoint.baselineSource === initial.contents ||
+                    checkpoint.publicationSource === initial.contents
+                  ? checkpoint.draftSource
+                  : checkpoint.baselineSource === checkpoint.draftSource
+                    ? undefined
+                    : // The same strategy that will own the file once it is open.
+                      this.strategyFor(target)(
+                        checkpoint.baselineSource,
+                        checkpoint.draftSource,
+                        initial.contents,
+                      )?.source;
             if (combined !== undefined) draft = combined;
             else {
               baseline = {
@@ -819,7 +822,7 @@ export class MarkdownPersistenceRegistry {
         onStatus: (status) => {
           const entry = getEntry();
           if (entry.checkpoint !== writer) return;
-          if (status === "owned") entry.coordinator.yieldRestoredDraft();
+          if (status === "owned") entry.coordinator.yieldToOtherEditor();
           for (const listener of entry.inputListeners) {
             try {
               listener();

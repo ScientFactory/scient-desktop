@@ -86,8 +86,9 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
   retains its intent and stays shown, with **Retry** in the shared notice (`savePaused`).
 - A draft restored from an earlier session that conflicts with the file writes
   nothing. A small line offers **Keep my draft** and **Use the file**, and typing on
-  counts as keeping it. This restored-draft choice is distinct from the
-  format-specific recovery and pending-input states below.
+  counts as keeping it. Text that had to wait for another window (below) gets the same
+  choice, but there typing on leaves it open. This restored-draft choice is distinct from
+  the format-specific recovery and pending-input states below.
 
 Before a document-session write reaches the server, the registry commits the
 exact publication intent to its recovery journal. This applies to Markdown,
@@ -96,10 +97,14 @@ LaTeX and bibliography files. Ordinary draft-copy failures are diagnostic, but
 quota/capacity failures or lost checkpoint ownership can refuse transport
 admission. Retrying a save does not bypass that requirement. Two windows on one
 file share its copy: while one holds unsaved text there, the other's saves wait,
-and each retry looks again until the copy is gone or holds nothing. A window that
+and each retry looks again until the copy is gone or holds nothing. What the first window
+saved meanwhile may be newer, so text that waited saves by itself only if it merges;
+otherwise it takes the copy, LaTeX and bibliography drafts included, and the person chooses.
+Until they do, the other window's saves wait in turn. Text counts as having waited until a
+save of it lands, nothing is left to save or the person chooses (`waited`). A window that
 opens another's unsaved text from the copy leaves the copy as it is. Once the other
 window writes there again, that text is the other's to save: this window follows the
-file and keeps only what was typed in it (`yieldRestoredDraft`). If the other window
+file and keeps only what was typed in it (`yieldToOtherEditor`). If the other window
 is gone, its text is saved from here as before. LaTeX Visual also
 has a separate recovery workflow that pauses editing while an offer that could
 not be parked awaits comparison and a choice. This includes stored live-slot

@@ -781,7 +781,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     h.coordinator.change("a=2\nb=3\n");
     await vi.advanceTimersByTimeAsync(100);
     expect(h.coordinator.getSnapshot().error).not.toBeNull();
-    h.coordinator.yieldRestoredDraft();
+    h.coordinator.yieldToOtherEditor();
     await vi.advanceTimersByTimeAsync(60_000);
     // The other editor's "a" stands; only what was typed here is added.
     expect(h.disk().source).toBe("a=8\nb=3\n");

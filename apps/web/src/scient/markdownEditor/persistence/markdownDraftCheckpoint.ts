@@ -810,10 +810,7 @@ export class MarkdownDraftCheckpointWriter {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private writing: Promise<void> | undefined;
   private retired = false;
-  /**
-   * A stored copy that could not be read, or that another editor took over:
-   * nothing is written until it is accounted for.
-   */
+  /** A stored copy that could not be read: nothing is written until it is accounted for. */
   private blocked: RecoveryCopyFailure | undefined;
   /** The wait before the next background retry; 0 while the last write succeeded. */
   private retryDelay = 0;
@@ -897,6 +894,7 @@ export class MarkdownDraftCheckpointWriter {
       clearTimeout(this.timer);
       this.timer = undefined;
       this.latest = undefined;
+      this.report(null);
       return;
     }
     // Leading deadline, not an endlessly postponed debounce during typing.
@@ -1079,9 +1077,9 @@ export class MarkdownDraftCheckpointWriter {
   }
 
   /**
-   * Rereads a copy that could not be read at open, or that another editor took
-   * over. Admission goes on only once it is gone, or holds nothing and is taken
-   * over; otherwise its bytes stay and this rejects with why.
+   * Rereads a copy that could not be read at open. Admission goes on only once
+   * it is gone, or holds nothing and is taken over; otherwise its bytes stay
+   * and this rejects with why.
    */
   private async admitAfterBlocked(): Promise<void> {
     if (!this.blocked) return;
@@ -1095,8 +1093,7 @@ export class MarkdownDraftCheckpointWriter {
     }
     if (this.retired) throw new Error("This file's recovery checkpoint has retired.");
     if (stored !== undefined && !checkpointHoldsNothing(stored)) {
-      // The other editor's text is not this one's to review: wait for it to be saved there.
-      if (this.blocked.kind !== "owned") this.blocked = recoveryCopyFailure("unreviewed");
+      this.blocked = recoveryCopyFailure("unreviewed");
       this.report(this.blocked.kind);
       throw this.blocked;
     }
@@ -1125,8 +1122,8 @@ export class MarkdownDraftCheckpointWriter {
   /**
    * Retries a failed background copy after a doubling wait, with the newest
    * snapshot. A copy over its budget is not retried unchanged: only a newer
-   * snapshot is tried, after the same wait. Lost ownership, retirement and an
-   * unread copy stop retries; strict admissions report their own failure.
+   * snapshot is tried, after the same wait. Retirement and an unread copy stop
+   * retries; strict admissions report their own failure.
    */
   private scheduleRetry(kind: RecoveryCopyFailureKind, newer: boolean): void {
     if (
@@ -1177,9 +1174,11 @@ export class MarkdownDraftCheckpointWriter {
     const write = Promise.resolve().then(async () => {
       if (this.token !== undefined || next !== undefined) {
         if (!(await this.store.replace(this.key, this.token, next))) {
-          this.blocked = recoveryCopyFailure("owned");
+          // Another editor has the copy. A later try goes on once it is gone or holds nothing.
+          const stored = await this.store.read(this.key).catch(() => undefined);
+          this.token = stored && checkpointHoldsNothing(stored) ? stored.token : undefined;
           this.report("owned");
-          throw this.blocked;
+          throw recoveryCopyFailure("owned");
         }
         this.token = next?.token;
       }

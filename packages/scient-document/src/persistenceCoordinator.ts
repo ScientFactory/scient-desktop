@@ -248,7 +248,7 @@ export interface DocumentPersistenceSnapshot extends DocumentSession {
   readonly recoverySource: string | null;
   /** `recoverySource` is what was on disk when this text was saved over it. */
   readonly recoveryFromElsewhere: boolean;
-  /** This text is a draft from an earlier session, and the file has changed since. */
+  /** This draft is from an earlier session or waited for another editor, and the file has changed. */
   readonly restoredDraft: boolean;
   readonly editingBlocked: boolean;
   /** The document's one history has a step to undo or redo. */
@@ -346,6 +346,12 @@ export class DocumentPersistenceCoordinator<
    * the baseline, and only what was typed on it here is still unsaved.
    */
   private restored: { readonly source: string; readonly lost: boolean } | null = null;
+  /**
+   * Another editor held the recovery copy while this text was unsaved. What that editor saved may
+   * be newer, so a conflict asks the person. Ends when a save from here lands, nothing is left to
+   * save, or the person says which text to keep.
+   */
+  private waited = false;
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
   /**
@@ -570,7 +576,7 @@ export class DocumentPersistenceCoordinator<
       ...(this.snapshot.recoveryFromElsewhere
         ? { recoverySource: null, recoveryFromElsewhere: false }
         : {}),
-      restoredDraft: false,
+      restoredDraft: this.waited && this.snapshot.restoredDraft,
     });
     this.scheduleDraft();
     return { version, change };
@@ -730,10 +736,11 @@ export class DocumentPersistenceCoordinator<
   }
 
   /**
-   * Another editor took over the recovery copy this draft came from, so that text is theirs to
-   * save. The next read follows the file, keeping only what was typed here.
+   * Another editor has the recovery copy, so saves here wait for it. A draft that came from that
+   * copy is theirs to save: the next read follows the file, keeping only what was typed here.
    */
-  yieldRestoredDraft(): void {
+  yieldToOtherEditor(): void {
+    this.waited = this.snapshot.pending;
     if (this.disposed || this.restored === null || this.restored.lost) return;
     this.restored = { ...this.restored, lost: true };
     this.baselineVersion = null;
@@ -906,6 +913,7 @@ export class DocumentPersistenceCoordinator<
       return false;
     }
     this.restored = null;
+    this.waited = false;
     const accepted = await this.requestRead({
       type: "local",
       expectedRevision: expectedPresentedRevision,
@@ -932,8 +940,8 @@ export class DocumentPersistenceCoordinator<
   }
 
   /**
-   * A draft restored from an earlier session waits for the person, and stays in its checkpoint
-   * until then: it is no one's action now, and only they know which text they want.
+   * A draft restored from an earlier session, or that `waited`, stays in its checkpoint until the
+   * person chooses: it is no one's action now, and only they know which text they want.
    */
   private get conflictWaits(): boolean {
     return (
@@ -951,6 +959,7 @@ export class DocumentPersistenceCoordinator<
     if (!this.snapshot.restoredDraft) return Promise.resolve(false);
     if (choice === "keep") {
       this.restored = null;
+      this.waited = false;
       this.update({ restoredDraft: false });
       return this.flushNow();
     }
@@ -964,27 +973,23 @@ export class DocumentPersistenceCoordinator<
   /** The person's text wins. What it replaces is kept by the server and offered back here. */
   private keepLocalOverConflict(): void {
     const conflict = this.snapshot.conflict;
+    if (
+      !this.options.keepLocalOverConflicts ||
+      conflict === null ||
+      this.snapshot.restoredDraft ||
+      this.keepingLocal
+    )
+      return;
     // A save replayed from an earlier session is no one's action now either.
     if (
-      this.options.keepLocalOverConflicts &&
-      conflict !== null &&
-      !this.snapshot.restoredDraft &&
-      this.restored?.source === this.snapshot.draftSource &&
-      this.mayHaveLanded === this.options.initialPublication
+      this.waited ||
+      (this.restored?.source === this.snapshot.draftSource &&
+        this.mayHaveLanded === this.options.initialPublication)
     ) {
       this.update({ restoredDraft: true });
       return;
     }
-    if (
-      !this.options.keepLocalOverConflicts ||
-      conflict === null ||
-      this.conflictStops > 0 ||
-      this.stopped !== null ||
-      this.snapshot.restoredDraft ||
-      this.keepingLocal ||
-      this.keepLocalRetry !== null
-    )
-      return;
+    if (this.conflictStops > 0 || this.stopped !== null || this.keepLocalRetry !== null) return;
     this.keepingLocal = true;
     const read = this.requestRead({ type: "local", expectedRevision: conflict.externalRevision });
     void read.then((kept) => {
@@ -1294,6 +1299,7 @@ export class DocumentPersistenceCoordinator<
       this.renameHold !== null ||
       this.reconciliationDeferred ||
       this.externalUpdateHolds.size > 0;
+    if (!pending) this.waited = false;
     this.snapshot = {
       ...this.snapshot,
       pending,
@@ -1472,6 +1478,7 @@ export class DocumentPersistenceCoordinator<
       this.ambiguousIntent = null;
       this.publicationUncertain = false;
       this.mayHaveLanded = null;
+      this.waited = false;
       this.reconciliationCount = 0;
       this.saveFailures = 0;
       this.confirmedBaselineVersion = this.issuedIntents.has(intent) ? intent.editVersion : null;

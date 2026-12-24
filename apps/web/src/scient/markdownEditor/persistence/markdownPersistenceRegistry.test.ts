@@ -1820,6 +1820,76 @@ describe("durable publication admission", () => {
     expect(world.disk.source).toBe("one\n\nspacer\n\ntwo B\n");
   });
 
+  it.each([
+    { path: "notes.md", later: "one Later\n\ntwo\n", choice: "keep" as const },
+    { path: "notes.md", later: "one Later\n\ntwo\n", choice: "file" as const },
+    // LaTeX never merges, so an edit elsewhere in the file is a conflict too.
+    { path: "paper.tex", later: "one\n\ntwo Later\n", choice: "keep" as const },
+  ])(
+    "asks before text that waited for another window replaces its newer save of $path ($choice)",
+    async ({ path, later, choice }) => {
+      const world = windows();
+      const other = world.open();
+      const a = await world.open().open({ ...target, relativePath: path });
+      const b = await other.open({ ...target, relativePath: path });
+      world.full = true;
+      a.change("one A\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(600);
+      b.change("one B\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(300);
+      b.change("one B1\n\ntwo\n", b.getSnapshot().editVersion);
+      await vi.advanceTimersByTimeAsync(300);
+      b.release();
+      a.change(later, a.getSnapshot().editVersion);
+      world.full = false;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(later);
+      expect(a.getSnapshot()).toMatchObject({ pending: false, error: null });
+
+      // Typing on neither settles it nor leaves the text out of the copy.
+      const again = await other.open({ ...target, relativePath: path });
+      expect(again.getSnapshot()).toMatchObject({ restoredDraft: true, error: null });
+      again.change("one B2\n\ntwo\n", again.getSnapshot().editVersion);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(later);
+      expect(again.getSnapshot()).toMatchObject({ restoredDraft: true });
+
+      world.crash();
+      const reopened = await world.open().open({ ...target, relativePath: path });
+      expect(reopened.getSnapshot()).toMatchObject({
+        draftSource: "one B2\n\ntwo\n",
+        restoredDraft: true,
+      });
+      expect(await reopened.resolveRestoredDraft(choice)).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(choice === "keep" ? "one B2\n\ntwo\n" : later);
+      expect(reopened.getSnapshot()).toMatchObject({
+        draftSource: world.disk.source,
+        restoredDraft: false,
+        pending: false,
+      });
+      expect(world.values.size).toBe(0);
+    },
+  );
+
+  it("still asks when a file reopened on an open choice is back to what the draft began from", async () => {
+    const world = windows();
+    world.values.set(projectFileOperationKey(target), {
+      token: "earlier",
+      baselineSource: world.disk.source,
+      baselineRevision: "r0",
+      draftSource: "one B\n\ntwo\n",
+      conflict: true,
+    });
+    const lease = await world.open().open(target);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one\n\ntwo\n");
+    expect(lease.getSnapshot()).toMatchObject({
+      draftSource: "one B\n\ntwo\n",
+      restoredDraft: true,
+    });
+  });
+
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {
     const { store, values } = durableStore();
     const firstWrite = vi.fn(() => new Promise<{ revision: string }>(() => {}));
