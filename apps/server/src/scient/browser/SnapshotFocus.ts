@@ -8,6 +8,8 @@
 const REPLY_BYTES = 20_000;
 const REPLY_TEXT_CHARS = 2_000;
 const REPLY_NAME_CHARS = 2_048;
+/** The longest address a reply's icon holds. */
+const REPLY_ICON_CHARS = 4_096;
 /** Kept for what a reply adds to the page itself: its tab, picture size and emptied logs. */
 const REPLY_FIELDS_BYTES = 600;
 /** How much of a cut tree what is off screen may fill; what is on screen may take all the room. */
@@ -19,6 +21,8 @@ const MAX_TABLE_ROWS = 18;
 const MAX_GROUP_LINES = 8;
 const MAX_WHOLE_LINE_CHARS = 800;
 const EXCERPT_CHARS = 560;
+/** The least of a field's value shown when there is no room for more. */
+const MIN_FIELD_CHARS = 80;
 
 const RECORD = /^(?:row|article|listitem)$/;
 const TABLE = /^(?:table|grid|treegrid)$/;
@@ -30,10 +34,13 @@ const CONTROL =
 const GENERATED = /\[(?:ref=[\w-]+|box=-?\d+,-?\d+,\d+,\d+)\]/g;
 
 /** A tree line's role, name and state, with its ref: what an agent needs to use it. */
-const BEFORE_VALUE = /^\s*- '?\w+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*/;
+const BEFORE_VALUE = /^\s*- '?\w+(?: "(?:[^"\\]|\\.)*")?(?: \[[^\]]*\])*(?:'?: )?/;
 
 /** A line's size in the reply's JSON, where its quotes stand for the escaped line break. */
 const lineBytes = (line: string) => Buffer.byteLength(JSON.stringify(line));
+
+/** A page's address or title, no longer than a reply shows it. */
+export const replyName = (name: string) => name.slice(0, REPLY_NAME_CHARS).toWellFormed();
 
 /** What a snapshot's reply has room for beside the page's address and the text it always keeps. */
 export const treeBudget = (page: {
@@ -43,31 +50,21 @@ export const treeBudget = (page: {
 }) =>
   REPLY_BYTES -
   REPLY_FIELDS_BYTES -
-  lineBytes(page.url.slice(0, REPLY_NAME_CHARS)) -
-  lineBytes(page.title.slice(0, REPLY_NAME_CHARS)) -
+  lineBytes(page.url.slice(0, REPLY_ICON_CHARS)) -
+  lineBytes(replyName(page.url)) -
+  lineBytes(replyName(page.title)) -
   lineBytes(page.visibleText.slice(0, REPLY_TEXT_CHARS));
 
-/** Shortens a long line around a match. A tree line keeps all that comes before its value. */
-const excerpt = (line: string, match: number, size = EXCERPT_CHARS) => {
-  if (line.length <= MAX_WHOLE_LINE_CHARS) return line;
+/** Cuts a line's value to `size` characters around a match. All that comes before it is kept. */
+const cutValue = (line: string, match: number, size: number) => {
   const head = BEFORE_VALUE.exec(line)?.[0] ?? line.slice(0, 80);
   const start = Math.max(head.length, Math.min(match - 160, line.length - size));
   const value = line.slice(start, start + size).toWellFormed();
   return `${head}${start > head.length ? "…" : ""}${value}${start + size < line.length ? "…" : ""}`;
 };
 
-/** Shortens a long line to `bytes`, or as near as an excerpt comes. */
-const shorten = (line: string, bytes: number) => {
-  if (line.length <= MAX_WHOLE_LINE_CHARS) return line;
-  if (line.length <= bytes && lineBytes(line) <= bytes) return line;
-  let size = Math.max(EXCERPT_CHARS, Math.floor(bytes));
-  let short = excerpt(line, 0, size);
-  while (size > EXCERPT_CHARS && lineBytes(short) > bytes) {
-    size = Math.max(EXCERPT_CHARS, Math.floor(size * 0.8));
-    short = excerpt(line, 0, size);
-  }
-  return short;
-};
+const excerpt = (line: string, match: number) =>
+  line.length <= MAX_WHOLE_LINE_CHARS ? line : cutValue(line, match, EXCERPT_CHARS);
 
 interface Node {
   readonly index: number;
@@ -80,6 +77,20 @@ interface Node {
   /** The record holding the node: its nearest row, list item or article, or else a card. */
   record: Node | undefined;
 }
+
+/** A node's line, a long value cut to `bytes` or as near as leaves some of it to read. */
+const shorten = ({ line, role }: Node, bytes: number) => {
+  const least = CONTROL.test(role) ? MIN_FIELD_CHARS : EXCERPT_CHARS;
+  if (line.length <= (least === EXCERPT_CHARS ? MAX_WHOLE_LINE_CHARS : least)) return line;
+  if (line.length <= bytes && lineBytes(line) <= bytes) return line;
+  let size = Math.max(least, Math.floor(bytes));
+  let short = cutValue(line, 0, size);
+  while (size > least && lineBytes(short) > bytes) {
+    size = Math.max(least, Math.floor(size * 0.8));
+    short = cutValue(line, 0, size);
+  }
+  return short;
+};
 
 const closest = (node: Node | undefined, role: RegExp) => {
   let at = node;
@@ -144,6 +155,9 @@ class Selection {
   /** The size of every line before each one, so a subtree's size is a subtraction. */
   private readonly sizeBefore = [0];
   private left: number;
+  /** Lines still to come, with the bytes kept for each. */
+  private readonly held = new Map<Node, number>();
+  private heldBytes = 0;
   private hasRecord = false;
 
   constructor(nodes: ReadonlyArray<Node>, budget: number) {
@@ -166,35 +180,61 @@ class Selection {
     return this.nodes.length - this.picked.size;
   }
 
+  /** A node's line and its ancestors', without those already picked. */
+  private missing(node: Node, end = node.index + 1) {
+    const lines = this.nodes.slice(node.index, end).filter((line) => !this.picked.has(line));
+    for (let at = node.parent; at && !this.picked.has(at); at = at.parent) lines.push(at);
+    return lines;
+  }
+
+  /** Keeps up to half the budget for `nodes`, so nothing added before them can take their place. */
+  hold(nodes: ReadonlyArray<Node>) {
+    for (const node of nodes) {
+      const costs = this.missing(node)
+        .filter((line) => !this.held.has(line))
+        .map((line) => [line, lineBytes(shorten(line, 0))] as const);
+      const bytes = costs.reduce((sum, [, cost]) => sum + cost, this.heldBytes);
+      if (bytes > this.budget / 2) continue;
+      for (const [line, cost] of costs) this.held.set(line, cost);
+      this.heldBytes = bytes;
+    }
+  }
+
   /**
    * Adds the lines from `node` up to `end` if they all fit and leave `reserve`. A long value, such
    * as a text field's, is shortened to half the room so the field and what is around it still show.
    */
   add(node: Node, { end = node.index + 1, reserve = 0 } = {}) {
-    const lines = this.nodes.slice(node.index, end).filter((line) => !this.picked.has(line));
-    for (let at = node.parent; at && !this.picked.has(at); at = at.parent) lines.push(at);
-    const room = this.left - reserve;
-    const shown = lines.map((line) => [line, shorten(line.line, room / 2)] as const);
-    const cost = shown.reduce((sum, [, line]) => sum + lineBytes(line), 0);
-    if (cost > room) return false;
-    for (const [line, text] of shown) this.picked.set(line, text);
-    this.left -= cost;
-    return true;
+    const lines = this.missing(node, end);
+    const held = lines.reduce((sum, line) => sum + (this.held.get(line) ?? 0), 0);
+    const room = this.left - reserve - (this.heldBytes - held);
+    for (const most of [Math.max(room / 2, MAX_WHOLE_LINE_CHARS), 0]) {
+      const shown = lines.map((line) => [line, shorten(line, most)] as const);
+      const cost = shown.reduce((sum, [, line]) => sum + lineBytes(line), 0);
+      if (cost > room) continue;
+      for (const [line, text] of shown) {
+        this.picked.set(line, text);
+        this.held.delete(line);
+      }
+      this.heldBytes -= held;
+      this.left -= cost;
+      return true;
+    }
+    return false;
   }
 
   /**
    * Adds a whole record, or skips it. The first, or one no budget could hold, such as an article
    * holding the page, is added in part: the lines each of `parts` picks, in turn.
    */
-  addRecord(record: Node, parts: ReadonlyArray<(node: Node) => boolean>, reserve = 0) {
-    const whole = this.add(record, { end: record.end, reserve });
+  addRecord(record: Node, parts: ReadonlyArray<(node: Node) => boolean>) {
+    const whole = this.add(record, { end: record.end });
     const first = !this.hasRecord;
     this.hasRecord = true;
     if (whole) return true;
     if (!first && !this.oversized(record)) return false;
     const inside = this.nodes.slice(record.index, record.end);
-    for (const part of parts)
-      for (const node of inside) if (part(node)) this.add(node, { reserve });
+    for (const part of parts) for (const node of inside) if (part(node)) this.add(node);
     return this.picked.has(record);
   }
 
@@ -232,6 +272,20 @@ const usefulFirst = (test: (node: Node) => boolean) => [
   test,
 ];
 const MATCH_FIRST = [...usefulFirst(isMatch), isUseful, () => true];
+
+interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+const overlap = (a: Rect, b: Rect): Rect => ({
+  x: Math.max(a.x, b.x),
+  y: Math.max(a.y, b.y),
+  right: Math.min(a.right, b.right),
+  bottom: Math.min(a.bottom, b.bottom),
+});
 
 const headingLevel = (node: Node) => Number(/\[level=(\d)\]/.exec(node.line)?.[1] ?? 6);
 
@@ -296,6 +350,7 @@ export const focusSnapshot = (tree: string, text: string, query: string) => {
   const selection = new Selection(nodes, FOCUSED_TREE_BUDGET);
   selection.addCurrent(FOCUSED_TREE_BUDGET / 2);
 
+  const current = new Set(found.filter((node) => selection.has(node)));
   let complete = true;
   // A long article can hold every match; it is worth adding once.
   const added = new Set<Node>();
@@ -304,7 +359,8 @@ export const focusSnapshot = (tree: string, text: string, query: string) => {
       ? node
       : closest(node, /^columnheader$/) && closest(node, TABLE);
     const heading = closest(node, /^heading$/);
-    if (selection.has(node) && !heading) continue;
+    // What came with an earlier match is done; what is only in use still needs what is around it.
+    if (selection.has(node) && !current.has(node) && !heading) continue;
     const whole = table || node.record;
     if (!whole) addMatch(selection, nodes, node);
     else if (!added.has(whole)) {
@@ -343,9 +399,15 @@ export const selectSnapshotTree = (
   const notice = (count: number) =>
     `... ${count} tree lines omitted; preview_snapshot with query finds rows, links or text anywhere on the page ...`;
   const selection = new Selection(nodes, budget - lineBytes(notice(nodes.length)));
-  selection.addCurrent();
 
   const onScreen = new Map<Node, boolean>();
+  /** The part of the screen each frame shows, and where its own measure starts. */
+  const frames = new Map<Node | undefined, { x: number; y: number; view: Rect }>();
+  frames.set(undefined, {
+    x: 0,
+    y: 0,
+    view: { x: 0, y: 0, right: screen.width, bottom: screen.height },
+  });
   const content = new Set<Node>();
   const navigation = new Set<Node>();
   let below = 0;
@@ -356,10 +418,14 @@ export const selectSnapshotTree = (
   for (const node of nodes) {
     const box = /\[box=(-?\d+),(-?\d+),(\d+),(\d+)\]/.exec(node.line)?.slice(1).map(Number);
     let seen = node.parent && onScreen.get(node.parent);
-    // A box inside a frame is measured from the frame, whose own box says whether it shows.
-    if (box && !closest(node.parent, /^iframe$/)) {
-      const [x, y, w, h] = box as [number, number, number, number];
-      seen = w > 0 && h > 0 && x < screen.width && y < screen.height && x + w > 0 && y + h > 0;
+    if (box) {
+      const [left, top, width, height] = box as [number, number, number, number];
+      const frame = frames.get(closest(node.parent, /^iframe$/))!;
+      const x = frame.x + left;
+      const y = frame.y + top;
+      const view = overlap({ x, y, right: x + width, bottom: y + height }, frame.view);
+      seen = view.x < view.right && view.y < view.bottom;
+      if (node.role === "iframe") frames.set(node, { x, y, view });
     }
     if (seen !== undefined) onScreen.set(node, seen);
     if (!seen || isWrapper(node)) continue;
@@ -368,16 +434,18 @@ export const selectSnapshotTree = (
     (isContent ? content : navigation).add(unit);
     if (isContent) below = node.index + 1;
   }
+  // Whatever else is shown, the controls on screen are, a dialog's and the content's first.
+  const controls = nodes.filter((node) => onScreen.get(node) && CONTROL.test(node.role));
+  const priority = (node: Node) => (closest(node, DIALOG) ? 0 : closest(node, SITE_CHROME) ? 2 : 1);
+  selection.hold(controls.toSorted((a, b) => priority(a) - priority(b)));
+  selection.addCurrent();
+
   const seenFirst = usefulFirst((node) => onScreen.get(node) === true);
-  const publish = (unit: Node, reserve = 0) =>
-    unit.record
-      ? selection.addRecord(unit, seenFirst, reserve)
-      : selection.add(unit, { reserve, ...(unit.role === "link" ? { end: unit.end } : {}) });
-  // Content first, holding back enough to keep some navigation reachable.
-  const reserve = navigation.size > 0 ? 500 : 0;
-  const deferred = [...content].filter((unit) => !publish(unit, reserve));
-  for (const unit of navigation) publish(unit);
-  for (const unit of deferred) publish(unit);
+  for (const unit of [...content, ...navigation]) {
+    if (unit.record) selection.addRecord(unit, seenFirst);
+    else selection.add(unit, unit.role === "link" ? { end: unit.end } : {});
+  }
+  for (const control of controls) selection.add(control);
 
   // The rest of the page in reading order from the screen, its menus last.
   const kept = Math.max(0, budget - OFF_SCREEN_BYTES);

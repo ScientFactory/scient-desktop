@@ -7,6 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { WORKING_TEXT } from "../../../preview/ServerBrowserPage.ts";
+import { replyName } from "../../../scient/browser/SnapshotFocus.ts";
 
 /** How long a page may take to finish what an action started before it is read as it is. */
 const SETTLE_MS = 1_200;
@@ -63,7 +64,7 @@ export const observeAfterAction = Effect.fn("PreviewToolkit.observeAfterAction")
     if (observe !== "page") page = yield* readNow(observe);
     const { url, title, accessibilityTree } = page;
     return {
-      observation: { url, title, accessibilityTree },
+      observation: { url: replyName(url), title: replyName(title), accessibilityTree },
       ...(settled ? {} : { observationWarning: "The page was still working when it was read." }),
     };
   },

@@ -9,6 +9,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { observeAfterAction } from "./observation.ts";
 
+/** Longer than a reply shows, which would take the page past the reply's limit. */
+const address = `https://example.test/${"a".repeat(3_000)}`;
+
 /** Answers reads with `texts` in turn, the last one again and again. */
 const pageShowing = (...texts: ReadonlyArray<string>) => {
   const queries: Array<string | undefined> = [];
@@ -17,7 +20,7 @@ const pageShowing = (...texts: ReadonlyArray<string>) => {
       const visibleText = texts[Math.min(queries.length, texts.length - 1)]!;
       queries.push(query);
       return {
-        url: "https://example.test/",
+        url: address,
         title: "Trips",
         loading: false,
         visibleText,
@@ -41,7 +44,7 @@ it.effect("reads the query once the page finished what the action started", () =
     const page = pageShowing("Searching…", "Searching…", "3 trips");
     expect(yield* observe(page, "trips")).toEqual({
       observation: {
-        url: "https://example.test/",
+        url: address.slice(0, 2_048),
         title: "Trips",
         accessibilityTree: "- text: 3 trips",
       },

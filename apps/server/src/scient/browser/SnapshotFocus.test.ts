@@ -100,27 +100,51 @@ it.each([
   ["focused", "[active] ", "a".repeat(20_000)],
   ["unfocused", "", "漢".repeat(7_000)],
   ["just small enough to fit", "[active] ", "a".repeat(15_500)],
-])(
-  "shortens a %s field's long text, keeping its ref and the controls beside it",
-  (_, state, text) => {
-    const label = "The abstract as it should appear in the programme, without references";
-    const field = `textbox "${label}" ${state}[ref=e2]`;
-    const tree = [
-      ...Array.from({ length: 20 }, (_, i) => `- link "Tab ${i}" [ref=f${i}] [box=${i * 9},0,9,9]`),
-      `- ${field} [box=0,40,500,300]: ${text}`,
-      '- button "Save" [ref=e3] [box=0,350,50,20]',
-      filler(100),
-    ].join("\n");
-    const result = selectSnapshotTree(tree, screen, 17_000);
-    expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(17_000);
-    for (const shown of [field, text.slice(0, 1_000), 'link "Tab 0"', 'link "Tab 19"', '"Save"'])
-      expect(result).toContain(shown);
-    // A match deep in the text keeps the field's ref too.
-    const found = focusSnapshot(tree.replace(text, `${text} needle ${text}`), "", "needle");
-    expect(found.accessibilityTree).toContain(field);
-    expect(found.accessibilityTree).toContain("needle");
-  },
-);
+])("shortens a %s field's long text, keeping its ref and what is beside it", (_, state, text) => {
+  // Quoted whole, as Playwright writes a name holding ": ".
+  const label = "Abstract: as it should appear in the programme, without its references";
+  const field = `'textbox "${label}" ${state}[ref=e2] [box=0,40,500,300]': `;
+  const tree = [
+    `- listitem:\n  - ${field}${text}\n  - button "Save" [ref=e3] [box=0,350,50,20]`,
+    filler(100),
+  ].join("\n");
+  const result = selectSnapshotTree(tree, screen, 17_000);
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(17_000);
+  expect(result).toContain(field + text.slice(0, 1_000));
+  expect(result).toContain('button "Save"');
+  // A query finds text deep in the field with its ref and button too.
+  const found = focusSnapshot(tree.replace(text, `${text} needle ${text}`), "", "needle");
+  expect(found.accessibilityTree).toContain(`${field}…`);
+  expect(found.accessibilityTree).toContain(" needle ");
+  expect(found.accessibilityTree).toContain('button "Save"');
+});
+
+// regression: a row that fitted a page but not the room left was skipped with its button, and a
+// frame's hidden options took the place of the page's own buttons.
+it("shows every control on screen, whatever else is too large to come with it", () => {
+  const options = Array.from({ length: 600 }, (_, i) => `option "Choice ${i}" [box=0,0,0,0]`);
+  const area = (i: number) =>
+    `textbox "Notes ${i}" [ref=n${i}] [box=0,50,90,20]: ${"a".repeat(4_600)}`;
+  const names = Array.from({ length: 12 }, (_, i) => `button "Go ${i}" [ref=g${i}]`);
+  const result = selectSnapshotTree(
+    [
+      "- iframe [box=0,100,300,100]:",
+      '  - combobox "Framed" [ref=f1] [box=0,0,90,20]:',
+      ...options.map((option) => `    - ${option}`),
+      "- table:",
+      `  - row [box=0,20,800,20]:\n    - ${area(0)}`,
+      `  - row [box=0,50,800,20]:\n    - ${area(1)}\n    - ${area(2)}\n    - ${area(3)}`,
+      '    - button "Edit" [ref=e9] [box=700,50,50,20]',
+      "- navigation:",
+      ...names.map((name, i) => `  - ${name} [box=${i * 60},300,50,20]`),
+    ].join("\n"),
+    screen,
+    15_000,
+  );
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(15_000);
+  for (const shown of ["[ref=f1]", "[ref=n0]", "[ref=n3]", 'button "Edit" [ref=e9]', ...names])
+    expect(result).toContain(shown);
+});
 
 it("finds one record by its text, never by a ref or position", () => {
   const cards = Array.from(
