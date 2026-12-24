@@ -1570,6 +1570,63 @@ describe("keeping edits when the file changed", () => {
       expect(cell("B14")).toContain("<v>8</v>");
     });
 
+    /** 55 is saved, and 99 typed and stored, before the answer. From then on, the store takes nothing. */
+    const twice = async () => {
+      fresh();
+      let answer = () => {};
+      const waits = new Promise<void>((resolve) => (answer = resolve));
+      const document = await open("ask", async (input) => {
+        const saved = await store(input);
+        await waits;
+        return saved;
+      });
+      await run(document, enter("C3", "55"));
+      const saving = document.save();
+      await vi.waitFor(() => expect(cell("C3")).toContain("<v>55</v>"));
+      const earlier = disk;
+      await run(document, enter("C3", "99"));
+      await document["keeping"];
+      const works = failing(...writes);
+      answer();
+      await saving;
+      expect(document.snapshot().dirty).toBe(true);
+      return { document, earlier, works };
+    };
+
+    it.each(["", ", brought to a changed file"])(
+      "leaves an earlier version alone that the file was put back to%s",
+      async (brought) => {
+        const { document, earlier, works } = await twice();
+        let last = document;
+        if (brought) {
+          disk = new Uint8Array(book({ C3: 55, H20: "a note" }));
+          document.noticed(await officeRevision(disk));
+          const closing = document.close();
+          last = await open("keep");
+          await closing;
+        }
+        await last.save();
+        expect(last.snapshot().dirty).toBe(false);
+        expect(cell("C3")).toContain("<v>99</v>");
+        await last.close();
+        works();
+        disk = earlier;
+        await quiet("55");
+        expect(disk).toBe(earlier);
+      },
+    );
+
+    it("still has an edit made after the last save that was confirmed", async () => {
+      const { document, works } = await twice();
+      await document.close();
+      works();
+      const later = await restarted();
+      expect(later.snapshot()).toMatchObject({ dirty: true, changed: false });
+      await later.save();
+      await later.close();
+      expect(cell("C3")).toContain("<v>99</v>");
+    });
+
     it("still has edits made after such a save", async () => {
       const { document, works } = await behind();
       await document.save();

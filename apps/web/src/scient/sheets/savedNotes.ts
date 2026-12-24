@@ -47,10 +47,10 @@ export const savedNotes = {
     const note = read(key)[draft.state.by];
     if (!note) return draft;
     const { revision, saved, sent } = note;
-    const state =
-      saved > draft.state.saved
-        ? { ...draft.state, revision, saved, changed: undefined, outside: undefined }
-        : draft.state;
-    return { ...draft, state: { ...state, sent: sent ?? state.sent } };
+    const { state } = draft;
+    if (saved <= state.saved) return { ...draft, state: { ...state, sent: sent ?? state.sent } };
+    // A save the draft still waits for is older than this. The file may only be back at it.
+    const now = { ...state, revision, saved, sent, changed: undefined, outside: undefined };
+    return { ...draft, state: now };
   },
 };
