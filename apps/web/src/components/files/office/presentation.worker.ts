@@ -107,6 +107,36 @@ serveWorker<SlideMethods>({
       ...size,
       hidden: text.hidden[index] ?? false,
       notes: slide.notes?.trim() || undefined,
+      // SCIENT-FORK:START — editable top-level objects in the same coordinates as the bitmap.
+      ...(input.edit
+        ? {
+            part: slide.sourcePartPath,
+            objects: slide.shapes.flatMap((shape) => {
+              const g = shape.inherited ?? shape;
+              if (
+                shape.hidden ||
+                g.rotationDeg ||
+                g.flipH ||
+                g.flipV ||
+                g.width <= 0 ||
+                g.height <= 0 ||
+                (shape.kind !== "shape" && shape.kind !== "picture")
+              )
+                return [];
+              return [
+                {
+                  id: shape.sourceId,
+                  name: shape.name,
+                  x: g.x,
+                  y: g.y,
+                  width: g.width,
+                  height: g.height,
+                },
+              ];
+            }),
+          }
+        : {}),
+      // SCIENT-FORK:END
     }));
   },
   paint: async (input, signal) => {

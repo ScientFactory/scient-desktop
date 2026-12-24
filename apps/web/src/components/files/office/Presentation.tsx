@@ -5,6 +5,12 @@ import { useEffectEvent, useEffect, useRef, useState } from "react";
 import { FileSurfaceLoading } from "../fileSurfaceChrome";
 import type { PaintPage } from "./OfficePages";
 // SCIENT-FORK:START
+import { use, lazy, Suspense } from "react";
+import { AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import { useEnvironmentScope } from "~/state/session";
+import { EditPresentationButton } from "~/scient/office/powerpoint/EditPresentationButton";
+import { officeReaderPlaceKey } from "~/scient/office/officeReaderPlace";
+import { OfficeFileContext } from "~/scient/office/officeQuote";
 import { ScientOfficeReader, type OfficeReaderDocument } from "~/scient/office/ScientOfficeReader";
 import { SlideTextLayer } from "~/scient/office/SlideTextLayer";
 import {
@@ -19,7 +25,7 @@ import type { SlideMethods, SlideSummary } from "./slide-protocol";
 import { rasterize } from "./vector-pictures";
 
 // SCIENT-FORK: the reader's sidebar, find and text layer.
-type Opened = {
+export type Opened = {
   slides: readonly SlideSummary[];
   paint: PaintPage;
   reader: Pick<OfficeReaderDocument, "thumbnail" | "find">;
@@ -29,7 +35,11 @@ type Opened = {
 // who comes back (scient/office/officeDocuments.ts); the viewer shows whatever state it has reached.
 type SlideState = { opened?: Opened; failed: Record<number, boolean>; error?: unknown };
 
-function openPresentationSession(source: ArrayBuffer): OfficeSession<SlideState> {
+const PowerPointEditor = lazy(() => import("~/scient/office/powerpoint/PowerPointEditor"));
+export function openPresentationSession(
+  source: ArrayBuffer,
+  edit = false,
+): OfficeSession<SlideState> {
   const store = sessionState<SlideState>({ failed: {} });
   const controller = new AbortController();
   const worker = new Worker(new URL("./presentation.worker.ts", import.meta.url), {
@@ -85,7 +95,7 @@ function openPresentationSession(source: ArrayBuffer): OfficeSession<SlideState>
   };
   const bytes = source.slice(0);
   void engine
-    .call("open", { bytes }, { transfer: [bytes], signal: controller.signal })
+    .call("open", { bytes, edit }, { transfer: [bytes], signal: controller.signal })
     .then((slides) => {
       if (slides.length === 0 || slides.length > 500)
         throw translatableError(msg("Preview limited to presentations with 1 to 500 slides."));
@@ -124,18 +134,32 @@ export default function Presentation(props: {
   onError: (cause: unknown) => void;
   // SCIENT-FORK: where the opened presentation is kept between visits.
   session?: OfficeSessionSlot | undefined;
+  original?: ArrayBuffer | undefined;
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails, session: slot } = props;
   const gt = useGT();
   // SCIENT-FORK:START
+  const file = use(OfficeFileContext);
+  const writable = useEnvironmentScope(
+    file?.citeThread.environmentId ?? null,
+    AuthFilesystemWriteScope,
+  );
+  const project =
+    file && "path" in file && /\.pptx$/i.test(file.path) && !/^([a-z]:|[\\/])/i.test(file.path)
+      ? file
+      : null;
+  const [editing, setEditing] = useState(false);
+  const [saved, setSaved] = useState<ArrayBuffer>();
   const [state, setState] = useState<SlideState>({ failed: {} });
   const { opened, failed } = state;
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Shows the presentation session's state, and leaves the session to its slot's owner, or closes it, on unmount.
   useEffect(() => {
-    const { session, release } = slotSession(slot, () => openPresentationSession(source));
+    const { session, release } = slotSession(saved ? undefined : slot, () =>
+      openPresentationSession(saved ?? source),
+    );
     const show = (next: SlideState) => {
       if (next.error !== undefined) onError(next.error);
       setState(next);
@@ -154,13 +178,36 @@ export default function Presentation(props: {
       unsubscribe();
       release();
     };
-  }, [source, slot, onDetails, onError]);
+  }, [source, saved, slot, onDetails, onError]);
+  const original = saved ?? props.original;
+  if (editing && project && original)
+    return (
+      <Suspense fallback={<FileSurfaceLoading />}>
+        <PowerPointEditor
+          file={project}
+          source={original}
+          writable={writable}
+          onClose={(bytes) => {
+            if (bytes) setSaved(bytes);
+            setEditing(false);
+          }}
+        />
+      </Suspense>
+    );
   // SCIENT-FORK:END
   if (!opened) return <FileSurfaceLoading />;
   return (
     // SCIENT-FORK:START — Scient's reader draws the slides with its controls, sidebar and find.
     <div className="flex min-h-0 flex-1 flex-col">
       <ScientOfficeReader
+        actions={
+          project && writable && original ? (
+            <EditPresentationButton
+              fileKey={officeReaderPlaceKey(project)}
+              onEdit={() => setEditing(true)}
+            />
+          ) : undefined
+        }
         document={{
           kind: "presentation",
           pages: opened.slides,

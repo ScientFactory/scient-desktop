@@ -1,0 +1,761 @@
+import { useEffect, useState, useRef } from "react";
+import {
+  Plus,
+  Copy,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  ImagePlus,
+  Type,
+  Undo2,
+  Redo2,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Save,
+  PanelLeftOpen,
+  PanelLeftClose,
+  Ellipsis,
+  LoaderCircle,
+  PilcrowRight,
+  PilcrowLeft,
+} from "lucide-react";
+import { T, useGT } from "gt-react";
+import { randomUUID } from "~/lib/utils";
+import {
+  ReaderButton,
+  ReaderRowContext,
+  IfRowHidden,
+} from "~/scient/writing/DocumentReaderControls";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "~/components/ui/menu";
+import { Button } from "~/components/ui/button";
+import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
+import { OfficeThumbnails } from "../OfficeThumbnails";
+import type { OfficeFile } from "../officeQuote";
+import { officeReaderPlace, officeReaderPlaceKey } from "../officeReaderPlace";
+import { saveOfficeFile, officeRevision } from "../saveOfficeFile";
+import { openParts, read, shape, shapeText, editText, A, child, type Parts } from "./package";
+import { drafts, type Draft } from "./recovery";
+import {
+  addObject,
+  moveObject,
+  editSlides,
+  type SlideAction,
+  type Rect,
+  type Picture,
+} from "./slides";
+import { Handles, position } from "./Handles";
+import { preview } from "./preview";
+
+type Props = {
+  file: Extract<OfficeFile, { path: string }>;
+  source: ArrayBuffer;
+  writable: boolean;
+  renderDeck?: typeof preview;
+  onClose: (bytes?: ArrayBuffer) => void;
+};
+type View = Awaited<ReturnType<typeof preview>>;
+type Point = { parts: Parts; index: number };
+type Start = { key: string; revision: string; original: Parts; recovery: Draft[] };
+export default function PowerPointEditor(props: Props) {
+  const key = officeReaderPlaceKey(props.file);
+  const [start, setStart] = useState<Start>();
+  const [failed, setFailed] = useState(false);
+  const { source } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the opened file and durable drafts for this project identity.
+  useEffect(() => {
+    let live = true;
+    void Promise.all([openParts(source), officeRevision(new Uint8Array(source)), drafts(key)])
+      .then(([original, revision, recovery]) => {
+        if (live) setStart({ original, revision, key, recovery });
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [source, key]);
+  if (failed)
+    return (
+      <div role="alert" className="m-auto max-w-sm space-y-3 p-5 text-sm">
+        <p>
+          <T>
+            Editing is unavailable. Check that the deck is unsigned, unprotected and readable, and
+            local storage is available.
+          </T>
+        </p>
+        <Button onClick={() => props.onClose()}>
+          <T>Back to slides</T>
+        </Button>
+      </div>
+    );
+  if (!start) return <FileSurfaceLoading />;
+  return <Editor {...props} start={start} />;
+}
+function Editor({
+  file,
+  source,
+  start,
+  writable,
+  onClose,
+  renderDeck = preview,
+}: Props & { start: Start }) {
+  const gt = useGT();
+  const recovered = start.recovery[0];
+  const [revision, setRevision] = useState(recovered?.revision ?? start.revision);
+  const [base, setBase] = useState<Parts>(start.original);
+  const [latest, setLatest] = useState(source);
+  const [now, setNow] = useState<Point>(
+    recovered ?? { parts: base, index: officeReaderPlace(start.key)?.page ?? 0 },
+  );
+  const [past, setPast] = useState<Point[]>([]),
+    [future, setFuture] = useState<Point[]>([]);
+  const [view, setView] = useState<View>();
+  const [selected, setSelected] = useState<number>();
+  const [typing, setTyping] = useState<number>();
+  const [sidebar, setSidebar] = useState(false);
+  const [warning, setWarning] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const owner = useRef<Draft | undefined>(recovered);
+  const [group, setGroup] = useState<Point>();
+  const imageInput = useRef<HTMLInputElement>(null);
+  const [loadingPicture, setLoadingPicture] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const activeView = useRef<View | undefined>(undefined);
+  const page = Math.min(now.index, (view?.opened.slides.length ?? 1) - 1);
+  const slide = view?.opened.slides[page];
+  const part = slide?.part;
+  const dirty = now.parts !== base;
+  const [stale, setStale] = useState(false);
+  const conflict = stale || (revision !== start.revision && latest === source);
+  const rendered = typing === undefined ? now.parts : (group?.parts ?? now.parts);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Replace the isolated worker only once a committed edit has reopened.
+  useEffect(() => {
+    const controller = new AbortController();
+    let published = false;
+    void renderDeck(rendered, controller.signal)
+      .then((next) => {
+        if (controller.signal.aborted) return;
+        published = true;
+        activeView.current?.close();
+        activeView.current = next;
+        setView(next);
+        setFailed(false);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => {
+      if (!published) controller.abort();
+    };
+  }, [rendered, renderDeck]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the last published worker on unmount.
+  useEffect(() => () => activeView.current?.close(), []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Paint the selected slide through BetterOffice and cancel obsolete paints.
+  useEffect(() => {
+    const target = canvas.current;
+    if (!view || !target || !slide) return;
+    const controller = new AbortController();
+    void view.opened.paint(page, target, 1, controller.signal).catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [view, slide, page]);
+
+  function checkpoint(point: Point) {
+    const previous = owner.current?.id;
+    const next = point.parts === base ? undefined : { ...point, id: randomUUID(), revision };
+    owner.current = next;
+    void drafts(start.key, { ...(previous ? { previous } : {}), ...(next ? { next } : {}) }).catch(
+      () => setStorageFailed(true),
+    );
+  }
+  function apply(point: Point) {
+    setNow(point);
+    checkpoint(point);
+    setWarning("");
+    setConfirm(false);
+  }
+  function finish() {
+    setGroup(undefined);
+    setTyping(undefined);
+  }
+  function change(parts: Parts, index = page, typingChange = false) {
+    if (!typingChange || !group) setPast([...past.slice(-49), now]);
+    if (typingChange && !group) setGroup(now);
+    setFuture([]);
+    apply({ parts, index });
+  }
+  function travel(back: boolean) {
+    const list = back ? past : future;
+    const next = list.at(-1);
+    if (!next || saving || loadingPicture) return;
+    finish();
+    setSelected(undefined);
+    setPast(back ? list.slice(0, -1) : [...past, now]);
+    setFuture(back ? [...future, now] : list.slice(0, -1));
+    apply(next);
+  }
+  function go(index: number) {
+    if (loadingPicture || blocked) return;
+    finish();
+    setSelected(undefined);
+    setNow({ ...now, index });
+  }
+  const blocked = failed || view?.parts !== rendered || saving || loadingPicture;
+  const width = (slide?.width ?? 0) * 9525,
+    height = (slide?.height ?? 0) * 9525;
+  function structural(action: SlideAction) {
+    if (!part || blocked) return;
+    try {
+      const result = editSlides(now.parts, page, part, action);
+      finish();
+      setSelected(undefined);
+      change(result.parts, result.index);
+    } catch {
+      setWarning(gt`This slide has links, sections or objects that cannot safely be changed here.`);
+    }
+  }
+  function insert(picture?: Picture) {
+    if (!part || blocked) return;
+    const w = picture ? Math.min(width * 0.48, height * 0.55 * picture.aspect) : width * 0.5;
+    const h = picture ? w / picture.aspect : height * 0.15;
+    try {
+      const result = addObject(
+        now.parts,
+        part,
+        { x: (width - w) / 2, y: (height - h) / 2, width: w, height: h },
+        picture,
+      );
+      finish();
+      change(result.parts);
+      setSelected(result.id);
+      if (!picture) setTyping(result.id);
+    } catch {
+      setWarning(gt`This object could not be added.`);
+    }
+  }
+  async function addPicture(input: File) {
+    setLoadingPicture(true);
+    try {
+      if (input.size > 8 * 1024 * 1024) throw new Error("Image size");
+      const bytes = new Uint8Array(await input.arrayBuffer());
+      const ext =
+        bytes[0] === 137 && bytes[1] === 80
+          ? "png"
+          : bytes[0] === 255 && bytes[1] === 216
+            ? "jpeg"
+            : null;
+      if (!ext) throw new Error("Unknown image");
+      const bitmap = await createImageBitmap(input);
+      const aspect = bitmap.width / bitmap.height;
+      bitmap.close();
+      insert({ ext, bytes, aspect });
+    } catch {
+      setWarning(gt`Choose a PNG or JPEG up to 8 MB.`);
+    } finally {
+      setLoadingPicture(false);
+    }
+  }
+  function move(rect: Rect) {
+    if (!part || !selected || blocked) return;
+    try {
+      finish();
+      change(moveObject(now.parts, part, selected, rect));
+    } catch {
+      setWarning(gt`This object cannot be moved or resized safely.`);
+    }
+  }
+  const objects = (() => {
+    if (!part || !slide) return [];
+    try {
+      const doc = read(now.parts, part);
+      return (slide.objects ?? []).flatMap((box) => {
+        try {
+          const el = shape(doc, box.id);
+          const picture = el.localName === "pic";
+          const text = picture ? "" : shapeText(el);
+          const dir = el.getElementsByTagNameNS(A, "pPr")[0]?.getAttribute("rtl");
+          const props = el.getElementsByTagNameNS(A, "rPr")[0];
+          const color =
+            props && child(props, A, "solidFill")?.firstElementChild?.getAttribute("val");
+          return [
+            {
+              ...box,
+              picture,
+              dir,
+              text,
+              font: Number(props?.getAttribute("sz")) || 2200,
+              bold: props?.getAttribute("b") === "1",
+              color: color && /^[0-9a-f]{6}$/i.test(color) ? "#" + color : "#142338",
+            },
+          ];
+        } catch {
+          return [];
+        }
+      });
+    } catch {
+      return [];
+    }
+  })();
+  const current = objects.find((o) => o.id === selected);
+  function replace(id: number, text: string, rtl?: boolean) {
+    if (!part || saving || loadingPicture) return;
+    try {
+      change(editText(now.parts, part, id, text, rtl), page, rtl === undefined);
+      if (rtl !== undefined) finish();
+    } catch {
+      setWarning(gt`This change would alter unsupported formatting. Edit one paragraph at a time.`);
+    }
+  }
+  async function save(copy = false) {
+    const draft = owner.current;
+    if (!draft || saving || !dirty || loadingPicture || failed) return;
+    finish();
+    setSaving(true);
+    setWarning("");
+    const controller = new AbortController();
+    try {
+      const checked = await renderDeck(now.parts, controller.signal, true);
+      const bytes = draft.pending ?? checked.bytes;
+      if (copy) {
+        const a = document.createElement("a");
+        a.download = (file.path.split(/[\\/]/).at(-1) ?? "Slides.pptx").replace(
+          /\.pptx$/i,
+          " (edited).pptx",
+        );
+        a.href = URL.createObjectURL(
+          new Blob([bytes], {
+            type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          }),
+        );
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        return;
+      }
+      if (conflict || !writable) return;
+      const pending = { ...draft, pending: bytes };
+      owner.current = pending;
+      await drafts(start.key, { next: pending });
+      const result = await saveOfficeFile({
+        environmentId: file.citeThread.environmentId,
+        cwd: file.cwd,
+        relativePath: file.path,
+        expectedRevision: revision,
+        bytes: new Uint8Array(bytes),
+        mutationId: draft.id,
+      });
+      if (
+        result.mutationId !== draft.id ||
+        result.revision !== (await officeRevision(new Uint8Array(bytes)))
+      )
+        throw new Error("Save not confirmed");
+      await drafts(start.key, { previous: draft.id });
+      setRevision(result.revision);
+      setLatest(bytes);
+      setBase(now.parts);
+      owner.current = undefined;
+    } catch (cause) {
+      const changed = cause instanceof Error && cause.message.includes("changed outside");
+      if (changed) setStale(true);
+      setWarning(
+        changed
+          ? gt`The project file changed. Download your edits before reloading.`
+          : gt`Save unconfirmed. Your edits are here. Retry or download a copy from More.`,
+      );
+    } finally {
+      controller.abort();
+      setSaving(false);
+    }
+  }
+  async function close(discard = false) {
+    if (dirty && !discard) {
+      finish();
+      setConfirm(true);
+      return;
+    }
+    try {
+      if (owner.current) await drafts(start.key, { previous: owner.current.id });
+    } catch {
+      setWarning(gt`The recovery copy could not be removed. Retry before closing.`);
+      return;
+    }
+    onClose(latest === source ? undefined : latest);
+  }
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
+  const actions = [
+    {
+      group: "history",
+      label: gt`Undo`,
+      icon: <Undo2 />,
+      action: "undo",
+      disabled: !past.length || saving || loadingPicture,
+    },
+    {
+      group: "history",
+      label: gt`Redo`,
+      icon: <Redo2 />,
+      action: "redo",
+      disabled: !future.length || saving || loadingPicture,
+    },
+    {
+      group: "insert",
+      label: gt`New slide`,
+      icon: <Plus />,
+      action: "add",
+      disabled: blocked,
+    },
+    {
+      group: "insert",
+      label: gt`Text box`,
+      icon: <Type />,
+      action: "text",
+      disabled: blocked,
+    },
+    {
+      group: "insert",
+      label: gt`Picture`,
+      icon: <ImagePlus />,
+      action: "picture",
+      disabled: blocked,
+    },
+  ] as const;
+  function run(action: (typeof actions)[number]["action"]) {
+    switch (action) {
+      case "undo":
+        return travel(true);
+      case "redo":
+        return travel(false);
+      case "add":
+        return structural("add");
+      case "text":
+        return insert();
+      case "picture":
+        return imageInput.current?.click();
+    }
+  }
+  if (!view && !failed) return <FileSurfaceLoading />;
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      onKeyDownCapture={(e) => {
+        if (e.nativeEvent.isComposing || (!e.metaKey && !e.ctrlKey)) return;
+        const k = e.key.toLowerCase();
+        if (!["z", "y", "s"].includes(k)) return;
+        e.stopPropagation();
+        e.preventDefault();
+        if (k === "s") {
+          if (!conflict && writable) void save();
+        } else travel(k === "z" && !e.shiftKey);
+      }}
+    >
+      <div className="scient-document-controls">
+        <div
+          ref={setRow}
+          className="scient-pdf-toolbar"
+          onMouseDown={(event) => {
+            if (typing !== undefined) event.preventDefault();
+          }}
+        >
+          <ReaderButton
+            label={sidebar ? gt`Hide slides` : gt`Show slides`}
+            onClick={() => setSidebar(!sidebar)}
+          >
+            {sidebar ? <PanelLeftClose /> : <PanelLeftOpen />}
+          </ReaderButton>
+          <div className="scient-pdf-toolbar-separator" />
+          <ReaderButton
+            className="scient-pdf-action-page-step"
+            label={gt`Previous slide`}
+            disabled={blocked || page <= 0}
+            onClick={() => go(page - 1)}
+          >
+            <ChevronLeft />
+          </ReaderButton>
+          <span className="scient-pdf-page-control tabular-nums">
+            {page + 1} / {view?.opened.slides.length}
+          </span>
+          <ReaderButton
+            className="scient-pdf-action-page-step"
+            label={gt`Next slide`}
+            disabled={blocked || page + 1 >= (view?.opened.slides.length ?? 0)}
+            onClick={() => go(page + 1)}
+          >
+            <ChevronRight />
+          </ReaderButton>
+          <div className="scient-pdf-toolbar-separator" />
+          {actions.map(({ label, icon, action, disabled, group }) => (
+            <div
+              key={action}
+              className={
+                group === "history"
+                  ? "ppt-history flex @max-[280px]/scient-document-controls:hidden"
+                  : "ppt-insert flex items-center @max-[370px]/scient-document-controls:hidden"
+              }
+            >
+              {action === "add" ? <div className="scient-pdf-toolbar-separator" /> : null}
+              <ReaderButton label={label} onClick={() => run(action)} disabled={disabled}>
+                {icon}
+              </ReaderButton>
+            </div>
+          ))}
+          <div className="flex-1" />
+          <ReaderButton
+            className="relative"
+            label={saving ? gt`Saving…` : gt`Save`}
+            disabled={!dirty || saving || loadingPicture || conflict || !writable || failed}
+            onClick={() => void save()}
+          >
+            {saving ? <LoaderCircle className="animate-spin" /> : <Save />}
+            {dirty && !saving ? (
+              <span
+                aria-label={gt`Unsaved edits`}
+                className="absolute end-1 top-1 size-1.5 rounded-full bg-primary ring-2 ring-background"
+              />
+            ) : null}
+          </ReaderButton>
+          <button
+            type="button"
+            className="rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+            disabled={saving || loadingPicture}
+            onClick={() => void close()}
+          >
+            <T>Done</T>
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<ReaderButton label={gt`More editing actions`} />}>
+              <Ellipsis />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <ReaderRowContext value={row}>
+                {actions.map(({ label, icon, action, disabled, group }) => (
+                  <IfRowHidden key={action} selector={".ppt-" + group}>
+                    <DropdownMenuItem disabled={disabled} onClick={() => run(action)}>
+                      {icon}
+                      {label}
+                    </DropdownMenuItem>
+                  </IfRowHidden>
+                ))}
+              </ReaderRowContext>
+              {current && !current.picture ? (
+                <>
+                  <DropdownMenuItem
+                    disabled={blocked}
+                    onClick={() => replace(current.id, current.text, false)}
+                  >
+                    <PilcrowLeft />
+                    <T>Left to right</T>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={blocked}
+                    onClick={() => replace(current.id, current.text, true)}
+                  >
+                    <PilcrowRight />
+                    <T>Right to left</T>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
+              <DropdownMenuItem disabled={blocked} onClick={() => structural("duplicate")}>
+                <Copy />
+                <T>Duplicate slide</T>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={blocked || page === 0}
+                onClick={() => structural("earlier")}
+              >
+                <ArrowUp />
+                <T>Move slide earlier</T>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={blocked || page + 1 === view?.opened.slides.length}
+                onClick={() => structural("later")}
+              >
+                <ArrowDown />
+                <T>Move slide later</T>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={blocked || view?.opened.slides.length === 1}
+                onClick={() => structural("delete")}
+              >
+                <Trash2 />
+                <T>Delete slide</T>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={!dirty || saving || loadingPicture || failed}
+                onClick={() => void save(true)}
+              >
+                <Download />
+                <T>Download edited copy</T>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <input
+          ref={imageInput}
+          type="file"
+          className="hidden"
+          accept="image/png,image/jpeg"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void addPicture(f);
+          }}
+        />
+      </div>
+      {confirm ? (
+        <div className="flex items-center justify-between gap-2 p-2 text-xs">
+          <T>Discard unsaved edits?</T>
+          <Button
+            variant="destructive-outline"
+            size="compact"
+            onClick={() => void close(true)}
+            disabled={saving || loadingPicture}
+          >
+            <T>Discard</T>
+          </Button>
+          <Button variant="ghost" size="compact" onClick={() => setConfirm(false)}>
+            <T>Cancel</T>
+          </Button>
+        </div>
+      ) : null}
+      {warning || failed || storageFailed || conflict || (recovered && dirty) ? (
+        <div role="status" className="border-b border-border bg-muted px-3 py-2 text-xs">
+          {warning ||
+            (failed
+              ? gt`Cannot draw this version. Undo the last change.`
+              : storageFailed
+                ? gt`Local recovery unavailable. Keep this tab open and download a copy.`
+                : conflict
+                  ? gt`The project file changed. Download this recovered draft or discard it to see the file.`
+                  : gt`Recovered unsaved edits.`)}
+        </div>
+      ) : null}
+      <div className="flex min-h-0 flex-1">
+        {sidebar && view ? (
+          <OfficeThumbnails
+            pages={view.opened.slides}
+            paint={view.opened.reader.thumbnail}
+            label={gt`Slide`}
+            active={page}
+            onSelect={go}
+            onError={() => setFailed(true)}
+          />
+        ) : null}
+        <div
+          className="min-w-0 flex-1 scrollbar-gutter-both overflow-auto bg-muted/60 p-4"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              finish();
+              setSelected(undefined);
+            }
+          }}
+        >
+          {slide ? (
+            <div
+              className="relative mx-auto w-full bg-white shadow-sm"
+              dir="ltr"
+              style={{
+                containerType: "inline-size",
+                aspectRatio: slide.width / slide.height,
+                maxWidth: slide.width,
+              }}
+            >
+              <canvas
+                ref={canvas}
+                className="absolute inset-0 size-full"
+                onClick={() => {
+                  finish();
+                  setSelected(undefined);
+                }}
+              />
+              {objects.map((o) => {
+                const style = position(o, width, height);
+                return typing === o.id ? (
+                  <textarea
+                    key={o.id}
+                    aria-label={o.name}
+                    autoFocus
+                    dir={
+                      o.dir === "1" || o.dir === "true"
+                        ? "rtl"
+                        : o.dir === "0" || o.dir === "false"
+                          ? "ltr"
+                          : "auto"
+                    }
+                    disabled={saving || loadingPicture}
+                    value={o.text}
+                    onBlur={finish}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.stopPropagation();
+                        finish();
+                      }
+                    }}
+                    onChange={(e) => replace(o.id, e.target.value)}
+                    className="absolute z-10 resize-none overflow-auto bg-white px-[0.75cqw] py-[0.375cqw] leading-tight outline-1 outline-blue-600"
+                    style={{
+                      ...style,
+                      fontFamily: "Arial",
+                      fontSize: Math.max(1.5, (o.font * 4) / (3 * slide.width)) + "cqw",
+                      fontWeight: o.bold ? 700 : 400,
+                      color: o.color,
+                    }}
+                  />
+                ) : (
+                  <button
+                    key={o.id}
+                    type="button"
+                    aria-label={
+                      o.picture ? gt`Select ${{ name: o.name }}` : gt`Edit ${{ name: o.name }}`
+                    }
+                    aria-description={o.text}
+                    disabled={blocked}
+                    className="absolute cursor-pointer hover:outline hover:outline-blue-500 focus-visible:outline focus-visible:outline-blue-600 aria-pressed:outline aria-pressed:outline-blue-500"
+                    style={style}
+                    aria-pressed={selected === o.id}
+                    onClick={() => {
+                      setSelected(o.id);
+                      if (!o.picture) setTyping(o.id);
+                    }}
+                  />
+                );
+              })}
+              {current && !blocked ? (
+                <Handles
+                  box={current}
+                  width={width}
+                  height={height}
+                  picture={current.picture}
+                  onMove={move}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          {!objects.length && !blocked ? (
+            <p className="mt-3 text-center text-xs text-muted-foreground">
+              <T>No editable objects on this slide.</T>
+            </p>
+          ) : null}
+          {slide?.notes ? (
+            <p dir="auto" className="mt-4 select-text text-sm whitespace-pre-wrap">
+              {slide.notes}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

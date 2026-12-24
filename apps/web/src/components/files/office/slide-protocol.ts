@@ -13,6 +13,17 @@ export type SlideSummary = {
   readonly height: number;
   readonly hidden: boolean;
   readonly notes: string | undefined;
+  // SCIENT-FORK:START — only an editor asks for slide object positions.
+  readonly part?: string | null;
+  readonly objects?: readonly {
+    id: number;
+    name: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }[];
+  // SCIENT-FORK:END
 };
 
 export type SlidePainted =
@@ -31,7 +42,11 @@ export type SlidePainted =
 /** The PowerPoint worker's methods. */
 export type SlideMethods = {
   /** Opens the deck once per worker, its fonts included. Rejects when the engine cannot read it. */
-  readonly open: Method<{ readonly bytes: ArrayBuffer }, readonly SlideSummary[]>;
+  // SCIENT-FORK: enable geometry only in a separate editing session.
+  readonly open: Method<
+    { readonly bytes: ArrayBuffer; readonly edit?: boolean },
+    readonly SlideSummary[]
+  >;
   /** Paints one slide at `density` device pixels per CSS pixel. */
   readonly paint: Method<{ readonly index: number; readonly density: number }, SlidePainted>;
   /** Hands over SVG pictures rasterized for `VectorRequest`s. */
