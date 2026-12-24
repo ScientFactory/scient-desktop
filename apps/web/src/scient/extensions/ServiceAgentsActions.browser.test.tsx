@@ -10,7 +10,7 @@ import { ACCOUNT_SERVICES } from "./accountServices";
 import { ProviderStoreDetailPage, ProviderStorePage } from "./ProviderStorePages";
 import { ServiceAgents } from "./ServiceAgents";
 import { page } from "vite-plus/test/browser";
-import { AccountServiceDetailPage } from "./AccountServicePages";
+import { AccountServiceDetailPage, AccountServiceItem } from "./AccountServicePages";
 
 const sharedListing = (agent: unknown) => (
   <Current value={[providers[1], agent]}>
@@ -285,6 +285,58 @@ it("keeps provider sign-in in Providers and app connections in Extensions", asyn
   );
   expect(screen.getByRole("button", { name: "Connect in ChatGPT" }).query()).toBeTruthy();
   expect(screen.getByRole("button", { name: "Connect on claude.ai" }).query()).toBeTruthy();
+});
+
+it("lets the person pick the agent from the row's Connect before anything opens", async () => {
+  const gmail = ACCOUNT_SERVICES.find((service) => service.id === "gmail")!;
+  const claude = { ...providers[1], displayName: "Claude", accountAppsAvailable: true };
+  const row = (mcpServers: readonly unknown[]) => (
+    <Current
+      value={[
+        { ...codex, mcpServers: [] },
+        { ...claude, mcpServers },
+      ]}
+    >
+      <AccountServiceItem service={gmail} />
+    </Current>
+  );
+  const tab = { opener: null, closed: false, location: { href: "" } };
+  const open = vi.spyOn(window, "open").mockReturnValue(tab as never);
+  try {
+    await using screen = await render(row([]));
+    await screen.getByRole("button", { name: "Connect Gmail" }).click();
+    const card = page.getByRole("dialog", { name: "Gmail" });
+    await expect.element(card.getByRole("button", { name: "Connect in ChatGPT" })).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
+    await card.getByRole("button", { name: "Connect on claude.ai" }).click();
+    await vi.waitFor(() => expect(new URL(tab.location.href).hostname).toBe("claude.ai"));
+    expect(open).toHaveBeenCalledOnce();
+
+    // One agent has it: the row stops asking, and the others stay one step away.
+    await screen.rerender(
+      row([{ name: "claude.ai Gmail", status: "connected", scope: "claudeai" }]),
+    );
+    await expect.element(card.getByText("Connected", { exact: true })).toBeVisible();
+    await expect.element(card.getByRole("button", { name: "Connect in ChatGPT" })).toBeVisible();
+    expect(screen.container.textContent).toContain("Manage");
+  } finally {
+    open.mockRestore();
+  }
+});
+
+it("adds a plugin to an agent only from the row's card", async () => {
+  act.mockReset().mockResolvedValue(AsyncResult.success({ providers: [] }));
+  await using screen = await render(
+    <Current value={[{ ...codex, mcpServers: [] }]}>
+      <AccountServiceItem service={capture} />
+    </Current>,
+  );
+  await screen.getByRole("button", { name: "Connect Capture" }).click();
+  const add = page.getByRole("dialog").getByRole("button", { name: "Add to Codex" });
+  await expect.element(add).toBeVisible();
+  expect(act).not.toHaveBeenCalled();
+  await add.click();
+  expect(act).toHaveBeenCalled();
 });
 
 it("sends an outdated Antigravity to its settings without starting the update", async () => {

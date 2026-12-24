@@ -13,7 +13,6 @@ import {
   serviceInventoryRead,
   isAccountRoute,
   isAccountServiceStoreEntry,
-  nextAccountServiceStep,
   storeEntryAudience,
 } from "./accountServices";
 import {
@@ -29,6 +28,10 @@ const accountServiceRoutes = (
 ) => routesWith(service, providers, inventoryRead, mSource);
 const audienceLabel = (audience: Parameters<typeof audienceLabelWith>[0]) =>
   audienceLabelWith(audience, mSource);
+
+/** The agents a person can connect or add it to from here. */
+const offered = (routes: ReturnType<typeof accountServiceRoutes>) =>
+  routes.filter((route) => route.state === "connect" || route.state === "add");
 
 const service = (id: string) => ACCOUNT_SERVICES.find((candidate) => candidate.id === id)!;
 const gmail = service("gmail");
@@ -116,17 +119,11 @@ describe("account services", () => {
       { ...codex, probePending: true },
       { ...codex, installed: false },
     ]) {
-      expect(
-        nextAccountServiceStep(accountServiceRoutes(capture, [unavailable, agent])),
-      ).toBeUndefined();
+      expect(offered(accountServiceRoutes(capture, [unavailable, agent]))).toEqual([]);
     }
     const active = { ...codex, instanceId: ProviderInstanceId.make("work"), pluginHomes };
     const routes = accountServiceRoutes(capture, [api, active, agent]);
     expect(routes.map((route) => route.instanceId)).toEqual([active.instanceId, agent.instanceId]);
-    expect(nextAccountServiceStep(routes)?.instanceId).toBe(active.instanceId);
-    expect(
-      nextAccountServiceStep(accountServiceRoutes(capture, [agent, api, active]))?.instanceId,
-    ).toBe(active.instanceId);
   });
 
   it("connects ChatGPT first, then claude.ai, and counts Codex on the same ChatGPT account", () => {
@@ -136,11 +133,11 @@ describe("account services", () => {
       ["Codex", "connect"],
       ["Claude", "connect"],
     ]);
-    expect(nextAccountServiceStep(before)).toMatchObject({ page: GMAIL_PAGE, family: "chatgpt" });
+    expect(before[0]).toMatchObject({ page: GMAIL_PAGE, family: "chatgpt" });
 
     const afterChatGpt = accountServiceRoutes(gmail, [scient(true), codex, claude(false)]);
     expect(afterChatGpt.map((route) => route.state)).toEqual(["connected", "connected", "connect"]);
-    expect(nextAccountServiceStep(afterChatGpt)?.family).toBe("claude");
+    expect(offered(afterChatGpt).map((route) => route.family)).toEqual(["claude"]);
     const audience = accountServiceAudience(afterChatGpt);
     expect(audienceLabel(audience)).toBe("Works with Scient Agent and Codex");
     expect(audience.pending).toEqual([
@@ -172,13 +169,12 @@ describe("account services", () => {
       (agent) => agent === claudeRead,
     );
     expect(unread.map((route) => route.state)).toEqual(["checking", "checking", "connect"]);
-    expect(nextAccountServiceStep(unread)?.family).toBe("claude");
     expect(accountServiceAudience(unread).pending.map((agent) => agent.instanceId)).toEqual([
       claudeRead.instanceId,
     ]);
 
     const all = accountServiceRoutes(gmail, [scient(true), codex, claude(true)]);
-    expect(nextAccountServiceStep(all)).toBeUndefined();
+    expect(offered(all)).toEqual([]);
   });
 
   it("does not count Codex on another ChatGPT account, and asks agents without an account to sign in", () => {
@@ -239,7 +235,7 @@ describe("account services", () => {
     ]);
     const routes = accountServiceRoutes(gmail, [scient(true), off]);
     expect(routes.map((route) => route.state)).toEqual(["connected", "off"]);
-    expect(nextAccountServiceStep(routes)).toBeUndefined();
+    expect(offered(routes)).toEqual([]);
   });
 
   it("reaches a service without account apps through each agent's store plugin", () => {
@@ -265,8 +261,8 @@ describe("account services", () => {
       ["Claude", "claude-store", "add", { kind: "shared", id: claudePlugin.name }],
     ]);
     // One Claude plugin serves Claude and Scient Agent, so it comes first; nothing opens a page.
-    expect(nextAccountServiceStep(routes)).toMatchObject({ family: "claude-store" });
-    expect(nextAccountServiceStep(routes)).not.toHaveProperty("page");
+    expect(offered(routes)[0]).toMatchObject({ family: "claude-store" });
+    expect(offered(routes)[0]).not.toHaveProperty("page");
     expect(accountServiceAudience(routes).pending).toContainEqual({
       instanceId: codex.instanceId,
       reason: "Add the iMessage plugin",
@@ -289,7 +285,7 @@ describe("account services", () => {
     expect(audience.pending).toEqual([
       { instanceId: codex.instanceId, reason: "iMessage is turned off in Codex" },
     ]);
-    expect(nextAccountServiceStep(installed)).toBeUndefined();
+    expect(offered(installed)).toEqual([]);
     // A plugin added to an agent is listed as that agent's plugin, not again as the service.
     expect(
       installedAccountServices(
@@ -439,7 +435,7 @@ describe("account services", () => {
       connected: [{ instanceId: routes[0]!.instanceId, label: "Antigravity" }],
       pending: [],
     });
-    expect(nextAccountServiceStep(routes)).toBeUndefined();
+    expect(offered(routes)).toEqual([]);
     expect(installedAccountServices([antigravity([plugin(false)])], null)).toEqual([]);
     // A service without an Antigravity plugin gets no Antigravity row.
     expect(
@@ -487,7 +483,7 @@ it("requires evidence from the relevant field before offering setup", () => {
     serviceInventoryRead("partial"),
   );
   expect(routes.map((route) => route.state)).toEqual(["unavailable", "add"]);
-  expect(nextAccountServiceStep(routes)?.family).toBe("claude-store");
+  expect(offered(routes)[0]?.family).toBe("claude-store");
   expect(accountServiceRoutes(store, [missing], serviceInventoryRead("checking"))[0]?.state).toBe(
     "checking",
   );
@@ -497,7 +493,7 @@ it("requires evidence from the relevant field before offering setup", () => {
     serviceInventoryRead("partial"),
   );
   expect(gmailRoutes.map((route) => route.state)).toEqual(["unavailable", "connected"]);
-  expect(nextAccountServiceStep(gmailRoutes)).toBeUndefined();
+  expect(offered(gmailRoutes)).toEqual([]);
   expect(
     accountServiceRoutes(
       gmail,

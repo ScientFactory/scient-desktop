@@ -52,7 +52,7 @@ function AgentIcon({ agent }: { readonly agent: ConnectorAgent }) {
 }
 
 /**
- * The add button of something Scient gives to agents. With more than one agent that takes it, it
+ * The Connect button of something Scient gives to agents. With more than one agent that takes it, it
  * opens a small card to choose which ones, every agent ticked to start; with one, it adds at once.
  */
 export function AddForAgents({
@@ -96,13 +96,13 @@ export function AddForAgents({
         align="end"
         sideOffset={6}
         padding="comfortable"
-        aria-label={gt`Add ${{ name }} for`}
+        aria-label={gt`Connect ${{ name }} for`}
         className="w-64"
       >
         <div className="grid gap-3">
           <p className="text-sm font-medium text-foreground">
             <T>
-              Add <Var>{name}</Var> for
+              Connect <Var>{name}</Var> for
             </T>
           </p>
           <ul className="grid gap-1">
@@ -130,9 +130,7 @@ export function AddForAgents({
               onAdd(chosenAgents(agents, chosen));
             }}
           >
-            {chosen.size === 0
-              ? gt`Choose an agent`
-              : gt({ context: "verb, adds an extension" })`Add`}
+            {chosen.size === 0 ? gt`Choose an agent` : gt`Connect`}
           </Button>
         </div>
       </PopoverPopup>

@@ -6,7 +6,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { PlusIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { type ReactNode, useContext, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -20,7 +20,6 @@ import {
   accountServiceRoutes,
   serviceInventoryRead,
   isAccountRoute,
-  nextAccountServiceStep,
   type StorePluginRoute,
 } from "./accountServices";
 import { AgentRow } from "./AgentRow";
@@ -52,8 +51,8 @@ import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
 
 /**
  * The service's place in every agent, from the agents' own inventories when Extensions has read
- * them, and the one step that connects it next. Returning from the provider's page, or adding a
- * plugin here, re-reads the agents that may now have it.
+ * them. Returning from the provider's page, or adding a plugin here, re-reads the agents that may
+ * now have it.
  */
 export function useAccountService(service: AccountService) {
   const { environmentId, canWrite, providers, providerInventory } = useExtensionsEnvironment();
@@ -76,7 +75,6 @@ export function useAccountService(service: AccountService) {
     serviceInventoryRead(providerInventory.phase),
     messages,
   );
-  const step = nextAccountServiceStep(routes);
   // A Claude plugin added for one agent reaches the others that load Claude's plugins too.
   const reread = () => {
     if (providerInventory.readDenied) return;
@@ -103,43 +101,13 @@ export function useAccountService(service: AccountService) {
   return {
     routes,
     readDenied: providerInventory.readDenied,
-    step,
-    environmentId,
     providers: current,
     blocked,
     reread,
     audience: accountServiceAudience(routes),
-    /** Opens the next provider page; a store plugin step installs through `AddServicePlugin`. */
-    connect: step && isAccountRoute(step) && canWrite ? () => open(step.page) : undefined,
+    canWrite,
     open,
   };
-}
-
-/** The Discover row's +: adds the service's store plugin in place, as the store's own Add does. */
-export function AddServicePlugin({
-  service,
-  route,
-  provider,
-  refresh,
-}: {
-  readonly service: AccountService;
-  readonly route: StorePluginRoute;
-  readonly provider: ServerProvider;
-  readonly refresh: () => void;
-}) {
-  const gt = useGT();
-  const { allowed, lock, install } = useStoreInstall(provider, route.entry, refresh);
-  return (
-    <Button
-      size="icon-sm"
-      variant="ghost-muted"
-      aria-label={gt`Connect ${{ name: service.name }}`}
-      disabled={!allowed || lock.locked}
-      onClick={install}
-    >
-      <PlusIcon aria-hidden />
-    </Button>
-  );
 }
 
 /** One agent's Add for a store plugin, named for the agent that keeps it. */
@@ -226,6 +194,9 @@ function RouteAction({
     return <AgentSetupLink provider={provider} />;
   return (
     <StatusText>
+      {route.state === "connected" || route.state === "added" ? (
+        <CheckIcon aria-hidden className="me-1 inline size-3.5 text-success" />
+      ) : null}
       {route.state === "off" && !isAccountRoute(route)
         ? gt`Turned off`
         : messages(ROUTE_STATE_TEXT[route.state])}
@@ -384,19 +355,27 @@ function AntigravityServiceRow({
   );
 }
 
-/** Each agent's place for a service, with its action, as on Gmail's page and plugin pages. */
-export function ServiceAgents({
-  service,
-  showPluginLink = false,
-  primary,
-}: {
+interface ServiceAgentsProps {
   readonly service: AccountService;
   readonly showPluginLink?: boolean;
   /** The install the page's own Add runs; rows it serves show their status, not a second Add. */
   readonly primary?: StoreInstallKey | undefined;
-}) {
+}
+
+/** Each agent's place for a service, with its action, as on Gmail's page and plugin pages. */
+export function ServiceAgents(props: ServiceAgentsProps) {
+  return <ServiceAgentsList {...props} access={useAccountService(props.service)} />;
+}
+
+/** The same list for a caller that keeps the service's state itself, as a row's card does. */
+export function ServiceAgentsList({
+  service,
+  showPluginLink = false,
+  primary,
+  access,
+}: ServiceAgentsProps & { readonly access: ReturnType<typeof useAccountService> }) {
   const gt = useGT();
-  const { routes, open, providers, reread, blocked, readDenied } = useAccountService(service);
+  const { routes, open, providers, reread, blocked, readDenied } = access;
   const served = servedRouteIds(routes, providers, primary);
   if (!routes.length) {
     // Scient Agent can install a shared plugin itself, but reads Codex plugins through Codex.

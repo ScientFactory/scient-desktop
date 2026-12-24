@@ -367,7 +367,7 @@ export function ExtensionRow({
         className="group/row min-w-0 border-t border-border/70 transition-colors hover:border-transparent [li:hover+&]:border-transparent"
         data-extension-row={name}
       >
-        <div className="relative grid min-h-14 grid-cols-[minmax(0,1fr)_2.5rem] items-center gap-x-4 rounded-xl px-2 py-2 transition-colors group-hover/row:bg-foreground/[0.045] has-[a:focus-visible]:outline has-[a:focus-visible]:outline-ring @min-[720px]/extensions:grid-cols-[minmax(0,1fr)_8rem_7rem_2.5rem]">
+        <div className="relative grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 rounded-xl px-2 py-2 transition-colors group-hover/row:bg-foreground/[0.045] has-[a:focus-visible]:outline has-[a:focus-visible]:outline-ring @min-[720px]/extensions:grid-cols-[minmax(0,1fr)_8rem_7rem_6.5rem]">
           <div className="flex min-w-0 items-center gap-3">
             <ExtensionIcon
               name={iconName}
@@ -450,7 +450,7 @@ export function ExtensionTable({
       <div className="-mx-2 min-w-0 overflow-hidden">
         <div
           aria-hidden
-          className="hidden grid-cols-[minmax(0,1fr)_8rem_7rem_2.5rem] gap-x-4 px-2 pb-2 text-xs text-muted-foreground @min-[720px]/extensions:grid"
+          className="hidden grid-cols-[minmax(0,1fr)_8rem_7rem_6.5rem] gap-x-4 px-2 pb-2 text-xs text-muted-foreground @min-[720px]/extensions:grid"
         >
           <span>
             <T>Name</T>

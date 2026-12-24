@@ -993,23 +993,6 @@ function accountServiceRoutesFromInventory(
   });
 }
 
-/**
- * The route to connect next for an agent still without the service: ChatGPT first, since one
- * ChatGPT connection serves both Codex and Scient Agent, then a Claude store plugin, which one
- * install gives Claude and Scient Agent, then the rest.
- */
-export function nextAccountServiceStep(
-  routes: ReadonlyArray<AccountServiceRoute>,
-): AccountServiceRoute | undefined {
-  const pending = routes.filter((route) => route.state === "connect" || route.state === "add");
-  return (
-    pending.find((route) => route.family === "chatgpt") ??
-    pending.find((route) => route.family === "claude-store") ??
-    pending.find((route) => route.family === "codex-store" && route.driver === "codex") ??
-    pending[0]
-  );
-}
-
 /** Who has the service (an account app connected, a store plugin added) and who is a step away. */
 export function accountServiceAudience(
   routes: ReadonlyArray<AccountServiceRoute>,

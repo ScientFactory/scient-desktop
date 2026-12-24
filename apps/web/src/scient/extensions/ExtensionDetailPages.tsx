@@ -19,7 +19,6 @@ import * as Schema from "effect/Schema";
 import {
   ArrowRightIcon,
   ChevronRightIcon,
-  PlusIcon,
   EllipsisIcon,
   LogInIcon,
   type LucideIcon,
@@ -1246,10 +1245,7 @@ function ServerDetail({
                 }
                 trigger={
                   <Button size="sm" type="button" variant="ghost-primary" data-primary-action="">
-                    <PlusIcon aria-hidden />
-                    {actions.busy === "add"
-                      ? gt`Adding…`
-                      : gt({ context: "verb, adds an extension" })`Add`}
+                    {actions.busy === "add" ? gt`Connecting…` : gt`Connect`}
                   </Button>
                 }
               />
