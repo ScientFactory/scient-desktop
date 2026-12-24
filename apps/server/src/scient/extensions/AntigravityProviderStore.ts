@@ -27,6 +27,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type {
   ProviderNativeInventory,
@@ -559,24 +560,26 @@ export const makeAntigravityPluginActions = Effect.fn("makeAntigravityPluginActi
     input: Omit<ProviderStoreSearchInput, "instanceId">,
   ) {
     const current = yield* listing(input.refresh === true);
-    const terms = (input.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+    const terms = extensionSearchTerms(input.query ?? "");
     const shown = categoriesForClient(input.knownCategories);
-    const matching = current.entries.filter(
-      ({ plugin }) =>
-        (!input.category ||
-          shown(plugin.scientCategories).some((category) => category === input.category)) &&
-        terms.every((term) =>
-          [
-            plugin.name,
-            plugin.displayName,
-            plugin.description,
-            plugin.publisher ?? "",
-            ...plugin.keywords,
-          ]
-            .join(" ")
-            .toLowerCase()
-            .includes(term),
-        ),
+    const matching = rankExtensions(
+      current.entries.filter(
+        ({ plugin }) =>
+          !input.category ||
+          shown(plugin.scientCategories).some((category) => category === input.category),
+      ),
+      terms,
+      ({ plugin }) => ({
+        name: plugin.displayName,
+        description: [
+          plugin.name,
+          plugin.description,
+          plugin.publisher ?? "",
+          ...plugin.keywords,
+        ].join(" "),
+      }),
+      (left, right) =>
+        Number(Boolean(left.entry.disabledReason)) - Number(Boolean(right.entry.disabledReason)),
     );
     const suggested =
       input.preview === true &&

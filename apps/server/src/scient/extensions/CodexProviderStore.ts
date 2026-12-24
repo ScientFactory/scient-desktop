@@ -18,6 +18,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import type * as CodexClient from "effect-codex-app-server/client";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 import type { ProviderPluginActions } from "../../provider/ScientProviderInstanceSeams.ts";
@@ -150,6 +151,10 @@ function* browsePlugins(index: Index, featured: readonly Summary[], preview: boo
     for (const item of index.values()) if (!promoted.has(item)) yield item;
   }
 }
+
+/** Of two equal matches, the one this account can add comes first. */
+const addableFirst = (left: CachedPlugin, right: CachedPlugin) =>
+  Number(Boolean(left.disabledReason)) - Number(Boolean(right.disabledReason));
 
 const encodeKey = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const pluginVersionKey = (item: CachedPlugin) =>
@@ -625,8 +630,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             total: 0,
             message: "Sign in to Codex with ChatGPT to browse its apps.",
           };
-        const query = (input.query ?? "").trim().toLowerCase();
-        const terms = query.split(/\s+/).filter(Boolean);
+        const terms = extensionSearchTerms(input.query ?? "");
         const shown = categoriesForClient(input.knownCategories);
         const cursor = input.cursor ? Number(input.cursor) : 0;
         if (!Number.isSafeInteger(cursor) || cursor < 0)
@@ -634,9 +638,17 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
         const limit = Math.min(input.limit ?? 30, 50);
         const page: CachedPlugin[] = [];
         let total = 0;
-        const listings = query
-          ? current.index.values()
-          : browsePlugins(current.index, current.featured, input.preview === true);
+        // Featured plugins lead both, so they also come first among equal matches.
+        const browsing = terms.length === 0;
+        const listings = rankExtensions(
+          browsePlugins(current.index, current.featured, browsing && input.preview === true),
+          terms,
+          ({ plugin }) => ({
+            name: plugin.interface?.displayName?.trim() || sharedPluginDisplayName(plugin.name),
+            description: `${plugin.name} ${plugin.interface?.shortDescription ?? ""}`,
+          }),
+          addableFirst,
+        );
         for (const item of listings) {
           const { plugin } = item;
           if (input.preview && item.installed) continue;
@@ -647,11 +659,6 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             )
           )
             continue;
-          if (terms.length) {
-            const text =
-              `${plugin.name} ${plugin.interface?.displayName ?? ""} ${plugin.interface?.shortDescription ?? ""}`.toLowerCase();
-            if (!terms.every((term) => text.includes(term))) continue;
-          }
           if (total >= cursor && page.length < limit) page.push(item);
           total++;
         }
@@ -666,7 +673,7 @@ export const makeCodexProviderStore = Effect.fn("makeCodexProviderStore")(functi
             ),
           ),
           total,
-          ...(!query && current.featured.some((listing) => listing.plugin === page[0]?.plugin)
+          ...(browsing && current.featured.some((listing) => listing.plugin === page[0]?.plugin)
             ? { order: "featured" as const }
             : {}),
           ...(cursor + limit < total ? { nextCursor: String(cursor + limit) } : {}),

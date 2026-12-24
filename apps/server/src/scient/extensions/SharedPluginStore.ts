@@ -28,6 +28,7 @@ import { readBoundedBody } from "./MarketplaceBody.ts";
 import { resolveBrandIcon } from "./BrandIcons.ts";
 import { readPluginJson, tryLocalPluginRead } from "./LocalPluginFiles.ts";
 import { categoriesForClient } from "./discover/clientCategories.ts";
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 
 const Name = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,62}[a-zA-Z0-9])?$/),
@@ -551,17 +552,26 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
   )(
     function* (input: Omit<ProviderStoreSearchInput, "instanceId">) {
       const result = yield* listing();
-      const terms = (input.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const terms = extensionSearchTerms(input.query ?? "");
       const shown = categoriesForClient(input.knownCategories);
-      const matching = result.entries.filter(
-        ({ entry }) =>
-          (!input.category ||
+      const popularity = latest === undefined ? undefined : snapshots.get(latest);
+      const matching = rankExtensions(
+        result.entries.filter(
+          ({ entry }) =>
+            !input.category ||
             shown(storeCategories(entry.name, entry.category)).some(
               (category) => category === input.category,
-            )) &&
-          terms.every((term) =>
-            `${entry.name} ${entry.description} ${entry.marketplace}`.toLowerCase().includes(term),
-          ),
+            ),
+        ),
+        terms,
+        ({ entry }) => ({
+          name: entry.displayName,
+          description: `${entry.name} ${entry.marketplace} ${entry.description}`,
+        }),
+        (left, right) =>
+          Number(Boolean(left.entry.disabledReason)) -
+            Number(Boolean(right.entry.disabledReason)) ||
+          (popularity?.get(right.entry.id) ?? 0) - (popularity?.get(left.entry.id) ?? 0),
       );
       const [start, snapshot, extra] = (input.cursor || "0").split(":");
       const offset = Number(start);

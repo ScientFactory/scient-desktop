@@ -37,6 +37,8 @@ export interface AccountService {
   /** A `msg()` string: resolve it where it is shown. */
   readonly description: string | Msg;
   readonly categories: ReadonlyArray<ExtensionCategory>;
+  /** Words people search it by that its name and tagline leave out. */
+  readonly searchWords?: string | undefined;
   /**
    * Categories whose home section leaves this service to the category page, so a catalog pick
    * takes its place there (Slack instead of Telegram in Email, calendar & chat).
@@ -137,6 +139,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Each agent reaches Gmail through its own sign-in. Scient never holds your Google sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "mail inbox google",
     websiteUrl: "https://mail.google.com",
     chatgptAppId: "connector_2128aebfecb84f64a069897515042a44",
     claude: claudeConnectorFor("Gmail"),
@@ -150,6 +153,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Each agent reaches Google Calendar through its own sign-in. Scient never holds your Google sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "meetings schedule",
     websiteUrl: "https://calendar.google.com",
     chatgptAppId: "connector_947e0d954944416db111db556030eea6",
     claude: claudeConnectorFor("Google Calendar"),
@@ -163,6 +167,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Each agent reaches Google Drive through its own sign-in. Scient never holds your Google sign-in.",
     ),
     categories: ["most-used", "files"],
+    searchWords: "spreadsheets documents slides presentations storage",
     websiteUrl: "https://drive.google.com",
     chatgptAppId: "connector_5f3c8c41a1e54ad7a76272c89e2554fa",
     claude: claudeConnectorFor("Google Drive"),
@@ -176,6 +181,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach Outlook Email through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "mail inbox microsoft office",
     websiteUrl: "https://outlook.office.com/mail",
     chatgptAppId: "connector_4aaab2856305417b993eca9a216aaf6e",
     claude: claudeConnectorFor("Outlook Email"),
@@ -188,6 +194,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach Outlook Calendar through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "microsoft office meetings",
     websiteUrl: "https://outlook.office.com/calendar",
     chatgptAppId: "connector_e6a7394682e24467ac68c60696f275a4",
     claude: claudeConnectorFor("Outlook Calendar"),
@@ -213,6 +220,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach SharePoint through your ChatGPT account, and Claude through claude.ai’s Microsoft 365 connector. Scient never holds your Microsoft sign-in.",
     ),
     categories: ["files"],
+    searchWords: "microsoft office excel word documents onedrive",
     websiteUrl: "https://www.microsoft.com/microsoft-365/sharepoint",
     chatgptAppId: "connector_1e4f6a44acf14e3ca1d96672f8c945bc",
     claude: claudeConnectorFor("SharePoint"),
@@ -225,6 +233,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Claude and Scient Agent reach iMessage through Anthropic’s iMessage plugin for Claude Code, and Codex through OpenAI’s Messages plugin. Both run on this Mac and read Messages there, so macOS asks for access the first time.",
     ),
     categories: ["most-used", "communication"],
+    searchWords: "chat texts sms",
     websiteUrl: "https://support.apple.com/messages",
     stores: { claude: "imessage@claude-plugins-official", codex: "messages@openai-bundled" },
   },
@@ -299,6 +308,7 @@ export const ACCOUNT_SERVICES: ReadonlyArray<AccountService> = [
       "Codex and Scient Agent reach Zotero through OpenAI’s Zotero plugin for Codex, which works with the Zotero desktop app on this computer.",
     ),
     categories: ["most-used", "papers"],
+    searchWords: "reference manager bibliography references",
     websiteUrl: "https://www.zotero.org",
     stores: { codex: "zotero@openai-curated" },
   },
@@ -418,6 +428,13 @@ export function accountServiceAlternatives(
 export function accountServiceTagline(service: AccountService, resolve: MessageResolver) {
   return ACCOUNT_SERVICES.includes(service) ? resolve(service.tagline) : service.tagline;
 }
+
+/** What a search reads, in the interface's language and in English. */
+export const accountServiceSearchText = (service: AccountService, resolve: MessageResolver) => ({
+  name: service.name,
+  tagline: `${accountServiceTagline(service, resolve)} ${accountServiceTagline(service, mSource)} ${service.searchWords ?? ""}`,
+  description: `${resolve(service.description)} ${mSource(service.description)}`,
+});
 
 /**
  * ChatGPT's page for the service's app, where the browser's ChatGPT account connects it. Built

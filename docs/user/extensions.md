@@ -23,8 +23,10 @@ extensions.
   **Most installed** for Claude Code, **Featured by OpenAI** for Codex and **Suggested by
   Scient** for Antigravity. Last is **Browse all MCP servers**, which lists the public MCP Registry. Sections and categories list
   official services, run by the service itself or by Anthropic for it. Community
-  servers and MCP Registry servers appear only when you search. Search covers the
-  catalog, the registry, and what you have already installed.
+  servers and MCP Registry servers appear only when you search. Search lists Scient's picks and
+  what you have added first, then your agents' stores, then a few servers from the public MCP
+  Registry, where anyone can publish. In each part, an extension with the name you typed leads.
+  Select a store's or the registry's title to see all its matches.
 - **Installed** lists what this environment already has, grouped by who manages
   it.
 

@@ -194,7 +194,7 @@ describe("Codex provider store", () => {
     ),
   );
 
-  it.effect("uses Codex featured order before paging without changing text search", () =>
+  it.effect("uses Codex featured order before paging and among equal search matches", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fixture = clientFixture([plugin("app-a"), plugin("app-b"), plugin("app-c")]);
@@ -214,9 +214,12 @@ describe("Codex provider store", () => {
           "app-a",
         ]);
         expect((yield* store.search({ query: "app" })).entries.map((x) => x.id)).toEqual([
+          "app-c",
           "app-a",
           "app-b",
-          "app-c",
+        ]);
+        expect((yield* store.search({ query: "app b" })).entries.map((x) => x.id)).toEqual([
+          "app-b",
         ]);
         fixture.state.installed.add("app-c");
         yield* TestClock.adjust("31 seconds");

@@ -36,6 +36,7 @@ const initial = {
   empty: false,
   stale: false,
   catalogError: "",
+  search: false,
 };
 let state = { ...initial };
 function storeFixture() {
@@ -87,7 +88,18 @@ vi.mock("./ExtensionsPage", async (original) => ({
 }));
 vi.mock("../../state/query", async (original) => ({
   ...(await original<typeof import("../../state/query")>()),
-  useEnvironmentQuery: () => ({ data: { entries: [], icons: {} } }),
+  useEnvironmentQuery: (input: { scope?: string } | null) => ({
+    data: {
+      icons: {},
+      entries:
+        state.search && input?.scope
+          ? (input.scope === "curated"
+              ? ["Citations", "Demo papers"]
+              : ["Citations", ...Array.from({ length: 9 }, (_, index) => `Public ${index}`)]
+            ).map((name) => ({ name, title: name, description: "Demo", remotes: [] }))
+          : [],
+    },
+  }),
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => vi.fn().mockResolvedValue({ _tag: "Success" }),
@@ -128,7 +140,7 @@ const continuation = Atom.make(() =>
 ).pipe(Atom.keepAlive);
 vi.mock("./extensionsState", async (original) => ({
   ...(await original<typeof import("./extensionsState")>()),
-  extensionsDiscoverPage: () => Atom.make(null),
+  extensionsDiscoverPage: ({ input }: { input: unknown }) => input,
   actOnProviderPlugin: { permissionAtom: () => Atom.make(true) },
   extensionsProviderStorePage: ({
     input: { instanceId, cursor },
@@ -261,4 +273,33 @@ it("shows marketplace suggestions if the home catalog fails", async () => {
   );
   expect(screen.container.textContent).toContain("Catalog unavailable");
   expect(screen.container.querySelectorAll('a[href*="/item/store/"]')).toHaveLength(4);
+});
+
+it("lists ranked picks, then agents' stores, then a few public servers", async () => {
+  using _fixture = storeFixture();
+  state.search = true;
+  await using screen = await render(<DiscoverPage kind="plugins" />);
+  await userEvent.fill(screen.getByRole("searchbox", { name: "Search plugins" }), "demo");
+  const rows = () =>
+    [...screen.container.querySelectorAll("[data-extension-row]")].map((row) =>
+      row.getAttribute("data-extension-row"),
+    );
+  await expect.poll(rows).toEqual([
+    // The pick named for the search leads the one that only mentions it.
+    "Demo papers",
+    "Citations",
+    // One per store.
+    "Demo",
+    "Demo",
+    "Demo",
+    // A pick the registry also lists is not repeated.
+    ...Array.from({ length: 6 }, (_, index) => `Public ${index}`),
+  ]);
+  const links = [...screen.container.querySelectorAll("h2 a")].map((link) =>
+    link.getAttribute("href"),
+  );
+  // Each section opens in full with the same search.
+  expect(links).toHaveLength(4);
+  expect(links.every((href) => href?.includes("q=demo"))).toBe(true);
+  expect(links.at(-1)).toContain("/settings/extensions/all");
 });

@@ -153,6 +153,13 @@ describe("shared marketplace store", () => {
           .search({ preview: true })
           .pipe(Effect.map((page) => [page.order, page.entries.map((entry) => entry.name)]));
         expect(yield* shelf).toEqual(["installs", ["other", "review"]]);
+        // Installs only break ties: a search still leads with what it names.
+        const found = (query: string) =>
+          store
+            .search({ query })
+            .pipe(Effect.map((page) => page.entries.map((entry) => entry.name)));
+        expect(yield* found("official")).toEqual(["other", "review"]);
+        expect(yield* found("review")).toEqual(["review"]);
         installed = true;
         // Nothing left on it is ranked, so it claims no order.
         expect(yield* shelf).toEqual([undefined, ["review", "other"]]);

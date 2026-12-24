@@ -11,9 +11,15 @@ import {
   type DiscoverPage,
   type DiscoverRemote,
   type ExtensionCategory,
+  type ListedExtensionCategory,
   LocalBundleDownload,
   LocalPackage,
 } from "@t3tools/contracts/scient/extensions";
+import {
+  extensionSearchTerms,
+  rankExtensions,
+  scoreExtension,
+} from "@t3tools/shared/scientExtensionSearch";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -38,6 +44,7 @@ import {
   CATALOG_CATEGORY_ORDER,
   CATALOG_SECTIONS,
   CATEGORY_HOME_PICKS,
+  CATEGORY_SEARCH_WORDS,
   MOST_USED_SERVER_IDS,
   CURATED_NAME_PREFIX,
   CURATED_SERVERS,
@@ -393,40 +400,67 @@ const curatedKeys = (server: CuratedServer) => ({
   url: server.url === undefined ? undefined : canonicalConnectorUrl(server.url),
 });
 
-/** Words of a query or a text: hyphens, underscores, dots and slashes separate words too. */
-const searchWords = (text: string) => text.toLowerCase().replace(/[-_./:]+/gu, " ");
-const searchTerms = (query: string): ReadonlyArray<string> =>
-  searchWords(query)
-    .split(/\s+/u)
-    .filter((term) => term !== "");
+const curatedText = (server: CuratedServer) => ({
+  name: server.displayName,
+  tagline: server.tagline,
+  description: server.description,
+});
 
-const matchesQuery = (server: CuratedServer, terms: ReadonlyArray<string>): boolean => {
-  const haystack = searchWords(`${server.displayName}\n${server.tagline}\n${server.description}`);
-  return terms.every((term) => haystack.includes(term));
+const mostUsed = (server: CuratedServer) => (server.categories.includes("most-used") ? 0 : 1);
+
+/**
+ * Curated servers for a search. A subject none of them names ("chemistry", "articles") finds the
+ * ones in its category instead.
+ */
+const searchCurated = (servers: ReadonlyArray<CuratedServer>, terms: ReadonlyArray<string>) => {
+  const found = rankExtensions(
+    servers,
+    terms,
+    curatedText,
+    (left, right) => mostUsed(left) - mostUsed(right),
+  );
+  if (found.length > 0) return found;
+  const subjectText = (category: ListedExtensionCategory) => ({
+    name: CATALOG_SECTIONS[category].title,
+    description: `${CATALOG_SECTIONS[category].description} ${CATEGORY_SEARCH_WORDS[category] ?? ""}`,
+  });
+  const [subject] = rankExtensions(CATALOG_CATEGORY_ORDER, terms, subjectText);
+  // A word or the start of one, never letters inside another word.
+  return subject !== undefined &&
+    terms.every((term) => (scoreExtension([term], subjectText(subject)) ?? 0) > 2)
+    ? serversIn(servers, subject)
+    : [];
 };
 
-/** Every term appears in the entry's name, title or description. */
-const entryMatches = (entry: DiscoverEntry, terms: ReadonlyArray<string>) => {
-  const haystack = searchWords(`${entry.title ?? ""} ${entry.name} ${entry.description ?? ""}`);
-  return terms.every((term) => haystack.includes(term));
-};
+/** The publisher part of a Registry name: "io.github.someone" in "io.github.someone/server". */
+const registryPublisher = (entry: DiscoverEntry) => entry.name.split("/")[0]!;
 
-/** Terms found in the name or title count twice those found only in the description. */
-const relevance = (entry: DiscoverEntry, terms: ReadonlyArray<string>) => {
-  const named = searchWords(`${entry.title ?? ""} ${entry.name}`);
-  const described = searchWords(entry.description ?? "");
-  return terms.reduce(
-    (score, term) => score + (named.includes(term) ? 2 : described.includes(term) ? 1 : 0),
-    0,
+/**
+ * Registry servers for a search. A name's publisher part counts only as description: every server
+ * published from GitHub has "github" in it. Of equal matches, those Scient can add come first,
+ * and each publisher's first before any publisher's second.
+ */
+const rankRegistry = (entries: ReadonlyArray<DiscoverEntry>, terms: ReadonlyArray<string>) => {
+  const published = new Map<string, number>();
+  const turn = new Map(
+    entries.map((entry) => {
+      const publisher = registryPublisher(entry);
+      const earlier = published.get(publisher) ?? 0;
+      published.set(publisher, earlier + 1);
+      return [entry, earlier] as const;
+    }),
+  );
+  return rankExtensions(
+    entries,
+    terms,
+    (entry) => ({
+      name: entry.title ?? entry.name.split("/").slice(1).join(" "),
+      description: `${entry.name} ${entry.description ?? ""}`,
+    }),
+    (left, right) =>
+      Number(right.installable) - Number(left.installable) || turn.get(left)! - turn.get(right)!,
   );
 };
-
-/** Most relevant first; equal entries keep the source's order. */
-const byRelevance = (entries: ReadonlyArray<DiscoverEntry>, terms: ReadonlyArray<string>) =>
-  entries
-    .map((entry, index) => ({ entry, index, score: relevance(entry, terms) }))
-    .toSorted((a, b) => b.score - a.score || a.index - b.index)
-    .map(({ entry }) => entry);
 
 /**
  * The registry matches its search text as one phrase, so a query of several words is also tried
@@ -720,14 +754,19 @@ export const makeWith = Effect.fn("ExtensionsDiscover.make")(function* (
   const search: ExtensionsDiscoverShape["search"] = Effect.fn("ExtensionsDiscover.search")(
     function* (input) {
       const query = (input.query ?? "").trim().slice(0, MAX_QUERY_LENGTH);
-      const terms = searchTerms(query);
+      const terms = extensionSearchTerms(query);
       if (input.scope === "curated") {
         // Small and complete: filtered in memory, never paged.
-        const curatedMatches = (
+        const curatedMatches =
           input.category === undefined
-            ? servers
-            : serversIn(browsableFor(input.knownCategories), input.category)
-        ).filter((server) => matchesQuery(server, terms));
+            ? terms.length === 0
+              ? servers
+              : searchCurated(servers, terms)
+            : rankExtensions(
+                serversIn(browsableFor(input.knownCategories), input.category),
+                terms,
+                curatedText,
+              );
         const installed = yield* installedConnectors;
         return {
           entries: curatedMatches.map((server) => curatedEntry(server, installed)),
@@ -778,11 +817,11 @@ export const makeWith = Effect.fn("ExtensionsDiscover.make")(function* (
         const failure = pages.find((page) => page._tag === "Failure");
         if (read.length === 0 && failure?._tag === "Failure") return yield* failure.failure;
         const installed = yield* installedConnectors;
-        const matched = byRelevance(
+        const matched = rankRegistry(
           registryEntries(
             read.flatMap((page) => page.entries),
             installed,
-          ).filter((entry) => entryMatches(entry, terms)),
+          ),
           terms,
         );
         const more = read.some((page) => page.nextCursor !== undefined);
@@ -804,8 +843,11 @@ export const makeWith = Effect.fn("ExtensionsDiscover.make")(function* (
       const page = yield* readRegistry(url.href, parseRegistryPage, false);
       // Installation state is live, never cached with the registry page.
       const installed = yield* installedConnectors;
+      const entries = registryEntries(page.entries, installed);
+      const ranked = new Set(rankRegistry(entries, terms));
       return {
-        entries: byRelevance(registryEntries(page.entries, installed), terms),
+        // The Registry also matches text Scient doesn't show; those follow, so paging loses none.
+        entries: [...ranked, ...entries.filter((entry) => !ranked.has(entry))],
         ...(page.nextCursor === undefined ? {} : { nextCursor: page.nextCursor }),
         fetchedAt: page.fetchedAt,
       } satisfies DiscoverPage;

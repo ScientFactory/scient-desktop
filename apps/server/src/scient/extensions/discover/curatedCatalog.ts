@@ -54,6 +54,19 @@ export const CATEGORY_HOME_PICKS: Readonly<Partial<Record<ExtensionCategory, rea
     chemistry: ["chembl", "materials-project-docs", "rcsb-pdb", "open-targets", "maven-bio"],
   };
 
+/** Words people search a category by that its title and description leave out. */
+export const CATEGORY_SEARCH_WORDS: Readonly<Partial<Record<ExtensionCategory, string>>> = {
+  papers: "articles journals references bibliography research scholar",
+  biology: "genomics genetics dna rna medicine medical clinical health sequencing",
+  code: "programming software git",
+  "ai-ml": "llm deep learning",
+  files: "docs storage wiki",
+  projects: "todo planning kanban tickets",
+  figures: "images pictures charts posters presentations illustrations",
+  chemistry: "chemical molecules drugs",
+  "social-science": "statistics stocks economy population",
+};
+
 /** Section order on the Discover home page: most used, then fields led by where users work. */
 export const CATALOG_CATEGORY_ORDER: ReadonlyArray<ListedExtensionCategory> = [
   "most-used",
