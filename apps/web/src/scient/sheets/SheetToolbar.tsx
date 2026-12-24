@@ -39,7 +39,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
   };
   const unsaved = state.dirty || state.typing;
   const unplaced = message?.kind === "unplaced" ? message : undefined;
-  const text = message && !unplaced && sheetMessage(message, m);
+  const text = message && !unplaced && sheetMessage(message, m, state);
   const download = async () => {
     const bytes = await editing.mine();
     const name = host?.file.relativePath.split("/").at(-1);
@@ -99,7 +99,7 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
           wrap
           label={
             unplaced
-              ? sheetMessage(unplaced, m).label
+              ? sheetMessage(unplaced, m, state).label
               : gt`The file changed. Your edits are not in it.`
           }
           detail={unplaced && sheetMessage(unplaced, m).detail}

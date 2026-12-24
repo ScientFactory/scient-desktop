@@ -5,6 +5,8 @@ import { createIndexedDbConnection } from "../storage/indexedDbConnection";
 
 /** Which version of the file the edits go with, and how many of them it already has. */
 export interface DraftState {
+  /** Names the list of edits. It stays the same for as long as edits are only added to it. */
+  readonly by: string;
   readonly revision: string;
   readonly saved: number;
   readonly locale: string;
@@ -58,8 +60,31 @@ function answer<T>(request: IDBRequest<T>): Promise<T> {
 /** The session a draft belongs to. It outlives the draft, so that nothing from before it is ever written again. */
 const ownerOf = (key: string) => [key, "owner"];
 
-function transact<T>(use: (transaction: IDBTransaction) => Promise<T>): Promise<T> {
-  return database.transaction(stores, "readwrite", async (transaction) => {
+/** How long the store may take. Once it did not answer in time, the next call does not wait as long again. */
+const patience = { usual: 5_000, stuck: 1_000 };
+let stuck = false;
+
+async function transact<T>(use: (transaction: IDBTransaction) => Promise<T>): Promise<T> {
+  const late = new AbortController();
+  const timer = setTimeout(
+    () => {
+      stuck = true;
+      late.abort(new DOMException("The draft store does not answer.", "TimeoutError"));
+    },
+    stuck ? patience.stuck : patience.usual,
+  );
+  const work = database.transaction(stores, "readwrite", async (transaction) => {
+    // Given up on, it must not change the store after all.
+    const giveUp = () => {
+      try {
+        transaction.abort();
+      } catch {
+        // It is over already.
+      }
+    };
+    if (late.signal.aborted) giveUp();
+    late.signal.throwIfAborted();
+    late.signal.addEventListener("abort", giveUp);
     const done = new Promise<void>((resolve, reject) => {
       transaction.addEventListener("complete", () => resolve());
       transaction.addEventListener("abort", () => reject(transaction.error));
@@ -67,6 +92,16 @@ function transact<T>(use: (transaction: IDBTransaction) => Promise<T>): Promise<
     const [value] = await Promise.all([use(transaction), done]);
     return value;
   });
+  const tooLate = new Promise<never>((_, reject) => {
+    late.signal.addEventListener("abort", () => reject(late.signal.reason));
+  });
+  try {
+    const value = await Promise.race([work, tooLate]);
+    stuck = false;
+    return value;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Writes only while the draft still belongs to this session, and tells whether it does. */
