@@ -825,9 +825,10 @@ export class MarkdownPersistenceRegistry {
       checkpoint,
       {
         unreadable,
-        onStatus: () => {
+        onStatus: (status) => {
           const entry = getEntry();
           if (entry.checkpoint !== writer) return;
+          if (status === "owned") entry.coordinator.yieldRestoredDraft();
           for (const listener of entry.inputListeners) {
             try {
               listener();

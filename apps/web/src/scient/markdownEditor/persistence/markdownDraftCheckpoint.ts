@@ -806,6 +806,11 @@ export class MarkdownDraftCheckpointWriter {
   /** The wait before the next background retry; 0 while the last write succeeded. */
   private retryDelay = 0;
   private keepRecovery = false;
+  /**
+   * The copy this document opened from, until its first change. Storing the same text again would
+   * take it from an editor in another window that is still typing.
+   */
+  private opened: MarkdownDraftCheckpoint | undefined;
   private renameIntent: DocumentRenameIntent | null;
   private readonly genericSaveState: GenericFileSaveCheckpointState | undefined;
 
@@ -836,6 +841,7 @@ export class MarkdownDraftCheckpointWriter {
     this.renameIntent = initial?.renameIntent ?? null;
     this.genericSaveState = initial?.genericSaveState;
     this.lastAuthorizedCurrentReview = initial?.authorizedCurrentReview ?? null;
+    this.opened = this.keepRecovery ? initial : undefined;
   }
 
   /**
@@ -873,6 +879,15 @@ export class MarkdownDraftCheckpointWriter {
     this.lastAttentionMutationId = snapshot.attentionMutationId;
     this.lastCurrentMissing = snapshot.currentMissing;
     this.lastAuthorizedCurrentReview = snapshot.authorizedCurrentReview;
+    const opened = this.opened;
+    this.opened = undefined;
+    if (
+      source === opened?.draftSource &&
+      conflict === opened?.conflict &&
+      snapshot.attention === (opened.attention ?? null) &&
+      snapshot.publicationIntent?.mutationId === opened.publicationIntent?.mutationId
+    )
+      return;
     this.latest = { snapshot, keep };
     if (this.blocked) return;
     if (!keep && this.token === undefined && this.writing === undefined) {

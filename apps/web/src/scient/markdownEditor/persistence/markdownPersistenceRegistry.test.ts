@@ -1690,12 +1690,15 @@ describe("durable publication admission", () => {
     return world;
   }
 
-  it.each(["neither had unsaved text", "the first had unsaved text"])(
-    "saves both windows' edits, one after the other, when %s as the second opened",
-    async (order) => {
+  it.each([
+    { order: "neither had unsaved text", unsaved: false },
+    { order: "the first had unsaved text", unsaved: true },
+  ])(
+    "saves both windows' edits, one after the other, when $order as the second opened",
+    async ({ unsaved }) => {
       const world = windows();
       const a = await world.open().open(target);
-      if (order.startsWith("neither")) {
+      if (!unsaved) {
         const b = await world.open().open(target);
         a.change("one A\n\ntwo\n", 0);
         b.change("one\n\ntwo B\n", 0);
@@ -1738,6 +1741,48 @@ describe("durable publication admission", () => {
       expect(b.getSnapshot()).toMatchObject({ draftSource: "one A\n\ntwo\n", pending: false });
     },
   );
+
+  it.each([
+    { next: "saves newer text", text: "one New\n\ntwo\n", flush: true, closes: true },
+    { next: "undoes it", text: "one\n\ntwo\n", flush: false, closes: true },
+    { next: "types on", text: "one New\n\ntwo\n", flush: false, closes: true },
+    { next: "types on beside it", text: "one New\n\ntwo\n", flush: false, closes: false },
+  ])(
+    "leaves the file alone in a window that only inherited the draft when its writer $next",
+    async ({ text, flush, closes }) => {
+      const world = windows();
+      const a = await world.open().open(target);
+      a.change("one Old\n\ntwo\n", 0);
+      await vi.advanceTimersByTimeAsync(220);
+      const b = await world.open().open(target);
+      expect(b.getSnapshot().draftSource).toBe("one Old\n\ntwo\n");
+      if (closes) b.release();
+      a.change(text, a.getSnapshot().editVersion);
+      if (flush) expect(await a.flushNow()).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      b.noteFreshnessHint();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(world.disk.source).toBe(text);
+      expect(world.values.size).toBe(0);
+      expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
+      if (!closes) expect(b.getSnapshot().draftSource).toBe(text);
+    },
+  );
+
+  it("saves only what was typed in a window that inherited a draft its writer then undid", async () => {
+    const world = windows();
+    const a = await world.open().open(target);
+    a.change("one Old\n\ntwo\n", 0);
+    await vi.advanceTimersByTimeAsync(220);
+    const b = await world.open().open(target);
+    a.change("one\n\ntwo\n", a.getSnapshot().editVersion);
+    await vi.advanceTimersByTimeAsync(100);
+    b.change("one Old\n\ntwo B\n", b.getSnapshot().editVersion);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(world.disk.source).toBe("one\n\ntwo B\n");
+    expect(b.getSnapshot()).toMatchObject({ pending: false, error: null });
+    expect(world.values.size).toBe(0);
+  });
 
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {
     const { store, values } = durableStore();

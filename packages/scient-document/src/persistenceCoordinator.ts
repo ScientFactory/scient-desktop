@@ -354,8 +354,12 @@ export class DocumentPersistenceCoordinator<
   private keepingLocal = false;
   /** The person's text was kept over the version now the baseline, and the save is still due. */
   private replacesOther = false;
-  /** Replaying a save from an earlier session, which is no one's action now either. */
-  private replayingEarlierSave = false;
+  /**
+   * The text this document took over from a recovery copy, until it is saved or chosen here.
+   * `lost` once another editor has that copy: the text is then theirs to save, so it counts as
+   * the baseline, and only what was typed on it here is still unsaved.
+   */
+  private restored: { readonly source: string; readonly lost: boolean } | null = null;
   /** The last try to keep the person's text didn't work, and another is due. */
   private keepLocalRetry: ReturnType<typeof setTimeout> | null = null;
   /**
@@ -498,8 +502,8 @@ export class DocumentPersistenceCoordinator<
       canRedo: false,
     };
     if (draftSource === options.source) this.baselineVersion = this.snapshot.editVersion;
-    this.replayingEarlierSave =
-      options.keepLocalOverConflicts === true && options.initialPublication !== undefined;
+    if (draftSource !== options.source || this.ambiguousIntent !== null)
+      this.restored = { source: draftSource, lost: false };
     if (this.snapshot.pending) this.scheduleDraft();
   }
 
@@ -568,7 +572,6 @@ export class DocumentPersistenceCoordinator<
     options: DocumentChangeOptions,
     kind: "edit" | "undo" | "redo",
   ): { readonly version: number; readonly change: DocumentSourceChange | null } {
-    this.replayingEarlierSave = false;
     this.releaseStop();
     const origin = options.origin ?? (kind === "edit" ? "edit" : "history");
     if (patches === null) {
@@ -754,6 +757,22 @@ export class DocumentPersistenceCoordinator<
     this.drive();
   }
 
+  /**
+   * Another editor took over the recovery copy this draft came from, so that text is theirs to
+   * save. The next read follows the file, keeping only what was typed here.
+   */
+  yieldRestoredDraft(): void {
+    if (this.disposed || this.restored === null || this.restored.lost) return;
+    this.restored = { ...this.restored, lost: true };
+    this.baselineVersion = null;
+    // A save that came with the copy is theirs to settle too.
+    this.publicationUncertain = false;
+    if (this.ambiguousIntent === this.options.initialPublication) this.ambiguousIntent = null;
+    if (this.mayHaveLanded === this.options.initialPublication) this.mayHaveLanded = null;
+    this.update({ conflict: null, restoredDraft: false });
+    this.drive();
+  }
+
   private releaseStop(): void {
     if (this.stopped === null) return;
     if (this.snapshot.error === this.stopped.error)
@@ -822,6 +841,7 @@ export class DocumentPersistenceCoordinator<
       !this.connected
     )
       return Promise.resolve(false);
+    this.restored = null;
     this.missingCreationHold = false;
     this.verificationNeeded = false;
     this.update({ editVersion: this.snapshot.editVersion + 1 });
@@ -951,6 +971,7 @@ export class DocumentPersistenceCoordinator<
     ) {
       return false;
     }
+    this.restored = null;
     const accepted = await this.requestRead({
       type: "local",
       expectedRevision: expectedPresentedRevision,
@@ -995,6 +1016,7 @@ export class DocumentPersistenceCoordinator<
   resolveRestoredDraft(choice: "keep" | "file"): Promise<boolean> {
     if (!this.snapshot.restoredDraft) return Promise.resolve(false);
     if (choice === "keep") {
+      this.restored = null;
       this.update({ restoredDraft: false });
       return this.flushNow();
     }
@@ -1008,8 +1030,14 @@ export class DocumentPersistenceCoordinator<
   /** The person's text wins. What it replaces is kept by the server and offered back here. */
   private keepLocalOverConflict(): void {
     const conflict = this.snapshot.conflict;
-    if (conflict !== null && this.replayingEarlierSave) {
-      this.replayingEarlierSave = false;
+    // A save replayed from an earlier session is no one's action now either.
+    if (
+      this.options.keepLocalOverConflicts &&
+      conflict !== null &&
+      !this.snapshot.restoredDraft &&
+      this.restored?.source === this.snapshot.draftSource &&
+      this.mayHaveLanded === this.options.initialPublication
+    ) {
       this.update({ restoredDraft: true });
       return;
     }
@@ -1231,6 +1259,11 @@ export class DocumentPersistenceCoordinator<
     const previous = this.snapshot;
     this.snapshot = { ...this.snapshot, ...patch };
     if (this.snapshot.draftSource === this.snapshot.baselineSource) this.replacesOther = false;
+    if (this.restored !== null && this.snapshot.baselineSource !== previous.baselineSource)
+      this.restored =
+        previous.draftSource === this.restored.source
+          ? { ...this.restored, source: this.snapshot.draftSource }
+          : null;
     let change: DocumentSourceChange | null = null;
     if (!this.tracking) this.nextChange = null;
     else {
@@ -1468,7 +1501,7 @@ export class DocumentPersistenceCoordinator<
     }
     if (this.snapshot.conflict !== null || (this.snapshot.error !== null && !this.saveDue)) return;
     if (this.missingCreationHold) return;
-    if (this.verificationNeeded) {
+    if (this.verificationNeeded || this.restored?.lost) {
       this.startRead({ purpose: { type: "verify" } });
       return;
     }
@@ -1510,7 +1543,6 @@ export class DocumentPersistenceCoordinator<
       this.ambiguousIntent = null;
       this.publicationUncertain = false;
       this.mayHaveLanded = null;
-      this.replayingEarlierSave = false;
       this.reconciliationCount = 0;
       this.saveFailures = 0;
       this.confirmedBaselineVersion = this.issuedIntents.has(intent) ? intent.editVersion : null;
@@ -1528,7 +1560,7 @@ export class DocumentPersistenceCoordinator<
       this.writeOperation = null;
       this.saveDue = true;
       const kind = this.classify(error);
-      if (kind === "conflict") {
+      if (kind === "conflict" || this.restored?.lost) {
         this.publicationUncertain = false;
         this.verificationNeeded = true;
         this.update({ error: null });
@@ -1985,9 +2017,12 @@ export class DocumentPersistenceCoordinator<
     // leaves nothing unsaved, unless an earlier save may have landed.
     const refused = attempted !== null && attempted !== this.mayHaveLanded;
     const matchesAttempt = attempted !== null && !refused && disk.source === attempted.source;
-    const matchesBaseline = disk.source === current.baselineSource;
+    const yielded = this.restored?.lost ? this.restored.source : null;
+    const baselineSource = yielded ?? current.baselineSource;
+    const matchesBaseline = disk.source === baselineSource;
     const clean =
       !current.pending ||
+      yielded === current.draftSource ||
       (refused && this.mayHaveLanded === null && current.draftSource === current.baselineSource);
     if (matchesAttempt) {
       this.saveDue = false;
@@ -2004,6 +2039,7 @@ export class DocumentPersistenceCoordinator<
     const settle = () => {
       this.ambiguousIntent = null;
       this.verificationNeeded = false;
+      if (yielded !== null) this.restored = null;
     };
     if (matchesDraft || matchesAttempt || matchesBaseline) {
       settle();
@@ -2031,7 +2067,7 @@ export class DocumentPersistenceCoordinator<
       return true;
     }
     if (canReconcile) {
-      const merged = this.reconcile(current.baselineSource, current.draftSource, disk.source);
+      const merged = this.reconcile(baselineSource, current.draftSource, disk.source);
       const mergedPatches =
         merged !== null && "patches" in merged && Array.isArray(merged.patches)
           ? (merged.patches as readonly DocumentSourcePatch[])

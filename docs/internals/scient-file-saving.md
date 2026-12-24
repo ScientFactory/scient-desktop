@@ -95,7 +95,11 @@ LaTeX and bibliography files. Ordinary draft-copy failures are diagnostic, but
 quota/capacity failures or lost checkpoint ownership can refuse transport
 admission. Retrying a save does not bypass that requirement. Two windows on one
 file share its copy: while one holds unsaved text there, the other's saves wait,
-and each retry looks again until the copy is gone or holds nothing. LaTeX Visual also
+and each retry looks again until the copy is gone or holds nothing. A window that
+opens another's unsaved text from the copy leaves the copy as it is. Once the other
+window writes there again, that text is the other's to save: this window follows the
+file and keeps only what was typed in it (`yieldRestoredDraft`). If the other window
+is gone, its text is saved from here as before. LaTeX Visual also
 has a separate recovery workflow that pauses editing while an offer that could
 not be parked awaits comparison and a choice. This includes stored live-slot
 offers and copies that could not be stored; see
