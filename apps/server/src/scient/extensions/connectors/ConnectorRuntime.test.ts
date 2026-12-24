@@ -2618,6 +2618,7 @@ describe("local connectors", () => {
           spare,
           key,
         ]);
+        expect(yield* uses({ spare_key: refOf(spare!) })).toEqual([spare, spare]);
 
         const folder = added.connector.local!.directory;
         yield* harness.runtime.remove({ connectorId });

@@ -210,5 +210,14 @@ describe("connectorIsSomeoneElse", () => {
     // Whose the task is can't be read: only one nobody said anything of is let through.
     expect(refused(row(), 3, "unreadable")).toBe(true);
     expect(refused(undefined, 3, "unreadable")).toBe(false);
+    // A saved sign-in it uses is held to the pin on each request, whatever was said of it.
+    const linked = (account: AccountSummary, of: TaskPin | "unreadable" = pin) =>
+      connectorIsSomeoneElse(
+        of,
+        { accounts: [row(), noa, elsewhere] },
+        { ...drive, usesAccounts: [account.accountId] },
+      );
+    expect([row(), noa, elsewhere].map((account) => linked(account))).toEqual([false, true, true]);
+    expect(linked(row(), "unreadable")).toBe(true);
   });
 });

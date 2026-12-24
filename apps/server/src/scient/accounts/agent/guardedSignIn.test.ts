@@ -12,6 +12,7 @@ import {
   defaultAccountControls,
   type AccountSummary,
   type AccountsSnapshot,
+  ProjectId,
 } from "@t3tools/contracts";
 import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -33,6 +34,7 @@ import { CredentialAnalytics } from "../../../telemetry/CredentialAnalytics.ts";
 import { BackgroundPolicy } from "../../../background/BackgroundPolicy.ts";
 import { PreviewAutomationBroker } from "../../../mcp/PreviewAutomationBroker.ts";
 import { AgentInvocationContext } from "../../operations/AgentInvocationContext.ts";
+import type { TaskPin } from "../AccountPersistence.ts";
 import { AccountsService } from "../AccountsService.ts";
 import { fakeAccounts, makeHarness } from "../Accounts.testkit.ts";
 import { authorizationDecision } from "../AccountDecisions.ts";
@@ -1022,13 +1024,15 @@ it.effect("a refused password falls back once to a copy whose password differs, 
       row(id, {
         details: { kind: "website", sites: ["example.com"], username: "Fixture-User", profileId },
       });
-    const rows = [copy("lab", "profile-lab"), copy("home", "profile-home"), copy("third", "x")];
+    const three = () => [copy("lab", "default"), copy("home", "profile-home"), copy("third", "x")];
+    const rows = three();
     const [lab, home, third] = rows.map((account) => account.accountId);
-    const { run } = world(rows, undefined, new Set(), {
+    const passwords = {
       [lab!]: "synthetic-one",
       [home!]: "synthetic-two",
       [third!]: "synthetic-three",
-    });
+    };
+    const { run } = world(rows, undefined, new Set(), passwords);
     // The page refuses every password: the lab copy, then the home copy's different one.
     expect(yield* run(rows[0]!, check)).toMatchObject({
       outcome: "password-rejected",
@@ -1036,6 +1040,23 @@ it.effect("a refused password falls back once to a copy whose password differs, 
     });
     // A second press the same day gets no second fallback, though the third copy differs too.
     expect(yield* run(rows[0]!, check)).toMatchObject({ accountId: lab });
+    // A connector's run of a pinned task has none: its pin names the one sign-in.
+    const projectId = ProjectId.make("project-hours");
+    const pin = { accountId: lab, projectId } as unknown as TaskPin;
+    for (const [scheduledTaskId, used] of [
+      ["task:hours", lab],
+      [undefined, home],
+    ] as const) {
+      const fresh = three();
+      const { run: call, service } = world(fresh, undefined, new Set(), passwords);
+      const caller = { kind: "connector", projectId, scheduledTaskId } as const;
+      const pinned = AccountsService.of({ ...service, taskPinOf: () => Effect.succeed(pin) });
+      // regression: the connector's sign-in didn't say which task it was for.
+      expect(yield* call(fresh[0]!, caller, pinned)).toMatchObject({
+        outcome: "password-rejected",
+        accountId: used,
+      });
+    }
   }),
 );
 

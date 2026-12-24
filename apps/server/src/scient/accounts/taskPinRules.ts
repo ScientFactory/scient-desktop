@@ -171,6 +171,17 @@ export function connectorIsSomeoneElse(
   { accounts, accountSets }: PinnedAmong,
   connector: IdentityConnector,
 ): boolean {
+  const inUse = pin === "unreadable" ? undefined : pinInUse(pin, { accounts, accountSets });
+  // A saved sign-in it uses is held to the pin as any other is, on a copy already running too.
+  if (
+    accounts.some(
+      (row) =>
+        row.details.kind === "website" &&
+        connector.usesAccounts?.includes(row.accountId) &&
+        !(inUse && stillPinned(inUse, row)),
+    )
+  )
+    return true;
   const isIt = (way: AccountWayRef) =>
     way.type === "connector" && way.connectorId === connector.connectorId;
   const its = connectorRow(connector);

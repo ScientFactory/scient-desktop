@@ -160,6 +160,12 @@ describe("confirmedWays", () => {
     // With a key too, it may be another person's.
     const both = using("local", site, token);
     expect(confirmed(site, [site, token], { connectors: [both] })).toEqual(["site"]);
+    // Each setting counts: one row in two of them is still one, and which has which is told apart.
+    const twice = using("twice", token, token);
+    expect(confirmed(twice, [token], { connectors: [twice] })).toEqual(["token", "twice"]);
+    expect(connectorMark(using("one", site, site, token), [])).not.toBe(
+      connectorMark(using("one", site, token, token), []),
+    );
     // Another key put in its place may be anyone's, wherever the connector was put.
     const other = key("token", undefined, "2222");
     for (const uses of [byKey, both]) {
@@ -237,6 +243,13 @@ describe("accountServices", () => {
       ["a", "drive", "late"],
       ["other"],
     ]);
+    // One set apart with the connector that signs in with it is no less apart.
+    const its = connector("its", undefined, { usesAccounts: [a.accountId] });
+    expect(
+      accountServices({ accounts: [a, late], connectors: [its], sets: [set(a, its)] })[0]!
+        .accounts.map(({ ways }) => names(ways))
+        .toSorted(),
+    ).toEqual([["a", "its"], ["late"]]);
     // One set apart is alone, and takes no later copy with it.
     const apart = accountServices({ accounts: [a, late, other], sets: [set(a)] });
     expect(apart[0]!.accounts.map(({ ways }) => names(ways))).toEqual([["a"], ["late"], ["other"]]);

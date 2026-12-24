@@ -61,24 +61,17 @@ const cookie = (value: string) => ({
  * moment it acts, as Accounts' gate does.
  */
 const fakes = (
-  jar: { current: ReadonlyArray<ReturnType<typeof cookie>> },
+  jar: { current: ReadonlyArray<ReturnType<typeof cookie>>; readonly newTabs?: string },
   uses: { allowed: boolean } = { allowed: true },
   fence: { sequence: number; onOpen?: (opens: number) => void; onJar?: () => void } = {
     sequence: 0,
   },
 ) => {
   const operations: string[] = [];
-  const opened: (string | undefined)[] = [];
   let opens = 0;
   const cookieUrls: string[] = [];
   const broker = {
-    invoke: ({
-      operation,
-      input,
-    }: {
-      operation: string;
-      input?: { expression?: string; profileId?: string };
-    }) => {
+    invoke: ({ operation, input }: { operation: string; input?: { expression?: string } }) => {
       operations.push(operation);
       // Scient's own sign-in finds the site already signed in.
       if (operation === "evaluate" && input?.expression === signInDetectionScript)
@@ -93,9 +86,8 @@ const fakes = (
         });
       switch (operation) {
         case "status":
-          return Effect.succeed({ tabs: [], defaultProfileId: "new-tabs" });
+          return Effect.succeed({ tabs: [], defaultProfileId: jar.newTabs ?? "default" });
         case "open":
-          opened.push(input?.profileId);
           fence.onOpen?.(++opens);
           return Effect.succeed({ tabId: "tab-1", tabs: [] });
         case "accountCookies": {
@@ -161,11 +153,11 @@ const fakes = (
   const environment = {
     getEnvironmentId: Effect.succeed(EnvironmentId.make("env-test")),
   } as unknown as ServerEnvironment["Service"];
-  return { operations, opened, cookieUrls, broker, accounts, environment };
+  return { operations, cookieUrls, broker, accounts, environment };
 };
 
 const setup = Effect.fn("setup")(function* (
-  jar: { current: ReadonlyArray<ReturnType<typeof cookie>> },
+  jar: Parameters<typeof fakes>[0],
   service?: AccountsService["Service"],
   uses?: { allowed: boolean },
   site?: {
@@ -177,11 +169,7 @@ const setup = Effect.fn("setup")(function* (
     NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "scient-connector-sessions-")),
   );
   roots.push(secretsDir);
-  const { operations, opened, cookieUrls, broker, accounts, environment } = fakes(
-    jar,
-    uses,
-    site?.fence,
-  );
+  const { operations, cookieUrls, broker, accounts, environment } = fakes(jar, uses, site?.fence);
   const sessions = yield* makeConnectorSessions({
     secretsDir,
     ...(site === undefined ? {} : { transport: site.transport }),
@@ -190,7 +178,7 @@ const setup = Effect.fn("setup")(function* (
     Effect.provideService(PreviewAutomationBroker, broker),
     Effect.provideService(ServerEnvironment, environment),
   );
-  return { sessions, operations, opened, cookieUrls, secretsDir };
+  return { sessions, operations, cookieUrls, secretsDir };
 });
 
 const target = { connectorId: "con_portal0001", accountId: account.accountId, site: SITE };
@@ -487,7 +475,7 @@ describe("connector sessions", () => {
     Effect.gen(function* () {
       // An empty jar: a use the pin allowed would sign in here.
       const jar: { current: ReadonlyArray<ReturnType<typeof cookie>> } = { current: [] };
-      const { sessions, operations, opened } = yield* setup(jar);
+      const { sessions, operations } = yield* setup(jar);
       // Accounts refuses this row to that task's run: it is pinned to another sign-in.
       for (const ask of [sessions.prepare, sessions.signInAgain]) {
         const refused = yield* ask({ ...target, scheduledTaskId: "task:pinned-elsewhere" }).pipe(
@@ -500,10 +488,17 @@ describe("connector sessions", () => {
       expect(operations).not.toContain("open");
       expect(operations).not.toContain("accountCookies");
       jar.current = [cookie("first-session-value")];
-      for (const scheduledTaskId of [undefined, "task:unpinned", "task:pinned"])
-        yield* sessions.prepare({ ...target, ...(scheduledTaskId ? { scheduledTaskId } : {}) });
-      // regression: the pin's check looked in Main and its run took the new tabs' profile's session.
-      expect(opened).toEqual(["new-tabs", "new-tabs", "default"]);
+      yield* sessions.prepare({ ...target, scheduledTaskId: "task:pinned" });
+      // New tabs open in another profile than Main, where the pin's check looked: the row must say.
+      const work = yield* setup({ ...jar, newTabs: "work" });
+      yield* work.sessions.prepare({ ...target, scheduledTaskId: "task:unpinned" });
+      const before = work.operations.filter((operation) => operation === "open").length;
+      for (const ask of [work.sessions.prepare, work.sessions.signInAgain]) {
+        const refused = yield* ask({ ...target, scheduledTaskId: "task:pinned" }).pipe(Effect.flip);
+        // regression: the run took, or signed in to, that other profile's session.
+        expect(refused.message).toContain("Choose a browser profile for Course portal");
+      }
+      expect(work.operations.filter((operation) => operation === "open")).toHaveLength(before);
     }),
   );
 

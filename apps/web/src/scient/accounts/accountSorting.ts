@@ -42,22 +42,20 @@ function named({ accounts, connectors }: Sortable, way: AccountWayRef) {
 /** Who `way` is now, to tell whether it still is when the person has chosen. */
 export const wayMark = (input: Sortable, way: AccountWayRef) => named(input, way)?.as;
 
-/** Where the account made of `ways` is, with what `said` of it knew of rows gone since. */
-function servicesAt(
-  { accounts }: Sortable,
-  ways: ReadonlyArray<{ readonly way: AccountWayRef }>,
-  said: AccountSet | undefined,
-): Pick<AccountSet, "services"> {
-  const keys = new Set(ways.map(({ way }) => wayKey(way)));
-  const now = servicesOf(accounts.filter(({ accountId }) => keys.has(`account:${accountId}`)));
-  const services = [...new Set([...(said?.services ?? []), ...now])];
-  return services.length ? { services } : {};
-}
-
-function sorting({ sets }: Sortable, set: AccountSet): Sorting {
-  const ways = set.ways.map(({ way }) => way);
-  const sorted = { ways, sets: [set] };
-  const before = setsTouched(sets, sorted);
+/** Puts `ways` in one set, which remembers every service the sets they come from were at. */
+function sorting({ accounts, sets }: Sortable, named: AccountSet["ways"]): Sorting {
+  const ways = named.map(({ way }) => way);
+  const before = setsTouched(sets, { ways, sets: [] });
+  const known = new Set(
+    [...named, ...before.flatMap((each) => each.ways)].map(({ way }) => wayKey(way)),
+  );
+  const services = [
+    ...new Set([
+      ...before.flatMap((each) => each.services ?? []),
+      ...servicesOf(accounts.filter(({ accountId }) => known.has(`account:${accountId}`))),
+    ]),
+  ];
+  const sorted = { ways, sets: [{ ways: named, ...(services.length ? { services } : {}) }] };
   const touched = new Map(
     [...ways, ...before.flatMap((each) => each.ways.map(({ way }) => way))].map((way) => [
       wayKey(way),
@@ -119,15 +117,14 @@ export function sameAccount(
       each,
     ]),
   );
-  const ways = [...together.values()];
-  return sorting(input, { ways, ...servicesAt(input, ways, said) });
+  return sorting(input, [...together.values()]);
 }
 
-/** "Not the same account": `way` is an account of its own, and not the one at these services. */
+/** "Not the same account": `way` is an account of its own. */
 export function ownAccount(input: Sortable, way: AccountWayRef): Sorting | undefined {
   if (!named(input, way)) return undefined;
-  const from = input.sets.find(({ ways }) => ways.some((each) => wayKey(each.way) === wayKey(way)));
-  const beside = confirmedWays(input)(way).map((each) => ({ way: each }));
-  const ways = inseparable(input, way).flatMap((each) => named(input, each) ?? []);
-  return sorting(input, { ways, ...servicesAt(input, [...beside, ...ways], from) });
+  return sorting(
+    input,
+    inseparable(input, way).flatMap((each) => named(input, each) ?? []),
+  );
 }

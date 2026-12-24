@@ -193,6 +193,22 @@ export const makeConnectorSessions = Effect.fn("ConnectorSessions.make")(functio
 
   const snapshot = accounts.snapshot.pipe(Effect.orElseSucceed(() => undefined));
 
+  const browserProblem = (target: ConnectorSessionTarget) =>
+    Effect.mapError(
+      (error: ConnectorSessionProblem | { readonly message: string }): ConnectorSessionProblem =>
+        "reason" in error
+          ? error
+          : {
+              reason: "unavailable",
+              message: `Scient could not reach ${hostOf(target.site)}'s session in its browser.`,
+            },
+    );
+
+  /** The browser's default profile, for a sign-in that names none. */
+  const defaultProfileOf = invoke<PreviewAutomationStatus>("status", {}).pipe(
+    Effect.map((status) => status.defaultProfileId ?? DEFAULT_BROWSER_PROFILE_ID),
+  );
+
   const usable = Effect.fn("ConnectorSessions.usable")(function* (
     target: ConnectorSessionTarget,
     options: { readonly duringSignIn?: boolean } = {},
@@ -235,21 +251,23 @@ export const makeConnectorSessions = Effect.fn("ConnectorSessions.make")(functio
           `Finish signing in to ${hostOf(target.site)} in Scient before trying again.`,
         );
     }
-    // A pinned task's check looked in Main for a sign-in that names no profile, so its run does too.
-    const pinned =
+    // A pinned task's check looked in Main for a sign-in that names no profile; every use of the
+    // connector's one session is in the browser's default.
+    if (
       target.scheduledTaskId !== undefined &&
+      account.details.profileId === undefined &&
       (yield* accounts
         .taskPinOf(target.scheduledTaskId)
-        .pipe(Effect.orElseSucceed(() => "unreadable" as const))) !== undefined;
-    return pinned && account.details.profileId === undefined
-      ? { ...account, details: { ...account.details, profileId: DEFAULT_BROWSER_PROFILE_ID } }
-      : account;
+        .pipe(Effect.orElseSucceed(() => "unreadable" as const))) !== undefined &&
+      (yield* defaultProfileOf.pipe(browserProblem(target))) !== DEFAULT_BROWSER_PROFILE_ID
+    )
+      return yield* problem(
+        "needs-user",
+        `Choose a browser profile for ${account.name} in Settings → Accounts & secrets, so a scheduled task knows which one to use.`,
+      );
+    return account;
   });
 
-  /** The browser's default profile, for a sign-in that names none. */
-  const defaultProfileOf = invoke<PreviewAutomationStatus>("status", {}).pipe(
-    Effect.map((status) => status.defaultProfileId ?? DEFAULT_BROWSER_PROFILE_ID),
-  );
   const profileFor = (account: AccountSummary, defaultProfile: string) =>
     ("profileId" in account.details ? account.details.profileId : undefined) ?? defaultProfile;
   const profileOf = (account: AccountSummary) =>
@@ -401,7 +419,11 @@ export const makeConnectorSessions = Effect.fn("ConnectorSessions.make")(functio
     const result = yield* browser(
       guardedSignIn({
         signIn: account,
-        caller: { kind: "connector", projectId: target.projectId },
+        caller: {
+          kind: "connector",
+          projectId: target.projectId,
+          scheduledTaskId: target.scheduledTaskId,
+        },
       }),
     ).pipe(
       Effect.mapError((error): ConnectorSessionProblem => ({
@@ -418,17 +440,6 @@ export const makeConnectorSessions = Effect.fn("ConnectorSessions.make")(functio
       result.message ?? "The sign-in did not finish.",
     );
   });
-
-  const browserProblem = (target: ConnectorSessionTarget) =>
-    Effect.mapError(
-      (error: ConnectorSessionProblem | { readonly message: string }): ConnectorSessionProblem =>
-        "reason" in error
-          ? error
-          : {
-              reason: "unavailable",
-              message: `Scient could not reach ${hostOf(target.site)}'s session in its browser.`,
-            },
-    );
 
   const prepare = Effect.fn("ConnectorSessions.prepare")(function* (
     target: ConnectorSessionTarget,

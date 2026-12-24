@@ -300,6 +300,32 @@ describe("sorting", () => {
       expect(parting!.ways.map((each) => wayKey(each.way))).toEqual(both);
       expect(parting!.services).toEqual(sets[0]!.services);
     }
+    // A key says no site, so what it was put with is remembered through every later sorting.
+    const keyRow = (name: string): AccountSummary => ({
+      ...site(name, undefined, "unused.example"),
+      details: { kind: "api-key", sites: [], auth: { type: "bearer" } } as never,
+    });
+    const [token, spare] = [keyRow("token"), keyRow("spare")];
+    const local = { ...mcp, usesAccounts: [token.accountId] };
+    const keys = { accounts: [main, token, spare], connectors: [local] };
+    let said: AccountsSnapshot["accountSets"] = [];
+    const servicesOfConnector = (next: ReturnType<typeof sameAccount>) => {
+      said = withSorting(said ?? [], next!.change);
+      return said.find(({ ways }) => ways.some((each) => wayKey(each.way) === wayKey(wayOfMcp)))!
+        .services;
+    };
+    const now = () => ({ ...keys, sets: said ?? [] });
+    for (const next of [
+      () => sameAccount(now(), refOf(token), refOf(main)),
+      () => ownAccount(now(), refOf(token)),
+      () => sameAccount(now(), refOf(token), refOf(spare)),
+      () =>
+        ownAccount(
+          { ...now(), connectors: [{ ...mcp, usesAccounts: [spare.accountId] }] },
+          refOf(spare),
+        ),
+    ])
+      expect(servicesOfConnector(next())).toEqual(["github.com"]);
     // Not set apart, the copy comes along with what is said of either.
     for (const way of [main, copy]) {
       const { sets } = sameAccount(rows, wayOfDrive, refOf(way))!.change;

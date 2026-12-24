@@ -402,7 +402,7 @@ const authSummary = (auth: ConnectorAuthRecord): ConnectorAuthSummary => {
 
 const isAccountId = Schema.is(AccountId);
 
-/** The Accounts rows a connector signs in with, by its record alone. */
+/** The Accounts row behind each of a connector's keys and its sign-in, by its record alone. */
 const usesAccounts = ({ auth, local }: ConnectorRecord) => {
   const keys = [
     ...(auth.type === "credential" ? [auth.accountRef ?? auth.credentialRef] : []),
@@ -412,7 +412,7 @@ const usesAccounts = ({ auth, local }: ConnectorRecord) => {
       .map(([, ref]) => ref),
   ].flatMap((ref) => Option.toArray(boundAccountId(ref)));
   const signIn = local && signInAccountOf(local);
-  const rows = [...new Set([...keys, ...(isAccountId(signIn) ? [signIn] : [])])];
+  const rows = [...keys, ...(isAccountId(signIn) ? [signIn] : [])];
   return rows.length ? { usesAccounts: rows } : {};
 };
 

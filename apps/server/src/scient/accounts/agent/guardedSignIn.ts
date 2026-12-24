@@ -137,7 +137,12 @@ export type SignInCaller =
       readonly onBusy?: (settled: Effect.Effect<void>) => void;
     }
   /** A local connector the user linked this sign-in to: signed in again, unattended, when it ends. */
-  | { readonly kind: "connector"; readonly projectId?: ProjectId | undefined }
+  | {
+      readonly kind: "connector";
+      readonly projectId?: ProjectId | undefined;
+      /** The scheduled task whose run called it, held to that task's sign-in. */
+      readonly scheduledTaskId?: string | undefined;
+    }
   /**
    * Scient's upkeep; `task`: the look before that pinned scheduled task's run. `held`: the login
    * its look already holds (`exclusive`), which must still be this row's.
@@ -585,7 +590,14 @@ const gatedBy = (
     case "person":
       return caller.agent === undefined ? undefined : { scope: caller.agent };
     case "connector":
-      return { scope: { projectId: caller.projectId, unattended: true }, linked: true };
+      return {
+        scope: {
+          projectId: caller.projectId,
+          unattended: true,
+          ...(caller.scheduledTaskId ? { scheduledTaskId: caller.scheduledTaskId } : {}),
+        },
+        linked: true,
+      };
     case "check":
     case "renewal":
       return undefined;
@@ -995,6 +1007,9 @@ const attemptOnce = Effect.fn("AccountsAgent.signInAttempt")(function* (
           projectId: caller.kind === "person" ? caller.agent?.projectId : undefined,
           unattended: caller.kind !== "person",
           ...(caller.kind === "renewal" && caller.task ? { scheduledTaskId: caller.task } : {}),
+          ...(caller.kind === "connector" && caller.scheduledTaskId
+            ? { projectId: caller.projectId, scheduledTaskId: caller.scheduledTaskId }
+            : {}),
         };
   const attemptId = resume?.attemptId ?? NodeCrypto.randomUUID();
   const university = universityDetails(account.details);

@@ -335,7 +335,7 @@ A row nobody sorted brings its own copies along when it is first sorted (`sameAc
 the one row it uses are always sorted together (`inseparable`), so one given another key later is known to
 have been put somewhere. A way left
 alone when the rest of its set is taken away stays an account of its own (`withSorting`). A set also keeps
-the `services` its rows were at, since a connector names none of them. Each member keeps what it was
+the `services` its rows, and the sets they came from, were at, since a connector names none of them. Each member keeps what it was
 (`as`: username and tenant; for a key, which key it holds, by the hint Scient shows; for a connector, its
 `authRevision` and the rows it uses). Once that differs the way is confirmed no
 longer. A row put with others also leaves them on screen, since it says who it is now; a connector, which
@@ -2127,8 +2127,9 @@ profile or username changed (reason `pinned`). `forSession` lists only the pinne
 run's tabs, existing ones included, are in it. Papers the run asks for carry the task
 (`PaperRequester.scheduledTaskId`, kept with queued papers). Connectors the run calls get it from
 the proxy route, so their linked grant is checked against the pin before Scient reads the jar or
-signs in. That session is Main's for a row naming no profile, where the pin's check looked, not the
-new tabs' default. A connector the person put with another account at the pin's service is refused
+signs in, and a saved sign-in a connector uses is held to the pin on each request, a warm copy's too. A
+connector has one session, so a run whose row names no profile is refused while new tabs open in another
+profile than Main, where the pin's check looked. A connector the person put with another account at the pin's service is refused
 (`connectorIsSomeoneElse`): sorted, not confirmed as the pinned row's now, and it or the account it was
 put with or set apart from (`services`) at a service that row opens. Removing or renaming the row it was
 put with frees nothing, and signed in again or given another key it is nobody's until the person says whose it

@@ -128,7 +128,7 @@ function signInKey({ details }: Pick<IdentityRow, "details">): string | undefine
 export const connectorRow = ({
   usesAccounts = [],
 }: Pick<IdentityConnector, "usesAccounts">): AccountId | undefined =>
-  usesAccounts.length === 1 ? usesAccounts[0] : undefined;
+  new Set(usesAccounts).size === 1 ? usesAccounts[0] : undefined;
 
 export interface IdentityInput {
   readonly accounts: ReadonlyArray<IdentityRow>;
@@ -293,11 +293,25 @@ function bareName(service: string, username: string): string {
  * says no name is an account of its own.
  */
 export function accountServices(input: IdentityInput): AccountService[] {
+  const rowOf = new Map<string, AccountId | undefined>(
+    (input.connectors ?? []).map((each) => [each.connectorId, connectorRow(each)] as const),
+  );
+  /** Set apart: one way, or one row with the connectors that are only another form of it. */
+  const isApart = ({ ways }: AccountSet) => {
+    const rows = new Set(
+      ways.map(({ way }) => (way.type === "account" ? way.accountId : undefined)),
+    );
+    const own = ways.filter(({ way }) => {
+      const row = way.type === "connector" ? rowOf.get(way.connectorId) : undefined;
+      return row === undefined || !rows.has(row);
+    });
+    return own.length === 1;
+  };
   // A saved row put with others that is someone else since isn't theirs any more, even to look at.
   // A connector says no name, so one signed in again stays where the person put it, as a guess.
   const saidOf = new Map(
     [...sorting(input)].filter(
-      ([key, { set, current }]) => current || set.ways.length === 1 || key.startsWith("connector:"),
+      ([key, { set, current }]) => current || isApart(set) || key.startsWith("connector:"),
     ),
   );
   const firstOf = new Map(
@@ -331,7 +345,7 @@ export function accountServices(input: IdentityInput): AccountService[] {
   }
   // A row like one the person sorted with others is that account's too; one set apart takes none.
   for (const [set, group] of bySet)
-    if (set.ways.length > 1)
+    if (!isApart(set))
       for (const way of group) {
         const key = nameKey(way);
         if (key !== undefined && !named.has(key)) named.set(key, group);
