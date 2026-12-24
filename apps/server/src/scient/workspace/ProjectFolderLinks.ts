@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Effect's symlink cannot ask for a Windows junction, and its stat reads file IDs as lossy numbers.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's symlink cannot ask for a Windows junction, and its stat reads file IDs as lossy numbers.
 import * as NodeFSP from "node:fs/promises";
 
 import { isNetworkPath } from "@t3tools/shared/path";
