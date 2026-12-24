@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffectEvent, useEffect, useState, useRef } from "react";
 import {
   Plus,
   Copy,
@@ -42,7 +42,11 @@ import type { OfficeFile } from "../officeQuote";
 import { officeReaderPlace, officeReaderPlaceKey } from "../officeReaderPlace";
 import { saveOfficeFile, officeRevision } from "../saveOfficeFile";
 import { openParts, read, shape, shapeText, editText, A, child, type Parts } from "./package";
-import { drafts, type Draft } from "./recovery";
+import * as Schema from "effect/Schema";
+import { OfficeSaveError } from "@t3tools/contracts/scientProject";
+import { readBoundedDocument } from "~/components/files/readBoundedDocument";
+import { usePowerPointRevision } from "./revision";
+import { drafts, reconcileDrafts, withoutPending, type Draft } from "./recovery";
 import {
   addObject,
   moveObject,
@@ -56,6 +60,14 @@ import { preview } from "./preview";
 import { useEditorFonts } from "./editorFonts";
 import { paragraphAlignment, type TextLayout } from "./textLayout";
 
+const isOfficeSaveError = Schema.is(OfficeSaveError);
+async function readRevision(url: string, signal: AbortSignal) {
+  const bytes = await readBoundedDocument(url, signal, OFFICE_PREVIEW_MAX_BYTES, {
+    cache: "no-store",
+  });
+  return officeRevision(new Uint8Array(bytes));
+}
+
 type Props = {
   file: Extract<OfficeFile, { path: string }>;
   source: ArrayBuffer;
@@ -65,18 +77,27 @@ type Props = {
 };
 type View = Awaited<ReturnType<typeof preview>>;
 type Point = { parts: Parts; index: number };
-type Start = { key: string; revision: string; original: Parts; recovery: Draft[] };
+type Start = {
+  key: string;
+  revision: string;
+  original: Parts;
+  recovery: Draft[];
+  unavailable: boolean;
+};
 export default function PowerPointEditor(props: Props) {
   const key = officeReaderPlaceKey(props.file);
   const [start, setStart] = useState<Start>();
   const [failed, setFailed] = useState(false);
   const { source } = props;
+  const [chosen, setChosen] = useState<Draft>();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the opened file and durable drafts for this project identity.
   useEffect(() => {
     let live = true;
-    void Promise.all([openParts(source), officeRevision(new Uint8Array(source)), drafts(key)])
-      .then(([original, revision, recovery]) => {
-        if (live) setStart({ original, revision, key, recovery });
+    void Promise.all([openParts(source), officeRevision(new Uint8Array(source))])
+      .then(async ([original, revision]) => {
+        const recovery = await reconcileDrafts(key, revision).catch(() => null);
+        if (live)
+          setStart({ original, revision, key, recovery: recovery ?? [], unavailable: !recovery });
       })
       .catch(() => {
         if (live) setFailed(true);
@@ -89,10 +110,7 @@ export default function PowerPointEditor(props: Props) {
     return (
       <div role="alert" className="m-auto max-w-sm space-y-3 p-5 text-sm">
         <p>
-          <T>
-            Editing is unavailable. Check that the deck is unsigned, unprotected and readable, and
-            local storage is available.
-          </T>
+          <T>Editing is unavailable. Check that the deck is unsigned, unprotected and readable.</T>
         </p>
         <Button onClick={() => props.onClose()}>
           <T>Back to slides</T>
@@ -100,18 +118,36 @@ export default function PowerPointEditor(props: Props) {
       </div>
     );
   if (!start) return <FileSurfaceLoading />;
-  return <Editor {...props} start={start} />;
+  if (start.recovery.length > 1 && !chosen)
+    return (
+      <div className="m-auto flex max-h-full flex-col gap-2 overflow-auto p-4 text-sm">
+        <T>Choose a draft to recover. Other drafts will stay available.</T>
+        {start.recovery.map((d) => (
+          <Button variant="outline" key={d.id} onClick={() => setChosen(d)}>
+            {d.revision === start.revision ? <T>Current file</T> : <T>Older version</T>} ·{" "}
+            {d.updated ? new Date(d.updated).toLocaleString() : d.id.slice(0, 8)} · <T>Slide</T>{" "}
+            {d.index + 1}
+          </Button>
+        ))}
+        <Button variant="ghost" onClick={() => props.onClose()}>
+          <T>Back to slides</T>
+        </Button>
+      </div>
+    );
+  return <Editor {...props} start={start} recovered={chosen ?? start.recovery[0]} />;
 }
 function Editor({
   file,
   source,
   start,
+  recovered,
   writable,
   onClose,
   renderDeck = preview,
-}: Props & { start: Start }) {
+}: Props & { start: Start; recovered: Draft | undefined }) {
   const gt = useGT();
-  const recovered = start.recovery[0];
+  const boundary = usePowerPointRevision();
+  const splitHistory = useRef(false);
   const [revision, setRevision] = useState(recovered?.revision ?? start.revision);
   const [base, setBase] = useState<Parts>(start.original);
   const [latest, setLatest] = useState(source);
@@ -131,7 +167,7 @@ function Editor({
   const [sidebar, setSidebar] = useState(false);
   const [warning, setWarning] = useState("");
   const [saving, setSaving] = useState(false);
-  const [storageFailed, setStorageFailed] = useState(false);
+  const [storageFailed, setStorageFailed] = useState(start.unavailable);
   const [failed, setFailed] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const owner = useRef<Draft | undefined>(recovered);
@@ -145,9 +181,49 @@ function Editor({
   const page = Math.min(now.index, (view?.opened.slides.length ?? 1) - 1);
   const slide = view?.opened.slides[page];
   const part = slide?.part;
-  const dirty = now.parts !== base;
+  const [uncertain, setUncertain] = useState(!!recovered?.pending);
+  const dirty = now.parts !== base || uncertain;
+  const [attention, setAttention] = useState(false);
   const [stale, setStale] = useState(false);
   const conflict = stale || (revision !== start.revision && latest === source);
+  const observe = useEffectEvent(async (disk: string, signal: AbortSignal) => {
+    if (disk === revision) {
+      setStale(false);
+      return;
+    }
+    const d = owner.current;
+    if (d?.pending && (await officeRevision(new Uint8Array(d.pending))) === disk) {
+      if (signal.aborted) return;
+      if ((d.pendingId ?? d.id) === d.id) accept(d, d.pending, disk);
+      else {
+        const readBack = await openParts(d.pending);
+        if (signal.aborted) return;
+        setBase(readBack);
+        setLatest(d.pending);
+        setRevision(disk);
+        setStale(false);
+        setWarning("");
+        if (owner.current) void persist(withoutPending(owner.current, disk));
+      }
+      return;
+    }
+    if (!signal.aborted) setStale(true);
+  });
+  const changed = boundary?.changed;
+  const url = boundary?.url;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Compare newly observed bytes with this editor's base after pending writes settle.
+  useEffect(() => {
+    if (!changed || !url || saving) return;
+    const controller = new AbortController();
+    void readRevision(url, controller.signal)
+      .then((disk) => {
+        if (!controller.signal.aborted) return observe(disk, controller.signal);
+      })
+      .catch(() => {
+        /* The mandatory revision check still runs on every save. */
+      });
+    return () => controller.abort();
+  }, [changed, url, saving]);
   const rendered = typing === undefined ? now.parts : (group?.parts ?? now.parts);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Replace the isolated worker only once a committed edit has reopened.
@@ -197,12 +273,24 @@ function Editor({
     return () => controller.abort();
   }, [view, slide, page]);
 
-  function checkpoint(point: Point) {
-    const previous = owner.current?.id;
-    const next = point.parts === base ? undefined : { ...point, id: randomUUID(), revision };
+  async function persist(next: Draft | undefined) {
+    const from = owner.current;
     owner.current = next;
-    void drafts(start.key, { ...(previous ? { previous } : {}), ...(next ? { next } : {}) }).catch(
-      () => setStorageFailed(true),
+    setUncertain(!!next?.pending);
+    try {
+      await drafts(start.key, { ...(from ? { from } : {}), ...(next ? { next } : {}) });
+    } catch {
+      // Storage failure must not suppress a project write or its receipt.
+      setStorageFailed(true);
+    }
+  }
+  function checkpoint(point: Point) {
+    const d = owner.current;
+    const previous = d?.pending ? { pending: d.pending, pendingId: d.pendingId ?? d.id } : {};
+    void persist(
+      point.parts === base && !d?.pending
+        ? undefined
+        : { ...point, ...previous, id: randomUUID(), revision },
     );
   }
   function apply(point: Point) {
@@ -222,7 +310,8 @@ function Editor({
     setTyping(undefined);
   }
   function change(parts: Parts, index = page, typingChange = false) {
-    if (!typingChange || !group) setPast([...past.slice(-49), now]);
+    if (!typingChange || !group || splitHistory.current) setPast([...past.slice(-49), now]);
+    splitHistory.current = false;
     if (typingChange && !group) setGroup(now);
     setFuture([]);
     apply({ parts, index });
@@ -346,7 +435,7 @@ function Editor({
   })();
   const current = objects.find((o) => o.id === selected);
   function replace(id: number, text: string, rtl?: boolean) {
-    if (!part || saving || loadingPicture) return;
+    if (!part || loadingPicture) return;
     try {
       change(editText(now.parts, part, id, text, rtl), page, rtl === undefined);
       if (rtl !== undefined) finish();
@@ -354,16 +443,31 @@ function Editor({
       setWarning(gt`This change would alter unsupported formatting. Edit one paragraph at a time.`);
     }
   }
+  // A verified snapshot can be published while the user continues typing. The
+  // acknowledgement belongs to that snapshot alone, even across lost replies.
+  function accept(saved: Draft, bytes: ArrayBuffer, digest: string) {
+    setRevision(digest);
+    setLatest(bytes);
+    setBase(saved.parts);
+    setStale(false);
+    setWarning("");
+    const current = owner.current;
+    if (current)
+      void persist(current.id === saved.id ? undefined : withoutPending(current, digest));
+  }
   async function save(copy = false) {
     const draft = owner.current;
     if (!draft || saving || !dirty || loadingPicture || failed) return;
-    finish();
+    splitHistory.current = true;
     setSaving(true);
     setWarning("");
     const controller = new AbortController();
+    let upload: ArrayBuffer | undefined;
+    let digest: string | undefined;
     try {
       const checked = await renderDeck(now.parts, controller.signal, true);
-      const bytes = draft.pending ?? checked.bytes;
+      const retry = draft.pending && (draft.pendingId ?? draft.id) === draft.id;
+      const bytes = (retry && draft.pending) || checked.bytes;
       if (copy) {
         const a = document.createElement("a");
         a.download = (file.path.split(/[\\/]/).at(-1) ?? "Slides.pptx").replace(
@@ -379,36 +483,58 @@ function Editor({
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
         return;
       }
-      if (conflict || !writable) return;
-      const pending = { ...draft, pending: bytes };
-      owner.current = pending;
-      await drafts(start.key, { next: pending });
+      if (attention || conflict || !writable) return;
+      let expectedRevision = revision;
+      if (draft.pending && !retry) {
+        // Never replay older content on behalf of a new edit. Rebase only if
+        // we can prove the current bytes were that specific earlier attempt.
+        if (!boundary?.url) throw new Error("Cannot confirm previous save");
+        const disk = await readRevision(boundary.url, controller.signal);
+        const earlier = await officeRevision(new Uint8Array(draft.pending));
+        if (disk !== revision && disk !== earlier) {
+          setStale(true);
+          return;
+        }
+        expectedRevision = disk;
+      }
+      upload = bytes;
+      digest = await officeRevision(new Uint8Array(bytes));
+      const current = owner.current;
+      if (!current) return;
+      await persist({
+        ...current,
+        revision: expectedRevision,
+        pending: bytes,
+        pendingId: draft.id,
+      });
       const result = await saveOfficeFile({
         environmentId: file.citeThread.environmentId,
         cwd: file.cwd,
         relativePath: file.path,
-        expectedRevision: revision,
+        expectedRevision,
         bytes: new Uint8Array(bytes),
         mutationId: draft.id,
       });
-      if (
-        result.mutationId !== draft.id ||
-        result.revision !== (await officeRevision(new Uint8Array(bytes)))
-      )
+      if (result.mutationId !== draft.id || result.revision !== digest)
         throw new Error("Save not confirmed");
-      await drafts(start.key, { previous: draft.id });
-      setRevision(result.revision);
-      setLatest(bytes);
-      setBase(now.parts);
-      owner.current = undefined;
+      accept(draft, bytes, digest);
     } catch (cause) {
-      const changed = cause instanceof Error && cause.message.includes("changed outside");
-      if (changed) setStale(true);
-      setWarning(
-        changed
-          ? gt`The project file changed. Download your edits before reloading.`
-          : gt`Save unconfirmed. Your edits are here. Retry or download a copy from More.`,
-      );
+      if (isOfficeSaveError(cause)) {
+        if (cause.failure === "revision_conflict") {
+          if (upload && digest && cause.currentRevision === digest) accept(draft, upload, digest);
+          else setStale(true);
+          return;
+        }
+        if (cause.failure === "recovery_required") {
+          setAttention(true);
+          return;
+        }
+        if (cause.failure === "read_only_in_files") {
+          setWarning(gt`This file is read-only. Download your edits from More.`);
+          return;
+        }
+      }
+      setWarning(gt`Save unconfirmed. Your edits are here. Retry or download a copy from More.`);
     } finally {
       controller.abort();
       setSaving(false);
@@ -494,7 +620,7 @@ function Editor({
         e.stopPropagation();
         e.preventDefault();
         if (k === "s") {
-          if (!conflict && writable) void save();
+          if (!attention && !conflict && writable) void save();
         } else travel(k === "z" && !e.shiftKey);
       }}
     >
@@ -552,7 +678,9 @@ function Editor({
           <ReaderButton
             className="relative"
             label={saving ? gt`Saving…` : gt`Save`}
-            disabled={!dirty || saving || loadingPicture || conflict || !writable || failed}
+            disabled={
+              !dirty || saving || loadingPicture || attention || conflict || !writable || failed
+            }
             onClick={() => void save()}
           >
             {saving ? <LoaderCircle className="animate-spin" /> : <Save />}
@@ -669,16 +797,27 @@ function Editor({
           </Button>
         </div>
       ) : null}
-      {warning || failed || storageFailed || conflict || (recovered && dirty) ? (
+      {warning || attention || failed || storageFailed || conflict || (recovered && dirty) ? (
         <div role="status" className="border-b border-border bg-muted px-3 py-2 text-xs">
-          {warning ||
-            (failed
-              ? gt`Cannot draw this version. Undo the last change.`
-              : storageFailed
-                ? gt`Local recovery unavailable. Keep this tab open and download a copy.`
+          {attention
+            ? gt`Check File versions before continuing. You can download your edits from More.`
+            : warning ||
+              (failed
+                ? gt`Cannot draw this version. Undo the last change.`
                 : conflict
-                  ? gt`The project file changed. Download this recovered draft or discard it to see the file.`
-                  : gt`Recovered unsaved edits.`)}
+                  ? dirty
+                    ? gt`The project file changed. Download your edits from More before reloading.`
+                    : gt`The project file changed. Choose Done to see the new version.`
+                  : recovered && dirty
+                    ? gt`Recovered unsaved edits.`
+                    : null)}
+          {storageFailed && (
+            <p>
+              <T>
+                Local recovery unavailable. Save to the project or download a copy before closing.
+              </T>
+            </p>
+          )}
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1">
@@ -738,7 +877,7 @@ function Editor({
                             ? "ltr"
                             : "auto"
                       }
-                      disabled={saving || loadingPicture}
+                      disabled={loadingPicture}
                       value={o.text}
                       onBlur={finish}
                       onKeyDown={(e) => {

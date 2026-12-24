@@ -13,7 +13,8 @@ import {
   type Parts,
 } from "./package";
 import { addObject, moveObject, editSlides, slideOrder } from "./slides";
-import { drafts } from "./recovery";
+import { officeRevision } from "../saveOfficeFile";
+import { drafts, reconcileDrafts } from "./recovery";
 
 const first = "ppt/slides/slide1.xml",
   note = "ppt/notesSlides/notesSlide1.xml";
@@ -171,4 +172,48 @@ it("allows large media without relaxing the XML or expanded archive bounds", asy
   await expect(
     pack(new Map(Array.from({ length: 6 }, (_, i) => ["ppt/media/" + i + ".png", image]))),
   ).rejects.toThrow("Preview limit");
+});
+
+it("reconciles only the acknowledged save and offers all newer or conflicting drafts", async () => {
+  const key = "recovery/restart.pptx";
+  const original = parts();
+  const pending = await pack(original, true);
+  const saved = await officeRevision(new Uint8Array(pending));
+  const old = { id: "prior", revision: "old", index: 0, parts: original, pending, updated: 5 };
+  await drafts(key, { next: old });
+  expect(await reconcileDrafts(key, "unrelated")).toMatchObject([{ id: "prior", revision: "old" }]);
+  expect(await reconcileDrafts(key, saved)).toEqual([]);
+  const fresh = {
+    ...old,
+    id: "fresh",
+    pendingId: "prior",
+    updated: 100,
+    parts: editText(original, first, 2, "more text\n"),
+  };
+  const older = { id: "older", index: 0, revision: saved, updated: 1, parts: original };
+  const stale = { ...older, id: "stale", revision: "external", updated: 500 };
+  for (const next of [fresh, older, stale]) await drafts(key, { next });
+  const choices = await reconcileDrafts(key, saved);
+  expect(choices.map((d) => d.id)).toEqual(["fresh", "older", "stale"]);
+  expect(choices[0]?.pending).toBeUndefined();
+  expect(shapeText(shape(read(choices[0]!.parts, first), 2))).toBe("more text\n");
+  for (const { id } of choices) await drafts(key, { previous: id });
+});
+it("persists only new parts and forks if another panel has already replaced a draft", async () => {
+  const key = "recovery/two-windows.pptx";
+  const initial = { id: "first", revision: "r", index: 0, parts: parts() };
+  await drafts(key, { next: initial });
+  const firstEdit = { ...initial, id: "one", parts: editText(initial.parts, first, 2, "AAA\n") };
+  const secondEdit = { ...initial, id: "two", parts: editText(initial.parts, first, 2, "BBB\n") };
+  await drafts(key, { from: initial, next: firstEdit });
+  await drafts(key, { from: initial, next: secondEdit });
+  const restored = await drafts(key);
+  expect(restored.map((d) => shapeText(shape(read(d.parts, first), 2))).sort()).toEqual([
+    "AAA\n",
+    "BBB\n",
+  ]);
+  for (const d of restored) {
+    expect(d.parts.get("ppt/media/image1.png")).toEqual(initial.parts.get("ppt/media/image1.png"));
+    await drafts(key, { previous: d.id });
+  }
 });
