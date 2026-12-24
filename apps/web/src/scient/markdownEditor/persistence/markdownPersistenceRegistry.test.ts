@@ -1668,6 +1668,8 @@ describe("durable publication admission", () => {
     const world = {
       disk: { source: "one\n\ntwo\n", revision: "r1" },
       full: false,
+      /** Reads of the file don't come back while set. */
+      unread: false,
       values,
       open: () => registry(),
       /** Every window so far is gone, with whatever it had not stored. */
@@ -1694,7 +1696,7 @@ describe("durable publication admission", () => {
                 world.disk = { source: intent.source, revision: `r:${intent.source}` };
                 return { revision: world.disk.revision };
               }),
-            () => alive(async () => world.disk),
+            () => alive(() => (world.unread ? new Promise(() => {}) : Promise.resolve(world.disk))),
           ),
           classifyFailure: () => (world.full ? "transient" : "conflict"),
           describeOutcome: () => "unchanged",
@@ -1889,6 +1891,37 @@ describe("durable publication admission", () => {
       restoredDraft: true,
     });
   });
+
+  it.each(["paper.tex", "refs.bib", "notes.md"])(
+    "keeps the copy of a draft chosen over %s until it is saved",
+    async (relativePath) => {
+      const world = windows();
+      const file = { ...target, relativePath };
+      world.values.set(projectFileOperationKey(file), {
+        token: "earlier",
+        baselineSource: "one\n\ntwo\n",
+        baselineRevision: "r0",
+        draftSource: "one B\n\ntwo\n",
+        conflict: true,
+      });
+      world.disk = { source: "one A\n\ntwo\n", revision: "r1" };
+      const lease = await world.open().open(file);
+      world.unread = true;
+      void lease.resolveRestoredDraft("keep");
+      await vi.advanceTimersByTimeAsync(1_000);
+      world.crash();
+      world.unread = false;
+      const reopened = await world.open().open(file);
+      expect(reopened.getSnapshot()).toMatchObject({
+        draftSource: "one B\n\ntwo\n",
+        restoredDraft: true,
+      });
+      expect(await reopened.resolveRestoredDraft("keep")).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(world.disk.source).toBe("one B\n\ntwo\n");
+      expect(world.values.size).toBe(0);
+    },
+  );
 
   it("rejects a competing writer's CAS before it can mutate the backend", async () => {
     const { store, values } = durableStore();

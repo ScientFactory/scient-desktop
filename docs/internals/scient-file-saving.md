@@ -87,8 +87,11 @@ holds saves until it is replayed. Closing the document or typing on doesn't stop
 - A draft restored from an earlier session that conflicts with the file writes
   nothing. A small line offers **Keep my draft** and **Use the file**, and typing on
   counts as keeping it. Text that had to wait for another window (below) gets the same
-  choice, but there typing on leaves it open. This restored-draft choice is distinct from
-  the format-specific recovery and pending-input states below.
+  choice, but there typing on leaves it open. This is not remembered across a restart: a
+  waiting draft reopened from its recovery copy is asked about again, but typing on then
+  counts as keeping it, like any restored draft. The draft, LaTeX and bibliography included,
+  stays in the recovery copy until it is saved or the file is chosen. This restored-draft
+  choice is distinct from the format-specific recovery and pending-input states below.
 
 Before a document-session write reaches the server, the registry commits the
 exact publication intent to its recovery journal. This applies to Markdown,

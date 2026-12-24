@@ -235,6 +235,8 @@ interface RegistryEntry {
   readonly projections: Map<object, PrepareMarkdownExternalUpdate>;
   readonly unsubscribe: () => void;
   checkpoint: MarkdownDraftCheckpointWriter | undefined;
+  /** The person was asked about this draft: its copy stays until the draft is saved or dropped. */
+  keepsAskedDraft: boolean;
   renameIntent: DocumentRenameIntent | null;
   /** Clearing a landed rename's receipt, or waiting to try that again. */
   settlingRename: boolean;
@@ -439,7 +441,7 @@ export class MarkdownPersistenceRegistry {
       snapshot.authorizedCurrentReview !== null ||
       snapshot.attention !== null ||
       snapshot.currentMissing ||
-      snapshot.restoredDraft ||
+      entry.keepsAskedDraft ||
       this.options.keepsCheckpoint?.(entry.target) !== false
     )
       return snapshot;
@@ -788,6 +790,7 @@ export class MarkdownPersistenceRegistry {
             unreadableCheckpoint,
           )
         : undefined,
+      keepsAskedDraft: false,
       renameIntent: checkpoint?.renameIntent ?? null,
       settlingRename: false,
       settleRenameDelay: 0,
@@ -1348,6 +1351,7 @@ export class MarkdownPersistenceRegistry {
   private changed(entry: RegistryEntry): void {
     if (this.entries.get(projectFileOperationKey(entry.target)) !== entry) return;
     const snapshot = entry.coordinator.getSnapshot();
+    entry.keepsAskedDraft = snapshot.pending && (snapshot.restoredDraft || entry.keepsAskedDraft);
     entry.checkpoint?.update(
       this.checkpointSnapshot(entry),
       entry.coordinator.pendingOnlyForRename(),
