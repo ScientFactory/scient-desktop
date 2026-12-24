@@ -70,6 +70,13 @@ function fixture(
   };
 }
 
+/** Retained attention arrives with an ordered read of a clean file; typing after it stays local. */
+async function observeAttention(h: ReturnType<typeof fixture>, draftSource?: string) {
+  expect(await h.coordinator.refresh()).toBe(false);
+  expect(h.coordinator.getSnapshot().attention).toBe("recovery_required");
+  if (draftSource !== undefined) h.coordinator.change(draftSource);
+}
+
 describe("DocumentPersistenceCoordinator with an injected reconciliation", () => {
   it("passes the baseline, local draft, and verified disk bytes to the format's strategy", async () => {
     const h = fixture();
@@ -1086,7 +1093,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       pending: false,
     });
   });
-  it("does not infer a restarted matching disk snapshot is saved while retained attention exists", async () => {
+  it("does not infer a matching disk snapshot is saved while retained attention exists", async () => {
     const attention = {
       recoveryId: "recovery",
       mutationId: "save",
@@ -1096,9 +1103,9 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     const h = fixture({
       source: "C",
       revision: "rC",
-      initialPublicationAttention: attention,
       read: async () => ({ source: "C", revision: "rC", publicationAttention: attention }),
     });
+    await observeAttention(h);
     h.coordinator.noteFreshnessHint();
     h.coordinator.setConnected(false);
     h.coordinator.setConnected(true);
@@ -1129,15 +1136,10 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
     const h = fixture({
       source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
       read: async () => disk,
       resolve,
     });
-    expect(await h.coordinator.reviewRetainedCurrent("review")).toMatchObject({
-      source: "C",
-      revision: "rC",
-    });
+    await observeAttention(h, "D");
     expect(await h.coordinator.resolveRetainedAttention("review", "old-presented-revision")).toBe(
       false,
     );
@@ -1157,7 +1159,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     expect(h.write).not.toHaveBeenCalled();
   });
 
-  it("restarts from the durable authorized revision after confirmation disconnects without resolving twice", async () => {
+  it("confirms the durable authorized revision on a second try without resolving twice", async () => {
     const attention = {
       recoveryId: "review",
       mutationId: "old",
@@ -1182,13 +1184,8 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
         ...(resolved ? {} : { publicationAttention: attention }),
       };
     };
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      resolve,
-      read,
-    });
+    const h = fixture({ source: "A", resolve, read });
+    await observeAttention(h, "D");
     expect(await h.coordinator.resolveRetainedAttention("review", "rC")).toBe(false);
     const durable = h.checkpoint()!;
     expect(durable.authorizedCurrentReview).toEqual({
@@ -1200,68 +1197,13 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       draftSource: "D",
       publicationAttention: attention,
     });
-    const restarted = fixture({
-      source: durable.baselineSource,
-      revision: durable.baselineRevision,
-      draftSource: durable.draftSource,
-      initialPublicationAttention: durable.publicationAttention!,
-      initialAuthorizedCurrentReview: durable.authorizedCurrentReview!,
-      resolve,
-      read,
-    });
-    expect(await restarted.coordinator.resolveRetainedAttention("review", "rC")).toBe(true);
-    expect(restarted.checkpoint()).toMatchObject({
+    expect(await h.coordinator.resolveRetainedAttention("review", "rC")).toBe(true);
+    expect(h.checkpoint()).toMatchObject({
       authorizedCurrentReview: null,
       attention: null,
       baselineSource: "C",
       draftSource: "D",
       conflict: { externalSource: "C", externalRevision: "rC" },
-    });
-  });
-
-  it("acknowledges only a proven unchanged refusal against the displayed revision without replaying old intent", async () => {
-    const resolve = vi.fn(async () => ({ revision: "rC" }));
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialAttention: "target_changed",
-      initialPublicationOutcome: "unchanged",
-      read: async () => ({ source: "C", revision: "rC" }),
-      resolve,
-    });
-    expect(await h.coordinator.reviewUnchangedRefusal("rB")).toBe(false);
-    expect(await h.coordinator.reviewUnchangedRefusal("rC")).toBe(true);
-    expect(resolve).not.toHaveBeenCalled();
-    expect(h.write).not.toHaveBeenCalled();
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      attention: null,
-      draftSource: "D",
-      baselineSource: "C",
-      conflict: { externalSource: "C", externalRevision: "rC" },
-    });
-  });
-
-  it("cannot use unchanged-refusal acknowledgement to release newly discovered retained disk attention", async () => {
-    const attention = {
-      recoveryId: "other",
-      mutationId: "other-op",
-      retainedPaths: ["/private/B"],
-      message: "Review another publication.",
-    };
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialAttention: "target_changed",
-      initialPublicationOutcome: "unchanged",
-      read: async () => ({ source: "C", revision: "rC", publicationAttention: attention }),
-    });
-    expect(await h.coordinator.reviewUnchangedRefusal("rC")).toBe(false);
-    expect(h.coordinator.getSnapshot()).toMatchObject({
-      attention: "recovery_required",
-      publicationOutcome: "retained-attention",
-      publicationAttention: attention,
-      baselineSource: "A",
-      draftSource: "D",
     });
   });
 
@@ -1276,8 +1218,8 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
         message: "Review.",
       };
       let current: DocumentPersistenceCurrentReview = {
-        missing: true,
-        revision: null,
+        source,
+        revision: "r0",
         publicationAttention: attention,
       };
       const write = vi.fn(async (intent: DocumentSaveIntent) => {
@@ -1292,7 +1234,6 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
       });
       const h = fixture({
         source,
-        initialPublicationAttention: attention,
         write,
         resolve,
         readForReview: async () => current,
@@ -1301,10 +1242,8 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
           return current;
         },
       });
-      expect(await h.coordinator.reviewRetainedCurrent("absent")).toMatchObject({
-        missing: true,
-        revision: null,
-      });
+      await observeAttention(h);
+      current = { missing: true, revision: null, publicationAttention: attention };
       expect(await h.coordinator.resolveRetainedAttention("absent", null)).toBe(true);
       expect(h.coordinator.getSnapshot()).toMatchObject({
         baselineSource: source,
@@ -1361,9 +1300,12 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
     });
     const h = fixture({
       source: "key=A\n",
-      draftSource: "key=B\n",
-      initialPublicationAttention: attention,
       resolve,
+      read: async () => ({
+        source: "key=C\n",
+        revision: "present",
+        publicationAttention: attention,
+      }),
       readForReview: async () => {
         if (loseConfirmation) {
           loseConfirmation = false;
@@ -1374,6 +1316,7 @@ describe("DocumentPersistenceCoordinator mutation outcomes", () => {
           : current;
       },
     });
+    await observeAttention(h, "key=B\n");
     expect(await h.coordinator.resolveRetainedAttention("absence-replay", null)).toBe(false);
     expect(resolve).not.toHaveBeenCalled();
     current = { missing: true, revision: null };
@@ -1447,17 +1390,32 @@ describe("durable authorized current confirmation", () => {
     message: "Review.",
   };
 
-  it("does not move restored authorization to another revision or adopt changed current bytes", async () => {
+  /** The server accepted revision rC, but the read confirming it was lost. */
+  async function authorizedFixture(confirm: () => Promise<DocumentPersistenceReadResult>) {
+    let confirmations = 0;
+    const resolve = vi.fn(async () => ({ revision: "rC" }));
     const h = fixture({
       source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      initialAuthorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
-      resolve: async () => {
-        throw new Error("Already resolved");
+      resolve,
+      read: async () => {
+        if (resolve.mock.calls.length === 0)
+          return { source: "C", revision: "rC", publicationAttention: attention };
+        confirmations += 1;
+        if (confirmations === 1) throw new Error("Disconnected");
+        return confirm();
       },
-      read: async () => ({ source: "new current", revision: "rNew" }),
     });
+    await observeAttention(h, "D");
+    expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
+    expect(h.coordinator.getSnapshot().authorizedCurrentReview).toEqual({
+      recoveryId: "authorized",
+      currentRevision: "rC",
+    });
+    return { ...h, resolve };
+  }
+
+  it("does not move an authorization to another revision or adopt changed current bytes", async () => {
+    const h = await authorizedFixture(async () => ({ source: "new current", revision: "rNew" }));
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rNew")).toBe(false);
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
     expect(h.coordinator.getSnapshot()).toMatchObject({
@@ -1466,20 +1424,16 @@ describe("durable authorized current confirmation", () => {
       publicationAttention: attention,
       authorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
     });
+    expect(h.resolve).toHaveBeenCalledOnce();
   });
 
   it("invalidates old authorization when confirmation discovers a new retained publication", async () => {
     const next = { ...attention, recoveryId: "new-recovery", mutationId: "new-mutation" };
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      initialAuthorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
-      resolve: async () => {
-        throw new Error("Already resolved");
-      },
-      read: async () => ({ source: "new current", revision: "rNew", publicationAttention: next }),
-    });
+    const h = await authorizedFixture(async () => ({
+      source: "new current",
+      revision: "rNew",
+      publicationAttention: next,
+    }));
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
     expect(h.coordinator.getSnapshot()).toMatchObject({
       authorizedCurrentReview: null,
@@ -1488,6 +1442,7 @@ describe("durable authorized current confirmation", () => {
       draftSource: "D",
     });
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
+    expect(h.resolve).toHaveBeenCalledOnce();
   });
 
   it("blocks confirmation at failed durable admission while retaining the resolved phase for retry", async () => {
@@ -1495,8 +1450,6 @@ describe("durable authorized current confirmation", () => {
     let failAdmission = true;
     const h = fixture({
       source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
       resolve: async () => {
         if (resolved) throw new Error("Resolution cannot be repeated");
         resolved = true;
@@ -1515,6 +1468,7 @@ describe("durable authorized current confirmation", () => {
         if (failAdmission) throw new Error("Quota");
       },
     });
+    await observeAttention(h, "D");
     expect(await h.coordinator.resolveRetainedAttention("authorized", "rC")).toBe(false);
     expect(h.coordinator.getSnapshot()).toMatchObject({
       authorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
@@ -1535,18 +1489,9 @@ describe("durable authorized current confirmation", () => {
   it("settles the journal with newer typing made during guarded confirmation", async () => {
     const entered = Promise.withResolvers<void>();
     const confirmation = Promise.withResolvers<DocumentPersistenceReadResult>();
-    const h = fixture({
-      source: "A",
-      draftSource: "D",
-      initialPublicationAttention: attention,
-      initialAuthorizedCurrentReview: { recoveryId: "authorized", currentRevision: "rC" },
-      resolve: async () => {
-        throw new Error("Already resolved");
-      },
-      read: () => {
-        entered.resolve();
-        return confirmation.promise;
-      },
+    const h = await authorizedFixture(() => {
+      entered.resolve();
+      return confirmation.promise;
     });
     const accepting = h.coordinator.resolveRetainedAttention("authorized", "rC");
     await entered.promise;
@@ -1561,5 +1506,6 @@ describe("durable authorized current confirmation", () => {
       conflict: { externalSource: "C", externalRevision: "rC" },
     });
     expect(h.coordinator.getSnapshot().draftSource).toBe("new typing");
+    expect(h.resolve).toHaveBeenCalledOnce();
   });
 });

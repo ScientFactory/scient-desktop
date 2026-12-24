@@ -101,8 +101,6 @@ describe("Markdown recovery checkpoint", () => {
       draftSource: "A",
       attention: "recovery_required",
     });
-    expect(await writer.settle()).toBe(false);
-    expect(value()?.attention).toBe("recovery_required");
   });
 
   it("persists the recovery reference and refusal proof even when source equals baseline", async () => {
@@ -131,7 +129,6 @@ describe("Markdown recovery checkpoint", () => {
       publicationOutcome: "retained-attention",
       attentionMutationId: "mutation",
     });
-    expect(await writer.settle()).toBe(false);
     await writer.retire();
   });
 
@@ -145,7 +142,6 @@ describe("Markdown recovery checkpoint", () => {
       draftSource: "A",
       currentMissing: true,
     });
-    expect(await writer.settle()).toBe(false);
     expect(await indexedDbMarkdownDrafts.read("missing-current")).toMatchObject({
       currentMissing: true,
     });
@@ -226,8 +222,6 @@ describe("Markdown recovery checkpoint", () => {
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(store.replace).toHaveBeenCalledOnce();
-    // A drained pending copy is still recovery, not permission to rename.
-    expect(await writer.settle()).toBe(false);
     expect(value()?.publicationIntent).toEqual(intent);
   });
 
@@ -249,7 +243,6 @@ describe("Markdown recovery checkpoint", () => {
     };
     const pending = { ...snapshot("B"), publicationIntent: intent, publicationSource: "B" };
     await expect(writer.flushPublication(pending)).rejects.toThrow("quota");
-    expect(await writer.settle()).toBe(false);
     expect(value()).toBeUndefined();
     fail = false;
     await writer.flushPublication(pending);
@@ -557,7 +550,6 @@ describe("strict reviewed-current phase checkpoints", () => {
       }),
     ).rejects.toThrow();
     expect(value()).toEqual(foreign);
-    expect(await writer.settle()).toBe(false);
   });
 
   it("retirement during phase admission rejects confirmation permission without deleting the authorized working bytes", async () => {
@@ -870,7 +862,6 @@ describe("a recovery copy that could not be read at open", () => {
           draftSource: "B",
         }),
       ).rejects.toThrow(`copy is ${kind}`);
-      expect(await writer.settle()).toBe(false);
       await writer.retire();
       expect(store.replace).not.toHaveBeenCalled();
     },

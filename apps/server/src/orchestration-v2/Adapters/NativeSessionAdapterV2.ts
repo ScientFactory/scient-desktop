@@ -260,7 +260,9 @@ export type NativeSessionUpdate =
   | { readonly type: "account-signed-in"; readonly account: string }
   | {
       readonly type: "terminal";
-      readonly status: "completed" | "failed" | "cancelled";
+      readonly status: "completed" | "failed" | "cancelled" | "interrupted";
+      /** SCIENT-FORK: the agent never got this turn's message, so Continue and pending context resend it. */
+      readonly promptDropped?: true;
       readonly detail?: string;
       readonly broken?: boolean;
       readonly stopReason?: string;
@@ -856,9 +858,11 @@ export function makeNativeSessionAdapterV2(
               },
             });
           }
+          const dropped = update.promptDropped === true ? { promptDropped: true as const } : {};
           yield* publishTurn(emit, running, {
             status,
             completedAt,
+            ...dropped,
             // SCIENT-FORK: the requests the native agent reported during the turn.
             ...(running.usage === undefined
               ? {}
@@ -888,6 +892,7 @@ export function makeNativeSessionAdapterV2(
             providerTurnId: running.turn.id,
             runOrdinal: running.input.runOrdinal,
             threadDisposition: update.broken ? ("broken" as const) : ("reusable" as const),
+            ...dropped,
           };
           yield* emit(
             status === "failed"

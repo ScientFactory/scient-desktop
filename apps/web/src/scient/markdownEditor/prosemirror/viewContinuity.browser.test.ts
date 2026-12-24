@@ -990,6 +990,27 @@ describe("moves to the document's edges", () => {
   );
 });
 
+// Firefox reports AltGraph with every Option key press on macOS.
+it.each([false, true])("moves a block with Alt+Down, AltGraph reported: %s", async (altGraph) => {
+  await using fixture = createFixture();
+  const controller = createController(fixture, "one\n\ntwo\n");
+  const { view } = mountInScroller(fixture, controller);
+  const press = new KeyboardEvent("keydown", {
+    key: "ArrowDown",
+    code: "ArrowDown",
+    altKey: true,
+    modifierAltGraph: altGraph,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)));
+    view.dom.dispatchEvent(press);
+  });
+  expect(press.defaultPrevented).toBe(true);
+  expect(controller.session.session.draftSource).toBe("two\n\none\n");
+});
+
 describe("refused rich edits", () => {
   /** A rich view holding an edit the source cannot express (a citation split across lines). */
   async function refused(fixture: Fixture, extra: Parameters<typeof createController>[2] = {}) {

@@ -26,6 +26,14 @@ function expectRoundTrip(session: ScientProseMirrorSession) {
   expect(semantics(reopened.state.doc)).toEqual(semantics(session.state.doc));
 }
 
+/** The session after its draft reached disk. */
+const confirmSaved = (session: ScientProseMirrorSession, revision: string) =>
+  session.synchronizePersistence({
+    ...session.session,
+    baselineSource: session.session.draftSource,
+    baselineRevision: revision,
+  });
+
 describe("Markdown edit/save/reopen semantics", () => {
   it("round-trips a hard break in a cell without enabling arbitrary HTML", () => {
     const session = new ScientProseMirrorSession({
@@ -115,7 +123,7 @@ describe("Markdown edit/save/reopen semantics", () => {
       "user",
     );
     expect(session.state.doc).toBe(before);
-    expect(session.createSaveIntent()).toBeNull();
+    expect(session.session.draftSource).toBe(session.session.baselineSource);
   });
 
   it("preserves source and semantics through repeated save/edit/reopen cycles", () => {
@@ -132,7 +140,7 @@ describe("Markdown edit/save/reopen semantics", () => {
       session.applyTransaction(session.state.tr.insertText(text, pos), "user");
       expectRoundTrip(session);
       expect(session.session.draftSource.startsWith("# Keep  __style__\r\n\r\n")).toBe(true);
-      session.confirmSave(session.createSaveIntent()!, `r${index + 1}`);
+      confirmSaved(session, `r${index + 1}`);
     }
   });
 
@@ -148,8 +156,7 @@ describe("Markdown edit/save/reopen semantics", () => {
       ),
       "user",
     );
-    const intent = session.createSaveIntent()!;
-    session.confirmSave(intent, "r1");
+    confirmSaved(session, "r1");
     session.applyTransaction(session.state.tr.insertText("!", 6), "user");
     expect(session.session.draftSource).toBe("Added!\n\n- one\n\nZ  __two__\n");
     expectRoundTrip(session);

@@ -176,6 +176,29 @@ function setup(initial: string) {
   };
 }
 
+type Projection = Parameters<typeof registerRichExternalProjection>;
+
+/** Attaches the view to its document; a refusal the test does not expect fails it. */
+function attach(
+  h: ReturnType<typeof setup>,
+  bindings: {
+    readonly onShown?: Projection[2];
+    readonly onRefused?: Projection[3];
+    readonly historyHoldsChanges?: Projection[4];
+  } = {},
+) {
+  return registerRichExternalProjection(
+    h.controller,
+    h.lease,
+    bindings.onShown ?? (() => {}),
+    bindings.onRefused ??
+      ((error) => {
+        throw error;
+      }),
+    bindings.historyHoldsChanges ?? (() => false),
+  );
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -184,9 +207,7 @@ describe("outside changes in the Rendered view", () => {
   it("shows a bounded outside change at once, in place", async () => {
     using h = setup("# Title\n\nOne.\n\nTwo.\n");
     const shown: number[] = [];
-    const detach = registerRichExternalProjection(h.controller, h.lease, (version) =>
-      shown.push(version),
-    );
+    const detach = attach(h, { onShown: (version) => shown.push(version) });
     const before = h.session.state.doc.child(0);
     h.setDisk("# Title\n\nOne.\n\nTwo, changed.\n");
     expect(await h.lease.refresh()).toBe(true);
@@ -206,12 +227,8 @@ describe("outside changes in the Rendered view", () => {
   it("parses once for two registrations on one editor, and changes the view once", async () => {
     using h = setup(LONG);
     const shown: number[] = [];
-    const first = registerRichExternalProjection(h.controller, h.lease, (version) =>
-      shown.push(version),
-    );
-    const second = registerRichExternalProjection(h.controller, h.lease, (version) =>
-      shown.push(version),
-    );
+    const first = attach(h, { onShown: (version) => shown.push(version) });
+    const second = attach(h, { onShown: (version) => shown.push(version) });
     h.setDisk(WITH_DEFINITION);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -229,13 +246,7 @@ describe("outside changes in the Rendered view", () => {
   it("starts no parse while the writer's undo or redo waits, and shows the change after", async () => {
     using h = setup(LONG);
     let historyHolds = true;
-    const detach = registerRichExternalProjection(
-      h.controller,
-      h.lease,
-      () => {},
-      undefined,
-      () => historyHolds,
-    );
+    const detach = attach(h, { historyHoldsChanges: () => historyHolds });
     h.setDisk(WITH_DEFINITION);
     const refreshed = h.lease.refresh();
     await settle();
@@ -254,7 +265,7 @@ describe("outside changes in the Rendered view", () => {
 
   it("waits for a composition to settle, then shows the change", async () => {
     using h = setup("One.\n\nTwo.\n");
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const detach = attach(h);
     h.setComposing(true);
     h.setDisk("One.\n\nTwo!\n");
     const refreshed = h.lease.refresh();
@@ -270,7 +281,7 @@ describe("outside changes in the Rendered view", () => {
 
   it("keeps the parse the writer outdated, and shows both edits without parsing again", async () => {
     using h = setup(LONG);
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const detach = attach(h);
     h.setDisk(BOTH_ENDS);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -294,7 +305,7 @@ describe("outside changes in the Rendered view", () => {
 
   it("shows an outside change and saves while the writer keeps typing in Rendered", async () => {
     using h = setup(LONG);
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const detach = attach(h);
     h.setDisk(BOTH_ENDS);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -324,9 +335,7 @@ describe("outside changes in the Rendered view", () => {
     const drafts: string[] = [];
     h.lease.subscribe(() => drafts.push(h.lease.getSnapshot().draftSource));
     const shown: string[] = [];
-    const detach = registerRichExternalProjection(h.controller, h.lease, () =>
-      shown.push(h.session.session.draftSource),
-    );
+    const detach = attach(h, { onShown: () => shown.push(h.session.session.draftSource) });
     h.setDisk(BOTH_ENDS);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -347,8 +356,8 @@ describe("outside changes in the Rendered view", () => {
 
   it("goes on through the registration still attached when the other one leaves", async () => {
     using h = setup(LONG);
-    const first = registerRichExternalProjection(h.controller, h.lease, () => {});
-    const second = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const first = attach(h);
+    const second = attach(h);
     h.setDisk(BOTH_ENDS);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -366,7 +375,7 @@ describe("outside changes in the Rendered view", () => {
 
   it("does not parse again when only the selection moves during the parse", async () => {
     using h = setup(LONG);
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const detach = attach(h);
     h.setDisk(BOTH_ENDS);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -386,7 +395,7 @@ describe("outside changes in the Rendered view", () => {
 
   it("keeps the file's text when the writer's edit cannot merge with it", async () => {
     using h = setup(LONG);
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const detach = attach(h);
     h.setDisk(WITH_DEFINITION);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -408,9 +417,7 @@ describe("outside changes in the Rendered view", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     using h = setup(LONG);
     const shown: number[] = [];
-    const detach = registerRichExternalProjection(h.controller, h.lease, (version) =>
-      shown.push(version),
-    );
+    const detach = attach(h, { onShown: (version) => shown.push(version) });
     h.setDisk(BOTH_ENDS);
     void h.lease.refresh();
     await settle();
@@ -455,12 +462,7 @@ describe("outside changes in the Rendered view", () => {
   it("hands a text the parser refuses to Source while the document waits, once", async () => {
     using h = setup(LONG);
     const refused: unknown[] = [];
-    const detach = registerRichExternalProjection(
-      h.controller,
-      h.lease,
-      () => {},
-      (error) => refused.push(error),
-    );
+    const detach = attach(h, { onRefused: (error) => refused.push(error) });
     h.setDisk(WITH_DEFINITION);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
@@ -482,23 +484,9 @@ describe("outside changes in the Rendered view", () => {
     expect(h.lease.getSnapshot()).toMatchObject({ pending: false, conflict: null });
   });
 
-  it("leaves a text the parser refuses to the document's usual handling, without looping", async () => {
-    using h = setup(LONG);
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
-    h.setDisk(WITH_DEFINITION);
-    void h.lease.refresh();
-    await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));
-    h.gate.refuse();
-    // The clean document takes the file; the view follows by its existing synchronization.
-    await vi.waitFor(() => expect(h.lease.getSnapshot().draftSource).toBe(WITH_DEFINITION));
-    expect(h.gate.calls).toHaveLength(1);
-    expect(h.lease.getSnapshot().pending).toBe(false);
-    detach();
-  });
-
   it("stops the parse and lets the document go on when it is detached", async () => {
     using h = setup(LONG);
-    const detach = registerRichExternalProjection(h.controller, h.lease, () => {});
+    const detach = attach(h);
     h.setDisk(WITH_DEFINITION);
     void h.lease.refresh();
     await vi.waitFor(() => expect(h.gate.calls).toHaveLength(1));

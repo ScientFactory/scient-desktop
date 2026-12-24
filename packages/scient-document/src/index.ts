@@ -1,12 +1,6 @@
 export {
   applyUserDocumentSource,
-  beginDocumentSave,
-  confirmDocumentSave,
   createDocumentSession,
-  rebaseLocalDocumentDraft,
-  receiveExternalDocumentSource,
-  resolveDocumentConflictWithDisk,
-  resolveDocumentConflictWithLocal,
   setDocumentMode,
   type DocumentExternalConflict,
   type DocumentMode,

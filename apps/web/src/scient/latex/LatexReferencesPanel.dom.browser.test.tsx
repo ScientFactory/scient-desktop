@@ -67,7 +67,6 @@ describe("References bibliography session", () => {
   const onClose = vi.fn();
   const onDraftChange = vi.fn();
   const write = vi.fn();
-  const unchangedFailure = new Error("Synthetic refusal without a native publication");
   let sequence = 0;
 
   type _Fixture = Awaited<ReturnType<typeof setup>>;
@@ -95,7 +94,6 @@ describe("References bibliography session", () => {
         });
       },
       classifyFailure: () => "terminal",
-      describeOutcome: (error) => (error === unchangedFailure ? "unchanged" : null),
       subscribe: () => () => {},
       project: () => {},
     });

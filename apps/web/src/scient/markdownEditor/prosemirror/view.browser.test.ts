@@ -199,7 +199,12 @@ describe("ScientMarkdownEditorView", () => {
     const view = controller.mount(host);
     controller.uploadImageFile(new File(["image"], "plot.png", { type: "image/png" }));
     const source = "Replacement document.\n";
-    expect(controller.receiveExternalSource({ source, revision: "r1" })).toBe("adopted");
+    controller.synchronizePersistence({
+      ...controller.session.session,
+      baselineSource: source,
+      baselineRevision: "r1",
+      draftSource: source,
+    });
 
     resolveUpload({ src: "assets/plot.png", alt: "Plot" });
     await uploadPromise;

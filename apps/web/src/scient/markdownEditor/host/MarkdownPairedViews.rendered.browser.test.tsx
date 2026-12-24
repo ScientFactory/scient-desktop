@@ -20,6 +20,7 @@ import { scientMarkdownSchema } from "../prosemirror/schema";
 import { ScientMarkdownEditorView, type ScientMarkdownUploadedImage } from "../prosemirror/view";
 import { MarkdownPairedViews } from "./MarkdownPairedViews";
 import type { MarkdownViewKind, MarkdownViewSwitch } from "./markdownViewSwitch";
+import { RenderedAlone } from "./renderedAlone.testkit";
 import {
   longParagraph,
   REFUSED_MARKER,
@@ -183,14 +184,14 @@ function openDocument(name: string, source: string) {
   })!;
 }
 
-/** A Rendered view on its own (not paired with Source) of an open document. */
+/** A Rendered view on its own (its Source not opened) of an open document. */
 async function renderRendered(lease: MarkdownPersistenceLease, ariaLabel: string) {
   const host = document.createElement("div");
   host.style.cssText = "display:flex;width:800px;height:300px";
-  const screen = await render(
-    <ScientMarkdownWorkspaceSurface persistence={lease} ariaLabel={ariaLabel} />,
-    { container: host, router: false },
-  );
+  const screen = await render(<RenderedAlone persistence={lease} ariaLabel={ariaLabel} />, {
+    container: host,
+    router: false,
+  });
   const editor = () => screen.container.querySelector<HTMLElement>(".ProseMirror");
   await expect.poll(editor).not.toBeNull();
   return { editor: () => editor()!, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
