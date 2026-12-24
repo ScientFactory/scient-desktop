@@ -315,6 +315,7 @@ function StoreList({
         <Link
           to="/settings/extensions/store/$instanceId"
           params={{ instanceId: providers[0]!.instanceId }}
+          search={query ? { q: query } : {}}
           className={SECTION_TITLE_LINK_CLASS}
         >
           {title}
@@ -359,11 +360,17 @@ function canReadStore(provider: ServerProvider) {
   return provider.driver === "codex" ? codexStoreReady(provider) : providerAvailable(provider);
 }
 
-function Store({ instanceId }: { readonly instanceId: string }) {
+function Store({
+  instanceId,
+  initialQuery,
+}: {
+  readonly instanceId: string;
+  readonly initialQuery: string;
+}) {
   const gt = useGT();
   const { environmentId, providers } = useExtensionsEnvironment();
   const provider = providers.find((item) => item.instanceId === instanceId);
-  const [search, setSearch] = useListState("search", "");
+  const [search, setSearch] = useListState("search", initialQuery);
   const query = useDebouncedValue(search.trim(), 300);
   const refreshPages = useRef<() => void>(null);
   const act = useAtomCommand(actOnProviderPlugin);
@@ -438,10 +445,16 @@ function Store({ instanceId }: { readonly instanceId: string }) {
     </>
   );
 }
-export function ProviderStorePage({ instanceId }: { readonly instanceId: string }) {
+export function ProviderStorePage({
+  instanceId,
+  query = "",
+}: {
+  readonly instanceId: string;
+  readonly query?: string | undefined;
+}) {
   return (
     <ExtensionsPage>
-      <Store instanceId={instanceId} />
+      <Store instanceId={instanceId} initialQuery={query} />
     </ExtensionsPage>
   );
 }

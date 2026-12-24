@@ -1,3 +1,4 @@
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -11,6 +12,7 @@ import {
   type AccountService,
   type AccountServiceAlternativeLink,
   accountServiceAlternatives,
+  accountServiceSearchText,
   accountServicesFrom,
   accountServiceTagline,
   isAccountRoute,
@@ -52,20 +54,18 @@ function AgentAccountServiceItem({ service }: { readonly service: AccountService
   );
 }
 
-/** The services in `category` whose name or description matches `query`. */
+/** The services in `category` that match `query`, best first. */
 export function accountServicesFor(
   category: string | undefined,
   query: string,
   resolve: MessageResolver,
 ): AccountService[] {
-  const needle = query.trim().toLowerCase();
-  return ACCOUNT_SERVICES.filter(
-    (service) =>
-      (category === undefined || service.categories.some((entry) => entry === category)) &&
-      (needle === "" ||
-        [service.name, accountServiceTagline(service, resolve), resolve(service.description)].some(
-          (text) => text.toLowerCase().includes(needle),
-        )),
+  return rankExtensions(
+    ACCOUNT_SERVICES.filter(
+      (service) => category === undefined || service.categories.some((entry) => entry === category),
+    ),
+    extensionSearchTerms(query),
+    (service) => accountServiceSearchText(service, resolve),
   );
 }
 

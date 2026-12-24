@@ -28,6 +28,7 @@ import { readBoundedBody } from "./MarketplaceBody.ts";
 import { resolveBrandIcon } from "./BrandIcons.ts";
 import { readPluginJson, tryLocalPluginRead } from "./LocalPluginFiles.ts";
 import { categoriesForClient } from "./discover/clientCategories.ts";
+import { extensionSearchTerms, rankExtensions } from "@t3tools/shared/scientExtensionSearch";
 
 const Name = Schema.String.check(
   Schema.isPattern(/^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,62}[a-zA-Z0-9])?$/),
@@ -551,48 +552,57 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
   )(
     function* (input: Omit<ProviderStoreSearchInput, "instanceId">) {
       const result = yield* listing();
-      const terms = (input.query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const terms = extensionSearchTerms(input.query ?? "");
       const shown = categoriesForClient(input.knownCategories);
-      const matching = result.entries.filter(
-        ({ entry }) =>
-          (!input.category ||
-            shown(storeCategories(entry.name, entry.category)).some(
-              (category) => category === input.category,
-            )) &&
-          terms.every((term) =>
-            `${entry.name} ${entry.description} ${entry.marketplace}`.toLowerCase().includes(term),
-          ),
-      );
       const [start, snapshot, extra] = (input.cursor || "0").split(":");
       const offset = Number(start);
-      const directory = !terms.length && !input.category;
+      const searching = terms.length > 0;
+      const directory = !searching && !input.category;
       if (
         !start ||
         !Number.isSafeInteger(offset) ||
         offset < 0 ||
         extra !== undefined ||
-        (snapshot !== undefined && (!directory || !/^-?[a-z0-9]+$/.test(snapshot)))
+        (snapshot !== undefined && (!(directory || searching) || !/^-?[a-z0-9]+$/.test(snapshot)))
       )
         return yield* Effect.fail({ message: "Invalid store cursor." });
-      let version = snapshot;
+      const listed = result.entries.filter(
+        ({ entry }) =>
+          !input.category ||
+          shown(storeCategories(entry.name, entry.category)).some(
+            (category) => category === input.category,
+          ),
+      );
+      const lost = snapshot !== undefined && !snapshots.has(snapshot);
+      // A search ranks with the counts at hand, and its later pages with the same ones or none.
+      let version = searching && !input.cursor ? latest : snapshot;
       // After a restart, a continuation may arrive before the first page
       // is refreshed. Recover its ranking when the public file is unchanged.
-      if (
-        directory &&
-        (!input.cursor || (snapshot && !snapshots.has(snapshot))) &&
-        matching.some(officialListing)
-      ) {
+      if (lost || (directory && !input.cursor && listed.some(officialListing)))
         version = yield* Cache.get(counts, OFFICIAL).pipe(Effect.orElseSucceed(() => latest));
-      }
-      if (snapshot && !snapshots.has(snapshot)) {
+      const installs = version === undefined ? undefined : snapshots.get(version);
+      const installed = ({ entry }: (typeof listed)[number]) => installs?.get(entry.id) ?? 0;
+      const matching = rankExtensions(
+        listed,
+        terms,
+        ({ entry }) => ({
+          name: entry.displayName,
+          description: `${entry.name} ${entry.marketplace} ${entry.description}`,
+        }),
+        {
+          tie: (left, right) =>
+            Number(Boolean(left.entry.disabledReason)) -
+              Number(Boolean(right.entry.disabledReason)) || installed(right) - installed(left),
+        },
+      );
+      if (snapshot !== undefined && !snapshots.has(snapshot)) {
         return {
           entries: [],
           total: matching.length,
           message: "Refresh the store to load the remaining plugins.",
         };
       }
-      if (version) {
-        const installs = snapshots.get(version)!;
+      if (directory && installs) {
         // Other configured marketplaces keep their positions.
         const official = matching.filter(officialListing);
         const rank = (item: (typeof official)[number]) => installs.get(item.entry.id) ?? -1;
@@ -622,7 +632,7 @@ export const makeSharedPluginStore = Effect.fn("makeSharedPluginStore")(function
           ? { nextCursor: String(offset + limit) + (version ? ":" + version : "") }
           : {}),
         // Only a page that starts with counted plugins is led by them.
-        ...(version && matching[0] && snapshots.get(version)?.has(matching[0].entry.id)
+        ...(directory && matching[0] && installs?.has(matching[0].entry.id)
           ? { order: "installs" as const }
           : {}),
         canAddOfficialStore: result.canAddOfficialStore,

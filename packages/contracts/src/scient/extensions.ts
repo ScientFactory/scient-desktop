@@ -930,6 +930,8 @@ export type DiscoverEntryInput = typeof DiscoverEntryInput.Type;
 export const DiscoverPage = Schema.Struct({
   message: Schema.optional(Schema.String),
   entries: Schema.Array(DiscoverEntry),
+  /** No entry names the search: these are the picks for its subject ("chemistry"). */
+  bySubject: Schema.optional(Schema.Boolean),
   nextCursor: Schema.optional(TrimmedNonEmptyString),
   fetchedAt: IsoDateTime,
 });

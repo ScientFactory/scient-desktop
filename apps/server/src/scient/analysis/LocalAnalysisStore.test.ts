@@ -253,7 +253,7 @@ describe("LocalAnalysisStore", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
-  it.effect("fails visibly instead of omitting an unreadable run receipt", () =>
+  it.effect("lists the other runs beside an unreadable receipt, which still fails by name", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -270,7 +270,7 @@ describe("LocalAnalysisStore", () => {
         "analysis",
         "runs",
         run.projectId,
-        run.receipt.runId,
+        "unreadable",
       );
       yield* fs.makeDirectory(runDirectory, { recursive: true });
       yield* fs.writeFileString(path.join(runDirectory, "run.json"), "{not-json");
@@ -278,11 +278,18 @@ describe("LocalAnalysisStore", () => {
       const loaded = yield* Effect.scoped(
         Effect.gen(function* () {
           const store = yield* LocalAnalysisStore;
-          return yield* store.loadRuns(run.projectId).pipe(Effect.result);
+          yield* store.persistRun(run);
+          return {
+            runs: yield* store.loadRuns(run.projectId),
+            named: yield* store.loadRun(run.projectId, "unreadable").pipe(Effect.result),
+          };
         }).pipe(Effect.provide(storeLayer)),
       );
-      expect(loaded._tag).toBe("Failure");
-      if (loaded._tag === "Failure") expect(loaded.failure.operation).toBe("decode-run");
+      expect(loaded.runs.map((entry) => entry.receipt.runId)).toEqual([run.receipt.runId]);
+      expect(loaded.named._tag).toBe("Failure");
+      if (loaded.named._tag === "Failure") {
+        expect(loaded.named.failure.operation).toBe("decode-run");
+      }
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
