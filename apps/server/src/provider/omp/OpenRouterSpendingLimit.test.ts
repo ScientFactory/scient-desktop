@@ -11,13 +11,13 @@ describe("openRouterSpendingLimit", () => {
     expect(openRouterSpendingLimit(provider, detail)).toBeUndefined();
   });
 
-  it("does not claim a limit never resets when it cannot read the date", () => {
+  it("still names the limit when it cannot read the reset date", () => {
     const limit = openRouterSpendingLimit(
       "openrouter",
       "403 Workspace daily budget of $1,000.00 exceeded. $1,000.40 of $1,000.00 used; resets soon.",
     );
-    expect(limit?.resetAt).toBeUndefined();
-    expect(limit?.message).toContain("$1,000.00 spending limit");
-    expect(limit?.message).toContain("Wait for the limit to reset");
+    expect(limit).toEqual({
+      message: "OpenRouter spending limit reached ($1,000.40 of $1,000.00 used).",
+    });
   });
 });

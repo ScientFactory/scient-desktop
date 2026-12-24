@@ -8,6 +8,7 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy"; // SCIENT-FORK
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -1463,9 +1464,11 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
     ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
     : null;
   const label = warning
-    ? resetTime
-      ? m(msg`Usage limit reached. Retry after ${{ resetTime }}.`)
-      : m(msg("Usage limit reached."))
+    ? // SCIENT-FORK: the card above the composer says when it resets, or what to do.
+      (openRouterLimitCopy(item.failure.code, m)?.title ??
+      (resetTime
+        ? m(msg`Usage limit reached. Retry after ${{ resetTime }}.`)
+        : m(msg("Usage limit reached."))))
     : props.row.summary;
   const color = warning ? theme.warningForeground : theme.danger;
   const verificationUrl = item.failure.verificationUrl;

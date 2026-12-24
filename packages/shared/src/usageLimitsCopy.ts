@@ -14,9 +14,22 @@ import {
   type LimitPool,
   type LimitPresentations,
   limitsNotice as limitsNoticeWith,
+  OPENROUTER_SPENDING_LIMIT_CODE,
   type ResetCreditChoice,
   resetCountdown,
 } from "./usageLimits.ts";
+
+// SCIENT-FORK:START — a limit set in OpenRouter, not by the model's provider or in Scient.
+/** What limit notices say for a spending limit set in OpenRouter; null for any other limit. */
+export const openRouterLimitCopy = (code: string | null | undefined, m: M) =>
+  code === OPENROUTER_SPENDING_LIMIT_CODE
+    ? {
+        title: m(msg("OpenRouter spending limit reached")),
+        /** In place of a reset time, which a lifetime limit does not have. */
+        hint: m(msg("Raise it in OpenRouter or choose another model")),
+      }
+    : null;
+// SCIENT-FORK:END
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

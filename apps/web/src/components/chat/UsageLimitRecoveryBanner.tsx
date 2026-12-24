@@ -13,6 +13,7 @@ import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
+import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy"; // SCIENT-FORK
 import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
@@ -125,6 +126,7 @@ function usageLimitRecoveryBannerItem(
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
+  const openRouterLimit = openRouterLimitCopy(errorCode, resolve); // SCIENT-FORK
   const resetDescription =
     props.isRetry && displayPassed
       ? resolve(msg("Waiting to retry"))
@@ -134,14 +136,14 @@ function usageLimitRecoveryBannerItem(
           : resetPassed
             ? resolve(msg`Reset ${{ time: formattedTime }}`)
             : resolve(msg`Resets ${{ time: formattedTime }}`)
-        : resolve(msg("Reset time unavailable; retry manually"));
+        : (openRouterLimit?.hint ?? resolve(msg("Reset time unavailable; retry manually")));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: resolve(msg("Usage limit reached")),
+      title: openRouterLimit?.title ?? resolve(msg("Usage limit reached")),
       description: resetDescription,
       actions: recoveryActions,
     };

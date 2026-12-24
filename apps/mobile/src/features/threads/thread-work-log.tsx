@@ -70,6 +70,7 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { openRouterLimitCopy } from "@t3tools/shared/usageLimitsCopy"; // SCIENT-FORK
 // SCIENT-FORK:START — a requested MCP sign-in follows the chat's live MCP status.
 import {
   isMcpSignInRequestNotice,
@@ -1178,9 +1179,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
     const label = warning
-      ? resetTime
-        ? gt`Usage limit reached. Retry after ${{ resetTime }}.`
-        : gt`Usage limit reached.`
+      ? // SCIENT-FORK: the card above the composer says when it resets, or what to do.
+        (openRouterLimitCopy(failureItem.failure.code, messages)?.title ??
+        (resetTime
+          ? gt`Usage limit reached. Retry after ${{ resetTime }}.`
+          : gt`Usage limit reached.`))
       : row.summary;
     const errorRow = (
       <WorkLogPressable

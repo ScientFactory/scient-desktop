@@ -11,13 +11,13 @@ const SPENT_LIMIT =
 
 export interface OpenRouterSpendingLimit {
   readonly message: string;
-  /** ISO time the limit resets; absent when it never does. */
+  /** ISO time the limit resets; absent when it never does or the text gives no readable time. */
   readonly resetAt?: string;
 }
 
 /**
- * What to tell the person when OpenRouter's own limit stopped a turn, or undefined for any other
- * failure. The provider's text speaks of a "workspace" and an "org admin" without naming OpenRouter.
+ * The spending limit set in OpenRouter that stopped a turn, or undefined for any other failure.
+ * The provider's own text speaks of a "workspace" and an "org admin" without naming OpenRouter.
  */
 export function openRouterSpendingLimit(
   provider: string | undefined,
@@ -32,9 +32,7 @@ export function openRouterSpendingLimit(
       ? undefined
       : Option.getOrUndefined(DateTime.make(resets).pipe(Option.map(DateTime.formatIso)));
   return {
-    message: `This model runs through OpenRouter, where a ${limit} spending limit has been reached (${used} used). ${
-      resets === undefined ? "The limit does not reset. Ask" : "Wait for the limit to reset, ask"
-    } whoever manages your OpenRouter account to raise it, or choose another model.`,
+    message: `OpenRouter spending limit reached (${used} of ${limit} used).`,
     ...(resetAt === undefined ? {} : { resetAt }),
   };
 }

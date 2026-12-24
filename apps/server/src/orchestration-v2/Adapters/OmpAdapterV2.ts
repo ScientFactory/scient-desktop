@@ -43,6 +43,7 @@ import {
 import type { OmpRpcFrameTrace, OmpRpcNotification } from "effect-omp-rpc/client";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { OPENROUTER_SPENDING_LIMIT_CODE } from "@t3tools/shared/usageLimits"; // SCIENT-FORK
 import { toMcpCapabilities } from "../../mcp/McpInvocationContext.ts";
 import { PreviewAutomationBroker } from "../../mcp/PreviewAutomationBroker.ts";
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
@@ -1367,12 +1368,16 @@ export const makeOmpAdapterV2 = Effect.fn("makeOmpAdapterV2")(function* (
                       ? {}
                       : { failureCode: update.failureCode }),
                     ...(update.httpStatus === undefined ? {} : { httpStatus: update.httpStatus }),
-                    // SCIENT-FORK:START — a limit that resets gets the usage-limit notice, which
-                    // can resume then; one that never does keeps its message on screen.
-                    ...(spendingLimit === undefined ? {} : { failureCode: "usage-limit" }),
-                    ...(spendingLimit?.resetAt === undefined
+                    // SCIENT-FORK:START — the code lets clients name OpenRouter in the limit notice.
+                    ...(spendingLimit === undefined
                       ? {}
-                      : { failureClass: "usage_limit" as const, resetAt: spendingLimit.resetAt }),
+                      : {
+                          failureClass: "usage_limit" as const,
+                          failureCode: OPENROUTER_SPENDING_LIMIT_CODE,
+                          ...(spendingLimit.resetAt === undefined
+                            ? {}
+                            : { resetAt: spendingLimit.resetAt }),
+                        }),
                     // SCIENT-FORK:END
                     ...(update.stopReason === undefined ? {} : { stopReason: update.stopReason }),
                     broken,
