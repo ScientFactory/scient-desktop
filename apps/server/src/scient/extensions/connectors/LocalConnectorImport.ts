@@ -81,26 +81,41 @@ export type ImportedServer = ImportedProgram | ImportedRemote;
 export const isRemote = (server: ImportedServer): server is ImportedRemote => "url" in server;
 
 /** Names of what signs a request in, beside a key's own. */
-const SESSION_NAME = /authorization|session|signature|cookie|jwt/i;
+const SESSION_NAME = /(?:authorization|session(?:[_-]?id)?|signature|cookies?|jwt)$/i;
 
 export const looksLikeKey = (name: string) => KEY_NAME.test(name.replaceAll("-", "_"));
 
 /** A URL's part before its host that holds a password. */
 const URL_PASSWORD = /^[a-z][\w+.-]*:\/\/[^/\s]*:[^/\s]*@/i;
 
-/** The letters-and-digits groups of `value` that switch between the two at least `times` times. */
-const switchingGroups = (value: string, times: number) =>
-  (value.match(/[A-Za-z0-9]+/g) ?? []).filter(
-    (group) => (group.match(/[A-Za-z](?=\d)|\d(?=[A-Za-z])/g) ?? []).length >= times,
-  );
+const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
 
-/**
- * A long random token, whole or in groups, such as a UUID. Ordinary words carry at most a number
- * at their end (`us-central1`, `study-project-2026`).
- */
-const looksRandom = (value: string) =>
-  /^\S{20,}$/.test(value) &&
-  (switchingGroups(value, 3).length > 0 || switchingGroups(value, 1).length >= 4);
+/** Whether letters and digits read as words with at most one number: `postgres14prod`, `2026`. */
+const isWordy = (group: string) => {
+  if (group.length <= 4) return true;
+  if (group.length >= 16 && /[bcdfghjklmnpqrstvwxz]{6}/i.test(group)) return false;
+  const pieces = group.match(/[A-Z]?[a-z]+|[A-Z]+|\d+/g) ?? [];
+  const words = pieces.filter((piece) => !/\d/.test(piece));
+  const numbers = pieces.filter((piece) => /\d/.test(piece));
+  const letters = words.join("").length;
+  return (
+    numbers.length <= 1 &&
+    (numbers[0]?.length ?? 0) <= (letters > 0 ? 4 : 8) &&
+    words.every((word) => word.length <= 20) &&
+    letters >= words.length * 3
+  );
+};
+
+/** Whether `value`, of at least `length` characters, is a random token, whole or in groups. */
+const looksRandom = (value: string, length: number) => {
+  if (value.length < length || /\s/.test(value)) return false;
+  const groups = value.match(/[A-Za-z0-9]+/g) ?? [];
+  const mixed = groups.filter((group) => /\d/.test(group) && /[A-Za-z]/.test(group));
+  return UUID.test(value) || mixed.length >= 4 || !groups.every(isWordy);
+};
+
+const isPath = (value: string) => /^(?:[~/\\]|[A-Za-z]:\\)/.test(value);
+const isHost = (value: string) => /^[\w-]+(?:\.[\w-]+)+(?::\d+)?$/.test(value);
 
 /**
  * Whether a variable or header another app sets is a key, by its names or its value. A value the
@@ -110,13 +125,16 @@ const looksRandom = (value: string) =>
 export const isImportedKey = (
   name: string,
   filled: { readonly value: string; readonly names: ReadonlyArray<string> },
-) =>
-  [name, ...filled.names].some((each) => looksLikeKey(each) || SESSION_NAME.test(each)) ||
-  URL_PASSWORD.test(filled.value.trim()) ||
-  (!/^(?:[~/\\]|[A-Za-z]:\\)/.test(filled.value.trim()) &&
-    (looksRandom(filled.value.trim()) ||
-      (filled.names.length > 0 &&
-        switchingGroups(filled.value, 2).some((group) => group.length >= 8))));
+) => {
+  const value = filled.value.trim();
+  if ([name, ...filled.names].some((each) => looksLikeKey(each) || SESSION_NAME.test(each)))
+    return true;
+  if (URL_PASSWORD.test(value)) return true;
+  if (isPath(value)) return false;
+  return isHost(value)
+    ? value.split(/[.:]/).some((label) => looksRandom(label, 20))
+    : looksRandom(value, filled.names.length > 0 ? 8 : 20);
+};
 
 /** `text` with its `${NAME}` references filled in from `env`, and what they name. */
 export const fillReferences = (text: string, env: Readonly<Record<string, string | undefined>>) => {
@@ -434,10 +452,16 @@ const isKeyHeader = (name: string) => looksLikeKey(name) || SESSION_NAME.test(na
 const withoutDefaults = (text: string) =>
   text.replace(REFERENCE, (_match, name: string) => `\${${name}}`);
 
-/** Whether a query holds a key, by a parameter's name or its value. */
+/** Whether a query holds a key. Ids and settings such as `auth=oauth` belong in an address. */
 const hasKeyInQuery = (address: string) =>
   [...new URLSearchParams(address.split("#")[0]!.split("?").slice(1).join("?"))].some(
-    ([name, value]) => value !== "" && isImportedKey(name, { value, names: [] }),
+    ([name, value]) =>
+      value !== "" &&
+      (/^o?auth$/i.test(name)
+        ? looksRandom(value, 20)
+        : /(?:^|[_-]|[a-z](?=I))id$/i.test(name) && !SESSION_NAME.test(name)
+          ? false
+          : isImportedKey(name, { value, names: [] })),
   );
 
 /** An address without its query, sign-in or defaults, for display. */

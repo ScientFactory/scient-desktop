@@ -46,11 +46,19 @@ describe("an imported server's keys", () => {
     expect(isKey("X-Org", "ab12", ["SESSION"])).toBe(true);
     expect(isKey("LAB", "a1b2c3d4", ["LAB"])).toBe(true);
     expect(isKey("X-Lab", "3f2a9c1e-7b4d-4e8a-9c3f-1a2b3c4d5e6f")).toBe(true);
+    expect(isKey("X-Lab", "dfffcbcc-9ad7-4622-8130-6904283444ae")).toBe(true);
     expect(isKey("X-Lab", "ab12-cd34-ef56-gh78-ij90")).toBe(true);
+    expect(isKey("X-Lab", "qJxWbTrLmVkZpYhNcFsDgRtQwXbKvMzP")).toBe(true);
     // Hidden, these would blank out ordinary results.
     expect(isKey("REGION", "us-east-1", ["AWS_REGION"])).toBe(false);
     expect(isKey("ROOT", "/Users/lab/projects/study-2026/data")).toBe(false);
-    for (const plain of ["study-project-2026-release", "eastus2", "python3", "us-central1"])
+    for (const plain of [
+      "study-project-2026-release",
+      "eastus2",
+      "us-central1",
+      "postgres14prod.example",
+      "MyLongLaboratoryProjectName",
+    ])
       expect(isKey("PLAIN", plain, ["PLAIN"])).toBe(false);
   });
 
@@ -79,6 +87,11 @@ describe("an imported server's keys", () => {
       "https://lab.example/${LAB:-3f2a9c1e-7b4d-4e8a-9c3f-1a2b3c4d5e6f}/mcp",
     ])
       expect(importedRemoteInput(server(url), env)).toEqual({ keyInAddress: true });
+    for (const url of [
+      "https://lab.example/mcp?auth=oauth&session_timeout=120",
+      "https://lab.example/mcp?tenant_id=dfffcbcc-9ad7-4622-8130-6904283444ae",
+    ])
+      expect(importedRemoteInput(server(url), env)).toEqual({ url });
     expect(importedRemoteInput(server("https://${LAB_HOST}/mcp"), env)).toEqual({
       url: "https://cluster1.example/mcp",
     });
