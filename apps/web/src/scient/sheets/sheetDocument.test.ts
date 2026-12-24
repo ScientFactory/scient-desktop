@@ -15,7 +15,7 @@ type Sent = Parameters<typeof saveOfficeFile>[0];
 let disk: Uint8Array<ArrayBuffer>;
 let name = 0;
 beforeEach(() => {
-  vi.stubGlobal("window", {});
+  vi.stubGlobal("window", new EventTarget());
   send.mockReset();
   disk = new Uint8Array([1]);
   name++;

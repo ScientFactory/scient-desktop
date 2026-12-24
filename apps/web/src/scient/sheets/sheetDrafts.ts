@@ -25,10 +25,13 @@ export interface DraftState {
   readonly year: number;
   /** Saves that were sent. Until their answer is known, the file may be one of these versions already. */
   readonly sends?: readonly SentSave[] | undefined;
-  /** The session was closed with this stored, so it sent no save besides these. */
-  readonly rests?: boolean | undefined;
-  /** The file was found changed. That holds until someone decides, even if it is back as it was. */
-  readonly changed?: boolean | undefined;
+  /** The session that was closed with this stored, so that it sent no save besides these. Not true of a later one. */
+  readonly rests?: string | undefined;
+  /**
+   * The file was found changed. That holds until someone decides, even if it is back as it was. `unsure`: it is the
+   * version these go with, but nothing tells whether they were saved after it.
+   */
+  readonly changed?: true | "unsure" | undefined;
   /** What else had changed in the file these edits were brought to. Told until they are saved, or it is dismissed. */
   readonly outside?:
     | (OutsideChanges & {
@@ -50,6 +53,20 @@ export interface SheetDraft {
   readonly base: ArrayBuffer;
   readonly state: DraftState;
   readonly commands: readonly SheetCommand[];
+}
+
+export interface ClaimedDraft {
+  readonly draft: SheetDraft | undefined;
+  /** The session that had it until now. */
+  readonly from?: string | undefined;
+}
+
+/** Earlier builds kept only the last save that was sent, as `sent`. */
+export function withSends<T extends { readonly sends?: readonly SentSave[] | undefined }>(
+  kept: T & { readonly sent?: SentSave | undefined },
+): T {
+  const { sent, ...rest } = kept;
+  return sent ? { ...(rest as unknown as T), sends: [sent] } : kept;
 }
 
 const stores = ["bases", "states", "commands"];
@@ -137,16 +154,18 @@ function write(
  * draft of its file first. From then on, an earlier one can still get answers but no longer changes what is kept.
  */
 export const sheetDrafts = {
-  claim: (key: string, owner: string): Promise<{ readonly draft: SheetDraft | undefined }> =>
+  claim: (key: string, owner: string): Promise<ClaimedDraft> =>
     transact(async (transaction) => {
       const states = transaction.objectStore("states");
+      const last = answer<string | undefined>(states.get(ownerOf(key)));
       states.put(owner, ownerOf(key));
-      const [base, state, commands] = await Promise.all([
+      const [from, base, state, commands] = await Promise.all([
+        last,
         answer<ArrayBuffer | undefined>(transaction.objectStore("bases").get(key)),
         answer<DraftState | undefined>(states.get(key)),
         answer<SheetCommand[]>(transaction.objectStore("commands").getAll(commandsOf(key))),
       ]);
-      return { draft: base && state ? { base, state, commands } : undefined };
+      return { from, draft: base && state && { base, state: withSends(state), commands } };
     }),
   /** Claims it later on, unless it is a list of edits other than these. Tells whether it is claimed. */
   take: (key: string, owner: string, names: readonly string[]): Promise<boolean> =>

@@ -18,7 +18,13 @@ import type { createWorkerClient } from "~/components/files/office/worker-rpc";
 
 import { randomUUID } from "~/lib/utils";
 import { officeRevision, saveOfficeFile } from "../office/saveOfficeFile";
-import { type DraftState, type OutsideChanges, type SheetDraft, sheetDrafts } from "./sheetDrafts";
+import {
+  type ClaimedDraft,
+  type DraftState,
+  type OutsideChanges,
+  type SheetDraft,
+  sheetDrafts,
+} from "./sheetDrafts";
 import { allOfIt, savedNotes } from "./savedNotes";
 import type { KeptEdits } from "./sheetEditProtocol";
 import type { SheetGridHandle } from "./sheetGrid";
@@ -83,6 +89,8 @@ export interface SheetState {
   readonly canRedo: boolean;
   /** The file changed outside this window, and there are edits it does not have. */
   readonly changed: boolean;
+  /** With `changed`: the file is as they left it, but it may have had them in between. */
+  readonly unsure: boolean;
   readonly message: SheetMessage | undefined;
   /** Whether there are edits that only this window has. */
   readonly unkept: boolean;
@@ -103,6 +111,7 @@ const opening: SheetState = {
   canUndo: false,
   canRedo: false,
   changed: false,
+  unsure: false,
   message: undefined,
   unkept: false,
   notes: undefined,
@@ -111,14 +120,15 @@ const opening: SheetState = {
 };
 
 /**
- * The state after a save that is in the file, though its answer did not arrive. Or it did, nothing here could be told
- * so, and the file was put back to it since. Then nobody can tell whether the file had the later edits too: `unsure`.
+ * The state for a file that is as one of these saves, or the last, left it. If the session did not end properly, it may
+ * have saved the later edits too with nothing here able to take note, and the file was put back since: `unsure`.
  */
 function arrived(state: DraftState, revision: string, unsure: boolean): DraftState {
   const sent = state.sends?.find((one) => one.revision === revision);
-  if (!sent) return state;
+  const changed = state.changed ?? (unsure ? "unsure" : undefined);
+  if (!sent) return state.revision === revision ? { ...state, changed } : state;
   const { count: saved, more: behind } = sent;
-  const rest = { sends: undefined, changed: unsure || undefined, outside: undefined };
+  const rest = { sends: undefined, changed: unsure ? changed : undefined, outside: undefined };
   return { ...state, ...rest, revision, saved, behind };
 }
 
@@ -146,6 +156,13 @@ const namesOf = ({ by, was = [] }: DraftState, before: readonly string[]) => [
 const latest = new Map<string, string>();
 /** The edits that a file was last shown with, by name. Keep and Discard are about those. */
 const shown = new Map<string, string>();
+/** The documents that have edits which the draft store was not told to be at rest. */
+const active = new Map<string, SheetDocument>();
+/** The page is about to go. An update asks with the first; the app quits without either of them, but for the last. */
+const endings = ["beforeunload", "pagehide", "scient:quit"];
+const end = () => {
+  for (const document of active.values()) document.end();
+};
 /** What documents of each file still have to do after they were closed. */
 const closing = new Map<string, Promise<void>>();
 
@@ -259,8 +276,7 @@ export class SheetDocument {
       return engine.call("open", input, { transfer: [input.bytes], signal });
     }
     // Another session had the file in the meantime, so what is known here of its draft is out of date.
-    if (this.loading && !(await sheetDrafts.owned(this.key, this.owner).catch(() => true)))
-      this.loading = undefined;
+    if (this.loading && !(await this.resumed())) this.loading = undefined;
     await (this.loading ??= this.load());
     signal.throwIfAborted();
     const { locale, year } = this.draft;
@@ -302,7 +318,7 @@ export class SheetDocument {
         ...this.draft,
         outside: lasting ? { ...outside, edits: this.commands.length } : undefined,
       };
-      if (this.commands.length > 0) await this.keepAll();
+      if (this.commands.length > 0) await this.keepLeft();
       else await this.drop();
       this.update({
         ...can,
@@ -349,6 +365,13 @@ export class SheetDocument {
     return { ...value, layout: { ...again.layout, info: value.layout.info } };
   }
 
+  /** Whether this session can go on after a close. What the store was told then must not hold any longer. */
+  private resumed(): Promise<boolean> {
+    if (!this.kept) return sheetDrafts.owned(this.key, this.owner).catch(() => true);
+    this.draft = { ...this.draft, rests: undefined };
+    return sheetDrafts.update(this.key, this.owner, this.draft).catch(() => false);
+  }
+
   /** That edits are not kept comes first, whatever else there is to say. */
   private afterStorage(message: SheetMessage | undefined): SheetMessage | undefined {
     const now = this.state.message;
@@ -368,10 +391,14 @@ export class SheetDocument {
 
   private async load() {
     latest.set(this.key, this.owner);
+    active.set(this.key, this);
+    for (const ending of endings) window.addEventListener(ending, end);
     const revision = await officeRevision(new Uint8Array(this.original));
     const { locale, year } = this.draft;
     const fresh = { by: randomUUID(), revision, saved: 0, locale, year };
-    let stored = await sheetDrafts.claim(this.key, this.owner).catch(() => undefined);
+    let stored: ClaimedDraft | undefined = await sheetDrafts
+      .claim(this.key, this.owner)
+      .catch(() => undefined);
     let resolve = this.decided ? "ask" : this.resolve;
     this.decided = true;
     this.base = this.original;
@@ -380,7 +407,7 @@ export class SheetDocument {
     this.outdated = false;
     this.attempt = undefined;
     this.undecided = undefined;
-    this.update({ changed: false, unkept: false });
+    this.update({ changed: false, unsure: false, unkept: false });
     for (;;) {
       this.draft = fresh;
       this.filled = !stored || stored.draft !== undefined;
@@ -409,10 +436,12 @@ export class SheetDocument {
         resolve = "ask";
         continue;
       }
-      const state = arrived(found.state, revision, !left && !found.state.rests);
-      const changed = state.changed === true || state.revision !== revision;
+      const { rests } = found.state;
+      const ended = rests !== undefined && rests === stored?.from;
+      const state = arrived(found.state, revision, !left && !ended);
+      const changed = state.revision !== revision ? true : state.changed;
       const unsaved =
-        changed || state.behind
+        changed !== undefined || state.behind
           ? unsavedAfter(found.commands, state.saved)
           : found.commands.length > state.saved;
       if (!unsaved || resolve === "discard") {
@@ -424,7 +453,7 @@ export class SheetDocument {
         resolve = "ask";
         continue;
       }
-      await this.takeUp({ ...found, state }, left !== undefined, changed, resolve);
+      await this.takeUp({ ...found, state: { ...state, changed } }, left !== undefined, resolve);
       return;
     }
   }
@@ -457,8 +486,9 @@ export class SheetDocument {
   }
 
   /** Goes on with a draft, or has it wait if the file is no longer what it was made for. */
-  private async takeUp(found: SheetDraft, live: boolean, changed: boolean, resolve: Resolve) {
+  private async takeUp(found: SheetDraft, live: boolean, resolve: Resolve) {
     const { base, state, commands } = found;
+    const { changed } = state;
     if (!changed && !state.behind) {
       this.base = base;
       this.commands = [...commands];
@@ -466,7 +496,7 @@ export class SheetDocument {
       // A name of its own: what is added now is not what another session may have added.
       const was = [...(state.was ?? []), { by: state.by, count: commands.length }];
       this.draft = { ...state, by: this.draft.by, was };
-      await (live ? this.keepAll() : this.setDraft(this.draft));
+      await (live ? this.keepLeft() : this.setDraft(this.draft));
       return;
     }
     this.brings = resolve === "keep" || !changed;
@@ -477,15 +507,14 @@ export class SheetDocument {
       commands,
       saved: state.saved,
     };
-    const known = changed ? { ...state, changed: true } : state;
     const names = namesOf(state, this.before);
     if (live) {
-      const kept = await this.begin({ ...found, state: known }).catch(() => false);
+      const kept = await this.begin(found).catch(() => false);
       if (kept) this.forget();
       else this.update({ message: { kind: "unkept" }, unkept: true });
-    } else await sheetDrafts.update(this.key, this.owner, known).catch(() => false);
+    } else await sheetDrafts.update(this.key, this.owner, state).catch(() => false);
     this.before = names;
-    this.update({ changed: true });
+    this.update({ changed: true, unsure: changed === "unsure" });
   }
 
   /** The workbook with the edits that wait for a decision in it, for the person to keep beside the changed file. */
@@ -664,11 +693,19 @@ export class SheetDocument {
 
   private keep(command: SheetCommand) {
     const index = this.commands.push(command) - 1;
+    this.goesOn();
     this.taken = false;
     if ((command.kind === "undo" || command.kind === "redo") && !this.unsaved)
       this.undone = this.commands.length;
     if (this.kept) this.add(() => sheetDrafts.append(this.key, this.owner, index, command));
     else void this.keepAll();
+  }
+
+  /** Stores what this window had. If that fails, the store has it from a session that may have ended. */
+  private async keepLeft(): Promise<void> {
+    await this.keepAll();
+    this.ended = !this.kept;
+    this.goesOn();
   }
 
   private keepAll(): Promise<void> {
@@ -718,11 +755,14 @@ export class SheetDocument {
   private undone = 0;
 
   /** Writes down what the file has of the lists that the store may still have. */
-  private note() {
+  private note(rests?: string): boolean {
     const { by, was = [], revision, sends } = this.draft;
-    // Edits that were all undone are done with, like those that were saved.
-    const done = !this.unsaved && !this.attempt;
-    const saved = done ? this.commands.length : Math.max(this.draft.saved, this.undone);
+    // Edits that were all undone are done with, like those that were saved. Unless they are in a save that may still
+    // arrive: then it takes the undo to get rid of them.
+    const over = sends?.every(({ count }) => count >= this.undone) ?? true;
+    const done = !this.unsaved && !this.attempt && !sends?.length;
+    const undone = over ? this.undone : 0;
+    const saved = done ? this.commands.length : Math.max(this.draft.saved, undone);
     /** Of a list these edits go on from, or of one they took the place of as a whole. */
     const of = (count: number) => {
       const whole = (some: number) => (some >= count ? allOfIt : some);
@@ -730,15 +770,37 @@ export class SheetDocument {
         revision,
         saved: done ? allOfIt : saved > 0 ? whole(saved) : 0,
         sends: sends?.map((one) => ({ ...one, count: whole(one.count) })),
+        rests,
       };
     };
     const notes = [
       ...this.before.map((one) => [one, of(0)] as const),
       ...was.map((one) => [one.by, of(one.count)] as const),
-      [by, { revision, saved, sends }] as const,
+      [by, { revision, saved, sends, rests }] as const,
     ];
     const noted = savedNotes.add(this.key, Object.fromEntries(notes));
     this.leftover = !noted && this.filled;
+    return noted;
+  }
+
+  /**
+   * Whether it was noted that nothing else was sent. The page may stay after all, if an update is called off, and
+   * edits that could not be stored are gone on with when the file is opened again.
+   */
+  private ended = false;
+  private goesOn() {
+    if (this.ended && this.noteEnd()) this.ended = false;
+  }
+  private noteEnd(rests?: string): boolean {
+    const { by, revision, saved, sends } = this.draft;
+    if (!this.kept || this.writing > 0) return this.note(rests);
+    return savedNotes.add(this.key, { [by]: { revision, saved, sends, rests } });
+  }
+  /** Notes in the same moment, for there may be no other, that this session sent no save besides those known. */
+  end() {
+    if (this.waits || this.commands.length === 0) return;
+    this.ended = true;
+    this.noteEnd(this.owner);
   }
 
   /** The store is right about these edits. An answer to an earlier session can still come. */
@@ -753,11 +815,15 @@ export class SheetDocument {
     return this.queue(() => (this.kept ? write() : Promise.resolve(false)));
   }
 
+  /** How many changes to the store are not in it yet. */
+  private writing = 0;
   private queue(write: () => Promise<boolean>): Promise<void> {
+    this.writing += 1;
     this.keeping = this.keeping
       .then(write)
       .catch(() => false)
       .then((kept) => {
+        this.writing -= 1;
         if (kept) return;
         // The next edit writes everything again.
         this.kept = false;
@@ -871,7 +937,6 @@ export class SheetDocument {
     await this.setDraft({
       ...this.draft,
       sends: [...earlier, { revision, count }],
-      rests: undefined,
     });
     // Edits that could not be stored may fit by now. Then a lost answer does no harm.
     if (!this.kept) await this.keepAll();
@@ -917,7 +982,7 @@ export class SheetDocument {
         return false;
       }
       this.attempt = undefined;
-      const changed = failure === "revision_conflict" || this.draft.changed;
+      const changed = failure === "revision_conflict" ? true : this.draft.changed;
       const sends = untouched ? earlier : [...earlier, { revision, count }];
       await this.setDraft({ ...this.draft, sends, changed });
       if (failure === "revision_conflict") this.update({ changed: true });
@@ -972,7 +1037,7 @@ export class SheetDocument {
     }
     if (!this.unsaved && !state.changed) return true;
     if (!state.changed) void this.setDraft({ ...draft, changed: true });
-    this.update({ changed: true });
+    this.update({ changed: true, unsure: false });
     return false;
   }
 
@@ -997,9 +1062,12 @@ export class SheetDocument {
     // What is still being typed is kept in the same moment, before the file is let go.
     await new Promise((resolve) => setTimeout(resolve));
     if (this.closed) {
+      await this.loading?.catch(() => undefined);
       while (this.running.size > 0) await Promise.all(this.running);
       await this.keeping;
       if (this.commands.length > 0) await this.putAway();
+      const held = unstored.get(this.key)?.some(({ owner }) => owner === this.owner);
+      if (!held && active.get(this.key) === this) active.delete(this.key);
     }
     release?.();
   }
@@ -1011,11 +1079,14 @@ export class SheetDocument {
       this.kept = false;
       return this.drop();
     }
-    if (this.draft.sends?.length) await this.setDraft({ ...this.draft, rests: true });
+    await this.setDraft({ ...this.draft, rests: this.owner });
     if (this.kept) return;
-    if (this.draft.saved > 0) await this.tidy();
+    // With everything undone, what is left is the undo of a save that may still arrive.
+    if (this.draft.saved > 0 && this.unsaved) await this.tidy();
     else await this.keepAll();
-    if (!this.kept) this.hold();
+    if (this.kept) return;
+    this.end();
+    this.hold();
   }
 }
 

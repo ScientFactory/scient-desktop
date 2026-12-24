@@ -1,10 +1,12 @@
-import type { SentSave, SheetDraft } from "./sheetDrafts";
+import { type SentSave, type SheetDraft, withSends } from "./sheetDrafts";
 
 /** What the file has of a list of edits. */
 export interface SavedNote {
   readonly revision: string;
   readonly saved: number;
   readonly sends?: readonly SentSave[] | undefined;
+  /** As in `DraftState`: the session that ended with this noted. */
+  readonly rests?: string | undefined;
 }
 /** By the name of the list, `DraftState.by`. */
 type Notes = Readonly<Record<string, SavedNote>>;
@@ -21,7 +23,8 @@ function joined(before: Notes, notes: Notes): Notes {
   const all: Record<string, SavedNote> = { ...before };
   for (const [by, note] of Object.entries(notes)) {
     const one = all[by];
-    all[by] = one && one.saved > note.saved ? { ...one, sends: note.sends } : note;
+    all[by] =
+      one && one.saved > note.saved ? { ...note, revision: one.revision, saved: one.saved } : note;
   }
   return all;
 }
@@ -29,7 +32,8 @@ function joined(before: Notes, notes: Notes): Notes {
 function read(key: string): Notes {
   let written: Notes = {};
   try {
-    written = (JSON.parse(localStorage.getItem(itemOf(key)) ?? "{}") as Notes | null) ?? {};
+    const notes = (JSON.parse(localStorage.getItem(itemOf(key)) ?? "{}") as Notes | null) ?? {};
+    written = Object.fromEntries(Object.entries(notes).map(([by, one]) => [by, withSends(one)]));
   } catch {
     // Then this window only knows its own.
   }
@@ -66,8 +70,9 @@ export const savedNotes = {
    * make it into this list, for being typed after the last that could be stored.
    */
   applied(key: string, draft: SheetDraft): SheetDraft {
-    const { state, commands } = draft;
+    const { commands } = draft;
     const notes = read(key);
+    const state = { ...draft.state, rests: notes[draft.state.by]?.rests ?? draft.state.rests };
     const known = [{ by: state.by, count: commands.length }, ...(state.was ?? [])].flatMap(
       ({ by, count }) => {
         const note = notes[by];
@@ -93,8 +98,10 @@ export const savedNotes = {
       return { ...draft, state: { ...state, ...rest, revision, saved, behind, sends } };
     }
     const waiting = known.flatMap(({ sends }) => sends.filter((one) => one.count > state.saved));
-    const all = [...(state.sends ?? []), ...waiting];
-    const sends = [...new Map(all.map((one) => [one.revision, one])).values()];
+    // Of the same save, what is known of this very list tells more than what is known of one before it.
+    const sends = [...(state.sends ?? []), ...waiting]
+      .toSorted((one, other) => other.count - one.count)
+      .filter((one, at, all) => all.findIndex((same) => same.revision === one.revision) === at);
     return { ...draft, state: { ...state, sends } };
   },
 };

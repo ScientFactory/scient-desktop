@@ -35,11 +35,13 @@ type Engine = Parameters<SheetDocument["open"]>[0];
 type Sent = Parameters<typeof saveOfficeFile>[0];
 
 let disk: Uint8Array<ArrayBuffer>;
+const newWindow = () =>
+  Object.assign(new EventTarget(), { desktopBridge: { getSystemLocale: () => "en-US" } });
 let name = 0;
 beforeEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  vi.stubGlobal("window", { desktopBridge: { getSystemLocale: () => "en-US" } });
+  vi.stubGlobal("window", newWindow());
   const items = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (item: string) => items.get(item) ?? null,
@@ -102,7 +104,7 @@ function worker(): Engine {
   } as unknown as Engine;
 }
 
-async function open(
+function make(
   resolve: Resolve = "ask",
   save: typeof saveOfficeFile = store,
   Document = SheetDocument,
@@ -112,12 +114,15 @@ async function open(
     cwd: "/project",
     relativePath: `${name}.xlsx`,
   };
-  const original = new Uint8Array(disk).buffer;
-  const document = new Document(original, file, resolve, save);
-  const input = { bytes: original.slice(0) } as Parameters<SheetDocument["open"]>[1];
-  await document.open(worker(), input, new AbortController().signal);
+  return new Document(new Uint8Array(disk).buffer, file, resolve, save);
+}
+/** Shows it in a new worker, as is also done with one that was closed. */
+async function show(document: SheetDocument, signal = new AbortController().signal) {
+  const input = { bytes: document["original"].slice(0) } as Parameters<SheetDocument["open"]>[1];
+  await document.open(worker(), input, signal);
   return document;
 }
+const open = (...how: Parameters<typeof make>) => show(make(...how));
 
 const at = (cell: string) => parseCell(cell) ?? { row: 0, col: 0 };
 const box = (cells: string): CellBox => parseBox(cells) ?? { top: 0, left: 0, bottom: 0, right: 0 };
@@ -237,6 +242,7 @@ describe("a draft kept from an earlier window", () => {
     disk = new Uint8Array(makeWorkbook({ Data: sheetOf([[numberCell("A1", 1)]]) }));
     const first = await open();
     await run(first, enter("A1", "5"), undo);
+    await first["keeping"];
     // Another browser without locks between windows lets both edit.
     vi.stubGlobal("navigator", { language: "en-US" });
     const second = await open();
@@ -245,7 +251,7 @@ describe("a draft kept from an earlier window", () => {
     await first.close();
     await second.close();
     vi.unstubAllGlobals();
-    vi.stubGlobal("window", {});
+    vi.stubGlobal("window", newWindow());
     const third = await open();
     await third.save();
     expect(cell("A1")).toContain("<v>6</v>");
@@ -1463,24 +1469,33 @@ describe("keeping edits when the file changed", () => {
 
   describe("when Scient was closed in between", () => {
     const writes = ["claim", "take", "begin", "append", "update", "remove"] as const;
+    /** Of this window, and of the last one after it. */
+    let stores = new Set([sheetDrafts]);
     const failing = (...which: readonly (typeof writes)[number][]) => {
       const full = new DOMException("full", "QuotaExceededError");
-      const spies = which.map((write) => vi.spyOn(sheetDrafts, write).mockRejectedValue(full));
+      const spies = [...stores].flatMap((one) =>
+        which.map((write) => vi.spyOn(one, write).mockRejectedValue(full)),
+      );
       return () => spies.forEach((spy) => spy.mockRestore());
     };
     /** Only what is stored on the computer is left of the window before. */
     const restarted = async (resolve: Resolve = "ask") =>
       open(resolve, store, await nextDocument());
     const nextDocument = async () => {
-      const { window } = globalThis;
       vi.stubGlobal("window", undefined);
       vi.resetModules();
       const { SheetDocument: Next } = await import("./sheetDocument");
-      vi.stubGlobal("window", window);
+      stores = new Set([sheetDrafts, (await import("./sheetDrafts")).sheetDrafts]);
+      vi.stubGlobal("window", newWindow());
       return Next;
     };
-    /** Stops without closing the file. */
+    /** Stops without closing the file, or having the time to say so. */
     const stops = (document: SheetDocument) => document["unlock"]?.();
+    /** Quits, or loads the page again, with the file open. */
+    const quits = (document: SheetDocument, how = "pagehide") => {
+      window.dispatchEvent(new Event(how));
+      stops(document);
+    };
     const fresh = () => {
       name++;
       disk = new Uint8Array(book());
@@ -1867,6 +1882,346 @@ describe("keeping edits when the file changed", () => {
       },
     );
 
+    describe("with an undo of a save that may still arrive", () => {
+      const undone = async (value: string) => {
+        const later = await restarted();
+        expect(later.waits).toBe(false);
+        expect(later.snapshot()).toMatchObject({ dirty: true, changed: false });
+        await later.save();
+        await later.close();
+        await quiet(value);
+      };
+
+      it("keeps it when one write fails on closing, after an earlier save", async () => {
+        fresh();
+        const { save, arrives } = sending();
+        let saves = 0;
+        const document = await open("ask", (input) => (++saves === 1 ? store(input) : save(input)));
+        await run(document, enter("C3", "55"));
+        await document.save();
+        await run(document, enter("C3", "99"));
+        await document.save();
+        await run(document, undo);
+        await document["keeping"];
+        const failed = vi.spyOn(sheetDrafts, "update").mockRejectedValueOnce(new Error("busy"));
+        await document.close();
+        failed.mockRestore();
+        await arrives();
+        await undone("55");
+      });
+
+      it.each(["in this window", "in this window, still failing", "after a restart"])(
+        "keeps it when closing could not be stored, and the file is opened again before that: %s",
+        async (where) => {
+          fresh();
+          const { save, arrives } = sending();
+          const document = await open("ask", save);
+          await run(document, enter("C3", "55"));
+          await document.save();
+          await run(document, undo);
+          await document["keeping"];
+          const works = failing("update", "begin");
+          await document.close();
+          if (!where.includes("failing")) works();
+          if (where !== "after a restart") await (await open()).close();
+          works();
+          if (where !== "in this window") await (await restarted()).close();
+          await arrives();
+          expect(cell("C3")).toContain("<v>55</v>");
+          await undone("10");
+        },
+      );
+
+      it.each([false, true])(
+        "knows which edits it had, in a list that goes on from another: %s",
+        async (more) => {
+          fresh();
+          const { save, arrives } = sending();
+          await leave([enter("C3", "55")], new Uint8Array(disk));
+          const document = await open("ask", save);
+          await run(document, enter("C3", "99"));
+          await document["keeping"];
+          const works = failing("update", "begin");
+          await document.save();
+          works();
+          await document.close();
+          const next = await restarted();
+          expect(next["draft"].sends).toMatchObject([{ count: 2 }]);
+          await run(next, undo);
+          if (more) await run(next, enter("B14", "8"));
+          await next.close();
+          await arrives();
+          expect(cell("C3")).toContain("<v>99</v>");
+          await undone("55");
+          if (more) expect(cell("B14")).toContain("<v>8</v>");
+        },
+      );
+
+      it.each(["the store", "a note"])(
+        "asks when an earlier build left it in %s",
+        async (where) => {
+          fresh();
+          const document = await open("ask", async (input) => {
+            await store(input);
+            throw new TypeError("timeout");
+          });
+          await run(document, enter("C3", "99"));
+          await document.save();
+          await run(document, undo);
+          await document.close();
+          const { key, owner } = { key: document["key"], owner: document["owner"] };
+          const { draft } = await sheetDrafts.claim(key, owner);
+          const { sends, rests: _, ...state } = draft!.state;
+          const sent = { sent: sends![0] };
+          await sheetDrafts.update(
+            key,
+            owner,
+            where === "the store" ? { ...state, ...sent } : state,
+          );
+          const { by, revision } = state;
+          if (where === "a note")
+            localStorage.setItem(
+              `scient:sheet-saved:${key}`,
+              JSON.stringify({ [by]: { revision, saved: 0, ...sent } }),
+            );
+          const saved = disk;
+          const asked = await restarted();
+          expect(asked.snapshot()).toMatchObject({ changed: true, unsure: true });
+          expect(cell("C3", 1, await asked.mine())).toContain("<v>10</v>");
+          await asked.save();
+          await asked.close();
+          expect(disk).toBe(saved);
+          const kept = await restarted("keep");
+          await kept.save();
+          await kept.close();
+          await quiet("10");
+        },
+      );
+    });
+
+    /** 55 is saved, and that was stored. Then 99 is typed and stored too. */
+    const confirmed = async (save: typeof saveOfficeFile = store) => {
+      fresh();
+      const document = await open("ask", save);
+      await run(document, enter("C3", "55"));
+      await document.save();
+      await document["keeping"];
+      const earlier = disk;
+      await run(document, enter("C3", "99"));
+      await document["keeping"];
+      expect(document.snapshot()).toMatchObject({ dirty: true, unkept: false });
+      return { document, earlier };
+    };
+    /** From now on nothing on this computer can be written. */
+    const outage = () => {
+      const works = failing(...writes);
+      const { setItem, removeItem } = localStorage;
+      localStorage.setItem = localStorage.removeItem = () => {
+        throw new DOMException("full", "QuotaExceededError");
+      };
+      return () => {
+        works();
+        Object.assign(localStorage, { setItem, removeItem });
+      };
+    };
+    /** Asks, loses neither version, and goes on asking until someone decides. */
+    const asks = async (value: string) => {
+      const before = disk;
+      for (let times = 0; times < 2; times++) {
+        const asked = await restarted();
+        expect(asked.snapshot()).toMatchObject({ changed: true, unsure: true });
+        expect(cell("C3", 1, await asked.mine())).toContain(`<v>${value}</v>`);
+        await asked.save();
+        await asked.close();
+        expect(disk).toBe(before);
+      }
+    };
+    /** Has the edits as if nothing had happened, however often it is opened. */
+    const goesOn = async (value: string) => {
+      const before = disk;
+      for (let times = 0; times < 2; times++) {
+        const later = await restarted();
+        expect(later.waits).toBe(false);
+        expect(later.snapshot()).toMatchObject({ dirty: true, changed: false, message: undefined });
+        expect(disk).toBe(before);
+        if (times === 0) await later.close();
+        else await later.save();
+        if (times === 1) await later.close();
+      }
+      expect(cell("C3")).toContain(`<v>${value}</v>`);
+    };
+
+    describe("after a save that was confirmed", () => {
+      it.each(["closed", "stopped", "quit"])(
+        "asks when later edits were saved with nothing to tell so, and the file was put back: %s",
+        async (how) => {
+          const { document, earlier } = await confirmed();
+          const works = outage();
+          await document.save();
+          expect(cell("C3")).toContain("<v>99</v>");
+          expect(document.snapshot().message).toEqual({ kind: "leftover" });
+          if (how === "closed") await document.close();
+          else if (how === "quit") quits(document);
+          else stops(document);
+          works();
+          disk = earlier;
+          await asks("99");
+          const kept = await restarted("keep");
+          expect(kept.snapshot()).toMatchObject({ dirty: true, changed: false });
+          expect(disk).toBe(earlier);
+          await kept.save();
+          await kept.close();
+          await quiet("99");
+        },
+      );
+
+      it("lets go of them on Discard", async () => {
+        const { document, earlier } = await confirmed();
+        const works = outage();
+        await document.save();
+        await document.close();
+        works();
+        disk = earlier;
+        const discarded = await restarted("discard");
+        expect(discarded.snapshot()).toMatchObject({ dirty: false, changed: false });
+        await discarded.close();
+        await quiet("55");
+      });
+
+      it.each(["closed", "beforeunload", "pagehide", "scient:quit"])(
+        "goes on without a question when they were not saved: %s",
+        async (how) => {
+          const { document } = await confirmed();
+          if (how === "closed") await document.close();
+          else quits(document, how);
+          await goesOn("99");
+        },
+      );
+
+      it.each(["append", "claim"] as const)(
+        "goes on without a question when only the draft store failed before quitting: %s",
+        async (write) => {
+          const { document } = await confirmed();
+          const works = failing(...(write === "claim" ? writes : [write]));
+          quits(document);
+          works();
+          await goesOn("99");
+        },
+      );
+
+      it("asks when it was cut off, for they may have been saved", async () => {
+        const { document } = await confirmed();
+        stops(document);
+        await asks("99");
+      });
+
+      it("asks when nothing could be written from before closing, though they were not saved", async () => {
+        const { document } = await confirmed();
+        const works = outage();
+        await document.close();
+        works();
+        await asks("99");
+      });
+
+      it("asks when that save failed, and only the edits tell of it", async () => {
+        let saves = 0;
+        const { document } = await confirmed((input) =>
+          ++saves === 1 ? store(input) : Promise.reject(new TypeError("offline")),
+        );
+        const works = outage();
+        await document.save();
+        await document.close();
+        works();
+        expect(cell("C3")).toContain("<v>55</v>");
+        await asks("99");
+      });
+
+      it.each(["closed", "quit"])("does not trust an earlier session that was %s", async (how) => {
+        const { document, earlier } = await confirmed();
+        if (how === "closed") await document.close();
+        else quits(document);
+        const next = await restarted();
+        const works = outage();
+        await next.save();
+        expect(cell("C3")).toContain("<v>99</v>");
+        await next.close();
+        works();
+        disk = earlier;
+        await asks("99");
+      });
+
+      it("does not trust the time before the same view went on", async () => {
+        const { document, earlier } = await confirmed();
+        await document.close();
+        await show(document);
+        expect(document.snapshot()).toMatchObject({ dirty: true, changed: false });
+        const works = outage();
+        await document.save();
+        expect(cell("C3")).toContain("<v>99</v>");
+        await document.close();
+        works();
+        disk = earlier;
+        await asks("99");
+      });
+
+      it("does not trust a close that this window went on from", async () => {
+        const { document, earlier } = await confirmed();
+        const works = failing(...writes);
+        await run(document, enter("B14", "8"));
+        await document.close();
+        const next = await open();
+        expect(next.snapshot()).toMatchObject({ dirty: true, unkept: true });
+        const all = outage();
+        await next.save();
+        expect(cell("C3")).toContain("<v>99</v>");
+        await next.close();
+        all();
+        works();
+        disk = earlier;
+        await asks("99");
+      });
+
+      it("does not trust an ending that was called off", async () => {
+        const { document, earlier } = await confirmed();
+        window.dispatchEvent(new Event("beforeunload"));
+        await run(document, enter("B14", "8"));
+        await document["keeping"];
+        const works = outage();
+        await document.save();
+        stops(document);
+        works();
+        disk = earlier;
+        await asks("99");
+      });
+
+      it("does not ask about a file closed before it was read", async () => {
+        const { document } = await confirmed();
+        await document.close();
+        const Next = await nextDocument();
+        const next = make("ask", store, Next);
+        const leaving = new AbortController();
+        const last = [...stores][1]!;
+        const { claim } = last;
+        let answer = () => {};
+        const waits = new Promise<void>((resolve) => (answer = resolve));
+        const claimed = vi
+          .spyOn(last, "claim")
+          .mockImplementation((...input) => waits.then(() => claim(...input)));
+        const opening = show(next, leaving.signal).catch(() => undefined);
+        await vi.waitFor(() => expect(claimed).toHaveBeenCalled());
+        leaving.abort();
+        vi.useFakeTimers({ toFake: ["setTimeout"] });
+        const closed = next.close();
+        // Everything that closing can do before the store answers.
+        await vi.advanceTimersByTimeAsync(0);
+        vi.useRealTimers();
+        answer();
+        await closed;
+        await opening;
+        await goesOn("99");
+      });
+    });
+
     it("still has an edit made after the last save that was confirmed", async () => {
       const { document, works } = await twice();
       await document.close();
@@ -1908,7 +2263,7 @@ describe("keeping edits when the file changed", () => {
       await run(document, enter("B14", "8"));
       await document["keeping"];
       expect(document.snapshot()).toMatchObject({ unkept: false, message: undefined });
-      stops(document);
+      quits(document);
       const later = await restarted();
       expect(later.snapshot()).toMatchObject({ dirty: true, changed: false });
       await later.save();

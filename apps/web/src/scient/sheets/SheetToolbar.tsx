@@ -100,7 +100,9 @@ export function SheetToolbar({ editing }: { readonly editing: SheetDocument }) {
           label={
             unplaced
               ? sheetMessage(unplaced, m, state).label
-              : gt`The file changed. Your edits are not in it.`
+              : state.unsure
+                ? gt`Your last edits are not in the file.`
+                : gt`The file changed. Your edits are not in it.`
           }
           detail={unplaced && sheetMessage(unplaced, m).detail}
         >
