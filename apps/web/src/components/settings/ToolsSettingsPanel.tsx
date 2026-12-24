@@ -296,20 +296,22 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           />
         );
       })}
-      <McpServerRows
-        environmentId={environmentId}
-        configs={configs}
-        canManage={canManage}
-        canEdit={canEdit}
-        editDisabledReason={editDisabledReason}
-        lockedReason={lockedReason}
-        onEdit={servers.edit}
-        signInNext={signInNext}
-        onSignInNextHandled={() => setSignInNext(null)}
-        sectionId="mcp-servers"
-        title={gt`MCP servers`}
-        // SCIENT-FORK: a new server is a connector, added in Extensions.
-      />
+      {/* SCIENT-FORK: servers saved here before; new ones are connectors. */}
+      {names.size > 0 ? (
+        <McpServerRows
+          environmentId={environmentId}
+          configs={configs}
+          canManage={canManage}
+          canEdit={canEdit}
+          editDisabledReason={editDisabledReason}
+          lockedReason={lockedReason}
+          onEdit={servers.edit}
+          signInNext={signInNext}
+          onSignInNextHandled={() => setSignInNext(null)}
+          sectionId="mcp-servers"
+          title={gt`MCP servers`}
+        />
+      ) : null}
       {canManage ? (
         <AgentMcpServerRows
           environmentId={environmentId}
