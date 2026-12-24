@@ -69,12 +69,12 @@ Store routes are `add`, `added` or `off`, never `connected`: a plugin's own
 sign-in, if any, happens in chat and is not visible here. A route without an
 inventory yet is `checking`. "Works with" lists the agents that have the service
 (connected or added), with the step each other agent still needs.
-`nextAccountServiceStep` picks the next route for the Discover row's **+**:
-ChatGPT's page first, since one ChatGPT connection serves Codex and Scient
-Agent, then a Claude store plugin, which one install gives Claude and Scient
-Agent, then the rest. An `add` installs in place through `useStoreInstall`, the
-store pages' own install, so a Claude plugin for Scient Agent goes into a Claude
-instance.
+The Discover row's **Connect**, the same whether or not an agent has the service, opens
+these routes in a card (`ConnectService.tsx`), the same list as the service's page,
+so the person picks the agent before anything opens or installs. The row, not the
+card, holds the state, so a sign-in finished after the card closed is still noticed.
+An `add` installs in place through `useStoreInstall`, the store pages' own install,
+so a Claude plugin for Scient Agent goes into a Claude instance.
 
 Links are never guessed. ChatGPT pages are built exactly as Codex builds its
 install links (`chatgpt.com/apps/<name with each other character as ->/<app id>`).
@@ -167,7 +167,7 @@ access.
     Projects (all projects or selected projects). A connector's
     optional `agents` list is stored on its record; delivery skips other agents
     with `agent-deselected`, and the proxy re-checks the session's agent on
-    every request. Discover's **+** asks for the agents first when more than one
+    every request. Discover's **Connect** asks for the agents first when more than one
     takes connectors.
   - **Tools** (connectors) — listed only on request ("See tools" runs Test);
     the result belongs to the connector's current sign-in generation and is

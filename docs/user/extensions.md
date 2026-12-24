@@ -37,10 +37,10 @@ To give your agents access to your messages, see [Link WhatsApp as a device](./w
 A connected service is a remote MCP server: a service that offers tools to AI
 agents over the internet.
 
-1. In **Discover**, choose **+** on a service's row, or **Add** on its page.
+1. In **Discover**, choose **Connect** on a service's row or page.
 2. When more than one of your agents can use it, a small card asks which agents
    get it. Every agent is ticked; untick the ones that should not have it and
-   choose **Add**.
+   choose **Connect**.
 3. If the service asks you to sign in, Scient opens its sign-in page in your
    browser. Complete it there, then return to Scient.
 
@@ -119,7 +119,7 @@ own**. Then:
   environment variables. Tick **Key** on a variable that holds a key.
 
 Servers in **Browse all MCP servers** that are published as npm or PyPI packages
-can be added with **+** too. They run through `npx` (Node.js) or `uvx` (uv), which
+can be added with **Connect** too. They run through `npx` (Node.js) or `uvx` (uv), which
 must be installed on that computer.
 
 After adding, Scient starts the connector once and shows **Ready** with its tools,
@@ -377,8 +377,8 @@ state and action, so one page connects every agent:
   ChatGPT sign-in. Choose **Set up** to sign in through Providers.
 - **Connect on claude.ai** for Claude, when claude.ai has a connector for that
   app. It opens that connector's own page. Where claude.ai names it differently
-  (Outlook, Teams and SharePoint are part of Microsoft 365), the row says the
-  name to look for. An app claude.ai does not have shows no Claude row.
+  (Outlook, Teams and SharePoint are part of Microsoft 365), the button uses
+  that name. An app claude.ai does not have shows no Claude row.
 - **Add to Claude Code** or **Add to Codex** for a service an agent has no
   account app for, such as iMessage (Anthropic's iMessage plugin for Claude and
   Scient Agent, OpenAI's Messages plugin for Codex) and Telegram (Anthropic's
@@ -387,8 +387,10 @@ state and action, so one page connects every agent:
   **Added**, not Connected: any setup the plugin needs, such as a Telegram bot
   token, happens in chat.
 
-The **+** on a service's Discover row takes the next of these steps. Return to
-Scient after a provider page and the rows update. Under the Installed table,
+**Connect** on a service's Discover row opens the same list in a small card, so you
+choose the agent before anything opens or installs. Once an agent has the service,
+the same button shows where each agent stands. Under each agent's action is the account it
+uses, so you can tell two Claude agents apart. Return to Scient after a provider page and the rows update. Under the Installed table,
 **Add apps on ChatGPT** and **Add connectors on claude.ai** open each account's
 own page. Scient does not add Google's official MCP servers itself.
 

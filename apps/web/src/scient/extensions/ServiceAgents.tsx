@@ -6,7 +6,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Option from "effect/Option";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { PlusIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { type ReactNode, useContext, useRef, useState } from "react";
 
 import { Button } from "../../components/ui/button";
@@ -20,7 +20,6 @@ import {
   accountServiceRoutes,
   serviceInventoryRead,
   isAccountRoute,
-  nextAccountServiceStep,
   type StorePluginRoute,
 } from "./accountServices";
 import { AgentRow } from "./AgentRow";
@@ -52,8 +51,8 @@ import { useWindowFocusRefresh } from "./useWindowFocusRefresh";
 
 /**
  * The service's place in every agent, from the agents' own inventories when Extensions has read
- * them, and the one step that connects it next. Returning from the provider's page, or adding a
- * plugin here, re-reads the agents that may now have it.
+ * them. Returning from the provider's page, or adding a plugin here, re-reads the agents that may
+ * now have it.
  */
 export function useAccountService(service: AccountService) {
   const { environmentId, canWrite, providers, providerInventory } = useExtensionsEnvironment();
@@ -76,7 +75,6 @@ export function useAccountService(service: AccountService) {
     serviceInventoryRead(providerInventory.phase),
     messages,
   );
-  const step = nextAccountServiceStep(routes);
   // A Claude plugin added for one agent reaches the others that load Claude's plugins too.
   const reread = () => {
     if (providerInventory.readDenied) return;
@@ -103,43 +101,13 @@ export function useAccountService(service: AccountService) {
   return {
     routes,
     readDenied: providerInventory.readDenied,
-    step,
-    environmentId,
     providers: current,
     blocked,
     reread,
     audience: accountServiceAudience(routes),
-    /** Opens the next provider page; a store plugin step installs through `AddServicePlugin`. */
-    connect: step && isAccountRoute(step) && canWrite ? () => open(step.page) : undefined,
+    canWrite,
     open,
   };
-}
-
-/** The Discover row's +: adds the service's store plugin in place, as the store's own Add does. */
-export function AddServicePlugin({
-  service,
-  route,
-  provider,
-  refresh,
-}: {
-  readonly service: AccountService;
-  readonly route: StorePluginRoute;
-  readonly provider: ServerProvider;
-  readonly refresh: () => void;
-}) {
-  const gt = useGT();
-  const { allowed, lock, install } = useStoreInstall(provider, route.entry, refresh);
-  return (
-    <Button
-      size="icon-sm"
-      variant="ghost-muted"
-      aria-label={gt`Connect ${{ name: service.name }}`}
-      disabled={!allowed || lock.locked}
-      onClick={install}
-    >
-      <PlusIcon aria-hidden />
-    </Button>
-  );
 }
 
 /** One agent's Add for a store plugin, named for the agent that keeps it. */
@@ -179,6 +147,15 @@ function StatusText({ children }: { readonly children: ReactNode }) {
   return <span className="text-xs text-muted-foreground">{children}</span>;
 }
 
+function AddedStatus() {
+  return (
+    <StatusText>
+      <CheckIcon aria-hidden className="me-1 inline size-3.5 text-success" />
+      <T>Added</T>
+    </StatusText>
+  );
+}
+
 /** How long after opening a provider's page returning to Scient re-reads the agents. */
 const RETURN_WINDOW_MS = 10 * 60_000;
 
@@ -199,12 +176,14 @@ const ROUTE_STATE_TEXT = {
  * the service's plugin to it.
  */
 function RouteAction({
+  service,
   route,
   provider,
   open,
   reread,
   served,
 }: {
+  readonly service: AccountService;
   readonly route: AccountServiceRoute;
   readonly provider: ServerProvider | undefined;
   readonly open: (page: string) => void;
@@ -217,7 +196,14 @@ function RouteAction({
   if (route.state === "connect")
     return (
       <Button variant="ghost-primary" size="sm" onClick={() => open(route.page)}>
-        {route.family === "chatgpt" ? gt`Connect in ChatGPT` : gt`Connect on claude.ai`}
+        {route.family === "chatgpt"
+          ? gt`Connect in ChatGPT`
+          : route.failed
+            ? gt`Reconnect on claude.ai`
+            : service.claude && service.claude.name !== service.name
+              ? // claude.ai's own name for it: Outlook is part of Microsoft 365.
+                gt`Connect ${{ name: service.claude.name }}`
+              : gt`Connect on claude.ai`}
       </Button>
     );
   if (route.state === "add" && provider && !served)
@@ -226,6 +212,9 @@ function RouteAction({
     return <AgentSetupLink provider={provider} />;
   return (
     <StatusText>
+      {route.state === "connected" || route.state === "added" ? (
+        <CheckIcon aria-hidden className="me-1 inline size-3.5 text-success" />
+      ) : null}
       {route.state === "off" && !isAccountRoute(route)
         ? gt`Turned off`
         : messages(ROUTE_STATE_TEXT[route.state])}
@@ -300,14 +289,15 @@ function AntigravityServiceRow({
         route={route}
         iconUrl={provider.iconUrl}
         lines={
-          <span className="block text-xs text-muted-foreground">
-            {step === "update"
-              ? gt`Update Antigravity to add its plugins`
-              : step === "install"
+          step === "update" ? undefined : (
+            <span className="block text-xs text-muted-foreground">
+              {step === "install"
                 ? gt`Use Scient-managed Antigravity to add its plugins`
                 : entry.data.disabledReason}
-          </span>
+            </span>
+          )
         }
+        caption={step === "update" ? gt`Needs an update` : undefined}
         action={<AgentSetupLink provider={provider} />}
       />
     );
@@ -331,15 +321,18 @@ function AntigravityServiceRow({
       route={route}
       iconUrl={provider.iconUrl}
       lines={
-        <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
-          {state === "added"
-            ? entry.data && needsAntigravityConnectionSignIn(entry.data)
-              ? gt`Added · its connection signs in only in Antigravity’s own plugin manager`
-              : gt`Added · signs in the first time a chat uses it`
-            : state === "add" && entry.data?.disabledReason
-              ? entry.data.disabledReason
-              : gt`Through its Antigravity Marketplace plugin`}
-        </span>
+        state === "add" && entry.data?.disabledReason ? (
+          <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {entry.data.disabledReason}
+          </span>
+        ) : undefined
+      }
+      caption={
+        state !== "added"
+          ? undefined
+          : entry.data && needsAntigravityConnectionSignIn(entry.data)
+            ? gt`Sign in inside Antigravity`
+            : gt`Signs in on first use`
       }
       action={
         state === "unavailable" ? (
@@ -358,7 +351,9 @@ function AntigravityServiceRow({
               <T>Off in Antigravity</T>
             </StatusText>
           )
-        ) : state === "added" ? null : entry.data?.disabledReason ? (
+        ) : state === "added" ? (
+          <AddedStatus />
+        ) : entry.data?.disabledReason ? (
           // The line above says why it can't be added; offer where to act, never a dead button.
           <Button
             variant="ghost-muted"
@@ -384,19 +379,27 @@ function AntigravityServiceRow({
   );
 }
 
-/** Each agent's place for a service, with its action, as on Gmail's page and plugin pages. */
-export function ServiceAgents({
-  service,
-  showPluginLink = false,
-  primary,
-}: {
+interface ServiceAgentsProps {
   readonly service: AccountService;
   readonly showPluginLink?: boolean;
   /** The install the page's own Add runs; rows it serves show their status, not a second Add. */
   readonly primary?: StoreInstallKey | undefined;
-}) {
+}
+
+/** Each agent's place for a service, with its action, as on Gmail's page and plugin pages. */
+export function ServiceAgents(props: ServiceAgentsProps) {
+  return <ServiceAgentsList {...props} access={useAccountService(props.service)} />;
+}
+
+/** The same list for a caller that keeps the service's state itself, as a row's card does. */
+export function ServiceAgentsList({
+  service,
+  showPluginLink = false,
+  primary,
+  access,
+}: ServiceAgentsProps & { readonly access: ReturnType<typeof useAccountService> }) {
   const gt = useGT();
-  const { routes, open, providers, reread, blocked, readDenied } = useAccountService(service);
+  const { routes, open, providers, reread, blocked, readDenied } = access;
   const served = servedRouteIds(routes, providers, primary);
   if (!routes.length) {
     // Scient Agent can install a shared plugin itself, but reads Codex plugins through Codex.
@@ -419,26 +422,21 @@ export function ServiceAgents({
       stores?.codex && !stores.claude && !stores.antigravity && !service.chatgptAppId;
     return <PluginSetup candidates={candidates} requiredAgent={onlyCodex ? "Codex" : undefined} />;
   }
-  // The line under an agent's name, when it says more than the action beside it does.
-  const note = (route: AccountServiceRoute) =>
-    route.state === "connected" || route.state === "added"
-      ? route.family === "chatgpt"
-        ? gt`Through its ChatGPT account`
-        : route.family === "claude"
-          ? gt`Through its Claude account`
-          : route.family === "claude-store"
-            ? gt`Through a Claude Code plugin`
-            : gt`Through a Codex plugin`
-      : route.state === "add" && route.driver === "scient"
-        ? // Scient Agent loads another agent's plugins, so one Add serves both rows.
-          route.family === "claude-store"
-          ? gt`Shares plugins with Claude Code`
-          : gt`Shares plugins with Codex`
-        : route.state === "add" || (route.state === "connect" && route.family === "chatgpt")
-          ? undefined
-          : route.reason;
+  // Under the action: the account it uses, or in a few words what the agent needs first.
+  const caption = (route: AccountServiceRoute) => {
+    if (route.state === "sign-in")
+      return route.family === "chatgpt" ? gt`Needs ChatGPT sign-in` : gt`Needs Claude plan sign-in`;
+    if (route.state === "update") return gt`Needs an update`;
+    if (isAccountRoute(route)) return route.account;
+    // Scient Agent loads another agent's plugins, so one Add serves both rows.
+    return route.state === "add" && route.driver === "scient"
+      ? route.family === "claude-store"
+        ? gt`Shares plugins with Claude Code`
+        : gt`Shares plugins with Codex`
+      : undefined;
+  };
   return (
-    <div className="grid min-w-0 gap-2">
+    <div className="@container grid min-w-0 gap-2">
       {blocked ? (
         <MutedLine>
           <T>
@@ -470,25 +468,20 @@ export function ServiceAgents({
               route={route}
               iconUrl={provider?.iconUrl}
               lines={
-                <>
-                  {plugin ? (
-                    <Link
-                      className="block truncate text-xs text-primary hover:underline"
-                      to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
-                      params={{ instanceId: route.instanceId, pluginId: plugin.id }}
-                    >
-                      <T>Manage plugin</T>
-                    </Link>
-                  ) : null}
-                  {note(route) ? (
-                    <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                      {note(route)}
-                    </span>
-                  ) : null}
-                </>
+                plugin ? (
+                  <Link
+                    className="block truncate text-xs text-primary hover:underline"
+                    to="/settings/extensions/item/provider/$instanceId/plugin/$pluginId"
+                    params={{ instanceId: route.instanceId, pluginId: plugin.id }}
+                  >
+                    <T>Manage plugin</T>
+                  </Link>
+                ) : undefined
               }
+              caption={caption(route)}
               action={
                 <RouteAction
+                  service={service}
                   route={route}
                   provider={provider}
                   open={open}
