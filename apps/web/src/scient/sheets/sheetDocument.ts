@@ -1044,7 +1044,10 @@ export class SheetDocument {
     if (this.kept) this.right();
     const { message } = this.state;
     const unkept = message?.kind === "unkept" && this.unsaved;
-    const over = message?.kind === "clashes" || message?.kind === "unkept";
+    const over =
+      message?.kind === "clashes" ||
+      message?.kind === "unkept" ||
+      (message?.kind === "unconfirmed" && !this.attempt);
     const rest = this.leftover ? ({ kind: "leftover" } as const) : over ? undefined : message;
     this.update({
       changed: false,

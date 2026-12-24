@@ -408,6 +408,26 @@ describe("a save whose answer was lost", () => {
     await last.close();
   });
 
+  it.each([false, true])(
+    "is no longer called unconfirmed once the file is seen to have it, edited since: %s",
+    async (more) => {
+      disk = book(1);
+      const document = await open("ask", async (input) => {
+        await store(input);
+        throw new TypeError("connection lost");
+      });
+      await run(document, enter("A1", "5"));
+      await document.save();
+      expect(document.snapshot().message?.kind).toBe("unconfirmed");
+      if (more) await run(document, enter("A2", "6"));
+      expect(document.noticed(await officeRevision(disk))).toBe(false);
+      await vi.waitFor(() =>
+        expect(document.snapshot()).toMatchObject({ dirty: more, message: undefined }),
+      );
+      await document.close();
+    },
+  );
+
   it("can be sent again after Keep when the file was opened again and nothing else is known", async () => {
     disk = book(1);
     const document = await open("ask", () => Promise.reject(new TypeError("connection lost")));
