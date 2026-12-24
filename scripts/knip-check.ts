@@ -69,6 +69,7 @@ const EXPORT_WORKSPACES = [
   "packages/scient-pdf-validation",
   "packages/scient-project-init",
   "packages/scient-provider-runtime",
+  "packages/scient-sheets",
   "packages/scient-skills",
   "packages/scient-sources",
   "packages/scient-cloud",

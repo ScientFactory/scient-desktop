@@ -1,0 +1,75 @@
+export interface CellPoint {
+  readonly row: number;
+  readonly col: number;
+}
+
+export interface CellBox {
+  readonly top: number;
+  readonly left: number;
+  readonly bottom: number;
+  readonly right: number;
+}
+
+export const lastRow = 1_048_575;
+export const lastCol = 16_383;
+
+export function columnName(col: number): string {
+  let name = "";
+  for (let left = col + 1; left > 0; left = Math.floor((left - 1) / 26))
+    name = String.fromCharCode(65 + ((left - 1) % 26)) + name;
+  return name;
+}
+
+export function cellName({ row, col }: CellPoint): string {
+  return `${columnName(col)}${row + 1}`;
+}
+
+export function boxName(box: CellBox): string {
+  const start = cellName({ row: box.top, col: box.left });
+  const end = cellName({ row: box.bottom, col: box.right });
+  return start === end ? start : `${start}:${end}`;
+}
+
+/** Reads A1, $A$1, A1:B2, A:A or 1:3. */
+export function parseBox(reference: string): CellBox | undefined {
+  const [start = "", end = start] = reference.replaceAll("$", "").split(":");
+  const a = parsePoint(start);
+  const b = parsePoint(end);
+  if (!a || !b) return undefined;
+  if ((a.row === undefined) !== (b.row === undefined)) return undefined;
+  if ((a.col === undefined) !== (b.col === undefined)) return undefined;
+  if (start === end && (a.row === undefined || a.col === undefined)) return undefined;
+  return {
+    top: Math.min(a.row ?? 0, b.row ?? 0),
+    left: Math.min(a.col ?? 0, b.col ?? 0),
+    bottom: Math.max(a.row ?? lastRow, b.row ?? lastRow),
+    right: Math.max(a.col ?? lastCol, b.col ?? lastCol),
+  };
+}
+
+export function parseCell(reference: string): CellPoint | undefined {
+  const point = parsePoint(reference.replaceAll("$", ""));
+  return point?.row === undefined || point.col === undefined
+    ? undefined
+    : { row: point.row, col: point.col };
+}
+
+function parsePoint(name: string): { readonly row?: number; readonly col?: number } | undefined {
+  const match = /^([A-Za-z]{1,3})?(\d{1,7})?$/.exec(name);
+  if (!match || name === "") return undefined;
+  const [, letters, digits] = match;
+  let col = -1;
+  for (const letter of letters?.toUpperCase() ?? "")
+    col = (col + 1) * 26 + letter.charCodeAt(0) - 65;
+  const row = digits === undefined ? undefined : Number(digits) - 1;
+  if (col > lastCol || (row !== undefined && (row < 0 || row > lastRow))) return undefined;
+  return { ...(row === undefined ? {} : { row }), ...(letters === undefined ? {} : { col }) };
+}
+
+export function inBox({ row, col }: CellPoint, box: CellBox): boolean {
+  return row >= box.top && row <= box.bottom && col >= box.left && col <= box.right;
+}
+
+export function boxCells(box: CellBox): number {
+  return (box.bottom - box.top + 1) * (box.right - box.left + 1);
+}

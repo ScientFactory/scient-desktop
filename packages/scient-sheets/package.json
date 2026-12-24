@@ -1,0 +1,23 @@
+{
+  "name": "@scientfactory/scient-sheets",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@betteroffice/xlsx": "0.7.1",
+    "fflate": "0.8.3"
+  },
+  "devDependencies": {
+    "vite-plus": "catalog:"
+  }
+}
